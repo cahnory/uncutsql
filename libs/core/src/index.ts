@@ -11,6 +11,27 @@ export type {
 } from "./executor.ts";
 
 export * from "./decisions.ts";
+export { CodegenError } from "./codegen.ts";
+export type {
+  ApplicationContract,
+  ApplicationMapper,
+  CodegenDiagnostic,
+  GeneratedFile,
+  GenerationResult,
+  Generator,
+  GeneratorDescriptor,
+  GeneratorPlugin,
+  MapperDescriptor,
+  MapperPlugin,
+  MappingResult,
+} from "./codegen.ts";
+export {
+  decodeGenerationResult,
+  decodeGeneratorPlugin,
+  decodeMapperPlugin,
+  validateApplicationCompatibility,
+} from "./codegen-validation.ts";
+export type { DynamicGeneratorPlugin, DynamicMapperPlugin } from "./codegen-validation.ts";
 export type {
   ColumnIdentity,
   SemanticColumn,

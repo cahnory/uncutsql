@@ -73,6 +73,35 @@ provide a stable code, severity, actionable message, and affected identities.
 Serialization, comparison, and migration planning continue to use the structural
 schema.
 
+## Code generation extension contracts
+
+`ApplicationMapper<Input, Output, Options, E, R>` maps an input schema to an
+application schema and diagnostics. `Generator<Schema, Options, E, R>` renders
+an application schema into text artifacts and diagnostics. An Effect composition
+preserves the concrete schema, errors, and services. A generator can also run
+directly with a synthetic application schema and typed options.
+
+A dynamically loadable package can expose a `MapperPlugin` as `mapper` or a
+`GeneratorPlugin` as `generator`, with a default export as the alternative.
+The descriptor names the plugin and declares the emitted or accepted application
+contract. The contract ID is matched exactly and the positive integer version
+must be explicitly accepted. Each plugin owns its input and option decoders.
+A generator's input decoder receives the matched contract so it can handle
+different versions. Its render function receives the decoded application schema
+and options.
+
+After selecting an export, consumers can call `decodeMapperPlugin` or
+`decodeGeneratorPlugin`. The returned adapter invokes the decoders, validates
+the result envelope, and reports boundary failures as `CodegenError`. The
+dynamic generator adapter takes the producer's contract as its first argument
+and checks it before decoding. Dynamic plugins supply their own Effect services.
+Plugin failures can use `CodegenError` to attach a stable code and structured
+diagnostics. Successful results may carry diagnostics such as qualified warnings.
+
+Artifacts contain string content and slash-separated relative file paths.
+Core validates the artifact shape and path syntax in memory. Consumers own module
+loading, output-root containment, destination collisions, and file publication.
+
 ## Migration decisions
 
 `prepareMigrationDecisions(before, after)` returns a versioned JSON document with
