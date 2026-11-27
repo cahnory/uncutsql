@@ -11,3 +11,20 @@ export type {
 } from "./executor.ts";
 
 export * from "./decisions.ts";
+export type {
+  ColumnIdentity,
+  SemanticColumn,
+  SemanticColumnType,
+  SemanticDatabaseSchema,
+  SemanticDiagnostic,
+  SemanticDiagnosticSubject,
+  SemanticFact,
+  SemanticForeignKey,
+  SemanticForeignKeyTarget,
+  SemanticInsertPolicy,
+  SemanticKey,
+  SemanticRelation,
+  SemanticSchemaResolution,
+  SemanticValueDomain,
+  SemanticWritePolicy,
+} from "./semantic.ts";

@@ -48,6 +48,31 @@ core comparison in the application. An executor owns connections, physical
 transactions and applied-history recording. It is selected independently from the
 syntax dialect; core itself has no database driver or filesystem dependency.
 
+## Semantic schema resolution
+
+A dialect may implement `resolveSemanticSchema(schema)` to derive a
+`SemanticDatabaseSchema` from a `DatabaseSchema`, including one restored with
+`decodeDatabaseSchema`. The resolver returns an Effect whose success contains
+the derived schema and any diagnostics. Typed resolution failures use the
+Effect error channel. The final two `Dialect` type parameters can specify
+resolver-specific errors and services and default to the dialect's existing
+error and service types.
+
+The projection uses normalized structural identities and retains original SQL
+relation and column names. Its type facts describe the declared expectation,
+enforcement, and possible non-null database values. Read nullability, explicit
+insert and update permissions, omission, explicit NULL behavior, declared
+defaults, identity generation, and computed values are independent facts.
+Consumers can distinguish a known value (including a known absence) from an
+unknown or conditional fact.
+
+Key columns are ordered and use normalized column keys within their relation.
+Foreign-key targets carry a qualified identity even when unresolved. Unsupported
+relations retain their identity and any declared column names. Diagnostics
+provide a stable code, severity, actionable message, and affected identities.
+Serialization, comparison, and migration planning continue to use the structural
+schema.
+
 ## Migration decisions
 
 `prepareMigrationDecisions(before, after)` returns a versioned JSON document with

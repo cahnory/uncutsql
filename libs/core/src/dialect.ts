@@ -3,9 +3,17 @@ import type { Effect } from "effect";
 import type { DiffDiagnostic } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
 import type { DatabaseSchema } from "./model.ts";
+import type { SemanticSchemaResolution } from "./semantic.ts";
 
 /** Dialect capabilities. The caller owns comparison and logical planning. */
-export interface Dialect<Ast, PhysicalPlan, E extends Error = Error, R = never> {
+export interface Dialect<
+  Ast,
+  PhysicalPlan,
+  E extends Error = Error,
+  R = never,
+  SemanticError extends Error = E,
+  SemanticServices = R,
+> {
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
   readonly encodeMigration: (plan: PhysicalPlan) => Effect.Effect<string, E, R>;
@@ -17,6 +25,10 @@ export interface Dialect<Ast, PhysicalPlan, E extends Error = Error, R = never> 
   ) => Effect.Effect<PhysicalPlan, E, R>;
   readonly name: string;
   readonly parse: (source: string) => Effect.Effect<Ast, E, R>;
+  /** Derive semantic facts from a structural schema, including decoded snapshots. */
+  readonly resolveSemanticSchema?: (
+    schema: DatabaseSchema,
+  ) => Effect.Effect<SemanticSchemaResolution, SemanticError, SemanticServices>;
   readonly supportsDropGuards?: boolean;
   readonly toDatabaseSchema: (
     ast: Ast,
