@@ -1,0 +1,126 @@
+import type {
+  DatabaseColumn,
+  DatabaseTable,
+  SemanticColumnType,
+  SemanticFact,
+  SemanticValueDomain,
+} from "@uncutsql/core";
+
+import { uppercaseAscii } from "./lexer/characters.ts";
+
+const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
+const unknown = { status: "unknown" } as const;
+
+const integer = {
+  kind: "integer",
+  maximum: "9223372036854775807",
+  minimum: "-9223372036854775808",
+  precision: { digits: 64, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const real = {
+  kind: "real",
+  precision: { digits: 53, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const text = { kind: "text" } as const;
+const binary = { kind: "binary" } as const;
+const allValues = [integer, real, text, binary] as const;
+
+const strictDomains = {
+  BLOB: binary,
+  INT: integer,
+  INTEGER: integer,
+  REAL: real,
+  TEXT: text,
+} as const;
+
+const typeNames = (name: string) => {
+  // SQLite tries to dequote the whole span for built-in names. Custom types scan the
+  // resulting span, or the contents of its first quoted token if it is still quoted.
+  if (/^["'`[]/.test(name) && name.length >= 3 && !/["'`[]/.test(name.slice(1, -1))) {
+    const dequoted = name.slice(1, -1);
+    return { affinity: dequoted, standard: dequoted };
+  }
+  const leadingQuote = /^(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\])/.exec(
+    name,
+  )?.[0];
+  return { affinity: leadingQuote?.slice(1, -1) ?? name, standard: name };
+};
+
+/** Resolve the declaration and table mode. Key-specific restrictions are composed separately. */
+export const resolveColumnType = (
+  { dataType }: Pick<DatabaseColumn, "dataType">,
+  options: DatabaseTable["options"],
+): SemanticColumnType => {
+  const unresolved = { declared: unknown, enforcement: unknown, possibleValues: unknown };
+  if (dataType !== null && typeof dataType !== "string") {
+    return unresolved;
+  }
+  // SQLite strips an unquoted trailing GENERATED ALWAYS from the type span.
+  const declaration = uppercaseAscii(dataType ?? "").replace(
+    /(?:^|[\t\n\f\r ]+)GENERATED[\t\n\f\r ]+ALWAYS$/,
+    "",
+  );
+  const { affinity, standard } = typeNames(declaration);
+  if (options["sqlite:STRICT"] === true) {
+    if (standard === "ANY") {
+      return {
+        declared: known(null),
+        enforcement: known("unconstrained"),
+        possibleValues: known(allValues),
+      };
+    }
+    if (Object.hasOwn(strictDomains, standard)) {
+      const domain = strictDomains[standard as keyof typeof strictDomains];
+      return {
+        declared: known(domain),
+        enforcement: known("enforced"),
+        possibleValues: known([domain]),
+      };
+    }
+    // A parsed schema can retain declarations that native SQLite rejects in STRICT mode.
+    return declaration === "" ? { ...unresolved, declared: known(null) } : unresolved;
+  }
+
+  if (declaration === "") {
+    return {
+      declared: known(null),
+      enforcement: known("unconstrained"),
+      possibleValues: known(allValues),
+    };
+  }
+  if (affinity.includes("INT")) {
+    return {
+      declared: known(integer),
+      enforcement: known("advisory"),
+      possibleValues: known(allValues),
+    };
+  }
+  if (/CHAR|CLOB|TEXT/.test(affinity)) {
+    return {
+      declared: known(text),
+      enforcement: known("advisory"),
+      possibleValues: known([text, binary]),
+    };
+  }
+  if (affinity.includes("BLOB")) {
+    return {
+      declared: known(binary),
+      enforcement: known("unconstrained"),
+      possibleValues: known(allValues),
+    };
+  }
+  if (/REAL|FLOA|DOUB/.test(affinity)) {
+    return {
+      declared: known(real),
+      enforcement: known("advisory"),
+      possibleValues: known([real, text, binary]),
+    };
+  }
+  // NUMERIC affinity prefers integer or approximate real values. Declared dimensions
+  // grant no fixed decimal precision or scale.
+  return {
+    declared: known({ kind: "real" }),
+    enforcement: known("advisory"),
+    possibleValues: known(allValues),
+  };
+};
