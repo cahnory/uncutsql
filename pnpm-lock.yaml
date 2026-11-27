@@ -282,6 +282,19 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/generator-kysely:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/typescript':
+        specifier: workspace:*
+        version: link:../typescript
+    devDependencies:
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/sqlite:
     dependencies:
       '@uncutsql/codec':
