@@ -173,6 +173,13 @@ which currently applies migrations to persistent main SQLite databases. See the
 [workspace migration documentation](../../README.md#generate-migration-files-with-a-lock)
 for execution, drift-checking and rebuild limitations.
 
+The exported `dialect.resolveSemanticSchema` derives column types, read
+nullability, write policies and key relationships from a structural schema,
+including JSON-restored schemas, without a database connection. Its result
+includes diagnostics for invalid STRICT column types and unresolved foreign
+keys. Views are reported as unsupported relations with their declared column
+names when available.
+
 ## Verification
 
 Tests combine fixtures from the previous implementation, parse/encode round trips,
