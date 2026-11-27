@@ -1,5 +1,7 @@
 export { createTypeScriptBrandIdentity } from "./brand.ts";
 export type { Brand, TypeScriptBrandSource } from "./brand.ts";
+export { decodeTypeScriptMapperOptions, resolveTypeScriptProfile } from "./profile.ts";
+export type { ResolvedTypeScriptProfile, TypeScriptMapperOptions } from "./profile.ts";
 export { typeScriptApplicationContract } from "./schema.ts";
 export type {
   TypeScriptApplicationSchema,

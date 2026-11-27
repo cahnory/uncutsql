@@ -30,7 +30,8 @@
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@uncutsql/core": "workspace:*"
+    "@uncutsql/core": "workspace:*",
+    "effect": "4.1.4"
   },
   "devDependencies": {
     "tsdown": "^0.23.2"

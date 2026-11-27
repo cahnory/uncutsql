@@ -319,6 +319,9 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
     devDependencies:
       tsdown:
         specifier: ^0.23.2

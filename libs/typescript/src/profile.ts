@@ -1,0 +1,363 @@
+import { Effect, Schema } from "effect";
+
+import { CodegenError } from "@uncutsql/core";
+import type {
+  CodegenDiagnostic,
+  ColumnIdentity,
+  SemanticColumn,
+  SemanticDatabaseSchema,
+  SemanticValueDomain,
+} from "@uncutsql/core";
+
+import type { TypeScriptNonNullValueType } from "./schema.ts";
+
+const integer = Schema.Literals(["number", "bigint"]);
+const primitive = Schema.Literals(["bigint", "boolean", "number", "string"]);
+const importMetadata = Schema.String.check(
+  Schema.makeFilter((value) => value.trim().length > 0 && !value.includes("\0"), {
+    expected: "nonblank import metadata without NUL characters",
+  }),
+);
+const external = Schema.Struct({
+  kind: Schema.Literal("external"),
+  reference: Schema.Struct({
+    exportName: importMetadata,
+    moduleSpecifier: importMetadata,
+  }),
+});
+const binary = Schema.Union([Schema.Literal("Uint8Array"), external]);
+const valueAtom = Schema.Union([
+  Schema.Literal("Uint8Array"),
+  Schema.Literal("Date"),
+  primitive,
+  external,
+  Schema.Struct({
+    kind: Schema.Literal("literal"),
+    value: Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.BigInt]),
+  }),
+]);
+const valueType = Schema.Union([
+  valueAtom,
+  Schema.Struct({
+    kind: Schema.Literal("union"),
+    members: Schema.TupleWithRest(Schema.Tuple([valueAtom, valueAtom]), [valueAtom]),
+  }),
+]);
+const valueSettings = Schema.Struct({
+  insert: Schema.optionalKey(valueType),
+  select: Schema.optionalKey(valueType),
+  update: Schema.optionalKey(valueType),
+  value: Schema.optionalKey(valueType),
+});
+
+type SemanticKind = SemanticValueDomain["kind"];
+
+const kindSettings = Schema.optionalKey(valueSettings);
+const byKind = Schema.Struct({
+  binary: kindSettings,
+  boolean: kindSettings,
+  date: kindSettings,
+  decimal: kindSettings,
+  integer: kindSettings,
+  json: kindSettings,
+  opaque: kindSettings,
+  real: kindSettings,
+  text: kindSettings,
+  time: kindSettings,
+  timestamp: kindSettings,
+} satisfies Record<SemanticKind, typeof kindSettings>);
+
+const qualifier = Schema.optionalKey(Schema.NullOr(Schema.String));
+const columnSelector = Schema.Struct({
+  key: Schema.String,
+  table: Schema.Struct({
+    catalog: qualifier,
+    name: Schema.String,
+    schema: qualifier,
+  }),
+});
+const columnBranding = Schema.Union([Schema.Boolean, Schema.Struct({ key: Schema.String })]);
+const columnOverride = Schema.Struct({
+  branding: Schema.optionalKey(columnBranding),
+  selector: columnSelector,
+  types: Schema.optionalKey(valueSettings),
+});
+const mapperOptions = Schema.Struct({
+  branding: Schema.optionalKey(
+    Schema.Union([
+      Schema.Boolean,
+      Schema.Struct({
+        enabled: Schema.optionalKey(Schema.Boolean),
+        namespace: Schema.optionalKey(Schema.String),
+      }),
+    ]),
+  ),
+  columns: Schema.optionalKey(Schema.Array(columnOverride)),
+  mode: Schema.optionalKey(Schema.Literals(["conventional", "conservative"])),
+  runtime: Schema.optionalKey(Schema.Literals(["javascript", "bigint"])),
+  types: Schema.optionalKey(
+    Schema.Struct({
+      binary: Schema.optionalKey(binary),
+      byKind: Schema.optionalKey(byKind),
+      integer: Schema.optionalKey(integer),
+    }),
+  ),
+});
+
+type ColumnSelector = {
+  readonly key: string;
+  readonly table: {
+    readonly catalog?: string | null;
+    readonly name: string;
+    readonly schema?: string | null;
+  };
+};
+type ColumnBranding = boolean | { readonly key: string };
+type ExternalValue = Extract<TypeScriptNonNullValueType, { kind: "external" }>;
+type ValueAtom =
+  | "bigint"
+  | "boolean"
+  | "number"
+  | "string"
+  | "Date"
+  | "Uint8Array"
+  | Extract<TypeScriptNonNullValueType, { kind: "external" | "literal" }>;
+type ValueOperation = "select" | "insert" | "update";
+type ValueOption =
+  | ValueAtom
+  | { readonly kind: "union"; readonly members: readonly [ValueAtom, ValueAtom, ...ValueAtom[]] };
+type ValuePolicy = Readonly<Record<ValueOperation, TypeScriptNonNullValueType | undefined>>;
+type ValueSettings = Readonly<Partial<Record<ValueOperation | "value", ValueOption>>>;
+
+export interface TypeScriptMapperOptions {
+  readonly branding?: boolean | { readonly enabled?: boolean; readonly namespace?: string };
+  readonly columns?: readonly {
+    readonly branding?: ColumnBranding;
+    readonly selector: ColumnSelector;
+    readonly types?: ValueSettings;
+  }[];
+  readonly mode?: "conventional" | "conservative";
+  readonly runtime?: "javascript" | "bigint";
+  readonly types?: {
+    readonly binary?: "Uint8Array" | ExternalValue;
+    readonly byKind?: Readonly<Partial<Record<SemanticKind, ValueSettings>>>;
+    readonly integer?: "number" | "bigint";
+  };
+}
+
+export interface ResolvedTypeScriptProfile {
+  readonly branding: { readonly enabled: boolean; readonly namespace?: string };
+  /** A scoped opt-in, opt-out or explicit stable brand key, when configured. */
+  readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
+  readonly mode: NonNullable<TypeScriptMapperOptions["mode"]>;
+  /** Application representation of a non-null value. Omission and NULL are separate policies. */
+  readonly valueType: (
+    identity: ColumnIdentity,
+    operation: ValueOperation,
+    kind?: SemanticKind,
+  ) => TypeScriptNonNullValueType | undefined;
+}
+
+const decodeOptions = Schema.decodeUnknownEffect(mapperOptions, { onExcessProperty: "error" });
+
+export const decodeTypeScriptMapperOptions = (
+  value: unknown,
+): Effect.Effect<TypeScriptMapperOptions, CodegenError> =>
+  decodeOptions(value === undefined ? {} : value).pipe(
+    Effect.mapError(
+      (cause) =>
+        new CodegenError({
+          cause,
+          code: "invalid-options",
+          message: `Invalid TypeScript mapper options: ${cause.message}`,
+        }),
+    ),
+  );
+
+const defaults = {
+  branding: true,
+  mode: "conventional",
+  runtime: "javascript",
+  types: { binary: "Uint8Array", integer: "number" },
+} as const;
+const runtimeProfiles: Record<
+  NonNullable<TypeScriptMapperOptions["runtime"]>,
+  Pick<NonNullable<TypeScriptMapperOptions["types"]>, "binary" | "integer">
+> = {
+  bigint: { integer: "bigint" },
+  javascript: {},
+};
+
+const columnKey = ({ key, table }: ColumnIdentity): string =>
+  JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name, key]);
+
+const matchesColumn = (selector: ColumnSelector, { key, table }: ColumnIdentity): boolean =>
+  key === selector.key &&
+  table.name === selector.table.name &&
+  (selector.table.catalog === undefined || selector.table.catalog === (table.catalog ?? null)) &&
+  (selector.table.schema === undefined || selector.table.schema === (table.schema ?? null));
+
+const toValueAtom = (value: ValueAtom): Exclude<TypeScriptNonNullValueType, { kind: "union" }> => {
+  switch (value) {
+    case "Date":
+      return { kind: "date", name: value };
+    case "Uint8Array":
+      return { kind: "binary", name: value };
+    default:
+      return typeof value === "string" ? { kind: "primitive", name: value } : value;
+  }
+};
+
+const toValueType = (value: ValueOption | undefined): TypeScriptNonNullValueType | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "object" || value.kind !== "union") {
+    return toValueAtom(value);
+  }
+  const [first, second, ...rest] = value.members;
+  return {
+    kind: "union",
+    members: [toValueAtom(first), toValueAtom(second), ...rest.map(toValueAtom)],
+  };
+};
+
+const resolveValues = (types?: ValueSettings, fallback?: ValueAtom): ValuePolicy => {
+  const value = toValueType(types?.value ?? fallback);
+  return {
+    insert: toValueType(types?.insert) ?? value,
+    select: toValueType(types?.select) ?? value,
+    update: toValueType(types?.update) ?? value,
+  };
+};
+
+const diagnostic = (
+  code: string,
+  message: string,
+  columns: readonly SemanticColumn[],
+): CodegenDiagnostic => ({
+  code,
+  message,
+  severity: "error",
+  subjects: columns.map(({ identity }) => ({ identity, kind: "column" })),
+});
+
+/** Resolve the decoded profile against normalized semantic identities. */
+export const resolveTypeScriptProfile = (
+  schema: SemanticDatabaseSchema,
+  options: TypeScriptMapperOptions,
+): Effect.Effect<ResolvedTypeScriptProfile, CodegenError> => {
+  const { types } = options;
+  const representations = {
+    ...defaults.types,
+    ...runtimeProfiles[options.runtime ?? defaults.runtime],
+    ...types,
+  };
+  const branding =
+    typeof options.branding === "boolean"
+      ? { enabled: options.branding }
+      : { enabled: defaults.branding, ...options.branding };
+  const diagnostics: CodegenDiagnostic[] = [];
+  if (!branding.enabled && branding.namespace !== undefined) {
+    diagnostics.push(
+      diagnostic("typescript-branding-conflict", "A brand namespace requires global branding.", []),
+    );
+  }
+
+  const columns = options.columns?.length
+    ? schema.relations.flatMap((relation) =>
+        relation.status === "resolved" ? relation.columns : [],
+      )
+    : [];
+  const overrides = new Map<
+    string,
+    { readonly branding: ColumnBranding | undefined; readonly values: ValuePolicy }
+  >();
+  for (const [index, override] of (options.columns ?? []).entries()) {
+    const location = `columns[${index}]`;
+    const selector = JSON.stringify(override.selector);
+    const matches = columns.filter(({ identity }) => matchesColumn(override.selector, identity));
+    const [column] = matches;
+    if (column === undefined) {
+      diagnostics.push(
+        diagnostic(
+          "typescript-unknown-column",
+          `${location} selector ${selector} matches no resolved column. Use normalized relation and column keys.`,
+          [],
+        ),
+      );
+      continue;
+    }
+    if (matches.length > 1) {
+      diagnostics.push(
+        diagnostic(
+          "typescript-ambiguous-column",
+          `${location} selector ${selector} matches multiple columns. Specify their catalog and schema keys or use null for absent qualifiers.`,
+          matches,
+        ),
+      );
+      continue;
+    }
+    const key = columnKey(column.identity);
+    if (overrides.has(key)) {
+      diagnostics.push(
+        diagnostic(
+          "typescript-duplicate-column",
+          `${location} selects a column with an existing override. Combine the settings in one entry.`,
+          [column],
+        ),
+      );
+    }
+    overrides.set(key, { branding: override.branding, values: resolveValues(override.types) });
+
+    if (!branding.enabled && override.branding !== undefined && override.branding !== false) {
+      diagnostics.push(
+        diagnostic(
+          "typescript-branding-conflict",
+          `${location}.branding requires global branding. Enable branding or remove the column brand request.`,
+          [column],
+        ),
+      );
+    }
+    for (const operation of ["insert", "update"] as const) {
+      const permission = column[operation].allowed;
+      if (
+        override.types?.[operation] !== undefined &&
+        permission.status === "known" &&
+        !permission.value
+      ) {
+        diagnostics.push(
+          diagnostic(
+            "typescript-prohibited-write-override",
+            `${location}.types.${operation} sets a type for a prohibited write. Remove the operation override.`,
+            [column],
+          ),
+        );
+      }
+    }
+  }
+
+  if (diagnostics.length > 0) {
+    return Effect.fail(
+      new CodegenError({
+        code: "invalid-options",
+        diagnostics,
+        message: "Invalid TypeScript mapping profile",
+      }),
+    );
+  }
+
+  const kindPolicies = new Map(
+    Object.entries(types?.byKind ?? {}).map(([kind, settings]) => [kind, resolveValues(settings)]),
+  );
+  kindPolicies.set("integer", resolveValues(types?.byKind?.integer, representations.integer));
+  kindPolicies.set("binary", resolveValues(types?.byKind?.binary, representations.binary));
+  return Effect.succeed({
+    branding,
+    columnBranding: (identity) => overrides.get(columnKey(identity))?.branding,
+    mode: options.mode ?? defaults.mode,
+    valueType: (identity, operation, kind) =>
+      overrides.get(columnKey(identity))?.values[operation] ??
+      (kind === undefined ? undefined : kindPolicies.get(kind)?.[operation]),
+  });
+};

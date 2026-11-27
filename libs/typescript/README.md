@@ -40,6 +40,72 @@ values and must also exclude `undefined`. If a consumer needs to establish
 these guarantees and cannot do so for an opaque type, it reports a diagnostic.
 Module specifiers and export names are import metadata.
 
+## Mapper profiles
+
+`decodeTypeScriptMapperOptions` validates configuration. Pass its result and a
+`SemanticDatabaseSchema` to `resolveTypeScriptProfile` to resolve selectors and
+representation policies. The resolved profile supplies a non-null value policy
+by column, operation and semantic kind. Write permissions, omission and SQL NULL
+remain separate semantic facts. The codegen roadmap tracks value mapping and
+foreign-key brand inheritance.
+
+Built-in defaults use conventional mode, JavaScript `number` for integers,
+`Uint8Array` for binary data, and enabled branding. The `javascript` runtime uses
+those defaults. The `bigint` runtime assumes integer values are exposed as
+`bigint`. Choose a profile that agrees with the application's driver. JavaScript
+numbers represent integers exactly throughout the safe integer range.
+Conventional mode uses declared expectations. Conservative mode uses the possible
+value domains supplied by the semantic schema.
+
+Explicit profile settings take precedence over the selected runtime. The
+`types.integer` and `types.binary` settings provide runtime representations.
+An entry in `types.byKind` can refine those representations or configure
+another semantic kind. A column entry has the highest precedence. Within
+each entry, `select`, `insert` and `update` take precedence over `value`, which
+sets the common representation for that entry.
+
+```json
+{
+  "runtime": "bigint",
+  "mode": "conservative",
+  "types": {
+    "binary": {
+      "kind": "external",
+      "reference": { "exportName": "Buffer", "moduleSpecifier": "node:buffer" }
+    },
+    "byKind": { "timestamp": { "select": "Date", "value": "string" } }
+  },
+  "branding": { "namespace": "billing" },
+  "columns": [
+    {
+      "selector": {
+        "table": { "catalog": "main", "schema": null, "name": "accounts" },
+        "key": "id"
+      },
+      "types": { "value": "number" },
+      "branding": { "key": "account" }
+    }
+  ]
+}
+```
+
+Selectors use the relation name and column key from normalized semantic
+identities. Omit a catalog or schema qualifier to match any value for that
+qualifier. Use `null` to match its absence. Each selector must identify one
+resolved column, and each column can have one configuration entry.
+
+Value overrides accept `bigint`, `boolean`, `number`, `string`, `Date`,
+`Uint8Array`, external references, objects of the form
+`{ "kind": "literal", "value": "example" }` and flat unions of at least two
+members. A binary runtime representation accepts `Uint8Array` or an external
+reference. Explicit column operation overrides require a permitted write when
+the permission is known.
+
+Use `branding: false` for a global opt-out. With global branding enabled, a
+column override can request a brand with `true`, opt out with `false`, or supply
+a stable identity key with `{ "key": "account" }`. A namespace and column
+brand requests require global branding.
+
 ## Brand identity
 
 Install `@uncutsql/typescript` where generated types are consumed. Consumers
