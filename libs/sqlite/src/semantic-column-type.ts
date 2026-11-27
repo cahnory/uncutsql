@@ -53,6 +53,12 @@ const normalizedDeclaration = (dataType: string | null) =>
 export const isIntegerDeclaration = (dataType: DatabaseColumn["dataType"]): boolean =>
   typeof dataType === "string" && typeNames(normalizedDeclaration(dataType)).standard === "INTEGER";
 
+export const rowidColumnType: SemanticColumnType = {
+  declared: known(integer),
+  enforcement: known("enforced"),
+  possibleValues: known([integer]),
+};
+
 /** Resolve the declaration and table mode. Key-specific restrictions are composed separately. */
 export const resolveColumnType = (
   { dataType }: Pick<DatabaseColumn, "dataType">,
