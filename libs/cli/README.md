@@ -155,6 +155,17 @@ path order. Each file contains complete statements and can omit its final semico
 An empty directory produces an error. Use an empty SQL file to express an empty schema.
 Use an explicit `-` to read stdin when a project schema is configured.
 
+## Configure mapper profiles and generators
+
+Use `mappers` to name reusable application profiles and `generators` to name
+generator instances. Each profile specifies a `plugin`. Each generator specifies
+a `plugin`, the name of a configured `mapper` profile, and an `output` directory.
+Both accept an optional `options` value that the plugin decodes. Module specifiers
+follow the same rules as `dialect`, and output paths resolve from the config file.
+These settings work in JSON, JavaScript and TypeScript configs and in the
+`uncutsql` section of `package.json`. A schema-only project can configure its
+dialect, schema, profiles and generators without setting `driver` or `migrations`.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in

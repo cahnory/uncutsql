@@ -32,6 +32,52 @@
       "type": "string",
       "pattern": "\\S",
       "description": "Review decisions file, relative to this config. Defaults to uncutsql.decisions.json."
+    },
+    "mappers": {
+      "type": "object",
+      "description": "Named application mapper profiles.",
+      "propertyNames": { "pattern": "\\S" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Mapper module specifier, resolved relative to this config."
+          },
+          "options": { "description": "Options decoded by the mapper plugin." }
+        },
+        "required": ["plugin"],
+        "additionalProperties": false
+      }
+    },
+    "generators": {
+      "type": "object",
+      "description": "Named generator instances.",
+      "propertyNames": { "pattern": "\\S" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Generator module specifier, resolved relative to this config."
+          },
+          "mapper": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Name of a profile in mappers."
+          },
+          "output": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Output directory, relative to this config."
+          },
+          "options": { "description": "Options decoded by the generator plugin." }
+        },
+        "required": ["plugin", "mapper", "output"],
+        "additionalProperties": false
+      }
     }
   },
   "required": [],

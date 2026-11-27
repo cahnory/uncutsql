@@ -20,6 +20,8 @@ const compile = (name: string) =>
 test("config schema agrees with runtime on editor metadata and invalid options", async () => {
   const validate = compile("config");
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-schema-"));
+  const mapper = { plugin: "mapper" };
+  const generator = { mapper: "app", output: "./generated", plugin: "generator" };
   try {
     for (const [config, valid] of [
       [{}, true],
@@ -28,6 +30,32 @@ test("config schema agrees with runtime on editor metadata and invalid options",
       [{ $schema: 123 }, false],
       [{ schemas: "./db" }, false],
       [{ migrations: null }, false],
+      [{ generators: {}, mappers: {} }, true],
+      [
+        {
+          generators: { sample: { ...generator, options: false } },
+          mappers: { app: { ...mapper, options: [null, { custom: true }] } },
+        },
+        true,
+      ],
+      [{ mappers: [] }, false],
+      [{ mappers: { "  ": mapper } }, false],
+      [{ mappers: { app: null } }, false],
+      [{ mappers: { app: {} } }, false],
+      [{ mappers: { app: { plugin: " " } } }, false],
+      [{ mappers: { app: { ...mapper, extra: 0 } } }, false],
+      ...[
+        null,
+        { "": generator },
+        { sample: [] },
+        { sample: { mapper: "app", output: "out" } },
+        { sample: { output: "out", plugin: "generator" } },
+        { sample: { mapper: "app", plugin: "generator" } },
+        { sample: { ...generator, plugin: 1 } },
+        { sample: { ...generator, mapper: "\t" } },
+        { sample: { ...generator, output: " " } },
+        { sample: { ...generator, extra: true } },
+      ].map((generators) => [{ generators, mappers: { app: mapper } }, false] as const),
     ] as const) {
       assert.equal(validate(config), valid, JSON.stringify(validate.errors));
       writeFileSync(join(cwd, "uncutsql.config.json"), JSON.stringify(config));

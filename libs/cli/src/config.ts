@@ -4,6 +4,19 @@ import { pathToFileURL } from "node:url";
 
 import { Data, Effect } from "effect";
 
+interface MapperConfig {
+  readonly options?: unknown;
+  readonly plugin: string;
+}
+
+interface GeneratorConfig {
+  readonly mapper: string;
+  readonly options?: unknown;
+  /** Output directory, relative to this config. */
+  readonly output: string;
+  readonly plugin: string;
+}
+
 export interface UncutConfig {
   /** JSON Schema location for editor tooling. */
   readonly $schema?: string;
@@ -11,6 +24,8 @@ export interface UncutConfig {
   readonly decisions?: string;
   readonly dialect?: string;
   readonly driver?: string;
+  readonly generators?: Readonly<Record<string, GeneratorConfig>>;
+  readonly mappers?: Readonly<Record<string, MapperConfig>>;
   /** Directory containing numbered migrations and the lock, relative to this config. */
   readonly migrations?: string;
   /** Schema file or directory of *.uncut.sql files, relative to this config. */
@@ -26,19 +41,86 @@ export class UsageError extends Data.TaggedError("UsageError")<{
 }> {}
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-const validate = (value: unknown): UncutConfig => {
+const configRecord = (value: unknown): value is Record<string, unknown> => {
+  if (!record(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype;
+};
+
+const nonemptyString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+const codegenFields = {
+  generators: ["plugin", "mapper", "output"],
+  mappers: ["plugin"],
+} as const;
+
+const validateCodegenEntries = <K extends keyof typeof codegenFields>(
+  key: K,
+  value: unknown,
+): NonNullable<UncutConfig[K]> => {
+  if (!configRecord(value)) {
+    throw new Error(`${key} must be an object`);
+  }
+  const fields: readonly string[] = codegenFields[key];
+  for (const [name, entry] of Object.entries(value)) {
+    const location = `${key}[${JSON.stringify(name)}]`;
+    if (!nonemptyString(name)) {
+      throw new Error(`${location} must have a nonempty name`);
+    }
+    if (!configRecord(entry)) {
+      throw new Error(`${location} must be an object`);
+    }
+    for (const field of Object.keys(entry)) {
+      if (field !== "options" && !fields.includes(field)) {
+        throw new Error(`Unknown configuration option: ${location}.${field}`);
+      }
+    }
+    for (const field of fields) {
+      if (
+        !Object.prototype.propertyIsEnumerable.call(entry, field) ||
+        !nonemptyString(entry[field])
+      ) {
+        throw new Error(`${location}.${field} must be a nonempty string`);
+      }
+    }
+  }
+  return value as NonNullable<UncutConfig[K]>;
+};
+
+const pathFields = ["$schema", "dialect", "driver", "schema", "migrations", "decisions"];
+const validate = (value: unknown) => {
   if (!record(value)) {
     throw new Error("Expected a configuration object");
   }
-  for (const key of Object.keys(value)) {
-    if (!["$schema", "dialect", "driver", "schema", "migrations", "decisions"].includes(key)) {
+  let mappers: UncutConfig["mappers"];
+  let generators: UncutConfig["generators"];
+  for (const [key, field] of Object.entries(value)) {
+    if (key === "mappers") {
+      mappers = validateCodegenEntries(key, field);
+      continue;
+    }
+    if (key === "generators") {
+      generators = validateCodegenEntries(key, field);
+      continue;
+    }
+    if (!pathFields.includes(key)) {
       throw new Error(`Unknown configuration option: ${key}`);
     }
-    if (typeof value[key] !== "string" || !value[key].trim()) {
+    if (!nonemptyString(field)) {
       throw new Error(`${key} must be a nonempty string`);
     }
   }
-  return value as UncutConfig;
+  for (const [name, { mapper }] of Object.entries(generators ?? {})) {
+    if (mappers === undefined || !Object.prototype.propertyIsEnumerable.call(mappers, mapper)) {
+      throw new Error(
+        `generators[${JSON.stringify(name)}].mapper references unknown profile ${JSON.stringify(mapper)}`,
+      );
+    }
+  }
+  return { config: value as UncutConfig, generators, mappers };
 };
 
 export type DecisionWriterFlag = "--write-decisions" | "--rewrite-decisions" | "--merge-decisions";
@@ -82,7 +164,9 @@ export async function discoverInitConfigs(cwd: string) {
         }
       } else if (
         record(value) &&
-        ["dialect", "driver", "schema", "migrations", "decisions"].some((key) => key in value)
+        ["dialect", "driver", "schema", "migrations", "decisions", "mappers", "generators"].some(
+          (key) => key in value,
+        )
       ) {
         validate(value);
         found.push(name);
@@ -126,7 +210,7 @@ export const resolveConfig = (
         path.endsWith(".json")
           ? validate(JSON.parse(text))
           : validate((await import(pathToFileURL(path).href)).default);
-      let config: UncutConfig = {};
+      let settings = validate({});
       let directory = cwd;
       let source: ConfigSource | undefined;
       if (options.config !== undefined) {
@@ -141,9 +225,9 @@ export const resolveConfig = (
           source = { manifest, path, text };
           if (manifest) {
             const pkg = JSON.parse(text);
-            config = validate(allowNewConfig && pkg.uncutsql === undefined ? {} : pkg.uncutsql);
+            settings = validate(allowNewConfig && pkg.uncutsql === undefined ? {} : pkg.uncutsql);
           } else {
-            config = await load(path, text);
+            settings = await load(path, text);
           }
         }
         directory = dirname(path);
@@ -153,7 +237,7 @@ export const resolveConfig = (
         const pkg: unknown = pkgText === undefined ? {} : JSON.parse(pkgText);
         if (record(pkg) && "uncutsql" in pkg) {
           source = { manifest: true, path: resolve(cwd, "package.json"), text: pkgText! };
-          config = validate(pkg.uncutsql);
+          settings = validate(pkg.uncutsql);
         } else {
           for (const filename of configNames) {
             const path = resolve(cwd, filename);
@@ -162,11 +246,12 @@ export const resolveConfig = (
               continue;
             }
             source = { manifest: false, path, text };
-            config = await load(path, text);
+            settings = await load(path, text);
             break;
           }
         }
       }
+      const { config, generators, mappers } = settings;
       const select = (key: "dialect" | "driver"): PluginSelection | undefined => {
         const flag = options[key];
         if (flag !== undefined) {
@@ -186,6 +271,22 @@ export const resolveConfig = (
         dialect: select("dialect"),
         directory,
         driver: select("driver"),
+        generators: Object.fromEntries(
+          Object.entries(generators ?? {}).map(([name, entry]) => [
+            name,
+            {
+              ...entry,
+              output: resolve(directory, entry.output),
+              plugin: { directory, specifier: entry.plugin },
+            },
+          ]),
+        ),
+        mappers: Object.fromEntries(
+          Object.entries(mappers ?? {}).map(([name, entry]) => [
+            name,
+            { ...entry, plugin: { directory, specifier: entry.plugin } },
+          ]),
+        ),
         migrations:
           options.migrations === undefined
             ? config.migrations && resolve(directory, config.migrations)
