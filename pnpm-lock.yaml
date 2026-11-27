@@ -314,6 +314,16 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/typescript:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
 packages:
 
   '@cacheable/memory@2.2.0':

@@ -1,0 +1,103 @@
+import type {
+  ApplicationContract,
+  CodegenDiagnostic,
+  ColumnIdentity,
+  TableIdentity,
+} from "@uncutsql/core";
+
+export const typeScriptApplicationContract = {
+  id: "@uncutsql/typescript",
+  version: 1,
+} as const satisfies ApplicationContract;
+
+/** An opaque type-only import. Use "default" for a default export. */
+export interface TypeScriptImportReference {
+  readonly exportName: string;
+  readonly moduleSpecifier: string;
+}
+
+type TypeScriptNonNullValueAtom =
+  | {
+      /** The base is the non-null domain for this use of the brand. */
+      readonly base: TypeScriptNonNullValueType;
+      readonly identity: string;
+      readonly kind: "brand";
+    }
+  | { readonly kind: "binary"; readonly name: "Uint8Array" }
+  | { readonly kind: "date"; readonly name: "Date" }
+  | { readonly kind: "external"; readonly reference: TypeScriptImportReference }
+  | { readonly kind: "literal"; readonly value: boolean | number | string | bigint }
+  | { readonly id: string; readonly kind: "named" }
+  | { readonly kind: "primitive"; readonly name: "bigint" | "boolean" | "number" | "string" };
+
+type TypeScriptNull = { readonly kind: "null" };
+type TypeScriptUnion<Member> = {
+  readonly kind: "union";
+  readonly members: readonly [Member, Member, ...Member[]];
+};
+
+/** A non-null value atom or a union of non-null atoms. */
+export type TypeScriptNonNullValueType =
+  | TypeScriptNonNullValueAtom
+  | TypeScriptUnion<TypeScriptNonNullValueAtom>;
+
+type TypeScriptValueAtom = TypeScriptNonNullValueAtom | TypeScriptNull;
+
+/** A value may be NULL through a null atom. Omission belongs to the operation. */
+export type TypeScriptValueType = TypeScriptValueAtom | TypeScriptUnion<TypeScriptValueAtom>;
+
+export interface TypeScriptNamedType {
+  /** Stable schema-local identity used by named references. */
+  readonly id: string;
+  /** Suggested declaration name. Consumers can allocate an equivalent alias. */
+  readonly name: string;
+  readonly value: TypeScriptNonNullValueType;
+}
+
+type TypeScriptWrite<Omission extends "allowed" | "required"> =
+  | { readonly allowed: false }
+  | {
+      readonly allowed: true;
+      readonly omission: Omission;
+      readonly value: TypeScriptValueType;
+    };
+
+export type TypeScriptInsert = TypeScriptWrite<"allowed" | "required">;
+export type TypeScriptUpdate = TypeScriptWrite<"allowed">;
+
+export interface TypeScriptColumn {
+  readonly identity: ColumnIdentity;
+  readonly insert: TypeScriptInsert;
+  /** The application property key, preserving the original SQL column name in v1. */
+  readonly propertyName: string;
+  readonly select: TypeScriptValueType;
+  readonly update: TypeScriptUpdate;
+}
+
+export interface TypeScriptTable {
+  readonly columns: readonly TypeScriptColumn[];
+  readonly identity: TableIdentity;
+  readonly kind: "table";
+  /** The application property key, preserving the original SQL table name in v1. */
+  readonly propertyName: string;
+  readonly status: "mapped";
+}
+
+export interface TypeScriptUnsupportedRelation {
+  /** Original SQL column names when known. */
+  readonly columnNames?: readonly string[];
+  readonly identity: TableIdentity;
+  readonly kind: "table" | "view";
+  /** Original SQL relation name for diagnostics. */
+  readonly name: string;
+  readonly status: "unresolved" | "unsupported";
+}
+
+export type TypeScriptRelation = TypeScriptTable | TypeScriptUnsupportedRelation;
+
+export interface TypeScriptApplicationSchema {
+  readonly contract: typeof typeScriptApplicationContract;
+  readonly diagnostics: readonly CodegenDiagnostic[];
+  readonly namedTypes: readonly TypeScriptNamedType[];
+  readonly relations: readonly TypeScriptRelation[];
+}
