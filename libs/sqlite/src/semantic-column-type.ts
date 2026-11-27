@@ -46,6 +46,13 @@ const typeNames = (name: string) => {
   return { affinity: leadingQuote?.slice(1, -1) ?? name, standard: name };
 };
 
+// SQLite strips an unquoted trailing GENERATED ALWAYS from the type span.
+const normalizedDeclaration = (dataType: string | null) =>
+  uppercaseAscii(dataType ?? "").replace(/(?:^|[\t\n\f\r ]+)GENERATED[\t\n\f\r ]+ALWAYS$/, "");
+
+export const isIntegerDeclaration = (dataType: DatabaseColumn["dataType"]): boolean =>
+  typeof dataType === "string" && typeNames(normalizedDeclaration(dataType)).standard === "INTEGER";
+
 /** Resolve the declaration and table mode. Key-specific restrictions are composed separately. */
 export const resolveColumnType = (
   { dataType }: Pick<DatabaseColumn, "dataType">,
@@ -55,11 +62,7 @@ export const resolveColumnType = (
   if (dataType !== null && typeof dataType !== "string") {
     return unresolved;
   }
-  // SQLite strips an unquoted trailing GENERATED ALWAYS from the type span.
-  const declaration = uppercaseAscii(dataType ?? "").replace(
-    /(?:^|[\t\n\f\r ]+)GENERATED[\t\n\f\r ]+ALWAYS$/,
-    "",
-  );
+  const declaration = normalizedDeclaration(dataType);
   const { affinity, standard } = typeNames(declaration);
   if (options["sqlite:STRICT"] === true) {
     if (standard === "ANY") {
