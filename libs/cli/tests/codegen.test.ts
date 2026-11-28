@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Effect, Result } from "effect";
 
 import { generateCode } from "../src/api.ts";
 import type { CodegenOptions, UncutConfig } from "../src/api.ts";
+
+const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 
 const fixture = async (t: TestContext) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-codegen-"));
@@ -26,8 +29,8 @@ const fixture = async (t: TestContext) => {
     export const calls = [];
     export const inputs = [];
     export const contract = { id: "fixture/application", version: 1 };
-    export const warning = code => ({ code, message: code, severity: "warning",
-      subjects: [{ kind: "relation", identity: { name: "fixture_table" } }] });`,
+    export const warning = (code, message = code) => ({ code, message, severity: "warning",
+      subjects: [{ kind: "relation", identity: { catalog: "fixture_catalog", name: "fixture_table" } }] });`,
   );
   put(
     "dialect.mjs",
@@ -83,13 +86,18 @@ const fixture = async (t: TestContext) => {
         inputs.push(input);
         if (file === "fail") return Effect.fail(new CodegenError({
           code: "fixture-failed", message: "fixture rendering failed", path: "file",
-          diagnostics: [warning("rendering-warning")]
+          diagnostics: [{ ...warning("rendering-warning"), subjects: [{
+            kind: "column", identity: {
+              table: { catalog: "fixture_catalog", schema: "fixture_schema", name: "fixture_table" },
+              key: "fixture_column"
+            }
+          }] }]
         }));
         if (file === "diagnostic") return Effect.succeed({
           artifacts: [], diagnostics: [{ ...warning("fixture-fatal"), severity: "error" }]
         });
         return Effect.succeed({
-          diagnostics: [warning(file)], artifacts: [{ content: input.text, path: file }]
+          diagnostics: [warning(file, input.text)], artifacts: [{ content: input.text, path: file }]
         });
       }
     };`,
@@ -132,7 +140,13 @@ const fixture = async (t: TestContext) => {
   );
   const run = (options?: CodegenOptions, stdin = Readable.from(["stdin"])) =>
     generateCode({ config: "./project/settings.json", ...options }, cwd, stdin);
-  return { calls, configure, inputs, project, put, run, settings };
+  const invoke = (args: string[], input = "") =>
+    spawnSync(process.execPath, [cli, "--config", "./project/settings.json", ...args], {
+      cwd,
+      encoding: "utf8",
+      input,
+    });
+  return { calls, configure, inputs, invoke, project, put, run, settings };
 };
 
 test("codegen returns all artifacts and warnings with one semantic resolution and one mapping per named profile", async (t) => {
@@ -182,7 +196,7 @@ test("codegen returns all artifacts and warnings with one semantic resolution an
   for (const diagnostic of diagnostics) {
     assert.equal(diagnostic.severity, "warning");
     assert.deepEqual(diagnostic.subjects, [
-      { identity: { name: "fixture_table" }, kind: "relation" },
+      { identity: { catalog: "fixture_catalog", name: "fixture_table" }, kind: "relation" },
     ]);
   }
   assert.ok(!readdirSync(f.project).includes("out"));
@@ -337,4 +351,95 @@ test("codegen reports plugin-owned option errors and retains structured generati
       assert.equal(error.diagnostics?.[0]?.severity, "error");
     }
   }
+});
+
+test("CLI codegen reads config-relative schema parts and runs all configured generators", async (t) => {
+  const f = await fixture(t);
+  mkdirSync(join(f.project, "parts/sub"), { recursive: true });
+  f.put("parts/sub/z.uncut.sql", "nested");
+  f.put("parts/a.uncut.sql", "top");
+  f.put("parts/ignored.sql", "ignored");
+  f.configure({ schema: "./parts" });
+
+  const result = f.invoke(["codegen"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(result.stderr.trimEnd().split("\n"), [
+    'Warning [resolved] Dialect "fixture-dialect": resolved ("fixture_catalog"."fixture_table")',
+    'Warning [mapped] Mapper profile "primary": mapped ("fixture_catalog"."fixture_table")',
+    'Warning [first.txt] Generator "first": primary:top,nested ("fixture_catalog"."fixture_table")',
+    'Warning [second.txt] Generator "second": primary:top,nested ("fixture_catalog"."fixture_table")',
+    'Warning [mapped] Mapper profile "secondary": mapped ("fixture_catalog"."fixture_table")',
+    'Warning [third.txt] Generator "third": secondary:top,nested ("fixture_catalog"."fixture_table")',
+  ]);
+  assert.ok(!readdirSync(f.project).includes("out"));
+});
+
+test("CLI codegen selects one generator and accepts stdin and a dialect override", async (t) => {
+  const f = await fixture(t);
+  f.configure({
+    dialect: "./must-not-load.mjs",
+    generators: {
+      first: f.settings.generators.first,
+      third: { ...f.settings.generators.third, plugin: "./must-not-load.mjs" },
+    },
+    schema: "./missing.sql",
+  });
+
+  const result = f.invoke(
+    ["--dialect=./project/dialect.mjs", "codegen", "first", "--schema", "-"],
+    "from stdin",
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Generator "first": primary:from stdin/);
+  assert.doesNotMatch(result.stderr, /Generator "third"|Mapper profile "secondary"/);
+  assert.ok(!readdirSync(f.project).includes("out"));
+});
+
+test("CLI lists codegen in help and reports invalid invocations as usage errors", async (t) => {
+  const f = await fixture(t);
+  const rootHelp = f.invoke(["--help"]);
+  assert.equal(rootHelp.status, 0, rootHelp.stderr);
+  assert.match(rootHelp.stdout, /codegen\s+Run configured code generators/);
+  const help = f.invoke(["codegen", "--help"]);
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, "");
+  assert.match(help.stdout, /uncutsql codegen \[flags\] \[<generator>\]/);
+  assert.match(help.stdout, /--schema/);
+
+  for (const args of [
+    ["codegen", "first", "second"],
+    ["codegen", "--check"],
+  ]) {
+    const result = f.invoke(args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Usage:.*uncutsql codegen/);
+  }
+});
+
+test("CLI codegen reports selection and qualified generation failures with exit status 1", async (t) => {
+  const f = await fixture(t);
+  const unknown = f.invoke(["codegen", "unknown"]);
+  assert.equal(unknown.status, 1, unknown.stderr);
+  assert.equal(unknown.stdout, "");
+  assert.match(unknown.stderr, /Unknown generator "unknown"/);
+
+  f.configure({
+    generators: {
+      first: f.settings.generators.first,
+      second: { ...f.settings.generators.second, options: "fail" },
+    },
+  });
+  const failure = f.invoke(["codegen"]);
+  assert.equal(failure.status, 1, failure.stderr);
+  assert.equal(failure.stdout, "");
+  assert.match(failure.stderr, /^Generator "second": fixture rendering failed\n/);
+  assert.match(
+    failure.stderr,
+    /Warning \[rendering-warning\].*"fixture_catalog"\."fixture_schema"\."fixture_table"\."fixture_column"/,
+  );
+  assert.doesNotMatch(failure.stderr, /Usage:/);
+  assert.ok(!readdirSync(f.project).includes("out"));
 });

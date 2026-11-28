@@ -3,6 +3,7 @@ import { CliConfig, CliError, CliOutput, Command, CommandSpec, GlobalFlag } from
 
 import manifest from "../package.json" with { type: "json" };
 import { normalizeArguments } from "./arguments.ts";
+import { codegen } from "./commands/codegen.ts";
 import { decisions, diff, diffAgainstLock, migration } from "./commands/comparison.ts";
 import { adopt, apply, compact, down, extract, up } from "./commands/database.ts";
 import { generate } from "./commands/generate.ts";
@@ -18,6 +19,7 @@ const registered = [
   format,
   verify,
   generate,
+  codegen,
   diff,
   decisions,
   migration,

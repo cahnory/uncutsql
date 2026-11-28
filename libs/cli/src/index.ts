@@ -2,8 +2,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Result } from "effect";
 
-import { MigrationDecisionError } from "@uncutsql/core";
+import { CodegenError, MigrationDecisionError } from "@uncutsql/core";
 
+import { formatCodegenDiagnostic } from "./commands/codegen.ts";
 import { UsageError } from "./config.ts";
 import { runCommands } from "./router.ts";
 
@@ -14,6 +15,11 @@ const result = await Effect.runPromise(Effect.result(program));
 if (Result.isFailure(result)) {
   const error = result.failure;
   process.stderr.write(`${error.message}\n`);
+  if (error instanceof CodegenError) {
+    for (const diagnostic of error.diagnostics ?? []) {
+      process.stderr.write(`  ${formatCodegenDiagnostic(diagnostic)}\n`);
+    }
+  }
   if (error instanceof UsageError) {
     process.stderr.write(`\nUsage: ${error.usage ?? "uncutsql --help"}\n`);
   }

@@ -42,7 +42,7 @@ export interface CodegenWorkflowResult {
   readonly outputs: readonly GeneratedOutput[];
 }
 
-const describe = ({ name, stage }: DiagnosticSource) =>
+export const describe = ({ name, stage }: DiagnosticSource) =>
   `${stage === "mapper" ? "Mapper profile" : stage === "generator" ? "Generator" : "Dialect"} ${JSON.stringify(name)}`;
 
 const contextualize = (context: string, code: string) => (cause: Error) => {
