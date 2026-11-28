@@ -1,6 +1,7 @@
 import type {
   DatabaseColumn,
   DatabaseTable,
+  SchemaValue,
   SemanticColumn,
   SemanticFact,
   SemanticKey,
@@ -16,16 +17,76 @@ const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
 const conditional = (reason: string) => ({ reason, status: "conditional" }) as const;
 const unknown = { status: "unknown" } as const;
 
-const resolveDefault = (column: DatabaseColumn): SemanticColumn["default"] => {
+const expressionNode = (value: SchemaValue | undefined) =>
+  typeof value === "object" && value !== null && "kind" in value ? value : undefined;
+
+// These defaults yield a non-NULL value without evaluating general SQL expressions.
+const defaultStorage = (value: NonNullable<ReturnType<typeof expressionNode>>) => {
+  switch (value.kind) {
+    case "StringLiteral":
+      return typeof value.value === "string" ? "text" : undefined;
+    case "KeywordLiteral":
+      return value.value === "CURRENT_DATE" ||
+        value.value === "CURRENT_TIME" ||
+        value.value === "CURRENT_TIMESTAMP"
+        ? "text"
+        : undefined;
+    case "BlobLiteral":
+      return typeof value.value === "string" && /^(?:[0-9a-f]{2})*$/i.test(value.value)
+        ? "binary"
+        : undefined;
+    case "NumericLiteral":
+    case "UnaryExpression": {
+      const signed = value.kind === "UnaryExpression";
+      if (signed && value.operator !== "+" && value.operator !== "-") {
+        return undefined;
+      }
+      const operand = signed ? expressionNode(value.operand) : value;
+      if (
+        operand?.kind !== "NumericLiteral" ||
+        typeof operand.value !== "string" ||
+        !/^[0-9](?:_?[0-9])*$/.test(operand.value)
+      ) {
+        return undefined;
+      }
+      const digits = operand.value.replaceAll("_", "").replace(/^0+/, "") || "0";
+      // Out-of-range decimal integers may become REAL. Keep their policy conditional.
+      const limit =
+        signed && value.operator === "-" ? "9223372036854775808" : "9223372036854775807";
+      return digits.length < limit.length || (digits.length === limit.length && digits <= limit)
+        ? "integer"
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+};
+
+const resolveDefault = (
+  column: DatabaseColumn,
+  type: SemanticColumn["type"],
+): { kind: SemanticColumn["default"]; usable: boolean } => {
   const constraint = column.constraints.findLast(({ kind }) => kind === "Default");
   if (!constraint) {
-    return known("none");
+    return { kind: known("none"), usable: false };
   }
-  const { value } = constraint.properties;
-  if (typeof value !== "object" || value === null || !("kind" in value)) {
-    return unknown;
+  const value = expressionNode(constraint.properties.value);
+  if (!value) {
+    return { kind: unknown, usable: false };
   }
-  return known(value.kind === "NullLiteral" ? "null" : "expression");
+  if (value.kind === "NullLiteral") {
+    return { kind: known("null"), usable: false };
+  }
+
+  const storage = defaultStorage(value);
+  const declared = type.declared.status === "known" ? type.declared.value?.kind : undefined;
+  const usable =
+    storage !== undefined &&
+    type.enforcement.status === "known" &&
+    (type.enforcement.value !== "enforced" ||
+      declared === storage ||
+      (storage === "integer" && (declared === "text" || declared === "real")));
+  return { kind: known("expression"), usable };
 };
 
 const resolveComputed = (column: DatabaseColumn): SemanticColumn["computed"] => {
@@ -45,24 +106,31 @@ type WritePolicies = Pick<SemanticColumn, "insert" | "update">;
 const resolveWrites = (
   notNull: boolean,
   replaceNull: boolean,
-  defaultValue: SemanticColumn["default"],
+  { kind: defaultValue, usable }: ReturnType<typeof resolveDefault>,
 ): WritePolicies => {
-  const omission: SemanticColumn["insert"]["omission"] =
-    defaultValue.status !== "known"
-      ? unknown
-      : defaultValue.value === "expression"
-        ? conditional("Omission depends on the default expression evaluating to a permitted value.")
-        : known(notNull ? "required" : "allowed");
+  let omission: SemanticColumn["insert"]["omission"] = known(
+    usable || !notNull ? "allowed" : "required",
+  );
   let explicitNull: SemanticColumn["update"]["explicitNull"] = known(
     notNull ? "rejected" : "accepted",
   );
-  if (notNull && replaceNull) {
-    if (defaultValue.status !== "known") {
+  if (defaultValue.status !== "known") {
+    omission = unknown;
+    if (notNull && replaceNull) {
       explicitNull = unknown;
-    } else if (defaultValue.value === "expression") {
-      explicitNull = conditional(
-        "NOT NULL ON CONFLICT REPLACE depends on the default expression yielding a permitted non-NULL value.",
+    }
+  } else if (defaultValue.value === "expression") {
+    if (!usable) {
+      omission = conditional(
+        "Omission depends on the default expression evaluating to a permitted value.",
       );
+    }
+    if (notNull && replaceNull) {
+      explicitNull = usable
+        ? known("generates-value")
+        : conditional(
+            "NOT NULL ON CONFLICT REPLACE depends on the default expression yielding a permitted non-NULL value.",
+          );
     }
   }
   return {
@@ -106,7 +174,8 @@ export const resolveTableColumns = (
     const notNullConstraint = column.constraints.findLast(({ kind }) => kind === "NotNull");
     const notNull =
       rowid || notNullConstraint !== undefined || (strictPrimary && primary.includes(column.key));
-    const defaultValue = resolveDefault(column);
+    const type = rowid ? rowidColumnType : resolveColumnType(column, table.options);
+    const defaultValue = resolveDefault(column, type);
     const computed = resolveComputed(column);
     const generated = computed.status === "known" && computed.value !== null;
     const writes = generated
@@ -121,13 +190,13 @@ export const resolveTableColumns = (
 
     return {
       computed,
-      default: defaultValue,
+      default: defaultValue.kind,
       identity: { key: column.key, table: table.identity },
       identityGeneration: known(rowid ? "by-default" : "none"),
       insert: writes.insert,
       name: column.name,
       readNullable: known(!notNull),
-      type: rowid ? rowidColumnType : resolveColumnType(column, table.options),
+      type,
       update: writes.update,
     };
   });

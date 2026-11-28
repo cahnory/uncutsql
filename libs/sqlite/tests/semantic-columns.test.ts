@@ -225,6 +225,73 @@ for (const [definition, defaultKind, omitted, explicitNull] of [
   });
 }
 
+for (const [declaration, expression, mode, storage] of [
+  ["TEXT", "CURRENT_TIMESTAMP", "", "text"],
+  ["TEXT", "(CURRENT_TIME)", " STRICT", "text"],
+  ["ANY", "CURRENT_DATE", " STRICT", "text"],
+  ["INTEGER", "'draft'", "", "text"],
+  ["TEXT", "'it''s ready'", " STRICT", "text"],
+  ["BLOB", "X'0102'", " STRICT", "blob"],
+  ["INT", "+9_223_372_036_854_775_807", " STRICT", "integer"],
+  ["INT", "-9223372036854775808", " STRICT", "integer"],
+  ["REAL", "4", " STRICT", "real"],
+  ["TEXT", "7", " STRICT", "text"],
+] as const) {
+  test(`omission and NULL replacement with ${declaration} DEFAULT ${expression}${mode}`, () => {
+    const sql = `CREATE TABLE t (value ${declaration} NOT NULL ON CONFLICT REPLACE DEFAULT ${expression})${mode}`;
+    const [column] = resolve(sql);
+    assert.deepEqual(column!.default, known("expression"));
+    assert.deepEqual(column!.insert.omission, known("allowed"));
+    assert.deepEqual(column!.insert.explicitNull, known("generates-value"));
+    assert.deepEqual(column!.update.explicitNull, known("generates-value"));
+    using database = new DatabaseSync(":memory:");
+    database.exec(sql);
+    const read = database.prepare("SELECT typeof(value) AS storage FROM t");
+    for (const statement of [
+      "INSERT INTO t DEFAULT VALUES",
+      "DELETE FROM t; INSERT INTO t VALUES (NULL)",
+      "UPDATE t SET value = NULL",
+    ]) {
+      database.exec(statement);
+      assert.equal(read.get()!.storage, storage);
+    }
+  });
+}
+
+test("a usable timestamp default allows omission independently of explicit NULL", () => {
+  const sql =
+    "CREATE TABLE t (created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, seen_at TEXT DEFAULT CURRENT_TIMESTAMP) STRICT";
+  const [created, seen] = resolve(sql);
+  assert.deepEqual(created!.insert.omission, known("allowed"));
+  assert.deepEqual(created!.insert.explicitNull, known("rejected"));
+  assert.deepEqual(seen!.insert.omission, known("allowed"));
+  assert.deepEqual(seen!.insert.explicitNull, known("accepted"));
+  using database = new DatabaseSync(":memory:");
+  database.exec(sql);
+  database.exec("INSERT INTO t (seen_at) VALUES (NULL)");
+  assert.equal(
+    database.prepare("SELECT typeof(created_at) AS storage FROM t WHERE seen_at IS NULL").get()!
+      .storage,
+    "text",
+  );
+  assert.throws(() => database.exec("INSERT INTO t (created_at) VALUES (NULL)"), /NOT NULL/);
+});
+
+for (const declaration of [
+  "INT DEFAULT CURRENT_DATE",
+  "INT DEFAULT 9223372036854775808",
+  "TEXT DEFAULT X'01'",
+]) {
+  test(`incompatible STRICT default remains conditional for ${declaration}`, () => {
+    const sql = `CREATE TABLE t (value ${declaration}) STRICT`;
+    const [value] = resolve(sql);
+    assert.equal(value!.insert.omission.status, "conditional");
+    using database = new DatabaseSync(":memory:");
+    database.exec(sql);
+    assert.throws(() => database.exec("INSERT INTO t DEFAULT VALUES"), /cannot store/);
+  });
+}
+
 test("omission can fail STRICT type enforcement even on a nullable column", () => {
   const sql = "CREATE TABLE t (value INT DEFAULT ('word')) STRICT";
   const [value] = resolve(sql);
