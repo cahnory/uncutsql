@@ -10,14 +10,14 @@ const brandImport: TypeScriptImportReference = {
   moduleSpecifier: "@uncutsql/typescript",
 };
 
-const quote = (value: string): string =>
+export const quote = (value: string): string =>
   JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
 const importKey = ({ exportName, moduleSpecifier }: TypeScriptImportReference): string =>
   JSON.stringify([moduleSpecifier, exportName]);
 
 // Compare UTF-16 code units so allocation is independent of the host locale.
-const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export const allocateAlias = (suggestion: string, used: Set<string>): string => {
   // Uppercase or prefix the first character to avoid TypeScript keywords.

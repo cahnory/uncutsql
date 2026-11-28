@@ -7,13 +7,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CodegenError } from "@uncutsql/core";
+import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type {
   TypeScriptColumn,
   TypeScriptNamedType,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-import { renderColumnTypes } from "../src/index.ts";
+import { renderColumnTypes, renderDatabaseModule } from "../src/index.ts";
 
 const string = { kind: "primitive", name: "string" } as const;
 const number = { kind: "primitive", name: "number" } as const;
@@ -142,7 +143,21 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
     column("reviewer", nullableAccount, omittable(nullableAccount), omittable(nullableAccount)),
     column("external", opaque, omittable(opaque), omittable(opaque)),
   ];
-  const output = renderColumnTypes([{ id: "account", name: "AccountId", value: account }], columns);
+  const moduleFor = (tableName: string) =>
+    renderDatabaseModule({
+      contract: typeScriptApplicationContract,
+      diagnostics: [],
+      namedTypes: [{ id: "account", name: "AccountId", value: account }],
+      relations: [
+        {
+          columns,
+          identity: { name: tableName },
+          kind: "table",
+          propertyName: tableName,
+          status: "mapped",
+        },
+      ],
+    });
   const directory = mkdtempSync(join(tmpdir(), "uncutsql-kysely-columns-"));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   symlinkSync(
@@ -150,27 +165,22 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
     join(directory, "node_modules"),
     "dir",
   );
-  writeFileSync(
-    join(directory, "columns.mts"),
-    [
-      ...output.imports,
-      ...output.namedTypes,
-      "export interface Accounts {",
-      ...columns.map(({ propertyName }, index) => `  ${propertyName}: ${output.columns[index]};`),
-      "}",
-    ].join("\n") + "\n",
-  );
+  writeFileSync(join(directory, "columns.mts"), moduleFor("accounts"));
+  writeFileSync(join(directory, "other.mts"), moduleFor("other accounts"));
   writeFileSync(join(directory, "opaque.mts"), 'export type Generated = "external";\n');
   writeFileSync(
     join(directory, "consumer.mts"),
     `
 import type { Brand } from "@uncutsql/typescript";
 import type { ColumnType, Insertable, Kysely, Selectable, Updateable } from "kysely";
-import type { AccountId, Accounts } from "./columns.mjs";
+import type { AccountId, AccountsTable as Accounts, DB } from "./columns.mjs";
 
 declare const id: Brand<number, '["explicit","billing","account"]'>;
 declare const wrongId: Brand<number, '["explicit","billing","customer"]'>;
-declare const db: Kysely<{ accounts: Accounts }>;
+import type { DB as OtherDB } from "./other.mjs";
+declare const other: Selectable<OtherDB["other accounts"]>;
+declare const db: Kysely<DB>;
+db.updateTable("accounts").set({ id: other.id });
 declare const row: Selectable<Accounts>;
 const parent: AccountId | null = row.parent;
 const updatedAt: Date = row.updatedAt;

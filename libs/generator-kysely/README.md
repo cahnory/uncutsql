@@ -19,6 +19,14 @@ binding names for other declarations in the module. The renderer uses plain
 types, `Generated`, `GeneratedAlways` and `ColumnType` to preserve the supplied
 select and write types. The operation encoding is tested against Kysely 0.29.5.
 
+`renderDatabaseModule(schema)` returns a complete TypeScript module with a
+generated-file header, exported table interfaces and an exported `DB` interface.
+It sorts mapped tables and columns by application property key, and skips
+unmapped relations. Diagnostics for skipped relations are available on the
+input schema. Duplicate keys produce qualified errors. A literal table name
+containing `.` or `as` also produces an error because Kysely parses those
+sequences as qualification or aliasing.
+
 Kysely treats an insert type that admits `null` as omittable. The renderer
 raises a qualified error for required nullable inserts and for required inserts
 whose opaque type prevents proving requiredness, including through named
