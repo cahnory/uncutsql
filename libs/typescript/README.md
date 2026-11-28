@@ -127,6 +127,12 @@ column override can request a brand with `true`, opt out with `false`, or supply
 a stable identity key with `{ "key": "account" }`. A namespace and column
 brand requests require global branding.
 
+The named `mapper` plugin runs value mapping and brand resolution together.
+Single-column primary keys receive a brand. A foreign key inherits the
+referenced identity through chains and shared primary/foreign keys. Composite
+membership alone leaves the component types plain. Cycles need an unambiguous
+root. Conflicting roots and incompatible mapped bases carry column diagnostics.
+
 ## Brand identity
 
 Install `@uncutsql/typescript` where generated types are consumed. Consumers
@@ -158,3 +164,7 @@ database existence.
 pnpm --filter @uncutsql/typescript check
 pnpm --filter @uncutsql/typescript build
 ```
+
+## Roadmap
+
+- [x] TypeScript mapping profiles, operation types and canonical key brands. See the [code generation milestones](../../ROADMAP.codegen.md).

@@ -259,6 +259,8 @@ The generated `uncutsql.lock.json` is managed by the CLI and has no editor schem
 
 ## Roadmap
 
+- [x] Schema-only codegen, file publication and CI check mode. See the [code generation milestones](../../ROADMAP.codegen.md).
+
 - [x] Bound concurrent migration-file reads during apply.
 - [x] Reconcile the decision-review documentation with verified behavior.
 - [x] Verify diff, lock-backed generation, apply and drift checks for schemas containing views.

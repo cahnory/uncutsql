@@ -66,6 +66,10 @@ Column declarations and CAST targets now accept contextual keywords and single-q
 
 SQLite rebuilds now recognize single-quoted `INTEGER` rowid aliases regardless of case. Native SQLite tests verify explicit rowid preservation for aliased keys and independent rowids for inline `PRIMARY KEY DESC`.
 
+## Code generation
+
+SQLite schema-only generation for Kysely is complete. The TypeScript mapper resolves operation types and key brands, and the CLI publishes or checks generated files. The [code generation roadmap](ROADMAP.codegen.md) records the milestones and release verification. See the [quick start](docs/codegen.md) to run the multipart example.
+
 ## VS Code support
 
 The [VS Code extension](apps/vscode/README.md) reports parser errors, shows declarations and explicit columns in Outline, and resolves foreign key table and column definitions across the configured SQLite schema. The providers use an editor-independent language service.

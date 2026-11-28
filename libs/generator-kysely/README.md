@@ -42,3 +42,7 @@ references. In object-form updates, Kysely skips properties set to `undefined`.
 pnpm --filter @uncutsql/generator-kysely check
 pnpm --filter @uncutsql/generator-kysely build
 ```
+
+## Roadmap
+
+- [x] Kysely plugin, deterministic DB interfaces and strict consumer verification. See the [code generation milestones](../../ROADMAP.codegen.md).

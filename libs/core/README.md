@@ -128,6 +128,8 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 
 ## Roadmap
 
+- [x] Semantic schema and versioned mapper/generator contracts. See the [code generation milestones](../../ROADMAP.codegen.md).
+
 - [x] Represent views in serializable database snapshots, validate restored snapshots, and describe view changes in the diff and logical plan.
 - [x] Represent trigger snapshots, validate restored models and lower trigger diffs to logical procedures.
 

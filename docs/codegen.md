@@ -1,0 +1,99 @@
+# Generate Kysely types from a SQLite schema
+
+The CLI reads your desired SQL schema and writes a type-only TypeScript module exporting `DB`. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
+
+## Quick start
+
+From this repository, run the schema-only example with the workspace packages.
+
+```sh
+pnpm install
+pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen db
+pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen db --check
+```
+
+The generated file is `apps/demo/examples/codegen/generated/database.ts`. To use the same setup in another project, install matching builds of `@uncutsql/cli`, `@uncutsql/sqlite` and `@uncutsql/generator-kysely` as development dependencies. Install `@uncutsql/typescript` for the mapper and its public brand declaration, and `kysely` for the query types. This implementation is tested with Kysely 0.29.5.
+
+Create `schema/accounts.uncut.sql`.
+
+```sql
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+```
+
+Save this as `uncutsql.config.json`.
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "schema": "./schema",
+  "mappers": {
+    "app": { "plugin": "@uncutsql/typescript" }
+  },
+  "generators": {
+    "db": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "app",
+      "output": "./generated"
+    }
+  }
+}
+```
+
+Run `uncutsql codegen` in the project. Import the result into code that uses your configured Kysely instance.
+
+```ts
+import type { Kysely } from "kysely";
+
+import type { DB } from "./generated/database.js";
+
+export function addAccount(db: Kysely<DB>, email: string) {
+  return db.insertInto("accounts").values({ email }).returning("id").executeTakeFirstOrThrow();
+}
+```
+
+Here SQLite supplies the ID and timestamp on insert. The selected ID has the account brand. A single-column foreign key referencing it accepts that same brand. A different key brand or an ordinary number produces a TypeScript error. Use returned IDs directly. For external input, validate the underlying representation and establish its identity at the application boundary. Checking that a row exists requires a database lookup.
+
+## Profiles and schema inputs
+
+The CLI discovers `package.json` configuration before standalone config files. Use `--config` to select a file explicitly. Plugin paths, configured schema paths and output roots resolve relative to the config. Command-line paths resolve from the working directory. Use `--schema -` for stdin. A schema directory collects regular `*.uncut.sql` files recursively in sorted order.
+
+Each selected mapper profile runs once, even when several generators use it. Mapper defaults use conventional SQLite storage expectations, JavaScript numbers for integers and reals, strings for text and `Uint8Array` for blobs. Dynamic SQLite tables can store values outside their declared affinities. Choose `"mode": "conservative"` to map possible storage types. Choose `"runtime": "bigint"` when your driver reads integers as bigint. JavaScript numbers lose integer precision outside their safe range.
+
+Mapper settings take precedence in this order, from lowest to highest: built-in defaults, runtime profile, profile-wide options, qualified column overrides. For example, set the mapper's `options` to `{ "branding": false }` for plain keys. A scoped brand override can supply a stable key across schema renames. Explicit type overrides can select different representations for reads, inserts and updates. The mapper preserves DB nullability, required inputs, computed-column write restrictions and permissions. A nullable FK admits null separately from its non-null brand. Kysely treats a nullable insert as omittable, so the generator reports an error if the mapped contract requires a nullable field on every insert. See the [mapper options and runtime assumptions](../libs/typescript/README.md) and [Kysely operation encodings](../libs/generator-kysely/README.md).
+
+## Diagnostics and CI
+
+Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.
+
+```sh
+uncutsql codegen db          # publish the named generator
+uncutsql codegen --check     # check every configured output
+```
+
+Use the second command after checking generated files into your application repository. Missing or different bytes exit 1 and report paths. A current file keeps its timestamp. The CLI preflights all selected outputs and protects schema inputs, config, migration locations and unowned files. A later I/O error lists written and pending files. Correct the error and rerun generation. Remove obsolete generated files manually after review. Invalid CLI usage exits 2.
+
+## Extend the pipeline
+
+A dialect supplies `resolveSemanticSchema` for a structural database schema. It owns facts such as nullability and key relationships. A mapper consumes those facts and supplies a versioned application contract. A generator consumes that contract and returns relative artifacts. The CLI owns configuration, plugin loading and publication. The [core plugin contracts](../libs/core/README.md#code-generation-extension-contracts) describe the named exports, option decoders and Effect error channels.
+
+For example, compose the public plugins with a synthetic empty semantic schema. This runs the same mapper and generator in memory.
+
+```ts
+import { Effect } from "effect";
+
+import { generator } from "@uncutsql/generator-kysely";
+import { mapper } from "@uncutsql/typescript";
+
+const output = await Effect.runPromise(
+  Effect.gen(function* () {
+    const mapped = yield* mapper.map({ relations: [] }, {});
+    return yield* generator.generate(mapped.schema, { fileName: "types/db.ts" });
+  }),
+);
+```
+
+A compatible generator declares an input descriptor such as `{ id: "@uncutsql/typescript", versions: [1] }`, checks its input with `decodeTypeScriptApplicationSchema`, and decodes its own target options. Reuse mapped property names, operation types and named brand references. For CLI publication, start each artifact with the public `generatedFileHeader` from `@uncutsql/core` followed by a newline. The [multipart example](../apps/demo/examples/codegen/uncutsql.config.json) uses two profiles and one generator package.

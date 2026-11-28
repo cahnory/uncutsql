@@ -25,6 +25,23 @@ pnpm demo:cli migration examples/schema.sql examples/schema-next.sql
 to that directory. `pnpm cli` remains the generic CLI running from your current
 working directory; it does not implicitly choose the demo's config.
 
+## Generate Kysely interfaces
+
+The schema-only example declares accounts in a STRICT table and orders in a
+dynamic table. It includes required inputs, a nullable reviewer FK, a generated
+display name, a timestamp default and a view with an omission diagnostic.
+
+```sh
+pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen
+pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen --check
+node apps/demo/examples/codegen/exercise.ts
+```
+
+The two modules in `examples/codegen/generated` use the default brand policy and
+a plain-key profile. Generation only reads the desired schemas. The separate
+exercise compiles Kysely queries and executes them against an in-memory SQLite
+database. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
+
 ## Try a multipart schema
 
 The multipart example splits the same baseline into `users.uncut.sql` and

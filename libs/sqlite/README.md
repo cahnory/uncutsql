@@ -189,6 +189,8 @@ Coverage is evidence for the implemented subset, not an exhaustive conformance s
 
 ## Roadmap
 
+- [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).
+
 1. Trigger snapshots and migration lowering now cover table and view owners, including partial logical plans.
 2. Extend contextual keyword and legacy quoting compatibility. The lexical and query checklists track individual syntax features.
 
