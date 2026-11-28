@@ -203,9 +203,18 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
+      '@uncutsql/generator-kysely':
+        specifier: workspace:*
+        version: link:../../libs/generator-kysely
       '@uncutsql/sqlite-driver':
         specifier: workspace:*
         version: link:../../libs/sqlite-driver
+      '@uncutsql/typescript':
+        specifier: workspace:*
+        version: link:../../libs/typescript
+      kysely:
+        specifier: 0.29.5
+        version: 0.29.5
 
   apps/vscode:
     devDependencies:

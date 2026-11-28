@@ -25,7 +25,10 @@
   "devDependencies": {
     "@uncutsql/cli": "workspace:*",
     "@uncutsql/core": "workspace:*",
-    "@uncutsql/sqlite-driver": "workspace:*"
+    "@uncutsql/generator-kysely": "workspace:*",
+    "@uncutsql/sqlite-driver": "workspace:*",
+    "@uncutsql/typescript": "workspace:*",
+    "kysely": "0.29.5"
   },
   "engines": {
     "node": ">=24.11.0"

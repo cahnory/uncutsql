@@ -1,0 +1,22 @@
+{
+  "$schema": "../../node_modules/@uncutsql/cli/schemas/config.schema.json",
+  "dialect": "@uncutsql/sqlite",
+  "schema": "./schema",
+  "mappers": {
+    "application": { "plugin": "@uncutsql/typescript" },
+    "plain": { "plugin": "@uncutsql/typescript", "options": { "branding": false } }
+  },
+  "generators": {
+    "db": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "application",
+      "output": "./generated"
+    },
+    "plain": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "plain",
+      "output": "./generated",
+      "options": { "fileName": "plain.ts" }
+    }
+  }
+}

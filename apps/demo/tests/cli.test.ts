@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(import.meta.resolve("@uncutsql/cli/bin"));
-const run = (args: string[], input = "", cwd?: string) =>
+const emptyProject = mkdtempSync(join(tmpdir(), "uncutsql-cli-stdin-"));
+after(() => rmSync(emptyProject, { force: true, recursive: true }));
+const run = (args: string[], input = "", cwd = emptyProject) =>
   spawnSync(
     process.execPath,
     [
@@ -19,9 +21,9 @@ const run = (args: string[], input = "", cwd?: string) =>
       ...args,
     ],
     {
+      cwd,
       encoding: "utf8",
       input,
-      ...(cwd === undefined ? {} : { cwd }),
     },
   );
 
