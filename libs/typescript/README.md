@@ -45,17 +45,38 @@ Module specifiers and export names are import metadata.
 `decodeTypeScriptMapperOptions` validates configuration. Pass its result and a
 `SemanticDatabaseSchema` to `resolveTypeScriptProfile` to resolve selectors and
 representation policies. The resolved profile supplies a non-null value policy
-by column, operation and semantic kind. Write permissions, omission and SQL NULL
-remain separate semantic facts. The codegen roadmap tracks value mapping and
-foreign-key brand inheritance.
+by column, operation and semantic kind. Pass the same semantic schema and
+resolved profile to `mapTypeScriptValues` to run the value stage before brand
+propagation.
 
 Built-in defaults use conventional mode, JavaScript `number` for integers,
 `Uint8Array` for binary data, and enabled branding. The `javascript` runtime uses
 those defaults. The `bigint` runtime assumes integer values are exposed as
-`bigint`. Choose a profile that agrees with the application's driver. JavaScript
-numbers represent integers exactly throughout the safe integer range.
-Conventional mode uses declared expectations. Conservative mode uses the possible
-value domains supplied by the semantic schema.
+`bigint`. Both profiles assume the driver uses JavaScript `number` for real
+values and `string` for text. Choose representations that agree with the
+application's driver on reads and writes. JavaScript numbers represent integers
+exactly throughout the safe integer range. Use a bigint-capable driver and the
+corresponding profile or override when exact larger integers are required.
+
+Conventional mode assumes values follow declared expectations, including for
+columns where actual storage can differ. With a known absence of a declared
+expectation it uses the possible value domains. Conservative mode uses the
+exhaustive possible non-null domains for every column and combines their
+configured runtime representations. Both modes assume the driver can read and
+write the mapped representations under each operation's semantic policy. Use
+operation-specific overrides when the driver expects inputs in a different
+representation. Boolean, date, time, timestamp, decimal, JSON and opaque domains
+require an explicit representation. An external type must exclude `null` and
+`undefined` so the mapper can apply database NULL and omission policies.
+
+Read nullability, explicit NULL on each permitted write and insert omission are
+resolved independently. A required insert can accept `null`, and an omittable
+insert can require a non-null value when supplied. When explicit SQL NULL
+generates a value, the mapped write takes a non-null value. Omit an omittable
+identity column to request allocation. Unknown or conditional facts that affect
+the mapping produce qualified errors, including insert omission that depends on
+an unresolved default expression. Use a qualified type override for an
+operation whose runtime value representation is known to the application.
 
 Explicit profile settings take precedence over the selected runtime. The
 `types.integer` and `types.binary` settings provide runtime representations.

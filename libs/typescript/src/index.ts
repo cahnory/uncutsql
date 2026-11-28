@@ -16,3 +16,4 @@ export type {
   TypeScriptUpdate,
   TypeScriptValueType,
 } from "./schema.ts";
+export { mapTypeScriptValues } from "./value-mapping.ts";
