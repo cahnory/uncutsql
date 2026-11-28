@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 
 import { Effect, Schema } from "effect";
 
@@ -183,6 +183,8 @@ export const publishCodegen = (
         while (!within(common, root)) {
           const parent = dirname(common);
           if (parent === common) {
+            // A configured output may be on a different Windows drive or UNC share.
+            common = parse(root).root;
             break;
           }
           common = parent;
