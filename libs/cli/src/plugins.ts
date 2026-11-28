@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { Data, Effect } from "effect";
 import { resolve as resolveModule } from "import-meta-resolve";
 
+import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
 import type { Dialect, MigrationExecutor } from "@uncutsql/core";
 
 import type { PluginSelection } from "./config.ts";
@@ -11,7 +12,14 @@ import type { PluginSelection } from "./config.ts";
 export class PluginError extends Data.TaggedError("PluginError")<{ readonly message: string }> {}
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object";
-const load = (selection: PluginSelection | undefined, kind: "dialect" | "driver") =>
+const exportNames = {
+  dialect: "dialect",
+  driver: "executor",
+  generator: "generator",
+  mapper: "mapper",
+} as const;
+
+const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
   Effect.tryPromise({
     catch: (cause) =>
       new PluginError({
@@ -28,13 +36,16 @@ const load = (selection: PluginSelection | undefined, kind: "dialect" | "driver"
           ? pathToFileURL(resolve(directory, specifier)).href
           : resolveModule(specifier, pathToFileURL(resolve(directory, "package.json")).href);
       const module: unknown = await import(url);
-      const exported = record(module)
-        ? (module[kind === "dialect" ? "dialect" : "executor"] ?? module.default)
-        : undefined;
+      const exportName = exportNames[kind];
+      const exported = record(module) ? (module[exportName] ?? module.default) : undefined;
+      if (kind === "mapper" || kind === "generator") {
+        if (exported === undefined) {
+          throw new Error(`Module must provide a named ${exportName} export or a default export`);
+        }
+        return exported;
+      }
       if (!record(exported)) {
-        throw new Error(
-          `Module must export ${kind === "dialect" ? "dialect" : "executor"} or a default adapter`,
-        );
+        throw new Error(`Module must export ${exportName} or a default adapter`);
       }
       const identity = kind === "dialect" ? "name" : "dialect";
       if (typeof exported[identity] !== "string" || !exported[identity].trim()) {
@@ -60,3 +71,7 @@ export const loadDialect = (selection: PluginSelection | undefined) =>
   Effect.map(load(selection, "dialect"), (value) => value as unknown as Dialect<unknown, unknown>);
 export const loadDriver = (selection: PluginSelection | undefined) =>
   Effect.map(load(selection, "driver"), (value) => value as unknown as MigrationExecutor);
+export const loadMapper = (selection: PluginSelection) =>
+  Effect.flatMap(load(selection, "mapper"), decodeMapperPlugin);
+export const loadGenerator = (selection: PluginSelection) =>
+  Effect.flatMap(load(selection, "generator"), decodeGeneratorPlugin);

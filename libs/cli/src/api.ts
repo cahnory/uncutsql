@@ -10,3 +10,10 @@ export { defineConfig } from "./config.ts";
 export type { UncutConfig } from "./config.ts";
 export { resolveConfig } from "./config.ts";
 export { schemaFiles } from "./schema-files.ts";
+export { generateCode } from "./codegen.ts";
+export type {
+  CodegenOptions,
+  CodegenWorkflowDiagnostic,
+  CodegenWorkflowResult,
+  GeneratedOutput,
+} from "./codegen.ts";

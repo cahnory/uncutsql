@@ -166,6 +166,12 @@ These settings work in JSON, JavaScript and TypeScript configs and in the
 `uncutsql` section of `package.json`. A schema-only project can configure its
 dialect, schema, profiles and generators without setting `driver` or `migrations`.
 
+The public `generateCode(options?, cwd?, stdin?)` API returns an Effect.
+Set `options.generator` to select one instance by name, or omit it to run all
+configured instances. The result contains an `outputs` entry for each instance
+with its resolved output directory and relative text artifacts, plus structured
+diagnostics. The API returns artifacts in memory for the caller to use.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in
