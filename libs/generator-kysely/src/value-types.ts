@@ -19,7 +19,7 @@ const importKey = ({ exportName, moduleSpecifier }: TypeScriptImportReference): 
 // Compare UTF-16 code units so allocation is independent of the host locale.
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-const allocateAlias = (suggestion: string, used: Set<string>): string => {
+export const allocateAlias = (suggestion: string, used: Set<string>): string => {
   // Uppercase or prefix the first character to avoid TypeScript keywords.
   const base = (suggestion.replace(/[^a-zA-Z0-9_$]/g, "_") || "_")
     .replace(/^[a-z]/, (first) => first.toUpperCase())
