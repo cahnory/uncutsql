@@ -12,6 +12,7 @@ import type {
 } from "@uncutsql/core";
 import {
   decodeTypeScriptMapperOptions,
+  mapper,
   mapTypeScriptValues,
   resolveTypeScriptProfile,
   typeScriptApplicationContract,
@@ -411,4 +412,122 @@ test("an exhaustive empty non-null domain can map NULL-only operations", () => {
 
   const error = Effect.runSync(Effect.flip(map(schema({ ...value, readNullable: known(false) }))));
   assert.equal(error.diagnostics?.[0]?.code, "typescript-empty-domain");
+});
+
+const graph = (
+  specs: readonly { composite?: boolean; key: string; parents?: string[]; pk?: boolean }[],
+): SemanticDatabaseSchema => ({
+  relations: specs.map(({ composite, key, parents = [], pk }) => {
+    const table = { name: key };
+    const id = column("id", { identity: { key: "id", table }, readNullable: known(true) });
+    const part = column("part", { identity: { key: "part", table } });
+    return {
+      columns: [id, part],
+      foreignKeys: parents.map((parent) => ({
+        columns: composite ? ["id", "part"] : ["id"],
+        target: {
+          columns: composite ? ["id", "part"] : ["id"],
+          status: "resolved",
+          table: { name: parent },
+        },
+      })),
+      identity: table,
+      keys: pk ? [{ columns: composite ? ["id", "part"] : ["id"], kind: "primary" }] : [],
+      kind: "table",
+      name: key,
+      status: "resolved",
+    };
+  }),
+});
+
+test("mapper brands transitive shared keys across all permitted operations", () => {
+  const input = graph([
+    { key: "leaf", parents: ["middle"] },
+    { key: "middle", parents: ["root"], pk: true },
+    { key: "root", pk: true },
+    { composite: true, key: "pair", parents: ["composite"], pk: true },
+    { composite: true, key: "composite", pk: true },
+  ]);
+  const override = {
+    branding: { key: "Account" },
+    selector: { key: "id", table: { name: "root" } },
+  };
+  const { schema } = Effect.runSync(
+    mapper.map(input, { branding: { namespace: "test" }, columns: [override] }),
+  );
+  const id = JSON.stringify(["explicit", "test", "Account"]);
+  assert.deepEqual(schema.namedTypes, [
+    { id, name: "Account", value: { base: numberValue, identity: id, kind: "brand" } },
+  ]);
+  for (const relation of schema.relations.slice(0, 3)) {
+    assert.ok(relation.status === "mapped");
+    assert.deepEqual(relation.columns[0]?.select, {
+      kind: "union",
+      members: [{ id, kind: "named" }, nullValue],
+    });
+    assert.deepEqual(relation.columns[0]?.insert, {
+      allowed: true,
+      omission: "required",
+      value: { id, kind: "named" },
+    });
+    assert.deepEqual(relation.columns[0]?.update, {
+      allowed: true,
+      omission: "allowed",
+      value: { id, kind: "named" },
+    });
+  }
+  const plain = Effect.runSync(mapper.map(input, { branding: false })).schema;
+  assert.deepEqual(schema.relations.slice(3), plain.relations.slice(3));
+  assert.deepEqual(plain.namedTypes, []);
+  const scoped = Effect.runSync(
+    mapper.map(input, {
+      columns: [{ branding: false, selector: { key: "id", table: { name: "middle" } } }],
+    }),
+  ).schema;
+  assert.deepEqual(scoped.relations.slice(0, 2), plain.relations.slice(0, 2));
+  assert.equal(
+    scoped.namedTypes[0]?.id,
+    JSON.stringify(["column", null, null, null, "root", "id"]),
+  );
+});
+
+test("mapper diagnoses cycles, conflicting roots and incompatible values", () => {
+  const cycle = graph([
+    { key: "a", parents: ["b"], pk: true },
+    { key: "b", parents: ["a"], pk: true },
+  ]);
+  const shared = graph([
+    { key: "a", pk: true },
+    { key: "b", pk: true },
+    { key: "c", parents: ["a", "b"] },
+  ]);
+  const child = graph([
+    { key: "a", pk: true },
+    { key: "c", parents: ["a"] },
+  ]);
+  const selector = { key: "id", table: { name: "c" } };
+  for (const [input, opts, expected] of [
+    [cycle, {}, "typescript-brand-cycle"],
+    [shared, {}, "typescript-conflicting-brands"],
+    [
+      child,
+      { columns: [{ selector, types: { select: "string" } }] },
+      "typescript-incompatible-brand",
+    ],
+    [
+      child,
+      { columns: [{ branding: { key: "different" }, selector }] },
+      "typescript-conflicting-brands",
+    ],
+  ] as const) {
+    const error = Effect.runSync(Effect.flip(mapper.map(input, opts)));
+    assert.equal(error.code, expected);
+    assert.equal(error.diagnostics?.[0]?.subjects[0]?.kind, "column");
+  }
+  const anchored = Effect.runSync(
+    mapper.map(cycle, {
+      columns: [{ branding: { key: "same" }, selector: { key: "id", table: { name: "b" } } }],
+    }),
+  );
+  assert.equal(anchored.schema.namedTypes.length, 1);
 });

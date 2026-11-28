@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
 import type { MapperPlugin, SemanticDatabaseSchema } from "@uncutsql/core";
 
+import { applyTypeScriptBrands } from "./brand-mapping.ts";
 import { decodeTypeScriptMapperOptions, resolveTypeScriptProfile } from "./profile.ts";
 import type { TypeScriptMapperOptions } from "./profile.ts";
 import { typeScriptApplicationContract } from "./schema.ts";
@@ -133,7 +134,8 @@ export const mapper: MapperPlugin<
   map: (input, options) =>
     Effect.gen(function* () {
       const profile = yield* resolveTypeScriptProfile(input, options);
-      const schema = yield* mapTypeScriptValues(input, profile);
+      const values = yield* mapTypeScriptValues(input, profile);
+      const schema = yield* applyTypeScriptBrands(input, values, profile);
       return { diagnostics: schema.diagnostics, schema };
     }),
 };
