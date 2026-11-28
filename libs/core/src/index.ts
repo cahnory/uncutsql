@@ -11,7 +11,7 @@ export type {
 } from "./executor.ts";
 
 export * from "./decisions.ts";
-export { CodegenError } from "./codegen.ts";
+export { CodegenError, generatedFileHeader } from "./codegen.ts";
 export type {
   ApplicationContract,
   ApplicationMapper,

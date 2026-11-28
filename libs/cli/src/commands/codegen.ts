@@ -1,9 +1,11 @@
 import { Console, Effect } from "effect";
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import type { CodegenDiagnostic } from "@uncutsql/core";
 
-import { describe as describeCodegenSource, generateCode } from "../codegen.ts";
+import { publishCodegen } from "../codegen-output.ts";
+import { describe as describeCodegenSource, generateConfiguredCode } from "../codegen.ts";
+import { resolveConfig } from "../config.ts";
 import { root } from "./shared.ts";
 
 export const formatCodegenDiagnostic = (
@@ -32,14 +34,26 @@ const generator = Argument.String("generator").pipe(
   Argument.withDefault(undefined),
 );
 
-export const codegen = Command.make("codegen", { generator }, ({ generator }) =>
-  Effect.gen(function* () {
-    const { config, dialect, schema } = yield* root;
-    const result = yield* generateCode({ config, dialect, generator, schema });
-    for (const diagnostic of result.diagnostics) {
-      yield* Console.error(formatCodegenDiagnostic(diagnostic, describeCodegenSource(diagnostic)));
-    }
-  }),
+export const codegen = Command.make(
+  "codegen",
+  {
+    check: Flag.Boolean("check").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Report missing or changed generated files without writing."),
+    ),
+    generator,
+  },
+  ({ check, generator }) =>
+    Effect.gen(function* () {
+      const settings = yield* resolveConfig(yield* root, process.cwd());
+      const result = yield* generateConfiguredCode(settings, generator);
+      for (const diagnostic of result.diagnostics) {
+        yield* Console.error(
+          formatCodegenDiagnostic(diagnostic, describeCodegenSource(diagnostic)),
+        );
+      }
+      yield* publishCodegen(result.outputs, settings, check);
+    }),
 ).pipe(
   Command.withDescription("Run configured code generators against the desired schema."),
   Command.withExamples([

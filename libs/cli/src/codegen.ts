@@ -86,20 +86,26 @@ export const generateCode = (
   CodegenWorkflowResult,
   CodegenError | ConfigurationError | InputError | PluginError
 > =>
+  resolveConfig(options, cwd).pipe(
+    Effect.flatMap((config) => generateConfiguredCode(config, options.generator, stdin)),
+  );
+
+export const generateConfiguredCode = (
+  config: Effect.Success<ReturnType<typeof resolveConfig>>,
+  selection?: string,
+  stdin: Readable = process.stdin,
+) =>
   Effect.gen(function* () {
-    const config = yield* resolveConfig(options, cwd);
     const entries = Object.entries(config.generators);
     const selected =
-      options.generator === undefined
-        ? entries
-        : entries.filter(([name]) => name === options.generator);
+      selection === undefined ? entries : entries.filter(([name]) => name === selection);
     if (!selected.length) {
       return yield* new CodegenError(
-        options.generator === undefined
+        selection === undefined
           ? { code: "empty-selection", message: "Configure at least one generator." }
           : {
               code: "unknown-generator",
-              message: `Unknown generator ${JSON.stringify(options.generator)}. Configure it under generators or select an existing generator.`,
+              message: `Unknown generator ${JSON.stringify(selection)}. Configure it under generators or select an existing generator.`,
             },
       );
     }
