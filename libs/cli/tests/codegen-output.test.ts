@@ -97,3 +97,22 @@ test("check compares exact bytes and never creates, updates or deletes a file", 
   assert.equal(readFileSync(file, "utf8"), content);
   assert.deepEqual(readdirSync(join(root, "out")).sort(), ["db.ts", "old.ts"]);
 });
+
+test("migration overrides also protect the configured history and its missing parent directories", async (t) => {
+  const { root } = await fixture(t);
+  writeFileSync(join(root, "uncutsql.config.json"), JSON.stringify({ migrations: "db/history" }));
+  const config = await Effect.runPromise(resolveConfig({ migrations: "alternate/history" }, root));
+  for (const path of ["db/history/result", "alternate/history/result", "db", "alternate"]) {
+    await assert.rejects(
+      Effect.runPromise(
+        publishCodegen(
+          [{ artifacts: [{ content, path }], generator: "test", output: root }],
+          config,
+          false,
+          root,
+        ),
+      ),
+      /Protected input or migration location/,
+    );
+  }
+});

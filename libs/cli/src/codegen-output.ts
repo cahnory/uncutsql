@@ -50,6 +50,9 @@ const canonical = async (path: string): Promise<string> => {
 };
 
 const directoryPath = async (anchor: string, directory: string) => {
+  if ((await realpath(anchor)) !== anchor) {
+    throw new Error(`Output directory changed since preflight: ${anchor}`);
+  }
   const parts = relative(anchor, directory).split(sep).filter(Boolean);
   let path = anchor;
   for (const part of parts) {
@@ -160,7 +163,17 @@ export const publishCodegen = (
           schemaDirs.push(pathKey(path));
         }
       }
-      const migrations = pathKey(await canonical(config.migrations ?? resolve(cwd, "migrations")));
+      const migrationDirs = new Set<string>();
+      for (const directory of [
+        config.migrations,
+        config.config.migrations
+          ? resolve(config.directory, config.config.migrations)
+          : resolve(cwd, "migrations"),
+      ]) {
+        if (directory) {
+          migrationDirs.add(pathKey(await canonical(directory)));
+        }
+      }
       const files = new Map<string, OutputFile>();
       const directories = new Set<string>();
       for (const output of outputs) {
@@ -177,14 +190,24 @@ export const publishCodegen = (
         const anchor = await canonical(common);
         const physicalRoot = resolve(anchor, relative(common, root));
         for (const artifact of output.artifacts) {
-          if (!Schema.is(artifactPathSchema)(artifact.path)) {
+          if (
+            !Schema.is(artifactPathSchema)(artifact.path) ||
+            (process.platform === "win32" &&
+              artifact.path
+                .split("/")
+                .some(
+                  (part) =>
+                    /[. ]$|[<>"|?*]|\p{Cc}/u.test(part) ||
+                    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
+                ))
+          ) {
             throw new Error(`Invalid artifact path: ${artifact.path}`);
           }
           const path = join(physicalRoot, artifact.path);
           const key = pathKey(path);
           if (
             protectedFiles.has(key) ||
-            within(migrations, key) ||
+            [...migrationDirs].some((dir) => within(dir, key) || within(key, dir)) ||
             schemaDirs.some((dir) => within(dir, key) && key.endsWith(".uncut.sql"))
           ) {
             throw new Error(`Protected input or migration location: ${path}`);
