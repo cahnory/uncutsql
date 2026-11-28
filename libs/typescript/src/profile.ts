@@ -10,31 +10,16 @@ import type {
 } from "@uncutsql/core";
 
 import type { TypeScriptNonNullValueType } from "./schema.ts";
+import { external, literal, primitive } from "./value-schemas.ts";
 
 const integer = Schema.Literals(["number", "bigint"]);
-const primitive = Schema.Literals(["bigint", "boolean", "number", "string"]);
-const importMetadata = Schema.String.check(
-  Schema.makeFilter((value) => value.trim().length > 0 && !value.includes("\0"), {
-    expected: "nonblank import metadata without NUL characters",
-  }),
-);
-const external = Schema.Struct({
-  kind: Schema.Literal("external"),
-  reference: Schema.Struct({
-    exportName: importMetadata,
-    moduleSpecifier: importMetadata,
-  }),
-});
 const binary = Schema.Union([Schema.Literal("Uint8Array"), external]);
 const valueAtom = Schema.Union([
   Schema.Literal("Uint8Array"),
   Schema.Literal("Date"),
   primitive,
   external,
-  Schema.Struct({
-    kind: Schema.Literal("literal"),
-    value: Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.BigInt]),
-  }),
+  literal,
 ]);
 const valueType = Schema.Union([
   valueAtom,

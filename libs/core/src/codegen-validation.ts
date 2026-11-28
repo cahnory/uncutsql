@@ -16,26 +16,26 @@ const generatorInput = Schema.Struct({ id: identifier, versions: Schema.NonEmpty
 const mapperDescriptor = Schema.Struct({ name: identifier, output: applicationContract });
 const generatorDescriptor = Schema.Struct({ input: generatorInput, name: identifier });
 
-const relationIdentity = Schema.Struct({
+export const relationIdentitySchema = Schema.Struct({
   catalog: Schema.optionalKey(Schema.String),
   name: Schema.String,
   schema: Schema.optionalKey(Schema.String),
 });
-const diagnostic = Schema.Struct({
+export const codegenDiagnosticSchema = Schema.Struct({
   code: identifier,
   message: Schema.NonEmptyString,
   severity: Schema.Literals(["error", "warning"]),
   subjects: Schema.Array(
     Schema.Union([
       Schema.Struct({
-        identity: Schema.Struct({ key: Schema.String, table: relationIdentity }),
+        identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
         kind: Schema.Literal("column"),
       }),
-      Schema.Struct({ identity: relationIdentity, kind: Schema.Literal("relation") }),
+      Schema.Struct({ identity: relationIdentitySchema, kind: Schema.Literal("relation") }),
     ]),
   ),
 });
-const diagnostics = Schema.Array(diagnostic);
+const diagnostics = Schema.Array(codegenDiagnosticSchema);
 const taggedCodegenError = Schema.Struct({
   _tag: Schema.Literal("CodegenError"),
   code: identifier,
@@ -43,7 +43,7 @@ const taggedCodegenError = Schema.Struct({
   message: Schema.String,
   path: Schema.optionalKey(Schema.String),
 });
-const artifactPath = Schema.String.check(
+export const artifactPathSchema = Schema.String.check(
   Schema.makeFilter(
     (path: string) =>
       !path.includes("\\") &&
@@ -53,7 +53,7 @@ const artifactPath = Schema.String.check(
     { expected: "a slash-separated relative file path without traversal" },
   ),
 );
-const artifact = Schema.Struct({ content: Schema.String, path: artifactPath });
+const artifact = Schema.Struct({ content: Schema.String, path: artifactPathSchema });
 const generationResult = Schema.Struct({
   artifacts: Schema.Array(artifact),
   diagnostics,

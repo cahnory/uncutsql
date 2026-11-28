@@ -1,5 +1,11 @@
 # @uncutsql/generator-kysely
 
+The named `generator` export accepts version 1 of the `@uncutsql/typescript`
+application contract. It returns one type-only artifact, `database.ts` by
+default. Set `options.fileName` to a relative path such as `types/db.ts` to
+choose its destination under the configured output directory. The generator
+forwards schema diagnostics, reports omitted relations and fails on errors.
+
 The value-type renderer consumes named definitions and value nodes from the
 public `@uncutsql/typescript` application contract. Pass the values that share an
 output module to `renderValueTypes`. It returns type-only import statements,

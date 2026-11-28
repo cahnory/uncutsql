@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CodegenError } from "@uncutsql/core";
+import { Effect } from "effect";
+
+import { CodegenError, decodeGeneratorPlugin } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type {
   TypeScriptColumn,
@@ -14,7 +16,7 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-import { renderColumnTypes, renderDatabaseModule } from "../src/index.ts";
+import { generator, renderColumnTypes } from "../src/index.ts";
 
 const string = { kind: "primitive", name: "string" } as const;
 const number = { kind: "primitive", name: "number" } as const;
@@ -143,21 +145,28 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
     column("reviewer", nullableAccount, omittable(nullableAccount), omittable(nullableAccount)),
     column("external", opaque, omittable(opaque), omittable(opaque)),
   ];
-  const moduleFor = (tableName: string) =>
-    renderDatabaseModule({
-      contract: typeScriptApplicationContract,
-      diagnostics: [],
-      namedTypes: [{ id: "account", name: "AccountId", value: account }],
-      relations: [
+  const plugin = Effect.runSync(decodeGeneratorPlugin(generator));
+  const moduleFor = (tableName: string, branded = true) =>
+    Effect.runSync(
+      plugin.generate(
+        typeScriptApplicationContract,
         {
-          columns,
-          identity: { name: tableName },
-          kind: "table",
-          propertyName: tableName,
-          status: "mapped",
+          contract: typeScriptApplicationContract,
+          diagnostics: [],
+          namedTypes: [{ id: "account", name: "AccountId", value: branded ? account : number }],
+          relations: [
+            {
+              columns,
+              identity: { name: tableName },
+              kind: "table",
+              propertyName: tableName,
+              status: "mapped",
+            },
+          ],
         },
-      ],
-    });
+        {},
+      ),
+    ).artifacts[0]!.content;
   const directory = mkdtempSync(join(tmpdir(), "uncutsql-kysely-columns-"));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   symlinkSync(
@@ -166,6 +175,7 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
     "dir",
   );
   writeFileSync(join(directory, "columns.mts"), moduleFor("accounts"));
+  writeFileSync(join(directory, "plain.mts"), moduleFor("plain", false));
   writeFileSync(join(directory, "other.mts"), moduleFor("other accounts"));
   writeFileSync(join(directory, "opaque.mts"), 'export type Generated = "external";\n');
   writeFileSync(
@@ -174,6 +184,10 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
 import type { Brand } from "@uncutsql/typescript";
 import type { ColumnType, Insertable, Kysely, Selectable, Updateable } from "kysely";
 import type { AccountId, AccountsTable as Accounts, DB } from "./columns.mjs";
+
+import type { DB as PlainDB } from "./plain.mjs";
+declare const plain: Kysely<PlainDB>;
+plain.updateTable("plain").set({ id: 123 });
 
 declare const id: Brand<number, '["explicit","billing","account"]'>;
 declare const wrongId: Brand<number, '["explicit","billing","customer"]'>;

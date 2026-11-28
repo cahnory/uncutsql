@@ -31,7 +31,8 @@
   },
   "dependencies": {
     "@uncutsql/core": "workspace:*",
-    "@uncutsql/typescript": "workspace:*"
+    "@uncutsql/typescript": "workspace:*",
+    "effect": "4.1.4"
   },
   "devDependencies": {
     "kysely": "0.29.5",

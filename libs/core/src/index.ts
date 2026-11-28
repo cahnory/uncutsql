@@ -26,9 +26,12 @@ export type {
   MappingResult,
 } from "./codegen.ts";
 export {
+  artifactPathSchema,
+  codegenDiagnosticSchema,
   decodeGenerationResult,
   decodeGeneratorPlugin,
   decodeMapperPlugin,
+  relationIdentitySchema,
   validateApplicationCompatibility,
 } from "./codegen-validation.ts";
 export type { DynamicGeneratorPlugin, DynamicMapperPlugin } from "./codegen-validation.ts";

@@ -290,6 +290,9 @@ importers:
       '@uncutsql/typescript':
         specifier: workspace:*
         version: link:../typescript
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
     devDependencies:
       kysely:
         specifier: 0.29.5
