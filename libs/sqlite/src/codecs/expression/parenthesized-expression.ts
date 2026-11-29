@@ -1,14 +1,15 @@
 import { Effect } from "effect";
 
-import { repeat, taggedUnion, transform } from "@uncutsql/codec";
+import { make, parseError, repeat, taggedUnion, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { trivia } from "../../operators/trivia.ts";
 import type { Query } from "../query/types.ts";
+import type { ExpressionGrammar } from "./expression-rule.ts";
 import type { ExpressionDecoder } from "./members.ts";
-import type { RowValueExpression, SubqueryExpression } from "./types.ts";
+import type { ExpressionNode, RowValueExpression, SubqueryExpression } from "./types.ts";
 
 /**
  * Reads what an opening parenthesis can start, and writes a grouped expression.
@@ -79,4 +80,28 @@ export const parenthesizedExpression = <Self>(
       ),
     encode: parenthesized(expression).encode,
   };
+};
+
+/**
+ * A parenthesized expression of `Self`, for rules whose syntax requires the
+ * parentheses, such as CHECK and DEFAULT. It reads what the parenthesized form
+ * reads, and admits a row value or a subquery only when the grammar has a
+ * member for it.
+ */
+export const groupedExpression = <Self extends ExpressionNode>({
+  expression,
+  isExpression,
+  query,
+}: Pick<ExpressionGrammar<Self>, "expression" | "isExpression" | "query">): Codec<Self> => {
+  const group = parenthesizedExpression(expression, query);
+  return make<Self>({
+    decode: (cursor) =>
+      Effect.flatMap(group.decode(cursor), (result) => {
+        const { value } = result;
+        return isExpression(value)
+          ? Effect.succeed({ ...result, value })
+          : Effect.fail(parseError(cursor, `an expression other than ${value._tag}`, true));
+      }),
+    encode: group.encode,
+  });
 };

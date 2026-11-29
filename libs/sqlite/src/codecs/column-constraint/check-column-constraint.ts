@@ -1,22 +1,21 @@
 import { prefixed, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { grammar } from "../../grammar.ts";
 import { keyword } from "../../operators/keyword.ts";
-import { expression } from "../expression.ts";
-import type { Expression } from "../expression.ts";
-import { parenthesizedExpression } from "../expression/parenthesized-expression.ts";
+import type { ExpressionGrammar } from "../expression/expression-rule.ts";
+import { groupedExpression } from "../expression/parenthesized-expression.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 
-export interface CheckColumnConstraint {
+export interface CheckColumnConstraint<Self = Expression> {
   readonly _tag: "Check";
-  readonly expression: Expression;
+  readonly expression: Self;
 }
 
-const grouped: Codec<Expression> = parenthesizedExpression(expression, grammar.queries.result);
-export const checkColumnConstraint: Codec<CheckColumnConstraint> = transform(
-  prefixed(keyword("CHECK"), grouped, " "),
-  {
-    decode: (expression): CheckColumnConstraint => ({ _tag: "Check", expression }),
-    encode: (value: CheckColumnConstraint) => value.expression,
-  },
-);
+/** `CHECK (expr)`, over the expression of `grammar`. */
+export const checkColumnConstraint = <Self extends ExpressionNode>(
+  grammar: ExpressionGrammar<Self>,
+): Codec<CheckColumnConstraint<Self>> =>
+  transform(prefixed(keyword("CHECK"), groupedExpression(grammar), " "), {
+    decode: (expression): CheckColumnConstraint<Self> => ({ _tag: "Check", expression }),
+    encode: (value: CheckColumnConstraint<Self>) => value.expression,
+  });

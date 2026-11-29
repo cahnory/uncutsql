@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { commit, read } from "@uncutsql/codec";
 
-import type { InfixMember } from "./members.ts";
+import type { InfixForm } from "./members.ts";
 import { binaryOperator, binaryPrecedence, memoizeByPrecedence } from "./operators.ts";
 import type { BinaryOperator } from "./operators.ts";
 import type { BinaryExpression, ExpressionAt } from "./types.ts";
@@ -10,7 +10,7 @@ import type { BinaryExpression, ExpressionAt } from "./types.ts";
 /** Left-associative continuation used by the precedence-climbing grammar. */
 export const binaryExpression = <Self>(
   at: ExpressionAt<Self>,
-): InfixMember<Self, BinaryExpression<Self>, BinaryOperator> => {
+): InfixForm<Self, BinaryExpression<Self>, BinaryOperator> => {
   const committedRight = memoizeByPrecedence((precedence) => commit(at(precedence + 1)));
   // Build every operand codec now, so decoding and encoding only look them up.
   for (const precedence of Object.values(binaryPrecedence)) {

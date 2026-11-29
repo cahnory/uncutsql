@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, sqlExpression, sqlQuery } from "../src/index.ts";
 import type { Expression } from "../src/index.ts";
 import { keywords } from "../src/lexer/keywords.ts";
@@ -76,7 +76,9 @@ test("defaults reject column references nested inside calls in both directions",
   };
   assert.ok(
     Result.isFailure(
-      Effect.runSync(Effect.result(defaultColumnConstraint.encode({ _tag: "Default", value }))),
+      Effect.runSync(
+        Effect.result(grammar.columnConstraints.Default.encode({ _tag: "Default", value })),
+      ),
     ),
   );
 });

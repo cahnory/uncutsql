@@ -4,7 +4,7 @@ import { commit, read, transform } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { collationName } from "../identifier.ts";
-import type { InfixMember } from "./members.ts";
+import type { InfixForm } from "./members.ts";
 import type { CollateExpression, ExpressionAt } from "./types.ts";
 
 // SQLite binds COLLATE below symbolic unary operators and above concatenation.
@@ -19,7 +19,7 @@ const committedCollationName = commit(collationName);
 
 export const collateExpression = <Self>(
   at: ExpressionAt<Self>,
-): InfixMember<Self, CollateExpression<Self>, true> => {
+): InfixForm<Self, CollateExpression<Self>, true> => {
   const operandCodec = at(collatePrecedence);
   return {
     binding: () => collatePrecedence,

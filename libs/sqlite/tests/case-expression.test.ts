@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 import { EncodeError, ParseError } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, encodeMigration, schema, sqlExpression } from "../src/index.ts";
 import type { CaseExpression, Expression } from "../src/index.ts";
 import { planMigration } from "./workflow.ts";
@@ -143,7 +143,9 @@ test("CASE defaults stay grouped and check all branches for column references", 
     assert.ok(Result.isFailure(result));
     assert.ok(result.failure instanceof ParseError);
     const encoded = Effect.runSync(
-      Effect.result(defaultColumnConstraint.encode({ _tag: "Default", value: decode(source) })),
+      Effect.result(
+        grammar.columnConstraints.Default.encode({ _tag: "Default", value: decode(source) }),
+      ),
     );
     assert.ok(Result.isFailure(encoded));
     assert.ok(encoded.failure instanceof EncodeError);

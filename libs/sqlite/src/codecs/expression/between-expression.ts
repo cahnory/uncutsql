@@ -4,7 +4,7 @@ import { commit, read } from "@uncutsql/codec";
 
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
-import type { InfixMember } from "./members.ts";
+import type { InfixForm } from "./members.ts";
 import { binaryPrecedence } from "./operators.ts";
 import type { BetweenExpression, ExpressionAt } from "./types.ts";
 
@@ -14,7 +14,7 @@ const committedAnd = commit(keyword("AND"));
 
 export const betweenExpression = <Self>(
   at: ExpressionAt<Self>,
-): InfixMember<Self, BetweenExpression<Self>, BetweenExpression["operator"]> => {
+): InfixForm<Self, BetweenExpression<Self>, BetweenExpression["operator"]> => {
   const operandCodec = at(betweenPrecedence);
   // The lower bound ends at AND, but can itself contain a BETWEEN expression.
   const lowerCodec = at(binaryPrecedence.AND + 1);

@@ -6,7 +6,7 @@ import { Effect, Result } from "effect";
 
 import { EncodeError, ParseError } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, sqlExpression } from "../src/index.ts";
 import type { Expression } from "../src/index.ts";
 const decode = (sql: string) => Effect.runSync(sqlExpression.decode(sql));
@@ -100,7 +100,7 @@ test("row comparisons work in defaults and CHECK while nested column defaults fa
   }
   const result = Effect.runSync(
     Effect.result(
-      defaultColumnConstraint.encode({ _tag: "Default", value: decode("(a,1) = (1,1)") }),
+      grammar.columnConstraints.Default.encode({ _tag: "Default", value: decode("(a,1) = (1,1)") }),
     ),
   );
   assert.ok(Result.isFailure(result));

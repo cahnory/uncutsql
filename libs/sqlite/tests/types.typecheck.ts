@@ -1,9 +1,12 @@
 import type { Effect } from "effect";
 
-import type { EncodeError, ParseError } from "@uncutsql/codec";
+import { prefixed, transform } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import type { Value } from "@uncutsql/codec";
 import type { diffDatabases, SchemaDiffError } from "@uncutsql/core";
 
+import type { columnConstraint, ColumnConstraint } from "../src/codecs/column-constraint.ts";
+import type { columnDefinition, ColumnDefinition } from "../src/codecs/column-definition.ts";
 import type {
   createTable,
   encodeMigration,
@@ -12,7 +15,13 @@ import type {
   MigrationPlanError,
   sqlExpression,
 } from "../src/index.ts";
-import { expression, literalValue } from "../src/index.ts";
+import {
+  expression,
+  literalValue,
+  primaryMember,
+  sqliteGrammar,
+  stringValue,
+} from "../src/index.ts";
 import type {
   BetweenExpression,
   BinaryExpression,
@@ -42,6 +51,8 @@ import type {
   SubqueryExpression,
   UnaryExpression,
 } from "../src/index.ts";
+import type { Named } from "../src/operators/named-constraint.ts";
+import { keyword } from "../src/tokens.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -166,6 +177,90 @@ void extendedLeft;
 void extendedQuery;
 void sqliteLeft;
 void sqliteQuery;
+
+// An expression member must classify its nodes as constants or not.
+const arrayMember: ExpressionMember<ArrayExpression> = {
+  constant: (value) => (value.elements.length === 0 ? "grouped" : false),
+  decode: undefined,
+  encode: () => expression.encode({ _tag: "NullLiteral" }),
+  precedence: 110,
+};
+sqliteGrammar<Ext>({ primaryExpressions: (base) => ({ ...base, ArrayExpression: arrayMember }) });
+sqliteGrammar<Ext>({
+  primaryExpressions: (base) => ({
+    ...base,
+    // @ts-expect-error A member without its constant classification is not a member.
+    ArrayExpression: { decode: undefined, encode: arrayMember.encode, precedence: 110 },
+  }),
+});
+// @ts-expect-error primaryMember requires the constant classification.
+primaryMember(literalValue);
+
+// Column constraint members: an added member enters the inferred constraint type,
+// and a removed one leaves it, up to the column definition.
+interface CommentConstraint {
+  readonly _tag: "Comment";
+  readonly text: string;
+}
+const comment: Codec<CommentConstraint> = transform(
+  prefixed(keyword("COMMENT"), stringValue, " "),
+  {
+    decode: (text): CommentConstraint => ({ _tag: "Comment", text }),
+    encode: (value: CommentConstraint) => value.text,
+  },
+);
+const g = sqliteGrammar({
+  columnConstraints: ({ Collate: _collate, ...base }) => ({ ...base, Comment: comment }),
+});
+type DerivedConstraint = Value<typeof g.columnDefinition>["constraints"][number];
+type _AddedMember = Assert<
+  Equal<Extract<DerivedConstraint, { readonly _tag: "Comment" }>, Named<CommentConstraint>>
+>;
+type _RemovedMember = Assert<
+  Equal<Extract<DerivedConstraint, { readonly _tag: "Collate" }>, never>
+>;
+type _DerivedTags = Assert<
+  Equal<
+    DerivedConstraint["_tag"],
+    | "PrimaryKey"
+    | "NotNull"
+    | "Unique"
+    | "Default"
+    | "Check"
+    | "References"
+    | "Generated"
+    | "Comment"
+  >
+>;
+type _DerivedColumnConstraint = Assert<Equal<Value<typeof g.columnConstraint>, DerivedConstraint>>;
+// The default grammar keeps the published types.
+type SqliteConstraint = Value<typeof grammar.columnDefinition>["constraints"][number];
+type _PublishedConstraint = Assert<Equal<Value<typeof columnConstraint>, ColumnConstraint>>;
+type _PublishedDefinition = Assert<Equal<Value<typeof columnDefinition>, ColumnDefinition>>;
+type _GrammarConstraint = Assert<Equal<SqliteConstraint, ColumnConstraint>>;
+type _SqliteTags = Assert<
+  Equal<SqliteConstraint["_tag"], Exclude<DerivedConstraint["_tag"], "Comment"> | "Collate">
+>;
+type _DefaultValue = Assert<
+  Equal<Extract<ColumnConstraint, { readonly _tag: "Default" }>["value"], Expression>
+>;
+// A derived expression type reaches DEFAULT, CHECK and GENERATED.
+type ExtConstraint = Value<SqliteGrammar<Ext>["columnDefinition"]>["constraints"][number];
+type _ExtDefault = Assert<
+  Equal<Extract<ExtConstraint, { readonly _tag: "Default" }>["value"], Ext>
+>;
+type _ExtCheck = Assert<
+  Equal<Extract<ExtConstraint, { readonly _tag: "Check" }>["expression"], Ext>
+>;
+type _ExtGenerated = Assert<
+  Equal<Extract<ExtConstraint, { readonly _tag: "Generated" }>["expression"], Ext>
+>;
+sqliteGrammar({
+  // @ts-expect-error A member's key must be the tag of the constraint it reads.
+  columnConstraints: (base) => ({ ...base, Remark: comment }),
+});
+// @ts-expect-error The derived grammar has no Collate constraint.
+g.columnConstraint.encode({ _tag: "Collate", collation: "nocase" });
 
 // @ts-expect-error Value is a string, not a number.
 literalValue.encode({ _tag: "StringLiteral", value: 42 });

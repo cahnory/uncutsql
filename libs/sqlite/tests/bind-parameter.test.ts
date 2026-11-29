@@ -6,7 +6,7 @@ import { Effect, Result } from "effect";
 
 import { EncodeError, ParseError } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, sqlExpression } from "../src/index.ts";
 const decode = (sql: string) => Effect.runSync(sqlExpression.decode(sql));
 const encode = (sql: string) => Effect.runSync(sqlExpression.encode(decode(sql)));
@@ -94,7 +94,9 @@ test("defaults reject bind parameters even inside unreachable branches", () => {
     );
     assert.ok(Result.isFailure(parsed));
     const encoded = Effect.runSync(
-      Effect.result(defaultColumnConstraint.encode({ _tag: "Default", value: decode(source) })),
+      Effect.result(
+        grammar.columnConstraints.Default.encode({ _tag: "Default", value: decode(source) }),
+      ),
     );
     assert.ok(Result.isFailure(encoded));
     assert.ok(encoded.failure instanceof EncodeError);

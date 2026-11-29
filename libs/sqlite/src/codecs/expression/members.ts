@@ -18,16 +18,37 @@ import type {
 export type ExpressionDecoder<A> = Codec<A>["decode"];
 
 /**
- * One expression form: how a node kind is read, written and parenthesized.
+ * Whether a node is a constant, which is what DEFAULT accepts.
+ *
+ * - `"bare"`: a constant that DEFAULT writes as is, a literal or a signed number.
+ * - `"grouped"`: a constant that DEFAULT writes in parentheses.
+ * - `false`: not a constant, because it reads a column, a parameter, RAISE or a query.
+ */
+export type Constancy = "bare" | "grouped" | false;
+
+/**
+ * How a node kind is read, written and parenthesized: a member without its data.
  *
  * `decode` reads a primary form. It is `undefined` when the node comes from
  * another member's decoder or from an infix continuation. `precedence` decides
  * whether the encoded node needs parentheses in its parent.
  */
-export interface ExpressionMember<Node, Decoded = Node> {
+export interface ExpressionForm<Node, Decoded = Node> {
   readonly decode: ExpressionDecoder<Decoded> | undefined;
   readonly encode: (value: Node) => Effect.Effect<string, EncodeError>;
   readonly precedence: ((value: Node) => number) | number;
+}
+
+/**
+ * One expression form, with the data that rules above the expression read.
+ *
+ * `constant` classifies a node of this kind: either a fixed {@link Constancy},
+ * or a function of the node that classifies its child expressions through
+ * {@link ExpressionContext.constancy}. It is required, so that a new node kind
+ * cannot be accepted or rejected by DEFAULT by omission.
+ */
+export interface ExpressionMember<Node, Decoded = Node> extends ExpressionForm<Node, Decoded> {
+  readonly constant: Constancy | ((value: Node) => Constancy);
 }
 
 /**
@@ -45,9 +66,13 @@ export interface InfixContinuation<Self, Operator, Decoded = Self> {
   ) => Effect.Effect<Read<Decoded>, ParseError>;
 }
 
-/** An infix form: the member that encodes its node, plus the continuation that reads it. */
+/** An infix form: the form that encodes its node, plus the continuation that reads it. */
+export interface InfixForm<Self, Node, Operator, Decoded = Node>
+  extends ExpressionForm<Node, never>, InfixContinuation<Self, Operator, Decoded> {}
+
+/** An infix member: an infix form with its data. */
 export interface InfixMember<Self, Node, Operator, Decoded = Node>
-  extends ExpressionMember<Node, never>, InfixContinuation<Self, Operator, Decoded> {}
+  extends InfixForm<Self, Node, Operator, Decoded>, ExpressionMember<Node, never> {}
 
 /** One member per node kind of `Self`. Each member decodes into `Self` and encodes its own kind. */
 export type TaggedExpressionMembers<Self extends ExpressionNode> = {
@@ -78,14 +103,26 @@ export interface InfixExpressionMembers<Self> {
 export type ExpressionMembers<Self extends ExpressionNode> = InfixExpressionMembers<Self> &
   TaggedExpressionMembers<Self> & { readonly [form: string]: ExpressionMember<never, Self> };
 
-/** What a member record is built from: the expression at each precedence, and the query. */
+/**
+ * What a member record is built from: the expression at each precedence, the
+ * query, and the classifier that members apply to their child expressions.
+ */
 export interface ExpressionContext<Self> {
   readonly at: ExpressionAt<Self>;
+  /** Classifies a node by the member of its kind. */
+  readonly constancy: (value: Self) => Constancy;
   readonly query: Codec<Query<Self>>;
 }
 
-/** A primary form read and written by one codec. It never needs parentheses. */
-export const primaryMember = <Node>(codec: Codec<Node>): ExpressionMember<Node> => ({
+/**
+ * A primary form read and written by one codec. It never needs parentheses.
+ * `constant` is the member's classification (see {@link ExpressionMember}).
+ */
+export const primaryMember = <Node>(
+  codec: Codec<Node>,
+  constant: ExpressionMember<Node>["constant"],
+): ExpressionMember<Node> => ({
+  constant,
   decode: codec.decode,
   encode: codec.encode,
   precedence: primaryPrecedence,

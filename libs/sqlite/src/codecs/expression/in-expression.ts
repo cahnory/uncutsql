@@ -8,7 +8,7 @@ import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { Query } from "../query/types.ts";
 import { inTableTarget } from "./in-table-target.ts";
-import type { InfixMember } from "./members.ts";
+import type { InfixForm } from "./members.ts";
 import type { ExpressionAt, InExpression, InQueryExpression, InTableExpression } from "./types.ts";
 
 export const inPrecedence = 40;
@@ -18,7 +18,7 @@ export const inOperator = keywordChoice(["NOT IN", "IN"]);
 export const inExpression = <Self>(
   at: ExpressionAt<Self>,
   query: Codec<Query<Self>>,
-): InfixMember<
+): InfixForm<
   Self,
   InExpression<Self> | InQueryExpression<Self> | InTableExpression<Self>,
   InExpression["operator"]

@@ -3,8 +3,16 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { document, EncodeError, literal, make, ParseError, transform } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import {
+  document,
+  EncodeError,
+  literal,
+  make,
+  ParseError,
+  prefixed,
+  transform,
+} from "@uncutsql/codec";
+import type { Codec, Value } from "@uncutsql/codec";
 
 import {
   expression,
@@ -13,6 +21,7 @@ import {
   queryGrammar,
   sqlExpression,
   sqliteGrammar,
+  stringValue,
 } from "../src/index.ts";
 import type {
   BetweenExpression,
@@ -44,6 +53,7 @@ import type {
   SubqueryExpression,
   UnaryExpression,
 } from "../src/index.ts";
+import { keyword } from "../src/tokens.ts";
 
 // A test-local dialect: the SQLite expression plus one primary form, `#TODAY`.
 interface Today {
@@ -82,7 +92,7 @@ const today: Codec<Today> = transform(literal("#TODAY"), {
 });
 const makeTestGrammar = () =>
   sqliteGrammar<TestExpression>({
-    primaryExpressions: (base) => ({ ...base, Today: primaryMember(today) }),
+    primaryExpressions: (base) => ({ ...base, Today: primaryMember(today, "grouped") }),
   });
 const test_ = makeTestGrammar();
 const testExpression = document(test_.expression);
@@ -258,6 +268,7 @@ test("an override can replace a base form and choose where a new form is tried",
           decode: (): Today => ({ _tag: "Today" }),
           encode: (_value: Today): "NULL" => "NULL",
         }),
+        "grouped",
       ),
       ...base,
     }),
@@ -272,6 +283,7 @@ test("an override can replace a base form and choose where a new form is tried",
           decode: (): Today => ({ _tag: "Today" }),
           encode: (_value: Today): "NULL" => "NULL",
         }),
+        "grouped",
       ),
     }),
   });
@@ -280,7 +292,7 @@ test("an override can replace a base form and choose where a new form is tried",
   const loose = sqliteGrammar<TestExpression>({
     primaryExpressions: (base) => ({
       ...base,
-      Today: { decode: today.decode, encode: today.encode, precedence: 0 },
+      Today: { constant: "grouped", decode: today.decode, encode: today.encode, precedence: 0 },
     }),
   });
   const codec = document(loose.expression);
@@ -320,7 +332,7 @@ test("assembly builds the recursive chain once; reading and writing build nothin
   const instance = sqliteGrammar({
     instrumentRules: (rules) => ({
       existsExpression: spy("existsExpression", rules.existsExpression),
-      expressionRule: spyCodec("expressionRule", rules.expressionRule),
+      expressionFamily: spy("expressionFamily", rules.expressionFamily),
       fromClause: spyCodec("fromClause", rules.fromClause),
       inExpression: spy("inExpression", rules.inExpression),
       parenthesizedExpression: spy("parenthesizedExpression", rules.parenthesizedExpression),
@@ -363,13 +375,152 @@ test("assembly builds the recursive chain once; reading and writing build nothin
   assert.deepEqual(used, {
     ...assembled,
     existsExpression: 1,
-    expressionRule: 1,
+    expressionFamily: 1,
     inExpression: 1,
     parenthesizedExpression: 1,
     subqueryExpression: 1,
   });
   roundTrip();
   assert.deepEqual(Object.fromEntries(calls), used);
+});
+
+// A test-local column constraint: `COMMENT '<text>'`.
+interface CommentConstraint {
+  readonly _tag: "Comment";
+  readonly text: string;
+}
+const comment: Codec<CommentConstraint> = transform(
+  prefixed(keyword("COMMENT"), stringValue, " "),
+  {
+    decode: (text): CommentConstraint => ({ _tag: "Comment", text }),
+    encode: (value: CommentConstraint) => value.text,
+  },
+);
+const sqliteColumn = document(grammar.columnDefinition);
+
+test("a columnConstraints override that removes a form rejects it", () => {
+  const without = sqliteGrammar({ columnConstraints: ({ Collate: _removed, ...base }) => base });
+  const column = document(without.columnDefinition);
+  for (const source of ['"a" TEXT COLLATE "nocase"', '"a" TEXT NOT NULL COLLATE "nocase"']) {
+    assert.ok(failure(column.decode(source)) instanceof ParseError, source);
+    // The default grammar, and so the published codecs, keep the form.
+    assert.equal(run(sqliteColumn.encode(run(sqliteColumn.decode(source)))), source);
+  }
+  assert.ok(failure(document(without.columnConstraint).decode("COLLATE x")) instanceof ParseError);
+  assert.deepEqual(Object.keys(without.columnConstraints), [
+    "PrimaryKey",
+    "NotNull",
+    "Unique",
+    "Default",
+    "Check",
+    "References",
+    "Generated",
+  ]);
+  // The other forms are unchanged.
+  const source =
+    '"id" INTEGER CONSTRAINT "pk" PRIMARY KEY NOT NULL DEFAULT (1 + 2) CHECK ("id" > 0)';
+  const value = run(column.decode(source));
+  assert.deepEqual(value, run(sqliteColumn.decode(source)));
+  assert.equal(run(column.encode(value)), run(sqliteColumn.encode(value)));
+  // Encoding dispatches on the member record: the removed constraint is an error.
+  const collate: Value<typeof grammar.columnConstraint> = { _tag: "Collate", collation: "x" };
+  // @ts-expect-error The grammar's constraint type no longer contains Collate.
+  const error = failure(without.columnConstraint.encode(collate));
+  assert.ok(error instanceof EncodeError);
+  assert.match(error.message, /Collate/);
+});
+
+test("a columnConstraints override that adds a form reads and writes it", () => {
+  const withComment = sqliteGrammar({
+    columnConstraints: (base) => ({ ...base, Comment: comment }),
+  });
+  const column = document(withComment.columnDefinition);
+  const source = `"a" TEXT NOT NULL COMMENT 'the a' CONSTRAINT "c" COMMENT 'named' COLLATE "nocase"`;
+  const value = run(column.decode(source));
+  assert.deepEqual(value, {
+    constraints: [
+      { _tag: "NotNull" },
+      { _tag: "Comment", text: "the a" },
+      { _tag: "Comment", name: "c", text: "named" },
+      { _tag: "Collate", collation: "nocase", name: "c" },
+    ],
+    name: "a",
+    typeName: "TEXT",
+  });
+  assert.deepEqual(run(column.decode(run(column.encode(value)))), value);
+  assert.ok(failure(sqliteColumn.decode(source)) instanceof ParseError);
+  // The member keeps its key's position: it is tried after the base forms.
+  assert.deepEqual(Object.keys(withComment.columnConstraints).at(-1), "Comment");
+  assert.notEqual(withComment.columnConstraint, grammar.columnConstraint);
+});
+
+test("an expression override reaches DEFAULT, CHECK and GENERATED", () => {
+  const column = document(test_.columnDefinition);
+  const source =
+    '"a" DEFAULT (#TODAY) CHECK (#TODAY IN (1, #TODAY)) GENERATED ALWAYS AS (#TODAY + 1)';
+  const value = run(column.decode(source));
+  assert.deepEqual(value.constraints, [
+    { _tag: "Default", value: node },
+    {
+      _tag: "Check",
+      expression: {
+        _tag: "InExpression",
+        operand: node,
+        operator: "IN",
+        values: [{ _tag: "NumericLiteral", value: "1" }, node],
+      },
+    },
+    {
+      _tag: "Generated",
+      expression: {
+        _tag: "BinaryExpression",
+        left: node,
+        operator: "+",
+        right: { _tag: "NumericLiteral", value: "1" },
+      },
+    },
+  ]);
+  assert.equal(run(column.encode(value)), source);
+  assert.ok(failure(sqliteColumn.decode(source)) instanceof ParseError);
+});
+
+test("DEFAULT reads the constant classification of each member", () => {
+  // The same form, classified as a value that is not a constant.
+  const variable = sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({ ...base, Today: primaryMember(today, false) }),
+  });
+  const constraint = document(variable.columnConstraint);
+  for (const source of ["DEFAULT (#TODAY)", "DEFAULT (1 + #TODAY)", "DEFAULT (abs(#TODAY))"]) {
+    assert.ok(failure(constraint.decode(source)) instanceof ParseError, source);
+    const accepted = run(document(test_.columnConstraint).decode(source));
+    assert.ok(failure(constraint.encode(accepted)) instanceof EncodeError, source);
+  }
+  // CHECK has no such restriction.
+  assert.deepEqual(run(constraint.decode("CHECK (#TODAY)")), { _tag: "Check", expression: node });
+  // A literal or a signed number is written as is, any other constant in parentheses.
+  const sqliteConstraint = document(grammar.columnConstraint);
+  for (const source of ["DEFAULT -1", "DEFAULT 'a'", "DEFAULT CURRENT_TIME", "DEFAULT (-a1)"]) {
+    const result = Effect.runSync(Effect.result(sqliteConstraint.decode(source)));
+    if (source === "DEFAULT (-a1)") {
+      assert.ok(Result.isFailure(result), source);
+    } else {
+      assert.ok(Result.isSuccess(result), source);
+      assert.equal(run(sqliteConstraint.encode(result.success)), source);
+    }
+  }
+  assert.equal(
+    run(
+      sqliteConstraint.encode({
+        _tag: "Default",
+        value: {
+          _tag: "UnaryExpression",
+          operand: { _tag: "NumericLiteral", value: "1" },
+          operator: "NOT",
+        },
+      }),
+    ),
+    "DEFAULT (NOT 1)",
+  );
 });
 
 // Compile-only: the member record is checked against the expression type.
@@ -386,24 +537,26 @@ const compileOnly = (): void => {
     primaryExpressions: (base) => ({
       ...base,
       // @ts-expect-error A member without a precedence is not a member.
-      Today: { decode: today.decode, encode: today.encode },
+      Today: { constant: "grouped", decode: today.decode, encode: today.encode },
     }),
   });
   sqliteGrammar<TestExpression>({
     // @ts-expect-error Removing a base form leaves its node kind without a member.
     primaryExpressions: ({ CaseExpression: _removed, ...base }) => ({
       ...base,
-      Today: primaryMember(today),
+      Today: primaryMember(today, "grouped"),
     }),
   });
   sqliteGrammar<TestExpression>({
     primaryExpressions: (base) => ({
       ...base,
       // @ts-expect-error A member must encode its own node kind.
-      Today: primaryMember(expression),
+      Today: primaryMember(expression, "grouped"),
     }),
   });
   // @ts-expect-error The SQLite grammar cannot add a node its expression does not contain.
-  sqliteGrammar({ primaryExpressions: (base) => ({ ...base, Today: primaryMember(today) }) });
+  sqliteGrammar({
+    primaryExpressions: (base) => ({ ...base, Today: primaryMember(today, "grouped") }),
+  });
 };
 void compileOnly;

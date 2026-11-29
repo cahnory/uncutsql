@@ -18,7 +18,7 @@ import { columnReference } from "./column-reference.ts";
 import { functionCall } from "./function-call.ts";
 import { inExpression, inPrecedence } from "./in-expression.ts";
 import { primaryMember } from "./members.ts";
-import type { ExpressionContext, ExpressionMember, InfixMember } from "./members.ts";
+import type { Constancy, ExpressionContext, ExpressionMember, InfixMember } from "./members.ts";
 import { nullTestExpression } from "./null-test-expression.ts";
 import { primaryPrecedence, unaryPrecedence } from "./operators.ts";
 import type { BinaryOperator } from "./operators.ts";
@@ -127,60 +127,119 @@ export const subqueryRules: SubqueryRules = Object.freeze({
  * the forms that contain a query.
  */
 export const sqliteExpressionMembers = <Self extends ExpressionNode>(
-  { at, query }: ExpressionContext<Self>,
+  { at, constancy, query }: ExpressionContext<Self>,
   rules: SubqueryRules = subqueryRules,
 ): SqliteExpressionMembers<Self> => {
   const expression = at(0);
   const unary = unaryExpression(at);
   const membership = rules.inExpression(at, query);
+  // A node built from expressions is a constant when its children are, and
+  // DEFAULT writes it in parentheses.
+  const grouped = (...children: readonly (Self | undefined)[]): Constancy =>
+    children.every((child) => child === undefined || constancy(child) !== false)
+      ? "grouped"
+      : false;
   return {
     // Primary forms, in the order they are tried. Object keys are sorted within a
     // group, so each blank line below fixes a position: keep them.
     RowValueExpression: {
+      constant: (value) => grouped(...value.values),
       decode: rules.parenthesizedExpression(expression, query).decode,
       encode: rowValueExpression(expression).encode,
       precedence: primaryPrecedence,
     },
 
     UnaryExpression: {
+      // DEFAULT writes a signed number as is.
+      constant: (value) =>
+        constancy(value.operand) === false
+          ? false
+          : (value.operator === "+" || value.operator === "-") &&
+              value.operand._tag === "NumericLiteral"
+            ? "bare"
+            : "grouped",
       decode: unary.decode,
       encode: unary.encode,
       precedence: (value) => unaryPrecedence[value.operator],
     },
 
-    RaiseExpression: primaryMember(raiseExpression(expression)),
+    RaiseExpression: primaryMember(raiseExpression(expression), false),
 
-    ExistsExpression: primaryMember(rules.existsExpression(query)),
+    ExistsExpression: primaryMember(rules.existsExpression(query), false),
     // A subquery is read by the parenthesized form above.
     SubqueryExpression: {
+      constant: false,
       decode: undefined,
       encode: rules.subqueryExpression(query).encode,
       precedence: primaryPrecedence,
     },
 
-    CaseExpression: primaryMember(caseExpression(expression)),
-    CastExpression: primaryMember(castExpression(expression)),
-    FunctionCall: primaryMember(functionCall(expression)),
+    CaseExpression: primaryMember(caseExpression(expression), (value) =>
+      grouped(
+        value.base,
+        ...value.branches.flatMap((branch) => [branch.condition, branch.result]),
+        value.else,
+      ),
+    ),
+    CastExpression: primaryMember(castExpression(expression), (value) => grouped(value.operand)),
+    // A window function reads other rows, so it is not a constant.
+    FunctionCall: primaryMember(functionCall(expression), (value) =>
+      value.over === undefined
+        ? grouped(
+            ...value.arguments,
+            ...(value.orderBy ?? []).map((term) => term.expression),
+            value.filter,
+          )
+        : false,
+    ),
 
-    BindParameter: primaryMember(bindParameter),
-    ColumnReference: primaryMember(columnReference),
+    BindParameter: primaryMember(bindParameter, false),
+    ColumnReference: primaryMember(columnReference, false),
 
-    BlobLiteral: primaryMember(blobLiteral),
-    NumericLiteral: primaryMember(numericLiteral),
-    StringLiteral: primaryMember(stringLiteral),
+    BlobLiteral: primaryMember(blobLiteral, "bare"),
+    NumericLiteral: primaryMember(numericLiteral, "bare"),
+    StringLiteral: primaryMember(stringLiteral, "bare"),
 
-    NullLiteral: primaryMember(nullLiteral),
+    NullLiteral: primaryMember(nullLiteral, "bare"),
 
-    KeywordLiteral: primaryMember(keywordLiteral),
+    KeywordLiteral: primaryMember(keywordLiteral, "bare"),
 
     // Infix forms. The factory fixes the order in which their operators are tried.
-    BetweenExpression: betweenExpression(at),
-    BinaryExpression: binaryExpression(at),
-    CollateExpression: collateExpression(at),
-    InExpression: membership,
-    InQueryExpression: { decode: undefined, encode: membership.encode, precedence: inPrecedence },
-    InTableExpression: { decode: undefined, encode: membership.encode, precedence: inPrecedence },
-    NullTestExpression: nullTestExpression(at),
-    PatternExpression: patternExpression(at),
+    BetweenExpression: {
+      ...betweenExpression(at),
+      constant: (value) => grouped(value.operand, value.lower, value.upper),
+    },
+    BinaryExpression: {
+      ...binaryExpression(at),
+      constant: (value) => grouped(value.left, value.right),
+    },
+    CollateExpression: {
+      ...collateExpression(at),
+      constant: (value) => grouped(value.operand),
+    },
+    InExpression: {
+      ...membership,
+      constant: (value) => grouped(value.operand, ...value.values),
+    },
+    InQueryExpression: {
+      constant: false,
+      decode: undefined,
+      encode: membership.encode,
+      precedence: inPrecedence,
+    },
+    InTableExpression: {
+      constant: false,
+      decode: undefined,
+      encode: membership.encode,
+      precedence: inPrecedence,
+    },
+    NullTestExpression: {
+      ...nullTestExpression(at),
+      constant: (value) => grouped(value.operand),
+    },
+    PatternExpression: {
+      ...patternExpression(at),
+      constant: (value) => grouped(value.left, value.right, value.escape),
+    },
   };
 };

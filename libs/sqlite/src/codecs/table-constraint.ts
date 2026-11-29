@@ -1,6 +1,7 @@
 import { located, taggedUnion } from "@uncutsql/codec";
 import type { Value } from "@uncutsql/codec";
 
+import { grammar } from "../grammar.ts";
 import { lexeme } from "../operators/lexeme.ts";
 import { namedConstraint } from "../operators/named-constraint.ts";
 import { checkTableConstraint } from "./table-constraint/check-table-constraint.ts";
@@ -15,7 +16,7 @@ export const tableConstraint = lexeme(
       taggedUnion({
         PrimaryKey: primaryKeyTableConstraint,
         Unique: uniqueTableConstraint,
-        Check: checkTableConstraint,
+        Check: checkTableConstraint(grammar),
         ForeignKey: foreignKeyTableConstraint,
       }),
     ),

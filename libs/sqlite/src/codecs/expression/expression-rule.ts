@@ -6,6 +6,7 @@ import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 import { trivia } from "../../operators/trivia.ts";
 import type { Query } from "../query/types.ts";
 import type {
+  Constancy,
   ExpressionContext,
   ExpressionDecoder,
   ExpressionMember,
@@ -35,8 +36,31 @@ const hasMember = <Self extends ExpressionNode>(
   value: Self,
 ): value is Self & { readonly _tag: Self["_tag"] } => Object.hasOwn(members, value._tag);
 
+/** An expression codec, with what rules above it read from its member record. */
+export interface ExpressionFamily<Self extends ExpressionNode> {
+  /** Classifies a node by the member of its kind. A node without a member is not a constant. */
+  readonly constancy: (value: Self) => Constancy;
+  readonly expression: Codec<Self>;
+  /**
+   * True when the record has a member for the node's kind. A rule that reads
+   * SQLite nodes itself, such as the parenthesized form or a literal in
+   * DEFAULT, uses it to admit them into `Self`, and rejects the nodes of a kind
+   * that the grammar removed.
+   */
+  readonly isExpression: (node: ExpressionNode) => node is Self;
+}
+
 /**
- * Builds an expression codec by precedence climbing over a member record.
+ * An assembled expression and what rules above it are built from: its family,
+ * and the query that its subqueries read.
+ */
+export interface ExpressionGrammar<Self extends ExpressionNode> extends ExpressionFamily<Self> {
+  readonly query: Codec<Query<Self>>;
+}
+
+/**
+ * Builds an expression codec by precedence climbing over a member record, with
+ * the classifiers that the record's data defines.
  *
  * A primary form is read by the first member decoder that succeeds, in record
  * order, then extended by the infix continuations. A node is written by the
@@ -47,9 +71,9 @@ const hasMember = <Self extends ExpressionNode>(
  * precedence on first use. Decoding and encoding only look them up. Each call
  * owns its codecs, so two expressions never share state.
  */
-export const expressionRule = <Self extends ExpressionNode>(
+export const expressionFamily = <Self extends ExpressionNode>(
   rules: ExpressionRules<Self>,
-): Codec<Self> => {
+): ExpressionFamily<Self> => {
   const readPrimary = (cursor: Cursor): Effect.Effect<Read<Self>, ParseError> =>
     Effect.gen(function* () {
       let best = parseError(cursor, "expression");
@@ -157,7 +181,16 @@ export const expressionRule = <Self extends ExpressionNode>(
     }),
   );
 
-  const all = rules.members({ at, query: rules.query });
+  const constancy = (value: Self): Constancy => {
+    if (!hasMember(members, value)) {
+      return false;
+    }
+    const { constant } = members[value._tag];
+    return typeof constant === "function" ? constant(value) : constant;
+  };
+  const isExpression = (node: ExpressionNode): node is Self => Object.hasOwn(members, node._tag);
+
+  const all = rules.members({ at, constancy, query: rules.query });
   // The same record seen two ways: by node tag, and by infix continuation.
   const members: TaggedExpressionMembers<Self> = all;
   const infix: InfixExpressionMembers<Self> = all;
@@ -174,5 +207,10 @@ export const expressionRule = <Self extends ExpressionNode>(
   const maybeIn = optional(infix.InExpression.operator);
   const maybePattern = optional(infix.PatternExpression.operator);
   const maybeBinary = optional(infix.BinaryExpression.operator);
-  return at(0);
+  return { constancy, expression: at(0), isExpression };
 };
+
+/** The expression codec of {@link expressionFamily}. */
+export const expressionRule = <Self extends ExpressionNode>(
+  rules: ExpressionRules<Self>,
+): Codec<Self> => expressionFamily(rules).expression;

@@ -13,16 +13,23 @@ import type { Expression } from "./expression/types.ts";
  */
 export const expression: Codec<Expression> = grammar.expression;
 export const sqlExpression = document(expression, trivia);
-export { expressionRule } from "./expression/expression-rule.ts";
-export type { ExpressionRules } from "./expression/expression-rule.ts";
+export { expressionFamily, expressionRule } from "./expression/expression-rule.ts";
+export type {
+  ExpressionFamily,
+  ExpressionGrammar,
+  ExpressionRules,
+} from "./expression/expression-rule.ts";
 export { primaryMember } from "./expression/members.ts";
 export type {
+  Constancy,
   ExpressionContext,
   ExpressionDecoder,
+  ExpressionForm,
   ExpressionMember,
   ExpressionMembers,
   InfixContinuation,
   InfixExpressionMembers,
+  InfixForm,
   InfixMember,
   TaggedExpressionMembers,
 } from "./expression/members.ts";

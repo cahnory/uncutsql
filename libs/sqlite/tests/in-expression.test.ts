@@ -6,8 +6,8 @@ import { Effect, Result } from "effect";
 
 import { EncodeError, ParseError } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
 import { binaryPrecedence } from "../src/codecs/expression/operators.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, sqlExpression } from "../src/index.ts";
 import type { Expression, InExpression } from "../src/index.ts";
 
@@ -119,7 +119,9 @@ test("IN default validation visits the operand and every list item", () => {
     const value = decode(source);
     assert.ok(
       Result.isFailure(
-        Effect.runSync(Effect.result(defaultColumnConstraint.encode({ _tag: "Default", value }))),
+        Effect.runSync(
+          Effect.result(grammar.columnConstraints.Default.encode({ _tag: "Default", value })),
+        ),
       ),
     );
     assert.ok(

@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect";
 
-import { commit, make, prefixed, read, repeat } from "@uncutsql/codec";
+import { commit, make, ParseError, prefixed, read, repeat } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { nameIdentifier } from "../codecs/identifier.ts";
@@ -12,10 +12,10 @@ const labels = repeat(constraintLabel);
 
 export type Named<A> = A & { readonly name?: string };
 
-export const namedConstraint = <A extends { readonly _tag: string }>(
-  body: Codec<A>,
-): Codec<Named<A>> =>
-  make<Named<A>>({
+export const namedConstraint = <A extends { readonly _tag: string }, E = never, R = never>(
+  body: Codec<A, E, R>,
+): Codec<Named<A>, E, R> =>
+  make<Named<A>, E, R>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const parsed = yield* labels.decode(cursor);
@@ -35,17 +35,17 @@ export const namedConstraint = <A extends { readonly _tag: string }>(
   });
 
 /** A label at the end of a definition item contributes no constraint to the schema. */
-export const constraintEntry = <A extends Named<{ readonly _tag: string }>>(
-  constraint: Codec<A>,
-): Codec<A | string> =>
-  make<A | string>({
+export const constraintEntry = <A extends Named<{ readonly _tag: string }>, E = never, R = never>(
+  constraint: Codec<A, E, R>,
+): Codec<A | string, E, R> =>
+  make<A | string, E, R>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const parsed = yield* Effect.result(constraint.decode(cursor));
         if (Result.isSuccess(parsed)) {
           return parsed.success;
         }
-        if (parsed.failure.committed) {
+        if (parsed.failure instanceof ParseError && parsed.failure.committed) {
           const prefix = yield* Effect.result(labels.decode(cursor));
           if (Result.isSuccess(prefix) && prefix.success.value.length > 0) {
             const { next, nodes } = prefix.success;

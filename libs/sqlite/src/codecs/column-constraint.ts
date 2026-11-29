@@ -1,32 +1,30 @@
-import { located, taggedUnion } from "@uncutsql/codec";
-import type { Value } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
-import { lexeme } from "../operators/lexeme.ts";
-import { namedConstraint } from "../operators/named-constraint.ts";
-import { checkColumnConstraint } from "./column-constraint/check-column-constraint.ts";
-import { collateColumnConstraint } from "./column-constraint/collate-column-constraint.ts";
-import { defaultColumnConstraint } from "./column-constraint/default-column-constraint.ts";
-import { generatedColumnConstraint } from "./column-constraint/generated-column-constraint.ts";
-import { notNullColumnConstraint } from "./column-constraint/not-null-column-constraint.ts";
-import { primaryKeyColumnConstraint } from "./column-constraint/primary-key-column-constraint.ts";
-import { referencesColumnConstraint } from "./column-constraint/references-column-constraint.ts";
-import { uniqueColumnConstraint } from "./column-constraint/unique-column-constraint.ts";
+import { grammar } from "../grammar.ts";
+import type {
+  ColumnConstraintOf,
+  SqliteColumnConstraintMembers,
+} from "./column-constraint/column-constraint-rule.ts";
 
-export const columnConstraint = lexeme(
-  located(
-    "ColumnConstraint",
-    namedConstraint(
-      taggedUnion({
-        PrimaryKey: primaryKeyColumnConstraint,
-        NotNull: notNullColumnConstraint,
-        Unique: uniqueColumnConstraint,
-        Default: defaultColumnConstraint,
-        Check: checkColumnConstraint,
-        References: referencesColumnConstraint,
-        Collate: collateColumnConstraint,
-        Generated: generatedColumnConstraint,
-      }),
-    ),
-  ),
-);
-export type ColumnConstraint = Value<typeof columnConstraint>;
+/*
+ * The published column constraint codec is a field of the default grammar. The
+ * rule itself is `columnConstraintRule`; `sqliteGrammar` assembles it from a
+ * member record. Rules that the grammar assembles must not import this module.
+ */
+export type ColumnConstraint = ColumnConstraintOf<SqliteColumnConstraintMembers>;
+export const columnConstraint: Codec<ColumnConstraint> = grammar.columnConstraint;
+export {
+  columnConstraintRule,
+  sqliteColumnConstraintMembers,
+} from "./column-constraint/column-constraint-rule.ts";
+export type {
+  ColumnConstraintCodec,
+  ColumnConstraintMember,
+  ColumnConstraintMembers,
+  ColumnConstraintOf,
+  SqliteColumnConstraintMembers,
+  TaggedColumnConstraintMembers,
+} from "./column-constraint/column-constraint-rule.ts";
+export type { CheckColumnConstraint } from "./column-constraint/check-column-constraint.ts";
+export type { DefaultColumnConstraint } from "./column-constraint/default-column-constraint.ts";
+export type { GeneratedColumnConstraint } from "./column-constraint/generated-column-constraint.ts";

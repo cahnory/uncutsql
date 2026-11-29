@@ -10,6 +10,7 @@ export type { NullLiteral } from "./codecs/null-literal.ts";
 export type { KeywordLiteral } from "./codecs/keyword-literal.ts";
 export {
   expression,
+  expressionFamily,
   expressionRule,
   primaryMember,
   sqlExpression,
@@ -24,11 +25,15 @@ export type {
   CastExpression,
   CollateExpression,
   ColumnReference,
+  Constancy,
   ExistsExpression,
   Expression,
   ExpressionAt,
   ExpressionContext,
   ExpressionDecoder,
+  ExpressionFamily,
+  ExpressionForm,
+  ExpressionGrammar,
   ExpressionMember,
   ExpressionMembers,
   ExpressionNode,
@@ -38,6 +43,7 @@ export type {
   InExpression,
   InfixContinuation,
   InfixExpressionMembers,
+  InfixForm,
   InfixMember,
   InQueryExpression,
   InTableExpression,
@@ -61,6 +67,7 @@ export type {
 } from "./codecs/expression.ts";
 export { grammar, sqliteGrammar } from "./grammar.ts";
 export type {
+  ColumnConstraintsOverride,
   DerivedSqliteGrammarOverrides,
   PrimaryExpressionsOverride,
   SqliteGrammar,
@@ -73,6 +80,17 @@ export { foreignKeyClause } from "./codecs/foreign-key-clause.ts";
 export type { ForeignKeyClause } from "./codecs/foreign-key-clause.ts";
 export type { TableOption } from "./codecs/table-options.ts";
 export type { GeneratedColumnConstraint } from "./codecs/column-constraint/generated-column-constraint.ts";
+export { columnConstraintRule, sqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
+export type {
+  ColumnConstraintCodec,
+  ColumnConstraintMember,
+  ColumnConstraintMembers,
+  ColumnConstraintOf,
+  SqliteColumnConstraintMembers,
+  TaggedColumnConstraintMembers,
+} from "./codecs/column-constraint.ts";
+export { columnDefinitionRule, columnWithLabelRule } from "./codecs/column-definition.ts";
+export type { ColumnDefinitionRules } from "./codecs/column-definition.ts";
 export { tableReference } from "./codecs/table-reference.ts";
 export type { TableReference } from "./codecs/table-reference.ts";
 

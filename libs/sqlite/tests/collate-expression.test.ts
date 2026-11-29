@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 import { EncodeError, ParseError } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, encodeMigration, schema, sqlExpression, sqlQuery } from "../src/index.ts";
 import type { Expression } from "../src/index.ts";
 import { keywords } from "../src/lexer/keywords.ts";
@@ -180,7 +180,7 @@ test("defaults retain expression grouping and cannot hide a column behind COLLAT
   assert.ok(bad.failure instanceof ParseError);
   const encoded = Effect.runSync(
     Effect.result(
-      defaultColumnConstraint.encode({
+      grammar.columnConstraints.Default.encode({
         _tag: "Default",
         value: { _tag: "CollateExpression", collation: "NOCASE", operand: ref },
       }),

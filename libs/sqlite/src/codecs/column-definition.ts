@@ -1,58 +1,27 @@
-import { located, optional, repeat, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { lexeme } from "../operators/lexeme.ts";
-import { constraintEntry } from "../operators/named-constraint.ts";
-import { columnConstraint } from "./column-constraint.ts";
-import type { ColumnConstraint } from "./column-constraint.ts";
-import { nameIdentifier } from "./identifier.ts";
-import { columnDeclarationType } from "./type-name.ts";
+import { grammar } from "../grammar.ts";
+import { columnWithLabelRule } from "./column-definition/column-definition-rule.ts";
+import type {
+  ColumnDefinition,
+  ColumnWithLabel,
+} from "./column-definition/column-definition-rule.ts";
 
-const columnEntries = lexeme(
-  located(
-    "ColumnDefinition",
-    struct(
-      {
-        name: nameIdentifier,
-        typeName: optional(columnDeclarationType),
-        constraints: repeat(constraintEntry(columnConstraint), { join: " " }),
-      },
-      " ",
-    ),
-  ),
-);
-export interface ColumnDefinition {
-  readonly constraints: readonly ColumnConstraint[];
-  readonly name: string;
-  readonly typeName: string | undefined;
-}
-
-interface ColumnWithLabel {
-  readonly column: ColumnDefinition;
-  readonly label: string | undefined;
-}
-
-export const columnWithLabel: Codec<ColumnWithLabel> = transform(columnEntries, {
-  decode: ({ constraints: entries, ...fields }): ColumnWithLabel => {
-    let label: string | undefined;
-    const constraints: ColumnConstraint[] = [];
-    for (const entry of entries) {
-      if (typeof entry === "string") {
-        label = entry;
-      } else {
-        label = entry.name ?? label;
-        constraints.push(label === undefined ? entry : { ...entry, name: label });
-      }
-    }
-    return { column: { ...fields, constraints }, label };
-  },
-  encode: ({ column, label }) =>
-    label !== undefined && label !== column.constraints.at(-1)?.name
-      ? { ...column, constraints: [...column.constraints, label] }
-      : column,
+/*
+ * The published column definition codecs are built from the default grammar.
+ * The rules are `columnDefinitionRule` and `columnWithLabelRule`. Rules that the
+ * grammar assembles must not import this module.
+ */
+export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
+export const columnWithLabel: Codec<ColumnWithLabel> = columnWithLabelRule({
+  constraint: grammar.columnConstraint,
 });
-
-export const columnDefinition: Codec<ColumnDefinition> = transform(columnWithLabel, {
-  decode: ({ column }) => column,
-  encode: (column: ColumnDefinition) => ({ column, label: undefined }),
-});
+export {
+  columnDefinitionRule,
+  columnWithLabelRule,
+} from "./column-definition/column-definition-rule.ts";
+export type {
+  ColumnDefinition,
+  ColumnDefinitionRules,
+  ColumnWithLabel,
+} from "./column-definition/column-definition-rule.ts";

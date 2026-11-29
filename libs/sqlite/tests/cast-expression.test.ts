@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 import { EncodeError, ParseError } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 
-import { defaultColumnConstraint } from "../src/codecs/column-constraint/default-column-constraint.ts";
+import { grammar } from "../src/grammar.ts";
 import { createTable, encodeMigration, schema, sqlExpression } from "../src/index.ts";
 import type { Expression } from "../src/index.ts";
 import { keywords } from "../src/lexer/keywords.ts";
@@ -149,7 +149,7 @@ test("CAST defaults stay grouped and reject hidden column references", () => {
   assert.ok(result.failure instanceof ParseError);
   const encoded = Effect.runSync(
     Effect.result(
-      defaultColumnConstraint.encode({
+      grammar.columnConstraints.Default.encode({
         _tag: "Default",
         value: {
           _tag: "CastExpression",

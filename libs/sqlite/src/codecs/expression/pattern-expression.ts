@@ -4,7 +4,7 @@ import { commit, optional, prefixed, read } from "@uncutsql/codec";
 
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
-import type { InfixMember } from "./members.ts";
+import type { InfixForm } from "./members.ts";
 import type { ExpressionAt, PatternExpression } from "./types.ts";
 
 export const patternPrecedence = 40;
@@ -22,7 +22,7 @@ export const patternOperator = keywordChoice([
 
 export const patternExpression = <Self>(
   at: ExpressionAt<Self>,
-): InfixMember<Self, PatternExpression<Self>, PatternExpression["operator"]> => {
+): InfixForm<Self, PatternExpression<Self>, PatternExpression["operator"]> => {
   const leftCodec = at(patternPrecedence);
   const rightCodec = at(patternPrecedence + 1);
   const escapeCodec = at(escapePrecedence);
