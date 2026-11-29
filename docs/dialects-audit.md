@@ -302,3 +302,140 @@ Most exported codecs carry an explicit annotation, such as `columnDefinition: Co
 - **Hand-written types stop propagation.** To add an `Expression` member, you must edit the closed union in `codecs/expression/types.ts`. Nothing derives it from the rules listed in `readPrimary`. The same applies to `Query`/`SelectCore` (`codecs/query/types.ts`), `CreateTableHeader`, `CreateIndex` and `Statement`. Exhaustive code over these unions also assumes the SQLite set. One example is `isConstant` in `codecs/column-constraint/default-column-constraint.ts:19`, where unknown tags fall through to `default: return true`. Another is `encodeExpression` in `codecs/expression.ts:110`, where unknown tags fall through to `literalValue.encode`. `precedenceOf` (`codecs/expression.ts:81`) returns `primaryPrecedence` for any tag it does not list.
 - **In a derived dialect, no.** The type aliases are tied to SQLite's own codec constants. For example, `ColumnConstraint = Value<typeof columnConstraint>` refers to the SQLite `columnConstraint` binding. A different dialect that builds a new constraint union would get a new, separate type. The parent interfaces (`ColumnDefinition`, `TableDefinition`, `CreateTable`) and the parent codecs annotated with them would still name the SQLite type. Because `Codec` is invariant in `A`, a codec of the extended type cannot be passed where `Codec<Expression>` or `Codec<ColumnDefinition>` is expected. This includes the `expression` parameter of every expression and query factory. So every parent interface and annotation in the chain must be copied, or made generic, along with the codec itself.
 - **Types outside the grammar.** `migration.ts`, `procedures.ts`, `rebuild.ts`, `schema-identity.ts` and `database.ts` import `CreateTable`, `ColumnDefinition` or `Expression` by name (`import type … from "./create-table.ts"` or `"./codecs/expression.ts"`). They are written against the SQLite AST types.
+
+## Integration boundaries
+
+This section maps how a dialect connects to core, the CLI, drivers, code generation and the editor. Paths in this section are relative to the repository root.
+
+### 1. The `Dialect` contract
+
+`Dialect<Ast, PhysicalPlan, E, R, SemanticError, SemanticServices>` (`libs/core/src/dialect.ts:9`) is a plain record of capabilities. `Ast` and `PhysicalPlan` are opaque to core. The SQLite implementation is the `dialect` constant (`libs/sqlite/src/dialect.ts:11`), typed with `Ast = readonly Statement[]`, `PhysicalPlan = MigrationPlan`, `R = never`.
+
+| Member                   | Contract (`libs/core/src/dialect.ts`)                                                                              | SQLite (`libs/sqlite/src/dialect.ts`)                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | `string` (`:26`). Core and the CLI never branch on its value.                                                      | `"sqlite"`. The CLI writes it into the migration lock (`libs/cli/src/generate.ts:274`) and uses it in messages.                                                                       |
+| `parse`                  | `(source) => Effect<Ast>` (`:27`). One source text per call.                                                       | `schema.decode` (`libs/sqlite/src/schema.ts`).                                                                                                                                        |
+| `format`                 | `(ast) => Effect<string>` (`:20`).                                                                                 | `schema.encode`.                                                                                                                                                                      |
+| `combineSchemas?`        | Optional (`:18`). Merges separately parsed documents in source order. Assumes an `Ast` can be concatenated.        | `(parts) => parts.flat()`.                                                                                                                                                            |
+| `toDatabaseSchema`       | `(ast, side?) => Effect<DatabaseSchema>` (`:33`). `side` labels diagnostics (`DiffDiagnostic["side"]`).            | `toDatabaseSchema` (`libs/sqlite/src/database.ts:29`).                                                                                                                                |
+| `lowerMigration`         | `(migration: DatabaseMigration, before, after) => Effect<PhysicalPlan>` (`:21`). Receives logical procedures only. | `lowerMigration` (`libs/sqlite/src/migration.ts:146`). Chooses `RebuildTable` operations (`rebuild.ts`), `CheckDrop` guards and a temp guard table.                                   |
+| `encodeMigration`        | `(plan) => Effect<string>` (`:19`). Returns the complete migration text, including any transaction envelope.       | `encodeMigration` (`libs/sqlite/src/migration.ts:448`). Emits `BEGIN;` or `BEGIN IMMEDIATE;` … `COMMIT;` (`:511-517`), and `PRAGMA foreign_keys=OFF/ON` around rebuilds (`:606-615`). |
+| `resolveSemanticSchema?` | Optional (`:29`). `DatabaseSchema → SemanticSchemaResolution`, with its own error and service channels.            | `resolveSemanticSchema` (`libs/sqlite/src/semantic-schema.ts:16`). The exported type narrows it to required (`libs/sqlite/src/dialect.ts:17`).                                        |
+| `supportsDropGuards?`    | Optional `boolean` (`:32`).                                                                                        | `true`.                                                                                                                                                                               |
+
+**What core assumes.**
+
+- Comparison and logical planning belong to the caller and to core (doc comment, `libs/core/src/dialect.ts:8`). A dialect only converts to and from `DatabaseSchema` and lowers `DatabaseMigration`. `MigrationProcedure` (`libs/core/src/migration.ts:10`) lists only logical procedures: create, drop, replace, alter and rename. Its doc comment (`:9`) excludes "physical operations such as a rebuild". Core has no rebuild type. The rebuild strategy lives only in `libs/sqlite/src/migration.ts` and `libs/sqlite/src/rebuild.ts`.
+- The structural model is opaque where dialects differ. `DatabaseColumn.dataType`, `Constraint.properties`, `DatabaseIndex.terms`, `DatabaseView.query` and `DatabaseTrigger.definition` are `SchemaValue` (`libs/core/src/model.ts`). Core only compares them with `schemaValueEqual` (`:74`). `Constraint.kind` is compared as a string (`libs/core/src/diff.ts:191`). `TableIdentity` keys arrive already normalized (`model.ts:10`). `DatabaseTable.options` carries namespaced vendor keys (`model.ts:44`). SQLite writes `sqlite:STRICT` and `sqlite:WITHOUT ROWID` there (`libs/sqlite/src/database.ts:139`). SQLite puts its schema name (`main`, `temp`) in `TableIdentity.catalog` (`database.ts:44`).
+- Down migrations are planned in core (`planDownMigration`, `libs/core/src/migration.ts`). It refuses to invert a `dataType` change (`:108`). That rule reads no dialect value.
+
+**SQLite-specific concepts in core.** A case-insensitive search for `sqlite`, `rebuild`, `pragma`, `rowid`, `affinity` and `strict` in `libs/core/src` matches only the rebuild doc comment (`migration.ts:9`). Core never interprets SQL text, type names or dialect identifiers. One capability flag shapes core's vocabulary:
+
+- **Drop guards.** Core defines `DropGuard { table, column? }` (`libs/core/src/diff.ts:95`) and `DatabaseDiff.dropGuards` (`:102`). `resolveMigrationDecisions` fills them from the `drop_if_empty` decision action (`libs/core/src/decisions.ts:17,310-329`). `planDatabaseMigration` and `planDownMigration` carry them into `DatabaseMigration.dropGuards` (`libs/core/src/migration.ts:24,30,65-118`). `Dialect.supportsDropGuards` advertises whether the dialect can lower them. The CLI checks it (`libs/cli/src/workflow.ts:70,107`). SQLite lowers each guard to a `CheckDrop` operation with a `temp` scratch table (`libs/sqlite/src/migration.ts:423`). It then switches the envelope to `BEGIN IMMEDIATE` (`:512`). The decision is offered whatever the selected dialect. A dialect without the flag fails only after the user has chosen `drop_if_empty`.
+
+### 2. CLI adapter and plugin loading
+
+**Selection.** `UncutConfig.dialect` and `UncutConfig.driver` are single specifier strings (`libs/cli/src/config.ts:25-26`). Unlike `mappers` and `generators`, they have no `options` field, so a dialect receives no configuration. `resolveConfig` (`config.ts:180`) prefers the `--dialect`/`--driver` flag, resolved from the working directory. Otherwise it uses the config value, resolved from the config directory (`select`, `config.ts:255-262`). Config discovery checks `package.json#uncutsql` first, then `configNames` (`config.ts:138`).
+
+**Loading.** `load` in `libs/cli/src/plugins.ts:22` resolves a `file:` URL as-is, a relative or absolute path against the selection directory, and a bare package through `import-meta-resolve` from that directory's `package.json` (`:33-37`). It then dynamically imports the module. It takes the named export from `exportNames` (`dialect`, `executor`, `mapper`, `generator`, `:15-20`) or falls back to `default` (`:40`). For a dialect it checks a nonempty `name` and the five required functions `parse`, `format`, `toDatabaseSchema`, `lowerMigration`, `encodeMigration` (`:50-62`). For a driver it checks a nonempty `dialect` string plus `apply` and `checkpoint`. Optional members are not validated at load time. They are checked where they are used: `combineSchemas` in `readSchemaWith` (`libs/cli/src/schema-input.ts:65`), `resolveSemanticSchema` in `generateCode` (`libs/cli/src/codegen.ts:114`), and `supportsDropGuards` in `renderUp`/`renderMigrationFile` (`workflow.ts:70,107`). `loadDialect` casts the module to `Dialect<unknown, unknown>` (`plugins.ts:70-71`), so `E = Error` and `R = never`. A plugin must provide its own Effect services before exporting (comment, `:67-69`).
+
+**Use.** `compareSchemas` (`workflow.ts:20`) calls `toDatabaseSchema` for both sides and collects `SchemaDiffError` diagnostics. Core then runs `diffDatabases`. `renderUp` (`workflow.ts:58`) runs `resolveMigrationDecisions` and `planDatabaseMigration` in core, then `lowerMigration` and `encodeMigration` in the dialect. Commands that load the dialect are `generate` (`libs/cli/src/commands/generate.ts:69`), the comparison commands (`commands/comparison.ts:31,59`), the schema command (`commands/schema.ts:15`) and `codegen` (`codegen.ts:113`). `apply`, `up`, `down`, `adopt`, `extract` and `compact` load only the driver (`commands/database.ts:37,141`). They take the desired `DatabaseSchema` from the migration lock (`libs/cli/src/apply.ts:152-155`).
+
+**Dialect–driver pairing.** The CLI never checks that the configured driver matches the configured dialect. The only link is the lock: `generate` records `dialect.name` (`generate.ts:274`). `readMigrationLock(directory, executor.dialect)` (`apply.ts:152`, `compact.ts:79`) rejects a lock whose `dialect` string differs (`libs/cli/src/lock.ts:66`).
+
+**Hard-coded assumptions in the CLI.** A case-insensitive search for `sqlite` in `libs/cli/src` matches only the following. `libs/cli/package.json` depends on no dialect or driver package.
+
+- `libs/cli/src/official-plugins.json` lists `@uncutsql/sqlite` with driver `@uncutsql/sqlite-driver`. The `init` prompt offers these as choices (`libs/cli/src/prompts/init.ts:8,120-131`).
+- Command examples use `project.sqlite` targets (`libs/cli/src/commands/database.ts:65,69,73,89,162`).
+
+Other fixed conventions that do not depend on the dialect:
+
+- The schema file suffix `.uncut.sql` (`schemaFiles`, `libs/cli/src/schema-files.ts:10`; `schema-input.ts:59`; `extract.ts:14`; `init.ts:44`; `codegen-output.ts:213`). Migration files are named `NNNNNN.sql` (`migrationFilename`, `lock.ts:21`).
+- The CLI wraps dialect output in `--` line comments. These are `-- uncutsql-decisions:` (`workflow.ts:85`), `-- uncutsql-down v1`, `-- | ` and `-- uncutsql-up` (`workflow.ts:103-126`). `lock.ts:153-161` parses them back. This assumes every target accepts `--` line comments.
+
+### 3. The `libs/sqlite-driver` boundary
+
+**Dependencies.** `libs/sqlite-driver/package.json` depends on `@uncutsql/core`, `@uncutsql/sqlite` and `effect`. It imports the following:
+
+- `node:sqlite` (`DatabaseSync`, `constants`) in `src/index.ts:3`, `src/compact.ts:1` and `src/script.ts:1-2`.
+- `decodeDatabaseSchema` and the `MigrationExecutor` types from `@uncutsql/core` (`index.ts:7-14`).
+- `schema` and `toDatabaseSchema` from `@uncutsql/sqlite` (`index.ts:15`). `inspectDatabase` (`index.ts:47`) uses them to parse the live `sqlite_schema` SQL into a `DatabaseSchema`.
+- `skipSqliteTrivia` from `@uncutsql/sqlite/tokens` (`script.ts:4`).
+
+**Exports.** It exports `SqliteExecutionError` (`index.ts:20`), `applyMigrations` (`:415`) and `rollbackMigration` (`:418`). It also exports `executor: MigrationExecutor<SqliteExecutionError>` (`:527`) with `adopt`, `apply`, `checkpoint`, `compact`, `extract`, `rollback` and `dialect: "sqlite"`. `MigrationExecutor` (`libs/core/src/executor.ts:24`) identifies its dialect only by that string.
+
+**Transactions and locks.**
+
+- `runMigrations` (`index.ts:216`) opens `DatabaseSync` with foreign keys enabled and `timeout: 5000`, and rejects in-memory targets. For each migration it runs `PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;` (`:295`). In that transaction it reads the history table, executes the script, checks `PRAGMA main.foreign_key_check`, re-inspects the schema and verifies it through the caller's `verifySchema`. It then records the migration and commits. Cleanup rolls back any open transaction and restores `foreign_keys=ON` (`:383-391`).
+- `executeScriptBody` (`script.ts:7`) installs an authorizer. It requires exactly one `BEGIN`/`COMMIT` envelope (`:21-27`) and allows only `foreign_keys` pragmas outside it (`:28-43`). It denies `ATTACH`, `DETACH`, `SAVEPOINT`, other databases and access to the history table. The envelope statements and the `foreign_keys` pragmas are prepared but never run (`:86-97`). The driver's own `BEGIN IMMEDIATE` is the real transaction. So the driver depends on the envelope format that SQLite's `encodeMigration` produces.
+- `adopt` (`:445`) and `compact` (`compact.ts`) open their own `BEGIN IMMEDIATE`/`BEGIN` transactions on the target or on scratch databases.
+- History lives in `main."__uncutsql_migrations"` (`index.ts:25-27`). `readHistory` rejects rows whose `dialect` is not `"sqlite"` (`:142`). `recordMigration` inserts `'sqlite'` (`:206`).
+- The migration-directory file lock is owned by the CLI (`withMigrationDirectoryLock`, `libs/cli/src/generate.ts`), not by the driver.
+
+**Reverse dependencies.** No dialect code depends on the driver. `libs/sqlite/package.json` depends only on `@uncutsql/codec`, `@uncutsql/core` and `effect`. `scripts/check-codegen-boundaries.ts` limits `sqlite` to `["codec", "core"]`. The `libs/sqlite` tests that execute SQL import `node:sqlite` directly, not the driver. `libs/cli` and `apps/vscode` do not depend on the driver package. The only reference is the string in `official-plugins.json`. The dependency points one way: driver → dialect.
+
+### 4. The semantic contract consumed by codegen
+
+**Vocabulary** (`libs/core/src/semantic.ts`):
+
+- `SemanticFact<T>` is `known`, `unknown` or `conditional` with a reason (`:10`).
+- `SemanticValueDomain` (`:16`) is either numeric (`decimal`, `integer`, `real`, with inclusive decimal-string bounds and an optional precision of radix 2 or 10), or one of `binary`, `boolean`, `date`, `json`, `opaque`, `text`, `time`, `timestamp`.
+- `SemanticColumnType` has `declared`, `enforcement` (`advisory`, `enforced`, `unconstrained`) and `possibleValues` (`:40`).
+- `SemanticColumn` (`:61`) has `computed`, `default`, `identityGeneration` (`always`, `by-default`, `none`), `insert` (`allowed`, `explicitNull`, `omission`), `update`, `readNullable` and `type`.
+- The other types are `SemanticKey` (`primary`, `unique`), `SemanticForeignKey` with a resolved or unresolved target, and `SemanticRelation`. A relation is either `resolved` with columns and keys, or `unresolved`/`unsupported`.
+- `SemanticDiagnostic` has a producer-owned `code` (`:135`). `SemanticSchemaResolution` is `{ diagnostics, schema }` (`:145`).
+
+The vocabulary contains no SQLite term.
+
+**Where SQLite facts are resolved.** Everything happens in `libs/sqlite/src/semantic-*.ts`, from the structural `DatabaseSchema`:
+
+- `resolveColumnType` (`semantic-column-type.ts:63`) applies SQLite affinity rules. These are `INT`, `CHAR|CLOB|TEXT`, `BLOB`, `REAL|FLOA|DOUB`, then numeric (`:100-135`). It also applies the `strictDomains` table when `options["sqlite:STRICT"]` is set (`:28,73`). `rowidColumnType` (`:56`) describes rowid aliases.
+- `resolveTableColumns` (`semantic-columns.ts:156`) derives rowid aliasing, `WITHOUT ROWID` and `STRICT` primary-key nullability (`:161-177`). It derives write policies (`rowidWrites`, `computedWrites`, `:142,150`) and `identityGeneration: "by-default"` for rowid aliases (`:195`).
+- `resolveTableKeys` (`semantic-keys.ts:245`) resolves primary, unique and foreign keys, including the rowid case (`:139`). It emits `sqlite.foreign-key.*` diagnostics (`:269,284`).
+- `resolveSemanticSchema` (`semantic-schema.ts:16`) emits `sqlite.strict.invalid-type` (`:31`). It also emits `sqlite.view.unsupported` and marks views `unsupported` (`:50-64`).
+
+**Consumers.** `libs/typescript` (the mapper) depends only on `@uncutsql/core`. It re-decodes the semantic schema with its own `Schema` definitions (`libs/typescript/src/mapper.ts:28-70`). Its `conventional` mode maps `declared` and its `conservative` mode maps `possibleValues` (`mappingDomains`, `libs/typescript/src/value-mapping.ts:59`; profile option `mode`, `libs/typescript/src/profile.ts:81`). `libs/generator-kysely` and `libs/generator-effect` consume only the mapper's application contract. A case-insensitive search for `sqlite`, `dialect`, `affinity`, `rowid` and `strict` finds no match in `libs/typescript/src`, `libs/generator-kysely/src` or `libs/generator-effect/src`.
+
+**Enforcement.** `scripts/check-codegen-boundaries.ts` runs in `pnpm check:lint`. It allows `typescript → core`, `generator-effect → core, typescript` and `generator-kysely → core, typescript, kysely`. It rejects relative imports across packages. Generator sources may import only `decodeTypeScriptApplicationSchema`, `makeTypeScriptFileGenerator` and `typeScriptApplicationContract` as values from `@uncutsql/typescript`. `cli` is limited to `codec` and `core`. The script does not cover `sqlite-driver`, `codec` or `apps/vscode`.
+
+**SQLite wording outside code.** `docs/codegen.md` is titled "Generate Kysely types and Effect SQL models from a SQLite schema". Its "Profiles and schema inputs" section describes mapper defaults as "conventional SQLite storage expectations" and explains `conservative` through SQLite affinities. "Extend the pipeline" states the dialect-neutral split: the dialect supplies `resolveSemanticSchema`, the mapper produces a versioned application contract, and generators consume it.
+
+### 5. Language service and VS Code extension
+
+**Language service** (`libs/sqlite/src/language-service.ts`, exported as `@uncutsql/sqlite/language-service`). It is part of the SQLite package and is not reachable through the `Dialect` contract.
+
+- `analyzeSchema` (`:43`) calls the SQLite `schema.decodeWithSourceMap` directly (`:45`). It reads names with SQLite's `nameIdentifier` (`:52`). It walks source-map nodes by kind: `TableReference`, `ColumnDefinition`, `ForeignKeyClause`, `ReferencedColumns` and `Identifier` (`:55,82,92,96-97`). It defaults the namespace to `main` or `temp` (`:80`).
+- `SchemaSymbol.kind` is `Statement["_tag"] | "Column"` (`:16`), which is SQLite's statement union.
+- `definitions` (`:116`) compares names with `uppercaseAscii` from the SQLite lexer (`:117`).
+- On a parse failure it reports one diagnostic at the failure offset (`:46-49`).
+
+**Extension** (`apps/vscode/src/extension.ts`).
+
+- It imports `analyzeSchema`, `definitions` and `referenceAt` statically from `@uncutsql/sqlite/language-service` (`:8`). `apps/vscode/package.json` lists `@uncutsql/sqlite` and `@uncutsql/cli`. The parser is therefore fixed at build time.
+- `schemaPath` (`:16`) walks up from the document and calls `resolveConfig` from `@uncutsql/cli` (`:24`). If a config selects a dialect whose specifier is not exactly the string `"@uncutsql/sqlite"`, it returns `undefined` and the extension stays inactive for that file (`:26-28`). A relative path or another package name for the same dialect also disables it. The specifier is never loaded.
+- Without a config, it falls back to files ending in `.uncut.sql` (`:18`). For multi-file navigation it uses `schemaFiles` from the CLI (`:152`).
+- `kinds` (`:47-54`) maps SQLite statement tags (`CreateIndex`, `CreateTable`, `CreateTableAs`, `CreateTrigger`, `CreateView`) and `Column` to VS Code symbol kinds.
+- The document selector is the `sql` language (`:11`). `activationEvents` is `onLanguage:sql`.
+- The analysis cache is a per-activation `WeakMap` keyed by document (`:70`).
+
+**Tests.** `apps/vscode/tests/run.ts` copies `apps/demo/examples/multipart`, whose config selects `"dialect": "@uncutsql/sqlite"`, and adds a decoy `.uncut.sql` file. `apps/vscode/tests/host.cjs` checks foreign-key navigation, Outline children and parse diagnostics. No test covers a non-SQLite dialect specifier or a dialect chosen from configuration.
+
+**What is fixed to SQLite today.** To select the dialect from project configuration, the following are currently constants:
+
+- the module that provides `analyzeSchema`, `definitions` and `referenceAt`;
+- the `"@uncutsql/sqlite"` string check;
+- the `kinds` mapping from statement tags;
+- inside the service: the grammar entry point, the identifier decoder, the case-folding function, the default namespaces and the source-node kind names.
+
+The `Dialect` contract exposes no source map, symbol or reference operation that the extension could call instead.
+
+### 6. Module-level mutable state
+
+A search of `libs/*/src` and `apps/vscode/src` for top-level `let`/`var`, module-scope `Map`/`Set`/`WeakMap`, `globalThis`, `Symbol.for` and `process.env` finds the following:
+
+- **Keyword sets** in `libs/sqlite/src`. These are `keywords`, `contextualNameKeywords` and `windowLookaheadKeywords` (`lexer/keywords.ts:2,17,29`, all exported), and the private copies `typeAndCollationNameKeywords`, `expressionNameKeywords` (`codecs/identifier.ts:57,66`), `sourceKeywords`, `resultKeywords` (`codecs/query/alias.ts:16,22`) and `baseKeywords` (`codecs/window-name.ts:35`). They are `Set`s built once at module load. Words are removed with `.delete` during initialization (`lexer/keywords.ts:30-31`, `identifier.ts:59,68`, `alias.ts:18,24`, `window-name.ts:37`), and nothing mutates them afterward. The derived sets are copied when their module evaluates. A later change to an exported set would not reach them, but would reach every codec that reads the exported set directly. Nothing freezes these sets.
+- **Exported adapter records.** `dialect` (`libs/sqlite/src/dialect.ts:11`) and `executor` (`libs/sqlite-driver/src/index.ts:527`) are plain object literals. `readonly` is enforced only by the type system.
+- **CLI.** `flags` (`libs/cli/src/router.ts:42`) is a `Map` built once from the static command table. Configuration is resolved per call (`resolveConfig`), and plugin modules are loaded per call through `import()`. The Node module cache shares a module between selections with the same resolved URL.
+- **No mutable runtime state elsewhere.** `libs/codec/src`, `libs/core/src`, `libs/typescript/src` and the generators have no module-level `let`, caches or registries. Every `Map` in core and in SQLite lowering (`libs/core/src/diff.ts`, `decisions.ts`, `libs/sqlite/src/migration.ts:170,311-312`, `rebuild.ts:62-64`) is local to a function. Every codec has `R = never` ([Grammar coupling](#grammar-coupling)). No grammar rule reads a service or a global registry. Temporary names in SQLite lowering (`allocate`) are local to each `lowerMigration` call. The driver's history table name is a constant string.
+
+No module-level state is written after initialization. Two dialects loaded in one process share only the Node module cache, and the shared modules `@uncutsql/codec` and `@uncutsql/core` hold no mutable state. The exported keyword `Set`s and the adapter records are mutable objects. Nothing mutates them today.
