@@ -8,9 +8,10 @@ forwards schema diagnostics, reports omitted relations and fails on errors.
 
 The value-type renderer consumes named definitions and value nodes from the
 public `@uncutsql/typescript` application contract. Pass the values that share an
-output module to `renderValueTypes`. It returns type-only import statements,
-exported named type declarations, and type expressions in input order. Reserved
-names let the caller set aside bindings for other declarations in that module.
+output module to `renderValueTypes`. It returns TypeScript compiler API nodes:
+type-only import declarations, exported named type aliases, and type nodes in
+input order. Reserved names let the caller set aside bindings for other
+declarations in that module.
 
 Named references resolve by definition ID. Display names and import bindings
 share one namespace, with deterministic suffixes for collisions. External
@@ -19,11 +20,14 @@ project. Install `@uncutsql/typescript` in projects consuming branded output so
 all generated modules resolve the canonical `Brand` declaration.
 
 `renderColumnTypes` takes the mapped columns and named definitions for one
-output module. It returns the column type expressions in input order alongside
-their type-only imports and named declarations. The caller supplies reserved
+output module. It returns the column type nodes in input order alongside their
+type-only import declarations and named type aliases. The caller supplies reserved
 binding names for other declarations in the module. The renderer uses plain
 types, `Generated`, `GeneratedAlways` and `ColumnType` to preserve the supplied
 select and write types. The operation encoding is tested against Kysely 0.29.5.
+
+The renderers build source with the `typescript` factory API and print it with
+the compiler printer, which owns quoting, escaping and layout.
 
 `renderDatabaseModule(schema)` returns a complete TypeScript module with a
 generated-file header, exported table interfaces and an exported `DB` interface.

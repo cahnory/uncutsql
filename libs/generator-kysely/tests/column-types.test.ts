@@ -16,7 +16,17 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-import { generator, renderColumnTypes } from "../src/index.ts";
+import { generator, renderColumnTypes as renderNodes } from "../src/index.ts";
+import { printNode } from "../src/print.ts";
+
+const renderColumnTypes = (...args: Parameters<typeof renderNodes>) => {
+  const { columns, imports, namedTypes } = renderNodes(...args);
+  return {
+    columns: columns.map(printNode),
+    imports: imports.map(printNode),
+    namedTypes: namedTypes.map(printNode),
+  };
+};
 
 const string = { kind: "primitive", name: "string" } as const;
 const number = { kind: "primitive", name: "number" } as const;

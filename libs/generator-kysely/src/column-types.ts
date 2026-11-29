@@ -1,3 +1,5 @@
+import ts from "typescript";
+
 import { CodegenError } from "@uncutsql/core";
 import type {
   TypeScriptColumn,
@@ -5,7 +7,9 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-import { allocateAlias, renderValueTypes } from "./value-types.ts";
+import { allocateAlias, renderValueTypes, typeImport, union } from "./value-types.ts";
+
+const { factory } = ts;
 
 type InsertDomain = "required" | "nullable" | "opaque" | "empty";
 
@@ -45,6 +49,36 @@ const insertDomain = (
   }
 };
 
+// Values are equal when they render to the same type in one module.
+const sameValue = (a: TypeScriptValueType, b: TypeScriptValueType): boolean => {
+  switch (a.kind) {
+    case "binary":
+    case "date":
+    case "null":
+      return a.kind === b.kind;
+    case "primitive":
+      return b.kind === "primitive" && a.name === b.name;
+    case "literal":
+      return b.kind === "literal" && Object.is(a.value, b.value);
+    case "named":
+      return b.kind === "named" && a.id === b.id;
+    case "brand":
+      return b.kind === "brand" && a.identity === b.identity && sameValue(a.base, b.base);
+    case "external":
+      return (
+        b.kind === "external" &&
+        a.reference.exportName === b.reference.exportName &&
+        a.reference.moduleSpecifier === b.reference.moduleSpecifier
+      );
+    case "union":
+      return (
+        b.kind === "union" &&
+        a.members.length === b.members.length &&
+        a.members.every((member, index) => sameValue(member, b.members[index]!))
+      );
+  }
+};
+
 const insertIssues = {
   empty: "its type reduces to never, which Kysely excludes from inserts",
   nullable: "Kysely makes insert types that accept null omittable",
@@ -70,10 +104,10 @@ const requiredInsertError = (
 };
 
 export interface RenderedColumnTypes {
-  /** Column type expressions in input order. */
-  readonly columns: readonly string[];
-  readonly imports: readonly string[];
-  readonly namedTypes: readonly string[];
+  /** Column type nodes in input order. */
+  readonly columns: readonly ts.TypeNode[];
+  readonly imports: readonly ts.ImportDeclaration[];
+  readonly namedTypes: readonly ts.TypeAliasDeclaration[];
 }
 
 /** Render the column types that will share a single output module. */
@@ -97,16 +131,20 @@ export const renderColumnTypes = (
   const definitions = new Map(namedTypes.map(({ id, value }) => [id, value]));
   const values = rendered.values.values();
   const used = new Set<string>();
+  const helper = (name: keyof typeof helpers, args: readonly ts.TypeNode[]) => {
+    used.add(helpers[name]);
+    return factory.createTypeReferenceNode(helpers[name], args);
+  };
+  const never = () => factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
   const expressions = columns.map((column) => {
-    const { insert, update } = column;
+    const { insert, select, update } = column;
     const read = values.next().value!;
     if (!insert.allowed && !update.allowed) {
-      used.add(helpers.GeneratedAlways);
-      return `${helpers.GeneratedAlways}<${read}>`;
+      return helper("GeneratedAlways", [read]);
     }
 
-    const input = insert.allowed ? values.next().value! : "never";
-    const change = update.allowed ? values.next().value! : "never";
+    const input = insert.allowed ? values.next().value! : never();
+    const change = update.allowed ? values.next().value! : never();
     const omittable = insert.allowed && insert.omission === "allowed";
     if (insert.allowed && !omittable) {
       const domain = insertDomain(insert.value, definitions);
@@ -115,26 +153,29 @@ export const renderColumnTypes = (
       }
     }
 
-    if (read === input && read === change) {
-      if (omittable) {
-        used.add(helpers.Generated);
-        return `${helpers.Generated}<${read}>`;
-      }
-      return read;
+    if (
+      insert.allowed &&
+      update.allowed &&
+      sameValue(select, insert.value) &&
+      sameValue(select, update.value)
+    ) {
+      return omittable ? helper("Generated", [read]) : read;
     }
-    used.add(helpers.ColumnType);
-    return `${helpers.ColumnType}<${read}, ${omittable ? `${input} | undefined` : input}, ${change}>`;
+    return helper("ColumnType", [
+      read,
+      omittable
+        ? union([input, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)])
+        : input,
+      change,
+    ]);
   });
 
-  const specifiers = Object.entries(helpers)
+  const bindings = Object.entries(helpers)
     .filter(([, alias]) => used.has(alias))
-    .map(([helper, alias]) => (helper === alias ? helper : `${helper} as ${alias}`));
+    .map(([name, alias]) => ({ alias, name }));
   return {
     columns: expressions,
-    imports: [
-      ...rendered.imports,
-      ...(specifiers.length ? [`import type { ${specifiers.join(", ")} } from "kysely";`] : []),
-    ],
+    imports: [...rendered.imports, ...(bindings.length ? [typeImport("kysely", bindings)] : [])],
     namedTypes: rendered.namedTypes,
   };
 };

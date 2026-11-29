@@ -1,3 +1,5 @@
+import ts from "typescript";
+
 import { CodegenError } from "@uncutsql/core";
 import type {
   TypeScriptImportReference,
@@ -5,11 +7,14 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
+const { factory } = ts;
+
 const brandImport: TypeScriptImportReference = {
   exportName: "Brand",
   moduleSpecifier: "@uncutsql/typescript",
 };
 
+/** Quote a value for a diagnostic message. */
 export const quote = (value: string): string =>
   JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
@@ -32,6 +37,47 @@ export const allocateAlias = (suggestion: string, used: Set<string>): string => 
   return alias;
 };
 
+const isIdentifierName = (name: string): boolean => {
+  const [first, ...rest] = [...name].map((character) => character.codePointAt(0)!);
+  return (
+    first !== undefined &&
+    ts.isIdentifierStart(first, ts.ScriptTarget.Latest) &&
+    rest.every((code) => ts.isIdentifierPart(code, ts.ScriptTarget.Latest))
+  );
+};
+
+/** Export names that are not identifiers use the string form of an import specifier. */
+export const moduleExportName = (name: string): ts.ModuleExportName =>
+  isIdentifierName(name) ? factory.createIdentifier(name) : factory.createStringLiteral(name);
+
+/** Build `import type { name as alias, ... } from "module";`. */
+export const typeImport = (
+  moduleSpecifier: string,
+  bindings: readonly { readonly alias: string; readonly name: string }[],
+): ts.ImportDeclaration =>
+  factory.createImportDeclaration(
+    undefined,
+    factory.createImportClause(
+      true,
+      undefined,
+      factory.createNamedImports(
+        bindings.map(({ alias, name }) => {
+          const member = moduleExportName(name);
+          return ts.isIdentifier(member) && member.text === alias
+            ? factory.createImportSpecifier(false, undefined, member)
+            : factory.createImportSpecifier(false, member, factory.createIdentifier(alias));
+        }),
+      ),
+    ),
+    factory.createStringLiteral(moduleSpecifier),
+  );
+
+/** Build a flat union; the printer would parenthesize a nested union. */
+export const union = (types: readonly ts.TypeNode[]): ts.UnionTypeNode =>
+  factory.createUnionTypeNode(
+    types.flatMap((type) => (ts.isUnionTypeNode(type) ? type.types : [type])),
+  );
+
 const collectImports = (
   value: TypeScriptValueType,
   imports: Map<string, TypeScriptImportReference>,
@@ -52,30 +98,45 @@ const collectImports = (
   }
 };
 
-const renderLiteral = (value: bigint | boolean | number | string): string => {
+const negative = (operand: ts.NumericLiteral | ts.BigIntLiteral) =>
+  factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, operand);
+
+const renderLiteral = (value: bigint | boolean | number | string): ts.LiteralTypeNode => {
   switch (typeof value) {
-    case "bigint":
-      return `${value}n`;
+    case "bigint": {
+      const literal = factory.createBigIntLiteral(`${value < 0n ? -value : value}n`);
+      return factory.createLiteralTypeNode(value < 0n ? negative(literal) : literal);
+    }
     case "boolean":
-      return String(value);
-    case "number":
+      return factory.createLiteralTypeNode(value ? factory.createTrue() : factory.createFalse());
+    case "number": {
       if (!Number.isFinite(value)) {
         throw new CodegenError({
           code: "invalid-typescript-literal",
           message: "A TypeScript numeric literal must be finite.",
         });
       }
-      return Object.is(value, -0) ? "-0" : String(value);
+      const literal = factory.createNumericLiteral(Math.abs(value));
+      const signed = value < 0 || Object.is(value, -0);
+      return factory.createLiteralTypeNode(signed ? negative(literal) : literal);
+    }
     case "string":
-      return quote(value);
+      return factory.createLiteralTypeNode(factory.createStringLiteral(value));
   }
 };
 
+const keywords = {
+  bigint: ts.SyntaxKind.BigIntKeyword,
+  boolean: ts.SyntaxKind.BooleanKeyword,
+  number: ts.SyntaxKind.NumberKeyword,
+  string: ts.SyntaxKind.StringKeyword,
+} as const;
+
 export interface RenderedValueTypes {
-  readonly imports: readonly string[];
-  readonly namedTypes: readonly string[];
-  /** Type expressions in the order of the supplied values. */
-  readonly values: readonly string[];
+  readonly imports: readonly ts.ImportDeclaration[];
+  readonly namedTypes: readonly ts.TypeAliasDeclaration[];
+  /** Type nodes in the order of the supplied values. */
+  readonly values: readonly ts.TypeNode[];
 }
 
 /** Render mapped values with all declarations sharing one type namespace. */
@@ -110,15 +171,13 @@ export const renderValueTypes = (
     .map(([key, { exportName, moduleSpecifier }]) => {
       const alias = allocateAlias(exportName, used);
       importAliases.set(key, alias);
-      const member = /^[a-zA-Z_$][\w$]*$/.test(exportName) ? exportName : quote(exportName);
-      const specifier = member === alias ? member : `${member} as ${alias}`;
-      return `import type { ${specifier} } from ${quote(moduleSpecifier)};`;
+      return typeImport(moduleSpecifier, [{ alias, name: exportName }]);
     });
 
-  const declarations = new Map<string, string>();
+  const declarations = new Map<string, ts.TypeAliasDeclaration>();
   const visiting = new Set<string>();
 
-  function renderNamedType(id: string): string {
+  function renderNamedType(id: string): ts.TypeReferenceNode {
     const definition = definitions.get(id);
     if (!definition) {
       throw new CodegenError({
@@ -134,31 +193,43 @@ export const renderValueTypes = (
     }
     if (!declarations.has(id)) {
       visiting.add(id);
-      const expression = renderValue(definition.value);
-      declarations.set(id, `export type ${definition.alias} = ${expression};`);
+      const type = renderValue(definition.value);
+      declarations.set(
+        id,
+        factory.createTypeAliasDeclaration(
+          [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
+          definition.alias,
+          undefined,
+          type,
+        ),
+      );
       visiting.delete(id);
     }
-    return definition.alias;
+    return factory.createTypeReferenceNode(definition.alias);
   }
 
-  function renderValue(value: TypeScriptValueType): string {
+  function renderValue(value: TypeScriptValueType): ts.TypeNode {
     switch (value.kind) {
       case "binary":
       case "date":
+        return factory.createTypeReferenceNode(value.name);
       case "primitive":
-        return value.name;
+        return factory.createKeywordTypeNode(keywords[value.name]);
       case "brand":
-        return `${importAliases.get(importKey(brandImport))!}<${renderValue(value.base)}, ${quote(value.identity)}>`;
+        return factory.createTypeReferenceNode(importAliases.get(importKey(brandImport))!, [
+          renderValue(value.base),
+          factory.createLiteralTypeNode(factory.createStringLiteral(value.identity)),
+        ]);
       case "external":
-        return importAliases.get(importKey(value.reference))!;
+        return factory.createTypeReferenceNode(importAliases.get(importKey(value.reference))!);
       case "literal":
         return renderLiteral(value.value);
       case "named":
         return renderNamedType(value.id);
       case "null":
-        return "null";
+        return factory.createLiteralTypeNode(factory.createNull());
       case "union":
-        return value.members.map(renderValue).join(" | ");
+        return union(value.members.map(renderValue));
     }
     throw new CodegenError({
       code: "unsupported-typescript-value",

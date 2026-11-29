@@ -14,14 +14,23 @@ import type {
 } from "@uncutsql/typescript";
 
 import { renderValueTypes } from "../src/index.ts";
+import { printNode } from "../src/print.ts";
+
+const print = ({ imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
+  imports: imports.map(printNode),
+  namedTypes: namedTypes.map(printNode),
+  values: values.map(printNode),
+});
 
 const renderSchema = (schema: TypeScriptApplicationSchema) =>
-  renderValueTypes(
-    schema.namedTypes,
-    schema.relations.flatMap((relation) =>
-      relation.status === "mapped" ? relation.columns.map((column) => column.select) : [],
+  print(
+    renderValueTypes(
+      schema.namedTypes,
+      schema.relations.flatMap((relation) =>
+        relation.status === "mapped" ? relation.columns.map((column) => column.select) : [],
+      ),
+      ["DB"],
     ),
-    ["DB"],
   );
 
 const mappedSchema = (
@@ -75,6 +84,7 @@ test("renders unbranded mapped values and literal spellings", () => {
             { kind: "null" },
           ],
         },
+        { kind: "literal", value: -0 },
       ],
     ),
   );
@@ -89,7 +99,8 @@ test("renders unbranded mapped values and literal spellings", () => {
       "Uint8Array",
       "Date",
       "null",
-      '"a\\"\\\\\\n\\r\\u2028\\u2029\\ud800" | -1e-7 | -9007199254740993n | false | null',
+      '"a\\"\\\\\\n\\r\\u2028\\u2029\\uD800" | -1e-7 | -9007199254740993n | false | null',
+      "-0",
     ],
   });
 });

@@ -1,9 +1,14 @@
-import { CodegenError, generatedFileHeader } from "@uncutsql/core";
+import ts from "typescript";
+
+import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
 
 import { renderColumnTypes } from "./column-types.ts";
+import { printModule } from "./print.ts";
 import { allocateAlias, compare, quote } from "./value-types.ts";
+
+const { factory } = ts;
 
 const invalidKey = (
   code: string,
@@ -63,23 +68,32 @@ export const renderDatabaseModule = (schema: TypeScriptApplicationSchema): strin
     [...reserved],
   );
   const expressions = rendered.columns.values();
-  const declaration = (name: string, fields: readonly string[]): string =>
-    [`export interface ${name} {`, ...fields, "}"].join("\n");
-  const field = (name: string, type: string): string => `  ${quote(name)}: ${type};`;
-  const sections = [
-    generatedFileHeader,
-    rendered.imports.join("\n"),
-    ...rendered.namedTypes,
-    ...tables.map(({ alias, columns }) =>
+  const declaration = (name: string, fields: readonly ts.PropertySignature[]) =>
+    factory.createInterfaceDeclaration(
+      [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
+      name,
+      undefined,
+      undefined,
+      fields,
+    );
+  const field = (name: string, type: ts.TypeNode) =>
+    factory.createPropertySignature(undefined, factory.createStringLiteral(name), undefined, type);
+  return printModule([
+    rendered.imports,
+    ...rendered.namedTypes.map((type) => [type]),
+    ...tables.map(({ alias, columns }) => [
       declaration(
         alias,
         columns.map(({ propertyName }) => field(propertyName, expressions.next().value!)),
       ),
-    ),
-    declaration(
-      "DB",
-      tables.map(({ alias, propertyName }) => field(propertyName, alias)),
-    ),
-  ];
-  return sections.filter(Boolean).join("\n\n") + "\n";
+    ]),
+    [
+      declaration(
+        "DB",
+        tables.map(({ alias, propertyName }) =>
+          field(propertyName, factory.createTypeReferenceNode(alias)),
+        ),
+      ),
+    ],
+  ]);
 };
