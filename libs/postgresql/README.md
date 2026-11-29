@@ -5,7 +5,8 @@ This package has **no database-driver dependency**, and its source never imports
 `embedded-postgres`. The native test harness, added later, is the only place those clients appear.
 
 The package is under construction. Only the lexical layer (trivia, keywords, identifiers, string
-and numeric constants, and operator tokens) and built-in type names are implemented so far.
+and numeric constants, and operator tokens), built-in type names and expressions are implemented
+so far.
 
 ## Progress at a glance
 
@@ -25,7 +26,17 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
       the dimension count. `serial`, user-defined, quoted and qualified names, interval fields and
       the other out-of-scope built-ins are rejected.
-- [ ] 5. Expressions.
+- [x] 5. Expressions: the forms of ADR 0003 Decision 4 (literals and typed literals, column
+      references, function calls with `*` and `DISTINCT`, `COALESCE`/`NULLIF`/`GREATEST`/`LEAST`,
+      SQL value functions, casts, unary and binary operators, `IS`, `BETWEEN`, `IN`,
+      `LIKE`/`ILIKE … ESCAPE`, `CASE`, `COLLATE` and `ARRAY[…]`), read by precedence climbing over
+      a member record that carries PostgreSQL's precedence table. The encoder adds parentheses
+      only where the table requires them. `grammar.defaultExpression` is the `b_expr` that
+      `DEFAULT` reads, so `1 NOT NULL` stops before `NOT NULL`, and its encoder parenthesizes
+      predicates, boolean operators and `COLLATE`. Subqueries, row constructors, subscripts,
+      `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators, `ISNULL`/`NOTNULL`,
+      `AT TIME ZONE`, `EXTRACT`-style syntax, `FILTER`/`OVER`/aggregate `ORDER BY` and parameters are
+      rejected. `postgresqlGrammar()` assembles a frozen record of codecs.
 - [ ] 6. CREATE SCHEMA, CREATE TABLE and the schema document, with the conformance harness.
 - [ ] 7. Native harness against a pinned PostgreSQL.
 - [ ] 8. Model: namespaces, tables and constraints (`toDatabaseSchema` and `fromDatabaseSchema`).

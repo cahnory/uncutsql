@@ -1,0 +1,1326 @@
+import { Effect, Result } from "effect";
+
+import { alternatives, make, parseError, read, transform } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+
+import { lowercaseAscii, uppercaseAscii } from "../../lexer/characters.ts";
+import { scanWord } from "../../lexer/identifier.ts";
+import {
+  keyword,
+  numberValue,
+  operator,
+  operatorOf,
+  punctuation,
+  stringValue,
+} from "../lexical.ts";
+import type { PostgresNames } from "../lexical.ts";
+import type { TypeName } from "../type-name.ts";
+import {
+  absurd,
+  attempt,
+  built,
+  encodeError,
+  expect,
+  infix,
+  rejectAt,
+  rejectedInfix,
+} from "./members.ts";
+import type {
+  ExpressionContext,
+  ExpressionForm,
+  ExpressionMember,
+  ExpressionMembers,
+  InfixMember,
+  SubqueryMembers,
+} from "./members.ts";
+import { binaryPrecedence, leftOperand, logicalPrecedence, precedence } from "./precedence.ts";
+import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
+import { conditionalFunctions, sqlValueFunctions } from "./types.ts";
+import type {
+  ArrayExpression,
+  BetweenExpression,
+  BinaryExpression,
+  BooleanLiteral,
+  CaseBranch,
+  CaseExpression,
+  CastExpression,
+  CollateExpression,
+  ColumnReference,
+  ConditionalExpression,
+  DistinctExpression,
+  Expression,
+  FunctionCall,
+  InExpression,
+  IsExpression,
+  LogicalExpression,
+  NotExpression,
+  NullLiteral,
+  NumericLiteral,
+  PatternExpression,
+  SqlValueFunction,
+  StringLiteral,
+  TypedLiteral,
+  UnaryExpression,
+} from "./types.ts";
+
+/** What the members read their names and types with: the grammar's own codecs. */
+export interface ExpressionLexical {
+  /** COL_NAME_KEYWORD words: `word(` with one of them is special syntax, rejected unless known. */
+  readonly columnNameKeywords: ReadonlySet<string>;
+  readonly names: PostgresNames;
+  readonly typeName: Codec<TypeName>;
+}
+
+/** The members of PostgreSQL's expression, under the tag of the node each one writes. */
+export interface PostgresqlExpressionMembers {
+  readonly ArrayExpression: ExpressionMember<ArrayExpression, Expression>;
+  readonly BetweenExpression: InfixMember<BetweenExpression, Expression>;
+  readonly BinaryExpression: InfixMember<BinaryExpression, Expression>;
+  readonly BooleanLiteral: ExpressionMember<BooleanLiteral, Expression>;
+  readonly CaseExpression: ExpressionMember<CaseExpression, Expression>;
+  readonly CastExpression: InfixMember<CastExpression, Expression>;
+  readonly CollateExpression: InfixMember<CollateExpression, Expression>;
+  readonly ColumnReference: ExpressionMember<ColumnReference, Expression>;
+  readonly ConditionalExpression: ExpressionMember<ConditionalExpression, Expression>;
+  readonly DistinctExpression: InfixMember<DistinctExpression, Expression>;
+  readonly FunctionCall: ExpressionMember<FunctionCall, Expression>;
+  readonly InExpression: InfixMember<InExpression, Expression>;
+  readonly IsExpression: InfixMember<IsExpression, Expression>;
+  readonly LogicalExpression: InfixMember<LogicalExpression, Expression>;
+  readonly NotExpression: ExpressionMember<NotExpression, Expression>;
+  readonly NullLiteral: ExpressionMember<NullLiteral, Expression>;
+  readonly NumericLiteral: ExpressionMember<NumericLiteral, Expression>;
+  readonly ParenthesizedExpression: ExpressionForm<Expression>;
+  readonly PatternExpression: InfixMember<PatternExpression, Expression>;
+  readonly SqlValueFunction: ExpressionMember<SqlValueFunction, Expression>;
+  readonly StringLiteral: ExpressionMember<StringLiteral, Expression>;
+  readonly TypedLiteral: ExpressionMember<TypedLiteral, Expression>;
+  readonly UnaryExpression: ExpressionMember<UnaryExpression, Expression>;
+}
+
+const openParen = punctuation("(");
+const closeParen = punctuation(")");
+const openBracket = punctuation("[");
+const closeBracket = punctuation("]");
+const comma = punctuation(",");
+const dot = punctuation(".");
+const doubleColon = punctuation("::");
+const star = operator("*");
+const words = {
+  and: keyword("AND"),
+  array: keyword("ARRAY"),
+  as: keyword("AS"),
+  asymmetric: keyword("ASYMMETRIC"),
+  at: keyword("AT"),
+  between: keyword("BETWEEN"),
+  case: keyword("CASE"),
+  cast: keyword("CAST"),
+  collate: keyword("COLLATE"),
+  distinct: keyword("DISTINCT"),
+  else: keyword("ELSE"),
+  end: keyword("END"),
+  escape: keyword("ESCAPE"),
+  exists: keyword("EXISTS"),
+  false: keyword("FALSE"),
+  filter: keyword("FILTER"),
+  from: keyword("FROM"),
+  ilike: keyword("ILIKE"),
+  in: keyword("IN"),
+  is: keyword("IS"),
+  isnull: keyword("ISNULL"),
+  like: keyword("LIKE"),
+  local: keyword("LOCAL"),
+  not: keyword("NOT"),
+  notnull: keyword("NOTNULL"),
+  null: keyword("NULL"),
+  or: keyword("OR"),
+  order: keyword("ORDER"),
+  over: keyword("OVER"),
+  select: keyword("SELECT"),
+  similar: keyword("SIMILAR"),
+  symmetric: keyword("SYMMETRIC"),
+  table: keyword("TABLE"),
+  thenKeyword: keyword("THEN"),
+  time: keyword("TIME"),
+  true: keyword("TRUE"),
+  values: keyword("VALUES"),
+  when: keyword("WHEN"),
+  with: keyword("WITH"),
+  within: keyword("WITHIN"),
+};
+
+const unsupported = (what: string) => `supported syntax (${what} is not supported)`;
+const subqueriesUnsupported = unsupported("a subquery");
+
+/** One of `codecs`, tried in order; `undefined` when none matches. */
+const firstOf = (
+  codecs: readonly (readonly [Codec<void>, string])[],
+  cursor: Cursor,
+): Effect.Effect<Read<string> | undefined, ParseError> =>
+  Effect.gen(function* () {
+    for (const [codec, value] of codecs) {
+      const found = yield* attempt(codec, cursor);
+      if (found !== undefined) {
+        return read(value, found.next, found.nodes);
+      }
+    }
+    return undefined;
+  });
+
+/** A keyword codec whose value is `value`, written as the keyword. */
+const word = <A extends string>(value: A): Codec<A> =>
+  transform(keyword(value), { decode: () => value, encode: () => undefined });
+
+/** Expressions separated by commas, at least one; every item after a comma is required. */
+const decodeList = (
+  item: Codec<Expression>,
+  cursor: Cursor,
+): Effect.Effect<Read<readonly Expression[]>, ParseError> =>
+  Effect.gen(function* () {
+    const values: Expression[] = [];
+    const nodes: SourceNode[] = [];
+    let next = cursor;
+    while (true) {
+      const value = yield* expect(item, next);
+      values.push(value.value);
+      nodes.push(...value.nodes);
+      next = value.next;
+      const separator = yield* attempt(comma, next);
+      if (separator === undefined) {
+        return read(values, next, nodes);
+      }
+      next = separator.next;
+    }
+  });
+
+const encodeList = (
+  item: Codec<Expression>,
+  values: unknown,
+  minimum: number,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (!Array.isArray(values) || values.length < minimum) {
+      return yield* encodeError(`Expected at least ${minimum} expressions`);
+    }
+    const parts: string[] = [];
+    for (const value of values as readonly Expression[]) {
+      parts.push(yield* item.encode(value));
+    }
+    return parts.join(", ");
+  });
+
+/** The encoder of an operator codec: operators are written by the member of their node. */
+const unwritten = (): Effect.Effect<never, EncodeError> =>
+  encodeError("An operator is written by the member of its node");
+
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+/** An operator word, and whether NOT came before it. */
+interface Negated<A extends string> {
+  readonly negated: boolean;
+  readonly value: A;
+}
+
+/** The default subquery record: every form that reads a query is rejected. */
+export const rejectedSubqueries = (): SubqueryMembers<Expression> => {
+  const subqueryStart = (cursor: Cursor) =>
+    firstOf(
+      [
+        [words.select, "SELECT"],
+        [words.values, "VALUES"],
+        [words.with, "WITH"],
+        [words.table, "TABLE"],
+      ],
+      cursor,
+    );
+  const rejection = (
+    decode: (cursor: Cursor) => Effect.Effect<boolean, ParseError>,
+  ): ExpressionForm<Expression> => ({
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.flatMap(decode(cursor), (found) =>
+        found
+          ? Effect.fail(parseError(cursor, subqueriesUnsupported, true))
+          : Effect.fail(parseError(cursor, "expression")),
+      ),
+    encode: absurd,
+    precedence: precedence.primary,
+  });
+  return {
+    ArraySubquery: rejection((cursor) =>
+      Effect.gen(function* () {
+        const array = yield* attempt(words.array, cursor);
+        return array !== undefined && (yield* attempt(openParen, array.next)) !== undefined;
+      }),
+    ),
+    Exists: rejection((cursor) =>
+      Effect.gen(function* () {
+        const exists = yield* attempt(words.exists, cursor);
+        return exists !== undefined && (yield* attempt(openParen, exists.next)) !== undefined;
+      }),
+    ),
+    ScalarSubquery: rejection((cursor) =>
+      Effect.gen(function* () {
+        const open = yield* attempt(openParen, cursor);
+        return open !== undefined && (yield* subqueryStart(open.next)) !== undefined;
+      }),
+    ),
+  };
+};
+
+/**
+ * Builds PostgreSQL's expression members over a context (the expression at each precedence and
+ * the whole expression) and the grammar's lexical codecs. `subqueries` are tried first.
+ *
+ * Every operand codec is requested from `context.at` here, while the record is built.
+ */
+export const postgresqlExpressionMembers = (
+  context: ExpressionContext<Expression>,
+  lexical: ExpressionLexical,
+  subqueries: SubqueryMembers<Expression>,
+): ExpressionMembers<Expression> & PostgresqlExpressionMembers => {
+  const { at, expression } = context;
+  const { names, typeName } = lexical;
+  const atUnary = at(precedence.unary);
+  const atNot = at(precedence.not);
+  const atCast = at(precedence.cast);
+  const atCollate = at(precedence.collate);
+  const atAboveIs = at(precedence.is + 1);
+  const atAbovePredicate = at(precedence.predicate + 1);
+  const operands = new Map<number, Codec<Expression>>();
+  for (const level of new Set<number>([
+    ...Object.values(binaryPrecedence),
+    ...Object.values(logicalPrecedence),
+  ])) {
+    operands.set(level, at(level));
+    operands.set(level + 1, at(level + 1));
+  }
+  const operandAt = (level: number): Codec<Expression> => operands.get(level) ?? expression;
+
+  const NumericLiteral: ExpressionMember<NumericLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.map(numberValue.decode(cursor), (result) =>
+        built(
+          "NumericLiteral",
+          { _tag: "NumericLiteral", value: result.value },
+          cursor,
+          result.next,
+          [],
+        ),
+      ),
+    encode: (value) => numberValue.encode(value.value),
+    precedence: precedence.primary,
+  };
+
+  const StringLiteral: ExpressionMember<StringLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.map(stringValue.decode(cursor), (result) =>
+        built(
+          "StringLiteral",
+          { _tag: "StringLiteral", value: result.value },
+          cursor,
+          result.next,
+          [],
+        ),
+      ),
+    encode: (value) =>
+      typeof value.value === "string"
+        ? stringValue.encode(value.value)
+        : encodeError("A string literal needs a string value"),
+    precedence: precedence.primary,
+  };
+
+  const BooleanLiteral: ExpressionMember<BooleanLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.flatMap(
+        firstOf(
+          [
+            [words.true, "TRUE"],
+            [words.false, "FALSE"],
+          ],
+          cursor,
+        ),
+        (found) =>
+          found === undefined
+            ? Effect.fail(parseError(cursor, ["TRUE", "FALSE"]))
+            : Effect.succeed(
+                built(
+                  "BooleanLiteral",
+                  { _tag: "BooleanLiteral", value: found.value === "TRUE" },
+                  cursor,
+                  found.next,
+                  [],
+                ),
+              ),
+      ),
+    encode: (value) =>
+      isBoolean(value.value)
+        ? Effect.succeed(value.value ? "TRUE" : "FALSE")
+        : encodeError("A boolean literal needs a boolean value"),
+    precedence: precedence.primary,
+  };
+
+  const NullLiteral: ExpressionMember<NullLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.map(words.null.decode(cursor), (result) =>
+        built("NullLiteral", { _tag: "NullLiteral" }, cursor, result.next, []),
+      ),
+    encode: () => Effect.succeed("NULL"),
+    precedence: precedence.primary,
+  };
+
+  // `type 'text'`. The type name is tried first and gives way, uncommitted, to the other forms
+  // when it fails or no string follows: `date` alone is a column, `date(x)` a function call.
+  const TypedLiteral: ExpressionMember<TypedLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const type = yield* Effect.result(typeName.decode(cursor));
+        if (Result.isFailure(type)) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const text = yield* attempt(stringValue, type.success.next);
+        if (text === undefined) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        if (type.success.value.dimensions !== undefined) {
+          return yield* Effect.fail(
+            parseError(cursor, unsupported("an array type before a string constant"), true),
+          );
+        }
+        return built(
+          "TypedLiteral",
+          { _tag: "TypedLiteral", type: type.success.value, value: text.value },
+          cursor,
+          text.next,
+          type.success.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (value.type?.dimensions !== undefined) {
+          return yield* encodeError("A typed literal cannot have an array type");
+        }
+        return `${yield* typeName.encode(value.type)} ${yield* stringValue.encode(value.value)}`;
+      }),
+    precedence: precedence.primary,
+  };
+
+  const functionName = (cursor: Cursor) =>
+    Effect.gen(function* () {
+      const schema = yield* attempt(names.columnId, cursor);
+      const separator = schema && (yield* attempt(dot, schema.next));
+      if (schema !== undefined && separator !== undefined) {
+        const name = yield* attempt(names.columnLabel, separator.next);
+        const open = name && (yield* attempt(openParen, name.next));
+        if (name !== undefined && open !== undefined) {
+          return { name: name.value, next: open.next, schema: schema.value };
+        }
+        return undefined;
+      }
+      const name = yield* attempt(names.typeFunctionName, cursor);
+      const open = name && (yield* attempt(openParen, name.next));
+      return name === undefined || open === undefined
+        ? undefined
+        : { name: name.value, next: open.next, schema: undefined };
+    });
+
+  const FunctionCall: ExpressionMember<FunctionCall, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const head = yield* functionName(cursor);
+        if (head === undefined) {
+          return yield* Effect.fail(parseError(cursor, "function call"));
+        }
+        let args: FunctionCall["arguments"] = [];
+        let distinct = false;
+        let nodes: readonly SourceNode[] = [];
+        let next = head.next;
+        const all = yield* attempt(star, next);
+        if (all !== undefined) {
+          args = "*";
+          next = all.next;
+        } else if ((yield* attempt(closeParen, next)) === undefined) {
+          const distinctWord = yield* attempt(words.distinct, next);
+          distinct = distinctWord !== undefined;
+          const list = yield* decodeList(expression, distinctWord?.next ?? next);
+          args = list.value;
+          nodes = list.nodes;
+          next = list.next;
+          if ((yield* attempt(words.order, next)) !== undefined) {
+            return yield* rejectAt(next, unsupported("an aggregate ORDER BY"));
+          }
+        }
+        const close = yield* expect(closeParen, next);
+        for (const [codec, what] of [
+          [words.filter, "FILTER"],
+          [words.over, "a window function"],
+          [words.within, "WITHIN GROUP"],
+        ] as const) {
+          if ((yield* attempt(codec, close.next)) !== undefined) {
+            return yield* rejectAt(close.next, unsupported(what));
+          }
+        }
+        return built(
+          "FunctionCall",
+          {
+            _tag: "FunctionCall",
+            arguments: args,
+            ...(distinct ? { distinct: true as const } : {}),
+            name: head.name,
+            ...(head.schema === undefined ? {} : { schema: head.schema }),
+          },
+          cursor,
+          close.next,
+          nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        const name =
+          value.schema === undefined
+            ? yield* names.typeFunctionName.encode(value.name)
+            : `${yield* names.columnId.encode(value.schema)}.${yield* names.columnLabel.encode(value.name)}`;
+        if (value.arguments === "*") {
+          return value.distinct === undefined
+            ? `${name}(*)`
+            : yield* encodeError("DISTINCT needs arguments");
+        }
+        const args = yield* encodeList(
+          expression,
+          value.arguments,
+          value.distinct === undefined ? 0 : 1,
+        );
+        return `${name}(${value.distinct === undefined ? "" : "DISTINCT "}${args})`;
+      }),
+    precedence: precedence.primary,
+  };
+
+  const conditionalWords = conditionalFunctions.map((name) => [keyword(name), name] as const);
+  const ConditionalExpression: ExpressionMember<ConditionalExpression, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const found = yield* firstOf(conditionalWords, cursor);
+        const open = found && (yield* attempt(openParen, found.next));
+        if (found === undefined || open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const list = yield* decodeList(expression, open.next);
+        const name = found.value as ConditionalExpression["function"];
+        if (name === "NULLIF" && list.value.length !== 2) {
+          return yield* Effect.fail(parseError(open.next, "two arguments for NULLIF", true));
+        }
+        const close = yield* expect(closeParen, list.next);
+        return built(
+          "ConditionalExpression",
+          { _tag: "ConditionalExpression", arguments: list.value, function: name },
+          cursor,
+          close.next,
+          list.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!conditionalFunctions.includes(value.function)) {
+          return yield* encodeError(`Unknown conditional function: ${String(value.function)}`);
+        }
+        if (value.function === "NULLIF" && value.arguments?.length !== 2) {
+          return yield* encodeError("NULLIF takes two arguments");
+        }
+        return `${value.function}(${yield* encodeList(expression, value.arguments, 1)})`;
+      }),
+    precedence: precedence.primary,
+  };
+
+  const valueFunctionWords = sqlValueFunctions.map((name) => [keyword(name), name] as const);
+  const SqlValueFunction: ExpressionMember<SqlValueFunction, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.flatMap(firstOf(valueFunctionWords, cursor), (found) =>
+        found === undefined
+          ? Effect.fail(parseError(cursor, "expression"))
+          : Effect.succeed(
+              built(
+                "SqlValueFunction",
+                { _tag: "SqlValueFunction", name: found.value as SqlValueFunction["name"] },
+                cursor,
+                found.next,
+                [],
+              ),
+            ),
+      ),
+    encode: (value) =>
+      sqlValueFunctions.includes(value.name)
+        ? Effect.succeed(value.name)
+        : encodeError(`Unknown SQL value function: ${String(value.name)}`),
+    precedence: precedence.primary,
+  };
+
+  const CastExpression: InfixMember<CastExpression, Expression> = {
+    bExpr: true,
+    continuation: infix<Expression, void>({
+      binding: () => precedence.cast,
+      operator: doubleColon,
+      postfix: true,
+      read: (start, left, operator) =>
+        Effect.map(expect(typeName, operator.next), (type) =>
+          built(
+            "CastExpression",
+            { _tag: "CastExpression", expression: left.value, syntax: "::", type: type.value },
+            start,
+            type.next,
+            [...left.nodes, ...type.nodes],
+          ),
+        ),
+    }),
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const cast = yield* words.cast.decode(cursor);
+        const open = yield* expect(openParen, cast.next);
+        const operand = yield* expect(expression, open.next);
+        const as = yield* expect(words.as, operand.next);
+        const type = yield* expect(typeName, as.next);
+        const close = yield* expect(closeParen, type.next);
+        return built(
+          "CastExpression",
+          { _tag: "CastExpression", expression: operand.value, syntax: "CAST", type: type.value },
+          cursor,
+          close.next,
+          [...operand.nodes, ...type.nodes],
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        const type = yield* typeName.encode(value.type);
+        if (value.syntax === "CAST") {
+          return `CAST(${yield* expression.encode(value.expression)} AS ${type})`;
+        }
+        if (value.syntax === "::") {
+          return `${yield* atCast.encode(value.expression)}::${type}`;
+        }
+        return yield* encodeError(`Unknown cast syntax: ${String(value.syntax)}`);
+      }),
+    precedence: (value) => (value.syntax === "::" ? precedence.cast : precedence.primary),
+  };
+
+  const signOf = (text: "+" | "-"): Codec<"+" | "-"> =>
+    transform(operator(text), { decode: () => text, encode: () => undefined });
+  const sign = alternatives(signOf("-"), signOf("+"));
+  const UnaryExpression: ExpressionMember<UnaryExpression, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const found = yield* sign.decode(cursor);
+        const operand = yield* expect(atUnary, found.next);
+        return built(
+          "UnaryExpression",
+          { _tag: "UnaryExpression", operand: operand.value, operator: found.value },
+          cursor,
+          operand.next,
+          operand.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (value.operator !== "+" && value.operator !== "-") {
+          return yield* encodeError(`Unknown unary operator: ${String(value.operator)}`);
+        }
+        const operand = yield* atUnary.encode(value.operand);
+        // `- -1` must not become the comment `--1`, nor `-+1` one operator token.
+        return /^[+\-*/<>=~!@#%^&|`?]/.test(operand)
+          ? `${value.operator} ${operand}`
+          : `${value.operator}${operand}`;
+      }),
+    precedence: precedence.unary,
+  };
+
+  const NotExpression: ExpressionMember<NotExpression, Expression> = {
+    bExpr: false,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const not = yield* words.not.decode(cursor);
+        const operand = yield* expect(atNot, not.next);
+        return built(
+          "NotExpression",
+          { _tag: "NotExpression", operand: operand.value },
+          cursor,
+          operand.next,
+          operand.nodes,
+        );
+      }),
+    encode: (value) => Effect.map(atNot.encode(value.operand), (sql) => `NOT ${sql}`),
+    precedence: precedence.not,
+  };
+
+  const binaryOperator = transform(operatorOf([...Object.keys(binaryPrecedence), "!="]), {
+    decode: (text): BinaryOperator => (text === "!=" ? "<>" : (text as BinaryOperator)),
+    encode: (value: BinaryOperator) => value,
+  });
+  const BinaryExpression: InfixMember<BinaryExpression, Expression> = {
+    bExpr: true,
+    continuation: infix<Expression, BinaryOperator>({
+      binding: (value) => binaryPrecedence[value],
+      operator: binaryOperator,
+      postfix: false,
+      read: (start, left, found) =>
+        Effect.map(expect(operandAt(binaryPrecedence[found.value] + 1), found.next), (right) =>
+          built(
+            "BinaryExpression",
+            {
+              _tag: "BinaryExpression",
+              left: left.value,
+              operator: found.value,
+              right: right.value,
+            },
+            start,
+            right.next,
+            [...left.nodes, ...right.nodes],
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!Object.hasOwn(binaryPrecedence, value.operator)) {
+          return yield* encodeError(`Unsupported binary operator: ${String(value.operator)}`);
+        }
+        const binding = binaryPrecedence[value.operator];
+        const left = yield* operandAt(leftOperand(binding)).encode(value.left);
+        const right = yield* operandAt(binding + 1).encode(value.right);
+        return `${left} ${value.operator} ${right}`;
+      }),
+    precedence: (value) => binaryPrecedence[value.operator],
+  };
+
+  const logicalOperator = alternatives(word<LogicalOperator>("AND"), word<LogicalOperator>("OR"));
+  const LogicalExpression: InfixMember<LogicalExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, LogicalOperator>({
+      binding: (value) => logicalPrecedence[value],
+      operator: logicalOperator,
+      postfix: false,
+      read: (start, left, found) =>
+        Effect.map(expect(operandAt(logicalPrecedence[found.value] + 1), found.next), (right) =>
+          built(
+            "LogicalExpression",
+            {
+              _tag: "LogicalExpression",
+              left: left.value,
+              operator: found.value,
+              right: right.value,
+            },
+            start,
+            right.next,
+            [...left.nodes, ...right.nodes],
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!Object.hasOwn(logicalPrecedence, value.operator)) {
+          return yield* encodeError(`Unsupported logical operator: ${String(value.operator)}`);
+        }
+        const binding = logicalPrecedence[value.operator];
+        const left = yield* operandAt(binding).encode(value.left);
+        const right = yield* operandAt(binding + 1).encode(value.right);
+        return `${left} ${value.operator} ${right}`;
+      }),
+    precedence: (value) => logicalPrecedence[value.operator],
+  };
+
+  const isTest = make<{ readonly negated: boolean; readonly test: IsExpression["test"] }>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const is = yield* words.is.decode(cursor);
+        const not = yield* attempt(words.not, is.next);
+        const test = yield* firstOf(
+          [
+            [words.null, "NULL"],
+            [words.true, "TRUE"],
+            [words.false, "FALSE"],
+          ],
+          not?.next ?? is.next,
+        );
+        return test === undefined
+          ? yield* Effect.fail(parseError(cursor, "IS"))
+          : read(
+              { negated: not !== undefined, test: test.value as IsExpression["test"] },
+              test.next,
+            );
+      }),
+    encode: unwritten,
+  });
+  const IsExpression: InfixMember<IsExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<
+      Expression,
+      { readonly negated: boolean; readonly test: IsExpression["test"] }
+    >({
+      binding: () => precedence.is,
+      operator: isTest,
+      postfix: true,
+      read: (start, left, found) =>
+        Effect.succeed(
+          built(
+            "IsExpression",
+            {
+              _tag: "IsExpression",
+              expression: left.value,
+              negated: found.value.negated,
+              test: found.value.test,
+            },
+            start,
+            found.next,
+            left.nodes,
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!["NULL", "TRUE", "FALSE"].includes(value.test) || !isBoolean(value.negated)) {
+          return yield* encodeError("Invalid IS test");
+        }
+        const operand = yield* atAboveIs.encode(value.expression);
+        return `${operand} IS ${value.negated ? "NOT " : ""}${value.test}`;
+      }),
+    precedence: precedence.is,
+  };
+
+  // Any other word after IS [NOT] is an error here, after IsExpression gave way.
+  const isDistinct = make<boolean>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const is = yield* words.is.decode(cursor);
+        const not = yield* attempt(words.not, is.next);
+        const after = not?.next ?? is.next;
+        const distinct = yield* attempt(words.distinct, after);
+        if (distinct === undefined) {
+          return yield* rejectAt(after, "NULL, TRUE, FALSE or DISTINCT FROM after IS");
+        }
+        const from = yield* expect(words.from, distinct.next);
+        return read(not !== undefined, from.next);
+      }),
+    encode: unwritten,
+  });
+  const DistinctExpression: InfixMember<DistinctExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, boolean>({
+      binding: () => precedence.is,
+      operator: isDistinct,
+      postfix: false,
+      read: (start, left, found) =>
+        Effect.map(expect(atAboveIs, found.next), (right) =>
+          built(
+            "DistinctExpression",
+            {
+              _tag: "DistinctExpression",
+              left: left.value,
+              negated: found.value,
+              right: right.value,
+            },
+            start,
+            right.next,
+            [...left.nodes, ...right.nodes],
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!isBoolean(value.negated)) {
+          return yield* encodeError("Invalid IS DISTINCT FROM");
+        }
+        const left = yield* atAboveIs.encode(value.left);
+        const right = yield* atAboveIs.encode(value.right);
+        return `${left} IS ${value.negated ? "NOT " : ""}DISTINCT FROM ${right}`;
+      }),
+    precedence: precedence.is,
+  };
+
+  /** `[NOT] word`: the word's value and whether NOT came first; nothing when absent. */
+  const negatable = <A extends string>(choices: readonly (readonly [Codec<void>, A])[]) =>
+    make<Negated<A>>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const not = yield* attempt(words.not, cursor);
+          const found = yield* firstOf(choices, not?.next ?? cursor);
+          return found === undefined
+            ? yield* Effect.fail(
+                parseError(
+                  cursor,
+                  choices.map(([, value]) => value),
+                ),
+              )
+            : read({ negated: not !== undefined, value: found.value as A }, found.next);
+        }),
+      encode: unwritten,
+    });
+  const not = (negated: boolean) => (negated ? "NOT " : "");
+
+  const BetweenExpression: InfixMember<BetweenExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, Negated<"BETWEEN">>({
+      binding: () => precedence.predicate,
+      operator: negatable([[words.between, "BETWEEN"]]),
+      postfix: false,
+      read: (start, left, found) =>
+        Effect.gen(function* () {
+          for (const codec of [words.symmetric, words.asymmetric]) {
+            if ((yield* attempt(codec, found.next)) !== undefined) {
+              return yield* rejectAt(found.next, unsupported("BETWEEN SYMMETRIC"));
+            }
+          }
+          const low = yield* expect(atAbovePredicate, found.next);
+          const and = yield* expect(words.and, low.next);
+          const high = yield* expect(atAbovePredicate, and.next);
+          return built(
+            "BetweenExpression",
+            {
+              _tag: "BetweenExpression",
+              expression: left.value,
+              high: high.value,
+              low: low.value,
+              negated: found.value.negated,
+            },
+            start,
+            high.next,
+            [...left.nodes, ...low.nodes, ...high.nodes],
+          );
+        }),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operand = yield* atAbovePredicate.encode(value.expression);
+        const low = yield* atAbovePredicate.encode(value.low);
+        const high = yield* atAbovePredicate.encode(value.high);
+        return `${operand} ${not(value.negated === true)}BETWEEN ${low} AND ${high}`;
+      }),
+    precedence: precedence.predicate,
+  };
+
+  const InExpression: InfixMember<InExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, Negated<"IN">>({
+      binding: () => precedence.predicate,
+      operator: negatable([[words.in, "IN"]]),
+      postfix: true,
+      read: (start, left, found) =>
+        Effect.gen(function* () {
+          const open = yield* expect(openParen, found.next);
+          for (const codec of [words.select, words.values, words.with, words.table]) {
+            if ((yield* attempt(codec, open.next)) !== undefined) {
+              return yield* rejectAt(open.next, subqueriesUnsupported);
+            }
+          }
+          const list = yield* decodeList(expression, open.next);
+          const close = yield* expect(closeParen, list.next);
+          return built(
+            "InExpression",
+            {
+              _tag: "InExpression",
+              expression: left.value,
+              list: list.value,
+              negated: found.value.negated,
+            },
+            start,
+            close.next,
+            [...left.nodes, ...list.nodes],
+          );
+        }),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operand = yield* atAbovePredicate.encode(value.expression);
+        const list = yield* encodeList(expression, value.list, 1);
+        return `${operand} ${not(value.negated === true)}IN (${list})`;
+      }),
+    precedence: precedence.predicate,
+  };
+
+  const PatternExpression: InfixMember<PatternExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, Negated<PatternExpression["operator"]>>({
+      binding: () => precedence.predicate,
+      operator: negatable<PatternExpression["operator"]>([
+        [words.like, "LIKE"],
+        [words.ilike, "ILIKE"],
+      ]),
+      postfix: false,
+      read: (start, left, found) =>
+        Effect.gen(function* () {
+          const pattern = yield* expect(atAbovePredicate, found.next);
+          const escapeWord = yield* attempt(words.escape, pattern.next);
+          const escape = escapeWord && (yield* expect(atAbovePredicate, escapeWord.next));
+          const end = escape ?? pattern;
+          return built(
+            "PatternExpression",
+            {
+              _tag: "PatternExpression",
+              ...(escape === undefined ? {} : { escape: escape.value }),
+              expression: left.value,
+              negated: found.value.negated,
+              operator: found.value.value,
+              pattern: pattern.value,
+            },
+            start,
+            end.next,
+            [...left.nodes, ...pattern.nodes, ...(escape?.nodes ?? [])],
+          );
+        }),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (value.operator !== "LIKE" && value.operator !== "ILIKE") {
+          return yield* encodeError(`Unknown pattern operator: ${String(value.operator)}`);
+        }
+        const operand = yield* atAbovePredicate.encode(value.expression);
+        const pattern = yield* atAbovePredicate.encode(value.pattern);
+        const escape =
+          value.escape === undefined
+            ? ""
+            : ` ESCAPE ${yield* atAbovePredicate.encode(value.escape)}`;
+        return `${operand} ${not(value.negated === true)}${value.operator} ${pattern}${escape}`;
+      }),
+    precedence: precedence.predicate,
+  };
+
+  const collationName = (cursor: Cursor) =>
+    Effect.gen(function* () {
+      const first = yield* expect(names.columnId, cursor);
+      const separator = yield* attempt(dot, first.next);
+      if (separator === undefined) {
+        return read({ collation: first.value }, first.next);
+      }
+      const second = yield* expect(names.columnLabel, separator.next);
+      return read({ collation: second.value, schema: first.value }, second.next);
+    });
+  const CollateExpression: InfixMember<CollateExpression, Expression> = {
+    // b_expr has no COLLATE: after DEFAULT, COLLATE starts a column constraint.
+    bExpr: false,
+    continuation: infix<Expression, void>({
+      binding: () => precedence.collate,
+      operator: words.collate,
+      postfix: true,
+      read: (start, left, found) =>
+        Effect.map(collationName(found.next), (name) =>
+          built(
+            "CollateExpression",
+            { _tag: "CollateExpression", expression: left.value, ...name.value },
+            start,
+            name.next,
+            left.nodes,
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operand = yield* atCollate.encode(value.expression);
+        const collation =
+          value.schema === undefined
+            ? yield* names.columnId.encode(value.collation)
+            : `${yield* names.columnId.encode(value.schema)}.${yield* names.columnLabel.encode(value.collation)}`;
+        return `${operand} COLLATE ${collation}`;
+      }),
+    precedence: precedence.collate,
+  };
+
+  const CaseExpression: ExpressionMember<CaseExpression, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const caseWord = yield* words.case.decode(cursor);
+        const nodes: SourceNode[] = [];
+        let next = caseWord.next;
+        let operand: Expression | undefined;
+        if ((yield* attempt(words.when, next)) === undefined) {
+          const value = yield* expect(expression, next);
+          operand = value.value;
+          nodes.push(...value.nodes);
+          next = value.next;
+        }
+        const branches: CaseBranch[] = [];
+        while (true) {
+          const when =
+            branches.length === 0
+              ? yield* expect(words.when, next)
+              : yield* attempt(words.when, next);
+          if (when === undefined) {
+            break;
+          }
+          const condition = yield* expect(expression, when.next);
+          const thenWord = yield* expect(words.thenKeyword, condition.next);
+          const result = yield* expect(expression, thenWord.next);
+          branches.push({ condition: condition.value, result: result.value });
+          nodes.push(...condition.nodes, ...result.nodes);
+          next = result.next;
+        }
+        const elseWord = yield* attempt(words.else, next);
+        const otherwise = elseWord && (yield* expect(expression, elseWord.next));
+        if (otherwise !== undefined) {
+          nodes.push(...otherwise.nodes);
+        }
+        const end = yield* expect(words.end, (otherwise ?? elseWord ?? { next }).next);
+        return built(
+          "CaseExpression",
+          {
+            _tag: "CaseExpression",
+            branches,
+            ...(otherwise === undefined ? {} : { else: otherwise.value }),
+            ...(operand === undefined ? {} : { operand }),
+          },
+          cursor,
+          end.next,
+          nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!Array.isArray(value.branches) || value.branches.length === 0) {
+          return yield* encodeError("CASE needs at least one WHEN");
+        }
+        const parts = ["CASE"];
+        if (value.operand !== undefined) {
+          parts.push(yield* expression.encode(value.operand));
+        }
+        for (const branch of value.branches) {
+          parts.push(
+            `WHEN ${yield* expression.encode(branch.condition)} THEN ${yield* expression.encode(branch.result)}`,
+          );
+        }
+        if (value.else !== undefined) {
+          parts.push(`ELSE ${yield* expression.encode(value.else)}`);
+        }
+        parts.push("END");
+        return parts.join(" ");
+      }),
+    precedence: precedence.primary,
+  };
+
+  const ArrayExpression: ExpressionMember<ArrayExpression, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const array = yield* words.array.decode(cursor);
+        const open = yield* expect(openBracket, array.next);
+        const empty = yield* attempt(closeBracket, open.next);
+        if (empty !== undefined) {
+          return built(
+            "ArrayExpression",
+            { _tag: "ArrayExpression", elements: [] },
+            cursor,
+            empty.next,
+            [],
+          );
+        }
+        const list = yield* decodeList(expression, open.next);
+        const close = yield* expect(closeBracket, list.next);
+        return built(
+          "ArrayExpression",
+          { _tag: "ArrayExpression", elements: list.value },
+          cursor,
+          close.next,
+          list.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.map(encodeList(expression, value.elements, 0), (list) => `ARRAY[${list}]`),
+    precedence: precedence.primary,
+  };
+
+  const ColumnReference: ExpressionMember<ColumnReference, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const first = yield* names.columnId.decode(cursor);
+        const parts = [first.value];
+        let next = first.next;
+        while (true) {
+          const separator = yield* attempt(dot, next);
+          if (separator === undefined) {
+            break;
+          }
+          // `t.*` is a result column, which the query reads.
+          if ((yield* attempt(star, separator.next)) !== undefined) {
+            return yield* Effect.fail(parseError(cursor, "expression"));
+          }
+          if (parts.length === 3) {
+            return yield* rejectAt(next, "end of column reference (at most schema.table.column)");
+          }
+          const part = yield* expect(names.columnLabel, separator.next);
+          parts.push(part.value);
+          next = part.next;
+        }
+        const [column, table, schema] = parts.reverse() as [string, string?, string?];
+        return built(
+          "ColumnReference",
+          {
+            _tag: "ColumnReference",
+            column,
+            ...(schema === undefined ? {} : { schema }),
+            ...(table === undefined ? {} : { table }),
+          },
+          cursor,
+          next,
+          [],
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (value.schema !== undefined && value.table === undefined) {
+          return yield* encodeError("A column reference with a schema needs a table");
+        }
+        if (value.table === undefined) {
+          return yield* names.columnId.encode(value.column);
+        }
+        const prefix =
+          value.schema === undefined
+            ? yield* names.columnId.encode(value.table)
+            : `${yield* names.columnId.encode(value.schema)}.${yield* names.columnLabel.encode(value.table)}`;
+        return `${prefix}.${yield* names.columnLabel.encode(value.column)}`;
+      }),
+    precedence: precedence.primary,
+  };
+
+  const ParenthesizedExpression: ExpressionForm<Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const open = yield* openParen.decode(cursor);
+        const inner = yield* expect(expression, open.next);
+        if ((yield* attempt(comma, inner.next)) !== undefined) {
+          return yield* rejectAt(inner.next, unsupported("a row constructor"));
+        }
+        const close = yield* expect(closeParen, inner.next);
+        return read(inner.value, close.next, inner.nodes);
+      }),
+    encode: absurd,
+    precedence: precedence.primary,
+  };
+
+  // `word(` where `word` is a COL_NAME_KEYWORD with special syntax (EXTRACT, POSITION,
+  // SUBSTRING, TRIM, ROW…), or ANY/ALL/SOME: rejected before the column reference reads the word.
+  const SpecialSyntax: ExpressionForm<Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const end = scanWord(cursor.source, cursor.offset);
+        const name =
+          end === undefined ? "" : lowercaseAscii(cursor.source.slice(cursor.offset, end));
+        const special =
+          lexical.columnNameKeywords.has(name) || ["all", "any", "some"].includes(name);
+        if (end === undefined || !special) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const open = yield* attempt(openParen, { ...cursor, offset: end });
+        if (open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const what =
+          name === "row"
+            ? "a row constructor"
+            : ["all", "any", "some"].includes(name)
+              ? "ANY, ALL and SOME"
+              : `the ${uppercaseAscii(name)}(…) syntax`;
+        return yield* Effect.fail(parseError(cursor, unsupported(what), true));
+      }),
+    encode: absurd,
+    precedence: precedence.primary,
+  };
+
+  const rejection = (operatorCodec: Codec<void>, expected: string): ExpressionForm<Expression> => ({
+    bExpr: true,
+    continuation: rejectedInfix(operatorCodec, expected),
+    decode: undefined,
+    encode: absurd,
+    precedence: precedence.primary,
+  });
+  const atTimeZone = make<void>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const atWord = yield* words.at.decode(cursor);
+        const zone = yield* firstOf(
+          [
+            [words.time, "TIME"],
+            [words.local, "LOCAL"],
+          ],
+          atWord.next,
+        );
+        return zone === undefined
+          ? yield* Effect.fail(parseError(cursor, "AT TIME ZONE"))
+          : read(undefined, zone.next);
+      }),
+    encode: unwritten,
+  });
+  const similar = make<void>({
+    decode: (cursor) =>
+      Effect.map(negatable([[words.similar, "SIMILAR"]]).decode(cursor), (found) =>
+        read(undefined, found.next),
+      ),
+    encode: unwritten,
+  });
+
+  // Key order is decoding order. Groups separated by a blank line are ordered; forms within a
+  // group exclude one another, so their order does not matter.
+  return {
+    ...subqueries,
+
+    BooleanLiteral,
+    NullLiteral,
+    NumericLiteral,
+    StringLiteral,
+
+    // Before the function call, the special syntax and the column reference that its type word
+    // could start: `date '…'`, `numeric(10, 2) '…'`.
+    TypedLiteral,
+
+    ArrayExpression,
+    CaseExpression,
+    CastExpression,
+    ConditionalExpression,
+    FunctionCall,
+    NotExpression,
+    UnaryExpression,
+
+    // After the function call: `current_schema()` is a call.
+    SqlValueFunction,
+
+    // After the forms that read `COALESCE(`… and before the column reference.
+    SpecialSyntax,
+
+    ColumnReference,
+    ParenthesizedExpression,
+
+    // Infix continuations; `CastExpression` (`::`) is matched with the group above.
+    AtTimeZone: rejection(atTimeZone, unsupported("AT TIME ZONE")),
+    CollateExpression,
+    Subscript: rejection(openBracket, unsupported("an array subscript")),
+
+    // `IS [NOT] NULL | TRUE | FALSE` gives way to DISTINCT FROM, which rejects any other word.
+    IsExpression,
+
+    DistinctExpression,
+    NullTestShorthand: rejection(
+      alternatives(words.isnull, words.notnull),
+      unsupported("ISNULL and NOTNULL (use IS [NOT] NULL)"),
+    ),
+
+    BetweenExpression,
+    BinaryExpression,
+    InExpression,
+    LogicalExpression,
+    PatternExpression,
+    SimilarTo: rejection(similar, unsupported("SIMILAR TO")),
+  };
+};

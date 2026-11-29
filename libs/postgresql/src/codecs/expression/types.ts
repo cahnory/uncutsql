@@ -1,0 +1,223 @@
+import type { TypeName } from "../type-name.ts";
+import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
+
+/**
+ * The expression AST of ADR 0003 Decision 4. Optional fields are omitted when absent, never
+ * `undefined`, so an AST survives a JSON round trip unchanged. Parentheses are not kept: the
+ * encoder writes them from the precedence table.
+ */
+
+/** Anything with a tag: what the expression factory dispatches on. */
+export interface ExpressionNode {
+  readonly _tag: string;
+}
+
+/** An unsigned numeric constant, kept as its source text (`1`, `1.5`, `.5e3`). */
+export interface NumericLiteral {
+  readonly _tag: "NumericLiteral";
+  readonly value: string;
+}
+
+/** A string constant, `'…'` or `E'…'`, holding its decoded text. */
+export interface StringLiteral {
+  readonly _tag: "StringLiteral";
+  readonly value: string;
+}
+
+export interface BooleanLiteral {
+  readonly _tag: "BooleanLiteral";
+  readonly value: boolean;
+}
+
+export interface NullLiteral {
+  readonly _tag: "NullLiteral";
+}
+
+/** `type 'text'`, such as `DATE '2026-01-01'` or `INTERVAL '1 day'`. Arrays are not allowed. */
+export interface TypedLiteral {
+  readonly _tag: "TypedLiteral";
+  readonly type: TypeName;
+  readonly value: string;
+}
+
+/** `column`, `table.column` or `schema.table.column`. `schema` requires `table`. */
+export interface ColumnReference {
+  readonly _tag: "ColumnReference";
+  readonly column: string;
+  readonly schema?: string;
+  readonly table?: string;
+}
+
+/** `[schema.]name(args)`, `name(*)` or `name(DISTINCT args)`. */
+export interface FunctionCall {
+  readonly _tag: "FunctionCall";
+  /** `"*"` for `count(*)`; otherwise the arguments, possibly none. */
+  readonly arguments: "*" | readonly Expression[];
+  /** `DISTINCT` before the arguments; requires at least one argument. */
+  readonly distinct?: true;
+  readonly name: string;
+  readonly schema?: string;
+}
+
+export const conditionalFunctions = Object.freeze([
+  "COALESCE",
+  "GREATEST",
+  "LEAST",
+  "NULLIF",
+] as const);
+
+/** `COALESCE`, `GREATEST`, `LEAST` and `NULLIF`: key words with their own syntax, not functions. */
+export interface ConditionalExpression {
+  readonly _tag: "ConditionalExpression";
+  /** At least one argument; exactly two for `NULLIF`. */
+  readonly arguments: readonly Expression[];
+  readonly function: (typeof conditionalFunctions)[number];
+}
+
+export const sqlValueFunctions = Object.freeze([
+  "CURRENT_DATE",
+  "CURRENT_TIME",
+  "CURRENT_TIMESTAMP",
+  "LOCALTIME",
+  "LOCALTIMESTAMP",
+  "CURRENT_USER",
+  "SESSION_USER",
+  "CURRENT_SCHEMA",
+] as const);
+
+/** An SQL value function written without parentheses, such as `CURRENT_TIMESTAMP`. */
+export interface SqlValueFunction {
+  readonly _tag: "SqlValueFunction";
+  readonly name: (typeof sqlValueFunctions)[number];
+}
+
+/** `expr::type` (`syntax: "::"`) or `CAST(expr AS type)` (`syntax: "CAST"`). */
+export interface CastExpression {
+  readonly _tag: "CastExpression";
+  readonly expression: Expression;
+  readonly syntax: "::" | "CAST";
+  readonly type: TypeName;
+}
+
+/** Unary `+` or `-`. */
+export interface UnaryExpression {
+  readonly _tag: "UnaryExpression";
+  readonly operand: Expression;
+  readonly operator: "+" | "-";
+}
+
+export interface NotExpression {
+  readonly _tag: "NotExpression";
+  readonly operand: Expression;
+}
+
+/** Arithmetic, `||` and comparison operators. */
+export interface BinaryExpression {
+  readonly _tag: "BinaryExpression";
+  readonly left: Expression;
+  readonly operator: BinaryOperator;
+  readonly right: Expression;
+}
+
+export interface LogicalExpression {
+  readonly _tag: "LogicalExpression";
+  readonly left: Expression;
+  readonly operator: LogicalOperator;
+  readonly right: Expression;
+}
+
+/** `IS [NOT] NULL`, `IS [NOT] TRUE` or `IS [NOT] FALSE`. */
+export interface IsExpression {
+  readonly _tag: "IsExpression";
+  readonly expression: Expression;
+  readonly negated: boolean;
+  readonly test: "FALSE" | "NULL" | "TRUE";
+}
+
+/** `IS [NOT] DISTINCT FROM`. */
+export interface DistinctExpression {
+  readonly _tag: "DistinctExpression";
+  readonly left: Expression;
+  readonly negated: boolean;
+  readonly right: Expression;
+}
+
+/** `[NOT] BETWEEN low AND high`. */
+export interface BetweenExpression {
+  readonly _tag: "BetweenExpression";
+  readonly expression: Expression;
+  readonly high: Expression;
+  readonly low: Expression;
+  readonly negated: boolean;
+}
+
+/** `[NOT] IN (list)`, with at least one item. */
+export interface InExpression {
+  readonly _tag: "InExpression";
+  readonly expression: Expression;
+  readonly list: readonly Expression[];
+  readonly negated: boolean;
+}
+
+/** `[NOT] LIKE | ILIKE pattern [ESCAPE escape]`. */
+export interface PatternExpression {
+  readonly _tag: "PatternExpression";
+  readonly escape?: Expression;
+  readonly expression: Expression;
+  readonly negated: boolean;
+  readonly operator: "ILIKE" | "LIKE";
+  readonly pattern: Expression;
+}
+
+/** `WHEN condition THEN result`. */
+export interface CaseBranch {
+  readonly condition: Expression;
+  readonly result: Expression;
+}
+
+/** Simple (`operand` present) or searched `CASE`, with at least one `WHEN`. */
+export interface CaseExpression {
+  readonly _tag: "CaseExpression";
+  readonly branches: readonly CaseBranch[];
+  readonly else?: Expression;
+  readonly operand?: Expression;
+}
+
+/** `expr COLLATE [schema.]collation`. */
+export interface CollateExpression {
+  readonly _tag: "CollateExpression";
+  readonly collation: string;
+  readonly expression: Expression;
+  readonly schema?: string;
+}
+
+/** `ARRAY[…]`. */
+export interface ArrayExpression {
+  readonly _tag: "ArrayExpression";
+  readonly elements: readonly Expression[];
+}
+
+/** A PostgreSQL expression of the ADR 0003 subset. */
+export type Expression =
+  | ArrayExpression
+  | BetweenExpression
+  | BinaryExpression
+  | BooleanLiteral
+  | CaseExpression
+  | CastExpression
+  | CollateExpression
+  | ColumnReference
+  | ConditionalExpression
+  | DistinctExpression
+  | FunctionCall
+  | InExpression
+  | IsExpression
+  | LogicalExpression
+  | NotExpression
+  | NullLiteral
+  | NumericLiteral
+  | PatternExpression
+  | SqlValueFunction
+  | StringLiteral
+  | TypedLiteral
+  | UnaryExpression;

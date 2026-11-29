@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+
+import { expression, grammar } from "../src/index.ts";
+import type { Expression } from "../src/index.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+const full = document(expression);
+const decode = (source: string): Expression => run(full.decode(source));
+const encode = (value: Expression): string => run(full.encode(value));
+const format = (source: string): string => encode(decode(source));
+
+/** decode → encode gives `expected`; the output reads back to the same AST and formats stably. */
+const roundTrip = (source: string, expected = source) => {
+  const value = decode(source);
+  const rendered = encode(value);
+  assert.equal(rendered, expected, source);
+  const again = decode(rendered);
+  assert.deepEqual(again, value, source);
+  assert.equal(encode(again), rendered, source);
+  assert.deepEqual(JSON.parse(JSON.stringify(value)), value, `${source} survives JSON`);
+  assert.equal(encode(JSON.parse(JSON.stringify(value)) as Expression), rendered, source);
+};
+
+const column = (name: string): Expression => ({ _tag: "ColumnReference", column: name });
+const number = (value: string): Expression => ({ _tag: "NumericLiteral", value });
+const binary = (
+  operator: Extract<Expression, { _tag: "BinaryExpression" }>["operator"],
+  left: Expression,
+  right: Expression,
+): Expression => ({ _tag: "BinaryExpression", left, operator, right });
+
+const failure = (source: string, codec: Codec<Expression> = expression) => {
+  const result = run(Effect.result(document(codec).decode(source)));
+  assert.ok(Result.isFailure(result), `${source} should be rejected`);
+  return result.failure;
+};
+
+test("literals round-trip", () => {
+  roundTrip("1");
+  roundTrip("1.5e3");
+  roundTrip(".5");
+  roundTrip("'it''s'");
+  roundTrip("E'it\\'s'", "'it''s'");
+  roundTrip("true", "TRUE");
+  roundTrip("FALSE");
+  roundTrip("null", "NULL");
+  assert.deepEqual(decode("TRUE"), { _tag: "BooleanLiteral", value: true });
+});
+
+test("typed literals use the type-name codec", () => {
+  roundTrip("DATE '2026-01-01'");
+  roundTrip("interval '1 day'", "INTERVAL '1 day'");
+  roundTrip("timestamptz '2026-01-01'", "TIMESTAMP WITH TIME ZONE '2026-01-01'");
+  roundTrip("varchar(10) 'x'", "CHARACTER VARYING(10) 'x'");
+  roundTrip("numeric(10, 2) '1.5'", "NUMERIC(10, 2) '1.5'");
+  roundTrip("int4 '1'", "INTEGER '1'");
+  assert.deepEqual(decode("date '2026-01-01'"), {
+    _tag: "TypedLiteral",
+    type: { name: "date" },
+    value: "2026-01-01",
+  });
+  // A type word without a string is a column or a function.
+  assert.deepEqual(decode("date"), column("date"));
+  assert.equal(decode("date(a)")._tag, "FunctionCall");
+});
+
+test("column references", () => {
+  roundTrip("a");
+  roundTrip("t.a");
+  roundTrip("s.t.a");
+  roundTrip('"A"."Order".a', '"A"."Order".a');
+  roundTrip('t."select"');
+  // A COL_NAME_KEYWORD is a bare column name, written quoted.
+  roundTrip("coalesce", '"coalesce"');
+  assert.deepEqual(decode("s.t.a"), {
+    _tag: "ColumnReference",
+    column: "a",
+    schema: "s",
+    table: "t",
+  });
+});
+
+test("function calls, conditional expressions and SQL value functions", () => {
+  roundTrip("now()");
+  roundTrip("count(*)");
+  roundTrip("count(DISTINCT a)");
+  roundTrip("count(distinct a, b)", "count(DISTINCT a, b)");
+  roundTrip("pg_catalog.lower(a)");
+  roundTrip("f(a, b + 1)");
+  roundTrip("left(a, 2)", '"left"(a, 2)');
+  roundTrip("coalesce(a, 0)", "COALESCE(a, 0)");
+  roundTrip("nullif(a, '')", "NULLIF(a, '')");
+  roundTrip("greatest(1, 2, 3)", "GREATEST(1, 2, 3)");
+  roundTrip("LEAST(a)");
+  for (const name of [
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "LOCALTIME",
+    "LOCALTIMESTAMP",
+    "CURRENT_USER",
+    "SESSION_USER",
+    "CURRENT_SCHEMA",
+  ]) {
+    roundTrip(name.toLowerCase(), name);
+    assert.deepEqual(decode(name), { _tag: "SqlValueFunction", name });
+  }
+  // With parentheses, current_schema is a function call.
+  assert.equal(decode("current_schema()")._tag, "FunctionCall");
+  assert.deepEqual(decode("count(*)"), { _tag: "FunctionCall", arguments: "*", name: "count" });
+});
+
+test("casts, unary operators, COLLATE, CASE, ARRAY and parentheses", () => {
+  roundTrip("a::int", "a::INTEGER");
+  roundTrip("a::text[]", "a::TEXT[]");
+  roundTrip("a::int::text", "a::INTEGER::TEXT");
+  roundTrip("CAST(a AS text)", "CAST(a AS TEXT)");
+  roundTrip("(a + b)::int", "(a + b)::INTEGER");
+  roundTrip("-a::int", "-a::INTEGER");
+  roundTrip("+a");
+  roundTrip("-a");
+  roundTrip("- -1");
+  roundTrip("-(-1)", "- -1");
+  roundTrip("NOT a");
+  roundTrip('a COLLATE "C"');
+  roundTrip('a COLLATE pg_catalog."default"');
+  roundTrip("CASE a WHEN 1 THEN 'one' ELSE 'other' END");
+  roundTrip("case when a > 0 then 1 end", "CASE WHEN a > 0 THEN 1 END");
+  roundTrip("ARRAY[1, 2]");
+  roundTrip("array[]", "ARRAY[]");
+  roundTrip("((a))", "a");
+  // The cast binds tighter than unary minus.
+  assert.deepEqual(decode("-a::int"), {
+    _tag: "UnaryExpression",
+    operand: {
+      _tag: "CastExpression",
+      expression: column("a"),
+      syntax: "::",
+      type: { name: "integer" },
+    },
+    operator: "-",
+  });
+});
+
+test("binary operators and predicates", () => {
+  roundTrip("a ^ b * c / d % e + f - g || h");
+  roundTrip("a = b");
+  roundTrip("a != b", "a <> b");
+  roundTrip("a <> b");
+  roundTrip("a < b");
+  roundTrip("a > b");
+  roundTrip("a <= b");
+  roundTrip("a >= b");
+  roundTrip("a AND b OR c");
+  roundTrip("a OR b AND c");
+  roundTrip("(a OR b) AND c");
+  roundTrip("a IS NULL");
+  roundTrip("a IS NOT TRUE");
+  roundTrip("a is false", "a IS FALSE");
+  roundTrip("a IS DISTINCT FROM b");
+  roundTrip("a IS NOT DISTINCT FROM b");
+  roundTrip("a BETWEEN 1 AND 2");
+  roundTrip("a NOT BETWEEN b AND c");
+  roundTrip("a BETWEEN 1 AND 2 AND b");
+  roundTrip("a IN (1, 2)");
+  roundTrip("a NOT IN ('x')");
+  roundTrip("a LIKE 'x%'");
+  roundTrip("a NOT ILIKE 'x' ESCAPE '!'");
+  assert.equal(decode("a BETWEEN 1 AND 2 AND b")._tag, "LogicalExpression");
+});
+
+test("precedence follows PostgreSQL's table, not SQLite's", () => {
+  // || binds tighter than =.
+  assert.deepEqual(
+    decode("a || b = c"),
+    binary("=", binary("||", column("a"), column("b")), column("c")),
+  );
+  assert.equal(
+    encode(binary("||", column("a"), binary("=", column("b"), column("c")))),
+    "a || (b = c)",
+  );
+  // Unary minus binds tighter than ^.
+  assert.deepEqual(decode("-a ^ b"), {
+    ...binary("^", { _tag: "UnaryExpression", operand: column("a"), operator: "-" }, column("b")),
+  });
+  roundTrip("-a ^ b");
+  roundTrip("-(a ^ b)");
+  // NOT binds looser than =.
+  assert.deepEqual(decode("NOT a = b"), {
+    _tag: "NotExpression",
+    operand: binary("=", column("a"), column("b")),
+  });
+  roundTrip("NOT a = b");
+  roundTrip("(NOT a) = b");
+  // IS binds looser than comparison, and a finished IS NULL may still be compared.
+  const isNull: Expression = {
+    _tag: "IsExpression",
+    expression: column("a"),
+    negated: false,
+    test: "NULL",
+  };
+  assert.deepEqual(decode("a IS NULL = b"), binary("=", isNull, column("b")));
+  roundTrip("a IS NULL = b", "(a IS NULL) = b");
+  assert.deepEqual(decode("a = b IS NULL"), {
+    ...isNull,
+    expression: binary("=", column("a"), column("b")),
+  });
+  roundTrip("a = b IS NULL");
+  // `<-` is not one operator token: `a<-1` compares with minus one.
+  const negativeOne: Expression = { _tag: "UnaryExpression", operand: number("1"), operator: "-" };
+  assert.deepEqual(decode("a<-1"), binary("<", column("a"), negativeOne));
+  roundTrip("a < -1");
+  roundTrip("a<-1", "a < -1");
+  // Associativity: left for arithmetic, parentheses on the right.
+  roundTrip("a - b - c");
+  roundTrip("a - (b - c)");
+  roundTrip("a ^ b ^ c");
+  roundTrip("a ^ (b ^ c)");
+  roundTrip("a + b * c");
+  roundTrip("(a + b) * c");
+  roundTrip("a * -b");
+  roundTrip('a COLLATE "C" || b');
+  roundTrip('(a || b) COLLATE "C"');
+  roundTrip("a + b BETWEEN c AND d");
+  roundTrip("(a BETWEEN b AND c) = d", "a BETWEEN b AND c = d");
+  roundTrip("a = (b BETWEEN c AND d)", "a = b BETWEEN c AND d");
+  roundTrip("a = (NOT b)");
+  roundTrip("a AND NOT b OR c");
+  // Comparison, IS and predicates are non-associative.
+  roundTrip("(a = b) = c");
+  roundTrip("(a LIKE b) IN (c)");
+  roundTrip("(a IS DISTINCT FROM b) IS NULL");
+  assert.equal(format("a = (b = c)"), "a = (b = c)");
+});
+
+test("non-associative operators cannot follow one another", () => {
+  for (const source of ["a = b = c", "a < b = c", "a LIKE b IN (c)", "a LIKE b LIKE c"]) {
+    assert.ok(failure(source).committed, source);
+  }
+});
+
+test("the b_expr variant stops before predicates and boolean operators", () => {
+  const restricted = grammar.defaultExpression;
+  const prefix = (source: string) => {
+    const result = run(restricted.decode({ offset: 0, source }));
+    return { rest: source.slice(result.next.offset), value: result.value };
+  };
+  assert.deepEqual(prefix("1 NOT NULL"), { rest: " NOT NULL", value: number("1") });
+  assert.deepEqual(prefix("a AND b").rest, " AND b");
+  assert.deepEqual(prefix("a OR b").rest, " OR b");
+  assert.deepEqual(prefix("a IS NULL").rest, " IS NULL");
+  assert.deepEqual(prefix("a IN (1)").rest, " IN (1)");
+  assert.deepEqual(prefix("a BETWEEN 1 AND 2").rest, " BETWEEN 1 AND 2");
+  assert.deepEqual(prefix("a LIKE 'x'").rest, " LIKE 'x'");
+  assert.deepEqual(prefix("'a' COLLATE \"C\"").rest, ' COLLATE "C"');
+  assert.deepEqual(prefix("1 + 2 * 3 NOT NULL").rest, " NOT NULL");
+  assert.deepEqual(prefix("now()::date PRIMARY KEY").rest, " PRIMARY KEY");
+  assert.equal(prefix("(a AND b) NOT NULL").value._tag, "LogicalExpression");
+  failure("NOT a", restricted);
+
+  const restrictedDocument = document(restricted);
+  const writes = (source: string, expected: string) => {
+    const value = decode(source);
+    const rendered = run(restrictedDocument.encode(value));
+    assert.equal(rendered, expected, source);
+    assert.deepEqual(run(restrictedDocument.decode(rendered)), value, source);
+  };
+  writes("a AND b", "(a AND b)");
+  writes("a OR b", "(a OR b)");
+  writes("NOT a", "(NOT a)");
+  writes("a IS NULL", "(a IS NULL)");
+  writes("a IS DISTINCT FROM b", "(a IS DISTINCT FROM b)");
+  writes("a IN (1)", "(a IN (1))");
+  writes("a BETWEEN 1 AND 2", "(a BETWEEN 1 AND 2)");
+  writes("a LIKE 'x'", "(a LIKE 'x')");
+  writes('a COLLATE "C"', '(a COLLATE "C")');
+  // Nested non-b_expr nodes are parenthesized too, wherever precedence would not.
+  writes('a COLLATE "C" || b', '(a COLLATE "C") || b');
+  writes("a = (NOT b)", "a = (NOT b)");
+  writes("-a + f(b AND c)", "-a + f(b AND c)");
+  writes("1 + 2", "1 + 2");
+  writes("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP");
+});
+
+test("subqueries are rejected", () => {
+  for (const source of [
+    "(SELECT 1)",
+    "(select a from t)",
+    "(VALUES (1))",
+    "EXISTS (SELECT 1)",
+    "a IN (SELECT 1)",
+    "ARRAY(SELECT 1)",
+    "1 + (WITH x AS (SELECT 1) SELECT 1)",
+  ]) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.match(error.message, /subquery is not supported/, source);
+  }
+});
+
+test("out-of-scope syntax is rejected", () => {
+  const cases: readonly (readonly [string, RegExp])[] = [
+    ["(1, 2)", /row constructor/],
+    ["ROW(1, 2)", /row constructor/],
+    ["a[1]", /array subscript/],
+    ["ARRAY[1][1]", /array subscript/],
+    ["a = ANY(b)", /ANY, ALL and SOME/],
+    ["a = ALL (b)", /ANY, ALL and SOME/],
+    ["a > some(b)", /ANY, ALL and SOME/],
+    ["a SIMILAR TO 'x'", /SIMILAR TO/],
+    ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
+    ["a ~ 'x'", /operator ~ is not supported/],
+    ["a !~* 'x'", /operator !~\* is not supported/],
+    ["a ->> 'k'", /operator ->> is not supported/],
+    ["a @> b", /operator @> is not supported/],
+    ["a ISNULL", /ISNULL and NOTNULL/],
+    ["a notnull", /ISNULL and NOTNULL/],
+    ["a AT TIME ZONE 'UTC'", /AT TIME ZONE/],
+    ["a AT LOCAL", /AT TIME ZONE/],
+    ["extract(year FROM a)", /EXTRACT/],
+    ["position('a' IN b)", /POSITION/],
+    ["substring(a FROM 1)", /SUBSTRING/],
+    ["trim(a)", /TRIM/],
+    ["count(*) FILTER (WHERE a)", /FILTER/],
+    ["sum(a) OVER ()", /window function/],
+    ["percentile_cont(0.5) WITHIN GROUP (ORDER BY a)", /WITHIN GROUP/],
+    ["string_agg(a, ',' ORDER BY a)", /aggregate ORDER BY/],
+    ["$1", /positional parameters/],
+    ["a BETWEEN SYMMETRIC 1 AND 2", /BETWEEN SYMMETRIC/],
+    ["a IS UNKNOWN", /DISTINCT FROM after IS/],
+    ["nullif(a)", /two arguments/],
+    ["a.b.c.d", /at most schema.table.column/],
+    ["int[] '{}'", /array type/],
+  ];
+  for (const [source, message] of cases) {
+    const error = failure(source);
+    assert.ok(error.committed, `${source}: ${error.message}`);
+    assert.match(error.message, message, source);
+  }
+  // `t.*` is left to the query, uncommitted.
+  assert.equal(failure("t.*").committed, false);
+});
+
+test("encoding rejects nodes outside the AST", () => {
+  const fails = (value: unknown) =>
+    assert.ok(Result.isFailure(run(Effect.result(expression.encode(value as Expression)))));
+  fails({ _tag: "SubqueryExpression" });
+  fails(null);
+  fails({ _tag: "BinaryExpression", left: column("a"), operator: "~", right: column("b") });
+  fails({ _tag: "FunctionCall", arguments: [], distinct: true, name: "f" });
+  fails({ _tag: "ConditionalExpression", arguments: [number("1")], function: "NULLIF" });
+  fails({ _tag: "CaseExpression", branches: [] });
+  fails({ _tag: "ColumnReference", column: "a", schema: "s" });
+  fails({ _tag: "TypedLiteral", type: { dimensions: [{}], name: "integer" }, value: "{}" });
+});
