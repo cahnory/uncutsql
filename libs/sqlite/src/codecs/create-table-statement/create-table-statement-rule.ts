@@ -21,9 +21,9 @@ import type {
   CreateTableAs,
   CreateTableAsDefinition,
 } from "../create-table-as/create-table-as-rule.ts";
-import { createTableHeader } from "../create-table-header.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
+import { createTableHeader } from "../lexical.ts";
 import type { TableDefinition } from "../table-definition/table-definition-rule.ts";
 import { tableOptions } from "../table-options.ts";
 import type { TableOption } from "../table-options.ts";

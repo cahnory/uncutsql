@@ -1,3 +1,9 @@
+import type { Codec } from "@uncutsql/codec";
+
+import type { ForeignKeyClause } from "./codecs/foreign-key-clause.ts";
+import type { TableReference } from "./codecs/table-reference.ts";
+import { grammar } from "./grammar.ts";
+
 export * from "./create-table.ts";
 export { columnType, identifier, stringValue } from "./tokens.ts";
 export type { ColumnType } from "./tokens.ts";
@@ -77,7 +83,8 @@ export type {
 } from "./grammar.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";
-export { foreignKeyClause } from "./codecs/foreign-key-clause.ts";
+/** The REFERENCES clause of the default grammar. */
+export const foreignKeyClause: Codec<ForeignKeyClause> = grammar.lexical.foreignKeyClause;
 export type { ForeignKeyClause } from "./codecs/foreign-key-clause.ts";
 export type { TableOption } from "./codecs/table-options.ts";
 export type { GeneratedColumnConstraint } from "./codecs/column-constraint/generated-column-constraint.ts";
@@ -92,7 +99,8 @@ export type {
 } from "./codecs/column-constraint.ts";
 export { columnDefinitionRule, columnWithLabelRule } from "./codecs/column-definition.ts";
 export type { ColumnDefinitionRules } from "./codecs/column-definition.ts";
-export { tableReference } from "./codecs/table-reference.ts";
+/** A table name, optionally qualified by its schema, of the default grammar. */
+export const tableReference: Codec<TableReference> = grammar.lexical.tableReference;
 export type { TableReference } from "./codecs/table-reference.ts";
 
 export { sqliteTableConstraintMembers, tableConstraintRule } from "./codecs/table-constraint.ts";

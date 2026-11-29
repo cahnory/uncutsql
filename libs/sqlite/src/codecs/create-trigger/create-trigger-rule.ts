@@ -14,12 +14,10 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { createRelationHeader } from "../create-table-header.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier } from "../lexical.ts";
+import { createRelationHeader, nameIdentifier, tableReference } from "../lexical.ts";
 import type { TableReference } from "../table-reference.ts";
-import { tableReference } from "../table-reference.ts";
 import type { TriggerAction } from "./trigger-action-rule.ts";
 
 export type { TriggerAction } from "./trigger-action-rule.ts";

@@ -332,3 +332,24 @@ After DIA-03-5, times are the median of five sequential runs: check time 0.99–
 With only `src` checked (the temporary tsconfig outside the repository, now with `typeRoots` pointing at the repository's `node_modules/@types`), instantiations go from 64,135 (26,740 types) at `96600b5` to 64,110 (26,763 types), −25. Without `tests/lexical.test.ts`, the whole project has 93,671 instantiations, so the new test adds 74. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations stay under the G2 ceiling, by 44.** No published API changed: `identifier` from `index.ts` and `tokens.ts` keeps its `Codec<string>` type.
+
+### DIA-03-6: DDL and type-name leaves on the lexical record
+
+Slice 3 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). `tableReferenceRule`, `createRelationHeaders` (one CREATE header per relation kind: `TABLE`, `VIEW`, `TRIGGER`), `foreignKeyOptionRule`, `foreignKeyClauseRule`, `indexedColumnRule`, `indexHintRule` and `typeNameRules` are factories over the names of a lexicon. `typeNameRules(names)` returns `{ cast, columnDeclaration }`, both built from one type-word rule; the declaration variant only adds the `GENERATED ALWAYS AS` lookahead. `sqliteLexical` builds them all once. `ForeignKeyOption` and `ForeignKeyAction` are now declared unions (same shapes), so the factory needs no inferred `Value<typeof …>`. `assemble` calls `rules.sqliteLexical` on a further frozen copy of `sqliteLexicon`, in straight-line code before the expression family, and exposes `lexicon` and `lexical`. The published `identifier`, `columnType` (`tokens.ts`), `tableReference` and `foreignKeyClause` (`index.ts`) are fields of the default grammar's record, with their declared types unchanged. The transitional `defaultSqliteLexical` re-exports the new leaves under their old names (`createTableHeader`, `createRelationHeader(kind)`, `columnType`, `columnDeclarationType`, …), so the unconverted importers changed only their import lines.
+
+The first version was 358 instantiations over the previous commit, all in the tests, and 314 over the ceiling. Each `Equal<…>` assertion costs about 38 instantiations whatever its operands, and comparing the published codecs as one tuple cost about 2,000. The compile-only checks now use `Same<A extends B, B extends C, C = A>`, mutual assignability through constraints, which costs about 5 per check. Two `@ts-expect-error` cases show that it rejects a wider and a narrower type. The two `tokens.ts` checks duplicate the `index.ts` ones (same symbols) and were dropped. In the source, freezing the five new codecs with one `frozen` call in a loop over `readonly object[]` costs 15 less than five generic calls.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-5 (`05e2655`, recorded) | After DIA-03-6 | Change vs DIA-03-5 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -----------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                         46,114 |         46,384 | +270 (+0.6 %)      | +41.2 %              | —         |
+| Instantiations |     62,526 |      88,190 |                         93,745 |         93,782 | +37 (+0.04 %)      | +50.0 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                         1.00 s |         0.96 s | −0.04 s (−4 %)     | +35 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |                         1.88 s |         1.70 s | −0.18 s            | +6 %                 | —         |
+
+After DIA-03-6, times are the median of five sequential runs: check time 0.95–0.97 s, total time 1.68–1.90 s. The previous commit could not be re-measured in this session: restoring its files (`git apply -R`, or an extracted copy outside the repository) was not permitted by the runner's command filter. Its instantiation count is deterministic, so the recorded 93,745 is exact; the check-time comparison uses the DIA-03-5 median (1.00 s) and is therefore cross-session. Its −4 % is well inside the +10 % budget, but it carries the session noise that Decision 10 describes.
+
+With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 64,110 (26,763 types) at `05e2655` to 64,012 (26,809 types), −98. The tests account for 29,770 instead of 29,635 (+135): the new compile-only checks, the lexical round trips of the instrumented test and the conformance enumeration of `lexical`. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations stay under the G2 ceiling, by 7.** The margin is now minimal: slice 4 must find savings before it adds cost, or apply F1.

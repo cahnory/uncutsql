@@ -6,8 +6,8 @@ import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { conflictClause } from "../conflict-clause.ts";
 import type { ConflictAction } from "../conflict-clause.ts";
-import { indexedColumn } from "../indexed-column.ts";
 import type { IndexedColumn } from "../indexed-column.ts";
+import { indexedColumn } from "../lexical.ts";
 
 export interface KeyTableConstraint<Tag extends "PrimaryKey" | "Unique"> {
   readonly _tag: Tag;

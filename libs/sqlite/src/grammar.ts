@@ -35,6 +35,8 @@ import type { ExpressionContext, ExpressionMembers } from "./codecs/expression/m
 import { sqliteExpressionMembers, subqueryRules } from "./codecs/expression/sqlite-members.ts";
 import type { SqliteExpressionMembers, SubqueryRules } from "./codecs/expression/sqlite-members.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
+import { sqliteLexical } from "./codecs/lexical.ts";
+import type { SqliteLexical } from "./codecs/lexical.ts";
 import { queryFamily, queryRules } from "./codecs/query/query.ts";
 import type { QueryRules } from "./codecs/query/query.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
@@ -53,6 +55,8 @@ import type {
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import { frozen } from "./lexer/frozen.ts";
+import { freezeLexicon, sqliteLexicon } from "./lexer/lexicon.ts";
+import type { SqliteLexicon } from "./lexer/lexicon.ts";
 import { schemaGrammarRule, sqliteSchemaStatements, statementBodyRule } from "./schema-rule.ts";
 import type { Statement } from "./schema-rule.ts";
 
@@ -111,15 +115,20 @@ export type TableConstraintsOverride<
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
 > = (base: SqliteTableConstraintMembers<Self>) => TaggedTableConstraintMembers<TableMembers>;
 
-/** The rule factories that a grammar calls on its recursive chain. */
+/**
+ * The rule factories that a grammar calls: its lexical record, built once per
+ * assembly, and the factories of its recursive chain.
+ */
 export interface SqliteGrammarRules extends QueryRules, SubqueryRules {
   readonly expressionFamily: typeof expressionFamily;
+  readonly sqliteLexical: typeof sqliteLexical;
 }
 
 const sqliteGrammarRules: SqliteGrammarRules = frozen({
   ...queryRules,
   ...subqueryRules,
   expressionFamily,
+  sqliteLexical,
 });
 
 export interface SqliteGrammarOverrides<
@@ -246,6 +255,10 @@ export interface SqliteGrammar<
     Members,
     TableMembers
   >;
+  /** The lexical rules built from `lexicon`: names, DDL leaves and type names. */
+  readonly lexical: SqliteLexical;
+  /** The reserved and contextual words of this grammar, as a frozen copy. */
+  readonly lexicon: SqliteLexicon;
   /** The query for each context in which result columns are named. */
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
   readonly schema: GrammarDocument<
@@ -287,6 +300,10 @@ const assemble = <
   tableConstraints: TableConstraintsOverride<Self, TableMembers>,
   rules: SqliteGrammarRules,
 ): SqliteGrammar<Self, Members, TableMembers> => {
+  // The lexical record is built once, before every rule that reads names, and
+  // never inside a decoder or an encoder.
+  const lexicon = freezeLexicon(sqliteLexicon);
+  const lexical = rules.sqliteLexical(lexicon);
   // Expressions contain queries and queries contain expressions. The expression
   // family is built on first use, inside this call, so its memo belongs to this
   // grammar alone. The queries, their FROM clause and the column codecs are
@@ -344,6 +361,8 @@ const assemble = <
     createTableStatement: statementDocument(createTableStatementGrammar),
     createTableStatementBodyGrammar,
     createTableStatementGrammar,
+    lexical,
+    lexicon,
     queries,
     schema: statementDocument(schemaGrammar),
     schemaGrammar,

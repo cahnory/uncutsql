@@ -340,16 +340,29 @@ test("assembly builds the recursive chain once; reading and writing build nothin
       parenthesizedExpression: spy("parenthesizedExpression", rules.parenthesizedExpression),
       query: spyCodec("query", rules.query),
       selectCore: spyCodec("selectCore", rules.selectCore),
+      sqliteLexical: spy("sqliteLexical", rules.sqliteLexical),
       subqueryExpression: spy("subqueryExpression", rules.subqueryExpression),
       tableSource: spyCodec("tableSource", rules.tableSource),
     }),
   });
-  // Building the grammar runs no decoder or encoder. It builds one query per
-  // context and one FROM clause; the expression is built on first use.
+  // Building the grammar runs no decoder or encoder. It builds the lexical
+  // record once, one query per context and one FROM clause; the expression is
+  // built on first use.
   assert.equal(decodes, 0);
   assert.equal(encodes, 0);
   const assembled = Object.fromEntries(calls);
-  assert.deepEqual(assembled, { fromClause: 1, query: 4, selectCore: 4, tableSource: 1 });
+  assert.deepEqual(assembled, {
+    fromClause: 1,
+    query: 4,
+    selectCore: 4,
+    sqliteLexical: 1,
+    tableSource: 1,
+  });
+  assert.ok(Object.isFrozen(instance.lexical) && Object.isFrozen(instance.lexicon));
+  // The grammar's lexicon is a further frozen copy of SQLite's.
+  assert.notEqual(instance.lexicon, grammar.lexicon);
+  assert.notEqual(instance.lexical, grammar.lexical);
+  assert.throws(() => (instance.lexicon.reservedWords as Set<string>).add("ARRAY"), TypeError);
 
   const corpus = [
     "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) SELECT n FROM c",
@@ -383,6 +396,19 @@ test("assembly builds the recursive chain once; reading and writing build nothin
     subqueryExpression: 1,
   });
   roundTrip();
+  assert.deepEqual(Object.fromEntries(calls), used);
+  // Reading and writing the lexical codecs builds no lexical record either.
+  const lexicalRoundTrip = <A>(rule: Codec<A>, source: string) => {
+    const text = document(rule);
+    assert.equal(run(text.encode(run(text.decode(source)))), source);
+  };
+  lexicalRoundTrip(instance.lexical.tableReference, `"main"."t"`);
+  lexicalRoundTrip(instance.lexical.createHeaders.VIEW, `CREATE TEMPORARY VIEW IF NOT EXISTS "v"`);
+  lexicalRoundTrip(instance.lexical.foreignKeyClause, `REFERENCES "u" ("id") ON DELETE CASCADE`);
+  lexicalRoundTrip(instance.lexical.indexHint, `INDEXED BY "i"`);
+  lexicalRoundTrip(instance.lexical.indexedColumn, `"a" COLLATE "nocase" DESC`);
+  lexicalRoundTrip(instance.lexical.typeNames.cast, "VARCHAR(10)");
+  lexicalRoundTrip(instance.lexical.typeNames.columnDeclaration, "UNSIGNED BIG INT");
   assert.deepEqual(Object.fromEntries(calls), used);
 });
 

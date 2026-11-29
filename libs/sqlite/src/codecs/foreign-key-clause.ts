@@ -4,11 +4,10 @@ import type { Codec } from "@uncutsql/codec";
 import { keyword } from "../operators/keyword.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
-import { foreignKeyOption } from "./foreign-key/action.ts";
 import type { ForeignKeyOption } from "./foreign-key/action.ts";
 import { deferrability } from "./foreign-key/deferrable.ts";
 import type { Deferrability } from "./foreign-key/deferrable.ts";
-import { nameIdentifier } from "./lexical.ts";
+import type { SqliteNames } from "./identifier.ts";
 
 export interface ForeignKeyClause {
   readonly columns?: readonly string[];
@@ -18,40 +17,47 @@ export interface ForeignKeyClause {
   readonly table: string;
 }
 
-export const foreignKeyClause: Codec<ForeignKeyClause> = located(
-  "ForeignKeyClause",
-  prefixed(
-    keyword("REFERENCES"),
-    transform(
-      struct(
-        {
-          table: nameIdentifier,
-          columns: optional(
-            located(
-              "ReferencedColumns",
-              parenthesized(repeat(nameIdentifier, { min: 1, separator: punctuation(",", ", ") })),
+/** `REFERENCES table [(columns)] [options] [deferrability]`, over the names of one lexicon. */
+export const foreignKeyClauseRule = (
+  { nameIdentifier }: SqliteNames,
+  foreignKeyOption: Codec<ForeignKeyOption>,
+): Codec<ForeignKeyClause> =>
+  located(
+    "ForeignKeyClause",
+    prefixed(
+      keyword("REFERENCES"),
+      transform(
+        struct(
+          {
+            table: nameIdentifier,
+            columns: optional(
+              located(
+                "ReferencedColumns",
+                parenthesized(
+                  repeat(nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
+                ),
+              ),
             ),
-          ),
-          options: repeat(foreignKeyOption, { join: " " }),
-          deferrability: optional(deferrability),
+            options: repeat(foreignKeyOption, { join: " " }),
+            deferrability: optional(deferrability),
+          },
+          " ",
+        ),
+        {
+          decode: ({ columns, deferrability, options, table }): ForeignKeyClause => ({
+            options,
+            table,
+            ...(columns === undefined ? {} : { columns }),
+            ...(deferrability === undefined ? {} : { deferrability }),
+          }),
+          encode: (value: ForeignKeyClause) => ({
+            columns: value.columns,
+            deferrability: value.deferrability,
+            options: value.options,
+            table: value.table,
+          }),
         },
-        " ",
       ),
-      {
-        decode: ({ columns, deferrability, options, table }): ForeignKeyClause => ({
-          options,
-          table,
-          ...(columns === undefined ? {} : { columns }),
-          ...(deferrability === undefined ? {} : { deferrability }),
-        }),
-        encode: (value: ForeignKeyClause) => ({
-          columns: value.columns,
-          deferrability: value.deferrability,
-          options: value.options,
-          table: value.table,
-        }),
-      },
+      " ",
     ),
-    " ",
-  ),
-);
+  );

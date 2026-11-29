@@ -14,11 +14,12 @@ import {
 } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { frozen } from "../lexer/frozen.ts";
 import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { lexeme } from "../operators/lexeme.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
-import { typeWordName } from "./lexical.ts";
+import type { SqliteNames } from "./identifier.ts";
 import { typeParameter } from "./type-parameter.ts";
 
 /** Common spellings, not a whitelist: ordinary SQLite tables allow custom types. */
@@ -28,29 +29,34 @@ export type ColumnType = string;
 
 const generatedPrefix = keywordSequence(["GENERATED", "ALWAYS", "AS"]);
 
-const typeWord = (inColumnDeclaration: boolean) =>
+/** A type word, whose syntax nodes are labelled `TypeWord`. */
+const typeWordRule = (typeWordName: Codec<string>): Codec<string> =>
+  make<string>({
+    decode: (cursor) =>
+      Effect.map(typeWordName.decode(cursor), (result) => ({
+        ...result,
+        nodes: result.nodes.map((node) => ({ ...node, kind: "TypeWord" })),
+      })),
+    encode: typeWordName.encode,
+  });
+
+/** A type word that does not start `GENERATED ALWAYS AS`. */
+const declarationWord = (typeWord: Codec<string>): Codec<string> =>
   make<string>({
     decode: (cursor) =>
       Effect.gen(function* () {
         // GENERATED can be a type word or the start of a column constraint.
-        if (
-          inColumnDeclaration &&
-          Result.isSuccess(yield* Effect.result(generatedPrefix.decode(cursor)))
-        ) {
+        if (Result.isSuccess(yield* Effect.result(generatedPrefix.decode(cursor)))) {
           return yield* Effect.fail(parseError(cursor, "type word"));
         }
-        const result = yield* typeWordName.decode(cursor);
-        return {
-          ...result,
-          nodes: result.nodes.map((node) => ({ ...node, kind: "TypeWord" })),
-        };
+        return yield* typeWord.decode(cursor);
       }),
-    encode: typeWordName.encode,
+    encode: typeWord.encode,
   });
 
-const typeName = (inColumnDeclaration: boolean): Codec<ColumnType> => {
+const typeName = (typeWord: Codec<string>): Codec<ColumnType> => {
   const syntax = struct({
-    words: repeat(typeWord(inColumnDeclaration), { join: " ", min: 1 }),
+    words: repeat(typeWord, { join: " ", min: 1 }),
     parameters: optional(
       parenthesized(tuple([typeParameter, optional(prefixed(punctuation(","), typeParameter))])),
     ),
@@ -91,5 +97,18 @@ const typeName = (inColumnDeclaration: boolean): Codec<ColumnType> => {
   return codec;
 };
 
-export const columnType = typeName(false);
-export const columnDeclarationType = typeName(true);
+/** The type names of one lexicon: in CAST, and in a column declaration. */
+export interface TypeNameRules {
+  readonly cast: Codec<ColumnType>;
+  /** Stops before `GENERATED ALWAYS AS`, which starts a column constraint. */
+  readonly columnDeclaration: Codec<ColumnType>;
+}
+
+/** Both type names share one type-word rule over the names of one lexicon. */
+export const typeNameRules = ({ typeWordName }: SqliteNames): TypeNameRules => {
+  const typeWord = typeWordRule(typeWordName);
+  return frozen({
+    cast: typeName(typeWord),
+    columnDeclaration: typeName(declarationWord(typeWord)),
+  });
+};

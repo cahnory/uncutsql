@@ -10,9 +10,9 @@ import type { Codec } from "@uncutsql/codec";
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { createTableGrammar } from "../src/codecs/create-table-statement.ts";
 import { tableOptions } from "../src/codecs/table-options.ts";
-import { tableReference } from "../src/codecs/table-reference.ts";
-import { columnType } from "../src/codecs/type-name.ts";
+import { tableReference } from "../src/index.ts";
 import { trivia } from "../src/operators/trivia.ts";
+import { columnType } from "../src/tokens.ts";
 
 // Preserve the old filenames, including .skip, but run every imported case.
 // Explicit overrides document ambiguously classified edges and newly supported syntax.

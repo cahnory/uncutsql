@@ -7,6 +7,16 @@ import type { diffDatabases, SchemaDiffError } from "@uncutsql/core";
 
 import type { columnConstraint, ColumnConstraint } from "../src/codecs/column-constraint.ts";
 import type { columnDefinition, ColumnDefinition } from "../src/codecs/column-definition.ts";
+import type { SqliteLexical } from "../src/codecs/lexical.ts";
+import type {
+  ColumnType,
+  ForeignKeyClause,
+  columnType as publishedColumnType,
+  foreignKeyClause as publishedForeignKeyClause,
+  identifier as publishedIdentifier,
+  tableReference as publishedTableReference,
+  TableReference,
+} from "../src/index.ts";
 import type {
   createTable,
   encodeMigration,
@@ -71,6 +81,7 @@ import type {
   SubqueryExpression,
   UnaryExpression,
 } from "../src/index.ts";
+import type { SqliteLexicon } from "../src/lexer/lexicon.ts";
 import type { Named } from "../src/operators/named-constraint.ts";
 import { keyword } from "../src/tokens.ts";
 import { mini, arrayExpression as miniArray } from "./fixtures/mini-dialect.ts";
@@ -705,6 +716,23 @@ type _PlanErrors = Assert<
 type _MigrationEncodeErrors = Assert<
   Equal<Effect.Error<ReturnType<typeof encodeMigration>>, EncodeError>
 >;
+
+// The published lexical codecs come from the default grammar with unchanged types.
+// Mutual assignability: cheaper than `Equal`, and exact for these declared codec types.
+type Same<A extends B, B extends C, C = A> = [A, B, C];
+// @ts-expect-error A wider type is not the same type.
+type _SameIsMutual = Same<Codec<string>, Codec<string, unknown>>;
+// @ts-expect-error A narrower type is not the same type.
+type _SameIsMutualBack = Same<Codec<"a">, Codec<string>>;
+type _PublishedIdentifier = Same<typeof publishedIdentifier, Codec<string>>;
+type _PublishedColumnType = Same<typeof publishedColumnType, Codec<ColumnType>>;
+type _PublishedTableReference = Same<typeof publishedTableReference, Codec<TableReference>>;
+type _PublishedForeignKeyClause = Same<typeof publishedForeignKeyClause, Codec<ForeignKeyClause>>;
+type _ColumnTypeIsString = Same<ColumnType, string>;
+type _GrammarLexicon = Same<(typeof grammar)["lexicon"], SqliteLexicon>;
+type _GrammarLexical = Same<(typeof grammar)["lexical"], SqliteLexical>;
+type _DerivedGrammarLexical = Same<SqliteGrammar<Ext>["lexical"], SqliteLexical>;
+type _CastTypeName = Same<SqliteLexical["typeNames"]["cast"], Codec<ColumnType>>;
 
 // @ts-expect-error Diff orchestration is owned by the consumer, not exported by the dialect.
 import { diffSchemas } from "../src/index.ts";

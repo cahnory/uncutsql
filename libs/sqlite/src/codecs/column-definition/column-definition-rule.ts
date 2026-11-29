@@ -4,8 +4,7 @@ import type { Codec } from "@uncutsql/codec";
 import { lexeme } from "../../operators/lexeme.ts";
 import type { Named } from "../../operators/named-constraint.ts";
 import type { ColumnConstraint } from "../column-constraint.ts";
-import { constraintEntry, nameIdentifier } from "../lexical.ts";
-import { columnDeclarationType } from "../type-name.ts";
+import { columnDeclarationType, constraintEntry, nameIdentifier } from "../lexical.ts";
 
 export interface ColumnDefinition<Constraint = ColumnConstraint> {
   readonly constraints: readonly Constraint[];

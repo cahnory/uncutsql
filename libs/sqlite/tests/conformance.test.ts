@@ -153,14 +153,44 @@ const isCodec = (value: unknown): value is Codec<unknown, unknown, never> =>
   isRecord(value) && hasCodecMethods(value) && !("decodeWithSourceMap" in value);
 
 /**
- * The rules of an assembly, by name: every codec field, and every codec of a
- * record field (`queries.cte`, `columnConstraints.Check`, …). Function fields
- * are classifiers, not rules. Any other field fails the enumeration.
+ * Adds the codecs of the nested lexical record (`lexical.names.identifier`,
+ * `lexical.typeNames.cast`, …). Its function members build rules from their
+ * arguments and are skipped.
+ */
+const addLexicalRules = (rules: Map<string, TextRule>, prefix: string, record: object): void => {
+  for (const [member, value] of Object.entries(record)) {
+    const name = `${prefix}.${member}`;
+    if (typeof value === "function") {
+      continue;
+    }
+    if (isCodec(value)) {
+      rules.set(name, document(value));
+    } else {
+      assert.ok(isRecord(value), `${name} is neither a codec, a factory nor a record`);
+      addLexicalRules(rules, name, value);
+    }
+  }
+};
+
+/**
+ * The rules of an assembly, by name: every codec field, every codec of a
+ * record field (`queries.cte`, `columnConstraints.Check`, …) and every codec of
+ * the lexical record. Function fields are classifiers, not rules, and the
+ * lexicon is data. Any other field fails the enumeration.
  */
 const rulesOf = (assembly: object): ReadonlyMap<string, TextRule> => {
   const rules = new Map<string, TextRule>();
   for (const [name, value] of Object.entries(assembly)) {
     if (typeof value === "function") {
+      continue;
+    }
+    if (name === "lexicon") {
+      assert.ok(isRecord(value) && Object.isFrozen(value), "lexicon is frozen data");
+      continue;
+    }
+    if (name === "lexical") {
+      assert.ok(isRecord(value) && Object.isFrozen(value), "lexical is a frozen record");
+      addLexicalRules(rules, name, value);
       continue;
     }
     if (isDocument(value)) {
@@ -322,6 +352,105 @@ const shared: Corpus = {
       "sum(a) OVER (PARTITION BY b ORDER BY c)",
     ],
     rejected: ["1 +", "CASE END", "(1, "],
+  },
+  "lexical.aliases.resultAlias": {
+    accepted: ["AS x", "x", `AS "x"`],
+    rejected: ["AS", "AS select", "FROM"],
+  },
+  "lexical.aliases.sourceAlias": {
+    accepted: ["AS x", "x"],
+    rejected: ["AS", "LEFT", "AS select"],
+  },
+  "lexical.constraintLabels.constraintLabel": {
+    accepted: [`CONSTRAINT "c"`, "CONSTRAINT c"],
+    rejected: ["CONSTRAINT", "c", "CONSTRAINT select"],
+  },
+  "lexical.createHeaders.TABLE": {
+    accepted: [`CREATE TABLE "t"`, `CREATE TEMP TABLE IF NOT EXISTS "s"."t"`],
+    rejected: [`CREATE VIEW "v"`, "CREATE TABLE", "CREATE TABLE select"],
+  },
+  "lexical.createHeaders.TRIGGER": {
+    accepted: [`CREATE TRIGGER "g"`, `CREATE TEMP TRIGGER IF NOT EXISTS "main"."g"`],
+    rejected: ["CREATE TRIGGER", `CREATE VIEW "g"`],
+  },
+  "lexical.createHeaders.VIEW": {
+    accepted: [`CREATE VIEW "v"`, "CREATE TEMPORARY VIEW IF NOT EXISTS v"],
+    rejected: [`CREATE TABLE "t"`, "CREATE VIEW select"],
+  },
+  "lexical.foreignKeyClause": {
+    accepted: [
+      `REFERENCES "u"`,
+      `REFERENCES "u" ("a", "b") ON DELETE SET NULL ON UPDATE CASCADE MATCH SIMPLE DEFERRABLE INITIALLY DEFERRED`,
+    ],
+    rejected: ["REFERENCES", `REFERENCES "u" ()`, "REFERENCES select"],
+  },
+  "lexical.foreignKeyOption": {
+    accepted: ["ON DELETE CASCADE", "ON UPDATE NO ACTION", "MATCH FULL"],
+    rejected: ["ON DELETE", "MATCH", "ON INSERT CASCADE"],
+  },
+  "lexical.indexedColumn": {
+    accepted: [`"a"`, `"a" COLLATE "nocase" DESC`, "a ASC"],
+    rejected: ["select", `"a" COLLATE`, "CAST"],
+  },
+  "lexical.indexHint": {
+    accepted: [`INDEXED BY "i"`, "NOT INDEXED"],
+    rejected: ["INDEXED", "NOT", "INDEXED BY select"],
+  },
+  "lexical.names.collationName": {
+    accepted: ["nocase", `"nocase"`, "'x'"],
+    rejected: ["select", "LEFT", "1"],
+  },
+  "lexical.names.functionName": {
+    accepted: ["abs", `"abs"`, "replace"],
+    rejected: ["select", "CAST", "'x'"],
+  },
+  "lexical.names.identifier": {
+    accepted: ["a", `"a"`, "[a]", "`a`"],
+    rejected: ["select", "'a'", "abort"],
+  },
+  "lexical.names.nameIdentifier": {
+    accepted: ["a", `"a"`, "'a'", "abort"],
+    rejected: ["select", "1"],
+  },
+  "lexical.names.qualifierName": {
+    accepted: ["a", `"a"`, "abort"],
+    rejected: ["select", "RAISE"],
+  },
+  "lexical.names.tableKeyColumnName": {
+    accepted: ["a", `"a"`, "abort"],
+    rejected: ["select", "CAST"],
+  },
+  "lexical.names.typeWordName": {
+    accepted: ["INT", `"x"`, "'x'", "abort"],
+    rejected: ["select", "LEFT"],
+  },
+  "lexical.tableReference": {
+    accepted: [`"t"`, `"main"."t"`, "t", `"a.b"`],
+    rejected: ["select", `"a".`],
+  },
+  "lexical.typeNames.cast": {
+    accepted: ["INTEGER", "VARCHAR(10)", "DECIMAL(10, 2)", "UNSIGNED BIG INT"],
+    rejected: ["INT(", "select", "INT(1_0)"],
+  },
+  "lexical.typeNames.columnDeclaration": {
+    accepted: ["INTEGER", "VARCHAR(10)", "GENERATED"],
+    rejected: ["GENERATED ALWAYS AS", "INT(", "select"],
+  },
+  "lexical.windowNames.baseWindowName": {
+    accepted: ["w", `"w"`],
+    rejected: ["PARTITION", "rows", "select"],
+  },
+  "lexical.windowNames.windowLookaheadName": {
+    accepted: ["w", `"w"`, "'w'"],
+    rejected: ["FILTER", "select"],
+  },
+  "lexical.windowNames.windowName": {
+    accepted: ["w", `"w"`, "FILTER"],
+    rejected: ["select", "1"],
+  },
+  "lexical.windowNames.windowNameAfterKeyword": {
+    accepted: ["w", `"w"`],
+    rejected: ["FILTER", "select"],
   },
   "queries.cte": query,
   "queries.from-subquery": query,

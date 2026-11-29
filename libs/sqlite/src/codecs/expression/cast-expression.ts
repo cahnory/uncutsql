@@ -3,7 +3,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
-import { columnType } from "../type-name.ts";
+import { columnType } from "../lexical.ts";
 import type { CastExpression } from "./types.ts";
 
 /** CAST is syntax, not an ordinary function call. Preserve the declared type spelling. */

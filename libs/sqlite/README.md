@@ -213,6 +213,27 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
   the interfaces bring the type check back under the G2 ceiling
   ([record](../../docs/dialects-poc.md#dia-03-4-type-cost-recovery)).
 
+### `SqliteGrammarRules` requires `sqliteLexical`; grammars expose `lexicon` and `lexical` (DIA-03-6)
+
+- **Export:** `SqliteGrammarRules` and `SqliteGrammar` from `index.ts`.
+- **Old:** `SqliteGrammarRules` held the query, subquery and `expressionFamily`
+  factories. `SqliteGrammar` had no lexical fields.
+- **New:** `SqliteGrammarRules` also has `sqliteLexical`, the factory that
+  builds the grammar's lexical record once per assembly. Every `SqliteGrammar`
+  has a frozen `lexicon` (its reserved and contextual words) and a frozen
+  `lexical` record (names, CREATE headers, `tableReference`,
+  `foreignKeyClause`, `foreignKeyOption`, `indexedColumn`, `indexHint` and
+  `typeNames.{cast,columnDeclaration}`). The published `identifier`,
+  `columnType`, `tableReference` and `foreignKeyClause` are now fields of the
+  default grammar's `lexical` record, with unchanged types and behavior.
+- **Migration:** an `instrumentRules` wrapper that returns a new record must
+  also return `sqliteLexical` (spread `rules`, or wrap it like the other
+  factories). Code that builds a `SqliteGrammar` value by hand must add the two
+  fields. Code that only reads grammars needs no change.
+- **Why:** the record is the per-assembly lexical state that the `lexicon`
+  hook will replace (ADR 0002, Decision 7); instrumenting it shows that it is
+  built once per assembly and never while reading or writing.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).

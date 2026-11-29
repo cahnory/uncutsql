@@ -13,8 +13,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { inTableTarget } from "../expression/in-table-target.ts";
-import { sourceAlias } from "../lexical.ts";
-import { indexHint } from "./index-hint.ts";
+import { indexHint, sourceAlias } from "../lexical.ts";
 import type { FromClause, Query, TableSource } from "./types.ts";
 
 /** What a parenthesized source contains. Both close a recursion knot. */
