@@ -1,0 +1,286 @@
+// Parser, formatter and language-service baseline for the dialect roadmap (DIA-01).
+// Run with `pnpm bench:dialects [--runs N] [--warmup N] [--tables N]`.
+// Results are recorded in docs/dialects-baseline.md; keep the method stable so numbers stay comparable.
+import { execFileSync } from "node:child_process";
+import { globSync, readFileSync } from "node:fs";
+import { arch, cpus, platform, release } from "node:os";
+import { relative, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
+import { parseArgs } from "node:util";
+
+// The workspace root does not depend on `effect`; reuse the exact copy the SQLite package resolves.
+import { Effect } from "../../libs/sqlite/node_modules/effect/dist/index.js";
+import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
+import type { Statement } from "../../libs/sqlite/src/index.ts";
+import { analyzeSchema } from "../../libs/sqlite/src/language-service.ts";
+
+// Defaults are the recorded baseline parameters. Parsing the synthetic document takes over a
+// minute at baseline, so it has its own (smaller) iteration counts. Before any synthetic sample,
+// the demo runs warm up the JIT and the correctness checks in `benchmark` exercise every
+// synthetic code path once (two parses, two encodes, one lowering).
+const { values: options } = parseArgs({
+  options: {
+    runs: { default: "30", type: "string" },
+    "synthetic-runs": { default: "3", type: "string" },
+    "synthetic-warmup": { default: "0", type: "string" },
+    tables: { default: "200", type: "string" },
+    warmup: { default: "5", type: "string" },
+  },
+});
+const integer = (name: keyof typeof options, min: number) => {
+  const value = Number(options[name]);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`--${name} must be an integer >= ${min}`);
+  }
+  return value;
+};
+interface Iterations {
+  runs: number;
+  warmup: number;
+}
+const demoIterations: Iterations = { runs: integer("runs", 1), warmup: integer("warmup", 0) };
+const syntheticIterations: Iterations = {
+  runs: integer("synthetic-runs", 1),
+  warmup: integer("synthetic-warmup", 0),
+};
+const tableCount = integer("tables", 2);
+
+const root = resolve(import.meta.dirname, "../..");
+
+// Deterministic synthetic schema: every choice derives from the table index, never from randomness.
+const columnTypes = [
+  "INTEGER",
+  "TEXT",
+  "REAL",
+  "BLOB",
+  "NUMERIC",
+  "VARCHAR(255)",
+  "DECIMAL(10, 2)",
+  "BOOLEAN",
+] as const;
+// STRICT tables only accept these type names.
+const strictColumnTypes = ["INTEGER", "TEXT", "REAL", "BLOB", "ANY", "INT"] as const;
+
+const hasView = (t: number) => t > 0 && t % 2 === 0;
+const hasTrigger = (t: number) => t % 3 === 0;
+
+/** Statements emitted by `synthesize`: a table, two indexes, and an optional view and trigger. */
+const synthesizedStatements = (tables: number) => {
+  let count = 0;
+  for (let t = 0; t < tables; t++) {
+    count += 3 + Number(hasView(t)) + Number(hasTrigger(t));
+  }
+  return count;
+};
+
+const synthesize = (tables: number) => {
+  const parts: string[] = [];
+  for (let t = 0; t < tables; t++) {
+    const name = `table_${t}`;
+    const strict = t % 4 === 0;
+    const types = strict ? strictColumnTypes : columnTypes;
+    const columns = [
+      "  id INTEGER PRIMARY KEY AUTOINCREMENT",
+      "  code TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(code) BETWEEN 1 AND 32)",
+      "  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted'))",
+      "  created_at TEXT NOT NULL DEFAULT (datetime('now'))",
+    ];
+    for (let c = 0; c < 4 + (t % 5); c++) {
+      const type = types[(t + c) % types.length]!;
+      const constraint =
+        c % 3 === 0
+          ? " NOT NULL DEFAULT 0"
+          : c % 3 === 1
+            ? " DEFAULT NULL"
+            : ` CHECK (attr_${c} IS NOT NULL OR id > 0)`;
+      columns.push(`  attr_${c} ${type}${constraint}`);
+    }
+    const constraints: string[] = [];
+    if (t > 0) {
+      columns.push(`  parent_id INTEGER REFERENCES table_${t - 1}(id) ON DELETE CASCADE`);
+    }
+    if (t > 1) {
+      columns.push("  other_id INTEGER", "  other_code TEXT");
+      constraints.push(
+        `  CONSTRAINT fk_${name}_other FOREIGN KEY (other_id) REFERENCES table_${Math.floor(t / 2)}(id) ON UPDATE NO ACTION ON DELETE SET NULL`,
+        `  UNIQUE (other_id, other_code)`,
+      );
+    }
+    constraints.push(`  CHECK (created_at <> '' AND (status = 'active' OR id >= 0))`);
+    parts.push(
+      `-- Table ${t}\nCREATE TABLE ${name} (\n${[...columns, ...constraints].join(",\n")}\n)${strict ? " STRICT" : ""};`,
+      `CREATE ${t % 2 === 0 ? "UNIQUE " : ""}INDEX ${name}_code_idx ON ${name} (code, created_at DESC);`,
+      `CREATE INDEX ${name}_status_idx ON ${name} (status) WHERE status <> 'deleted';`,
+    );
+    if (hasView(t)) {
+      parts.push(
+        `CREATE VIEW ${name}_summary (id, code, label, children) AS\n` +
+          `SELECT t.id, t.code,\n` +
+          `  CASE WHEN t.status = 'active' THEN 'on' WHEN t.status = 'archived' THEN 'old' ELSE 'off' END,\n` +
+          `  (SELECT count(*) FROM table_${t + 1 < tables ? t + 1 : t - 1} AS c WHERE c.parent_id = t.id)\n` +
+          `FROM ${name} AS t\n` +
+          `WHERE t.id IN (SELECT parent_id FROM table_${t - 1} WHERE parent_id IS NOT NULL)\n` +
+          `ORDER BY t.code\nLIMIT 100;`,
+      );
+    }
+    if (hasTrigger(t)) {
+      parts.push(
+        `CREATE TRIGGER ${name}_archive AFTER UPDATE OF status ON ${name}\n` +
+          `FOR EACH ROW WHEN NEW.status = 'archived'\n` +
+          `BEGIN\n` +
+          `  UPDATE ${name} SET created_at = datetime('now') WHERE id = NEW.id;\n` +
+          `  DELETE FROM ${name} WHERE id = OLD.id AND NEW.status = 'deleted';\n` +
+          `END;`,
+      );
+    }
+  }
+  return parts.join("\n\n") + "\n";
+};
+
+// Measurement helpers.
+const parse = (source: string) => Effect.runSync(schema.decode(source));
+const format = (statements: readonly Statement[]) => Effect.runSync(schema.encode(statements));
+const lower = (statements: readonly Statement[]) =>
+  Effect.runSync(Effect.result(toDatabaseSchema(statements)));
+
+const quantile = (sorted: readonly number[], q: number) =>
+  sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;
+
+interface Row {
+  bytes: number;
+  document: string;
+  medianMs: number;
+  operation: string;
+  p95Ms: number;
+  statements: number;
+}
+
+const measure = (
+  iterations: Iterations,
+  document: string,
+  operation: string,
+  bytes: number,
+  statements: number,
+  run: () => unknown,
+): Row => {
+  for (let i = 0; i < iterations.warmup; i++) {
+    run();
+  }
+  const samples: number[] = [];
+  for (let r = 0; r < iterations.runs; r++) {
+    const start = performance.now();
+    run();
+    samples.push(performance.now() - start);
+  }
+  samples.sort((a, b) => a - b);
+  process.stderr.write(`measured ${document}: ${operation}\n`);
+  return {
+    bytes,
+    document,
+    medianMs: quantile(samples, 0.5),
+    operation,
+    p95Ms: quantile(samples, 0.95),
+    statements,
+  };
+};
+
+const benchmark = (iterations: Iterations, document: string, source: string) => {
+  const bytes = Buffer.byteLength(source);
+  const statements = parse(source);
+  const formatted = format(statements);
+  if (format(parse(formatted)) !== formatted) {
+    throw new Error(`${document}: formatting is not stable`);
+  }
+  if (lower(statements)._tag === "Failure") {
+    throw new Error(`${document}: toDatabaseSchema failed`);
+  }
+  const count = statements.length;
+  return [
+    measure(iterations, document, "parse", bytes, count, () => parse(source)),
+    measure(iterations, document, "format (encode)", bytes, count, () => format(statements)),
+    measure(iterations, document, "toDatabaseSchema", bytes, count, () => lower(statements)),
+    measure(iterations, document, "analyzeSchema (diagnostics + outline)", bytes, count, () => {
+      // The VS Code extension computes diagnostics and Outline from this single call.
+      if (analyzeSchema(source).diagnostics.length > 0) {
+        throw new Error(`${document}: unexpected diagnostic`);
+      }
+    }),
+  ];
+};
+
+const demoFiles = globSync("apps/demo/examples/**/*.sql", { cwd: root }).sort();
+const synthetic = synthesize(tableCount);
+const syntheticBytes = Buffer.byteLength(synthetic);
+const syntheticStatements = synthesizedStatements(tableCount);
+// A syntax error near the end exercises the language service's failing-diagnostics path.
+const broken = synthetic + "CREATE TABLE broken (id INTEGER,, name TEXT);\n";
+
+const commit = (() => {
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const sha = git("rev-parse", "--short", "HEAD");
+    return git("status", "--porcelain") ? `${sha} (dirty)` : sha;
+  } catch {
+    return "unknown";
+  }
+})();
+const cpu = cpus();
+const synthLabel = `synthetic (${tableCount} tables)`;
+
+console.log("# UncutSQL dialect baseline\n");
+console.log(
+  `- command: pnpm bench:dialects --runs ${demoIterations.runs} --warmup ${demoIterations.warmup}` +
+    ` --tables ${tableCount} --synthetic-runs ${syntheticIterations.runs}` +
+    ` --synthetic-warmup ${syntheticIterations.warmup}`,
+);
+console.log(`- commit: ${commit}`);
+console.log(`- node: ${process.version}`);
+console.log(`- os: ${platform()} ${release()} ${arch()}`);
+console.log(`- cpu: ${cpu[0]?.model ?? "unknown"} (${cpu.length} logical cores)`);
+console.log(
+  `- iterations: demo ${demoIterations.warmup} warm-up + ${demoIterations.runs} samples; ` +
+    `synthetic ${syntheticIterations.warmup} warm-up + ${syntheticIterations.runs} samples; one call per sample`,
+);
+console.log(
+  `- synthetic schema: ${tableCount} tables, ${syntheticStatements} statements, ${syntheticBytes} bytes`,
+);
+console.log("");
+
+const rows: Row[] = [];
+for (const file of demoFiles) {
+  const source = readFileSync(resolve(root, file), "utf8");
+  rows.push(...benchmark(demoIterations, relative("apps/demo/examples", file), source));
+}
+const syntheticRows = benchmark(syntheticIterations, synthLabel, synthetic);
+if (syntheticRows[0]!.statements !== syntheticStatements) {
+  throw new Error("synthetic statement count does not match the generator");
+}
+rows.push(...syntheticRows);
+rows.push(
+  measure(
+    syntheticIterations,
+    `${synthLabel} + trailing syntax error`,
+    "analyzeSchema (diagnostics + outline)",
+    Buffer.byteLength(broken),
+    syntheticStatements + 1,
+    () => {
+      if (analyzeSchema(broken).diagnostics.length !== 1) {
+        throw new Error("the broken synthetic document must produce one diagnostic");
+      }
+    },
+  ),
+);
+
+console.log(
+  "| Document | Bytes | Stmts | Operation | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |",
+);
+console.log("| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |");
+for (const row of rows) {
+  const seconds = row.medianMs / 1000;
+  console.log(
+    `| ${row.document} | ${row.bytes} | ${row.statements} | ${row.operation} | ` +
+      `${row.medianMs.toFixed(3)} | ${row.p95Ms.toFixed(3)} | ` +
+      `${(row.bytes / seconds / 1000).toFixed(1)} | ${(row.statements / seconds).toFixed(0)} |`,
+  );
+}
