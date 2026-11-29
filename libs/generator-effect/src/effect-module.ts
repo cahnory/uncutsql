@@ -1,4 +1,6 @@
-import { CodegenError, generatedFileHeader } from "@uncutsql/core";
+import ts from "typescript";
+
+import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
 import type {
   TypeScriptApplicationSchema,
@@ -6,6 +8,11 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
+import { printModule } from "./print.ts";
+
+const { factory } = ts;
+
+/** Quote a value for a diagnostic message. */
 const quote = (text: string) =>
   JSON.stringify(text).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
@@ -18,6 +25,150 @@ const fail = (code: string, message: string, subjects: CodegenDiagnostic["subjec
     message,
   });
 };
+
+const id = (name: string) => factory.createIdentifier(name);
+const member = (object: string, name: string) =>
+  factory.createPropertyAccessExpression(id(object), name);
+const call = (
+  callee: ts.Expression,
+  args: readonly ts.Expression[],
+  typeArgs?: readonly ts.TypeNode[],
+) => factory.createCallExpression(callee, typeArgs, args);
+const type = (name: string | ts.EntityName, args?: readonly ts.TypeNode[]) =>
+  factory.createTypeReferenceNode(name, args);
+const qualified = (namespace: string, name: string) =>
+  factory.createQualifiedName(id(namespace), name);
+const exported = [factory.createModifier(ts.SyntaxKind.ExportKeyword)];
+const constant = (
+  name: string,
+  initializer: ts.Expression,
+  modifiers?: readonly ts.ModifierLike[],
+) =>
+  factory.createVariableStatement(
+    modifiers,
+    factory.createVariableDeclarationList(
+      [factory.createVariableDeclaration(name, undefined, undefined, initializer)],
+      ts.NodeFlags.Const,
+    ),
+  );
+const parameter = (name: string, annotation: ts.TypeNode) =>
+  factory.createParameterDeclaration(undefined, undefined, name, undefined, annotation);
+const typeParameter = (name: string, constraint: ts.TypeNode, modifiers?: readonly ts.Modifier[]) =>
+  factory.createTypeParameterDeclaration(modifiers, name, constraint);
+const arrow = (
+  typeParameters: readonly ts.TypeParameterDeclaration[] | undefined,
+  parameters: readonly ts.ParameterDeclaration[],
+  returnType: ts.TypeNode | undefined,
+  body: ts.Expression,
+) =>
+  factory.createArrowFunction(
+    undefined,
+    typeParameters,
+    parameters,
+    returnType,
+    factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+    body,
+  );
+// Computed keys define own properties even for names such as "__proto__".
+const entry = (key: string, value: ts.Expression) =>
+  factory.createPropertyAssignment(
+    factory.createComputedPropertyName(factory.createStringLiteral(key)),
+    value,
+  );
+const object = (entries: readonly ts.ObjectLiteralElementLike[]) =>
+  factory.createObjectLiteralExpression(entries, entries.length > 0);
+
+/** `<S extends Schema.Constraint, const Id extends string>(base: S, _id: Id) => ...` */
+const canonicalBrandHelper = () => {
+  const value = factory.createIndexedAccessTypeNode(
+    type("S"),
+    factory.createLiteralTypeNode(factory.createStringLiteral("Type")),
+  );
+  const guard = arrow(
+    undefined,
+    [parameter("_value", value)],
+    factory.createTypePredicateNode(undefined, "_value", type("Brand", [value, type("Id")])),
+    factory.createTrue(),
+  );
+  return constant(
+    "canonicalBrand",
+    arrow(
+      [
+        typeParameter("S", type(qualified("Schema", "Constraint"))),
+        typeParameter("Id", factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword), [
+          factory.createModifier(ts.SyntaxKind.ConstKeyword),
+        ]),
+      ],
+      [parameter("base", type("S")), parameter("_id", type("Id"))],
+      undefined,
+      call(call(member("Schema", "refine"), [guard]), [id("base")]),
+    ),
+  );
+};
+
+/** One Model.Field whose JSON variants match the application operations. */
+const sqlFieldHelper = () => {
+  const operations = [
+    ["S", "select", "json"],
+    ["I", "insert", "jsonCreate"],
+    ["U", "update", "jsonUpdate"],
+  ] as const;
+  return constant(
+    "sqlField",
+    arrow(
+      operations.map(([name]) => typeParameter(name, type(qualified("Schema", "Top")))),
+      operations.map(([name, operation]) => parameter(operation, type(name))),
+      undefined,
+      call(member("Model", "Field"), [
+        factory.createObjectLiteralExpression([
+          ...operations.map(([, operation]) =>
+            factory.createShorthandPropertyAssignment(operation),
+          ),
+          ...operations.map(([, operation, json]) =>
+            factory.createPropertyAssignment(json, id(operation)),
+          ),
+        ]),
+      ]),
+    ),
+  );
+};
+
+const valueImport = (name: string, moduleSpecifier: string, typeOnly = false) =>
+  factory.createImportDeclaration(
+    undefined,
+    factory.createImportClause(
+      typeOnly,
+      undefined,
+      factory.createNamedImports([factory.createImportSpecifier(false, undefined, id(name))]),
+    ),
+    factory.createStringLiteral(moduleSpecifier),
+  );
+
+const literal = (value: bigint | boolean | number | string): ts.Expression => {
+  const negative = (operand: ts.Expression) =>
+    factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, operand);
+  switch (typeof value) {
+    case "bigint": {
+      const node = factory.createBigIntLiteral(`${value < 0n ? -value : value}n`);
+      return value < 0n ? negative(node) : node;
+    }
+    case "boolean":
+      return value ? factory.createTrue() : factory.createFalse();
+    case "number": {
+      const node = factory.createNumericLiteral(Math.abs(value));
+      return value < 0 || Object.is(value, -0) ? negative(node) : node;
+    }
+    case "string":
+      return factory.createStringLiteral(value);
+  }
+};
+
+const primitives = {
+  bigint: "BigInt",
+  boolean: "Boolean",
+  number: "Number",
+  string: "String",
+} as const;
 
 export function renderEffectModule(schema: TypeScriptApplicationSchema): string {
   const used = new Set(["Schema", "Brand", "Model"]);
@@ -42,61 +193,59 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     definitions.set(type.id, { alias: allocate(type.name), value: type.value });
   }
 
-  const declarations: string[] = [];
+  const declarations: ts.Statement[][] = [];
   const emitted = new Set<string>();
   const visiting = new Set<string>();
   let usesBrand = false;
-  function named(id: string, subjects: CodegenDiagnostic["subjects"]): string {
-    const definition = definitions.get(id);
+  function named(name: string, subjects: CodegenDiagnostic["subjects"]): ts.Identifier {
+    const definition = definitions.get(name);
     if (!definition) {
-      return fail("effect-missing-type", `Unknown named type ${quote(id)}.`, subjects);
+      return fail("effect-missing-type", `Unknown named type ${quote(name)}.`, subjects);
     }
-    if (visiting.has(id)) {
-      return fail("effect-cyclic-type", `Cyclic named type ${quote(id)}.`, subjects);
+    if (visiting.has(name)) {
+      return fail("effect-cyclic-type", `Cyclic named type ${quote(name)}.`, subjects);
     }
-    if (!emitted.has(id)) {
-      visiting.add(id);
+    if (!emitted.has(name)) {
+      visiting.add(name);
       const expression = render(definition.value, subjects);
       declarations.push(declare(definition.alias, expression));
-      visiting.delete(id);
-      emitted.add(id);
+      visiting.delete(name);
+      emitted.add(name);
     }
-    return definition.alias;
+    return id(definition.alias);
   }
-  function render(value: TypeScriptValueType, subjects: CodegenDiagnostic["subjects"]): string {
+  function render(
+    value: TypeScriptValueType,
+    subjects: CodegenDiagnostic["subjects"],
+  ): ts.Expression {
     switch (value.kind) {
       case "primitive":
-        return (
-          "Schema." +
-          ({ bigint: "BigInt", boolean: "Boolean", number: "Number", string: "String" } as const)[
-            value.name
-          ]
-        );
+        return member("Schema", primitives[value.name]);
       case "binary":
-        return "Schema.Uint8Array";
+        return member("Schema", "Uint8Array");
       case "date":
-        return "Schema.Date";
+        return member("Schema", "Date");
       case "null":
-        return "Schema.Null";
-      case "literal": {
+        return member("Schema", "Null");
+      case "literal":
         if (typeof value.value === "number" && !Number.isFinite(value.value)) {
           return fail("effect-invalid-literal", "Expected a finite numeric literal.", subjects);
         }
-        const literal =
-          typeof value.value === "bigint"
-            ? value.value + "n"
-            : typeof value.value === "string"
-              ? quote(value.value)
-              : String(value.value);
-        return `Schema.Literal(${literal})`;
-      }
+        return call(member("Schema", "Literal"), [literal(value.value)]);
       case "union":
-        return `Schema.Union([${value.members.map((member) => render(member, subjects)).join(", ")}])`;
+        return call(member("Schema", "Union"), [
+          factory.createArrayLiteralExpression(
+            value.members.map((option) => render(option, subjects)),
+          ),
+        ]);
       case "named":
         return named(value.id, subjects);
       case "brand":
         usesBrand = true;
-        return `canonicalBrand(${render(value.base, subjects)}, ${quote(value.identity)})`;
+        return call(id("canonicalBrand"), [
+          render(value.base, subjects),
+          factory.createStringLiteral(value.identity),
+        ]);
       case "external":
         return fail(
           "effect-opaque-type",
@@ -105,22 +254,31 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
         );
     }
   }
-  function declare(alias: string, expr: string) {
-    return `export const ${alias} = ${expr};\nexport type ${alias} = typeof ${alias}.Type;`;
+  /** `export const Alias = ...;` and `export type Alias = typeof Alias.Type;` */
+  function declare(alias: string, expression: ts.Expression): ts.Statement[] {
+    return [
+      constant(alias, expression, exported),
+      factory.createTypeAliasDeclaration(
+        exported,
+        alias,
+        undefined,
+        factory.createTypeQueryNode(qualified(alias, "Type")),
+      ),
+    ];
   }
-  function field(column: TypeScriptColumn, operation: Operation) {
+  function field(column: TypeScriptColumn, operation: Operation): ts.Expression {
     const subjects = [{ identity: column.identity, kind: "column" }] as const;
     if (operation === "select") {
       return render(column.select, subjects);
     }
     const write = column[operation];
     if (!write.allowed) {
-      return "Schema.optionalKey(Schema.Never)";
+      return call(member("Schema", "optionalKey"), [member("Schema", "Never")]);
     }
-    const type = render(write.value, subjects);
-    return write.omission === "allowed" ? `Schema.optionalKey(${type})` : type;
+    const schema = render(write.value, subjects);
+    return write.omission === "allowed" ? call(member("Schema", "optionalKey"), [schema]) : schema;
   }
-  const entries: string[] = [];
+  const entries: ts.PropertyAssignment[] = [];
   const keys = new Set<string>();
   const tables = schema.relations
     .filter((table) => table.status === "mapped")
@@ -145,42 +303,53 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
       names.add(column.propertyName);
     }
     const alias = allocate(table.propertyName);
-    const fields = columns.map(
-      (column) =>
-        `  [${quote(column.propertyName)}]: sqlField(${field(column, "select")}, ${field(column, "insert")}, ${field(column, "update")}),`,
+    const fields = columns.map((column) =>
+      entry(
+        column.propertyName,
+        call(id("sqlField"), [
+          field(column, "select"),
+          field(column, "insert"),
+          field(column, "update"),
+        ]),
+      ),
     );
-    declarations.push(
-      [
-        `export class ${alias} extends Model.Class<${alias}>(${quote(table.propertyName)})({`,
-        ...fields,
-        "}) {}",
-      ].join("\n"),
+    // export class Alias extends Model.Class<Alias>("table")({ ...fields }) {}
+    const base = call(
+      call(
+        member("Model", "Class"),
+        [factory.createStringLiteral(table.propertyName)],
+        [type(alias)],
+      ),
+      [object(fields)],
     );
-    entries.push(`  [${quote(table.propertyName)}]: ${alias},`);
+    declarations.push([
+      factory.createClassDeclaration(
+        exported,
+        alias,
+        undefined,
+        [
+          factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
+            factory.createExpressionWithTypeArguments(base, undefined),
+          ]),
+        ],
+        [],
+      ),
+    ]);
+    entries.push(entry(table.propertyName, id(alias)));
   }
-  for (const id of definitions.keys()) {
-    named(id, []);
+  for (const name of definitions.keys()) {
+    named(name, []);
   }
-  return (
+  const hasFields = tables.some((table) => table.columns.length);
+  return printModule([
     [
-      generatedFileHeader,
-      ...(schema.namedTypes.length || tables.some((table) => table.columns.length)
-        ? ['import { Schema } from "effect";']
-        : []),
-      ...(tables.length ? ['import { Model } from "effect/schema";'] : []),
-      ...(usesBrand
-        ? [
-            'import type { Brand } from "@uncutsql/typescript";',
-            'const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(base: S, _id: Id) =>\n  Schema.refine((_value: S["Type"]): _value is Brand<S["Type"], Id> => true)(base);',
-          ]
-        : []),
-      ...(tables.some((table) => table.columns.length)
-        ? [
-            "const sqlField = <S extends Schema.Top, I extends Schema.Top, U extends Schema.Top>(select: S, insert: I, update: U) =>\n  Model.Field({ select, insert, update, json: select, jsonCreate: insert, jsonUpdate: update });",
-          ]
-        : []),
-      ...declarations,
-      ["export const tables = {", ...entries, "} as const;"].join("\n"),
-    ].join("\n\n") + "\n"
-  );
+      ...(schema.namedTypes.length || hasFields ? [valueImport("Schema", "effect")] : []),
+      ...(tables.length ? [valueImport("Model", "effect/schema")] : []),
+      ...(usesBrand ? [valueImport("Brand", "@uncutsql/typescript", true)] : []),
+    ],
+    ...(usesBrand ? [[canonicalBrandHelper()]] : []),
+    ...(hasFields ? [[sqlFieldHelper()]] : []),
+    ...declarations,
+    [constant("tables", factory.createAsExpression(object(entries), type("const")), exported)],
+  ]);
 }
