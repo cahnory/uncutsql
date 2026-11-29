@@ -10,6 +10,7 @@ const boundaries = {
   core: [],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
+  postgresql: ["codec", "core"],
   sqlite: ["codec", "core"],
   typescript: ["core"],
 } as const;
@@ -84,6 +85,16 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     const info = ts.preProcessFile(text, true, true);
     for (const item of info.importedFiles) {
       check(path, item.fileName);
+      // Dialect sources stay driver-free; only the native test harness may use a PostgreSQL client.
+      if (
+        owner === "postgresql" &&
+        source.startsWith("src" + sep) &&
+        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+)(\/|$)/.test(item.fileName)
+      ) {
+        errors.push(
+          `${path}: dialect sources must not import a PostgreSQL driver: ${item.fileName}`,
+        );
+      }
     }
   }
 }
