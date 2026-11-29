@@ -12,7 +12,31 @@ import type {
   sqlExpression,
 } from "../src/index.ts";
 import { expression, literalValue } from "../src/index.ts";
-import type { Expression } from "../src/index.ts";
+import type {
+  BetweenExpression,
+  BinaryExpression,
+  BindParameter,
+  CaseExpression,
+  CastExpression,
+  CollateExpression,
+  ColumnReference,
+  ExistsExpression,
+  Expression,
+  FunctionCall,
+  InExpression,
+  InQueryExpression,
+  InTableExpression,
+  NullTestExpression,
+  PatternExpression,
+  Query,
+  RaiseExpression,
+  RaiseIgnoreExpression,
+  RaiseMessageExpression,
+  RowValueExpression,
+  SqliteExpressionNode,
+  SubqueryExpression,
+  UnaryExpression,
+} from "../src/index.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -31,6 +55,91 @@ type _ExpressionDecodeErrors = Assert<
 type _ExpressionEncodeErrors = Assert<
   Equal<Effect.Error<ReturnType<typeof sqlExpression.encode>>, EncodeError>
 >;
+
+// The closed SQLite fixpoint equals the union of default-instantiated nodes.
+type DefaultExpressionNodes =
+  | RaiseExpression
+  | RowValueExpression
+  | BindParameter
+  | PatternExpression
+  | CaseExpression
+  | CastExpression
+  | CollateExpression
+  | InExpression
+  | InTableExpression
+  | InQueryExpression
+  | SubqueryExpression
+  | ExistsExpression
+  | BetweenExpression
+  | FunctionCall
+  | LiteralValueNode
+  | ColumnReference
+  | UnaryExpression
+  | BinaryExpression
+  | NullTestExpression;
+type LiteralValueNode = Value<typeof literalValue>;
+type MutuallyAssignable<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type _DefaultNodes = Assert<MutuallyAssignable<Expression, DefaultExpressionNodes>>;
+type _SqliteNodeFixpoint = Assert<MutuallyAssignable<Expression, SqliteExpressionNode<Expression>>>;
+type _DefaultQuery = Assert<Equal<Query, Query<Expression>>>;
+
+// A derived dialect closes its own fixpoint; SQLite parents pick it up without casts.
+interface ArrayExpression {
+  readonly _tag: "ArrayExpression";
+  readonly elements: readonly Ext[];
+}
+type Ext =
+  | RaiseIgnoreExpression
+  | RaiseMessageExpression<Ext>
+  | RowValueExpression<Ext>
+  | BindParameter
+  | PatternExpression<Ext>
+  | CaseExpression<Ext>
+  | CastExpression<Ext>
+  | CollateExpression<Ext>
+  | InExpression<Ext>
+  | InTableExpression<Ext>
+  | InQueryExpression<Ext>
+  | SubqueryExpression<Ext>
+  | ExistsExpression<Ext>
+  | BetweenExpression<Ext>
+  | FunctionCall<Ext>
+  | LiteralValueNode
+  | ColumnReference
+  | UnaryExpression<Ext>
+  | BinaryExpression<Ext>
+  | NullTestExpression<Ext>
+  | ArrayExpression;
+type _ExtContainsSqliteNodes = Assert<
+  MutuallyAssignable<Ext, SqliteExpressionNode<Ext> | ArrayExpression>
+>;
+const arrayExpression: ArrayExpression = {
+  _tag: "ArrayExpression",
+  elements: [{ _tag: "NullLiteral" }],
+};
+const extendedLeft: BinaryExpression<Ext>["left"] = arrayExpression;
+const extendedBinary: Ext = {
+  _tag: "BinaryExpression",
+  left: arrayExpression,
+  operator: "+",
+  right: { _tag: "ArrayExpression", elements: [] },
+};
+type _ExtendedWhere = Assert<
+  Equal<Extract<Query<Ext>, { readonly where?: unknown }>["where"], Ext | undefined>
+>;
+const extendedQuery: Query<Ext> = {
+  _tag: "SelectQuery",
+  columns: [{ _tag: "ExpressionColumn", expression: arrayExpression }],
+  where: extendedBinary,
+};
+// @ts-expect-error The closed SQLite expression does not contain the derived node.
+const sqliteLeft: BinaryExpression["left"] = arrayExpression;
+// @ts-expect-error A SQLite query cannot carry the derived node in `where`.
+const sqliteQuery: Query = { _tag: "SelectQuery", columns: [], where: arrayExpression };
+void extendedLeft;
+void extendedQuery;
+void sqliteLeft;
+void sqliteQuery;
 
 // @ts-expect-error Value is a string, not a number.
 literalValue.encode({ _tag: "StringLiteral", value: 42 });

@@ -50,3 +50,14 @@ Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
 | format (encode) |      40.823 |    41.511 |
 
 The script also reports `toDatabaseSchema` (257.965 ms median) and `analyzeSchema` (1,742.837 ms median) for the synthetic schema, plus `analyzeSchema` on the same schema with a trailing syntax error (1,836.720 ms median). These are not part of the G6 gate and are listed for reference.
+
+## After DIA-02-2 (types only)
+
+Expression and query AST types made generic in their expression type (`Self`, defaulting to the SQLite `Expression`); codecs unchanged. Same machine and command as the pre-change measurements (`npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/sqlite`). The figures include the new compile-only checks in `libs/sqlite/tests/types.typecheck.ts`.
+
+| Metric         | Value  | Change vs. pre-change |
+| -------------- | ------ | --------------------- |
+| Types          | 33,644 | +786 (+2.4 %)         |
+| Instantiations | 63,988 | +1,297 (+2.1 %)       |
+| Check time     | 0.75 s | unchanged             |
+| Total time     | 1.71 s | +0.02 s               |
