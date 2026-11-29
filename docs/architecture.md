@@ -6,6 +6,7 @@ Decisions that span several packages are recorded as standalone ADRs:
 
 - [ADR 0001 — Schema-driven TypeScript and Kysely generation](adr-0001-schema-code-generation.md)
 - [ADR 0002 — Multi-dialect grammar composition](adr-0002-multi-dialect-grammar-composition.md)
+- [ADR 0003 — PostgreSQL schema subset](adr-0003-postgresql-schema-subset.md)
 
 ## What carries forward
 
