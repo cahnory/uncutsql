@@ -1,7 +1,7 @@
 import type { Effect } from "effect";
 
 import { prefixed, transform } from "@uncutsql/codec";
-import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
+import type { Codec, document, EncodeError, ParseError } from "@uncutsql/codec";
 import type { Value } from "@uncutsql/codec";
 import type { diffDatabases, SchemaDiffError } from "@uncutsql/core";
 
@@ -78,6 +78,7 @@ import type {
   SqliteExpressionMembers,
   SqliteExpressionNode,
   SqliteGrammar,
+  StatementDocument,
   SubqueryExpression,
   UnaryExpression,
 } from "../src/index.ts";
@@ -305,6 +306,13 @@ g.columnConstraint.encode({ _tag: "Collate", collation: "nocase" });
 type Decoded<D extends { readonly decode: (source: string) => Effect.Effect<unknown, unknown> }> =
   Effect.Success<ReturnType<D["decode"]>>;
 type DerivedCreateTableStatement = Decoded<typeof g.createTableStatement>;
+// The declared `StatementDocument` is the type that `document` builds.
+type _StatementDocument = Assert<
+  Equal<
+    StatementDocument<Expression, EncodeError, never>,
+    ReturnType<typeof document<Expression, EncodeError, never>>
+  >
+>;
 type _CreateTableStatementDocument = Assert<
   Equal<DerivedCreateTableStatement, Value<typeof g.createTableStatementGrammar>>
 >;
@@ -687,6 +695,14 @@ const withBoth: PrimaryExpressionsOverride<MiniExpression> = (base, self) => ({
 void withoutPrecedence;
 void withoutConstant;
 void withBoth;
+// `lexical` is the last argument of `primaryExpressions`: an override written
+// with the former three parameters still is one, and so are the mini fixture's
+// and `withBoth` above, with two.
+const threeParameters: PrimaryExpressionsOverride = (base, _self, _context) => base;
+const fourParameters: PrimaryExpressionsOverride = (base, _self, _context, _: SqliteLexical) =>
+  base;
+void threeParameters;
+void fourParameters;
 // TypeScript infers no type argument of a call that passes one: with `Self`
 // passed to `sqliteGrammar`, the constraint type stays SQLite's. The fixture
 // annotates its expression override instead, and the call infers both.

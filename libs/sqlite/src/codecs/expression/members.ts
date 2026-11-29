@@ -2,6 +2,7 @@ import type { Effect } from "effect";
 
 import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
 
+import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 import { primaryPrecedence } from "./operators.ts";
 import type { BinaryOperator } from "./operators.ts";
@@ -105,12 +106,15 @@ export type ExpressionMembers<Self extends ExpressionNode> = InfixExpressionMemb
 
 /**
  * What a member record is built from: the expression at each precedence, the
- * query, and the classifier that members apply to their child expressions.
+ * query, the classifier that members apply to their child expressions, and the
+ * lexical record that members read their names from.
  */
 export interface ExpressionContext<Self> {
   readonly at: ExpressionAt<Self>;
   /** Classifies a node by the member of its kind. */
   readonly constancy: (value: Self) => Constancy;
+  /** The names, window syntax, table reference and type words of the grammar. */
+  readonly lexical: SqliteLexical;
   readonly query: Codec<Query<Self>>;
 }
 

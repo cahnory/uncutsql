@@ -7,8 +7,14 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { expressionRule } from "../src/codecs/expression/expression-rule.ts";
+import type { ExpressionRules } from "../src/codecs/expression/expression-rule.ts";
+import { sqliteExpressionMembers } from "../src/codecs/expression/sqlite-members.ts";
+import type { Expression } from "../src/codecs/expression/types.ts";
 import { defaultSqliteLexical, sqliteLexical } from "../src/codecs/lexical.ts";
 import type { SqliteLexical } from "../src/codecs/lexical.ts";
+import { grammar, sqliteGrammar } from "../src/grammar.ts";
+import type { PrimaryExpressionsOverride } from "../src/grammar.ts";
 import { contextualNameKeywords, keywords } from "../src/lexer/keywords.ts";
 import { sqliteLexicon } from "../src/lexer/lexicon.ts";
 import { trivia } from "../src/operators/trivia.ts";
@@ -107,6 +113,87 @@ test("mutating the lexicon's Sets after the call changes nothing", () => {
     assert.ok(accepts(codec, spell("other")), `${label} still accepts other`);
   }
   assert.ok(accepts(lexical.names.nameIdentifier, "key"));
+});
+
+const sqliteRules: ExpressionRules<Expression> = {
+  members: sqliteExpressionMembers,
+  query: grammar.query,
+};
+
+/**
+ * An expression whose SQLite members read their names from `lexical`: the
+ * context that `sqliteExpressionMembers` receives carries it. Subqueries, which
+ * these cases do not contain, use SQLite's default query.
+ */
+const expressionOver = (lexical: SqliteLexical): Codec<Expression> =>
+  expressionRule({ ...sqliteRules, lexical });
+
+/** Whether `codec` reads the whole of `source`. */
+const decodes = (codec: Codec<Expression>, source: string): boolean => {
+  try {
+    Effect.runSync(document(codec).decode(source));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("sqliteExpressionMembers reads names, COLLATE, CAST and OVER from its lexical record", () => {
+  const reserving = expressionOver(sqliteLexical(withLexicon((reserved) => reserved.add("ARRAY"))));
+  const sqlite = expressionOver(defaultSqliteLexical);
+  const cases: readonly (readonly [string, string, string])[] = [
+    ["a column reference", "array + 1", '"array" + 1'],
+    ["a column qualifier", "array.a", '"array".a'],
+    ["a qualified column", "t.array", 't."array"'],
+    ["a function name", "array(1)", '"array"(1)'],
+    ["a COLLATE name", "a COLLATE array", 'a COLLATE "array"'],
+    ["a CAST type word", "CAST(a AS array)", 'CAST(a AS "array")'],
+    ["an OVER window name", "count(*) OVER array", 'count(*) OVER "array"'],
+    ["a base window name", "count(*) OVER (array)", 'count(*) OVER ("array")'],
+    ["an IN table", "a IN array", 'a IN "array"'],
+  ];
+  for (const [label, bare, quoted] of cases) {
+    assert.ok(!decodes(reserving, bare), `${label} rejects a bare array`);
+    assert.ok(decodes(reserving, quoted), `${label} accepts a quoted array`);
+    assert.ok(decodes(sqlite, bare), `SQLite's ${label} accepts a bare array`);
+  }
+});
+
+test("primaryExpressions receives the grammar's lexical record", () => {
+  const received: unknown[] = [];
+  const primaryExpressions: PrimaryExpressionsOverride = (base, _self, context, lexical) => {
+    received.push(context.lexical, lexical);
+    return base;
+  };
+  const instance = sqliteGrammar({ primaryExpressions });
+  // The first use builds the members.
+  assert.ok(instance.isExpression({ _tag: "NullLiteral" }));
+  assert.equal(received.length, 2);
+  for (const lexical of received) {
+    assert.equal(lexical, instance.lexical);
+  }
+});
+
+test("the expression family imports no name codecs", () => {
+  const directory = `${import.meta.dirname}/../src/codecs/`;
+  const files = [
+    "over-clause.ts",
+    ...readdirSync(`${directory}expression/`).map((file) => `expression/${file}`),
+  ];
+  // Transitional: expressionRule defaults to SQLite's whole record.
+  const allowed =
+    'expression/expression-rule.ts: import { defaultSqliteLexical } from "../lexical.ts";';
+  for (const file of files) {
+    for (const line of readFileSync(directory + file, "utf8").split("\n")) {
+      if (/ from "[^"]*(?:lexical|identifier|window-name|type-name)\.ts"/.test(line)) {
+        // A multi-line import of these modules fails too: its last line is not `import type`.
+        assert.ok(
+          line.startsWith("import type {") || `${file}: ${line}` === allowed,
+          `${file}: ${line}`,
+        );
+      }
+    }
+  }
 });
 
 test("operators/ imports nothing from codecs/", () => {

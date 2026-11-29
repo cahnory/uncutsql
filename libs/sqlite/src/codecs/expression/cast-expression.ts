@@ -3,17 +3,25 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
-import { columnType } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { CastExpression } from "./types.ts";
 
-/** CAST is syntax, not an ordinary function call. Preserve the declared type spelling. */
-export const castExpression = <Self>(expression: Codec<Self>): Codec<CastExpression<Self>> =>
+/**
+ * CAST is syntax, not an ordinary function call. Preserve the declared type
+ * spelling. The type words follow the lexical record.
+ */
+export const castExpression = <Self>(
+  expression: Codec<Self>,
+  lexical: SqliteLexical,
+): Codec<CastExpression<Self>> =>
   located(
     "CastExpression",
     transform(
       prefixed(
         keyword("CAST"),
-        parenthesized(tuple([expression, prefixed(keyword("AS"), columnType, " ")], " ")),
+        parenthesized(
+          tuple([expression, prefixed(keyword("AS"), lexical.typeNames.cast, " ")], " "),
+        ),
       ),
       {
         decode: ([operand, typeName]): CastExpression<Self> => ({

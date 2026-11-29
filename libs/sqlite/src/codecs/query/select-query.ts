@@ -7,7 +7,12 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { windowKeyword, windowName, windowNameAfterKeyword } from "../lexical.ts";
+import {
+  defaultSqliteLexical,
+  windowKeyword,
+  windowName,
+  windowNameAfterKeyword,
+} from "../lexical.ts";
 import { windowDefinition } from "../over-clause.ts";
 import { resultColumn } from "./result-column.ts";
 import type { ResultColumnContext } from "./result-column.ts";
@@ -24,7 +29,14 @@ export const selectCore = <Self>(
     optional(prefixed(keywordSequence(words), codec, " "));
   const declarations = list(
     struct(
-      { name: windowName, definition: prefixed(keyword("AS"), windowDefinition(expression), " ") },
+      {
+        name: windowName,
+        definition: prefixed(
+          keyword("AS"),
+          windowDefinition(expression, defaultSqliteLexical),
+          " ",
+        ),
+      },
       " ",
     ),
   );

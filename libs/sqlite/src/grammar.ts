@@ -67,7 +67,9 @@ import type { Statement } from "./schema-rule.ts";
  * primary forms in the order they are tried, then the infix forms. `self` is the
  * assembled expression, for forms that contain expressions. `context` holds the
  * expression at each precedence, the query and the constant classifier, for
- * forms that classify their child expressions. Spread `base` to keep its forms.
+ * forms that classify their child expressions. `lexical` is the grammar's
+ * lexical record, for forms that read names: it is also `context.lexical`, and
+ * an override may leave it out. Spread `base` to keep its forms.
  * Keys placed before the spread are tried first, keys placed after it last.
  *
  * The result is checked against `Self`: every node kind needs a member, and
@@ -85,6 +87,7 @@ export type PrimaryExpressionsOverride<Self extends ExpressionNode = Expression>
   base: SqliteExpressionMembers<Self>,
   self: Codec<Self>,
   context: ExpressionContext<Self>,
+  lexical: SqliteLexical,
 ) => ExpressionMembers<Self>;
 
 /**
@@ -310,8 +313,9 @@ const assemble = <
   // built now, and reading or writing builds nothing.
   const family = once(() =>
     rules.expressionFamily({
+      lexical,
       members: (context) =>
-        primaryExpressions(sqliteExpressionMembers(context, rules), expression, context),
+        primaryExpressions(sqliteExpressionMembers(context, rules), expression, context, lexical),
       query: queries.result,
     }),
   );

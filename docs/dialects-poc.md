@@ -353,3 +353,24 @@ After DIA-03-6, times are the median of five sequential runs: check time 0.95–
 With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 64,110 (26,763 types) at `05e2655` to 64,012 (26,809 types), −98. The tests account for 29,770 instead of 29,635 (+135): the new compile-only checks, the lexical round trips of the instrumented test and the conformance enumeration of `lexical`. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations stay under the G2 ceiling, by 7.** The margin is now minimal: slice 4 must find savings before it adds cost, or apply F1.
+
+### DIA-03-7: expression family on the lexical record
+
+Slice 4 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). `ExpressionContext` carries `lexical: SqliteLexical`, and `sqliteExpressionMembers` passes it to `columnReference(lexical)` (now a factory), `functionCall`, `castExpression` (`lexical.typeNames.cast`), `collateExpression`, `inExpression`/`inTableTarget` (`lexical.tableReference`) and `overClause`/`windowDefinition` (window keyword, base and named windows). These modules import only the `SqliteLexical` type; a boundary test in `tests/lexical.test.ts` checks it. `ExpressionRules` has an optional `lexical`, which `expressionFamily` puts in the context (transitional default: `defaultSqliteLexical`); `assemble` passes the grammar's record, and `primaryExpressions` receives it as a fourth argument. The query family (`select-query.ts`, `table-source.ts`) passes `defaultSqliteLexical` to `windowDefinition` and `inTableTarget` until slice 6.
+
+Threading the record is cost-neutral in the source (−4 instantiations, `src` only), but the new tests were not: building an expression over a custom record costs about 20, and a first version of the import boundary test, with `String.prototype.matchAll` and tuple destructuring, cost 936 (the version kept splits lines and costs nothing). Since the margin was 7, this slice recovered cost first: `StatementDocument` (`create-table-statement-rule.ts`) is a declared interface instead of `ReturnType<typeof statementDocument<A, E, R>>`, an instantiation expression that every grammar type re-evaluated. This saves 275 instantiations (120 in `src`, the rest in tests that read grammar types). A compile-only `Equal` check confirms that the interface is exactly the type that `document` builds (+90), so the published type is unchanged.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-6 (`fd06895`, this session) | After DIA-03-7 | Change vs DIA-03-6 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | ---------------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                  46,384 (recorded) |         46,468 | +84 (+0.2 %)       | +41.5 %              | —         |
+| Instantiations |     62,526 |      88,190 |                             93,782 |         93,617 | −165 (−0.2 %)      | +49.7 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                             0.96 s |         0.96 s | 0 %                | +35 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |                             1.76 s |         1.69 s | −0.07 s            | +6 %                 | —         |
+
+After DIA-03-7, times are the median of five sequential runs: check time 0.95–0.99 s, total time 1.66–1.79 s. The previous commit (`fd06895`) was measured in the same session before any change, five times: 93,782 instantiations, as recorded, check time 0.94–0.99 s (median 0.96 s), total time 1.72–1.82 s (median of the four recorded totals 1.76 s).
+
+With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 64,012 at `fd06895` (recorded) to 63,888, −124. The tests account for 29,729 instead of 29,770 (−41). No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are under the G2 ceiling by 172.**

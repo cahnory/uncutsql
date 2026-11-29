@@ -234,6 +234,32 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
   hook will replace (ADR 0002, Decision 7); instrumenting it shows that it is
   built once per assembly and never while reading or writing.
 
+### `sqliteExpressionMembers` reads names from `ExpressionContext.lexical` (DIA-03-7)
+
+- **Export:** `sqliteExpressionMembers`, `ExpressionContext`, `ExpressionRules`,
+  `PrimaryExpressionsOverride` and `SqliteGrammarRules` from `index.ts`.
+- **Old:** `sqliteExpressionMembers({ at, constancy, query }, rules?)` built
+  column references, function names, COLLATE, CAST, IN tables and OVER from
+  SQLite's fixed names. `ExpressionContext` held `at`, `constancy` and `query`.
+  `SqliteGrammarRules.inExpression` was `(at, query)`.
+- **New:** `ExpressionContext` also requires `lexical: SqliteLexical`, and
+  `sqliteExpressionMembers({ at, constancy, lexical, query }, rules?)` reads
+  those names, the window keyword and window names, the IN table reference
+  and the CAST type words (`lexical.typeNames.cast`) from it.
+  `ExpressionRules` has an optional `lexical`, which `expressionRule` and
+  `expressionFamily` pass in the context (default: SQLite's record), and a
+  grammar passes its own `lexical`. `PrimaryExpressionsOverride` receives the
+  grammar's `lexical` as a fourth argument. `SqliteGrammarRules.inExpression`
+  is `(at, query, lexical)`.
+- **Migration:** code that calls `sqliteExpressionMembers` with a context it
+  received (from `expressionRule` or a `primaryExpressions` override) needs no
+  change. Code that builds an `ExpressionContext` by hand must add `lexical`
+  (for example `grammar.lexical`). An `instrumentRules` wrapper of
+  `inExpression` must forward the third argument. Overrides written with one
+  to three parameters still compile.
+- **Why:** the expression family follows the grammar's lexical record, so a
+  derived lexicon (ADR 0002, Decision 7) reaches expressions.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).

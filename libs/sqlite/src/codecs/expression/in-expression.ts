@@ -6,6 +6,7 @@ import type { Codec } from "@uncutsql/codec";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 import { inTableTarget } from "./in-table-target.ts";
 import type { InfixForm } from "./members.ts";
@@ -14,10 +15,14 @@ import type { ExpressionAt, InExpression, InQueryExpression, InTableExpression }
 export const inPrecedence = 40;
 export const inOperator = keywordChoice(["NOT IN", "IN"]);
 
-/** IN over a value list, a subquery, or a table or table-valued function. */
+/**
+ * IN over a value list, a subquery, or a table or table-valued function. The
+ * table reference comes from the lexical record.
+ */
 export const inExpression = <Self>(
   at: ExpressionAt<Self>,
   query: Codec<Query<Self>>,
+  lexical: SqliteLexical,
 ): InfixForm<
   Self,
   InExpression<Self> | InQueryExpression<Self> | InTableExpression<Self>,
@@ -28,7 +33,7 @@ export const inExpression = <Self>(
   const list = repeat(expression, { separator: punctuation(",", ", ") });
   const valuesCodec = parenthesized(list);
   const queryCodec = parenthesized(query);
-  const tableCodec = inTableTarget(expression);
+  const tableCodec = inTableTarget(expression, lexical);
   const target = commit(
     taggedUnion({
       Parenthesized: transform(

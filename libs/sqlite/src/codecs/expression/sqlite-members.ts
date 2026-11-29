@@ -124,16 +124,17 @@ export const subqueryRules: SubqueryRules = frozen({
 
 /**
  * Builds the SQLite expression forms. Every sub-rule codec is built here, once
- * per call, from the expression and query codecs of `context`. `rules` builds
- * the forms that contain a query.
+ * per call, from the expression and query codecs of `context`. Column
+ * references, function names, COLLATE, CAST, IN tables and OVER read their
+ * names from `context.lexical`. `rules` builds the forms that contain a query.
  */
 export const sqliteExpressionMembers = <Self extends ExpressionNode>(
-  { at, constancy, query }: ExpressionContext<Self>,
+  { at, constancy, lexical, query }: ExpressionContext<Self>,
   rules: SubqueryRules = subqueryRules,
 ): SqliteExpressionMembers<Self> => {
   const expression = at(0);
   const unary = unaryExpression(at);
-  const membership = rules.inExpression(at, query);
+  const membership = rules.inExpression(at, query, lexical);
   // A node built from expressions is a constant when its children are, and
   // DEFAULT writes it in parentheses.
   const grouped = (...children: readonly (Self | undefined)[]): Constancy =>
@@ -182,9 +183,11 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
         value.else,
       ),
     ),
-    CastExpression: primaryMember(castExpression(expression), (value) => grouped(value.operand)),
+    CastExpression: primaryMember(castExpression(expression, lexical), (value) =>
+      grouped(value.operand),
+    ),
     // A window function reads other rows, so it is not a constant.
-    FunctionCall: primaryMember(functionCall(expression), (value) =>
+    FunctionCall: primaryMember(functionCall(expression, lexical), (value) =>
       value.over === undefined
         ? grouped(
             ...value.arguments,
@@ -195,7 +198,7 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
     ),
 
     BindParameter: primaryMember(bindParameter, false),
-    ColumnReference: primaryMember(columnReference, false),
+    ColumnReference: primaryMember(columnReference(lexical), false),
 
     BlobLiteral: primaryMember(blobLiteral, "bare"),
     NumericLiteral: primaryMember(numericLiteral, "bare"),
@@ -215,7 +218,7 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
       constant: (value) => grouped(value.left, value.right),
     },
     CollateExpression: {
-      ...collateExpression(at),
+      ...collateExpression(at, lexical),
       constant: (value) => grouped(value.operand),
     },
     InExpression: {

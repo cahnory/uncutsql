@@ -4,14 +4,20 @@ import { repeat } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { tableReference } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { InTableTarget } from "./types.ts";
 
-/** An absent argument list is a table; an empty list is a table-valued function. */
-export const inTableTarget = <Self>(expression: Codec<Self>): Codec<InTableTarget<Self>> =>
+/**
+ * An absent argument list is a table; an empty list is a table-valued function.
+ * The table reference comes from the lexical record.
+ */
+export const inTableTarget = <Self>(
+  expression: Codec<Self>,
+  lexical: SqliteLexical,
+): Codec<InTableTarget<Self>> =>
   transform(
     struct({
-      table: tableReference,
+      table: lexical.tableReference,
       arguments: optional(parenthesized(repeat(expression, { separator: punctuation(",", ", ") }))),
     }),
     {

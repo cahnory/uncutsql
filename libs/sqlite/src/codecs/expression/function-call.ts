@@ -19,13 +19,21 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { functionName, windowKeyword } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import { orderingTerm } from "../ordering-term.ts";
 import { overClause } from "../over-clause.ts";
 import type { FunctionCall } from "./types.ts";
 
-/** The opening parenthesis commits; bare names remain column references. */
-export const functionCall = <Self>(expression: Codec<Self>): Codec<FunctionCall<Self>> => {
+/**
+ * The opening parenthesis commits; bare names remain column references. The
+ * function name, FILTER and OVER follow the lexical record.
+ */
+export const functionCall = <Self>(
+  expression: Codec<Self>,
+  lexical: SqliteLexical,
+): Codec<FunctionCall<Self>> => {
+  const { functionName } = lexical.names;
+  const { windowKeyword } = lexical.windowSyntax;
   const args = taggedUnion({
     Star: transform(punctuation("*"), {
       decode: () => ({ _tag: "Star" as const }),
@@ -59,7 +67,7 @@ export const functionCall = <Self>(expression: Codec<Self>): Codec<FunctionCall<
           " ",
         ),
       ),
-      optional(overClause(expression)),
+      optional(overClause(expression, lexical)),
     ],
     " ",
   );

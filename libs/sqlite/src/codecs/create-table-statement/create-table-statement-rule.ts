@@ -12,7 +12,7 @@ import {
   taggedUnion,
   transform,
 } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, Parsed, ParseError } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
 import { terminator } from "../../operators/terminator.ts";
@@ -145,10 +145,16 @@ export const createTableStatementGrammarRule = <
 ): Codec<CreateTableStatement<Definition, Self>, E, R> =>
   lexeme(located("CreateTableStatement", followedBy(body, terminator)));
 
+/**
+ * A whole-source codec, as built by `document`. Declared rather than inferred
+ * from `statementDocument`, so that each grammar type does not instantiate it.
+ */
+export interface StatementDocument<A, E = never, R = never> {
+  decode: (source: string) => Effect.Effect<A, E | ParseError, R>;
+  decodeWithSourceMap: (source: string) => Effect.Effect<Parsed<A>, E | ParseError, R>;
+  encode: Codec<A, E, R>["encode"];
+}
+
 /** Reads a whole source holding one statement, with surrounding trivia. */
-export const statementDocument = <A, E, R>(statement: Codec<A, E, R>) =>
+export const statementDocument = <A, E, R>(statement: Codec<A, E, R>): StatementDocument<A, E, R> =>
   document(statement, trivia);
-/** A whole-source codec, as built by `document`. */
-export type StatementDocument<A, E = never, R = never> = ReturnType<
-  typeof statementDocument<A, E, R>
->;

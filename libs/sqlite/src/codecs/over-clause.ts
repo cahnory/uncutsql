@@ -5,16 +5,20 @@ import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
 import type { WindowDefinition, WindowReference } from "./expression/types.ts";
-import { baseWindowName, windowKeyword, windowNameAfterKeyword } from "./lexical.ts";
+import type { SqliteLexical } from "./lexical.ts";
 import { orderingTerm } from "./ordering-term.ts";
 import { windowFrame } from "./window-frame.ts";
 
-export const windowDefinition = <Self>(expression: Codec<Self>): Codec<WindowDefinition<Self>> =>
+/** A parenthesized window definition. Its base window name follows the lexical record. */
+export const windowDefinition = <Self>(
+  expression: Codec<Self>,
+  lexical: SqliteLexical,
+): Codec<WindowDefinition<Self>> =>
   transform(
     parenthesized(
       struct(
         {
-          base: optional(baseWindowName),
+          base: optional(lexical.windowNames.baseWindowName),
           partitionBy: optional(
             prefixed(
               keywordSequence(["PARTITION", "BY"]),
@@ -51,12 +55,16 @@ export const windowDefinition = <Self>(expression: Codec<Self>): Codec<WindowDef
     },
   );
 
-export const overClause = <Self>(expression: Codec<Self>): Codec<WindowReference<Self>> =>
+/** `OVER` a window definition or a window name, both following the lexical record. */
+export const overClause = <Self>(
+  expression: Codec<Self>,
+  lexical: SqliteLexical,
+): Codec<WindowReference<Self>> =>
   prefixed(
-    windowKeyword("OVER"),
+    lexical.windowSyntax.windowKeyword("OVER"),
     taggedUnion({
-      WindowDefinition: windowDefinition(expression),
-      NamedWindow: transform(windowNameAfterKeyword, {
+      WindowDefinition: windowDefinition(expression, lexical),
+      NamedWindow: transform(lexical.windowNames.windowNameAfterKeyword, {
         decode: (name) => ({ _tag: "NamedWindow" as const, name }),
         encode: (value) => value.name,
       }),

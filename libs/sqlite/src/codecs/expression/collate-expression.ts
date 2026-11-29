@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { commit, read, transform } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
-import { collationName } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { InfixForm } from "./members.ts";
 import type { CollateExpression, ExpressionAt } from "./types.ts";
 
@@ -15,12 +15,14 @@ const collateMarker = transform(collateOperator, {
   decode: (): true => true,
   encode: (_value: true) => undefined,
 });
-const committedCollationName = commit(collationName);
 
+/** `operand COLLATE name`, where the collation name follows the lexical record. */
 export const collateExpression = <Self>(
   at: ExpressionAt<Self>,
+  { names: { collationName } }: SqliteLexical,
 ): InfixForm<Self, CollateExpression<Self>, true> => {
   const operandCodec = at(collatePrecedence);
+  const committedCollationName = commit(collationName);
   return {
     binding: () => collatePrecedence,
     decode: undefined,

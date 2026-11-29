@@ -13,7 +13,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { inTableTarget } from "../expression/in-table-target.ts";
-import { indexHint, sourceAlias } from "../lexical.ts";
+import { defaultSqliteLexical, indexHint, sourceAlias } from "../lexical.ts";
 import type { FromClause, Query, TableSource } from "./types.ts";
 
 /** What a parenthesized source contains. Both close a recursion knot. */
@@ -33,7 +33,7 @@ export const tableSource = <Self>(
   { from: nestedSources, query: nestedQuery }: NestedSources<Self>,
 ): Codec<TableSource<Self>> => {
   const target = taggedUnion({
-    Table: transform(inTableTarget(expression), {
+    Table: transform(inTableTarget(expression, defaultSqliteLexical), {
       decode: (target) => ({ _tag: "Table" as const, target }),
       encode: (value) => value.target,
     }),
