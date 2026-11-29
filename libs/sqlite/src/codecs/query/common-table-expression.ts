@@ -5,7 +5,7 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 import type { CommonTableExpression, Query } from "./types.ts";
 
 export const commonTableExpression = <Self>(

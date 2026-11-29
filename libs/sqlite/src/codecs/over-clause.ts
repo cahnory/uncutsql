@@ -4,11 +4,10 @@ import type { Codec } from "@uncutsql/codec";
 import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
-import { windowKeyword } from "../operators/window-keyword.ts";
 import type { WindowDefinition, WindowReference } from "./expression/types.ts";
+import { baseWindowName, windowKeyword, windowNameAfterKeyword } from "./lexical.ts";
 import { orderingTerm } from "./ordering-term.ts";
 import { windowFrame } from "./window-frame.ts";
-import { baseWindowName, windowNameAfterKeyword } from "./window-name.ts";
 
 export const windowDefinition = <Self>(expression: Codec<Self>): Codec<WindowDefinition<Self>> =>
   transform(

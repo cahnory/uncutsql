@@ -1,7 +1,7 @@
 import { prefixed, transform } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
-import { collationName } from "../identifier.ts";
+import { collationName } from "../lexical.ts";
 
 export interface CollateColumnConstraint {
   readonly _tag: "Collate";

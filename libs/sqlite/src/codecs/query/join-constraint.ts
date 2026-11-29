@@ -4,7 +4,7 @@ import type { Codec } from "@uncutsql/codec";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 import type { JoinConstraint } from "./types.ts";
 
 export const joinConstraint = <Self>(expression: Codec<Self>): Codec<JoinConstraint<Self>> =>

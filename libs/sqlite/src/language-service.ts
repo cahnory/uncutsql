@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { SourceNode } from "@uncutsql/codec";
 
-import { nameIdentifier } from "./codecs/identifier.ts";
+import { nameIdentifier } from "./codecs/lexical.ts";
 import { uppercaseAscii } from "./lexer/characters.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";

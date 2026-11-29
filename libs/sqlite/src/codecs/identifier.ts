@@ -4,11 +4,16 @@ import { alternatives, EncodeError, located, make, parseError, read } from "@unc
 import type { Codec } from "@uncutsql/codec";
 
 import { identifierPart, identifierStart, uppercaseAscii } from "../lexer/characters.ts";
-import { contextualNameKeywords, keywords } from "../lexer/keywords.ts";
+import { frozen } from "../lexer/frozen.ts";
+import { copyLexicon } from "../lexer/lexicon.ts";
+import type { SqliteLexicon } from "../lexer/lexicon.ts";
 import { quoted } from "../lexer/quoted.ts";
 import { lexeme } from "../operators/lexeme.ts";
 
-const bareIdentifier = (allowedKeywords?: ReadonlySet<string>): Codec<string> =>
+const bareIdentifier = (
+  reserved: ReadonlySet<string>,
+  allowedKeywords?: ReadonlySet<string>,
+): Codec<string> =>
   make({
     decode: (cursor) => {
       if (!identifierStart.test(cursor.source[cursor.offset] ?? "")) {
@@ -20,19 +25,26 @@ const bareIdentifier = (allowedKeywords?: ReadonlySet<string>): Codec<string> =>
       }
       const value = cursor.source.slice(cursor.offset, end);
       const word = uppercaseAscii(value);
-      return keywords.has(word) && !allowedKeywords?.has(word)
+      return reserved.has(word) && !allowedKeywords?.has(word)
         ? Effect.fail(parseError(cursor, "quoted identifier (reserved keyword)"))
         : Effect.succeed(read(value, { ...cursor, offset: end }));
     },
     encode: (value) =>
-      /^[A-Za-z_\u0080-\uffff][A-Za-z_0-9$\u0080-\uffff]*$/.test(value) &&
-      !keywords.has(uppercaseAscii(value))
+      /^[A-Za-z_\u0080-￿][A-Za-z_0-9$\u0080-￿]*$/.test(value) &&
+      !reserved.has(uppercaseAscii(value))
         ? Effect.succeed(value)
         : Effect.fail(new EncodeError({ message: "Invalid bare identifier" })),
   });
 
-/** Always emit double quotes, including for bare identifiers accepted during parsing. */
-const identifierWithKeywords = (allowedKeywords?: ReadonlySet<string>) =>
+/**
+ * An identifier whose bare form cannot spell a reserved word unless it is allowed.
+ * Always emit double quotes, including for bare identifiers accepted during parsing.
+ * Both Sets must hold uppercase words and must not change afterward.
+ */
+export const identifierAllowing = (
+  reserved: ReadonlySet<string>,
+  allowed?: ReadonlySet<string>,
+): Codec<string> =>
   lexeme(
     located(
       "Identifier",
@@ -40,33 +52,73 @@ const identifierWithKeywords = (allowedKeywords?: ReadonlySet<string>) =>
         quoted('"'),
         quoted("`"),
         quoted("[", "]", false),
-        bareIdentifier(allowedKeywords),
+        bareIdentifier(reserved, allowed),
       ),
     ),
   );
 
-export const identifier = identifierWithKeywords();
-
 /** SQLite also accepts string tokens in grammar positions that require a name. */
 const stringName = lexeme(located("Identifier", quoted("'")));
-export const nameWithKeywords = (allowed: ReadonlySet<string>) =>
-  alternatives(identifierWithKeywords(allowed), stringName);
-export const nameIdentifier = nameWithKeywords(contextualNameKeywords);
 
-// COLLATE and type words accept strings and identifier fallbacks, excluding join modifiers and INDEXED.
-const typeAndCollationNameKeywords = new Set(contextualNameKeywords);
-for (const word of ["CROSS", "FULL", "INDEXED", "INNER", "LEFT", "NATURAL", "OUTER", "RIGHT"]) {
-  typeAndCollationNameKeywords.delete(word);
-}
-export const typeWordName = nameWithKeywords(typeAndCollationNameKeywords);
-export const collationName = typeWordName;
+/** A name: an identifier allowing the given reserved words bare, or a string token. */
+export const nameAllowing = (
+  reserved: ReadonlySet<string>,
+  allowed: ReadonlySet<string>,
+): Codec<string> => alternatives(identifierAllowing(reserved, allowed), stringName);
 
-// These tokens start special expressions, including in the expression list SQLite
-// uses to read table keys before checking that each term names a column.
-const expressionNameKeywords = new Set(contextualNameKeywords);
-for (const word of ["CAST", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "RAISE"]) {
-  expressionNameKeywords.delete(word);
+/** `words` without `removed`. */
+export const without = (words: ReadonlySet<string>, removed: readonly string[]) => {
+  const result = new Set(words);
+  for (const word of removed) {
+    result.delete(word);
+  }
+  return result;
+};
+
+export interface SqliteNames {
+  readonly collationName: Codec<string>;
+  readonly functionName: Codec<string>;
+  readonly identifier: Codec<string>;
+  readonly nameIdentifier: Codec<string>;
+  readonly qualifierName: Codec<string>;
+  readonly tableKeyColumnName: Codec<string>;
+  readonly typeWordName: Codec<string>;
 }
-export const functionName = identifierWithKeywords(expressionNameKeywords);
-export const qualifierName = nameWithKeywords(expressionNameKeywords);
-export const tableKeyColumnName = nameWithKeywords(expressionNameKeywords);
+
+/** The name codecs of one lexicon. Later changes to the lexicon's Sets have no effect. */
+export const sqliteNames = (lexicon: SqliteLexicon): SqliteNames => {
+  const { contextualNames, reservedWords } = copyLexicon(lexicon);
+  // COLLATE and type words accept strings and identifier fallbacks, excluding join modifiers and INDEXED.
+  const typeWordName = nameAllowing(
+    reservedWords,
+    without(contextualNames, [
+      "CROSS",
+      "FULL",
+      "INDEXED",
+      "INNER",
+      "LEFT",
+      "NATURAL",
+      "OUTER",
+      "RIGHT",
+    ]),
+  );
+  // These tokens start special expressions, including in the expression list SQLite
+  // uses to read table keys before checking that each term names a column.
+  const expressionNames = without(contextualNames, [
+    "CAST",
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "RAISE",
+  ]);
+  const expressionName = nameAllowing(reservedWords, expressionNames);
+  return frozen({
+    collationName: typeWordName,
+    functionName: identifierAllowing(reservedWords, expressionNames),
+    identifier: identifierAllowing(reservedWords),
+    nameIdentifier: nameAllowing(reservedWords, contextualNames),
+    qualifierName: expressionName,
+    tableKeyColumnName: expressionName,
+    typeWordName,
+  });
+};

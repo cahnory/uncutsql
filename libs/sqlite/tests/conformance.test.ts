@@ -29,11 +29,7 @@ import {
   sqlQuery,
   tableReference,
 } from "../src/index.ts";
-import {
-  contextualNameKeywords,
-  keywords,
-  windowLookaheadKeywords,
-} from "../src/lexer/keywords.ts";
+import { contextualNameKeywords, keywords } from "../src/lexer/keywords.ts";
 import { trivia } from "../src/tokens.ts";
 
 // ---------------------------------------------------------------------------
@@ -114,7 +110,7 @@ const formatCorpus = (): ReadonlyMap<string, string> => {
   return outputs;
 };
 
-/** The exported module-level Sets and objects that grammars read. */
+/** The exported module-level word lists and objects that grammars read. */
 const sharedState = () => ({
   binaryPrecedence: Object.entries(binaryPrecedence),
   columnTypes: [...columnTypes],
@@ -123,7 +119,6 @@ const sharedState = () => ({
   queryRules: Object.entries(queryRules),
   subqueryRules: Object.entries(subqueryRules),
   unaryPrecedence: Object.entries(unaryPrecedence),
-  windowLookaheadKeywords: [...windowLookaheadKeywords],
 });
 
 const corpusBefore = formatCorpus();

@@ -1,3 +1,4 @@
+import { frozen } from "../../lexer/frozen.ts";
 import type { BlobLiteral } from "../blob-literal.ts";
 import { blobLiteral } from "../blob-literal.ts";
 import type { KeywordLiteral } from "../keyword-literal.ts";
@@ -114,7 +115,7 @@ export interface SubqueryRules {
   readonly subqueryExpression: typeof subqueryExpression;
 }
 
-export const subqueryRules: SubqueryRules = Object.freeze({
+export const subqueryRules: SubqueryRules = frozen({
   existsExpression,
   inExpression,
   parenthesizedExpression,

@@ -7,7 +7,7 @@ import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 
 /** The rules a trigger body is built from, over the expression type `Self`. */

@@ -4,10 +4,10 @@ import { located, taggedUnion } from "@uncutsql/codec";
 import type { Codec, Cursor, Errors, Read, Requirements, Value } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
-import { namedConstraint } from "../../operators/named-constraint.ts";
 import type { Named } from "../../operators/named-constraint.ts";
 import type { ExpressionGrammar } from "../expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
+import { namedConstraint } from "../lexical.ts";
 import { checkColumnConstraint } from "./check-column-constraint.ts";
 import type { CheckColumnConstraint } from "./check-column-constraint.ts";
 import { collateColumnConstraint } from "./collate-column-constraint.ts";

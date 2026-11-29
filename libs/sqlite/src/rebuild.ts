@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
-import { identifier } from "./codecs/identifier.ts";
+import { identifier } from "./codecs/lexical.ts";
 import { stringLiteral } from "./codecs/string-literal.ts";
 import { createTable } from "./create-table.ts";
 import type { CreateTable } from "./create-table.ts";

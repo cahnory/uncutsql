@@ -3,7 +3,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
-import { collationName, tableKeyColumnName } from "./identifier.ts";
+import { collationName, tableKeyColumnName } from "./lexical.ts";
 
 /** Table PRIMARY KEY/UNIQUE columns cannot be arbitrary index expressions. */
 export interface IndexedColumn {

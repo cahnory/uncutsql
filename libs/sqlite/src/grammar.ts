@@ -52,6 +52,7 @@ import type {
 } from "./codecs/table-constraint/table-constraint-rule.ts";
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
+import { frozen } from "./lexer/frozen.ts";
 import { schemaGrammarRule, sqliteSchemaStatements, statementBodyRule } from "./schema-rule.ts";
 import type { Statement } from "./schema-rule.ts";
 
@@ -115,7 +116,7 @@ export interface SqliteGrammarRules extends QueryRules, SubqueryRules {
   readonly expressionFamily: typeof expressionFamily;
 }
 
-const sqliteGrammarRules: SqliteGrammarRules = Object.freeze({
+const sqliteGrammarRules: SqliteGrammarRules = frozen({
   ...queryRules,
   ...subqueryRules,
   expressionFamily,
@@ -306,10 +307,10 @@ const assemble = <
     query: queries.result,
   };
   const members = columnConstraints(sqliteColumnConstraintMembers(expressions));
-  Object.freeze(members);
+  frozen(members);
   const columnConstraint = columnConstraintRule(members);
   const tableMembers = tableConstraints(sqliteTableConstraintMembers(expressions));
-  Object.freeze(tableMembers);
+  frozen(tableMembers);
   const tableConstraint = tableConstraintRule(tableMembers);
   const tableDefinition = tableDefinitionRule({
     column: columnWithLabelRule({ constraint: columnConstraint }),
@@ -332,7 +333,7 @@ const assemble = <
       statements,
     }),
   );
-  return Object.freeze({
+  return frozen({
     ...expressions,
     columnConstraint,
     columnConstraints: members,

@@ -8,7 +8,7 @@ import { foreignKeyOption } from "./foreign-key/action.ts";
 import type { ForeignKeyOption } from "./foreign-key/action.ts";
 import { deferrability } from "./foreign-key/deferrable.ts";
 import type { Deferrability } from "./foreign-key/deferrable.ts";
-import { nameIdentifier } from "./identifier.ts";
+import { nameIdentifier } from "./lexical.ts";
 
 export interface ForeignKeyClause {
   readonly columns?: readonly string[];

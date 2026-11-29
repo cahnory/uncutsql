@@ -16,8 +16,7 @@ import type { Codec } from "@uncutsql/codec";
 import { lexeme } from "../../operators/lexeme.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { skipSqliteTrivia } from "../../operators/trivia.ts";
-import { qualifierName } from "../identifier.ts";
-import { resultAlias, resultAliasAfter } from "./alias.ts";
+import { qualifierName, resultAlias, resultAliasAfter } from "../lexical.ts";
 import type { ResultColumn } from "./types.ts";
 
 export type ResultColumnContext = "result" | "from-subquery" | "cte" | "schema";

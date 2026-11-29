@@ -4,7 +4,7 @@ import type { Value } from "@uncutsql/codec";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 
 const action = keywordChoice(["SET NULL", "SET DEFAULT", "CASCADE", "RESTRICT", "NO ACTION"]);
 export type ForeignKeyAction = Value<typeof action>;

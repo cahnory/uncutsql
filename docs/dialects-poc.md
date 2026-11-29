@@ -311,3 +311,24 @@ After DIA-03-4, times are the median of five sequential runs: check time 0.93–
 With only `src` checked (a temporary tsconfig outside the repository that includes `libs/sqlite/src/**/*.ts`), instantiations go from 70,018 (27,749 types) at `d9c57d8` to 64,135 (26,740 types). The source changes therefore save 5,883. The tests now account for 29,561 instantiations instead of 28,537 (+1,024): +352 for the new checks, and the rest for instantiations the source no longer performs first and the tests now do. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations are back under the G2 ceiling, by 93.** The margin is small: under Decision 10, the next slices must stay within +2,500 each and the total must end at or below 93,789, so the next slice that adds cost must first look for savings (F1 remains available).
+
+### DIA-03-5: lexicon, name factories and the `operators/` boundary
+
+Slice 2 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). `lexer/keywords.ts` exports SQLite's two word lists as frozen arrays, `lexer/lexicon.ts` adds `SqliteLexicon` and the frozen `sqliteLexicon`, and `codecs/lexical.ts` builds the non-generic `SqliteLexical` record (`names`, `windowSyntax`, `constraintLabels`, `aliases`, `windowNames`) with `sqliteLexical(lexicon)`. Its transitional `defaultSqliteLexical` re-exports today's codec names. Because `operators/` may no longer import `codecs/`, the importers of `namedConstraint`, `constraintEntry`, `constraintLabel` and `windowKeyword`, and the importers of the former module-level names, now import them from `codecs/lexical.ts`. Only the import lines changed.
+
+The slice was first 497 instantiations over the previous commit, all in the source, and then 404 over the ceiling. `Object.freeze` is overloaded, and resolving it against an object literal costs about 30 instantiations per call. A one-signature helper, `lexer/frozen.ts` (`<T extends object>(value: T) => T`), replaces it in the new factories and in the existing `Object.freeze` calls of `grammar.ts`, `query.ts` and `sqlite-members.ts`. Every one of these results already has a declared type. The source then ends 25 below the previous commit. In the new test, the boundary check first cost about 1,150 instantiations, because of `String.prototype.matchAll` iterator types and `readdirSync` URL overloads. It now reads lines with `RegExp.exec` and uses string paths, so the whole test file costs 74.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-4 (`96600b5`, this session) | After DIA-03-5 | Change vs DIA-03-4 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | ---------------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                             45,978 |         46,114 | +136 (+0.3 %)      | +40.4 %              | —         |
+| Instantiations |     62,526 |      88,190 |                             93,696 |         93,745 | +49 (+0.05 %)      | +49.9 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                             0.96 s |         1.00 s | +0.04 s (+4 %)     | +41 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |                             1.90 s |         1.88 s | −0.02 s            | +18 %                | —         |
+
+After DIA-03-5, times are the median of five sequential runs: check time 0.99–1.13 s, total time 1.73–1.95 s. The previous commit (`96600b5`) was measured once in the same session, before any change: 93,696 instantiations, as recorded, check time 0.96 s, total time 1.90 s.
+
+With only `src` checked (the temporary tsconfig outside the repository, now with `typeRoots` pointing at the repository's `node_modules/@types`), instantiations go from 64,135 (26,740 types) at `96600b5` to 64,110 (26,763 types), −25. Without `tests/lexical.test.ts`, the whole project has 93,671 instantiations, so the new test adds 74. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations stay under the G2 ceiling, by 44.** No published API changed: `identifier` from `index.ts` and `tokens.ts` keeps its `Codec<string>` type.

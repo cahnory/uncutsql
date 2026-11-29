@@ -7,7 +7,7 @@ import { punctuation } from "../../operators/punctuation.ts";
 import { createRelationHeader } from "../create-table-header.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 
 /** CREATE VIEW over a query of the expression type `Self`. */

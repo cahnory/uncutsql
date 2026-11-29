@@ -10,7 +10,7 @@ import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Expression } from "./codecs/expression.ts";
-import { identifier } from "./codecs/identifier.ts";
+import { identifier } from "./codecs/lexical.ts";
 import { columnDefinition, createTable } from "./create-table.ts";
 import type { ColumnDefinition, CreateTable } from "./create-table.ts";
 import { tablesFromDatabaseSchema } from "./database.ts";

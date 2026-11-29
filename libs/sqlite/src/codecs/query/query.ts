@@ -15,6 +15,7 @@ import {
 } from "@uncutsql/codec";
 import type { Codec, Value } from "@uncutsql/codec";
 
+import { frozen } from "../../lexer/frozen.ts";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { punctuation } from "../../operators/punctuation.ts";
@@ -161,7 +162,7 @@ export interface QueryRules {
   readonly tableSource: typeof tableSource;
 }
 
-export const queryRules: QueryRules = Object.freeze({
+export const queryRules: QueryRules = frozen({
   fromClause,
   query: queryRule,
   selectCore,
@@ -198,13 +199,13 @@ export const queryFamily = <Self>(
   });
   const queryIn = (context: ResultColumnContext): Codec<Query<Self>> =>
     rules.query(expression, { cte, select: rules.selectCore(expression, context, from) });
-  const queries = Object.freeze({
+  const queries = frozen({
     cte,
     "from-subquery": queryIn("from-subquery"),
     result: queryIn("result"),
     schema: queryIn("schema"),
   });
-  return Object.freeze({ from, queries });
+  return frozen({ from, queries });
 };
 
 /**

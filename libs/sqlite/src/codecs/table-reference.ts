@@ -3,7 +3,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../operators/lexeme.ts";
 import { punctuation } from "../operators/punctuation.ts";
-import { nameIdentifier } from "./identifier.ts";
+import { nameIdentifier } from "./lexical.ts";
 
 export interface TableReference {
   readonly name: string;

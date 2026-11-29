@@ -18,7 +18,7 @@ import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { lexeme } from "../operators/lexeme.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
-import { typeWordName } from "./identifier.ts";
+import { typeWordName } from "./lexical.ts";
 import { typeParameter } from "./type-parameter.ts";
 
 /** Common spellings, not a whitelist: ordinary SQLite tables allow custom types. */

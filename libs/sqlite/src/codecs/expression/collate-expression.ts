@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { commit, read, transform } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
-import { collationName } from "../identifier.ts";
+import { collationName } from "../lexical.ts";
 import type { InfixForm } from "./members.ts";
 import type { CollateExpression, ExpressionAt } from "./types.ts";
 

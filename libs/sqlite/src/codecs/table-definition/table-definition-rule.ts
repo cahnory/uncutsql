@@ -3,7 +3,6 @@ import { Effect, Result } from "effect";
 import { commit, EncodeError, make, optional, ParseError, read, transform } from "@uncutsql/codec";
 import type { Codec, SourceNode } from "@uncutsql/codec";
 
-import { constraintEntry, constraintLabel } from "../../operators/named-constraint.ts";
 import type { Named } from "../../operators/named-constraint.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
@@ -11,6 +10,7 @@ import type {
   ColumnDefinition,
   ColumnWithLabel,
 } from "../column-definition/column-definition-rule.ts";
+import { constraintEntry, constraintLabel } from "../lexical.ts";
 import type { TableConstraint } from "../table-constraint.ts";
 
 export interface TableDefinition<Column = ColumnDefinition, Constraint = TableConstraint> {

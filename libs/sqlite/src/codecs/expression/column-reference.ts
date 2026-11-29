@@ -5,7 +5,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { identifier, nameIdentifier, qualifierName } from "../identifier.ts";
+import { identifier, nameIdentifier, qualifierName } from "../lexical.ts";
 import type { ColumnReference } from "./types.ts";
 
 const nextPart = optional(prefixed(punctuation("."), nameIdentifier));

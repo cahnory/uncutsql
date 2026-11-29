@@ -2,10 +2,9 @@ import { located, optional, repeat, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
-import { constraintEntry } from "../../operators/named-constraint.ts";
 import type { Named } from "../../operators/named-constraint.ts";
 import type { ColumnConstraint } from "../column-constraint.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { constraintEntry, nameIdentifier } from "../lexical.ts";
 import { columnDeclarationType } from "../type-name.ts";
 
 export interface ColumnDefinition<Constraint = ColumnConstraint> {

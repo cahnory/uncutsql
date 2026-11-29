@@ -7,7 +7,7 @@ import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 import { tableReference } from "../table-reference.ts";
 
 /** An index term over the expression type `Self`, SQLite's `Expression` by default. */

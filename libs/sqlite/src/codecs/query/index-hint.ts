@@ -1,7 +1,7 @@
 import { prefixed, taggedUnion, transform } from "@uncutsql/codec";
 
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
-import { nameIdentifier } from "../identifier.ts";
+import { nameIdentifier } from "../lexical.ts";
 
 export const indexHint = taggedUnion({
   IndexedBy: transform(prefixed(keywordSequence(["INDEXED", "BY"]), nameIdentifier, " "), {

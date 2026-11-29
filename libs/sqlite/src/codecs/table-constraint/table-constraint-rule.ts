@@ -2,7 +2,6 @@ import { located, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
-import { namedConstraint } from "../../operators/named-constraint.ts";
 import type {
   ColumnConstraintCodec,
   ColumnConstraintMembers,
@@ -11,6 +10,7 @@ import type {
 } from "../column-constraint/column-constraint-rule.ts";
 import type { ExpressionGrammar } from "../expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
+import { namedConstraint } from "../lexical.ts";
 import { checkTableConstraint } from "./check-table-constraint.ts";
 import type { CheckTableConstraint } from "./check-table-constraint.ts";
 import { foreignKeyTableConstraint } from "./foreign-key-table-constraint.ts";
