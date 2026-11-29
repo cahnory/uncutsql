@@ -57,7 +57,11 @@ export type MigrationOperation =
     };
 
 export interface MigrationDiagnostic {
-  readonly code: "UnsupportedRowCopy" | "RetainedForeignKey" | "ForeignKeyCycle";
+  readonly code:
+    | "UnsupportedRowCopy"
+    | "RetainedForeignKey"
+    | "ForeignKeyCycle"
+    | "UnsupportedNamespace";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -152,6 +156,24 @@ export const lowerMigration = (
   next: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, SchemaDiffError | EncodeError | MigrationPlanError> =>
   Effect.gen(function* () {
+    const namespaceDiagnostics = procedures.procedures.flatMap(
+      (procedure): MigrationDiagnostic[] => {
+        if (!("namespace" in procedure) && procedure._tag !== "AlterNamespace") {
+          return [];
+        }
+        const namespace = "namespace" in procedure ? procedure.namespace : procedure.after;
+        return [
+          {
+            code: "UnsupportedNamespace",
+            message: `${procedure._tag} is not supported by SQLite`,
+            table: { name: namespace.identity.name, schema: namespace.identity.catalog ?? "" },
+          },
+        ];
+      },
+    );
+    if (namespaceDiagnostics.length) {
+      return yield* Effect.fail(new MigrationPlanError({ diagnostics: namespaceDiagnostics }));
+    }
     const beforeTriggers = yield* triggersFromDatabaseSchema(previous);
     const afterTriggers = yield* triggersFromDatabaseSchema(next);
     const before = yield* tablesFromDatabaseSchema(previous);
@@ -323,6 +345,9 @@ export const lowerMigration = (
         continue;
       }
       if ("view" in procedure || procedure._tag === "ReplaceView") {
+        continue;
+      }
+      if ("namespace" in procedure || procedure._tag === "AlterNamespace") {
         continue;
       }
       const model = "after" in procedure ? procedure.after : procedure.table;

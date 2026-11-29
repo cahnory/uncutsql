@@ -54,6 +54,9 @@ export const resolveProcedures = (
       if ("view" in procedure || procedure._tag === "ReplaceView") {
         continue;
       }
+      if ("namespace" in procedure || procedure._tag === "AlterNamespace") {
+        continue;
+      }
       const identity = "after" in procedure ? procedure.after.identity : procedure.table.identity;
       const table = { name: identity.name, schema: identity.catalog ?? "" };
       const source = procedure._tag === "RenameTable" ? procedure.before.identity : identity;

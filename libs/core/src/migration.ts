@@ -1,5 +1,5 @@
 import type { DatabaseDiff, DropGuard, TableAlteration } from "./diff.ts";
-import type { DatabaseTable, DatabaseTrigger, DatabaseView } from "./model.ts";
+import type { DatabaseNamespace, DatabaseTable, DatabaseTrigger, DatabaseView } from "./model.ts";
 
 interface TableProcedure {
   readonly after: DatabaseTable;
@@ -8,6 +8,12 @@ interface TableProcedure {
 }
 /** Logical procedures, not execution order or physical operations such as a rebuild. */
 export type MigrationProcedure =
+  | { readonly _tag: "CreateNamespace" | "DropNamespace"; readonly namespace: DatabaseNamespace }
+  | {
+      readonly _tag: "AlterNamespace";
+      readonly after: DatabaseNamespace;
+      readonly before: DatabaseNamespace;
+    }
   | { readonly _tag: "CreateTrigger" | "DropTrigger"; readonly trigger: DatabaseTrigger }
   | {
       readonly _tag: "ReplaceTrigger";
@@ -30,6 +36,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
   ...(diff.dropGuards ? { dropGuards: diff.dropGuards } : {}),
   procedures: diff.changes.map((change): MigrationProcedure => {
     switch (change._tag) {
+      case "NamespaceAdded":
+      case "NamespaceRemoved":
+        return {
+          _tag: change._tag === "NamespaceAdded" ? "CreateNamespace" : "DropNamespace",
+          namespace: change.namespace,
+        };
+      case "NamespaceChanged":
+        return { _tag: "AlterNamespace", after: change.after, before: change.before };
       case "TriggerAdded":
       case "TriggerRemoved":
         return {
@@ -82,6 +96,14 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       case "DropView":
         procedures.push({ ...step, _tag: step._tag === "CreateView" ? "DropView" : "CreateView" });
         break;
+      case "CreateNamespace":
+      case "DropNamespace":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateNamespace" ? "DropNamespace" : "CreateNamespace",
+        });
+        break;
+      case "AlterNamespace":
       case "ReplaceView":
       case "ReplaceTrigger":
         procedures.push(swap(step));

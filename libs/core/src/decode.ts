@@ -127,6 +127,18 @@ const view = (value: unknown, path: string) => {
   }
   semanticValue(item.query, `${path}.query`);
 };
+const namespace = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["identity", "name", "options"], path);
+  const identity = record(item.identity, `${path}.identity`);
+  fields(identity, ["catalog", "name"], `${path}.identity`);
+  text(identity.name, `${path}.identity.name`);
+  if (Object.hasOwn(identity, "catalog")) {
+    text(identity.catalog, `${path}.identity.catalog`);
+  }
+  text(item.name, `${path}.name`);
+  properties(item.options, `${path}.options`);
+};
 const table = (value: unknown, path: string) => {
   const item = record(value, path);
   fields(item, ["identity", "name", "columns", "constraints", "options", "indexes"], path);
@@ -151,7 +163,10 @@ export const decodeDatabaseSchema = (
         : new SchemaModelError({ message: "Invalid database model", path: "$database" }),
     try: () => {
       const database = record(value, "$database");
-      fields(database, ["tables", "views", "triggers"], "$database");
+      fields(database, ["namespaces", "tables", "views", "triggers"], "$database");
+      if (Object.hasOwn(database, "namespaces")) {
+        array(database.namespaces, "$database.namespaces", namespace);
+      }
       array(database.tables, "$database.tables", table);
       if (Object.hasOwn(database, "views")) {
         array(database.views, "$database.views", view);

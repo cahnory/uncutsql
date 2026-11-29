@@ -184,6 +184,11 @@ export const tablesFromDatabaseSchema = (
   database: DatabaseSchema,
 ): Effect.Effect<readonly CreateTable[], SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
+    if (database.namespaces?.length) {
+      return yield* Effect.fail(
+        new EncodeError({ message: "Database model declares namespaces unsupported by SQLite" }),
+      );
+    }
     const diagnostics = validateDatabase(database, "after");
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));

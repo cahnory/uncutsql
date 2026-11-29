@@ -1,10 +1,11 @@
 import { Data, Effect } from "effect";
 
-import { schemaValueEqual, tableKey } from "./model.ts";
+import { namespaceKey, namespaceOf, schemaValueEqual, tableKey } from "./model.ts";
 import type {
   Constraint,
   DatabaseColumn,
   DatabaseIndex,
+  DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
   DatabaseTrigger,
@@ -92,13 +93,22 @@ export type TriggerChange =
       readonly before: DatabaseTrigger;
     };
 
+/** A namespace change lists the namespace only; objects inside it keep their own changes. */
+export type NamespaceChange =
+  | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
+  | {
+      readonly _tag: "NamespaceChanged";
+      readonly after: DatabaseNamespace;
+      readonly before: DatabaseNamespace;
+    };
+
 export interface DropGuard {
   /** Source column name. Omit to require an empty table. */
   readonly column?: string;
   readonly table: TableIdentity;
 }
 export interface DatabaseDiff {
-  readonly changes: readonly (TableChange | ViewChange | TriggerChange)[];
+  readonly changes: readonly (NamespaceChange | TableChange | ViewChange | TriggerChange)[];
   readonly dropGuards?: readonly DropGuard[];
 }
 
@@ -181,6 +191,42 @@ export const validateDatabase = (
       });
     }
     triggers.add(id);
+  }
+  const namespaces = new Set<string>();
+  for (const namespace of database.namespaces ?? []) {
+    const id = namespaceKey(namespace.identity);
+    if (namespaces.has(id)) {
+      diagnostics.push({
+        code: "DuplicateNamespace",
+        message: `Duplicate namespace ${id}`,
+        side,
+        table: namespace.identity,
+      });
+    }
+    namespaces.add(id);
+  }
+  if (database.namespaces) {
+    const undeclared = (identity: TableIdentity, owner: TableIdentity, role: string) => {
+      const namespace = namespaceOf(identity);
+      if (namespace && !namespaces.has(namespaceKey(namespace))) {
+        diagnostics.push({
+          code: "UndeclaredNamespace",
+          message: `${role} ${tableKey(identity)} belongs to undeclared namespace ${namespaceKey(namespace)}`,
+          side,
+          table: owner,
+        });
+      }
+    };
+    for (const table of database.tables) {
+      undeclared(table.identity, table.identity, "Table");
+    }
+    for (const view of database.views ?? []) {
+      undeclared(view.identity, view.identity, "View");
+    }
+    for (const trigger of database.triggers ?? []) {
+      undeclared(trigger.identity, trigger.identity, "Trigger");
+      undeclared(trigger.target, trigger.identity, "Target of trigger");
+    }
   }
   return diagnostics;
 };
@@ -275,9 +321,28 @@ export const diffDatabases = (
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
+    const changes: (NamespaceChange | TableChange | ViewChange | TriggerChange)[] = [];
+    const oldNamespaces = new Map(
+      (before.namespaces ?? []).map((namespace) => [namespaceKey(namespace.identity), namespace]),
+    );
+    const newNamespaces = new Map(
+      (after.namespaces ?? []).map((namespace) => [namespaceKey(namespace.identity), namespace]),
+    );
+    for (const [key, namespace] of oldNamespaces) {
+      if (!newNamespaces.has(key)) {
+        changes.push({ _tag: "NamespaceRemoved", namespace });
+      }
+    }
+    for (const [key, namespace] of newNamespaces) {
+      const old = oldNamespaces.get(key);
+      if (!old) {
+        changes.push({ _tag: "NamespaceAdded", namespace });
+      } else if (old.name !== namespace.name || !schemaValueEqual(old.options, namespace.options)) {
+        changes.push({ _tag: "NamespaceChanged", after: namespace, before: old });
+      }
+    }
     const previous = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
     const next = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
-    const changes: (TableChange | ViewChange | TriggerChange)[] = [];
     for (const [key, table] of previous) {
       if (!next.has(key)) {
         changes.push({ _tag: "TableRemoved", definition: table, table: table.identity });

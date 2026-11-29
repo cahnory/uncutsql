@@ -4,7 +4,12 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
+import {
+  decodeDatabaseSchema,
+  diffDatabases,
+  planDatabaseMigration,
+  validateDatabase,
+} from "@uncutsql/core";
 
 import {
   encodeMigration,
@@ -88,6 +93,53 @@ test("SQLite refuses unsupported model extensions instead of dropping their sema
     assert.ok(
       Result.isFailure(Effect.runSync(Effect.result(fromDatabaseSchema({ tables: [table] })))),
     );
+  }
+});
+
+test("JSON-restored SQLite models without namespaces decode, validate and diff unchanged", () => {
+  const model = convert(
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); CREATE INDEX t_name ON t (name); " +
+      "CREATE VIEW v AS SELECT id FROM t; " +
+      "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END",
+  );
+  assert.equal(Object.hasOwn(model, "namespaces"), false);
+  const restored = Effect.runSync(decodeDatabaseSchema(JSON.parse(JSON.stringify(model))));
+  assert.deepEqual(restored, model);
+  assert.deepEqual(validateDatabase(restored, "after"), []);
+  assert.deepEqual(Effect.runSync(diffDatabases(model, restored)).changes, []);
+});
+
+test("SQLite rejects namespace models and namespace procedures with typed errors", () => {
+  const model = convert("CREATE TABLE t (id)");
+  const namespace = { identity: { name: "app" }, name: "app", options: {} };
+  const encoded = Effect.runSync(
+    Effect.result(fromDatabaseSchema({ ...model, namespaces: [namespace] })),
+  );
+  assert.ok(Result.isFailure(encoded));
+  assert.equal(encoded.failure._tag, "EncodeError");
+  assert.ok(
+    Result.isSuccess(
+      Effect.runSync(Effect.result(fromDatabaseSchema({ ...model, namespaces: [] }))),
+    ),
+  );
+  const lowered = Effect.runSync(
+    Effect.result(lowerMigration({ procedures: [] }, model, { ...model, namespaces: [namespace] })),
+  );
+  assert.ok(Result.isFailure(lowered));
+  assert.equal(lowered.failure._tag, "EncodeError");
+  for (const procedure of [
+    { _tag: "CreateNamespace" as const, namespace },
+    { _tag: "DropNamespace" as const, namespace },
+    { _tag: "AlterNamespace" as const, after: namespace, before: namespace },
+  ]) {
+    const result = Effect.runSync(
+      Effect.result(lowerMigration({ procedures: [procedure] }, model, model)),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure._tag, "MigrationPlanError");
+    if (result.failure._tag === "MigrationPlanError") {
+      assert.equal(result.failure.diagnostics[0]!.code, "UnsupportedNamespace");
+    }
   }
 });
 

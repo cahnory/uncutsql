@@ -61,7 +61,22 @@ export interface DatabaseTrigger {
   readonly target: TableIdentity;
 }
 
+/** A container of named objects one level below an optional catalog. Keys are already normalized by the dialect. */
+export interface NamespaceIdentity {
+  readonly catalog?: string;
+  readonly name: string;
+}
+
+export interface DatabaseNamespace {
+  readonly identity: NamespaceIdentity;
+  readonly name: string;
+  /** Namespaced keys retain vendor-specific features without teaching core their meaning. */
+  readonly options: { readonly [key: string]: SchemaValue };
+}
+
 export interface DatabaseSchema {
+  /** Absent means namespaces are not declared and no namespace check runs. */
+  readonly namespaces?: readonly DatabaseNamespace[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
   readonly views?: readonly DatabaseView[];
@@ -69,6 +84,17 @@ export interface DatabaseSchema {
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
+
+export const namespaceKey = (namespace: NamespaceIdentity): string =>
+  JSON.stringify([namespace.catalog ?? null, namespace.name]);
+
+/** The namespace that contains an object, or undefined when its identity has no schema level. */
+export const namespaceOf = (identity: TableIdentity): NamespaceIdentity | undefined =>
+  identity.schema === undefined
+    ? undefined
+    : identity.catalog === undefined
+      ? { name: identity.schema }
+      : { catalog: identity.catalog, name: identity.schema };
 
 /** Object property insertion order is not semantic; array order is retained. */
 export const schemaValueEqual = (before: SchemaValue, after: SchemaValue): boolean => {

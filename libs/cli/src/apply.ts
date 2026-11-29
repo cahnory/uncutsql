@@ -108,7 +108,8 @@ export const verifyGenerated = (directory: string) =>
     }),
   );
 
-const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>
+/** Exported for tests; not part of the public API. */
+export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>
   Effect.gen(function* () {
     const diff = yield* diffDatabases(expected, actual);
     if (diff.changes.length) {
@@ -120,7 +121,9 @@ const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: s
               ? change.view.identity
               : "trigger" in change
                 ? change.trigger.identity
-                : change.after.identity;
+                : "namespace" in change
+                  ? change.namespace.identity
+                  : change.after.identity;
         return `${change._tag} ${JSON.stringify(identity)}`;
       });
       return yield* Effect.fail(
