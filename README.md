@@ -3,7 +3,7 @@
 A new implementation of uncutsql with a bidirectional SQL grammar, structural
 schema comparison and composable Effect operations. The CLI checks, formats and
 compares supported SQLite schema files and generates migrations for a limited set
-of changes. It also generates typed Kysely interfaces from the desired SQLite schema.
+of changes. It also generates typed Kysely interfaces and Effect SQL models from the desired SQLite schema.
 
 ## Run
 
@@ -34,6 +34,7 @@ The [workspace roadmap](ROADMAP.md) tracks shared milestones and their dependenc
 - `libs/sqlite` — `@uncutsql/sqlite`, SQLite AST/model conversion and migration SQL.
 - `libs/cli` — `@uncutsql/cli`, a CLI package with an `uncutsql` executable and API.
 - `libs/typescript` — application mapping, runtime profiles and canonical key brands.
+- `libs/generator-effect` — Effect SQL models with runtime schemas for reads and writes.
 - `libs/generator-kysely` — Kysely interfaces and type-only imports.
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
 - [apps/vscode](apps/vscode/README.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
@@ -54,10 +55,10 @@ from runtime declarations. Sort properties and named imports and exports alphabe
 Keep fields passed to `struct` and `taggedUnion` in grammar order because they
 determine parsing order. The root `pnpm test` alias runs all runtime tests.
 
-## Generate Kysely types
+## Generate Kysely types and Effect SQL models
 
 Run `pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen` to
-generate branded and plain database types from the multipart example. Add
+generate Effect SQL models and branded and plain Kysely types from the multipart example. Add
 `--check` to verify the generated files in CI. The [codegen quick start](docs/codegen.md)
 covers project setup, mapper profiles, runtime assumptions and query examples.
 

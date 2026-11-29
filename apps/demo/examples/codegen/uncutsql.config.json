@@ -7,6 +7,11 @@
     "plain": { "plugin": "@uncutsql/typescript", "options": { "branding": false } }
   },
   "generators": {
+    "effect": {
+      "plugin": "@uncutsql/generator-effect",
+      "mapper": "application",
+      "output": "./generated"
+    },
     "db": {
       "plugin": "@uncutsql/generator-kysely",
       "mapper": "application",

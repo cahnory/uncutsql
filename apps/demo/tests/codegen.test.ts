@@ -24,7 +24,7 @@ import { mapper } from "@uncutsql/typescript";
 
 const example = fileURLToPath(new URL("../examples/codegen", import.meta.url));
 
-test("codegen demo publishes and checks two profiles offline; Kysely queries use SQLite defaults", (t) => {
+test("codegen demo generates offline and runs Kysely queries and an Effect SQL repository", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-kysely-demo-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   cpSync(example, cwd, { filter: (path) => !path.endsWith("/generated"), recursive: true });
@@ -62,6 +62,7 @@ test("codegen demo publishes and checks two profiles offline; Kysely queries use
       "--target",
       "ES2023",
       "queries.ts",
+      "effect-sql.ts",
     ],
     { cwd, encoding: "utf8" },
   );
@@ -79,6 +80,8 @@ test("codegen demo publishes and checks two profiles offline; Kysely queries use
 
   const exercise = spawnSync(process.execPath, ["exercise.ts"], { cwd, encoding: "utf8" });
   assert.equal(exercise.status, 0, exercise.stderr);
+  const effectSql = spawnSync(process.execPath, ["effect-sql.ts"], { cwd, encoding: "utf8" });
+  assert.equal(effectSql.status, 0, effectSql.stderr);
 });
 
 test("a second dialect with equivalent key facts produces identical application and Kysely types", () => {

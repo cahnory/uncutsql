@@ -23,8 +23,11 @@
     "effect": "4.1.4"
   },
   "devDependencies": {
+    "@effect/sql-sqlite-node": "4.1.4",
+    "@types/node": "^24.19.2",
     "@uncutsql/cli": "workspace:*",
     "@uncutsql/core": "workspace:*",
+    "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
     "@uncutsql/sqlite-driver": "workspace:*",
     "@uncutsql/typescript": "workspace:*",

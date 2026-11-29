@@ -8,6 +8,7 @@ import ts from "typescript";
 const boundaries = {
   cli: ["codec", "core"],
   core: [],
+  "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   sqlite: ["codec", "core"],
   typescript: ["core"],
@@ -50,10 +51,11 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
   )) {
     const path = resolve(dir, source);
     const text = readFileSync(path, "utf8");
-    if (owner === "generator-kysely" && source.startsWith("src" + sep)) {
+    if (owner.startsWith("generator-") && source.startsWith("src" + sep)) {
       const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
       const contractExports = new Set([
         "decodeTypeScriptApplicationSchema",
+        "makeTypeScriptFileGenerator",
         "typeScriptApplicationContract",
       ]);
       for (const statement of tree.statements) {

@@ -1,8 +1,8 @@
-# Generate Kysely types from a SQLite schema
+# Generate Kysely types and Effect SQL models from a SQLite schema
 
-The CLI reads your desired SQL schema and writes a type-only TypeScript module exporting `DB`. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
+The CLI reads your desired SQL schema. The Kysely generator writes a type-only module exporting `DB`. The Effect SQL generator writes runtime model classes. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
 
-## Quick start
+## Kysely quick start
 
 From this repository, run the schema-only example with the workspace packages.
 
@@ -57,6 +57,39 @@ export function addAccount(db: Kysely<DB>, email: string) {
 
 Here SQLite supplies the ID and timestamp on insert. The selected ID has the account brand. A single-column foreign key referencing it accepts that same brand. A different key brand or an ordinary number produces a TypeScript error. Use returned IDs directly. For external input, validate the underlying representation and establish its identity at the application boundary. Checking that a row exists requires a database lookup.
 
+## Effect SQL quick start
+
+Use the same dialect, schema and mapper. Add the following entry under `generators` in the configuration above.
+
+```json
+"effect": {
+  "plugin": "@uncutsql/generator-effect",
+  "mapper": "app",
+  "output": "./generated"
+}
+```
+
+Install `@uncutsql/generator-effect` as a development dependency. The generated module uses `effect` at runtime and the mapper package for branded types. Run `uncutsql codegen effect` to write `generated/models.ts`. Each exported table class carries its read, insert and update schemas. Pass the class to `SqlModel.makeRepository` with the SQL table name and ID column.
+
+```ts
+import { Effect } from "effect";
+import { SqlModel } from "effect/sql";
+
+import { Accounts } from "./generated/models.js";
+
+export const addAccount = (email: string) =>
+  Effect.gen(function* () {
+    const accounts = yield* SqlModel.makeRepository(Accounts, {
+      idColumn: "id",
+      spanPrefix: "accounts",
+      tableName: "accounts",
+    });
+    return yield* accounts.insert({ email });
+  });
+```
+
+Provide your SQL client layer when running the Effect. The [SQLite example](../apps/demo/examples/codegen/effect-sql.ts) exercises all four repository operations.
+
 ## Profiles and schema inputs
 
 The CLI discovers `package.json` configuration before standalone config files. Use `--config` to select a file explicitly. Plugin paths, configured schema paths and output roots resolve relative to the config. Command-line paths resolve from the working directory. Use `--schema -` for stdin. A schema directory collects regular `*.uncut.sql` files recursively in sorted order.
@@ -96,4 +129,4 @@ const output = await Effect.runPromise(
 );
 ```
 
-A compatible generator declares an input descriptor such as `{ id: "@uncutsql/typescript", versions: [1] }`, checks its input with `decodeTypeScriptApplicationSchema`, and decodes its own target options. Reuse mapped property names, operation types and named brand references. For CLI publication, start each artifact with the public `generatedFileHeader` from `@uncutsql/core` followed by a newline. The [multipart example](../apps/demo/examples/codegen/uncutsql.config.json) uses two profiles and one generator package.
+A compatible generator declares an input descriptor such as `{ id: "@uncutsql/typescript", versions: [1] }`, checks its input with `decodeTypeScriptApplicationSchema`, and decodes its own target options. Reuse mapped property names, operation types and named brand references. For CLI publication, start each artifact with the public `generatedFileHeader` from `@uncutsql/core` followed by a newline. The [multipart example](../apps/demo/examples/codegen/uncutsql.config.json) uses two profiles and both generator packages.

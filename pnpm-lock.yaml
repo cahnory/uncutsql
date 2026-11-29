@@ -197,12 +197,21 @@ importers:
         specifier: 4.1.4
         version: 4.1.4
     devDependencies:
+      '@effect/sql-sqlite-node':
+        specifier: 4.1.4
+        version: 4.1.4(effect@4.1.4)
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
       '@uncutsql/cli':
         specifier: workspace:*
         version: link:../../libs/cli
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
+      '@uncutsql/generator-effect':
+        specifier: workspace:*
+        version: link:../../libs/generator-effect
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
@@ -283,6 +292,22 @@ importers:
 
   libs/core:
     dependencies:
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
+  libs/generator-effect:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/typescript':
+        specifier: workspace:*
+        version: link:../typescript
       effect:
         specifier: 4.1.4
         version: 4.1.4
@@ -383,6 +408,11 @@ packages:
     peerDependencies:
       effect: ^4.1.4
       redis: '>=5.1.0 <7.0.0'
+
+  '@effect/sql-sqlite-node@4.1.4':
+    resolution: {integrity: sha512-vEB3Xv7TftvZscuyee8doM1rXr0Dle5jxpuvjaEBlZkGAsUt0YvGudnOfEvUHMicE8wEuDQfpjWXM1q9HjNKUA==}
+    peerDependencies:
+      effect: ^4.1.4
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -1573,6 +1603,10 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@effect/sql-sqlite-node@4.1.4(effect@4.1.4)':
+    dependencies:
+      effect: 4.1.4
 
   '@emnapi/core@2.0.0-beta.2':
     dependencies:

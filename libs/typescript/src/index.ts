@@ -1,3 +1,4 @@
+export { makeTypeScriptFileGenerator } from "./file-generator.ts";
 export { decodeTypeScriptApplicationSchema } from "./decode-schema.ts";
 export { createTypeScriptBrandIdentity } from "./brand.ts";
 export type { Brand, TypeScriptBrandSource } from "./brand.ts";
