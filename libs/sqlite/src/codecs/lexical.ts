@@ -1,14 +1,13 @@
 import type { Codec } from "@uncutsql/codec";
 
 import { frozen } from "../lexer/frozen.ts";
-import { sqliteLexicon } from "../lexer/lexicon.ts";
 import type { SqliteLexicon } from "../lexer/lexicon.ts";
 import { namedConstraintRules } from "../operators/named-constraint.ts";
 import type { NamedConstraintRules } from "../operators/named-constraint.ts";
 import { windowSyntax } from "../operators/window-keyword.ts";
 import type { WindowSyntax } from "../operators/window-keyword.ts";
 import { createRelationHeaders } from "./create-table-header.ts";
-import type { CreateHeaders, RelationKind } from "./create-table-header.ts";
+import type { CreateHeaders } from "./create-table-header.ts";
 import { foreignKeyClauseRule } from "./foreign-key-clause.ts";
 import type { ForeignKeyClause } from "./foreign-key-clause.ts";
 import { foreignKeyOptionRule } from "./foreign-key/action.ts";
@@ -84,32 +83,3 @@ const freezeEach = (values: readonly object[]): void => {
     frozen(value);
   }
 };
-
-/**
- * Transitional: SQLite's lexical rules, built once, for modules that do not yet
- * receive a lexical record. Removed once every factory takes the record.
- */
-export const defaultSqliteLexical: SqliteLexical = sqliteLexical(sqliteLexicon);
-
-export const {
-  collationName,
-  functionName,
-  identifier,
-  nameIdentifier,
-  qualifierName,
-  tableKeyColumnName,
-  typeWordName,
-} = defaultSqliteLexical.names;
-export const { startsWindowSyntax, windowKeyword } = defaultSqliteLexical.windowSyntax;
-export const { constraintEntry, constraintLabel, namedConstraint } =
-  defaultSqliteLexical.constraintLabels;
-export const { resultAlias, resultAliasAfter, sourceAlias } = defaultSqliteLexical.aliases;
-export const { baseWindowName, windowName, windowNameAfterKeyword } =
-  defaultSqliteLexical.windowNames;
-export const { foreignKeyClause, foreignKeyOption, indexedColumn, indexHint, tableReference } =
-  defaultSqliteLexical;
-export const createTableHeader = defaultSqliteLexical.createHeaders.TABLE;
-export const createRelationHeader = (kind: RelationKind) =>
-  defaultSqliteLexical.createHeaders[kind];
-export const { cast: columnType, columnDeclaration: columnDeclarationType } =
-  defaultSqliteLexical.typeNames;

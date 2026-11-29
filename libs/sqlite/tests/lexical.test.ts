@@ -8,12 +8,16 @@ import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import type { SqliteColumnConstraintMembers } from "../src/codecs/column-constraint.ts";
+import { createIndexBodyGrammar } from "../src/codecs/create-index.ts";
+import { createTriggerBodyGrammar } from "../src/codecs/create-trigger.ts";
+import { createViewBodyGrammar } from "../src/codecs/create-view.ts";
 import { expressionRule } from "../src/codecs/expression/expression-rule.ts";
 import type { ExpressionRules } from "../src/codecs/expression/expression-rule.ts";
 import { sqliteExpressionMembers } from "../src/codecs/expression/sqlite-members.ts";
 import type { Expression } from "../src/codecs/expression/types.ts";
-import { defaultSqliteLexical, sqliteLexical } from "../src/codecs/lexical.ts";
+import { sqliteLexical } from "../src/codecs/lexical.ts";
 import type { SqliteLexical } from "../src/codecs/lexical.ts";
+import { queryFamily } from "../src/codecs/query/query.ts";
 import type { SqliteTableConstraintMembers } from "../src/codecs/table-constraint.ts";
 import { grammar, sqliteGrammar } from "../src/grammar.ts";
 import type {
@@ -24,6 +28,7 @@ import type {
 import { contextualNameKeywords, keywords } from "../src/lexer/keywords.ts";
 import { sqliteLexicon } from "../src/lexer/lexicon.ts";
 import { trivia } from "../src/operators/trivia.ts";
+import { sqliteSchemaStatements } from "../src/schema-rule.ts";
 
 const accepts = (codec: Codec<string>, source: string): boolean =>
   Result.isSuccess(Effect.runSync(Effect.result(document(codec, trivia).decode(source))));
@@ -65,7 +70,7 @@ test("SQLite's word lists and default lexicon are frozen", () => {
 });
 
 test("the lexical record and its default are frozen", () => {
-  for (const lexical of [defaultSqliteLexical, sqliteLexical(sqliteLexicon)]) {
+  for (const lexical of [grammar.lexical, sqliteLexical(sqliteLexicon)]) {
     assert.ok(Object.isFrozen(lexical));
     for (const member of Object.values(lexical)) {
       assert.ok(Object.isFrozen(member));
@@ -83,7 +88,7 @@ test("a lexicon reserving a word rejects it bare in every name class and accepts
     assert.ok(accepts(codec, spell('"array"')), `${label} accepts a quoted array`);
     assert.ok(accepts(codec, spell("other")), `${label} accepts other names`);
   }
-  for (const [label, codec, spell] of nameClasses(defaultSqliteLexical)) {
+  for (const [label, codec, spell] of nameClasses(grammar.lexical)) {
     assert.ok(accepts(codec, spell("array")), `SQLite's ${label} accepts a bare array`);
   }
 });
@@ -98,7 +103,7 @@ test("a lexicon can release a reserved word", () => {
   for (const [label, codec, spell] of nameClasses(released)) {
     assert.ok(accepts(codec, spell("select")), `${label} accepts a released word`);
   }
-  for (const [label, codec, spell] of nameClasses(defaultSqliteLexical)) {
+  for (const [label, codec, spell] of nameClasses(grammar.lexical)) {
     assert.ok(!accepts(codec, spell("select")), `SQLite's ${label} rejects SELECT`);
     assert.ok(!accepts(codec, spell("table")), `SQLite's ${label} rejects TABLE`);
   }
@@ -122,6 +127,7 @@ test("mutating the lexicon's Sets after the call changes nothing", () => {
 });
 
 const sqliteRules: ExpressionRules<Expression> = {
+  lexical: grammar.lexical,
   members: sqliteExpressionMembers,
   query: grammar.query,
 };
@@ -134,11 +140,15 @@ const sqliteRules: ExpressionRules<Expression> = {
 const expressionOver = (lexical: SqliteLexical): Codec<Expression> =>
   expressionRule({ ...sqliteRules, lexical });
 
+/** A codec as a reader: any codec's `decode` is one. */
+interface Reader {
+  readonly decode: Codec<unknown>["decode"];
+}
+
 /** Whether `codec` reads the whole of `source`. */
-const decodes = (codec: Codec<Expression>, source: string): boolean => {
+const decodes = (codec: Reader, source: string): boolean => {
   try {
-    Effect.runSync(document(codec).decode(source));
-    return true;
+    return Effect.runSync(codec.decode({ offset: 0, source })).next.offset === source.length;
   } catch {
     return false;
   }
@@ -146,7 +156,7 @@ const decodes = (codec: Codec<Expression>, source: string): boolean => {
 
 test("sqliteExpressionMembers reads names, COLLATE, CAST and OVER from its lexical record", () => {
   const reserving = expressionOver(sqliteLexical(withLexicon((reserved) => reserved.add("ARRAY"))));
-  const sqlite = expressionOver(defaultSqliteLexical);
+  const sqlite = expressionOver(grammar.lexical);
   const cases: readonly (readonly [string, string, string])[] = [
     ["a column reference", "array + 1", '"array" + 1'],
     ["a column qualifier", "array.a", '"array".a'],
@@ -198,35 +208,125 @@ test("columnConstraints and tableConstraints receive the grammar's lexical recor
   assert.deepEqual(received, [instance.lexical, instance.lexical]);
 });
 
-test("the expression family, constraints and CREATE TABLE import no name codecs", () => {
-  const directory = `${import.meta.dirname}/../src/codecs/`;
-  const files = [
-    "over-clause.ts",
-    "column-definition/column-definition-rule.ts",
-    "create-table-statement/create-table-statement-rule.ts",
-    "table-definition/table-definition-rule.ts",
+const sourceDirectory = `${import.meta.dirname}/../src/`;
+
+/** The source files under `directory`, relative to `src/`. */
+const sourceFiles = (directory = ""): string[] => {
+  const files: string[] = [];
+  for (const entry of readdirSync(sourceDirectory + directory)) {
+    if (entry.endsWith(".ts")) {
+      files.push(directory + entry);
+    } else if (!entry.includes(".")) {
+      files.push(...sourceFiles(`${directory}${entry}/`));
+    }
+  }
+  return files;
+};
+const readSource = (file: string): string => readFileSync(sourceDirectory + file, "utf8");
+
+test("no grammar module imports name codecs except through the lexical record", () => {
+  // The modules whose values are name codecs or the factories of the record.
+  // An import spans lines up to its closing brace.
+  const nameModule =
+    /^import \{[^}]*\} from "[^"]*\/(?:lexical|identifier|window-name|type-name|named-constraint|alias|window-keyword|table-reference|create-table-header|foreign-key-clause|foreign-key\/action|indexed-column|index-hint)\.ts";$/m;
+  // The record and the name factories it calls.
+  const builders = ["codecs/lexical.ts", "codecs/query/alias.ts", "codecs/window-name.ts"];
+  const importers = sourceFiles().filter(
+    (file) => !builders.includes(file) && nameModule.test(readSource(file)),
+  );
+  // The assembly, which imports `sqliteLexical` only.
+  assert.deepEqual(importers, ["grammar.ts"]);
+  assert.equal(
+    nameModule.exec(readSource("grammar.ts"))?.[0],
+    'import { sqliteLexical } from "./codecs/lexical.ts";',
+  );
+});
+
+test("only grammar.ts calls sqliteLexical", () => {
+  const callers = sourceFiles().filter((file) => /\bsqliteLexical\(/.test(readSource(file)));
+  assert.deepEqual(callers, ["grammar.ts"]);
+  assert.match(readSource("grammar.ts"), /\brules\.sqliteLexical\(lexicon\)/);
+});
+
+/**
+ * Checks that `reserving` rejects each source with a bare `array` in place of
+ * `$`, and accepts it with a quoted one, and that `sqlite` accepts the bare
+ * spelling.
+ */
+const assertReservesArray = (sources: string[], reserving: Reader, sqlite: Reader) => {
+  for (const source of sources) {
+    const [before, after] = source.split("$");
+    const bare = `${before}array${after}`;
+    assert.ok(!decodes(reserving, bare), `rejects ${bare}`);
+    assert.ok(decodes(reserving, `${before}"array"${after}`), `accepts a quoted ${bare}`);
+    assert.ok(decodes(sqlite, bare), `SQLite accepts ${bare}`);
+  }
+};
+
+const arrayLexical = sqliteLexical(withLexicon((reserved) => reserved.add("ARRAY")));
+// The expression keeps SQLite's names: only the query positions follow the record.
+const arrayQueries = queryFamily(grammar.expression, arrayLexical).queries;
+
+test("queryFamily reads aliases, CTE names, qualifiers, index hints and windows from its record", () => {
+  const sources = [
+    "SELECT 1 FROM $",
+    "SELECT 1 FROM t $",
+    "SELECT 1 FROM t AS $",
+    "SELECT 1 $",
+    "SELECT 1 AS $",
+    "SELECT $.* FROM t",
+    "WITH $ AS (SELECT 1) SELECT 1",
+    "WITH c($) AS (SELECT 1) SELECT 1",
+    "SELECT 1 FROM a JOIN b USING ($)",
+    "SELECT 1 FROM t INDEXED BY $",
+    "SELECT 1 FROM t WINDOW $ AS ()",
+    "SELECT 1 FROM t WINDOW w AS ($)",
+    // A derived table reads its query from the same family.
+    "SELECT 1 FROM (SELECT 1 AS $)",
   ];
-  for (const family of ["expression", "column-constraint", "table-constraint"]) {
-    for (const file of readdirSync(directory + family)) {
-      files.push(`${family}/${file}`);
-    }
-  }
-  // Transitional: expressionRule defaults to SQLite's whole record.
-  const allowed =
-    'expression/expression-rule.ts: import { defaultSqliteLexical } from "../lexical.ts";';
-  for (const file of files) {
-    for (const line of readFileSync(directory + file, "utf8").split("\n")) {
-      if (
-        / from "[^"]*(?:lexical|identifier|window-name|type-name|named-constraint)\.ts"/.test(line)
-      ) {
-        // A multi-line import of these modules fails too: its last line is not `import type`.
-        assert.ok(
-          line.startsWith("import type {") || `${file}: ${line}` === allowed,
-          `${file}: ${line}`,
-        );
-      }
-    }
-  }
+  assertReservesArray(sources, arrayQueries.result, grammar.queries.result);
+  assertReservesArray(sources, arrayQueries.schema, grammar.queries.schema);
+  assertReservesArray(sources, arrayQueries.cte, grammar.queries.cte);
+  assertReservesArray(sources, arrayQueries["from-subquery"], grammar.queries["from-subquery"]);
+});
+
+test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record", () => {
+  const reserving = sqliteSchemaStatements({
+    expression: grammar.expression,
+    lexical: arrayLexical,
+    queries: arrayQueries,
+  });
+  // SQLite's side: the statements of the default grammar's codec modules.
+  assertReservesArray(
+    ["CREATE INDEX $ ON t (a)", "CREATE INDEX $.i ON t (a)", "CREATE INDEX i ON $ (a)"],
+    reserving.createIndexBody,
+    createIndexBodyGrammar,
+  );
+  assertReservesArray(
+    [
+      "CREATE VIEW $ AS SELECT 1",
+      "CREATE TEMP VIEW $.v AS SELECT 1",
+      "CREATE VIEW v ($) AS SELECT 1",
+      "CREATE VIEW v AS SELECT 1 $",
+    ],
+    reserving.createViewBody,
+    createViewBodyGrammar,
+  );
+  assertReservesArray(
+    [
+      "CREATE TRIGGER $ INSERT ON t BEGIN SELECT 1; END",
+      "CREATE TRIGGER tr INSERT ON $ BEGIN SELECT 1; END",
+      "CREATE TRIGGER tr UPDATE OF $ ON t BEGIN SELECT 1; END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN INSERT INTO $ VALUES (1); END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN INSERT INTO t ($) VALUES (1); END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN UPDATE $ SET a = 1; END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN UPDATE t SET $ = 1; END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN DELETE FROM $; END",
+      "CREATE TRIGGER tr INSERT ON t BEGIN SELECT 1 $; END",
+    ],
+    reserving.createTriggerBody,
+    createTriggerBodyGrammar,
+  );
 });
 
 test("operators/ imports nothing from codecs/", () => {

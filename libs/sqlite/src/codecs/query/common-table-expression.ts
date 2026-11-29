@@ -5,11 +5,13 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { nameIdentifier } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { CommonTableExpression, Query } from "./types.ts";
 
+/** Builds a common table expression, whose names are read from `lexical`. */
 export const commonTableExpression = <Self>(
   query: Codec<Query<Self>>,
+  { names: { nameIdentifier } }: SqliteLexical,
 ): Codec<CommonTableExpression<Self>> =>
   transform(
     struct(

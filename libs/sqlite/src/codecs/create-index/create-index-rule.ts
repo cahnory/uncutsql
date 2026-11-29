@@ -7,7 +7,7 @@ import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier, tableReference } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 
 /** An index term over the expression type `Self`, SQLite's `Expression` by default. */
 export interface IndexTerm<Self extends ExpressionNode = Expression> {
@@ -41,9 +41,13 @@ export const indexTermRule = <Self extends ExpressionNode>(
     }),
   });
 
-/** Builds CREATE INDEX without its terminator, over its term and WHERE expression. */
+/**
+ * Builds CREATE INDEX without its terminator, over its term and WHERE
+ * expression. The index and table names are read from `lexical`.
+ */
 export const createIndexBodyRule = <Self extends ExpressionNode>(
   expression: Codec<Self>,
+  { names: { nameIdentifier }, tableReference }: SqliteLexical,
   indexTerm: Codec<IndexTerm<Self>> = indexTermRule(expression),
 ): Codec<CreateIndex<Self>> =>
   prefixed(

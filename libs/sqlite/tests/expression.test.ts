@@ -13,6 +13,7 @@ import {
   blobLiteral,
   expression,
   expressionRule,
+  grammar,
   numericLiteral,
   sqlExpression,
   sqliteExpressionMembers,
@@ -380,11 +381,12 @@ test("expressionRule builds the published expression from its member record", ()
   let builds = 0;
   const assembled: Codec<Expression> = lazy(() =>
     expressionRule({
+      lexical: grammar.lexical,
       members: (context) => {
         builds++;
         return sqliteExpressionMembers(context);
       },
-      query: lazy(() => query(assembled)),
+      query: lazy(() => query(assembled, grammar.lexical)),
     }),
   );
   const codec = document(assembled);
@@ -431,7 +433,13 @@ test("subquery, EXISTS, IN and parenthesized forms use the injected query", () =
     decode: (): Query => marker,
     encode: (_value: Query): "QUERY" => "QUERY",
   });
-  const codec = document(expressionRule({ members: sqliteExpressionMembers, query: stub }));
+  const codec = document(
+    expressionRule({
+      lexical: grammar.lexical,
+      members: sqliteExpressionMembers,
+      query: stub,
+    }),
+  );
   const one: Expression = { _tag: "NumericLiteral", value: "1" };
   const cases: readonly (readonly [string, Expression])[] = [
     ["(QUERY)", { _tag: "SubqueryExpression", query: marker }],

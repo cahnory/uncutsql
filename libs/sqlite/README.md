@@ -295,6 +295,42 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
 - **Why:** constraints and CREATE TABLE follow the grammar's lexical record, so
   a derived lexicon (ADR 0002, Decision 7) reaches them.
 
+### Query, INDEX, VIEW and TRIGGER factories take the lexical record (DIA-03-9)
+
+- **Export:** `sqliteSchemaStatements`, `SqliteStatementSources`,
+  `expressionRule`, `expressionFamily` and `ExpressionRules` from `index.ts`;
+  `createIndexBodyRule`, `createViewBodyRule`, `createTriggerBodyRule`,
+  `triggerActionRule` and `TriggerRules` from their `codecs/` modules;
+  `SqliteGrammarRules` (its `QueryRules` members).
+- **Old:** `SqliteStatementSources` held `expression` and `queries`.
+  `createIndexBodyRule(expression, indexTerm?)`, `createViewBodyRule(query)`,
+  `createTriggerBodyRule(expression, triggerAction)` and
+  `triggerActionRule({ expression, select })` read index, view, trigger, table
+  and column names from SQLite's fixed names. `ExpressionRules.lexical` was
+  optional and defaulted to SQLite's record. The query factories of
+  `SqliteGrammarRules` were `fromClause(expression, source)`,
+  `tableSource(expression, nested)`, `selectCore(expression, context, from)` and
+  `query(expression, parts)`, over SQLite's fixed names.
+- **New:** `SqliteStatementSources` also requires `lexical: SqliteLexical`; a
+  grammar still satisfies it, so `sqliteSchemaStatements(grammar)` is
+  unchanged. The rules are
+  `createIndexBodyRule(expression, lexical, indexTerm?)`,
+  `createViewBodyRule(query, lexical)`,
+  `createTriggerBodyRule(expression, triggerAction, lexical)` and
+  `triggerActionRule({ expression, lexical, select })`; the VIEW and TRIGGER
+  headers are `lexical.createHeaders.VIEW` and `.TRIGGER`.
+  `ExpressionRules.lexical` is required. Each query factory of
+  `SqliteGrammarRules` takes the grammar's `lexical` as an extra last argument,
+  and reads aliases, qualifiers, CTE and USING names, index hints and window
+  names from it.
+- **Migration:** pass the grammar's record (`grammar.lexical` for SQLite) to
+  these factories and to `expressionRule`/`expressionFamily`. An
+  `instrumentRules` wrapper of `fromClause`, `tableSource`, `selectCore` or
+  `query` must forward the last argument.
+- **Why:** queries and the INDEX, VIEW and TRIGGER statements follow the
+  grammar's lexical record, so a derived lexicon (ADR 0002, Decision 7) reaches
+  every name. No module-level default record remains.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).

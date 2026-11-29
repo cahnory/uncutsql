@@ -330,7 +330,7 @@ const assemble = <
     }),
   );
   const expression: Codec<Self> = lazy(() => family().expression);
-  const { queries } = queryFamily(expression, rules);
+  const { queries } = queryFamily(expression, lexical, rules);
   const expressions: ExpressionGrammar<Self> = {
     constancy: (value) => family().constancy(value),
     expression,
@@ -351,8 +351,9 @@ const assemble = <
     lexical,
     tableConstraint,
   });
-  // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression and queries.
-  const statements = sqliteSchemaStatements({ expression, queries });
+  // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression,
+  // queries and lexical record.
+  const statements = sqliteSchemaStatements({ expression, lexical, queries });
   const createTableStatementBodyGrammar = createTableStatementBodyRule({
     createTableAs: statements.createTableAs,
     lexical,

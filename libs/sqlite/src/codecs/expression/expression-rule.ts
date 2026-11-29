@@ -4,7 +4,6 @@ import { EncodeError, make, mergeErrors, optional, parseError } from "@uncutsql/
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../operators/trivia.ts";
-import { defaultSqliteLexical } from "../lexical.ts";
 import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 import type {
@@ -21,10 +20,10 @@ import type { ExpressionAt, ExpressionNode } from "./types.ts";
 
 export interface ExpressionRules<Self extends ExpressionNode> {
   /**
-   * The lexical record that the members read their names from. Transitional:
-   * defaults to SQLite's record. A grammar passes the record of its lexicon.
+   * The lexical record that the members read their names from. A grammar
+   * passes the record of its lexicon; SQLite's is `grammar.lexical`.
    */
-  readonly lexical?: SqliteLexical;
+  readonly lexical: SqliteLexical;
   /**
    * Builds the member record: the primary forms and the infix forms. It runs once
    * per factory call and receives the expression at each precedence.
@@ -200,7 +199,7 @@ export const expressionFamily = <Self extends ExpressionNode>(
   const all = rules.members({
     at,
     constancy,
-    lexical: rules.lexical ?? defaultSqliteLexical,
+    lexical: rules.lexical,
     query: rules.query,
   });
   // The same record seen two ways: by node tag, and by infix continuation.

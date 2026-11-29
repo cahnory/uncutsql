@@ -11,15 +11,20 @@ import {
 } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import type { SqliteLexical } from "../lexical.ts";
 import { joinConstraint } from "./join-constraint.ts";
 import { joinOperator } from "./join-operator.ts";
 import type { FromClause, JoinedSource, TableSource } from "./types.ts";
 
 const isJoined = <Self>(value: FromClause<Self>): value is JoinedSource<Self> => "_tag" in value;
-/** Builds a FROM clause whose head and joined sources are read by `source`. */
+/**
+ * Builds a FROM clause whose head and joined sources are read by `source`.
+ * USING reads its column names from `lexical`.
+ */
 export const fromClause = <Self>(
   expression: Codec<Self>,
   source: Codec<TableSource<Self>>,
+  lexical: SqliteLexical,
 ): Codec<FromClause<Self>> => {
   const syntax = transform(
     struct(
@@ -30,7 +35,7 @@ export const fromClause = <Self>(
             {
               operator: joinOperator,
               right: source,
-              constraint: optional(joinConstraint(expression)),
+              constraint: optional(joinConstraint(expression, lexical)),
             },
             " ",
           ),

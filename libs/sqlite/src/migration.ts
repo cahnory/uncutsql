@@ -10,10 +10,10 @@ import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Expression } from "./codecs/expression.ts";
-import { identifier } from "./codecs/lexical.ts";
 import { columnDefinition, createTable } from "./create-table.ts";
 import type { ColumnDefinition, CreateTable } from "./create-table.ts";
 import { tablesFromDatabaseSchema } from "./database.ts";
+import { grammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema } from "./indexes.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
@@ -82,6 +82,9 @@ export interface MigrationPlan {
   readonly operations: readonly MigrationOperation[];
   readonly warnings: readonly MigrationWarning[];
 }
+
+/** Writes names as the default grammar does. */
+const { identifier } = grammar.lexical.names;
 
 const references = (table: CreateTable): readonly TableIdentity[] => {
   const schema = tableIdentity(table).schema;

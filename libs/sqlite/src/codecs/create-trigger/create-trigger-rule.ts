@@ -16,7 +16,7 @@ import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { createRelationHeader, nameIdentifier, tableReference } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { TableReference } from "../table-reference.ts";
 import type { TriggerAction } from "./trigger-action-rule.ts";
 
@@ -44,38 +44,43 @@ const simpleEvent = <const Tag extends "INSERT" | "DELETE">(tag: Tag) =>
     decode: () => ({ _tag: tag }),
     encode: (_event: { readonly _tag: Tag }) => undefined,
   });
-const event = taggedUnion({
-  INSERT: simpleEvent("INSERT"),
-  DELETE: simpleEvent("DELETE"),
-  UPDATE: transform(
-    prefixed(
-      keyword("UPDATE"),
-      optional(
-        prefixed(
-          keyword("OF"),
-          repeat(nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
-          " ",
+const insertEvent = simpleEvent("INSERT");
+const deleteEvent = simpleEvent("DELETE");
+/** The event of a trigger. UPDATE OF reads its column names with `name`. */
+const triggerEvent = (name: Codec<string>): Codec<TriggerEvent> =>
+  taggedUnion({
+    INSERT: insertEvent,
+    DELETE: deleteEvent,
+    UPDATE: transform(
+      prefixed(
+        keyword("UPDATE"),
+        optional(
+          prefixed(keyword("OF"), repeat(name, { min: 1, separator: punctuation(",", ", ") }), " "),
         ),
+        " ",
       ),
-      " ",
+      {
+        decode: (columns) => ({ _tag: "UPDATE" as const, columns }),
+        encode: (value: { readonly columns: readonly string[] | undefined }) => value.columns,
+      },
     ),
-    {
-      decode: (columns) => ({ _tag: "UPDATE" as const, columns }),
-      encode: (value) => value.columns,
-    },
-  ),
-});
+  });
 
-/** Builds CREATE TRIGGER without its terminator, over its WHEN expression and actions. */
+/**
+ * Builds CREATE TRIGGER without its terminator, over its WHEN expression and
+ * actions. The header, the UPDATE OF columns and the target table are read
+ * from `lexical`.
+ */
 export const createTriggerBodyRule = <Self extends ExpressionNode>(
   expression: Codec<Self>,
   triggerAction: Codec<TriggerAction<Self>>,
+  { createHeaders, names: { nameIdentifier }, tableReference }: SqliteLexical,
 ): Codec<CreateTrigger<Self>> => {
   const syntax = struct(
     {
-      header: createRelationHeader("TRIGGER"),
+      header: createHeaders.TRIGGER,
       timing: optional(keywordChoice(["BEFORE", "AFTER", "INSTEAD OF"])),
-      event,
+      event: triggerEvent(nameIdentifier),
       target: prefixed(keyword("ON"), tableReference, " "),
       forEachRow: flag(keywordSequence(["FOR", "EACH", "ROW"])),
       when: optional(prefixed(keyword("WHEN"), expression, " ")),

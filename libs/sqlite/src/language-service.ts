@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { SourceNode } from "@uncutsql/codec";
 
-import { nameIdentifier } from "./codecs/lexical.ts";
+import { grammar } from "./grammar.ts";
 import { uppercaseAscii } from "./lexer/characters.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";
@@ -49,7 +49,8 @@ export function analyzeSchema(source: string): SchemaDocument {
     return document;
   }
   const nameOf = (node: SourceNode) =>
-    Effect.runSync(nameIdentifier.decode({ offset: node.start, source })).value;
+    Effect.runSync(grammar.lexical.names.nameIdentifier.decode({ offset: node.start, source }))
+      .value;
   for (const [index, statement] of parsed.success.value.entries()) {
     const node = parsed.success.sourceMap[index]!;
     const header = node.children.find((child) => child.kind === "TableReference")!;

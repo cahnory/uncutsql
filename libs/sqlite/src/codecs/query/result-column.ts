@@ -16,7 +16,7 @@ import type { Codec } from "@uncutsql/codec";
 import { lexeme } from "../../operators/lexeme.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { skipSqliteTrivia } from "../../operators/trivia.ts";
-import { qualifierName, resultAlias, resultAliasAfter } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { ResultColumn } from "./types.ts";
 
 export type ResultColumnContext = "result" | "from-subquery" | "cte" | "schema";
@@ -85,9 +85,11 @@ const derivesColumnName = (expression: unknown, unwrapLikelihood: boolean): bool
   return false;
 };
 
+/** Builds a result column. Its qualifier and alias are read from `lexical`. */
 export const resultColumn = <Self>(
   expression: Codec<Self>,
   context: ResultColumnContext,
+  { aliases: { resultAlias, resultAliasAfter }, names: { qualifierName } }: SqliteLexical,
 ): Codec<ResultColumn<Self>> => {
   const derivesNames = context !== "result";
   const unwrapLikelihood = context === "schema";

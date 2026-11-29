@@ -395,3 +395,24 @@ After DIA-03-8, check time is the median of three sequential runs (0.95, 1.00, 1
 The source change costs +2 instantiations overall (`src` only: 63,894, +6 on 63,888). The compile-only hook-arity checks cost nothing. The remaining +23 come from the new hook and boundary tests. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations are under the G2 ceiling by 147.**
+
+### DIA-03-9: query family and INDEX/VIEW/TRIGGER on the lexical record
+
+Slice 6 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). The query factories take the lexical record as their last argument: `selectCore` (window names, the WINDOW keyword, `windowDefinition`), `resultColumn` (qualifier, result aliases), `fromClause` and `joinConstraint` (USING columns), `tableSource` (table target, source alias, index hint), `queryRule`, `withClause` and `commonTableExpression` (CTE names and columns). `queryFamily(expression, lexical, rules?)` passes it to each `QueryRules` factory. `createIndexBodyRule(expression, lexical, indexTerm?)`, `createViewBodyRule(query, lexical)`, `createTriggerBodyRule(expression, triggerAction, lexical)` and `TriggerRules.lexical` read names, table references and the VIEW and TRIGGER headers from the record, and `SqliteStatementSources` carries it into `sqliteSchemaStatements` (a grammar is still a valid argument). `ExpressionRules.lexical` is required. The transitional `defaultSqliteLexical` and its re-exported names are deleted; `language-service.ts`, `migration.ts` and `rebuild.ts` read `grammar.lexical.names`. Boundary tests in `tests/lexical.test.ts` check that `grammar.ts` is the only source module that imports a name codec module (it imports `sqliteLexical`) and the only one that calls `sqliteLexical`. Propagation tests build a query family and the three statements over a record that reserves ARRAY.
+
+The propagation tests first cost about 1,150 instantiations, which put the total at 94,839, 1,050 over the ceiling. A recursive `readdirSync` with options and `String.prototype.matchAll` cost about 800 (as in DIA-03-5); the boundary tests now recurse with plain `readdirSync(path)` and test a multi-line regular expression, for 2 instantiations. Reading through `document(codec)` with a generic helper and tables of `[label, (name) => source]` tuples cost about 290 more; the tests now read with `codec.decode` through a non-generic `Reader` interface (a `decode` member only) and use template strings with a `$` placeholder.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-8 (`3257916`, recorded) | After DIA-03-9 | Change vs DIA-03-8 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -----------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                         46,493 |         46,576 | +83 (+0.2 %)       | +41.8 %              | —         |
+| Instantiations |     62,526 |      88,190 |                         93,642 |         93,629 | −13 (−0.01 %)      | +49.7 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                         1.00 s |         0.95 s | −5 %               | +34 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |                         1.73 s |         1.67 s | −0.06 s            | +4 %                 | —         |
+
+After DIA-03-9, times are the median of five sequential runs: check time 0.92–1.00 s, total time 1.65–1.88 s. `3257916` was not re-measured in this session (the runner does not allow reverting the worktree), so the check-time comparison crosses sessions. Instantiation counts are deterministic.
+
+With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 63,894 at `3257916` (recorded) to 63,809 (26,810 types), −85. The tests account for 29,820 instead of 29,748 (+72): the propagation and boundary tests, and the explicit `lexical` that `tests/expression.test.ts` now passes to `expressionRule` and `query`. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are under the G2 ceiling by 160.**

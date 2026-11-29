@@ -7,23 +7,24 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import {
-  defaultSqliteLexical,
-  windowKeyword,
-  windowName,
-  windowNameAfterKeyword,
-} from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import { windowDefinition } from "../over-clause.ts";
 import { resultColumn } from "./result-column.ts";
 import type { ResultColumnContext } from "./result-column.ts";
 import type { FromClause, SelectCore } from "./types.ts";
 
-/** Builds a SELECT core. `from` is the FROM clause of the assembly. */
+/**
+ * Builds a SELECT core. `from` is the FROM clause of the assembly. Result
+ * aliases, the WINDOW keyword and window names are read from `lexical`.
+ */
 export const selectCore = <Self>(
   expression: Codec<Self>,
   context: ResultColumnContext,
   from: Codec<FromClause<Self>>,
+  lexical: SqliteLexical,
 ): Codec<SelectCore<Self>> => {
+  const { windowName, windowNameAfterKeyword } = lexical.windowNames;
+  const { windowKeyword } = lexical.windowSyntax;
   const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
   const clause = <A>(words: readonly string[], codec: Codec<A>) =>
     optional(prefixed(keywordSequence(words), codec, " "));
@@ -31,11 +32,7 @@ export const selectCore = <Self>(
     struct(
       {
         name: windowName,
-        definition: prefixed(
-          keyword("AS"),
-          windowDefinition(expression, defaultSqliteLexical),
-          " ",
-        ),
+        definition: prefixed(keyword("AS"), windowDefinition(expression, lexical), " "),
       },
       " ",
     ),
@@ -58,7 +55,7 @@ export const selectCore = <Self>(
         struct(
           {
             modifier: optional(keywordChoice(["DISTINCT", "ALL"])),
-            columns: list(resultColumn(expression, context)),
+            columns: list(resultColumn(expression, context, lexical)),
             from: clause(["FROM"], from),
             where: clause(["WHERE"], expression),
             groupBy: clause(["GROUP", "BY"], list(expression)),

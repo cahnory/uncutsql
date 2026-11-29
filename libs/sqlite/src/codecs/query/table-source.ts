@@ -13,7 +13,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { inTableTarget } from "../expression/in-table-target.ts";
-import { defaultSqliteLexical, indexHint, sourceAlias } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { FromClause, Query, TableSource } from "./types.ts";
 
 /** What a parenthesized source contains. Both close a recursion knot. */
@@ -27,13 +27,17 @@ export interface NestedSources<Self> {
 /**
  * Builds a table source. The nested query and FROM clause are parameters: the
  * assembly passes its own instances, so reading or writing builds nothing.
+ * Table names, aliases and index hints are read from `lexical`.
  */
 export const tableSource = <Self>(
   expression: Codec<Self>,
   { from: nestedSources, query: nestedQuery }: NestedSources<Self>,
+  lexical: SqliteLexical,
 ): Codec<TableSource<Self>> => {
+  const { sourceAlias } = lexical.aliases;
+  const { indexHint } = lexical;
   const target = taggedUnion({
-    Table: transform(inTableTarget(expression, defaultSqliteLexical), {
+    Table: transform(inTableTarget(expression, lexical), {
       decode: (target) => ({ _tag: "Table" as const, target }),
       encode: (value) => value.target,
     }),

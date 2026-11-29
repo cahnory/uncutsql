@@ -3,10 +3,14 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import { commonTableExpression } from "./common-table-expression.ts";
 import type { Query, WithClause } from "./types.ts";
 
-export const withClause = <Self>(query: Codec<Query<Self>>): Codec<WithClause<Self>> =>
+export const withClause = <Self>(
+  query: Codec<Query<Self>>,
+  lexical: SqliteLexical,
+): Codec<WithClause<Self>> =>
   transform(
     prefixed(
       keyword("WITH"),
@@ -18,7 +22,7 @@ export const withClause = <Self>(query: Codec<Query<Self>>): Codec<WithClause<Se
               encode: (_value: true) => undefined,
             }),
           ),
-          expressions: repeat(commonTableExpression(query), {
+          expressions: repeat(commonTableExpression(query, lexical), {
             min: 1,
             separator: punctuation(",", ", "),
           }),

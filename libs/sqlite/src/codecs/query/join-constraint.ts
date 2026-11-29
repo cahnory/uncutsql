@@ -4,10 +4,14 @@ import type { Codec } from "@uncutsql/codec";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { nameIdentifier } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { JoinConstraint } from "./types.ts";
 
-export const joinConstraint = <Self>(expression: Codec<Self>): Codec<JoinConstraint<Self>> =>
+/** Builds ON or USING. USING reads its column names from `lexical`. */
+export const joinConstraint = <Self>(
+  expression: Codec<Self>,
+  { names: { nameIdentifier } }: SqliteLexical,
+): Codec<JoinConstraint<Self>> =>
   taggedUnion({
     On: transform(prefixed(keyword("ON"), expression, " "), {
       decode: (expression) => ({ _tag: "On" as const, expression }),

@@ -19,6 +19,7 @@ import { frozen } from "../../lexer/frozen.ts";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { punctuation } from "../../operators/punctuation.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import { orderingTerm } from "../ordering-term.ts";
 import { fromClause } from "./from-clause.ts";
 import { limitClause } from "./limit-clause.ts";
@@ -40,11 +41,13 @@ export interface QueryParts<Self> {
 /**
  * Builds a query: an optional WITH clause, then SELECT or VALUES cores joined by
  * compound operators, then ORDER BY and LIMIT. Its parts are parameters, so
- * reading or writing a nested query builds nothing.
+ * reading or writing a nested query builds nothing. Common table expression
+ * names are read from `lexical`.
  */
 export const queryRule = <Self>(
   expression: Codec<Self>,
   { cte, select }: QueryParts<Self>,
+  lexical: SqliteLexical,
 ): Codec<Query<Self>> => {
   const core = taggedUnion({
     SelectQuery: select,
@@ -52,7 +55,7 @@ export const queryRule = <Self>(
   });
   const syntax = struct(
     {
-      with: optional(withClause(cte)),
+      with: optional(withClause(cte, lexical)),
       head: core,
       rest: repeat(
         struct(
@@ -154,7 +157,10 @@ export const queryRule = <Self>(
   });
 };
 
-/** The query-family rule factories that an assembly calls. */
+/**
+ * The query-family rule factories that an assembly calls. Each receives the
+ * assembly's lexical record as its last argument.
+ */
 export interface QueryRules {
   readonly fromClause: typeof fromClause;
   readonly query: typeof queryRule;
@@ -181,24 +187,39 @@ export interface QueryFamily<Self> {
  * FROM clause. Every factory runs here, once. `lazy` is used only where a rule
  * contains itself: a grouped source contains a FROM clause, and a derived table
  * or a common table expression contains a query. Its memo belongs to this call.
+ * Every name is read from `lexical`.
  */
 export const queryFamily = <Self>(
   expression: Codec<Self>,
+  lexical: SqliteLexical,
   rules: QueryRules = queryRules,
 ): QueryFamily<Self> => {
   const from: Codec<FromClause<Self>> = rules.fromClause(
     expression,
-    rules.tableSource(expression, {
-      from: lazy(() => from),
-      query: lazy(() => queries["from-subquery"]),
-    }),
+    rules.tableSource(
+      expression,
+      {
+        from: lazy(() => from),
+        query: lazy(() => queries["from-subquery"]),
+      },
+      lexical,
+    ),
+    lexical,
   );
-  const cte: Codec<Query<Self>> = rules.query(expression, {
-    cte: lazy(() => cte),
-    select: rules.selectCore(expression, "cte", from),
-  });
+  const cte: Codec<Query<Self>> = rules.query(
+    expression,
+    {
+      cte: lazy(() => cte),
+      select: rules.selectCore(expression, "cte", from, lexical),
+    },
+    lexical,
+  );
   const queryIn = (context: ResultColumnContext): Codec<Query<Self>> =>
-    rules.query(expression, { cte, select: rules.selectCore(expression, context, from) });
+    rules.query(
+      expression,
+      { cte, select: rules.selectCore(expression, context, from, lexical) },
+      lexical,
+    );
   const queries = frozen({
     cte,
     "from-subquery": queryIn("from-subquery"),
@@ -209,11 +230,13 @@ export const queryFamily = <Self>(
 };
 
 /**
- * The query over `expression` in `context`. Each call builds a query family for
- * its expression. Grammars call `queryFamily` once instead, and the SQLite
- * statement codecs use the default grammar's queries.
+ * The query over `expression` in `context`, with names from `lexical`. Each
+ * call builds a query family for its expression. Grammars call `queryFamily`
+ * once instead, and the SQLite statement codecs use the default grammar's
+ * queries.
  */
 export const query = <Self>(
   expression: Codec<Self>,
+  lexical: SqliteLexical,
   context: ResultColumnContext = "result",
-): Codec<Query<Self>> => queryFamily(expression).queries[context];
+): Codec<Query<Self>> => queryFamily(expression, lexical).queries[context];

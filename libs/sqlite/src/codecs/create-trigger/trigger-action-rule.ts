@@ -7,12 +7,14 @@ import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { nameIdentifier } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 
 /** The rules a trigger body is built from, over the expression type `Self`. */
 export interface TriggerRules<Self extends ExpressionNode = Expression> {
   readonly expression: Codec<Self>;
+  /** The lexical record that table and column names are read from. */
+  readonly lexical: SqliteLexical;
   /** The query of a SELECT action, and of the source of an INSERT action. */
   readonly select: Codec<Query<Self>>;
 }
@@ -77,6 +79,9 @@ const action = <const Tag extends string, A>(tag: Tag, syntax: Codec<A>) =>
 /** Builds a statement of a trigger body. */
 export const triggerActionRule = <Self extends ExpressionNode>({
   expression,
+  lexical: {
+    names: { nameIdentifier },
+  },
   select,
 }: TriggerRules<Self>): Codec<TriggerAction<Self>> => {
   const where = optional(prefixed(keyword("WHERE"), expression, " "));

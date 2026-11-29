@@ -14,6 +14,7 @@ import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.t
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
+import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
@@ -42,24 +43,31 @@ export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression
   readonly createViewBody: Codec<CreateView<Self>>;
 }
 
-/** The expression and queries that {@link sqliteSchemaStatements} reads. */
+/**
+ * The expression, queries and lexical record that
+ * {@link sqliteSchemaStatements} reads. A grammar is one.
+ */
 export interface SqliteStatementSources<Self extends ExpressionNode = Expression> {
   readonly expression: Codec<Self>;
+  /** The names, table references and CREATE headers of the statements. */
+  readonly lexical: SqliteLexical;
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
 }
 
-/** Builds the SQLite statements over a grammar's expression and its queries. */
+/** Builds the SQLite statements over a grammar's expression, queries and lexical record. */
 export const sqliteSchemaStatements = <Self extends ExpressionNode>({
   expression,
+  lexical,
   queries,
 }: SqliteStatementSources<Self>): SqliteSchemaStatements<Self> => ({
-  createIndexBody: createIndexBodyRule(expression),
+  createIndexBody: createIndexBodyRule(expression, lexical),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
     expression,
-    triggerActionRule({ expression, select: queries.result }),
+    triggerActionRule({ expression, lexical, select: queries.result }),
+    lexical,
   ),
-  createViewBody: createViewBodyRule(queries.schema),
+  createViewBody: createViewBodyRule(queries.schema, lexical),
 });
 
 /** The rules a schema statement is built from. */
