@@ -1,6 +1,6 @@
 # ADR 0002 — Multi-dialect grammar composition
 
-**Accepted for design, pending the DIA-02 decision gate.** The [multi-dialect roadmap](../ROADMAP.dialects.md) owns implementation status. This decision is based on the source at `d9e2ab3`, the [dialect source audit](dialects-audit.md) and the [performance baseline](dialects-baseline.md). Effect stays the runtime foundation. This ADR does not reopen that decision.
+**Accepted. The DIA-02 decision gate passed on 2026-11-29** (all of G1–G7 hold; measurements and pass/fail table in the [DIA-02 notes](dialects-poc.md#dia-02-decision-gate)). The [multi-dialect roadmap](../ROADMAP.dialects.md) owns implementation status. This decision is based on the source at `d9e2ab3`, the [dialect source audit](dialects-audit.md) and the [performance baseline](dialects-baseline.md). Effect stays the runtime foundation. This ADR does not reopen that decision.
 
 ## Context
 
@@ -138,6 +138,13 @@ DIA-03 proceeds only if every criterion holds. Otherwise this ADR is revised, re
 | G5  | Coexistence     | The coexistence test of Decision 5 passes.                                                                                                                                                                                                                                                                                         |
 | G6  | Runtime         | Demo rows: the sum of parse medians and the sum of format medians are each at most +10%, and no single demo median exceeds +25%. Synthetic 25 tables (3 runs): parse and format medians at most +15%. Building one assembly costs at most 10 ms median over 30 runs. Larger deviations require an explanation and an ADR revision. |
 | G7  | Boundaries      | `pnpm check` passes, including `scripts/check-codegen-boundaries.ts`. No SQLite production module references the mini-dialect, and no package gains a dependency.                                                                                                                                                                  |
+
+**Gate outcome (2026-11-29): go.** Every criterion holds; see the [gate record](dialects-poc.md#dia-02-decision-gate). Points recorded there for DIA-03:
+
+- G2: instantiations +41.0 % and check time +46.5 % (median of five runs, noisy). The margin is small, so DIA-03 re-measures as it converts more rules. `createTableStatement` is a document, to which `Value<>` does not apply; the hover check reads its decoded type and `Value<typeof mini.createTableStatementGrammar>`, which resolve to named types.
+- G1: three redundant explicit `<Members>` arguments forward an enclosing type parameter and can be removed. The mini fixture states its recursion self type as `PrimaryExpressionsOverride<MiniExpression>` instead of `sqliteGrammar<MiniExpression>(…)` (Decision 2's form keeps SQLite's constraint type).
+- G4: nine existing tests replaced the internal `defaultColumnConstraint` import with `grammar.columnConstraints.Default`; their inputs and assertions are unchanged.
+- G6: runtime improved (demo parse −41.7 %, synthetic parse −47.7 %), and building one assembly takes about 0.3 ms.
 
 ## Proof of concept (DIA-02)
 

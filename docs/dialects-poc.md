@@ -1,6 +1,6 @@
 # DIA-02 rule composition proof of concept — notes
 
-Notes for the DIA-02 change in [ADR 0002](adr-0002-multi-dialect-grammar-composition.md). The go/no-go criteria are in that ADR's "DIA-02 go/no-go criteria" section. This file records the measurements taken before the change so the after-change figures can be compared on the same machine.
+Notes for the DIA-02 change in [ADR 0002](adr-0002-multi-dialect-grammar-composition.md). The go/no-go criteria are in that ADR's "DIA-02 go/no-go criteria" section. This file records the measurements taken before the change so the after-change figures can be compared on the same machine, and the [decision gate](#dia-02-decision-gate) outcome.
 
 ## Pre-change measurements
 
@@ -161,3 +161,83 @@ Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
 | format (encode) |      35.502 |    36.678 | −13.0 %                         |
 
 Expression codecs are now built once per grammar instead of on every primary read. Where the remaining parse time goes was not profiled.
+
+## DIA-02 decision gate
+
+Post-change measurements for the go/no-go criteria of ADR 0002, taken after DIA-02-7 (`a82eb02`, clean tree apart from the new assembly benchmark) on the same machine as the pre-change figures: Apple M1 Pro (10 logical cores), macOS Darwin 25.6.0 arm64, Node v24.22.3, TypeScript 5.9.3. Runtime and type-check deltas are against "[Pre-change measurements with the `ParseError` fix](#pre-change-measurements-with-the-parseerror-fix)", the only pre-change rows comparable with code that includes `b87a5a1`.
+
+### Type-check cost (G2)
+
+Command: `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/sqlite` (the same TypeScript through `pnpm exec`). The figures include the tests, the compile-only checks and the mini-dialect fixture.
+
+| Metric         | Pre-change | Post-change | Change            | Threshold |
+| -------------- | ---------: | ----------: | ----------------- | --------- |
+| Types          |     32,849 |      44,346 | +11,497 (+35.0 %) | —         |
+| Instantiations |     62,526 |      88,190 | +25,664 (+41.0 %) | ≤ +50 %   |
+| Check time     |     0.71 s |      1.04 s | +0.33 s (+46.5 %) | ≤ +50 %   |
+| Total time     |     1.60 s |      2.05 s | +0.45 s (+28 %)   | —         |
+
+Instantiations are deterministic (identical on every run). Times are the median of five sequential runs; check time ranged from 0.96 s to 1.27 s and total time from 1.87 s to 2.16 s, so single runs can exceed +50 % (the slowest is +79 %). The pre-change check time is a single recorded run. Against the first pre-change figures (0.75 s, 62,691 instantiations) the changes are +38.7 % and +40.7 %. Re-measuring the pre-change commit in the same session was not possible here, so the check-time margin is the weakest result of the gate. No "excessively deep" or "possibly infinite" error was reported.
+
+Hover. Checked with the TypeScript 5.9.3 language service: a script loads `libs/sqlite/tsconfig.json`, adds a virtual probe file in `libs/sqlite/tests/` (never written to disk) and prints `getQuickInfoAtPosition` for type aliases and narrowed locals:
+
+- `Value<typeof mini.createTableStatement>` is `never`. `createTableStatement` is a `document(...)`, not a `Codec`, and `Value<>` has never applied to documents (SQLite's published `createTableStatement` was already a document at `7ff3186`). This is the wording problem noted in DIA-02-6, not a type-cost problem.
+- The document's decoded type, `Effect.Success<ReturnType<typeof mini.createTableStatement.decode>>`, and `Value<typeof mini.createTableStatementGrammar>` both show `CreateTableAs | CreateTable<SqliteTableDefinition<MiniExpression, { Comment: Codec<CommentConstraint>; Check: Codec<CheckColumnConstraint<MiniExpression>>; …; NotNull: typeof notNullColumnConstraint; … }>>`.
+- A column narrowed from it shows `ColumnDefinition<ColumnConstraintOf<{ … }>>`, a constraint `ColumnConstraintOf<{ … }>`, and the expression of a narrowed CHECK `MiniExpression`.
+
+Every level resolves to a named type; no anonymous structural expansion and no `any` appears. The constraint union is displayed through its member record (`ColumnConstraintOf<{ … }>`) rather than as a list of constraint types.
+
+### Runtime (G6)
+
+Command: `node scripts/bench/dialect-baseline.ts --tables 25 --synthetic-runs 3 --synthetic-warmup 0`. The measured workload is unchanged.
+
+| Document                              | Parse median (ms) | Change      | Format median (ms) | Change      |
+| ------------------------------------- | ----------------: | ----------- | -----------------: | ----------- |
+| codegen/schema/accounts.uncut.sql     |             0.769 | −25.3 %     |              0.143 | −23.9 %     |
+| codegen/schema/orders.uncut.sql       |             1.090 | −33.0 %     |              0.200 | −20.9 %     |
+| multipart/schema/blog/posts.uncut.sql |             0.650 | −28.6 %     |              0.152 | −5.0 %      |
+| multipart/schema/users.uncut.sql      |             1.164 | −35.8 %     |              0.136 | −17.6 %     |
+| schema-expand.sql                     |             2.905 | −41.3 %     |              0.367 | −11.6 %     |
+| schema-next.sql                       |             3.106 | −44.2 %     |              0.377 | −29.3 %     |
+| schema-renamed.sql                    |             2.931 | −48.5 %     |              0.376 | −23.3 %     |
+| schema.sql                            |             1.574 | −43.4 %     |              0.260 | −17.5 %     |
+| **Sum of medians**                    |        **14.189** | **−41.7 %** |          **2.011** | **−20.2 %** |
+
+The largest single-document change is −5.0 % (format of `blog/posts.uncut.sql`); every demo median is faster.
+
+Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
+
+| Operation       | Median (ms) | p95 (ms) | Pre-change median (ms) | Change  |
+| --------------- | ----------: | -------: | ---------------------: | ------- |
+| parse           |     192.013 |  279.802 |                366.791 | −47.7 % |
+| format (encode) |      18.653 |   20.237 |                 20.824 | −10.4 % |
+
+For reference: `toDatabaseSchema` 61.234 ms, `analyzeSchema` 189.288 ms, and `analyzeSchema` with a trailing syntax error 174.899 ms. The parse speed-up matches the indicative 165.703 ms measured at `e706824`: building expression and query codecs once per grammar, instead of on each nested read, removed most of the per-read construction cost.
+
+Assembly construction. Command: `node scripts/bench/grammar-assembly.ts` (defaults `--runs 30 --warmup 0`). Each sample times one `sqliteGrammar()` call. Importing the package already builds the default instance, so the samples run warm module code. The expression family is built on first use (Decision 3), so its cost is part of the first parse, not of the assembly.
+
+| Run | Median (ms) | p95 (ms) | Min (ms) | Max (ms) |
+| --- | ----------: | -------: | -------: | -------: |
+| 1   |       0.312 |    0.596 |    0.242 |    5.931 |
+| 2   |       0.337 |    0.502 |    0.250 |    7.729 |
+
+### Go/no-go table
+
+| #   | Criterion       | Measured                                                                                                                                                                                                                                                                                                                                                                                      | Threshold                                                      | Result                                     |
+| --- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------ |
+| G1  | Type inference  | Compile-only checks in `tests/types.typecheck.ts` pass (`pnpm check`). Lines added since `7ff3186` to `libs/sqlite/src`, `libs/codec/src` and the mini fixture contain no `as` type assertion, `any`, `@ts-ignore` or `!` non-null assertion; the only `as` are five `as const` moved unchanged from the pre-change files. See note 1 for explicit type arguments.                            | no casts; only recursion self types as explicit type arguments | Pass                                       |
+| G2  | Type-check cost | Instantiations +41.0 %, check time +46.5 % (median of 5), no deep/infinite errors, hover resolves to named types                                                                                                                                                                                                                                                                              | ≤ +50 %, ≤ +50 %, none, named types                            | Pass (narrow margin on check time, note 2) |
+| G3  | Recursion       | Expression ↔ query tied with `lazy` in `assemble` (`libs/sqlite/src/grammar.ts`). `mini reads ARRAY inside a subquery of a column CHECK` passes on `CHECK (x IN (SELECT ARRAY[1, 2]))`. The instrumented-factory test `assembly builds the recursive chain once; reading and writing build nothing` passes. See note 3.                                                                       | as in the ADR                                                  | Pass                                       |
+| G4  | Symmetry        | The conformance harness covers every codec field of both assemblies (default and mini) and fails on a rule without a fixture; it passes. The SQLite suite passes (911 tests). See note 4.                                                                                                                                                                                                     | every rule of both assemblies; existing suite unmodified       | Pass (note 4)                              |
+| G5  | Coexistence     | `SQLite, mini and two independently overridden mini instances coexist` passes                                                                                                                                                                                                                                                                                                                 | passes                                                         | Pass                                       |
+| G6  | Runtime         | Demo sums: parse −41.7 %, format −20.2 %; largest single demo change −5.0 %; synthetic parse −47.7 %, format −10.4 %; assembly 0.31–0.34 ms median                                                                                                                                                                                                                                            | ≤ +10 %, ≤ +10 %, ≤ +25 %, ≤ +15 %, ≤ 10 ms                    | Pass                                       |
+| G7  | Boundaries      | `pnpm check` passes, including `scripts/check-codegen-boundaries.ts`. No file under `libs/sqlite/src` imports the fixture (also asserted by `the mini-dialect uses public entry points only, and SQLite does not know it`); the only mention is the `MiniExpression` example in a doc comment of `codecs/expression/types.ts`. No `package.json` or `pnpm-lock.yaml` changed since `7ff3186`. | `pnpm check` passes; no reference; no new dependency           | Pass                                       |
+
+Notes:
+
+1. Explicit type arguments. The mini fixture's only explicit type is the recursion self type, written as the annotation `miniExpressions: PrimaryExpressionsOverride<MiniExpression>` rather than as `sqliteGrammar<MiniExpression>(…)` (TypeScript infers no type argument of a call that passes one; see DIA-02-7). The `make<…>` arguments in the converted rules follow the codec-construction idiom that predates DIA-02 (`make<Query>` became `make<Query<Self>>`). Three new arguments forward an enclosing type parameter: `columnConstraintRule<Members>(members)` in `grammar.ts` and `taggedUnion<Members>(members)` in `column-constraint-rule.ts` and `table-constraint-rule.ts`. They are redundant: with all three removed, `tsc --noEmit -p tsconfig.json` in `libs/sqlite` still passed (checked and reverted for this gate). They do not steer inference at any call site, so G1 holds; removing them is a cleanup for DIA-03.
+2. Check time is noisy at this scale (0.96–1.27 s over five runs) and the median is 3.5 points under the threshold. Instantiations, the deterministic metric, are 9 points under. The cost comes from generic AST types, the member-record checks of Decision 2 and the new compile-only tests; DIA-03 converts more rules and should re-measure before it grows this further.
+3. The instrumented test spies on the expression family and the query, SELECT core, FROM clause, table source, subquery, EXISTS, IN and parenthesized factories: assembly runs no decoder, each factory runs once per instance, and a second round trip builds nothing. The column-constraint → CREATE TABLE → schema factories are called in straight-line code in `assemble`, outside any callback. The expression family itself is built inside the first read of its `lazy` knot, once per instance, as Decision 3 specifies.
+4. Nine existing test files changed in DIA-02-5 (`between-expression`, `bind-parameter`, `case-expression`, `cast-expression`, `collate-expression`, `function-call`, `in-expression`, `pattern-expression` and `row-value-expression`): they imported the internal `defaultColumnConstraint` constant, which became a factory, and now encode with `grammar.columnConstraints.Default`. Inputs and assertions are unchanged, and no published name or behavior changed. `expression.test.ts` and `types.typecheck.ts` only gained tests and imports.
+
+**Outcome: go.** Every criterion holds. ADR 0002 is accepted, and DIA-03 may start.
