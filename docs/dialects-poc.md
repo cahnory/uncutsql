@@ -416,3 +416,24 @@ After DIA-03-9, times are the median of five sequential runs: check time 0.92–
 With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 63,894 at `3257916` (recorded) to 63,809 (26,810 types), −85. The tests account for 29,820 instead of 29,748 (+72): the propagation and boundary tests, and the explicit `lexical` that `tests/expression.test.ts` now passes to `expressionRule` and `query`. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations are under the G2 ceiling by 160.**
+
+### DIA-03-10: `lexicon` hook
+
+Slice 7 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). `SqliteGrammarOverrides` gains `lexicon?: LexiconOverride`, where `LexiconOverride = (base: SqliteLexicon) => SqliteLexicon` has no type parameter; `index.ts` exports it with `SqliteLexicon` (additive, so no README breaking-change entry). The implementation of `sqliteGrammar` defaults a missing hook to an identity function, so `assemble` keeps one path. On each call, `assemble` passes the hook a fresh copy of SQLite's lexicon, folds and copies its result into private Sets with `copyLexicon`, builds the lexical record from them, and exposes `freezeLexicon` of them as `lexicon`. The mini-dialect reserves `ARRAY` through the hook.
+
+Tests: conformance fixtures (`bareArray` in `tests/conformance.test.ts`) accepted by SQLite and rejected by mini for a bare `array` as a table name, a column name, result and source aliases, a qualifier, a type word (CAST and declared types), a collation, an index hint, window names, and `CONSTRAINT array` labels on column and table constraints, at the leaf rules and through `expression`, `query`, `columnDefinition` and `createTable`. The coexistence test keeps the SQLite corpus byte-identical. `tests/grammar.test.ts` releases `group` as a contextual name and shows the folding; one grammar reserves WIDGET through Sets that the test then changes (and changes the hook's `base`), and two tests show that the grammar, its exposed frozen `lexicon` and the default grammar are unaffected. The second of these is the full-chain CREATE TABLE test deferred from DIA-03-8: header, column names, declared types, column and table constraint labels, COLLATE, REFERENCES targets and columns, CHECK, PRIMARY KEY, UNIQUE and FOREIGN KEY columns all reject the bare word and accept it quoted. Built through `sqliteGrammar({ lexicon })`, it costs a few instantiations instead of the 233 of the factory-level version. `tests/types.typecheck.ts` checks that a lexicon override yields the same type as no override, over `Expression` and over a derived expression.
+
+Same command and machine as above; both columns measured in this session.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-9 (`4f9a322`) | After DIA-03-10 | Change vs DIA-03-9 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -------------------: | --------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |               46,576 |          46,761 | +185 (+0.4 %)      | +42.4 %              | —         |
+| Instantiations |     62,526 |      88,190 |               93,629 |          93,772 | +143 (+0.15 %)     | +50.0 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |               0.99 s |          1.00 s | +1 %               | +41 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |               1.82 s |          1.82 s | 0                  | +14 %                | —         |
+
+`4f9a322` was measured before any change: check time 1.00, 0.98 and 0.99 s (total 2.20, 1.82, 1.80 s). After DIA-03-10: 1.01, 1.02, 0.98 and 1.00 s (total 2.04, 1.84, 1.81, 1.76 s). Times are medians.
+
+With only `src` checked (the temporary tsconfig outside the repository), instantiations stay at 63,809 and types at 26,813: the hook costs nothing in the source. The +143 come from the tests. Earlier versions cost more: a compile-only check that inferred a derived grammar with all four hooks cost 210, an `@ts-expect-error` call with an ill-typed hook 78 (both overloads are tried), `Object.fromEntries`/`map` to build the fixtures 182, and `Equal` instead of the mutual-assignability `Same` 42. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are under the G2 ceiling by 17.** Slices 8 and 9 add cost; under Decision 10 they must first find savings (F1 and F2 remain available).

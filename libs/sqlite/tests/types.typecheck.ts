@@ -465,6 +465,13 @@ type _BothHookTags = Assert<
 // A derived expression without constraint hooks keeps SQLite's members over it.
 const derivedNone = sqliteGrammar({ primaryExpressions: extExpressions });
 type _DerivedNoHooks = Assert<Equal<typeof derivedNone, SqliteGrammar<Ext>>>;
+// A lexicon override changes words, never types: with it, each combination
+// yields the same grammar type as without it.
+declare const reserveArray: (base: SqliteLexicon) => SqliteLexicon;
+const lexiconOnly = sqliteGrammar({ lexicon: reserveArray });
+type _LexiconHook = Same<typeof lexiconOnly, typeof none>;
+const derivedLexicon = sqliteGrammar({ lexicon: reserveArray, primaryExpressions: extExpressions });
+type _DerivedLexiconHook = Same<typeof derivedLexicon, typeof derivedNone>;
 // The default grammar keeps the published table constraint forms.
 type _PublishedTableConstraints = Assert<
   Equal<typeof grammar.tableConstraints, SqliteTableConstraintMembers>

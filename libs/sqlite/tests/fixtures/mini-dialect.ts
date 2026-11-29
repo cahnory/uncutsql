@@ -1,7 +1,7 @@
 // A test-only dialect derived from SQLite through the public composition API.
 // It adds a primary expression `ARRAY[<expr>, …]` whose elements are the derived
 // expression, adds a column constraint `COMMENT '<text>'`, and removes the
-// `COLLATE` column constraint.
+// `COLLATE` column constraint, and reserves `ARRAY` through the lexicon hook.
 import { prefixed, repeat, transform, tuple } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 import { primaryMember, sqliteGrammar, stringValue } from "@uncutsql/sqlite";
@@ -23,6 +23,7 @@ import type {
   InQueryExpression,
   InTableExpression,
   KeywordLiteral,
+  LexiconOverride,
   NullLiteral,
   NullTestExpression,
   NumericLiteral,
@@ -131,13 +132,26 @@ export const miniExpressions: PrimaryExpressionsOverride<MiniExpression> = (
   context,
 ) => ({ ArrayExpression: arrayMember(self, context.constancy), ...base });
 
-/** Builds the mini-dialect: ARRAY and COMMENT added, the COLLATE column constraint removed. */
+/**
+ * Reserves ARRAY: a bare `array` names nothing in the mini-dialect, so every
+ * name position rejects it, and a quoted `"array"` still reads.
+ */
+export const miniLexicon: LexiconOverride = (base) => ({
+  ...base,
+  reservedWords: new Set([...base.reservedWords, "ARRAY"]),
+});
+
+/**
+ * Builds the mini-dialect: ARRAY and COMMENT added, the COLLATE column
+ * constraint removed, ARRAY reserved.
+ */
 export const makeMini = () =>
   sqliteGrammar({
     columnConstraints: ({ Collate: _removed, ...base }) => ({
       ...base,
       Comment: commentConstraint,
     }),
+    lexicon: miniLexicon,
     primaryExpressions: miniExpressions,
   });
 

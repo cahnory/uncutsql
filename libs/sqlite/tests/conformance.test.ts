@@ -521,7 +521,45 @@ const arrayStatements = [
 ];
 const arraySchema = arrayStatements.map((statement) => `${statement};`).join("\n");
 
-const sqliteCorpus = extend(shared, {
+/**
+ * A bare `array` in each name position: a table name, a column name, an alias,
+ * a qualifier, a type word, a collation, an index hint, a window name and a
+ * constraint label. SQLite reads each one; mini reserves ARRAY and rejects them.
+ */
+const bareArray: Readonly<Record<string, readonly string[]>> = {
+  columnConstraint: ["CONSTRAINT array NOT NULL"],
+  columnDefinition: ["array INTEGER"],
+  createTable: [`CREATE TABLE array ("a");`, `CREATE TABLE "t" (array);`],
+  expression: ["array.a + 1", "a COLLATE array", "CAST(a AS array)", "sum(a) OVER array"],
+  "lexical.aliases.resultAlias": ["AS array", "array"],
+  "lexical.aliases.sourceAlias": ["AS array", "array"],
+  "lexical.constraintLabels.constraintLabel": ["CONSTRAINT array"],
+  "lexical.indexHint": ["INDEXED BY array"],
+  "lexical.names.collationName": ["array"],
+  "lexical.names.nameIdentifier": ["array"],
+  "lexical.names.qualifierName": ["array"],
+  "lexical.names.typeWordName": ["array"],
+  "lexical.tableReference": ["array", `"main".array`],
+  "lexical.typeNames.cast": ["array"],
+  "lexical.windowNames.baseWindowName": ["array"],
+  "lexical.windowNames.windowName": ["array"],
+  query: [
+    "SELECT a AS array FROM t AS array INDEXED BY array",
+    "SELECT sum(a) OVER array FROM t WINDOW array AS (ORDER BY a)",
+  ],
+  tableConstraint: ["CONSTRAINT array CHECK (a)"],
+};
+/** The same inputs, as accepted or rejected fixtures of each rule. */
+const bareArrayFixtures = (accepted: boolean): Record<string, Partial<RuleFixture>> => {
+  const fixtures: Record<string, Partial<RuleFixture>> = {};
+  for (const rule of Object.keys(bareArray)) {
+    const sources = bareArray[rule] ?? [];
+    fixtures[rule] = accepted ? { accepted: sources } : { rejected: sources };
+  }
+  return fixtures;
+};
+
+const sqliteCorpus = extend(extend(shared, bareArrayFixtures(true)), {
   columnConstraint: {
     accepted: [`COLLATE "nocase"`],
     rejected: ["COMMENT 'a'", "CHECK (ARRAY[1])"],
@@ -544,7 +582,7 @@ const sqliteCorpus = extend(shared, {
   "tableConstraints.Check": { rejected: ["CHECK (ARRAY[a] IN (SELECT ARRAY[1]))"] },
 });
 
-const miniCorpus = extend(shared, {
+const miniCorpus = extend(extend(shared, bareArrayFixtures(false)), {
   columnConstraint: {
     accepted: [`CONSTRAINT "c" COMMENT 'it''s'`, "DEFAULT (ARRAY[1, ARRAY[2]])"],
     rejected: [`COLLATE "nocase"`, "DEFAULT ARRAY[1]", "DEFAULT (ARRAY[a])"],

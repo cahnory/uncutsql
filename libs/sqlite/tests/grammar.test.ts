@@ -51,6 +51,7 @@ import type {
   ResultColumn,
   RowValueExpression,
   SqliteGrammar,
+  SqliteLexicon,
   StringLiteral,
   SubqueryExpression,
   UnaryExpression,
@@ -669,6 +670,101 @@ test("DEFAULT reads the constant classification of each member", () => {
     ),
     "DEFAULT (NOT 1)",
   );
+});
+
+/** Whether a read succeeds, without a type parameter per codec. */
+const reads = (effect: Effect.Effect<unknown, unknown>): boolean =>
+  Result.isSuccess(Effect.runSync(Effect.result(effect)));
+
+test("a lexicon override can release a reserved word as a contextual name", () => {
+  const released = sqliteGrammar({
+    lexicon: (base) => ({ ...base, contextualNames: new Set([...base.contextualNames, "group"]) }),
+  });
+  const source = "CREATE TABLE group (group INTEGER, CHECK (group > 0));";
+  assert.ok(!reads(grammar.createTable.decode(source)));
+  const formatted = run(released.createTable.encode(run(released.createTable.decode(source))));
+  assert.equal(formatted, `CREATE TABLE "group" ("group" INTEGER, CHECK ("group" > 0));`);
+  // The words are folded to uppercase, and the default grammar keeps its own.
+  assert.ok(released.lexicon.contextualNames.has("GROUP"));
+  assert.ok(released.lexicon.reservedWords.has("GROUP"));
+  assert.ok(!grammar.lexicon.contextualNames.has("GROUP"));
+});
+
+// A grammar that reserves WIDGET through Sets that the test keeps, and changes
+// once assembly is done. Both tests below read it after the changes.
+const reservedWords = new Set(["WIDGET"]);
+const contextualNames = new Set<string>();
+const held: { base?: SqliteLexicon } = {};
+const assembled = sqliteGrammar({
+  lexicon: (base) => {
+    held.base = base;
+    for (const word of base.reservedWords) {
+      reservedWords.add(word);
+    }
+    for (const word of base.contextualNames) {
+      contextualNames.add(word);
+    }
+    return { contextualNames, reservedWords };
+  },
+});
+const before = [[...assembled.lexicon.reservedWords], [...assembled.lexicon.contextualNames]];
+reservedWords.delete("WIDGET");
+reservedWords.add("GADGET");
+contextualNames.add("GROUP");
+// `base` holds fresh Sets: changing them reaches neither this grammar nor SQLite's.
+if (held.base?.reservedWords instanceof Set) {
+  held.base.reservedWords.add("THING");
+}
+
+test("changing the Sets of a lexicon override after assembly changes no grammar", () => {
+  assert.ok(held.base?.reservedWords.has("THING"));
+  const table = assembled.createTable;
+  assert.ok(!reads(table.decode("CREATE TABLE t (widget);")));
+  assert.ok(reads(table.decode(`CREATE TABLE t ("widget");`)));
+  for (const word of ["gadget", "thing"]) {
+    assert.ok(reads(table.decode(`CREATE TABLE t (${word});`)), word);
+  }
+  assert.ok(!reads(table.decode("CREATE TABLE group (a);")));
+  assert.deepEqual(
+    [[...assembled.lexicon.reservedWords], [...assembled.lexicon.contextualNames]],
+    before,
+  );
+  assert.ok(!grammar.lexicon.reservedWords.has("THING"));
+  // The exposed lexicon is a frozen copy.
+  assert.ok(Object.isFrozen(assembled.lexicon));
+  assert.notEqual(assembled.lexicon.reservedWords, reservedWords);
+  const exposed = assembled.lexicon.reservedWords;
+  assert.ok(exposed instanceof Set);
+  assert.throws(() => exposed.add("GADGET"), TypeError);
+});
+
+test("a lexicon override reaches every name of the CREATE TABLE chain", () => {
+  // The whole chain: column constraint members and labels, column definitions,
+  // table constraint members and labels, the table definition and the header.
+  const reserving = assembled.createTable;
+  const sources = [
+    "CREATE TABLE $ (a);",
+    "CREATE TABLE main.$ (a);",
+    "CREATE TABLE t ($ INTEGER);",
+    "CREATE TABLE t (a $);",
+    "CREATE TABLE t (a CONSTRAINT $ NOT NULL);",
+    "CREATE TABLE t (a COLLATE $);",
+    "CREATE TABLE t (a REFERENCES $);",
+    "CREATE TABLE t (a REFERENCES u ($));",
+    "CREATE TABLE t (a CHECK ($ > 0));",
+    "CREATE TABLE t (a, CONSTRAINT $ CHECK (a));",
+    "CREATE TABLE t (a, PRIMARY KEY ($ DESC));",
+    "CREATE TABLE t (a, UNIQUE (a COLLATE $));",
+    "CREATE TABLE t (a, FOREIGN KEY ($) REFERENCES u);",
+    "CREATE TABLE t (a, FOREIGN KEY (a) REFERENCES $ (b));",
+  ];
+  for (const source of sources) {
+    const bare = source.replace("$", "widget");
+    assert.ok(reads(grammar.createTable.decode(bare)), bare);
+    assert.ok(!reads(reserving.decode(bare)), bare);
+    const quoted = source.replace("$", `"widget"`);
+    assert.ok(reads(reserving.decode(quoted)), quoted);
+  }
 });
 
 // Compile-only: the member record is checked against the expression type.

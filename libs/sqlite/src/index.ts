@@ -75,12 +75,14 @@ export { grammar, sqliteGrammar } from "./grammar.ts";
 export type {
   ColumnConstraintsOverride,
   DerivedSqliteGrammarOverrides,
+  LexiconOverride,
   PrimaryExpressionsOverride,
   SqliteGrammar,
   SqliteGrammarOverrides,
   SqliteGrammarRules,
   TableConstraintsOverride,
 } from "./grammar.ts";
+export type { SqliteLexicon } from "./lexer/lexicon.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";
 /** The REFERENCES clause of the default grammar. */

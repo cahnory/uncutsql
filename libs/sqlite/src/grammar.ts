@@ -55,7 +55,7 @@ import type {
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import { frozen } from "./lexer/frozen.ts";
-import { freezeLexicon, sqliteLexicon } from "./lexer/lexicon.ts";
+import { copyLexicon, freezeLexicon, sqliteLexicon } from "./lexer/lexicon.ts";
 import type { SqliteLexicon } from "./lexer/lexicon.ts";
 import { schemaGrammarRule, sqliteSchemaStatements, statementBodyRule } from "./schema-rule.ts";
 import type { Statement } from "./schema-rule.ts";
@@ -129,6 +129,12 @@ export type TableConstraintsOverride<
 ) => TaggedTableConstraintMembers<TableMembers>;
 
 /**
+ * Replaces the reserved and contextual words of a grammar. It is not generic:
+ * the words change which inputs the grammar reads, never its types.
+ */
+export type LexiconOverride = (base: SqliteLexicon) => SqliteLexicon;
+
+/**
  * The rule factories that a grammar calls: its lexical record, built once per
  * assembly, and the factories of its recursive chain.
  */
@@ -155,6 +161,12 @@ export interface SqliteGrammarOverrides<
    * what the factory returns: this hook does not change the grammar.
    */
   readonly instrumentRules?: (rules: SqliteGrammarRules) => SqliteGrammarRules;
+  /**
+   * Replaces the reserved and contextual words of the grammar. `base` holds
+   * SQLite's words in fresh Sets, built for this call. The result is folded to
+   * uppercase and copied: changing its Sets after assembly changes no grammar.
+   */
+  readonly lexicon?: LexiconOverride;
   readonly primaryExpressions?: PrimaryExpressionsOverride<Self>;
   readonly tableConstraints?: TableConstraintsOverride<Self, TableMembers>;
 }
@@ -311,11 +323,14 @@ const assemble = <
   primaryExpressions: PrimaryExpressionsOverride<Self>,
   columnConstraints: ColumnConstraintsOverride<Self, Members>,
   tableConstraints: TableConstraintsOverride<Self, TableMembers>,
+  lexiconOverride: LexiconOverride,
   rules: SqliteGrammarRules,
 ): SqliteGrammar<Self, Members, TableMembers> => {
+  // The hook receives fresh Sets, and its result is folded and copied into
+  // private Sets: no Set that the hook or a caller holds reaches a codec.
+  const lexicon = copyLexicon(lexiconOverride(copyLexicon(sqliteLexicon)));
   // The lexical record is built once, before every rule that reads names, and
   // never inside a decoder or an encoder.
-  const lexicon = freezeLexicon(sqliteLexicon);
   const lexical = rules.sqliteLexical(lexicon);
   // Expressions contain queries and queries contain expressions. The expression
   // family is built on first use, inside this call, so its memo belongs to this
@@ -382,7 +397,8 @@ const assemble = <
     createTableStatementBodyGrammar,
     createTableStatementGrammar,
     lexical,
-    lexicon,
+    // A further frozen copy: the private Sets above stay unreachable.
+    lexicon: freezeLexicon(lexicon),
     queries,
     schema: statementDocument(schemaGrammar),
     schemaGrammar,
@@ -400,6 +416,7 @@ const sqliteColumnConstraints = <Self extends ExpressionNode>(
 const sqliteTableConstraints = <Self extends ExpressionNode>(
   base: SqliteTableConstraintMembers<Self>,
 ): TaggedTableConstraintMembers<SqliteTableConstraintMembers<Self>> => base;
+const sqliteWords: LexiconOverride = (base) => base;
 
 /**
  * The overrides as the implementation of `sqliteGrammar` sees them. The
@@ -444,6 +461,7 @@ export function sqliteGrammar(overrides: ImplementationOverrides = {}): unknown 
     overrides.primaryExpressions ?? sqliteExpressions,
     overrides.columnConstraints ?? sqliteColumnConstraints,
     overrides.tableConstraints ?? sqliteTableConstraints,
+    overrides.lexicon ?? sqliteWords,
     overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules,
   );
 }
