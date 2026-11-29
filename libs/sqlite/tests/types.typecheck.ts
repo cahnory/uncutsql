@@ -32,6 +32,7 @@ import type {
   CreateTrigger,
   CreateView,
   IndexTerm,
+  SqliteColumnConstraintMembers,
   SqliteSchemaStatements,
   SqliteTableConstraintMembers,
   Statement,
@@ -411,6 +412,38 @@ type _BothColumnTags = Assert<
   Equal<BothTable["columns"][number]["constraints"][number]["_tag"], DerivedConstraint["_tag"]>
 >;
 type _BothExpression = Assert<Equal<Value<typeof both.expression>, Ext>>;
+// Each combination of constraint hooks yields the grammar of its members, and
+// a missing hook keeps SQLite's members: none, column only, table only, both.
+const none = sqliteGrammar({});
+type ColumnHookMembers = typeof g.columnConstraints;
+type TableHookMembers = typeof t.tableConstraints;
+type _NoHooks = Assert<Equal<typeof none, SqliteGrammar>>;
+type _NoHooksDefault = Assert<Equal<typeof grammar, SqliteGrammar>>;
+type _ColumnHookTags = Assert<Equal<keyof ColumnHookMembers, DerivedConstraint["_tag"]>>;
+type _ColumnHook = Assert<
+  Equal<typeof g, SqliteGrammar<Expression, ColumnHookMembers, SqliteTableConstraintMembers>>
+>;
+type _TableHookTags = Assert<
+  Equal<keyof TableHookMembers, DerivedTableDefinitionConstraint["_tag"]>
+>;
+type _TableHook = Assert<
+  Equal<typeof t, SqliteGrammar<Expression, SqliteColumnConstraintMembers, TableHookMembers>>
+>;
+type _BothHooks = Assert<
+  Equal<
+    typeof both,
+    SqliteGrammar<Ext, typeof both.columnConstraints, typeof both.tableConstraints>
+  >
+>;
+type _BothHookTags = Assert<
+  Equal<
+    [keyof typeof both.columnConstraints, keyof typeof both.tableConstraints],
+    [keyof ColumnHookMembers, keyof TableHookMembers]
+  >
+>;
+// A derived expression without constraint hooks keeps SQLite's members over it.
+const derivedNone = sqliteGrammar({ primaryExpressions: extExpressions });
+type _DerivedNoHooks = Assert<Equal<typeof derivedNone, SqliteGrammar<Ext>>>;
 // The default grammar keeps the published table constraint forms.
 type _PublishedTableConstraints = Assert<
   Equal<typeof grammar.tableConstraints, SqliteTableConstraintMembers>

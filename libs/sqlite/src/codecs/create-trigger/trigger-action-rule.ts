@@ -17,6 +17,53 @@ export interface TriggerRules<Self extends ExpressionNode = Expression> {
   readonly select: Codec<Query<Self>>;
 }
 
+/** The conflict resolution of an INSERT or UPDATE trigger action. */
+export type TriggerConflict = "ROLLBACK" | "ABORT" | "FAIL" | "IGNORE" | "REPLACE";
+
+/** A SELECT statement of a trigger body. */
+export interface TriggerSelect<Self extends ExpressionNode = Expression> {
+  readonly _tag: "TriggerSelect";
+  readonly value: Query<Self>;
+}
+
+/** An INSERT statement of a trigger body. */
+export interface TriggerInsert<Self extends ExpressionNode = Expression> {
+  readonly _tag: "TriggerInsert";
+  readonly value: {
+    readonly columns: readonly string[] | undefined;
+    readonly conflict: TriggerConflict | undefined;
+    readonly source: Query<Self>;
+    readonly table: string;
+  };
+}
+
+/** An UPDATE statement of a trigger body. */
+export interface TriggerUpdate<Self extends ExpressionNode = Expression> {
+  readonly _tag: "TriggerUpdate";
+  readonly value: {
+    readonly assignments: readonly { readonly column: string; readonly value: Self }[];
+    readonly conflict: TriggerConflict | undefined;
+    readonly table: string;
+    readonly where: Self | undefined;
+  };
+}
+
+/** A DELETE statement of a trigger body. */
+export interface TriggerDelete<Self extends ExpressionNode = Expression> {
+  readonly _tag: "TriggerDelete";
+  readonly value: {
+    readonly table: string;
+    readonly where: Self | undefined;
+  };
+}
+
+/** A statement of a trigger body, over the expression type `Self`. */
+export type TriggerAction<Self extends ExpressionNode = Expression> =
+  | TriggerSelect<Self>
+  | TriggerInsert<Self>
+  | TriggerUpdate<Self>
+  | TriggerDelete<Self>;
+
 const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
 const onConflict = optional(
   prefixed(keyword("OR"), keywordChoice(["ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE"]), " "),
@@ -31,7 +78,7 @@ const action = <const Tag extends string, A>(tag: Tag, syntax: Codec<A>) =>
 export const triggerActionRule = <Self extends ExpressionNode>({
   expression,
   select,
-}: TriggerRules<Self>) => {
+}: TriggerRules<Self>): Codec<TriggerAction<Self>> => {
   const where = optional(prefixed(keyword("WHERE"), expression, " "));
   const insert = struct(
     {

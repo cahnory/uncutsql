@@ -287,3 +287,27 @@ With only `src` checked (a temporary tsconfig that includes `src/**/*.ts`), inst
 
 - Make the implementation signature of `sqliteGrammar` non-generic, or move the four combinations into the overloads, so the generic helper does not instantiate `SqliteGrammar` at its own type parameters.
 - Collapse the column and table member records into one type parameter (a record of records) to halve the parameters threaded through each field type. This changes the published generic signatures.
+
+### DIA-03-4: type-cost recovery
+
+Slice 1 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan) applied the Decision 10 savings in order and stopped after the second:
+
+1. **Linear hook defaulting.** `sqliteGrammar` keeps its two generic overloads, but its implementation signature is non-generic. It reads every call as one over `Expression` with any member records, defaults each missing hook (`primaryExpressions`, `columnConstraints`, `tableConstraints`, `instrumentRules`) and calls `assemble` once. `AssembledGrammar`, `assembleOverrides` and `isDerived` are gone. Alone, this brought the total from 98,555 to 95,764 instantiations, still over the ceiling.
+2. **Explicit trigger interfaces.** `TriggerAction<Self>` is the union of `TriggerSelect`, `TriggerInsert`, `TriggerUpdate` and `TriggerDelete` interfaces, and `CreateTrigger<Self>` an interface extending `CreateTableHeader`, all with `readonly` fields. `triggerActionRule` and `createTriggerBodyRule` declare them as their codec types. This brought the total to 93,344 before the new tests. This is a published type change, recorded in [Breaking changes](../libs/sqlite/README.md#breaking-changes).
+
+F1 was not needed: the published generic signatures of `SqliteGrammar` and its overrides are unchanged. The new compile-only checks (the four hook combinations, plus a derived expression without constraint hooks) add 352 instantiations.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-2 (`d9c57d8`, this session) | After DIA-03-4 | Change vs DIA-03-2 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | ---------------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                             46,811 |         45,978 | −833 (−1.8 %)      | +40.0 %              | —         |
+| Instantiations |     62,526 |      88,190 |                             98,555 |         93,696 | −4,859 (−4.9 %)    | +49.9 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                             1.01 s |         0.97 s | −0.04 s (−4 %)     | +37 %                | ≤ 1.07 s  |
+| Total time     |     1.60 s |      2.05 s |                             1.77 s |         1.70 s | −0.07 s            | +6 %                 | —         |
+
+After DIA-03-4, times are the median of five sequential runs: check time 0.93–1.06 s, total time 1.67–1.91 s. The previous commit (`d9c57d8`, the DIA-03-3 plan, whose sources equal DIA-03-2's) was measured in the same session with the changed files temporarily restored, verified identical with `git diff`: 98,555 instantiations, as recorded, and check times of 1.01, 0.96 and 1.04 s (median 1.01 s; total 1.71–2.03 s, median 1.77 s). Instantiation counts are deterministic.
+
+With only `src` checked (a temporary tsconfig outside the repository that includes `libs/sqlite/src/**/*.ts`), instantiations go from 70,018 (27,749 types) at `d9c57d8` to 64,135 (26,740 types). The source changes therefore save 5,883. The tests now account for 29,561 instantiations instead of 28,537 (+1,024): +352 for the new checks, and the rest for instantiations the source no longer performs first and the tests now do. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are back under the G2 ceiling, by 93.** The margin is small: under Decision 10, the next slices must stay within +2,500 each and the total must end at or below 93,789, so the next slice that adds cost must first look for savings (F1 remains available).

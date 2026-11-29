@@ -187,6 +187,32 @@ source-map assertions, compile-only type checks and native SQLite behavior check
 SQLite is used **in tests**, not imported by the dialect's production code.
 Coverage is evidence for the implemented subset, not an exhaustive conformance score.
 
+## Breaking changes
+
+Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
+`language-service.ts`) made while the grammar is assembled from factories
+([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### `TriggerAction` and `CreateTrigger` are explicit read-only interfaces (DIA-03-4)
+
+- **Export:** `TriggerAction<Self>` and `CreateTrigger<Self>` from `index.ts`.
+- **Old:** types inferred from the rule factories,
+  `Value<ReturnType<typeof triggerActionRule<Self>>>` and
+  `Value<ReturnType<typeof createTriggerBodyRule<Self>>>`. Their `_tag` and
+  `value` fields (`TriggerAction`) and every `CreateTrigger` field except the
+  header's were mutable.
+- **New:** `TriggerAction<Self>` is the union of the `TriggerSelect`,
+  `TriggerInsert`, `TriggerUpdate` and `TriggerDelete` interfaces, and
+  `CreateTrigger<Self>` an interface extending the CREATE header. Every field is
+  `readonly`; the shapes, tags and default `Self = Expression` are unchanged.
+  The `createTrigger` and `schema` codecs are unchanged and read and write these
+  types.
+- **Migration:** code that reads these values needs no change. Code that
+  assigned to their fields must build a new value instead (`{ ...trigger, when }`).
+- **Why:** inferred factory types re-instantiated the codec chain at each use;
+  the interfaces bring the type check back under the G2 ceiling
+  ([record](../../docs/dialects-poc.md#dia-03-4-type-cost-recovery)).
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).

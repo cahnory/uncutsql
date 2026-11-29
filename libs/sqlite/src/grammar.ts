@@ -361,48 +361,19 @@ const sqliteTableConstraints = <Self extends ExpressionNode>(
   base: SqliteTableConstraintMembers<Self>,
 ): TaggedTableConstraintMembers<SqliteTableConstraintMembers<Self>> => base;
 
-/** A grammar assembled with or without each constraint override. */
-type AssembledGrammar<
-  Self extends ExpressionNode,
-  Members extends ColumnConstraintMembers,
-  TableMembers extends TableConstraintMembers,
-> =
-  | SqliteGrammar<Self>
-  | SqliteGrammar<Self, Members>
-  | SqliteGrammar<Self, SqliteColumnConstraintMembers<Self>, TableMembers>
-  | SqliteGrammar<Self, Members, TableMembers>;
-
-/** Assembles a grammar with its constraint overrides, or SQLite's forms without them. */
-const assembleOverrides = <
-  Self extends ExpressionNode,
-  Members extends ColumnConstraintMembers,
-  TableMembers extends TableConstraintMembers,
->(
-  primaryExpressions: PrimaryExpressionsOverride<Self>,
-  { columnConstraints, tableConstraints }: SqliteGrammarOverrides<Self, Members, TableMembers>,
-  rules: SqliteGrammarRules,
-): AssembledGrammar<Self, Members, TableMembers> => {
-  if (columnConstraints === undefined) {
-    return tableConstraints === undefined
-      ? assemble(primaryExpressions, sqliteColumnConstraints, sqliteTableConstraints, rules)
-      : assemble(primaryExpressions, sqliteColumnConstraints, tableConstraints, rules);
-  }
-  return tableConstraints === undefined
-    ? assemble(primaryExpressions, columnConstraints, sqliteTableConstraints, rules)
-    : assemble(primaryExpressions, columnConstraints, tableConstraints, rules);
-};
-
-/** True for overrides that bring their own expression forms, and so their own `Self`. */
-const isDerived = <
-  Self extends ExpressionNode,
-  Members extends ColumnConstraintMembers,
-  TableMembers extends TableConstraintMembers,
->(
-  overrides:
-    | SqliteGrammarOverrides<Expression, Members, TableMembers>
-    | DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
-): overrides is DerivedSqliteGrammarOverrides<Self, Members, TableMembers> =>
-  overrides.primaryExpressions !== undefined;
+/**
+ * The overrides as the implementation of `sqliteGrammar` sees them. The
+ * overloads relate the hooks to the grammar's `Self` and member types. The
+ * implementation only defaults each missing hook, so it assembles once,
+ * whatever hooks are present: the number of paths stays linear in the number
+ * of hooks. Assembly does not depend on `Self` at runtime, so the
+ * implementation reads every grammar as one over `Expression` with any members.
+ */
+type ImplementationOverrides = SqliteGrammarOverrides<
+  Expression,
+  ColumnConstraintMembers,
+  TableConstraintMembers
+>;
 
 /**
  * Assembles a SQLite grammar: the composition root of the dialect.
@@ -428,29 +399,13 @@ export function sqliteGrammar<
 >(
   overrides: DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
 ): SqliteGrammar<Self, Members, TableMembers>;
-export function sqliteGrammar<
-  Self extends ExpressionNode,
-  Members extends ColumnConstraintMembers,
-  TableMembers extends TableConstraintMembers,
->(
-  overrides?:
-    | SqliteGrammarOverrides<Expression, Members, TableMembers>
-    | DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
-):
-  | AssembledGrammar<Expression, Members, TableMembers>
-  | AssembledGrammar<Self, Members, TableMembers> {
-  if (overrides === undefined) {
-    return assemble(
-      sqliteExpressions,
-      sqliteColumnConstraints,
-      sqliteTableConstraints,
-      sqliteGrammarRules,
-    );
-  }
-  const rules = overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules;
-  return isDerived(overrides)
-    ? assembleOverrides(overrides.primaryExpressions, overrides, rules)
-    : assembleOverrides(sqliteExpressions, overrides, rules);
+export function sqliteGrammar(overrides: ImplementationOverrides = {}): unknown {
+  return assemble(
+    overrides.primaryExpressions ?? sqliteExpressions,
+    overrides.columnConstraints ?? sqliteColumnConstraints,
+    overrides.tableConstraints ?? sqliteTableConstraints,
+    overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules,
+  );
 }
 
 /** The default grammar. The published SQLite codecs are its fields. */

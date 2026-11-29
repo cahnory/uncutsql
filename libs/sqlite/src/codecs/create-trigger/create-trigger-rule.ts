@@ -7,7 +7,7 @@ import {
   taggedUnion,
   transform,
 } from "@uncutsql/codec";
-import type { Codec, Value } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { flag } from "../../operators/flag.ts";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
@@ -15,15 +15,31 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { createRelationHeader } from "../create-table-header.ts";
+import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
+import type { TableReference } from "../table-reference.ts";
 import { tableReference } from "../table-reference.ts";
-import type { triggerActionRule } from "./trigger-action-rule.ts";
+import type { TriggerAction } from "./trigger-action-rule.ts";
 
-/** A statement of a trigger body, over the expression type `Self`. */
-export type TriggerAction<Self extends ExpressionNode = Expression> = Value<
-  ReturnType<typeof triggerActionRule<Self>>
->;
+export type { TriggerAction } from "./trigger-action-rule.ts";
+
+/** The event that fires a trigger. */
+export type TriggerEvent =
+  | { readonly _tag: "INSERT" }
+  | { readonly _tag: "DELETE" }
+  | { readonly _tag: "UPDATE"; readonly columns: readonly string[] | undefined };
+
+/** CREATE TRIGGER over the expression type `Self` of its WHEN clause and actions. */
+export interface CreateTrigger<Self extends ExpressionNode = Expression> extends CreateTableHeader {
+  readonly _tag: "CreateTrigger";
+  readonly actions: readonly TriggerAction<Self>[];
+  readonly event: TriggerEvent;
+  readonly forEachRow: boolean;
+  readonly target: TableReference;
+  readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF" | undefined;
+  readonly when: Self | undefined;
+}
 
 const simpleEvent = <const Tag extends "INSERT" | "DELETE">(tag: Tag) =>
   transform(keyword(tag), {
@@ -56,7 +72,7 @@ const event = taggedUnion({
 export const createTriggerBodyRule = <Self extends ExpressionNode>(
   expression: Codec<Self>,
   triggerAction: Codec<TriggerAction<Self>>,
-) => {
+): Codec<CreateTrigger<Self>> => {
   const syntax = struct(
     {
       header: createRelationHeader("TRIGGER"),
@@ -78,11 +94,11 @@ export const createTriggerBodyRule = <Self extends ExpressionNode>(
     " ",
   );
   return transform(syntax, {
-    decode: ({ header, ...body }) => ({ _tag: "CreateTrigger" as const, ...header, ...body }),
-    encode: (value) => ({ header: value, ...value }),
+    decode: ({ header, ...body }): CreateTrigger<Self> => ({
+      _tag: "CreateTrigger",
+      ...header,
+      ...body,
+    }),
+    encode: (value: CreateTrigger<Self>) => ({ header: value, ...value }),
   });
 };
-/** CREATE TRIGGER over the expression type `Self` of its WHEN clause and actions. */
-export type CreateTrigger<Self extends ExpressionNode = Expression> = Value<
-  ReturnType<typeof createTriggerBodyRule<Self>>
->;
