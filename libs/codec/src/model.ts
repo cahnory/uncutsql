@@ -20,16 +20,87 @@ export interface Read<A> {
   readonly value: A;
 }
 
-export class ParseError extends Data.TaggedError("ParseError")<{
-  readonly column: number;
+interface ParseErrorFields {
   readonly committed: boolean;
   readonly expected: readonly string[];
-  readonly found: string;
-  readonly line: number;
   readonly offset: number;
-}> {
-  override get message(): string {
+}
+
+/**
+ * A plain class, not an `Error`: backtracking creates and discards many of these, and capturing
+ * a stack trace for each one dominated parse time. The stack would only show combinator
+ * internals anyway. Line, column and `found` are derived from the source on first access,
+ * because scanning the prefix for every discarded error made parsing quadratic.
+ */
+export class ParseError {
+  readonly _tag = "ParseError";
+  /** With `message`, satisfies the structural `Error` type that dialect contracts require. */
+  readonly name = "ParseError";
+  readonly committed: boolean;
+  readonly expected: readonly string[];
+  readonly offset: number;
+  readonly #source: string;
+  #position: { readonly column: number; readonly line: number } | undefined;
+
+  constructor(fields: ParseErrorFields & { readonly source: string }) {
+    this.committed = fields.committed;
+    this.expected = fields.expected;
+    this.offset = fields.offset;
+    this.#source = fields.source;
+  }
+
+  get line(): number {
+    return this.#locate().line;
+  }
+
+  get column(): number {
+    return this.#locate().column;
+  }
+
+  get found(): string {
+    return this.offset >= this.#source.length
+      ? "end of input"
+      : JSON.stringify(this.#source.slice(this.offset, this.offset + 16));
+  }
+
+  get message(): string {
     return `Expected ${this.expected.join(" or ")} at ${this.line}:${this.column}, found ${this.found}`;
+  }
+
+  /** Copy with some fields replaced, keeping the source. */
+  with(fields: Partial<ParseErrorFields>): ParseError {
+    return new ParseError({
+      committed: this.committed,
+      expected: this.expected,
+      offset: this.offset,
+      source: this.#source,
+      ...fields,
+    });
+  }
+
+  toString(): string {
+    return `ParseError: ${this.message}`;
+  }
+
+  toJSON() {
+    return {
+      _tag: this._tag,
+      column: this.column,
+      committed: this.committed,
+      expected: this.expected,
+      found: this.found,
+      line: this.line,
+      message: this.message,
+      offset: this.offset,
+    };
+  }
+
+  #locate(): { readonly column: number; readonly line: number } {
+    if (this.#position === undefined) {
+      const lines = this.#source.slice(0, this.offset).split(/\r\n|\r|\n/);
+      this.#position = { column: (lines.at(-1)?.length ?? 0) + 1, line: lines.length };
+    }
+    return this.#position;
   }
 }
 
@@ -81,27 +152,19 @@ export const parseError = (
   cursor: Cursor,
   expected: string | readonly string[],
   committed = false,
-): ParseError => {
-  const lines = cursor.source.slice(0, cursor.offset).split(/\r\n|\r|\n/);
-  return new ParseError({
-    column: (lines.at(-1)?.length ?? 0) + 1,
+): ParseError =>
+  new ParseError({
     committed,
     expected: typeof expected === "string" ? [expected] : expected,
-    found:
-      cursor.offset === cursor.source.length
-        ? "end of input"
-        : JSON.stringify(cursor.source.slice(cursor.offset, cursor.offset + 16)),
-    line: lines.length,
     offset: cursor.offset,
+    source: cursor.source,
   });
-};
 
-export const commitError = (error: ParseError): ParseError =>
-  new ParseError({ ...error, committed: true });
+export const commitError = (error: ParseError): ParseError => error.with({ committed: true });
 
 export const mergeErrors = (left: ParseError, right: ParseError): ParseError => {
   if (left.offset !== right.offset) {
     return left.offset > right.offset ? left : right;
   }
-  return new ParseError({ ...left, expected: [...new Set([...left.expected, ...right.expected])] });
+  return left.with({ expected: [...new Set([...left.expected, ...right.expected])] });
 };
