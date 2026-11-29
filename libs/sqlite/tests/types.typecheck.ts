@@ -51,6 +51,7 @@ import type {
   InTableExpression,
   NullTestExpression,
   PatternExpression,
+  PrimaryExpressionsOverride,
   Query,
   RaiseExpression,
   RaiseIgnoreExpression,
@@ -64,6 +65,12 @@ import type {
 } from "../src/index.ts";
 import type { Named } from "../src/operators/named-constraint.ts";
 import { keyword } from "../src/tokens.ts";
+import { mini, arrayExpression as miniArray } from "./fixtures/mini-dialect.ts";
+import type {
+  ArrayExpression as MiniArrayExpression,
+  CommentConstraint as MiniCommentConstraint,
+  MiniExpression,
+} from "./fixtures/mini-dialect.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -341,6 +348,105 @@ g.createTableStatement.encode({
   name: "t",
   tableConstraints: [],
   temporary: false,
+});
+
+// The test-only mini-dialect (ADR 0002, Decision 5): COMMENT added, COLLATE
+// removed and ARRAY added, inferred up to CREATE TABLE from one explicit type
+// argument, `MiniExpression`.
+type MiniCreateTableStatement = Value<typeof mini.createTableStatementGrammar>;
+type _MiniDocument = Assert<
+  Equal<Decoded<typeof mini.createTableStatement>, MiniCreateTableStatement>
+>;
+type MiniColumnConstraint = Extract<
+  MiniCreateTableStatement,
+  { readonly _tag: "CreateTable" }
+>["columns"][number]["constraints"][number];
+type _MiniComment = Assert<
+  Equal<Extract<MiniColumnConstraint, { readonly _tag: "Comment" }>, Named<MiniCommentConstraint>>
+>;
+type _MiniWithoutCollate = Assert<
+  Equal<Extract<MiniColumnConstraint, { readonly _tag: "Collate" }>, never>
+>;
+type _MiniConstraintTags = Assert<
+  Equal<
+    MiniColumnConstraint["_tag"],
+    | "PrimaryKey"
+    | "NotNull"
+    | "Unique"
+    | "Default"
+    | "Check"
+    | "References"
+    | "Generated"
+    | "Comment"
+  >
+>;
+type _MiniSchemaConstraint = Assert<
+  Equal<
+    Extract<
+      Value<typeof mini.schemaGrammar>[number],
+      { readonly _tag: "CreateTable" }
+    >["columns"][number]["constraints"][number],
+    MiniColumnConstraint
+  >
+>;
+// The derived expression reaches DEFAULT, CHECK, GENERATED and the queries.
+type _MiniExpression = Assert<Equal<Value<typeof mini.expression>, MiniExpression>>;
+type _MiniDefault = Assert<
+  Equal<Extract<MiniColumnConstraint, { readonly _tag: "Default" }>["value"], MiniExpression>
+>;
+type _MiniCheck = Assert<
+  Equal<Extract<MiniColumnConstraint, { readonly _tag: "Check" }>["expression"], MiniExpression>
+>;
+type _MiniGenerated = Assert<
+  Equal<Extract<MiniColumnConstraint, { readonly _tag: "Generated" }>["expression"], MiniExpression>
+>;
+type _MiniArray = Assert<
+  Equal<
+    Extract<MiniExpression, { readonly _tag: "ArrayExpression" }>,
+    MiniArrayExpression<MiniExpression>
+  >
+>;
+type _MiniQuery = Assert<Equal<Value<typeof mini.queries.result>, Query<MiniExpression>>>;
+// A mini codec is not a SQLite codec.
+// @ts-expect-error The mini CREATE TABLE has COMMENT and ARRAY, and lacks COLLATE.
+const sqliteCreateTable: typeof grammar.createTableStatementGrammar =
+  mini.createTableStatementGrammar;
+// @ts-expect-error The mini column constraint is not the SQLite one.
+const sqliteColumnConstraint: typeof grammar.columnConstraint = mini.columnConstraint;
+// @ts-expect-error The mini expression is not the SQLite one.
+const sqliteExpression: typeof grammar.expression = mini.expression;
+void sqliteCreateTable;
+void sqliteColumnConstraint;
+void sqliteExpression;
+// An ARRAY member must carry its precedence and its constant classification.
+const withoutPrecedence: PrimaryExpressionsOverride<MiniExpression> = (base, self) => ({
+  // @ts-expect-error An ARRAY member without its precedence is not a member.
+  ArrayExpression: { constant: "grouped", ...miniArray(self) },
+  ...base,
+});
+const withoutConstant: PrimaryExpressionsOverride<MiniExpression> = (base, self) => ({
+  // @ts-expect-error An ARRAY member without its constant classification is not a member.
+  ArrayExpression: { ...miniArray(self), precedence: 110 },
+  ...base,
+});
+const withBoth: PrimaryExpressionsOverride<MiniExpression> = (base, self) => ({
+  ArrayExpression: {
+    ...miniArray(self),
+    constant: false,
+    precedence: 110,
+  },
+  ...base,
+});
+void withoutPrecedence;
+void withoutConstant;
+void withBoth;
+// TypeScript infers no type argument of a call that passes one: with `Self`
+// passed to `sqliteGrammar`, the constraint type stays SQLite's. The fixture
+// annotates its expression override instead, and the call infers both.
+sqliteGrammar<MiniExpression>({
+  // @ts-expect-error The SQLite constraint type requires COLLATE.
+  columnConstraints: ({ Collate: _removed, ...base }) => base,
+  primaryExpressions: withBoth,
 });
 
 // @ts-expect-error Value is a string, not a number.

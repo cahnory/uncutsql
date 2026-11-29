@@ -31,7 +31,7 @@ import type {
 } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import { expressionFamily } from "./codecs/expression/expression-rule.ts";
 import type { ExpressionGrammar } from "./codecs/expression/expression-rule.ts";
-import type { ExpressionMembers } from "./codecs/expression/members.ts";
+import type { ExpressionContext, ExpressionMembers } from "./codecs/expression/members.ts";
 import { sqliteExpressionMembers, subqueryRules } from "./codecs/expression/sqlite-members.ts";
 import type { SqliteExpressionMembers, SubqueryRules } from "./codecs/expression/sqlite-members.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
@@ -58,17 +58,25 @@ import type { SqliteSchemaStatements, Statement } from "./schema-rule.ts";
  *
  * `base` holds the SQLite forms built for this grammar, one per node kind: the
  * primary forms in the order they are tried, then the infix forms. `self` is the
- * assembled expression, for forms that contain expressions. Spread `base` to
- * keep its forms. Keys placed before the spread are tried first, keys placed
- * after it last.
+ * assembled expression, for forms that contain expressions. `context` holds the
+ * expression at each precedence, the query and the constant classifier, for
+ * forms that classify their child expressions. Spread `base` to keep its forms.
+ * Keys placed before the spread are tried first, keys placed after it last.
  *
  * The result is checked against `Self`: every node kind needs a member, and
  * every member must read and write nodes of `Self`, and classify them as
  * constants or not.
+ *
+ * A grammar with another expression type can annotate this override with
+ * `PrimaryExpressionsOverride<Self>` instead of passing `Self` to
+ * `sqliteGrammar`: the call then infers `Self` from it, and the column
+ * constraint type from the `columnConstraints` override. TypeScript does not
+ * infer the remaining type arguments of a call that passes one explicitly.
  */
 export type PrimaryExpressionsOverride<Self extends ExpressionNode = Expression> = (
   base: SqliteExpressionMembers<Self>,
   self: Codec<Self>,
+  context: ExpressionContext<Self>,
 ) => ExpressionMembers<Self>;
 
 /**
@@ -217,7 +225,8 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
   // built now, and reading or writing builds nothing.
   const family = once(() =>
     rules.expressionFamily({
-      members: (context) => primaryExpressions(sqliteExpressionMembers(context, rules), expression),
+      members: (context) =>
+        primaryExpressions(sqliteExpressionMembers(context, rules), expression, context),
       query: queries.result,
     }),
   );
