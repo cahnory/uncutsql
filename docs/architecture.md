@@ -1,5 +1,12 @@
 # Architecture decisions
 
+## Decision records
+
+Decisions that span several packages are recorded as standalone ADRs:
+
+- [ADR 0001 — Schema-driven TypeScript and Kysely generation](adr-0001-schema-code-generation.md)
+- [ADR 0002 — Multi-dialect grammar composition](adr-0002-multi-dialect-grammar-composition.md)
+
 ## What carries forward
 
 The earlier `libs/codec/src2` separates generic codecs, syntax nodes and
@@ -433,6 +440,11 @@ keys, multiple namespace components, structured types and arbitrary vendor optio
 SQLite adapter tests round-trip JSON models and execute migrations planned solely
 from those models. These establish reusable boundaries, not support for a second
 SQL parser or arbitrary cross-dialect semantic conversion. Standalone indexes belong to tables in the shared model. Views carry a namespace, name, optional column list and dialect-normalized query.
+
+[ADR 0002](adr-0002-multi-dialect-grammar-composition.md) records how a second
+or derived dialect composes grammar rules: typed factories with explicit
+parameters, one assembly per dialect, and a go/no-go gate for the DIA-02 proof
+of concept.
 
 ## Consumer-owned wiring
 
