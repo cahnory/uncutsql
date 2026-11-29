@@ -260,6 +260,41 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
 - **Why:** the expression family follows the grammar's lexical record, so a
   derived lexicon (ADR 0002, Decision 7) reaches expressions.
 
+### Constraint and CREATE TABLE factories take the lexical record (DIA-03-8)
+
+- **Export:** `sqliteColumnConstraintMembers`, `columnConstraintRule`,
+  `sqliteTableConstraintMembers`, `tableConstraintRule`, `ColumnDefinitionRules`,
+  `TableDefinitionRules`, `CreateTableStatementRules`,
+  `SqliteColumnConstraintMembers`, `SqliteTableConstraintMembers`,
+  `ColumnConstraintsOverride` and `TableConstraintsOverride` from `index.ts`.
+- **Old:** `sqliteColumnConstraintMembers(grammar)`,
+  `sqliteTableConstraintMembers(grammar)`, `columnConstraintRule(members)` and
+  `tableConstraintRule(members)` read column names, constraint labels,
+  REFERENCES clauses, indexed columns, collations and declared types from
+  SQLite's fixed names. `ColumnDefinitionRules` held `constraint`,
+  `TableDefinitionRules` held `column` and `tableConstraint`, and
+  `CreateTableStatementRules` held `createTableAs` and `tableDefinition`. The
+  `Collate`, `References`, `PrimaryKey`, `Unique` and `ForeignKey` members were
+  typed as `typeof` module constants.
+- **New:** the four factories take a `lexical: SqliteLexical` second argument:
+  `sqliteColumnConstraintMembers(grammar, lexical)`,
+  `sqliteTableConstraintMembers(grammar, lexical)`,
+  `columnConstraintRule(members, lexical)` and
+  `tableConstraintRule(members, lexical)`. `ColumnDefinitionRules`,
+  `TableDefinitionRules` and `CreateTableStatementRules` require `lexical`; the
+  CREATE TABLE header is `lexical.createHeaders.TABLE` and declared types are
+  `lexical.typeNames.columnDeclaration`. The name-reading members are typed as
+  `Codec<CollateColumnConstraint>`, `Codec<ReferencesColumnConstraint>`,
+  `Codec<KeyTableConstraint<"PrimaryKey">>`, `Codec<KeyTableConstraint<"Unique">>` and
+  `Codec<ForeignKeyTableConstraint>` (same values). `ColumnConstraintsOverride`
+  and `TableConstraintsOverride` receive the grammar's `lexical` as a second
+  argument.
+- **Migration:** pass the grammar's record (`grammar.lexical`) to these
+  factories and Rules records. `columnConstraints` and `tableConstraints`
+  overrides written with one parameter still compile and need no change.
+- **Why:** constraints and CREATE TABLE follow the grammar's lexical record, so
+  a derived lexicon (ADR 0002, Decision 7) reaches them.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).

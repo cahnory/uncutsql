@@ -93,30 +93,40 @@ export type PrimaryExpressionsOverride<Self extends ExpressionNode = Expression>
 /**
  * Replaces the column constraint forms of a grammar.
  *
- * `base` holds the SQLite forms, built over the grammar's expression. Spread it
- * to keep them, and leave a key out to remove a form: `({ Collate, ...base }) =>
- * base`. Forms are tried in the record's order. Each key must be the `_tag` of
- * the constraint its member reads, and the grammar's constraint type is the
- * union of the members' values.
+ * `base` holds the SQLite forms, built over the grammar's expression and
+ * lexical record. Spread it to keep them, and leave a key out to remove a form:
+ * `({ Collate, ...base }) => base`. Forms are tried in the record's order. Each
+ * key must be the `_tag` of the constraint its member reads, and the grammar's
+ * constraint type is the union of the members' values. `lexical` is the
+ * grammar's lexical record, for forms that read names; an override may leave
+ * it out.
  */
 export type ColumnConstraintsOverride<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
-> = (base: SqliteColumnConstraintMembers<Self>) => TaggedColumnConstraintMembers<Members>;
+> = (
+  base: SqliteColumnConstraintMembers<Self>,
+  lexical: SqliteLexical,
+) => TaggedColumnConstraintMembers<Members>;
 
 /**
  * Replaces the table constraint forms of a grammar.
  *
- * `base` holds the SQLite forms, built over the grammar's expression. Spread it
- * to keep them, and leave a key out to remove a form: `({ Check, ...base }) =>
- * base`. Forms are tried in the record's order. Each key must be the `_tag` of
- * the constraint its member reads, and the grammar's table constraint type is
- * the union of the members' values.
+ * `base` holds the SQLite forms, built over the grammar's expression and
+ * lexical record. Spread it to keep them, and leave a key out to remove a form:
+ * `({ Check, ...base }) => base`. Forms are tried in the record's order. Each
+ * key must be the `_tag` of the constraint its member reads, and the grammar's
+ * table constraint type is the union of the members' values. `lexical` is the
+ * grammar's lexical record, for forms that read names; an override may leave
+ * it out.
  */
 export type TableConstraintsOverride<
   Self extends ExpressionNode = Expression,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
-> = (base: SqliteTableConstraintMembers<Self>) => TaggedTableConstraintMembers<TableMembers>;
+> = (
+  base: SqliteTableConstraintMembers<Self>,
+  lexical: SqliteLexical,
+) => TaggedTableConstraintMembers<TableMembers>;
 
 /**
  * The rule factories that a grammar calls: its lexical record, built once per
@@ -327,20 +337,25 @@ const assemble = <
     isExpression: (node): node is Self => family().isExpression(node),
     query: queries.result,
   };
-  const members = columnConstraints(sqliteColumnConstraintMembers(expressions));
+  const members = columnConstraints(sqliteColumnConstraintMembers(expressions, lexical), lexical);
   frozen(members);
-  const columnConstraint = columnConstraintRule(members);
-  const tableMembers = tableConstraints(sqliteTableConstraintMembers(expressions));
+  const columnConstraint = columnConstraintRule(members, lexical);
+  const tableMembers = tableConstraints(
+    sqliteTableConstraintMembers(expressions, lexical),
+    lexical,
+  );
   frozen(tableMembers);
-  const tableConstraint = tableConstraintRule(tableMembers);
+  const tableConstraint = tableConstraintRule(tableMembers, lexical);
   const tableDefinition = tableDefinitionRule({
-    column: columnWithLabelRule({ constraint: columnConstraint }),
+    column: columnWithLabelRule({ constraint: columnConstraint, lexical }),
+    lexical,
     tableConstraint,
   });
   // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression and queries.
   const statements = sqliteSchemaStatements({ expression, queries });
   const createTableStatementBodyGrammar = createTableStatementBodyRule({
     createTableAs: statements.createTableAs,
+    lexical,
     tableDefinition,
   });
   const createTableBodyGrammar = createTableBodyRule(createTableStatementBodyGrammar);
@@ -358,7 +373,7 @@ const assemble = <
     ...expressions,
     columnConstraint,
     columnConstraints: members,
-    columnDefinition: columnDefinitionRule({ constraint: columnConstraint }),
+    columnDefinition: columnDefinitionRule({ constraint: columnConstraint, lexical }),
     createTable: statementDocument(createTableGrammar),
     createTableBodyGrammar,
     createTableGrammar,

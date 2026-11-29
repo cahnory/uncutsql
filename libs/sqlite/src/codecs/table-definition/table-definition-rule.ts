@@ -10,7 +10,7 @@ import type {
   ColumnDefinition,
   ColumnWithLabel,
 } from "../column-definition/column-definition-rule.ts";
-import { constraintEntry, constraintLabel } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { TableConstraint } from "../table-constraint.ts";
 
 export interface TableDefinition<Column = ColumnDefinition, Constraint = TableConstraint> {
@@ -29,6 +29,8 @@ export interface TableDefinitionRules<
 > {
   /** A column definition with its trailing label, as built by `columnWithLabelRule`. */
   readonly column: Codec<ColumnWithLabel<ColumnConstraint>, E1, R1>;
+  /** The constraint labels. */
+  readonly lexical: SqliteLexical;
   readonly tableConstraint: Codec<Constraint, E2, R2>;
 }
 
@@ -55,6 +57,7 @@ export const tableDefinitionRule = <
   R2 = never,
 >({
   column,
+  lexical,
   tableConstraint,
 }: TableDefinitionRules<ColumnConstraint, Constraint, E1, R1, E2, R2>): Codec<
   TableDefinition<ColumnDefinition<ColumnConstraint>, Constraint>,
@@ -62,6 +65,7 @@ export const tableDefinitionRule = <
   R1 | R2
 > => {
   type Definition = TableDefinition<ColumnDefinition<ColumnConstraint>, Constraint>;
+  const { constraintEntry, constraintLabel } = lexical.constraintLabels;
   const tableConstraintEntry = constraintEntry(tableConstraint);
   const columnDefinition = (value: ColumnDefinition<ColumnConstraint>) =>
     column.encode({ column: value, label: undefined });

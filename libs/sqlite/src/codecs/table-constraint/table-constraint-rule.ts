@@ -10,10 +10,12 @@ import type {
 } from "../column-constraint/column-constraint-rule.ts";
 import type { ExpressionGrammar } from "../expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { namedConstraint } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import { checkTableConstraint } from "./check-table-constraint.ts";
 import type { CheckTableConstraint } from "./check-table-constraint.ts";
 import { foreignKeyTableConstraint } from "./foreign-key-table-constraint.ts";
+import type { ForeignKeyTableConstraint } from "./foreign-key-table-constraint.ts";
+import type { KeyTableConstraint } from "./key-table-constraint.ts";
 import { primaryKeyTableConstraint } from "./primary-key-table-constraint.ts";
 import { uniqueTableConstraint } from "./unique-table-constraint.ts";
 
@@ -31,30 +33,38 @@ export type TableConstraintCodec<Members extends TableConstraintMembers> =
 /** The SQLite table constraint forms over an expression type `Self`. */
 export type SqliteTableConstraintMembers<Self = Expression> = {
   readonly Check: Codec<CheckTableConstraint<Self>>;
-  readonly ForeignKey: typeof foreignKeyTableConstraint;
-  readonly PrimaryKey: typeof primaryKeyTableConstraint;
-  readonly Unique: typeof uniqueTableConstraint;
+  readonly ForeignKey: Codec<ForeignKeyTableConstraint>;
+  readonly PrimaryKey: Codec<KeyTableConstraint<"PrimaryKey">>;
+  readonly Unique: Codec<KeyTableConstraint<"Unique">>;
 };
 
-/** Builds the SQLite table constraint forms. CHECK reads the expression of `grammar`. */
+/**
+ * Builds the SQLite table constraint forms. CHECK reads the expression of
+ * `grammar`; key columns and REFERENCES read the names of `lexical`.
+ */
 export const sqliteTableConstraintMembers = <Self extends ExpressionNode>(
   grammar: ExpressionGrammar<Self>,
+  lexical: SqliteLexical,
 ): SqliteTableConstraintMembers<Self> => ({
   // Forms are tried in record order. Object keys are sorted within a group, so
   // each blank line below fixes a position: keep it.
-  PrimaryKey: primaryKeyTableConstraint,
-  Unique: uniqueTableConstraint,
+  PrimaryKey: primaryKeyTableConstraint(lexical),
+  Unique: uniqueTableConstraint(lexical),
 
   Check: checkTableConstraint(grammar),
-  ForeignKey: foreignKeyTableConstraint,
+  ForeignKey: foreignKeyTableConstraint(lexical),
 });
 
 /**
  * Builds a table constraint codec from a record of members: an optional
- * `CONSTRAINT name` label followed by one of the members, tried in record
- * order. Its value type is the union of the members' values.
+ * `CONSTRAINT name` label, spelled by `lexical`, followed by one of the
+ * members, tried in record order. Its value type is the union of the members'
+ * values.
  */
 export const tableConstraintRule = <const Members extends TableConstraintMembers>(
   members: TaggedTableConstraintMembers<Members>,
+  lexical: SqliteLexical,
 ): TableConstraintCodec<Members> =>
-  lexeme(located("TableConstraint", namedConstraint(taggedUnion(members))));
+  lexeme(
+    located("TableConstraint", lexical.constraintLabels.namedConstraint(taggedUnion(members))),
+  );

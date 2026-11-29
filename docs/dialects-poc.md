@@ -374,3 +374,24 @@ After DIA-03-7, times are the median of five sequential runs: check time 0.95–
 With only `src` checked (the temporary tsconfig outside the repository), instantiations go from 64,012 at `fd06895` (recorded) to 63,888, −124. The tests account for 29,729 instead of 29,770 (−41). No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations are under the G2 ceiling by 172.**
+
+### DIA-03-8: constraints and CREATE TABLE on the lexical record
+
+Slice 5 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan). `collateColumnConstraint`, `referencesColumnConstraint`, `primaryKeyTableConstraint`, `uniqueTableConstraint` and `foreignKeyTableConstraint` are factories of the lexical record, and `keyTableConstraint(tag, words, lexical)` reads `lexical.indexedColumn`. `sqliteColumnConstraintMembers`, `sqliteTableConstraintMembers`, `columnConstraintRule` and `tableConstraintRule` take `lexical` as a second argument, and the two rules read their `CONSTRAINT` labels from `lexical.constraintLabels`. `ColumnDefinitionRules` (column names, `lexical.typeNames.columnDeclaration`, constraint entries), `TableDefinitionRules` (labels) and `CreateTableStatementRules` (`lexical.createHeaders.TABLE`) carry the record. `assemble` passes the grammar's `lexical` everywhere, and the `columnConstraints` and `tableConstraints` hooks receive it as a last argument; one-parameter overrides still compile (compile-only checks in `tests/types.typecheck.ts`). None of these modules imports a name codec, which the boundary test in `tests/lexical.test.ts` now checks. The fixed keyword phrases (NOT NULL, UNIQUE, PRIMARY KEY, conflict clauses, deferrability, table options) stay direct imports.
+
+**Deferred test.** A factory-level test that builds the whole CREATE TABLE chain (`columnConstraintRule` → `columnWithLabelRule` → `tableDefinitionRule` → `createTableStatementBodyRule`) over a custom record cost about 233 instantiations and put the total at 93,875, 86 over the ceiling. Inferred type arguments, wider member types, casts and one reader per factory were all more expensive (93,911–93,977). By operator decision, that test moves to DIA-03-10 (slice 7), where `sqliteGrammar({ lexicon })` builds the chain at almost no type cost. This slice keeps the hook test, which shows both constraint hooks receiving the grammar's record, and the boundary test.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-7 (`992e395`, previous session) | After DIA-03-8 | Change vs DIA-03-7 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -------------------------------------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                                 46,468 |         46,493 | +25 (+0.05 %)      | +41.5 %              | —         |
+| Instantiations |     62,526 |      88,190 |                                 93,617 |         93,642 | +25 (+0.03 %)      | +49.8 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                                 0.97 s |         1.00 s | +3 %               | +41 %                | ≤ +10 %   |
+| Total time     |     1.60 s |      2.05 s |                                 1.69 s |         1.73 s | +0.04 s            | +8 %                 | —         |
+
+After DIA-03-8, check time is the median of three sequential runs (0.95, 1.00, 1.03 s; total time 1.73–1.97 s). `992e395` was measured in the previous session of this task, before any change: 93,617 instantiations, as recorded, and a check time of 0.97 s. It could not be re-measured here because the runner's command filter does not allow the worktree to be reverted, so the check-time comparison crosses sessions. Instantiation counts are deterministic.
+
+The source change costs +2 instantiations overall (`src` only: 63,894, +6 on 63,888). The compile-only hook-arity checks cost nothing. The remaining +23 come from the new hook and boundary tests. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are under the G2 ceiling by 147.**

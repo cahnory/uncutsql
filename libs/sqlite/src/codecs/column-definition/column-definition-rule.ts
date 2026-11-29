@@ -4,7 +4,7 @@ import type { Codec } from "@uncutsql/codec";
 import { lexeme } from "../../operators/lexeme.ts";
 import type { Named } from "../../operators/named-constraint.ts";
 import type { ColumnConstraint } from "../column-constraint.ts";
-import { columnDeclarationType, constraintEntry, nameIdentifier } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 
 export interface ColumnDefinition<Constraint = ColumnConstraint> {
   readonly constraints: readonly Constraint[];
@@ -24,6 +24,8 @@ export interface ColumnWithLabel<Constraint = ColumnConstraint> {
 /** The rules a column definition is built from. */
 export interface ColumnDefinitionRules<Constraint, E = never, R = never> {
   readonly constraint: Codec<Constraint, E, R>;
+  /** The column names, declared types and constraint labels. */
+  readonly lexical: SqliteLexical;
 }
 
 /** A column constraint: tagged and optionally named. */
@@ -32,6 +34,7 @@ type AnyColumnConstraint = Named<{ readonly _tag: string }>;
 /** Builds a column definition that also returns its trailing constraint label. */
 export const columnWithLabelRule = <Constraint extends AnyColumnConstraint, E = never, R = never>({
   constraint,
+  lexical,
 }: ColumnDefinitionRules<Constraint, E, R>): Codec<ColumnWithLabel<Constraint>, E, R> =>
   transform(
     lexeme(
@@ -39,9 +42,11 @@ export const columnWithLabelRule = <Constraint extends AnyColumnConstraint, E = 
         "ColumnDefinition",
         struct(
           {
-            name: nameIdentifier,
-            typeName: optional(columnDeclarationType),
-            constraints: repeat(constraintEntry(constraint), { join: " " }),
+            name: lexical.names.nameIdentifier,
+            typeName: optional(lexical.typeNames.columnDeclaration),
+            constraints: repeat(lexical.constraintLabels.constraintEntry(constraint), {
+              join: " ",
+            }),
           },
           " ",
         ),

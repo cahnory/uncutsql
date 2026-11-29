@@ -23,7 +23,7 @@ import type {
 } from "../create-table-as/create-table-as-rule.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
-import { createTableHeader } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 import type { TableDefinition } from "../table-definition/table-definition-rule.ts";
 import { tableOptions } from "../table-options.ts";
 import type { TableOption } from "../table-options.ts";
@@ -55,6 +55,8 @@ export interface CreateTableStatementRules<
 > {
   /** `AS query`, built by `createTableAsRule`. */
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
+  /** The CREATE TABLE header: `lexical.createHeaders.TABLE`. */
+  readonly lexical: SqliteLexical;
   readonly tableDefinition: Codec<TableDefinition<Column, Constraint>, E, R>;
 }
 
@@ -70,6 +72,7 @@ export const createTableStatementBodyRule = <
   Self extends ExpressionNode = Expression,
 >({
   createTableAs,
+  lexical,
   tableDefinition,
 }: CreateTableStatementRules<Column, Constraint, E, R, Self>): Codec<
   CreateTableStatement<TableDefinition<Column, Constraint>, Self>,
@@ -95,10 +98,13 @@ export const createTableStatementBodyRule = <
     ),
     CreateTableAs: createTableAs,
   });
-  return transform(struct({ header: createTableHeader, definition: commit(definition) }, " "), {
-    decode: ({ definition, header }): Statement => ({ ...header, ...definition }),
-    encode: (value: Statement) => ({ definition: value, header: value }),
-  });
+  return transform(
+    struct({ header: lexical.createHeaders.TABLE, definition: commit(definition) }, " "),
+    {
+      decode: ({ definition, header }): Statement => ({ ...header, ...definition }),
+      encode: (value: Statement) => ({ definition: value, header: value }),
+    },
+  );
 };
 
 /** Narrows a CREATE TABLE body to explicit column definitions, for schema models and migrations. */

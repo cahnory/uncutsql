@@ -15,6 +15,7 @@ import type {
 export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
 export const columnWithLabel: Codec<ColumnWithLabel> = columnWithLabelRule({
   constraint: grammar.columnConstraint,
+  lexical: grammar.lexical,
 });
 export {
   columnDefinitionRule,

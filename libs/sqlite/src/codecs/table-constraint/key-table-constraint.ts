@@ -7,7 +7,7 @@ import { punctuation } from "../../operators/punctuation.ts";
 import { conflictClause } from "../conflict-clause.ts";
 import type { ConflictAction } from "../conflict-clause.ts";
 import type { IndexedColumn } from "../indexed-column.ts";
-import { indexedColumn } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 
 export interface KeyTableConstraint<Tag extends "PrimaryKey" | "Unique"> {
   readonly _tag: Tag;
@@ -15,9 +15,11 @@ export interface KeyTableConstraint<Tag extends "PrimaryKey" | "Unique"> {
   readonly onConflict?: ConflictAction;
 }
 
+/** `words (indexed columns) [ON CONFLICT …]`, with the indexed column of `lexical`. */
 export const keyTableConstraint = <const Tag extends "PrimaryKey" | "Unique">(
   tag: Tag,
   words: readonly string[],
+  lexical: SqliteLexical,
 ): Codec<KeyTableConstraint<Tag>> =>
   prefixed(
     keywordSequence(words),
@@ -25,7 +27,7 @@ export const keyTableConstraint = <const Tag extends "PrimaryKey" | "Unique">(
       struct(
         {
           columns: parenthesized(
-            repeat(indexedColumn, { min: 1, separator: punctuation(",", ", ") }),
+            repeat(lexical.indexedColumn, { min: 1, separator: punctuation(",", ", ") }),
           ),
           onConflict: optional(conflictClause),
         },

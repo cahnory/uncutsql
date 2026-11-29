@@ -1,10 +1,11 @@
 import { prefixed, repeat, struct, transform } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import type { ForeignKeyClause } from "../foreign-key-clause.ts";
-import { foreignKeyClause, nameIdentifier } from "../lexical.ts";
+import type { SqliteLexical } from "../lexical.ts";
 
 export interface ForeignKeyTableConstraint {
   readonly _tag: "ForeignKey";
@@ -12,25 +13,29 @@ export interface ForeignKeyTableConstraint {
   readonly references: ForeignKeyClause;
 }
 
-export const foreignKeyTableConstraint = prefixed(
-  keywordSequence(["FOREIGN", "KEY"]),
-  transform(
-    struct(
+/** `FOREIGN KEY (columns) REFERENCES …`, with the names and clause of `lexical`. */
+export const foreignKeyTableConstraint = (
+  lexical: SqliteLexical,
+): Codec<ForeignKeyTableConstraint> =>
+  prefixed(
+    keywordSequence(["FOREIGN", "KEY"]),
+    transform(
+      struct(
+        {
+          columns: parenthesized(
+            repeat(lexical.names.nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
+          ),
+          references: lexical.foreignKeyClause,
+        },
+        " ",
+      ),
       {
-        columns: parenthesized(
-          repeat(nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
-        ),
-        references: foreignKeyClause,
+        decode: (value): ForeignKeyTableConstraint => ({ _tag: "ForeignKey", ...value }),
+        encode: (value: ForeignKeyTableConstraint) => ({
+          columns: value.columns,
+          references: value.references,
+        }),
       },
-      " ",
     ),
-    {
-      decode: (value): ForeignKeyTableConstraint => ({ _tag: "ForeignKey", ...value }),
-      encode: (value: ForeignKeyTableConstraint) => ({
-        columns: value.columns,
-        references: value.references,
-      }),
-    },
-  ),
-  " ",
-);
+    " ",
+  );

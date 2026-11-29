@@ -58,6 +58,7 @@ import type {
   CaseExpression,
   CastExpression,
   CollateExpression,
+  ColumnConstraintsOverride,
   ColumnReference,
   ExistsExpression,
   Expression,
@@ -80,6 +81,7 @@ import type {
   SqliteGrammar,
   StatementDocument,
   SubqueryExpression,
+  TableConstraintsOverride,
   UnaryExpression,
 } from "../src/index.ts";
 import type { SqliteLexicon } from "../src/lexer/lexicon.ts";
@@ -703,6 +705,16 @@ const fourParameters: PrimaryExpressionsOverride = (base, _self, _context, _: Sq
   base;
 void threeParameters;
 void fourParameters;
+// Likewise, `lexical` is the last argument of the constraint hooks: overrides
+// written with the former single parameter still are ones.
+const oneColumnParameter: ColumnConstraintsOverride = (base) => base;
+const twoColumnParameters: ColumnConstraintsOverride = (base, _: SqliteLexical) => base;
+const oneTableParameter: TableConstraintsOverride = (base) => base;
+const twoTableParameters: TableConstraintsOverride = (base, _: SqliteLexical) => base;
+void oneColumnParameter;
+void twoColumnParameters;
+void oneTableParameter;
+void twoTableParameters;
 // TypeScript infers no type argument of a call that passes one: with `Self`
 // passed to `sqliteGrammar`, the constraint type stays SQLite's. The fixture
 // annotates its expression override instead, and the call infers both.

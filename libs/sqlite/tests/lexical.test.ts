@@ -7,14 +7,20 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import type { SqliteColumnConstraintMembers } from "../src/codecs/column-constraint.ts";
 import { expressionRule } from "../src/codecs/expression/expression-rule.ts";
 import type { ExpressionRules } from "../src/codecs/expression/expression-rule.ts";
 import { sqliteExpressionMembers } from "../src/codecs/expression/sqlite-members.ts";
 import type { Expression } from "../src/codecs/expression/types.ts";
 import { defaultSqliteLexical, sqliteLexical } from "../src/codecs/lexical.ts";
 import type { SqliteLexical } from "../src/codecs/lexical.ts";
+import type { SqliteTableConstraintMembers } from "../src/codecs/table-constraint.ts";
 import { grammar, sqliteGrammar } from "../src/grammar.ts";
-import type { PrimaryExpressionsOverride } from "../src/grammar.ts";
+import type {
+  ColumnConstraintsOverride,
+  PrimaryExpressionsOverride,
+  TableConstraintsOverride,
+} from "../src/grammar.ts";
 import { contextualNameKeywords, keywords } from "../src/lexer/keywords.ts";
 import { sqliteLexicon } from "../src/lexer/lexicon.ts";
 import { trivia } from "../src/operators/trivia.ts";
@@ -174,18 +180,45 @@ test("primaryExpressions receives the grammar's lexical record", () => {
   }
 });
 
-test("the expression family imports no name codecs", () => {
+test("columnConstraints and tableConstraints receive the grammar's lexical record", () => {
+  const received: unknown[] = [];
+  // Annotated hooks keep the default grammar type, which is cheaper to check.
+  const columnConstraints: ColumnConstraintsOverride = (base, lexical) => {
+    received.push(lexical);
+    return base;
+  };
+  const tableConstraints: TableConstraintsOverride = (base, lexical) => {
+    received.push(lexical);
+    return base;
+  };
+  const instance = sqliteGrammar<SqliteColumnConstraintMembers, SqliteTableConstraintMembers>({
+    columnConstraints,
+    tableConstraints,
+  });
+  assert.deepEqual(received, [instance.lexical, instance.lexical]);
+});
+
+test("the expression family, constraints and CREATE TABLE import no name codecs", () => {
   const directory = `${import.meta.dirname}/../src/codecs/`;
   const files = [
     "over-clause.ts",
-    ...readdirSync(`${directory}expression/`).map((file) => `expression/${file}`),
+    "column-definition/column-definition-rule.ts",
+    "create-table-statement/create-table-statement-rule.ts",
+    "table-definition/table-definition-rule.ts",
   ];
+  for (const family of ["expression", "column-constraint", "table-constraint"]) {
+    for (const file of readdirSync(directory + family)) {
+      files.push(`${family}/${file}`);
+    }
+  }
   // Transitional: expressionRule defaults to SQLite's whole record.
   const allowed =
     'expression/expression-rule.ts: import { defaultSqliteLexical } from "../lexical.ts";';
   for (const file of files) {
     for (const line of readFileSync(directory + file, "utf8").split("\n")) {
-      if (/ from "[^"]*(?:lexical|identifier|window-name|type-name)\.ts"/.test(line)) {
+      if (
+        / from "[^"]*(?:lexical|identifier|window-name|type-name|named-constraint)\.ts"/.test(line)
+      ) {
         // A multi-line import of these modules fails too: its last line is not `import type`.
         assert.ok(
           line.startsWith("import type {") || `${file}: ${line}` === allowed,

@@ -1,3 +1,9 @@
-import { keyTableConstraint } from "./key-table-constraint.ts";
+import type { Codec } from "@uncutsql/codec";
 
-export const uniqueTableConstraint = keyTableConstraint("Unique", ["UNIQUE"]);
+import type { SqliteLexical } from "../lexical.ts";
+import { keyTableConstraint } from "./key-table-constraint.ts";
+import type { KeyTableConstraint } from "./key-table-constraint.ts";
+
+export const uniqueTableConstraint = (
+  lexical: SqliteLexical,
+): Codec<KeyTableConstraint<"Unique">> => keyTableConstraint("Unique", ["UNIQUE"], lexical);
