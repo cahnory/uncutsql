@@ -23,6 +23,17 @@ import {
   stringValue,
 } from "../src/index.ts";
 import type {
+  CreateIndex,
+  CreateTable,
+  CreateTableStatement,
+  CreateTrigger,
+  CreateView,
+  Statement,
+  TableConstraint,
+  tableConstraint,
+  TableDefinition,
+} from "../src/index.ts";
+import type {
   BetweenExpression,
   BinaryExpression,
   BindParameter,
@@ -261,6 +272,76 @@ sqliteGrammar({
 });
 // @ts-expect-error The derived grammar has no Collate constraint.
 g.columnConstraint.encode({ _tag: "Collate", collation: "nocase" });
+
+// The derived constraint reaches CREATE TABLE and the schema statements. A
+// document's decode reads a whole source string, so its value is the success
+// type of `decode`; `Value` reads the codecs it is built from.
+type Decoded<D extends { readonly decode: (source: string) => Effect.Effect<unknown, unknown> }> =
+  Effect.Success<ReturnType<D["decode"]>>;
+type DerivedCreateTableStatement = Decoded<typeof g.createTableStatement>;
+type _CreateTableStatementDocument = Assert<
+  Equal<DerivedCreateTableStatement, Value<typeof g.createTableStatementGrammar>>
+>;
+type DerivedCreateTable = Extract<DerivedCreateTableStatement, { readonly _tag: "CreateTable" }>;
+type DerivedTableConstraint = DerivedCreateTable["columns"][number]["constraints"][number];
+type _CreateTableComment = Assert<
+  Equal<Extract<DerivedTableConstraint, { readonly _tag: "Comment" }>, Named<CommentConstraint>>
+>;
+type _CreateTableConstraint = Assert<Equal<DerivedTableConstraint, DerivedConstraint>>;
+type _CreateTableWithoutCollate = Assert<
+  Equal<Extract<DerivedTableConstraint, { readonly _tag: "Collate" }>, never>
+>;
+type DerivedStatement = Value<typeof g.schemaGrammar>[number];
+type _SchemaDocument = Assert<Equal<Decoded<typeof g.schema>[number], DerivedStatement>>;
+type DerivedStatementConstraint = Extract<
+  DerivedStatement,
+  { readonly _tag: "CreateTable" }
+>["columns"][number]["constraints"][number];
+type _SchemaComment = Assert<
+  Equal<Extract<DerivedStatementConstraint, { readonly _tag: "Comment" }>, Named<CommentConstraint>>
+>;
+type _SchemaConstraint = Assert<Equal<DerivedStatementConstraint, DerivedConstraint>>;
+type _CreateTableGrammar = Assert<
+  Equal<Value<typeof g.createTableGrammar>, Decoded<typeof g.createTable>>
+>;
+type _DerivedTableDefinition = Assert<
+  Equal<Value<typeof g.tableDefinition>["columns"][number], Value<typeof g.columnDefinition>>
+>;
+// A derived expression type reaches table CHECK constraints.
+type _ExtTableCheck = Assert<
+  Equal<
+    Extract<Value<SqliteGrammar<Ext>["tableConstraint"]>, { readonly _tag: "Check" }>["expression"],
+    Ext
+  >
+>;
+// The default grammar keeps the published CREATE TABLE and schema types.
+type _PublishedCreateTable = Assert<Equal<Decoded<typeof grammar.createTable>, CreateTable>>;
+type _PublishedCreateTableStatement = Assert<
+  Equal<Decoded<typeof grammar.createTableStatement>, CreateTableStatement>
+>;
+type _PublishedStatement = Assert<Equal<Value<typeof grammar.schemaGrammar>[number], Statement>>;
+type _PublishedTableDefinition = Assert<
+  Equal<Value<typeof grammar.tableDefinition>, TableDefinition>
+>;
+type _PublishedTableConstraint = Assert<Equal<Value<typeof tableConstraint>, TableConstraint>>;
+type _DefaultStatement = Assert<
+  Equal<Statement, CreateTableStatement | CreateIndex | CreateView | CreateTrigger>
+>;
+g.createTableStatement.encode({
+  _tag: "CreateTable",
+  columns: [
+    {
+      // @ts-expect-error The derived CREATE TABLE has no Collate constraint.
+      constraints: [{ _tag: "Collate", collation: "nocase" }],
+      name: "a",
+      typeName: undefined,
+    },
+  ],
+  ifNotExists: false,
+  name: "t",
+  tableConstraints: [],
+  temporary: false,
+});
 
 // @ts-expect-error Value is a string, not a number.
 literalValue.encode({ _tag: "StringLiteral", value: 42 });

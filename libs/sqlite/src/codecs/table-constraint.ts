@@ -1,25 +1,25 @@
-import { located, taggedUnion } from "@uncutsql/codec";
-import type { Value } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { grammar } from "../grammar.ts";
-import { lexeme } from "../operators/lexeme.ts";
-import { namedConstraint } from "../operators/named-constraint.ts";
-import { checkTableConstraint } from "./table-constraint/check-table-constraint.ts";
-import { foreignKeyTableConstraint } from "./table-constraint/foreign-key-table-constraint.ts";
-import { primaryKeyTableConstraint } from "./table-constraint/primary-key-table-constraint.ts";
-import { uniqueTableConstraint } from "./table-constraint/unique-table-constraint.ts";
+import type {
+  SqliteTableConstraintMembers,
+  TableConstraintOf,
+} from "./table-constraint/table-constraint-rule.ts";
 
-export const tableConstraint = lexeme(
-  located(
-    "TableConstraint",
-    namedConstraint(
-      taggedUnion({
-        PrimaryKey: primaryKeyTableConstraint,
-        Unique: uniqueTableConstraint,
-        Check: checkTableConstraint(grammar),
-        ForeignKey: foreignKeyTableConstraint,
-      }),
-    ),
-  ),
-);
-export type TableConstraint = Value<typeof tableConstraint>;
+/*
+ * The published table constraint codec is a field of the default grammar. The
+ * rule itself is `tableConstraintRule`. Rules that the grammar assembles must
+ * not import this module.
+ */
+export type TableConstraint = TableConstraintOf<SqliteTableConstraintMembers>;
+export const tableConstraint: Codec<TableConstraint> = grammar.tableConstraint;
+export {
+  sqliteTableConstraintMembers,
+  tableConstraintRule,
+} from "./table-constraint/table-constraint-rule.ts";
+export type {
+  SqliteTableConstraintMembers,
+  TableConstraintCodec,
+  TableConstraintMembers,
+  TableConstraintOf,
+} from "./table-constraint/table-constraint-rule.ts";

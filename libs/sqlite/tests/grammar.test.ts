@@ -15,10 +15,12 @@ import {
 import type { Codec, Value } from "@uncutsql/codec";
 
 import {
+  createTableStatement,
   expression,
   grammar,
   primaryMember,
   queryGrammar,
+  schema,
   sqlExpression,
   sqliteGrammar,
   stringValue,
@@ -452,6 +454,59 @@ test("a columnConstraints override that adds a form reads and writes it", () => 
   // The member keeps its key's position: it is tried after the base forms.
   assert.deepEqual(Object.keys(withComment.columnConstraints).at(-1), "Comment");
   assert.notEqual(withComment.columnConstraint, grammar.columnConstraint);
+});
+
+test("a columnConstraints override reaches CREATE TABLE and the schema", () => {
+  const withComment = sqliteGrammar({
+    columnConstraints: (base) => ({ ...base, Comment: comment }),
+  });
+  const table = `CREATE TABLE "t" ("a" TEXT NOT NULL COMMENT 'the a', "b" INTEGER, CHECK ("b" > 0))`;
+  const source = `${table};\nCREATE INDEX "i" ON "t" ("b");\nCREATE VIEW "v" AS SELECT "a" FROM "t";`;
+  const statements = run(withComment.schema.decode(source));
+  assert.deepEqual(
+    statements.map((statement) => statement._tag),
+    ["CreateTable", "CreateIndex", "CreateView"],
+  );
+  const created = statements[0];
+  assert.ok(created?._tag === "CreateTable");
+  assert.deepEqual(created.columns[0]?.constraints, [
+    { _tag: "NotNull" },
+    { _tag: "Comment", text: "the a" },
+  ]);
+  assert.deepEqual(run(withComment.schema.decode(run(withComment.schema.encode(statements)))), [
+    ...statements,
+  ]);
+  // The single-statement codecs read the same CREATE TABLE.
+  assert.deepEqual(run(withComment.createTableStatement.decode(`${table};`)), created);
+  assert.deepEqual(run(withComment.createTable.decode(`${table};`)), created);
+  // The default grammar, and so the published schema, does not know the form.
+  assert.ok(failure(grammar.schema.decode(source)) instanceof ParseError);
+  assert.ok(failure(schema.decode(source)) instanceof ParseError);
+  assert.equal(schema, grammar.schema);
+  assert.equal(createTableStatement, grammar.createTableStatement);
+});
+
+test("an expression override reaches table CHECK constraints through the schema", () => {
+  const source =
+    'CREATE TABLE "t" ("a" DEFAULT (#TODAY), CHECK (#TODAY > 0));\nCREATE VIEW "v" AS SELECT 1;';
+  const statements = run(test_.schema.decode(source));
+  const created = statements[0];
+  assert.ok(created?._tag === "CreateTable");
+  assert.deepEqual(created.columns[0]?.constraints, [{ _tag: "Default", value: node }]);
+  assert.deepEqual(created.tableConstraints, [
+    {
+      _tag: "Check",
+      expression: {
+        _tag: "BinaryExpression",
+        left: node,
+        operator: ">",
+        right: { _tag: "NumericLiteral", value: "0" },
+      },
+    },
+  ]);
+  assert.equal(statements[1]?._tag, "CreateView");
+  assert.deepEqual(run(test_.schema.decode(run(test_.schema.encode(statements)))), [...statements]);
+  assert.ok(failure(grammar.schema.decode(source)) instanceof ParseError);
 });
 
 test("an expression override reaches DEFAULT, CHECK and GENERATED", () => {

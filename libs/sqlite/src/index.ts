@@ -94,8 +94,42 @@ export type { ColumnDefinitionRules } from "./codecs/column-definition.ts";
 export { tableReference } from "./codecs/table-reference.ts";
 export type { TableReference } from "./codecs/table-reference.ts";
 
-export { schema, schemaGrammar } from "./schema.ts";
-export type { Statement } from "./schema.ts";
+export { sqliteTableConstraintMembers, tableConstraintRule } from "./codecs/table-constraint.ts";
+export type {
+  SqliteTableConstraintMembers,
+  TableConstraintCodec,
+  TableConstraintMembers,
+  TableConstraintOf,
+} from "./codecs/table-constraint.ts";
+export { tableDefinitionRule } from "./codecs/table-definition.ts";
+export type { TableDefinition, TableDefinitionRules } from "./codecs/table-definition.ts";
+export { createTableAsRule } from "./codecs/create-table-as.ts";
+export type { CreateTableAsDefinition } from "./codecs/create-table-as.ts";
+export {
+  createTableBodyRule,
+  createTableGrammarRule,
+  createTableStatementBodyRule,
+  createTableStatementGrammarRule,
+} from "./codecs/create-table-statement.ts";
+export type {
+  CreateTableStatementRules,
+  StatementDocument,
+} from "./codecs/create-table-statement.ts";
+export type { SqliteTableDefinition } from "./grammar.ts";
+
+export {
+  schema,
+  schemaGrammar,
+  schemaGrammarRule,
+  sqliteSchemaStatements,
+  statementBodyRule,
+} from "./schema.ts";
+export type {
+  SqliteSchemaStatements,
+  SqliteStatementSources,
+  Statement,
+  StatementRules,
+} from "./schema.ts";
 export { encodeMigration, lowerMigration, MigrationPlanError } from "./migration.ts";
 export type {
   MigrationDiagnostic,

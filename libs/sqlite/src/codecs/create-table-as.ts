@@ -1,19 +1,18 @@
-import { prefixed, transform } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { grammar } from "../grammar.ts";
-import { keyword } from "../operators/keyword.ts";
-import type { CreateTableHeader } from "./create-table-header.ts";
-import type { Query } from "./query/types.ts";
+import { createTableAsRule } from "./create-table-as/create-table-as-rule.ts";
+import type { CreateTableAsDefinition } from "./create-table-as/create-table-as-rule.ts";
 
-export interface CreateTableAs extends CreateTableHeader {
-  readonly _tag: "CreateTableAs";
-  readonly query: Query;
-}
-
-export const createTableAsDefinition = transform(
-  prefixed(keyword("AS"), grammar.queries.schema, " "),
-  {
-    decode: (query) => ({ _tag: "CreateTableAs" as const, query }),
-    encode: (value: Pick<CreateTableAs, "_tag" | "query">) => value.query,
-  },
+/*
+ * Built from the default grammar's query. The rule is `createTableAsRule`.
+ * Rules that the grammar assembles must not import this module.
+ */
+export const createTableAsDefinition: Codec<CreateTableAsDefinition> = createTableAsRule(
+  grammar.queries.schema,
 );
+export { createTableAsRule } from "./create-table-as/create-table-as-rule.ts";
+export type {
+  CreateTableAs,
+  CreateTableAsDefinition,
+} from "./create-table-as/create-table-as-rule.ts";

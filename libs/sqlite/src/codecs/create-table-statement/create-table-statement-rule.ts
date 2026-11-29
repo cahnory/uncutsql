@@ -1,0 +1,133 @@
+import { Effect } from "effect";
+
+import {
+  commit,
+  document,
+  followedBy,
+  located,
+  make,
+  optional,
+  parseError,
+  struct,
+  taggedUnion,
+  transform,
+} from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+
+import { lexeme } from "../../operators/lexeme.ts";
+import { terminator } from "../../operators/terminator.ts";
+import { trivia } from "../../operators/trivia.ts";
+import type {
+  CreateTableAs,
+  CreateTableAsDefinition,
+} from "../create-table-as/create-table-as-rule.ts";
+import { createTableHeader } from "../create-table-header.ts";
+import type { CreateTableHeader } from "../create-table-header.ts";
+import type { TableDefinition } from "../table-definition/table-definition-rule.ts";
+import { tableOptions } from "../table-options.ts";
+import type { TableOption } from "../table-options.ts";
+
+/** Any table definition: the bound of the `Definition` parameters below. */
+type AnyTableDefinition = TableDefinition<unknown, unknown>;
+
+export interface CreateTable<
+  Definition extends AnyTableDefinition = TableDefinition,
+> extends CreateTableHeader {
+  readonly _tag: "CreateTable";
+  readonly columns: Definition["columns"];
+  readonly options?: readonly TableOption[];
+  readonly tableConstraints: Definition["tableConstraints"];
+}
+export type CreateTableStatement<Definition extends AnyTableDefinition = TableDefinition> =
+  | CreateTable<Definition>
+  | CreateTableAs;
+
+/** The rules a CREATE TABLE statement is built from. */
+export interface CreateTableStatementRules<Column, Constraint, E = never, R = never> {
+  /** `AS query`, built by `createTableAsRule`. */
+  readonly createTableAs: Codec<CreateTableAsDefinition>;
+  readonly tableDefinition: Codec<TableDefinition<Column, Constraint>, E, R>;
+}
+
+/**
+ * Builds the shared CREATE TABLE body, without terminator: single-statement
+ * and schema-file codecs own their terminators.
+ */
+export const createTableStatementBodyRule = <Column, Constraint, E = never, R = never>({
+  createTableAs,
+  tableDefinition,
+}: CreateTableStatementRules<Column, Constraint, E, R>): Codec<
+  CreateTableStatement<TableDefinition<Column, Constraint>>,
+  E,
+  R
+> => {
+  type Statement = CreateTableStatement<TableDefinition<Column, Constraint>>;
+  const definition = taggedUnion({
+    CreateTable: transform(
+      struct({ definition: tableDefinition, options: optional(tableOptions) }, " "),
+      {
+        decode: ({ definition, options }) => ({
+          _tag: "CreateTable" as const,
+          columns: definition.columns,
+          tableConstraints: definition.tableConstraints,
+          ...(options === undefined ? {} : { options }),
+        }),
+        encode: (value) => ({
+          definition: { columns: value.columns, tableConstraints: value.tableConstraints },
+          options: value.options,
+        }),
+      },
+    ),
+    CreateTableAs: createTableAs,
+  });
+  return transform(struct({ header: createTableHeader, definition: commit(definition) }, " "), {
+    decode: ({ definition, header }): Statement => ({ ...header, ...definition }),
+    encode: (value: Statement) => ({ definition: value, header: value }),
+  });
+};
+
+/** Narrows a CREATE TABLE body to explicit column definitions, for schema models and migrations. */
+export const createTableBodyRule = <Definition extends AnyTableDefinition, E = never, R = never>(
+  body: Codec<CreateTableStatement<Definition>, E, R>,
+): Codec<CreateTable<Definition>, E, R> =>
+  make<CreateTable<Definition>, E, R>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const result = yield* body.decode(cursor);
+        if (result.value._tag !== "CreateTable") {
+          return yield* Effect.fail(
+            parseError(
+              cursor,
+              "an explicit column definition (use createTableStatement for AS queries)",
+              true,
+            ),
+          );
+        }
+        return { ...result, value: result.value };
+      }),
+    encode: body.encode,
+  });
+
+/** Builds a terminated, located CREATE TABLE statement from its body. */
+export const createTableGrammarRule = <Definition extends AnyTableDefinition, E = never, R = never>(
+  body: Codec<CreateTable<Definition>, E, R>,
+): Codec<CreateTable<Definition>, E, R> =>
+  lexeme(located("CreateTable", followedBy(body, terminator)));
+
+/** Builds a terminated, located CREATE TABLE or CREATE TABLE AS statement from its body. */
+export const createTableStatementGrammarRule = <
+  Definition extends AnyTableDefinition,
+  E = never,
+  R = never,
+>(
+  body: Codec<CreateTableStatement<Definition>, E, R>,
+): Codec<CreateTableStatement<Definition>, E, R> =>
+  lexeme(located("CreateTableStatement", followedBy(body, terminator)));
+
+/** Reads a whole source holding one statement, with surrounding trivia. */
+export const statementDocument = <A, E, R>(statement: Codec<A, E, R>) =>
+  document(statement, trivia);
+/** A whole-source codec, as built by `document`. */
+export type StatementDocument<A, E = never, R = never> = ReturnType<
+  typeof statementDocument<A, E, R>
+>;
