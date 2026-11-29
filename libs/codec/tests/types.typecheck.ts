@@ -4,6 +4,7 @@ import { Context, Data, Effect } from "effect";
 import type { EncodeError, ParseError, tuple } from "../src/index.ts";
 import {
   document,
+  lazy,
   literal,
   make,
   optional,
@@ -70,5 +71,16 @@ const marker = transform(literal("x"), {
 taggedUnion({ Y: marker });
 // @ts-expect-error Required service cannot disappear through composition.
 const _withoutServices: Effect.Effect<unknown, unknown> = composed.decode("x");
+const lazyCustom = lazy(() => custom);
+type _LazyValue = Assert<Equal<Value<typeof lazyCustom>, "x">>;
+type _LazyDecodeErrors = Assert<
+  Equal<Effect.Error<ReturnType<typeof lazyCustom.decode>>, ParseError | CustomError>
+>;
+type _LazyEncodeErrors = Assert<
+  Equal<Effect.Error<ReturnType<typeof lazyCustom.encode>>, EncodeError | CustomError>
+>;
+type _LazyRequirements = Assert<
+  Equal<Effect.Services<ReturnType<typeof lazyCustom.decode>>, Settings>
+>;
 // @ts-expect-error Prefix syntax must not discard a semantic string.
 prefixed(literal("x"), literal("y"));

@@ -125,7 +125,7 @@ Building rules once per assembly and memoizing knots (Decision 3) removes today'
 
 ## DIA-02 go/no-go criteria
 
-DIA-03 proceeds only if every criterion holds. Otherwise this ADR is revised, recording which criterion failed and why. Each measurement is taken before and after the DIA-02 change on the same machine, and the before figures are recorded in the DIA-02 notes next to the numbers above.
+DIA-03 proceeds only if every criterion holds. Otherwise this ADR is revised, recording which criterion failed and why. Each measurement is taken before and after the DIA-02 change on the same machine, and the before figures are recorded in the [DIA-02 notes](dialects-poc.md) next to the numbers above.
 
 | #   | Criterion       | Measure and threshold                                                                                                                                                                                                                                                                                                              |
 | --- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

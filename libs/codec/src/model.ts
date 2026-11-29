@@ -55,6 +55,22 @@ export const make = <A, E = never, R = never>(codec: Codec<A, E, R>): Codec<A, E
   encode: (value) => Effect.suspend(() => codec.encode(value)),
 });
 
+/**
+ * Ties a recursive knot. The thunk runs on the first decode or encode, not at construction, and
+ * its codec is memoized in this instance's closure so later calls reuse it.
+ */
+export const lazy = <A, E = never, R = never>(thunk: () => Codec<A, E, R>): Codec<A, E, R> => {
+  let memo: Codec<A, E, R> | undefined;
+  const resolve = (): Codec<A, E, R> => {
+    memo ??= thunk();
+    return memo;
+  };
+  return make({
+    decode: (cursor) => resolve().decode(cursor),
+    encode: (value) => resolve().encode(value),
+  });
+};
+
 export const read = <A>(value: A, next: Cursor, nodes: readonly SourceNode[] = []): Read<A> => ({
   next,
   nodes,

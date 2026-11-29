@@ -8,6 +8,7 @@ import {
   commit,
   document,
   EncodeError,
+  lazy,
   literal,
   located,
   make,
@@ -246,4 +247,73 @@ test("observability composes with a caller-provided logger and annotations", () 
         event.annotations.request === "test-1" && event.annotations.codec === "test.literal",
     ),
   );
+});
+
+test("lazy does not run its thunk at construction and memoizes it across uses", () => {
+  let calls = 0;
+  const codec = document(
+    lazy(() => {
+      calls += 1;
+      return literal("a");
+    }),
+  );
+  assert.equal(calls, 0);
+  assert.equal(Effect.runSync(codec.decode("a")), "a");
+  assert.equal(Effect.runSync(codec.decode("a")), "a");
+  assert.equal(Effect.runSync(codec.encode("a")), "a");
+  assert.equal(Effect.runSync(codec.encode("a")), "a");
+  assert.equal(calls, 1);
+});
+
+test("separate lazy instances memoize their thunks independently", () => {
+  let leftCalls = 0;
+  let rightCalls = 0;
+  const left = document(
+    lazy(() => {
+      leftCalls += 1;
+      return literal("a");
+    }),
+  );
+  const right = document(
+    lazy(() => {
+      rightCalls += 1;
+      return literal("b");
+    }),
+  );
+  assert.equal(Effect.runSync(left.decode("a")), "a");
+  assert.equal(Effect.runSync(left.decode("a")), "a");
+  assert.equal(Effect.runSync(right.decode("b")), "b");
+  assert.equal(leftCalls, 1);
+  assert.equal(rightCalls, 1);
+});
+
+test("self-referential lazy codec round-trips symmetrically", () => {
+  const nested: Codec<number> = lazy(() =>
+    transform(tuple([literal("("), optional(nested), literal(")")]), {
+      decode: ([, inner]) => (inner ?? 0) + 1,
+      encode: (depth: number) => ["(", depth > 1 ? depth - 1 : undefined, ")"] as const,
+    }),
+  );
+  const codec = document(nested);
+  for (const depth of [1, 2, 5]) {
+    const text = Effect.runSync(codec.encode(depth));
+    assert.equal(text, "(".repeat(depth) + ")".repeat(depth));
+    assert.equal(Effect.runSync(codec.decode(text)), depth);
+  }
+  assert.throws(() => Effect.runSync(codec.decode("(()")));
+});
+
+test("lazy propagates decode and encode errors unchanged", () => {
+  class Boom extends Data.TaggedError("Boom")<{}> {}
+  const failing: Codec<string, Boom> = make({
+    decode: () => Effect.fail(new Boom()),
+    encode: () => Effect.fail(new Boom()),
+  });
+  const codec = document(lazy(() => failing));
+  assert.ok(failure(codec.decode("x")) instanceof Boom);
+  assert.ok(failure(codec.encode("x")) instanceof Boom);
+
+  const direct = document(literal("a"));
+  const lazyLiteral = document(lazy(() => literal("a")));
+  assert.deepEqual(failure(lazyLiteral.decode("b")), failure(direct.decode("b")));
 });
