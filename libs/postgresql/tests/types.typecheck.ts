@@ -5,8 +5,22 @@ import type { Codec } from "@uncutsql/codec";
 
 import { expressionFamily } from "../src/codecs/expression/expression-family.ts";
 import type { ExpressionMember, ExpressionMembers } from "../src/codecs/expression/members.ts";
-import type { expression, grammar } from "../src/index.ts";
-import type { Expression } from "../src/index.ts";
+import { grammar } from "../src/index.ts";
+import type { createSchema, createTable, expression, schema } from "../src/index.ts";
+import type {
+  ColumnConstraint,
+  ColumnDefinition,
+  CreateSchema,
+  CreateTable,
+  Expression,
+  PostgresqlColumnConstraintMembers,
+  PostgresqlStatementMembers,
+  PostgresqlTableConstraintMembers,
+  Statement,
+  StatementMember,
+  TableConstraint,
+  TableElement,
+} from "../src/index.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -15,6 +29,53 @@ const assertType = <T extends true>(): T => true as T;
 // The published expression codecs have the documented AST type.
 assertType<Equal<typeof expression, Codec<Expression>>>();
 assertType<Equal<typeof grammar.defaultExpression, Codec<Expression>>>();
+
+// The published statement codecs have the documented AST types.
+assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
+assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
+assertType<Equal<typeof createTable, Codec<CreateTable>>>();
+assertType<Equal<typeof grammar.statement, Codec<Statement>>>();
+assertType<Equal<typeof grammar.columnDefinition, Codec<ColumnDefinition>>>();
+assertType<Equal<typeof grammar.columnConstraint, Codec<ColumnConstraint>>>();
+assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
+assertType<Equal<Statement, CreateSchema | CreateTable>>();
+assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
+
+// Tag dispatch is total: every constraint and statement tag has exactly one member.
+assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();
+assertType<Equal<TableConstraint["_tag"], keyof PostgresqlTableConstraintMembers>>();
+type MemberTags<M> = {
+  [K in keyof M]: M[K] extends StatementMember<infer A> ? A["_tag"] : never;
+}[keyof M];
+assertType<Equal<Statement["_tag"], MemberTags<PostgresqlStatementMembers>>>();
+assertType<
+  Equal<
+    PostgresqlColumnConstraintMembers["Check"],
+    Codec<Extract<ColumnConstraint, { _tag: "Check" }>>
+  >
+>();
+
+declare const tables: Codec<CreateTable>;
+const tableMember: StatementMember<CreateTable> = {
+  codec: tables,
+  modifiers: [],
+  tags: { CreateTable: true },
+};
+
+// @ts-expect-error A statement member claims every tag its codec writes.
+const untagged: StatementMember<CreateTable> = { codec: tables, modifiers: [], tags: {} };
+
+const foreignTag: StatementMember<CreateTable> = {
+  codec: tables,
+  modifiers: [],
+  // @ts-expect-error A statement member claims no tag its codec does not write.
+  tags: { CreateTable: true, CreateView: true },
+};
+
+// @ts-expect-error A column constraint record needs a member for every constraint kind.
+const partialConstraints: PostgresqlColumnConstraintMembers = {
+  Check: grammar.columnConstraints.Check,
+};
 
 interface Leaf {
   readonly _tag: "Leaf";
@@ -41,6 +102,10 @@ const record: ExpressionMembers<Leaf> = { Leaf: { ...leaf, precedence: undefined
 const missing: ExpressionMembers<Leaf | { readonly _tag: "Other" }> = { Leaf: leaf };
 
 export const checks = [
+  tableMember,
+  untagged,
+  foreignTag,
+  partialConstraints,
   withoutPrecedence,
   record,
   missing,

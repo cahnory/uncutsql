@@ -1,0 +1,530 @@
+import { Effect } from "effect";
+
+import { make, parseError, read } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+
+import { attempt, encodeError, expect, rejectAt } from "../expression/members.ts";
+import { keyword, numberValue, operator, punctuation } from "../lexical.ts";
+import type { PostgresNames } from "../lexical.ts";
+import type { Deferrability, ReferenceClause, ReferentialAction, SequenceOption } from "./types.ts";
+
+/*
+ * Clauses shared by CREATE SCHEMA, CREATE TABLE and its constraints. Every codec here is built
+ * once, by the assembly or at module load, and holds no mutable state: a `Reader` lives for one
+ * decode call only.
+ */
+
+/** The cursor and source nodes of one decode call. */
+export interface Reader {
+  cursor: Cursor;
+  readonly nodes: SourceNode[];
+}
+
+export const reader = (cursor: Cursor): Reader => ({ cursor, nodes: [] });
+
+const advance = <A>(state: Reader, found: Read<A>): Read<A> => {
+  state.cursor = found.next;
+  state.nodes.push(...found.nodes);
+  return found;
+};
+
+/** Reads `codec` when it matches. An uncommitted failure gives `undefined` and reads nothing. */
+export const take = <A>(
+  state: Reader,
+  codec: Codec<A>,
+): Effect.Effect<Read<A> | undefined, ParseError> =>
+  Effect.map(attempt(codec, state.cursor), (found) =>
+    found === undefined ? undefined : advance(state, found),
+  );
+
+/** Reads `codec`, which must match: a failure is committed. */
+export const need = <A>(state: Reader, codec: Codec<A>): Effect.Effect<A, ParseError> =>
+  Effect.map(expect(codec, state.cursor), (found) => advance(state, found).value);
+
+/** Whether `codec` matches at the reader, without reading it. */
+export const peek = <A>(state: Reader, codec: Codec<A>): Effect.Effect<boolean, ParseError> =>
+  Effect.map(attempt(codec, state.cursor), (found) => found !== undefined);
+
+/** The read of `value` at the reader's position. */
+export const finish = <A>(state: Reader, value: A): Read<A> =>
+  read(value, state.cursor, state.nodes);
+
+/** The expected-text of a committed rejection of an out-of-scope form. */
+export const unsupported = (what: string): string => `supported syntax (${what} is not supported)`;
+
+/** A committed rejection when one of `forms` starts at the reader. */
+export const rejectForms = (
+  state: Reader,
+  forms: readonly (readonly [Codec<void>, string])[],
+): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    for (const [codec, what] of forms) {
+      if (yield* peek(state, codec)) {
+        return yield* rejectAt(state.cursor, unsupported(what));
+      }
+    }
+  });
+
+/** Tokens read in sequence; a partial match fails uncommitted and reads nothing. */
+export const sequence = (text: string, parts: readonly Codec<void>[]): Codec<void> =>
+  make<void>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        let next = cursor;
+        for (const part of parts) {
+          next = (yield* Effect.mapError(part.decode(next), (error) =>
+            error.with({ committed: false }),
+          )).next;
+        }
+        return read(undefined, next);
+      }),
+    encode: () => Effect.succeed(text),
+  });
+
+/** Key words read in sequence; a partial match fails uncommitted and reads nothing. */
+export const phrase = (text: string): Codec<void> => sequence(text, text.split(" ").map(keyword));
+
+export const openParen = punctuation("(");
+export const closeParen = punctuation(")");
+export const comma = punctuation(",");
+export const dot = punctuation(".");
+
+/** Requires a value to be a nonempty array. */
+export const nonEmpty = <A>(
+  values: readonly A[] | undefined,
+  what: string,
+): Effect.Effect<readonly A[], EncodeError> =>
+  Array.isArray(values) && values.length > 0
+    ? Effect.succeed(values)
+    : encodeError(`Expected at least one ${what}`);
+
+/** `[schema.]name`, a qualified name. A third part is rejected. */
+export interface QualifiedName {
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** Reads `[schema.]name`: `ColId`, then `ColLabel` after the dot, as PostgreSQL's `qualified_name`. */
+export const decodeQualifiedName = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<QualifiedName, ParseError> =>
+  Effect.gen(function* () {
+    const first = yield* need(state, names.columnId);
+    if ((yield* take(state, dot)) === undefined) {
+      return { name: first };
+    }
+    const second = yield* need(state, names.columnLabel);
+    if (yield* peek(state, dot)) {
+      return yield* rejectAt(state.cursor, unsupported("a three-part name"));
+    }
+    return { name: second, schema: first };
+  });
+
+export const encodeQualifiedName = (
+  names: PostgresNames,
+  value: QualifiedName,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const name = yield* names.columnId.encode(value.name);
+    return value.schema === undefined
+      ? name
+      : `${yield* names.columnId.encode(value.schema)}.${name}`;
+  });
+
+const without = keyword("WITHOUT");
+
+/**
+ * `( column [, …] )`, at least one. `WITHOUT OVERLAPS` and `PERIOD column` are rejected:
+ * PERIOD is an unreserved key word, so `period` alone is still a column name.
+ */
+export const columnList = (names: PostgresNames): Codec<readonly string[]> =>
+  make<readonly string[]>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader((yield* openParen.decode(cursor)).next);
+        const columns: string[] = [];
+        while (true) {
+          const start = state.cursor;
+          const column = yield* need(state, names.columnId);
+          if (column === "period" && (yield* peek(state, names.columnId))) {
+            return yield* rejectAt(start, unsupported("PERIOD"));
+          }
+          if (yield* peek(state, without)) {
+            return yield* rejectAt(state.cursor, unsupported("WITHOUT OVERLAPS"));
+          }
+          columns.push(column);
+          if ((yield* take(state, comma)) === undefined) {
+            break;
+          }
+        }
+        yield* need(state, closeParen);
+        return finish(state, columns);
+      }),
+    encode: (columns) =>
+      Effect.gen(function* () {
+        const parts: string[] = [];
+        for (const column of yield* nonEmpty(columns, "column")) {
+          parts.push(yield* names.columnId.encode(column));
+        }
+        return `(${parts.join(", ")})`;
+      }),
+  });
+
+// Deferrability.
+
+const deferrable = keyword("DEFERRABLE");
+const notDeferrable = phrase("NOT DEFERRABLE");
+const initially = keyword("INITIALLY");
+const deferred = keyword("DEFERRED");
+const immediate = keyword("IMMEDIATE");
+
+/** Constraint attributes outside the subset, rejected wherever an attribute can stand. */
+export const rejectedAttributes: readonly (readonly [Codec<void>, string])[] = [
+  [phrase("NOT VALID"), "NOT VALID"],
+  [phrase("NO INHERIT"), "NO INHERIT"],
+  [keyword("ENFORCED"), "ENFORCED"],
+  [phrase("NOT ENFORCED"), "NOT ENFORCED"],
+];
+
+/**
+ * `[NOT] DEFERRABLE` and `INITIALLY DEFERRED | IMMEDIATE`, in either order, each at most once.
+ * `INITIALLY DEFERRED NOT DEFERRABLE` is rejected, as PostgreSQL does.
+ */
+export const decodeDeferrability = (state: Reader): Effect.Effect<Deferrability, ParseError> =>
+  Effect.gen(function* () {
+    let isDeferrable: boolean | undefined;
+    let mode: "DEFERRED" | "IMMEDIATE" | undefined;
+    while (true) {
+      yield* rejectForms(state, rejectedAttributes);
+      const start = state.cursor;
+      const found =
+        (yield* take(state, deferrable)) !== undefined
+          ? true
+          : (yield* take(state, notDeferrable)) !== undefined
+            ? false
+            : undefined;
+      if (found !== undefined) {
+        if (isDeferrable !== undefined) {
+          return yield* rejectAt(start, "a single DEFERRABLE or NOT DEFERRABLE clause");
+        }
+        isDeferrable = found;
+        continue;
+      }
+      if ((yield* take(state, initially)) !== undefined) {
+        if (mode !== undefined) {
+          return yield* rejectAt(start, "a single INITIALLY clause");
+        }
+        mode = (yield* take(state, deferred)) !== undefined ? "DEFERRED" : undefined;
+        if (mode === undefined) {
+          yield* need(state, immediate);
+          mode = "IMMEDIATE";
+        }
+        continue;
+      }
+      break;
+    }
+    if (mode === "DEFERRED" && isDeferrable === false) {
+      return yield* rejectAt(state.cursor, "DEFERRABLE (INITIALLY DEFERRED requires it)");
+    }
+    return {
+      ...(isDeferrable === undefined ? {} : { deferrable: isDeferrable }),
+      ...(mode === undefined ? {} : { initially: mode }),
+    };
+  });
+
+export const encodeDeferrability = (value: Deferrability): string =>
+  [
+    value.deferrable === undefined ? "" : value.deferrable ? " DEFERRABLE" : " NOT DEFERRABLE",
+    value.initially === undefined ? "" : ` INITIALLY ${value.initially}`,
+  ].join("");
+
+/** The deferrability fields of a constraint, for spreading into its AST node. */
+export const deferrabilityOf = (value: Deferrability): Deferrability => ({
+  ...(value.deferrable === undefined ? {} : { deferrable: value.deferrable }),
+  ...(value.initially === undefined ? {} : { initially: value.initially }),
+});
+
+// REFERENCES.
+
+const references = keyword("REFERENCES");
+const match = keyword("MATCH");
+const full = keyword("FULL");
+const simple = keyword("SIMPLE");
+const partial = keyword("PARTIAL");
+const onDelete = phrase("ON DELETE");
+const onUpdate = phrase("ON UPDATE");
+const actions: readonly (readonly [Codec<void>, ReferentialAction])[] = [
+  [phrase("NO ACTION"), "NO ACTION"],
+  [keyword("RESTRICT"), "RESTRICT"],
+  [keyword("CASCADE"), "CASCADE"],
+  [phrase("SET NULL"), "SET NULL"],
+  [phrase("SET DEFAULT"), "SET DEFAULT"],
+];
+
+const decodeAction = (state: Reader): Effect.Effect<ReferentialAction, ParseError> =>
+  Effect.gen(function* () {
+    for (const [codec, action] of actions) {
+      if ((yield* take(state, codec)) !== undefined) {
+        if (
+          (action === "SET NULL" || action === "SET DEFAULT") &&
+          (yield* peek(state, openParen))
+        ) {
+          return yield* rejectAt(state.cursor, unsupported(`a column list after ${action}`));
+        }
+        return action;
+      }
+    }
+    return yield* rejectAt(state.cursor, "NO ACTION, RESTRICT, CASCADE, SET NULL or SET DEFAULT");
+  });
+
+/**
+ * Reads `REFERENCES [schema.]table`, then `columns` (the referenced columns, read by the caller's
+ * codec), then `[MATCH FULL | SIMPLE]` and the actions in either order, each at most once.
+ */
+export const decodeReferences = <Columns>(
+  names: PostgresNames,
+  state: Reader,
+  columns: Codec<Columns>,
+): Effect.Effect<ReferenceClause & { readonly columns?: Columns }, ParseError> =>
+  Effect.gen(function* () {
+    const target = yield* decodeQualifiedName(names, state);
+    const referenced = yield* take(state, columns);
+    let matchType: "FULL" | "SIMPLE" | undefined;
+    if ((yield* take(state, match)) !== undefined) {
+      if (yield* peek(state, partial)) {
+        return yield* rejectAt(state.cursor, unsupported("MATCH PARTIAL"));
+      }
+      matchType = (yield* take(state, full)) !== undefined ? "FULL" : undefined;
+      if (matchType === undefined) {
+        yield* need(state, simple);
+        matchType = "SIMPLE";
+      }
+    }
+    let deleteAction: ReferentialAction | undefined;
+    let updateAction: ReferentialAction | undefined;
+    while (true) {
+      const start = state.cursor;
+      if ((yield* take(state, onDelete)) !== undefined) {
+        if (deleteAction !== undefined) {
+          return yield* rejectAt(start, "a single ON DELETE clause");
+        }
+        deleteAction = yield* decodeAction(state);
+      } else if ((yield* take(state, onUpdate)) !== undefined) {
+        if (updateAction !== undefined) {
+          return yield* rejectAt(start, "a single ON UPDATE clause");
+        }
+        updateAction = yield* decodeAction(state);
+      } else {
+        break;
+      }
+    }
+    return {
+      ...(referenced === undefined ? {} : { columns: referenced.value }),
+      ...(matchType === undefined ? {} : { match: matchType }),
+      ...(deleteAction === undefined ? {} : { onDelete: deleteAction }),
+      ...(updateAction === undefined ? {} : { onUpdate: updateAction }),
+      ...(target.schema === undefined ? {} : { schema: target.schema }),
+      table: target.name,
+    };
+  });
+
+/** The `REFERENCES` codec, for callers that read the key word first. */
+export const referencesKeyword = references;
+
+/** Writes `REFERENCES …` after the referenced-column text `columns` ("" when absent). */
+export const encodeReferences = (
+  names: PostgresNames,
+  value: ReferenceClause,
+  columns: string,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const target = yield* encodeQualifiedName(
+      names,
+      value.schema === undefined
+        ? { name: value.table }
+        : { name: value.table, schema: value.schema },
+    );
+    return [
+      `REFERENCES ${target}`,
+      columns === "" ? "" : ` ${columns}`,
+      value.match === undefined ? "" : ` MATCH ${value.match}`,
+      value.onDelete === undefined ? "" : ` ON DELETE ${value.onDelete}`,
+      value.onUpdate === undefined ? "" : ` ON UPDATE ${value.onUpdate}`,
+    ].join("");
+  });
+
+// Identity sequence options.
+
+const minus = operator("-");
+const plus = operator("+");
+
+/** A signed integer constant, kept as its text without a leading `+`. */
+export const signedInteger: Codec<string> = make<string>({
+  decode: (cursor) =>
+    Effect.gen(function* () {
+      const state = reader(cursor);
+      const negative = (yield* take(state, minus)) !== undefined;
+      const signed = negative || (yield* take(state, plus)) !== undefined;
+      const start = state.cursor;
+      const digits = yield* take(state, numberValue);
+      if (digits === undefined) {
+        return yield* signed
+          ? rejectAt(start, "an integer")
+          : Effect.fail(parseError(start, "an integer"));
+      }
+      const text = digits.value;
+      if (!/^[0-9]+$/.test(text)) {
+        return yield* rejectAt(start, "an integer");
+      }
+      return finish(state, negative ? `-${text}` : text);
+    }),
+  encode: (value) =>
+    typeof value === "string" && /^-?[0-9]+$/.test(value)
+      ? Effect.succeed(value)
+      : encodeError(`${String(value)} is not an integer`),
+});
+
+type OptionGroup = "cache" | "cycle" | "increment" | "max" | "min" | "start";
+
+const groupOf = (option: SequenceOption): OptionGroup => {
+  switch (option._tag) {
+    case "Cache":
+      return "cache";
+    case "Cycle":
+      return "cycle";
+    case "Increment":
+      return "increment";
+    case "MaxValue":
+    case "NoMaxValue":
+      return "max";
+    case "MinValue":
+    case "NoMinValue":
+      return "min";
+    case "Start":
+      return "start";
+  }
+};
+
+const start = keyword("START");
+const withWord = keyword("WITH");
+const increment = keyword("INCREMENT");
+const by = keyword("BY");
+const minValue = keyword("MINVALUE");
+const maxValue = keyword("MAXVALUE");
+const cache = keyword("CACHE");
+const cycle = keyword("CYCLE");
+const noWord = keyword("NO");
+
+/** Sequence options outside the subset. */
+const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
+  [phrase("SEQUENCE NAME"), "SEQUENCE NAME"],
+  [keyword("AS"), "AS type"],
+  [phrase("OWNED BY"), "OWNED BY"],
+  [keyword("RESTART"), "RESTART"],
+  [keyword("LOGGED"), "LOGGED"],
+  [keyword("UNLOGGED"), "UNLOGGED"],
+];
+
+const decodeSequenceOption = (
+  state: Reader,
+): Effect.Effect<SequenceOption | undefined, ParseError> =>
+  Effect.gen(function* () {
+    yield* rejectForms(state, rejectedSequenceOptions);
+    if ((yield* take(state, start)) !== undefined) {
+      yield* take(state, withWord);
+      return { _tag: "Start", value: yield* need(state, signedInteger) };
+    }
+    if ((yield* take(state, increment)) !== undefined) {
+      yield* take(state, by);
+      return { _tag: "Increment", value: yield* need(state, signedInteger) };
+    }
+    if ((yield* take(state, minValue)) !== undefined) {
+      return { _tag: "MinValue", value: yield* need(state, signedInteger) };
+    }
+    if ((yield* take(state, maxValue)) !== undefined) {
+      return { _tag: "MaxValue", value: yield* need(state, signedInteger) };
+    }
+    if ((yield* take(state, cache)) !== undefined) {
+      return { _tag: "Cache", value: yield* need(state, signedInteger) };
+    }
+    if ((yield* take(state, cycle)) !== undefined) {
+      return { _tag: "Cycle", cycle: true };
+    }
+    if ((yield* take(state, noWord)) !== undefined) {
+      if ((yield* take(state, minValue)) !== undefined) {
+        return { _tag: "NoMinValue" };
+      }
+      if ((yield* take(state, maxValue)) !== undefined) {
+        return { _tag: "NoMaxValue" };
+      }
+      yield* need(state, cycle);
+      return { _tag: "Cycle", cycle: false };
+    }
+    return undefined;
+  });
+
+/** `( option … )`: at least one option, each kind at most once, without commas. */
+export const sequenceOptions: Codec<readonly SequenceOption[]> = make<readonly SequenceOption[]>({
+  decode: (cursor) =>
+    Effect.gen(function* () {
+      const state = reader((yield* openParen.decode(cursor)).next);
+      const options: SequenceOption[] = [];
+      const groups = new Set<OptionGroup>();
+      while (true) {
+        const at = state.cursor;
+        const option = yield* decodeSequenceOption(state);
+        if (option === undefined) {
+          break;
+        }
+        const group = groupOf(option);
+        if (groups.has(group)) {
+          return yield* rejectAt(at, "sequence options without conflicting or redundant options");
+        }
+        groups.add(group);
+        options.push(option);
+      }
+      if (options.length === 0) {
+        return yield* rejectAt(state.cursor, "a sequence option");
+      }
+      yield* need(state, closeParen);
+      return finish(state, options);
+    }),
+  encode: (options) =>
+    Effect.gen(function* () {
+      const parts: string[] = [];
+      for (const option of yield* nonEmpty(options, "sequence option")) {
+        switch (option._tag) {
+          case "Start":
+            parts.push(`START WITH ${yield* signedInteger.encode(option.value)}`);
+            break;
+          case "Increment":
+            parts.push(`INCREMENT BY ${yield* signedInteger.encode(option.value)}`);
+            break;
+          case "MinValue":
+            parts.push(`MINVALUE ${yield* signedInteger.encode(option.value)}`);
+            break;
+          case "NoMinValue":
+            parts.push("NO MINVALUE");
+            break;
+          case "MaxValue":
+            parts.push(`MAXVALUE ${yield* signedInteger.encode(option.value)}`);
+            break;
+          case "NoMaxValue":
+            parts.push("NO MAXVALUE");
+            break;
+          case "Cache":
+            parts.push(`CACHE ${yield* signedInteger.encode(option.value)}`);
+            break;
+          case "Cycle":
+            parts.push(option.cycle ? "CYCLE" : "NO CYCLE");
+            break;
+          default:
+            return yield* encodeError(
+              `Unknown sequence option ${String((option as { _tag?: unknown })._tag)}`,
+            );
+        }
+      }
+      return `(${parts.join(" ")})`;
+    }),
+});

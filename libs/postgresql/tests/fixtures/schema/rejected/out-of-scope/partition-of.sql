@@ -1,0 +1,2 @@
+CREATE TABLE parent (a integer) PARTITION BY LIST (a);
+CREATE TABLE child PARTITION OF parent FOR VALUES IN (1);

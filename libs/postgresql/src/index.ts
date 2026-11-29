@@ -1,6 +1,43 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
-export { expression, grammar, postgresqlGrammar } from "./grammar.ts";
+export {
+  createSchema,
+  createTable,
+  expression,
+  grammar,
+  postgresqlGrammar,
+  schema,
+} from "./grammar.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
+export type { CreateSchema } from "./codecs/create-schema.ts";
+export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
+export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
+export type { PostgresqlTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";
+export type {
+  CheckColumnConstraint,
+  CheckTableConstraint,
+  ColumnConstraint,
+  ColumnDefinition,
+  ConstraintName,
+  CreateTable,
+  DefaultColumnConstraint,
+  Deferrability,
+  ForeignKeyTableConstraint,
+  GeneratedColumnConstraint,
+  IdentityColumnConstraint,
+  NotNullColumnConstraint,
+  NullColumnConstraint,
+  NullsTreatment,
+  PrimaryKeyColumnConstraint,
+  PrimaryKeyTableConstraint,
+  ReferenceClause,
+  ReferencesColumnConstraint,
+  ReferentialAction,
+  SequenceOption,
+  TableConstraint,
+  TableElement,
+  UniqueColumnConstraint,
+  UniqueTableConstraint,
+} from "./codecs/create-table/types.ts";
 export { binaryPrecedence, logicalPrecedence, precedence } from "./codecs/expression/precedence.ts";
 export type { BinaryOperator, LogicalOperator } from "./codecs/expression/precedence.ts";
 export type {

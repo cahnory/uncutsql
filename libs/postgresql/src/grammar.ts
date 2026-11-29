@@ -1,6 +1,25 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createSchemaRule } from "./codecs/create-schema.ts";
+import type { CreateSchema } from "./codecs/create-schema.ts";
+import {
+  columnConstraintRule,
+  postgresqlColumnConstraintMembers,
+} from "./codecs/create-table/column-constraints.ts";
+import type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
+import { columnDefinitionRule, createTableRule } from "./codecs/create-table/create-table.ts";
+import {
+  postgresqlTableConstraintMembers,
+  tableConstraintRule,
+} from "./codecs/create-table/table-constraints.ts";
+import type { PostgresqlTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";
+import type {
+  ColumnConstraint,
+  ColumnDefinition,
+  CreateTable,
+  TableConstraint,
+} from "./codecs/create-table/types.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -10,6 +29,8 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
+import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeName } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -17,6 +38,16 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
+  /** One column constraint, with its optional `CONSTRAINT name`. */
+  readonly columnConstraint: Codec<ColumnConstraint>;
+  /** The column constraint forms, by `_tag`. A frozen record. */
+  readonly columnConstraints: PostgresqlColumnConstraintMembers;
+  /** `name type [COLLATE collation] [constraint …]`. */
+  readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
+  readonly createSchema: Codec<CreateSchema>;
+  /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
+  readonly createTable: Codec<CreateTable>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
@@ -28,6 +59,16 @@ export interface PostgresqlGrammar {
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
+  /** A schema document: statements separated by `;`, with empty statements allowed. */
+  readonly schema: Codec<readonly Statement[]>;
+  /** One statement without terminator, dispatched on the key word after `CREATE`. */
+  readonly statement: Codec<Statement>;
+  /** The statement kinds, by key word. A frozen record. */
+  readonly statements: PostgresqlStatementMembers;
+  /** One table constraint, with its optional `CONSTRAINT name`. */
+  readonly tableConstraint: Codec<TableConstraint>;
+  /** The table constraint forms, by `_tag`. A frozen record. */
+  readonly tableConstraints: PostgresqlTableConstraintMembers;
   readonly typeName: Codec<TypeName>;
 }
 
@@ -62,11 +103,32 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     expression,
     members: (context) => rules.expressionMembers(context, lexical, subqueries),
   });
+  // Statements: each member record is built once, a plain record inside the assembly.
+  const constraintLexical = { defaultExpression: family.defaultExpression, expression, names };
+  const columnConstraints = Object.freeze(postgresqlColumnConstraintMembers(constraintLexical));
+  const columnConstraint = columnConstraintRule(columnConstraints, names);
+  const tableConstraints = Object.freeze(postgresqlTableConstraintMembers(constraintLexical));
+  const tableConstraint = tableConstraintRule(tableConstraints, names);
+  const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
+  const createSchema = createSchemaRule(names);
+  const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const statements = Object.freeze(postgresqlStatementMembers({ createSchema, createTable }));
+  const statement = statementRule(statements);
   return Object.freeze({
+    columnConstraint,
+    columnConstraints,
+    columnDefinition,
+    createSchema,
+    createTable,
     defaultExpression: family.defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
     names,
+    schema: schemaRule(statement),
+    statement,
+    statements,
+    tableConstraint,
+    tableConstraints,
     typeName: type,
   });
 };
@@ -83,3 +145,12 @@ export const grammar: PostgresqlGrammar = postgresqlGrammar();
 
 /** The full PostgreSQL expression of the default grammar. */
 export const expression: Codec<Expression> = grammar.expression;
+
+/** A schema document of the default grammar. */
+export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `CREATE SCHEMA` of the default grammar. */
+export const createSchema: Codec<CreateSchema> = grammar.createSchema;
+
+/** `CREATE TABLE` of the default grammar. */
+export const createTable: Codec<CreateTable> = grammar.createTable;
