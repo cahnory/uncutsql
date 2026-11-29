@@ -461,3 +461,25 @@ HEAD's types were 46,761 and its check time 0.94 s. The variants' check times we
 **Cause.** There are only two member records (column and table). F1 adds a layer of indexed access (`M["column"]`) and a record-of-records type, and it removes no parameter. The best variant still needs the private two-parameter hooks, so the public types save little.
 
 **Outcome.** F1 is not committed, and its partial work is in stash `5c7a0153`, not applied. ADR 0002 applies F2 to slice 8 and drops slice 9. Headroom under the 93,789 ceiling is 17 at HEAD. The best F1 variant is 98 over it.
+
+### DIA-03-11-b: statement-kind record
+
+Slice 8 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan), with **fallback F2 applied** ([Decision 10](adr-0002-multi-dialect-grammar-composition.md#decision-10--type-cost-rule-for-dia-03)). It reuses stash `ee8754ab` (DIA-03-11). `schema-rule.ts` adds `StatementMember`, `StatementMembers`, `StatementOf`, `SqliteStatementMembers` and `sqliteStatementMembers({ createTable, statements })`, which builds `{ TABLE, INDEX, VIEW, TRIGGER }` (TABLE tags `CreateTable` and `CreateTableAs`). `statementBodyRule(members)` reads CREATE, an optional modifier from the union of the members' modifiers and a keyword choice over the keys in record order, then runs the member's codec from the statement start. It encodes through a tag → codec index and fails with `EncodeError` on an unknown tag; an empty record, a key that is not one word or a duplicate tag throws `TypeError` at assembly. The `isIndex`/`isTrigger`/`isView` guards and the CREATE TABLE encode fallback are gone. `StatementRules` is renamed `SqliteStatementRules` (README breaking changes). There is no `statements` hook.
+
+**F2 typing.** `schema` and `schemaGrammar` keep the fixed `Statement<…>`: the grammar casts the result of `statementBodyRule<StatementMembers>` to its `Statement` codec, and `tests/types.typecheck.ts` checks that `StatementOf<SqliteStatementMembers>` equals `Statement`. The grammar builds the record through the untyped implementation of `sqliteStatementMembers` (its argument cast to `never`), freezes it and exposes it as `statements: StatementMembers`, without member types. The typed `sqliteStatementMembers` and `statementBodyRule` are untyped implementations behind typed signatures.
+
+Tests: `tests/schema.test.ts` pins the dispatch error messages (captured before the change, identical after) and covers the `EncodeError` and the three `TypeError` cases; the conformance harness enumerates `statements.*.codec` with fixtures; `tests/types.typecheck.ts` adds the `StatementOf` equality and an `@ts-expect-error` for a TABLE member whose `tags` omits `CreateTableAs`.
+
+Same command and machine as above; both columns measured in this session. Check times are medians of five runs.
+
+| Metric         | Pre-change | DIA-03-10 (`b644ca5`) | After DIA-03-11-b | Change vs DIA-03-10 | Change vs pre-change | Threshold          |
+| -------------- | ---------: | --------------------: | ----------------: | ------------------- | -------------------- | ------------------ |
+| Types          |     32,849 |                46,761 |            46,833 | +72 (+0.15 %)       | +42.6 %              | —                  |
+| Instantiations |     62,526 |                93,772 |            93,661 | −111 (−0.1 %)       | +49.8 %              | ≤ 93,789, ≤ +2,500 |
+| Check time     |     0.71 s |                0.94 s |            0.96 s | +2 %                | +35 %                | ≤ +10 %            |
+
+`b644ca5` (the tree is the same at `bea2755`, which changed only docs): 0.96, 0.93, 0.94, 0.93 and 0.95 s. After: 0.96, 0.96, 1.04, 0.95 and 0.99 s.
+
+**Source and tests.** Source only (temporary tsconfig outside the repository): 63,448 instantiations and 26,745 types, against 63,809 and 26,813 at `b644ca5`, so the source is −361 (the guards and the generic `statementBodyRule` chain are gone, and the record is untyped in the grammar). Tests are +250. Cheaper test forms were needed: `Effect.flip` instead of `Effect.result` (about 60), a `satisfies [string, string][]` table instead of `as const` (about 80), one loose `statementBodyRule` type for the `TypeError` calls instead of inferring each record (about 55), and `Same` instead of `Equal` for the `StatementOf` check (13). A second `StatementOf` equality over the mini-dialect's types cost 279 and was left out. No "excessively deep" or "possibly infinite" error was reported.
+
+**Headroom.** 128 under the 93,789 ceiling. Slice 9 (the `statements` hook) is dropped under F2, as ADR 0002 records; this headroom is for the end-of-DIA-03 checks.

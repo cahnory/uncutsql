@@ -134,13 +134,18 @@ export {
   schemaGrammar,
   schemaGrammarRule,
   sqliteSchemaStatements,
+  sqliteStatementMembers,
   statementBodyRule,
 } from "./schema.ts";
 export type {
   SqliteSchemaStatements,
+  SqliteStatementMembers,
+  SqliteStatementRules,
   SqliteStatementSources,
   Statement,
-  StatementRules,
+  StatementMember,
+  StatementMembers,
+  StatementOf,
 } from "./schema.ts";
 export { encodeMigration, lowerMigration, MigrationPlanError } from "./migration.ts";
 export type {

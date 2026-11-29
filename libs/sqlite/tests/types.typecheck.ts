@@ -44,8 +44,11 @@ import type {
   IndexTerm,
   SqliteColumnConstraintMembers,
   SqliteSchemaStatements,
+  SqliteStatementMembers,
   SqliteTableConstraintMembers,
   Statement,
+  StatementMember,
+  StatementOf,
   TableConstraint,
   tableConstraint,
   TableDefinition,
@@ -651,6 +654,23 @@ type _PublishedStatementSelf = Assert<
 type _PublishedCreateTableStatementSelf = Assert<
   Equal<CreateTableStatement, CreateTableStatement<TableDefinition, Expression>>
 >;
+// Statement kinds (ADR 0002, Decision 9). Under fallback F2 the grammar types
+// `schema` through the fixed `Statement`: the union of the member values equals it.
+type _StatementOfMembers = Same<StatementOf<SqliteStatementMembers>, Statement>;
+declare const tableStatement: Codec<CreateTableStatement>;
+const tableMember: StatementMember<CreateTableStatement> = {
+  codec: tableStatement,
+  modifiers: ["TEMP"],
+  tags: { CreateTable: true, CreateTableAs: true },
+};
+const tableWithoutAs: StatementMember<CreateTableStatement> = {
+  codec: tableStatement,
+  modifiers: ["TEMP"],
+  // @ts-expect-error The TABLE codec also writes CreateTableAs.
+  tags: { CreateTable: true },
+};
+void tableMember;
+void tableWithoutAs;
 const miniArrayNode: MiniExpression = {
   _tag: "ArrayExpression",
   elements: [{ _tag: "NullLiteral" }],

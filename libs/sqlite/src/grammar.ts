@@ -57,8 +57,13 @@ import type { TableDefinition } from "./codecs/table-definition/table-definition
 import { frozen } from "./lexer/frozen.ts";
 import { copyLexicon, freezeLexicon, sqliteLexicon } from "./lexer/lexicon.ts";
 import type { SqliteLexicon } from "./lexer/lexicon.ts";
-import { schemaGrammarRule, sqliteSchemaStatements, statementBodyRule } from "./schema-rule.ts";
-import type { Statement } from "./schema-rule.ts";
+import {
+  schemaGrammarRule,
+  sqliteSchemaStatements,
+  sqliteStatements,
+  statementBodyRule,
+} from "./schema-rule.ts";
+import type { Statement, StatementMembers } from "./schema-rule.ts";
 
 /**
  * Replaces the expression forms of a grammar.
@@ -296,6 +301,8 @@ export interface SqliteGrammar<
     Members,
     TableMembers
   >;
+  /** The statement kinds that `schema` dispatches on, in dispatch order. */
+  readonly statements: StatementMembers;
   readonly tableConstraint: TableConstraintCodec<TableMembers>;
   /** The table constraint forms, after the `tableConstraints` override. */
   readonly tableConstraints: TableMembers;
@@ -379,12 +386,20 @@ const assemble = <
   const createTableStatementGrammar = createTableStatementGrammarRule(
     createTableStatementBodyGrammar,
   );
-  const schemaGrammar = schemaGrammarRule(
-    statementBodyRule({
-      createTable: createTableStatementBodyGrammar,
-      statements,
-    }),
-  );
+  const statementMembers = sqliteStatements({
+    createTable: createTableStatementBodyGrammar,
+    statements,
+  } as never);
+  frozen(statementMembers);
+  // Fallback F2 (ADR 0002, Decision 10): the record stays internal and the
+  // schema is typed through the fixed `Statement`, which `StatementOf` of this
+  // record equals (tests/types.typecheck.ts).
+  const statementBody: GrammarCodec<
+    Statement<GrammarCreateTableStatement<Self, Members, TableMembers>, Self>,
+    Members,
+    TableMembers
+  > = statementBodyRule<StatementMembers>(statementMembers) as never;
+  const schemaGrammar = schemaGrammarRule(statementBody);
   return frozen({
     ...expressions,
     columnConstraint,
@@ -402,6 +417,7 @@ const assemble = <
     queries,
     schema: statementDocument(schemaGrammar),
     schemaGrammar,
+    statements: statementMembers,
     tableConstraint,
     tableConstraints: tableMembers,
     tableDefinition,

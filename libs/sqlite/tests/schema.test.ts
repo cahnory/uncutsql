@@ -4,10 +4,11 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { ParseError } from "@uncutsql/codec";
+import { EncodeError, ParseError } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 
-import { schema } from "../src/index.ts";
+import { grammar, schema, statementBodyRule } from "../src/index.ts";
+import type { StatementMembers } from "../src/index.ts";
 
 const decode = (sql: string) => Effect.runSync(schema.decode(sql));
 const encode = (sql: string) => Effect.runSync(schema.encode(decode(sql)));
@@ -79,6 +80,36 @@ test("schema errors and source maps retain original file positions", () => {
       (node) => node.kind === "Identifier" && valid.slice(node.start, node.end) === "b",
     ),
   );
+});
+
+test("statement dispatch keeps its error messages and positions", () => {
+  for (const [source, message] of [
+    ["CREATE FOO x", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:8, found "FOO x"'],
+    ["CREATE UNIQUE FOO", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:15, found "FOO"'],
+    ["CREATE UNIQUE TABLE t (a)", 'Expected TABLE at 1:8, found "UNIQUE TABLE t ("'],
+    ["CREATE TEMP INDEX i ON t (a)", 'Expected INDEX at 1:8, found "TEMP INDEX i ON "'],
+    ["CREATE VIEW v AS", "Expected SELECT or VALUES at 1:17, found end of input"],
+    ["CREATE TRIGGER t", "Expected INSERT or DELETE or UPDATE at 1:17, found end of input"],
+    ["DROP TABLE t", 'Expected CREATE at 1:1, found "DROP TABLE t"'],
+  ] satisfies [string, string][]) {
+    assert.equal(Effect.runSync(Effect.flip(schema.decode(source))).message, message, source);
+  }
+});
+
+test("statement kinds dispatch by tag and validate their record at assembly", () => {
+  // The tag is checked first: the rest of the node is never read.
+  const failure = Effect.runSync(Effect.flip(schema.encode([{ _tag: "CreateSequence" } as never])));
+  assert.ok(failure instanceof EncodeError);
+  assert.match(failure.message, /No statement member writes CreateSequence/);
+  assert.ok(Object.isFrozen(grammar.statements));
+  assert.deepEqual(Object.keys(grammar.statements), ["TABLE", "INDEX", "VIEW", "TRIGGER"]);
+  const { INDEX, TABLE } = grammar.statements;
+  // Typed loosely: these calls need not infer member types.
+  const rule: (members: StatementMembers) => unknown = statementBodyRule;
+  assert.throws(() => rule({}), TypeError);
+  assert.throws(() => rule({ "CREATE TABLE": TABLE! }), TypeError);
+  assert.throws(() => rule({ INDEX: INDEX!, KEY: INDEX! }), /CreateIndex in two/);
+  assert.doesNotThrow(() => rule({ INDEX: INDEX! }));
 });
 
 test("a trailing /* needs a third character to start a SQLite comment", () => {

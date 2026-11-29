@@ -193,6 +193,14 @@ const rulesOf = (assembly: object): ReadonlyMap<string, TextRule> => {
       addLexicalRules(rules, name, value);
       continue;
     }
+    if (name === "statements") {
+      assert.ok(isRecord(value) && Object.isFrozen(value), "statements is a frozen record");
+      for (const [key, member] of Object.entries(value)) {
+        assert.ok(isRecord(member) && isCodec(member["codec"]), `${name}.${key} has a codec`);
+        rules.set(`${name}.${key}.codec`, document(member["codec"]));
+      }
+      continue;
+    }
     if (isDocument(value)) {
       rules.set(name, value);
     } else if (isCodec(value)) {
@@ -467,6 +475,23 @@ const shared: Corpus = {
   schemaGrammar: {
     accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
     rejected: [`${createTableSource}\n${createTableSource}`, "DROP TABLE t;"],
+  },
+  // Each member reads from CREATE, without terminator, and only its own kind.
+  "statements.INDEX.codec": {
+    accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
+    rejected: [`CREATE INDEX "i" ON "t" ();`, `CREATE VIEW "v" AS SELECT 1`],
+  },
+  "statements.TABLE.codec": {
+    accepted: [createTableSource, createTableAsSource],
+    rejected: [`${createTableSource};`, `CREATE INDEX "i" ON "t" ("a")`],
+  },
+  "statements.TRIGGER.codec": {
+    accepted: [`CREATE TEMP TRIGGER "g" AFTER INSERT ON "t" BEGIN SELECT 1; END`],
+    rejected: [`CREATE TRIGGER "g" AFTER INSERT ON "t" BEGIN END`, createTableSource],
+  },
+  "statements.VIEW.codec": {
+    accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],
+    rejected: [`CREATE VIEW "v" AS`, createTableSource],
   },
   tableConstraint: {
     accepted: [`PRIMARY KEY ("a", "b")`, "CHECK (a > 0)", `FOREIGN KEY ("a") REFERENCES "u"`],

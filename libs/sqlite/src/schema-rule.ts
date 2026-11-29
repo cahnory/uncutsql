@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
-import { followedBy, make, optional, parseError, read, repeat } from "@uncutsql/codec";
-import type { Codec, SourceNode } from "@uncutsql/codec";
+import { EncodeError, followedBy, make, optional, parseError, read, repeat } from "@uncutsql/codec";
+import type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } from "@uncutsql/codec";
 
 import { createIndexBodyRule } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
@@ -17,6 +17,8 @@ import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
+import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
+import { uppercaseAscii } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
 import { keyword } from "./operators/keyword.ts";
 import { terminator } from "./operators/terminator.ts";
@@ -70,77 +72,179 @@ export const sqliteSchemaStatements = <Self extends ExpressionNode>({
   createViewBody: createViewBodyRule(queries.schema, lexical),
 });
 
-/** The rules a schema statement is built from. */
-export interface StatementRules<
+/** A schema statement: tagged. */
+type AnyStatement = { readonly _tag: string };
+
+/** A statement kind: the statements read after `CREATE`, its modifiers and its key. */
+export interface StatementMember<A extends AnyStatement, E = never, R = never> {
+  /** Reads from CREATE and writes the whole statement. */
+  readonly codec: Codec<A, E, R>;
+  /** Words accepted between CREATE and the key. Used for dispatch only. */
+  readonly modifiers: readonly string[];
+  /** One entry per tag that the codec writes: the encoder's dispatch table. */
+  readonly tags: { readonly [Tag in A["_tag"]]: true };
+}
+
+/**
+ * A statement member of any statement type: the bound of a member record.
+ * `encode` is a method, whose parameter is compared bivariantly, so that the
+ * member of any tagged statement type is one.
+ */
+interface AnyStatementMember {
+  readonly codec: {
+    decode(cursor: Cursor): Effect.Effect<Read<AnyStatement>, unknown, unknown>;
+    encode(value: AnyStatement): Effect.Effect<string, unknown, unknown>;
+  };
+  readonly modifiers: readonly string[];
+  readonly tags: Readonly<Record<string, true>>;
+}
+
+/** Statement kinds, each under the keyword that follows `CREATE` and its modifiers. */
+export type StatementMembers = Readonly<Record<string, AnyStatementMember>>;
+
+/** The codec of a member record. */
+type MemberCodec<Members extends StatementMembers> = Members[keyof Members]["codec"];
+
+/** The statement read by a record of members: the union of their values. */
+export type StatementOf<Members extends StatementMembers> = Value<MemberCodec<Members>>;
+
+/** The SQLite statement kinds. TABLE reads CREATE TABLE and CREATE TABLE AS. */
+export type SqliteStatementMembers<
+  CreateTableBody extends AnyStatement = CreateTableStatement,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+> = {
+  readonly INDEX: StatementMember<CreateIndex<Self>>;
+  readonly TABLE: StatementMember<CreateTableBody, E, R>;
+  readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
+  readonly VIEW: StatementMember<CreateView<Self>>;
+};
+
+/** The rules the SQLite statement kinds are built from. */
+export interface SqliteStatementRules<
   CreateTableBody,
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
 > {
+  /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTable: Codec<CreateTableBody, E, R>;
   readonly statements: SqliteSchemaStatements<Self>;
 }
 
-/** A schema statement: tagged. */
-type AnyStatement = { readonly _tag: string };
-
-const isIndex = <Body extends AnyStatement, Self extends ExpressionNode>(
-  value: Statement<Body, Self>,
-): value is CreateIndex<Self> => value._tag === "CreateIndex";
-const isTrigger = <Body extends AnyStatement, Self extends ExpressionNode>(
-  value: Statement<Body, Self>,
-): value is CreateTrigger<Self> => value._tag === "CreateTrigger";
-const isView = <Body extends AnyStatement, Self extends ExpressionNode>(
-  value: Statement<Body, Self>,
-): value is CreateView<Self> => value._tag === "CreateView";
+const temporary = ["TEMP", "TEMPORARY"];
 
 /**
- * Builds a schema statement without terminator. The CREATE TABLE body must not
- * read the tags of the other statements.
+ * The untyped implementation of {@link sqliteStatementMembers}. The grammar
+ * calls it directly: it types `schema` through `Statement` (ADR 0002, fallback
+ * F2), so inferring the typed record there would only cost instantiations.
  */
-export const statementBodyRule = <
-  CreateTableBody extends AnyStatement,
+export const sqliteStatements = ({
+  createTable,
+  statements,
+}: SqliteStatementRules<AnyStatement>): StatementMembers => ({
+  // Keys are tried in record order. Object keys are sorted within a group, so
+  // each blank line below fixes a position: keep them.
+  TABLE: {
+    codec: createTable,
+    modifiers: temporary,
+    tags: { CreateTable: true, CreateTableAs: true },
+  },
+
+  INDEX: { codec: statements.createIndexBody, modifiers: ["UNIQUE"], tags: { CreateIndex: true } },
+
+  VIEW: { codec: statements.createViewBody, modifiers: temporary, tags: { CreateView: true } },
+
+  TRIGGER: {
+    codec: statements.createTriggerBody,
+    modifiers: temporary,
+    tags: { CreateTrigger: true },
+  },
+});
+
+/**
+ * Builds the SQLite statement kinds, in dispatch order.
+ * TABLE reads CREATE TABLE and CREATE TABLE AS, so its codec writes the
+ * `CreateTable` and `CreateTableAs` tags.
+ */
+export const sqliteStatementMembers: <
+  Definition extends TableDefinition<unknown, unknown>,
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
->({
-  createTable,
-  statements,
-}: StatementRules<CreateTableBody, E, R, Self>): Codec<Statement<CreateTableBody, Self>, E, R> =>
-  make<Statement<CreateTableBody, Self>, E, R>({
+>(
+  rules: SqliteStatementRules<CreateTableStatement<Definition, Self>, E, R, Self>,
+) => SqliteStatementMembers<CreateTableStatement<Definition, Self>, E, R, Self> =
+  sqliteStatements as never;
+
+/** One or more words. */
+type Words = readonly [string, ...string[]];
+
+/** The codec built by {@link statementBodyRule} from a record of members. */
+export type StatementCodec<Members extends StatementMembers> = Codec<
+  StatementOf<Members>,
+  Errors<MemberCodec<Members>>,
+  Requirements<MemberCodec<Members>>
+>;
+
+/** The untyped implementation of {@link statementBodyRule}. */
+const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, unknown> => {
+  const keys = Object.keys(members);
+  if (keys.length === 0) {
+    throw new TypeError("statementBodyRule requires a statement member");
+  }
+  const writers = new Map<string, AnyStatementMember["codec"]>();
+  const modifiers = new Set<string>();
+  for (const key of keys) {
+    if (!/^[A-Z_]+$/.test(uppercaseAscii(key))) {
+      throw new TypeError(`statementBodyRule requires one word as key, not "${key}"`);
+    }
+    const member = members[key]!;
+    for (const modifier of member.modifiers) {
+      modifiers.add(modifier);
+    }
+    for (const tag of Object.keys(member.tags)) {
+      if (writers.has(tag)) {
+        throw new TypeError(`statementBodyRule found ${tag} in two statement members`);
+      }
+      writers.set(tag, member.codec);
+    }
+  }
+  const kind = keywordChoice(keys as unknown as Words);
+  const modifier =
+    modifiers.size === 0 ? undefined : optional(keywordChoice([...modifiers] as unknown as Words));
+  return make<AnyStatement, unknown, unknown>({
     decode: (cursor) =>
       Effect.gen(function* () {
-        const start = yield* keyword("CREATE").decode(cursor);
-        const modifier = yield* optional(keywordChoice(["UNIQUE", "TEMP", "TEMPORARY"])).decode(
-          start.next,
-        );
-        const kind = yield* keywordChoice(["TABLE", "INDEX", "VIEW", "TRIGGER"]).decode(
-          modifier.next,
-        );
-        if (kind.value === "TRIGGER") {
-          return yield* statements.createTriggerBody.decode(cursor);
+        let next = (yield* keyword("CREATE").decode(cursor)).next;
+        if (modifier !== undefined) {
+          next = (yield* modifier.decode(next)).next;
         }
-        if (kind.value === "VIEW") {
-          return yield* statements.createViewBody.decode(cursor);
-        }
-        if (kind.value === "INDEX") {
-          return yield* statements.createIndexBody.decode(cursor);
-        }
-        return yield* createTable.decode(cursor);
+        const key = (yield* kind.decode(next)).value;
+        return yield* members[key]!.codec.decode(cursor);
       }),
     encode: (value) => {
-      if (isIndex(value)) {
-        return statements.createIndexBody.encode(value);
-      }
-      if (isTrigger(value)) {
-        return statements.createTriggerBody.encode(value);
-      }
-      if (isView(value)) {
-        return statements.createViewBody.encode(value);
-      }
-      return createTable.encode(value);
+      const writer = writers.get(value._tag);
+      return writer === undefined
+        ? Effect.fail(new EncodeError({ message: `No statement member writes ${value._tag}` }))
+        : writer.encode(value);
     },
   });
+};
+
+/**
+ * Builds a schema statement without terminator from a record of statement
+ * kinds. It reads `CREATE`, an optional modifier of any member, and a key, then
+ * runs the member of that key from `CREATE`, so errors keep their positions.
+ * Keys are tried in record order. It writes each statement with the member
+ * whose `tags` claim its `_tag`, and fails with `EncodeError` when none does.
+ * A tag claimed twice, a key that is not one word, or an empty record throws a
+ * `TypeError`. Construction runs no decoder.
+ */
+export const statementBodyRule: <Members extends StatementMembers>(
+  members: Members,
+) => StatementCodec<Members> = statementBody as never;
 
 /**
  * Builds a schema file: statements separated by semicolons. SQLite permits

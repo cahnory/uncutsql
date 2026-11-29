@@ -331,6 +331,41 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
   grammar's lexical record, so a derived lexicon (ADR 0002, Decision 7) reaches
   every name. No module-level default record remains.
 
+### `statementBodyRule` takes a record of statement kinds (DIA-03-11-b)
+
+- **Export:** `statementBodyRule` from `index.ts`.
+- **Old:** `statementBodyRule({ createTable, statements })` took the CREATE
+  TABLE codec and the `sqliteSchemaStatements` record, dispatched on the fixed
+  keywords TABLE, INDEX, VIEW and TRIGGER, and wrote any statement that was not
+  an index, view or trigger with `createTable`.
+- **New:** `statementBodyRule(members)` takes a record of `StatementMember`s,
+  each under the keyword that follows `CREATE` and its modifiers, with
+  `codec`, `modifiers` and `tags`. Keys are tried in record order. It writes
+  each statement with the member whose `tags` claim its `_tag`, and fails with
+  `EncodeError` when none does. An empty record, a key that is not one word or
+  a tag claimed twice throws a `TypeError` at assembly.
+  `sqliteStatementMembers({ createTable, statements })` builds SQLite's
+  `{ TABLE, INDEX, VIEW, TRIGGER }` record, and grammars expose it, frozen, as
+  `statements`.
+- **Migration:** replace `statementBodyRule({ createTable, statements })` with
+  `statementBodyRule(sqliteStatementMembers({ createTable, statements }))`. A
+  CREATE TABLE codec that writes tags other than `CreateTable` and
+  `CreateTableAs` needs its own member.
+- **Why:** statement kinds become data (ADR 0002, Decision 9): the dispatch
+  keywords and the encoder's tag index come from one record, and an unknown tag
+  is an error instead of a silent CREATE TABLE.
+
+### `StatementRules` is renamed `SqliteStatementRules` (DIA-03-11-b)
+
+- **Export:** `SqliteStatementRules` from `index.ts`.
+- **Old:** `StatementRules<CreateTableBody, E, R, Self>`, the argument of
+  `statementBodyRule`.
+- **New:** `SqliteStatementRules<CreateTableBody, E, R, Self>`, with the same
+  members, the argument of `sqliteStatementMembers`.
+- **Migration:** rename the type.
+- **Why:** it describes the SQLite statement kinds only; `statementBodyRule`
+  takes any record of statement members.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).
