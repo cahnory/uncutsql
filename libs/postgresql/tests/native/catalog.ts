@@ -1,0 +1,85 @@
+// Catalog snapshot of the user objects of a database, for the native tests only (ADR 0003,
+// Decision 6). Live introspection into a model belongs to the DIA-05 driver; this snapshot only
+// compares two databases. Object identifiers are left out, so equal schemas give equal snapshots.
+import type pg from "pg";
+
+/** User schemas: everything but `pg_*` and `information_schema`. */
+const userSchema = (column: string) =>
+  `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
+
+const queries = {
+  columns: `
+    SELECT n.nspname AS schema, c.relname AS relation, a.attnum AS position, a.attname AS name,
+      format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
+      a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
+      CASE WHEN a.attcollation = 0 THEN NULL
+        ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
+      pg_get_expr(d.adbin, d.adrelid) AS "default"
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_collation co ON co.oid = a.attcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  constraints: `
+    SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
+      pg_get_constraintdef(con.oid) AS definition
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  identitySequences: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
+      s.seqtypid::regtype::text AS type, s.seqstart AS start, s.seqincrement AS increment,
+      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_sequence s ON s.seqrelid =
+      pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)::regclass
+    WHERE a.attidentity <> '' AND NOT a.attisdropped AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  indexes: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
+      pg_get_indexdef(i.oid) AS definition
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  relations: `
+    SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
+      c.relpersistence AS persistence
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  schemas: `
+    SELECT nspname AS name
+    FROM pg_namespace
+    WHERE ${userSchema("nspname")}
+    ORDER BY nspname`,
+  views: `
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('v', 'm') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+} as const;
+
+export type CatalogSnapshot = { readonly [K in keyof typeof queries]: readonly object[] };
+
+/** Reads the catalog snapshot of the database `client` is connected to. */
+export const catalogSnapshot = async (client: pg.Client): Promise<CatalogSnapshot> => {
+  const entries: [string, readonly object[]][] = [];
+  for (const [name, sql] of Object.entries(queries)) {
+    // Plain objects, so that deepEqual compares values only.
+    entries.push([name, (await client.query(sql)).rows.map((row: object) => ({ ...row }))]);
+  }
+  return Object.fromEntries(entries) as CatalogSnapshot;
+};

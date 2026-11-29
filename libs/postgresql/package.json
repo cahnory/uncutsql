@@ -39,6 +39,9 @@
     "effect": "4.1.4"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
+    "embedded-postgres": "18.7.0-beta.19",
+    "pg": "8.23.1",
     "tsdown": "^0.23.2"
   },
   "engines": {

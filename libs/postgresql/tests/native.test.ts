@@ -1,0 +1,233 @@
+// Native PostgreSQL checks of ADR 0003 Decision 6, against the pinned PostgreSQL 18.7 server:
+// version, acceptance oracle and formatting fidelity. Every native check lives in this one file so
+// that a test run starts one cluster (`node --test` runs each file in its own process).
+import assert from "node:assert/strict";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+import { Effect } from "effect";
+import pg from "pg";
+
+import { document } from "@uncutsql/codec";
+
+import { schema } from "../src/index.ts";
+import { trivia } from "../src/tokens.ts";
+import { catalogSnapshot } from "./native/catalog.ts";
+import {
+  externalCluster,
+  nativeServer,
+  offReason,
+  pinnedVersionNum,
+  resolveServerConfig,
+  serverUnavailable,
+  startEmbedded,
+} from "./native/server.ts";
+
+const server = nativeServer();
+
+/** A check against the native server, skipped with its reason under `UNCUTSQL_POSTGRES=off`. */
+const native = (name: string, body: (t: TestContext) => Promise<void>): void => {
+  test(name, { skip: server.skip }, body);
+};
+
+const fixtures = new URL("./fixtures/schema/", import.meta.url);
+const filesOf = (directory: string): readonly string[] =>
+  globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .map((file) => `${directory}/${file}`)
+    .toSorted();
+const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+
+const schemaDocument = document(schema, trivia);
+const format = (text: string): string =>
+  Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
+
+// ---------------------------------------------------------------------------
+// 1. Version: always the first test.
+
+native(
+  `the server is the pinned PostgreSQL 18.7 (server_version_num ${pinnedVersionNum})`,
+  async () => {
+    const version = await server.withDatabase(
+      async (client) =>
+        (
+          await client.query<{ version: string }>(
+            "SELECT current_setting('server_version_num') AS version",
+          )
+        ).rows[0]?.version,
+    );
+    assert.equal(version, pinnedVersionNum);
+  },
+);
+
+native(
+  "the embedded cluster listens only on a Unix socket in its temporary directory",
+  async (t) => {
+    const cluster = await server.cluster();
+    if (server.config.kind !== "embedded") {
+      return;
+    }
+    assert.ok(cluster.directory !== undefined && existsSync(cluster.directory));
+    assert.equal(cluster.connection("postgres").host, cluster.directory);
+    const settings = await server.withDatabase(
+      async (client) =>
+        (
+          await client.query<{
+            collate: string;
+            encoding: string;
+            listen: string;
+            sockets: string;
+          }>(
+            `SELECT current_setting('listen_addresses') AS listen,
+            current_setting('unix_socket_directories') AS sockets,
+            pg_encoding_to_char(encoding) AS encoding, datcollate AS collate
+          FROM pg_database WHERE datname = current_database()`,
+          )
+        ).rows[0],
+    );
+    assert.deepEqual(settings, {
+      collate: "C",
+      encoding: "UTF8",
+      listen: "",
+      sockets: cluster.directory,
+    });
+    t.diagnostic(`embedded PostgreSQL startup: ${Math.round(cluster.startupMs)} ms`);
+  },
+);
+
+native("a stopped embedded cluster leaves no directory behind", async () => {
+  if (server.config.kind !== "embedded") {
+    return;
+  }
+  const cluster = await startEmbedded();
+  assert.ok(cluster.directory !== undefined && existsSync(cluster.directory));
+  await cluster.stop();
+  assert.ok(!existsSync(cluster.directory), cluster.directory);
+});
+
+// ---------------------------------------------------------------------------
+// Configuration: the environment switches and the error of a missing server.
+
+test("configuration: the embedded server is the default", () => {
+  assert.deepEqual(resolveServerConfig({}), { kind: "embedded" });
+  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES: "", UNCUTSQL_POSTGRES_URL: " " }), {
+    kind: "embedded",
+  });
+});
+
+test("configuration: UNCUTSQL_POSTGRES=off skips with a visible reason", () => {
+  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES: "off" }), {
+    kind: "off",
+    reason: offReason,
+  });
+  assert.equal(
+    resolveServerConfig({ UNCUTSQL_POSTGRES: "off", UNCUTSQL_POSTGRES_URL: "postgres://h/d" }).kind,
+    "off",
+  );
+  assert.match(offReason, /UNCUTSQL_POSTGRES=off/);
+  assert.throws(() => resolveServerConfig({ UNCUTSQL_POSTGRES: "no" }), /must be "off" or unset/);
+  const off = nativeServer({ UNCUTSQL_POSTGRES: "off" });
+  assert.equal(off.skip, offReason);
+  assert.equal(server.skip, process.env["UNCUTSQL_POSTGRES"] === "off" ? offReason : false);
+  return assert.rejects(off.cluster(), { message: offReason });
+});
+
+test("configuration: UNCUTSQL_POSTGRES_URL selects an external server", () => {
+  const url = "postgres://user:secret@db.example:5433/admin?sslmode=disable";
+  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES_URL: url }), { kind: "external", url });
+  assert.throws(
+    () => resolveServerConfig({ UNCUTSQL_POSTGRES_URL: "mysql://h/d" }),
+    /postgres:\/\/ or postgresql:\/\//,
+  );
+  assert.throws(() => resolveServerConfig({ UNCUTSQL_POSTGRES_URL: "not a url" }), /URL/);
+  const cluster = externalCluster(url);
+  assert.equal(cluster.adminDatabase, "admin");
+  assert.deepEqual(cluster.connection("uncutsql_test_1"), {
+    connectionString: "postgres://user:secret@db.example:5433/uncutsql_test_1?sslmode=disable",
+  });
+  assert.equal(externalCluster("postgresql://localhost").adminDatabase, "postgres");
+});
+
+test("configuration: a missing server fails with the underlying error and the remedy", async () => {
+  const missing = new Error("Cannot find package '@embedded-postgres/darwin-arm64'");
+  await assert.rejects(
+    startEmbedded(async () => {
+      throw missing;
+    }),
+    (error: Error) => {
+      assert.equal(error.cause, missing);
+      assert.match(error.message, /Cannot find package '@embedded-postgres\/darwin-arm64'/);
+      assert.match(error.message, /pnpm install/);
+      assert.match(error.message, /allowBuilds/);
+      assert.match(error.message, /UNCUTSQL_POSTGRES_URL/);
+      return true;
+    },
+  );
+  assert.match(serverUnavailable(undefined, ["initdb: error"]).message, /initdb: error/);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Acceptance oracle.
+
+const valid = filesOf("valid");
+const invalid = filesOf("rejected/invalid");
+const outOfScope = filesOf("rejected/out-of-scope");
+
+test("the fixture directories are not empty", () => {
+  assert.ok(valid.length >= 5 && invalid.length >= 5 && outOfScope.length >= 5);
+});
+
+for (const file of [...valid, ...outOfScope]) {
+  native(`PostgreSQL accepts ${file}`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(source(file));
+    });
+  });
+}
+
+for (const file of invalid) {
+  native(`PostgreSQL rejects ${file}`, async () => {
+    await server.withDatabase(async (client) => {
+      await assert.rejects(client.query(source(file)), pg.DatabaseError);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 3. Formatting fidelity.
+
+const snapshot = (text: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(text);
+    return catalogSnapshot(client);
+  });
+
+native("catalog snapshots tell apart schemas that differ in any compared part", async () => {
+  const base = `CREATE SCHEMA s; CREATE TABLE s.t (a integer GENERATED BY DEFAULT AS IDENTITY (START 5),
+    b text COLLATE "C" DEFAULT 'x' NOT NULL, CONSTRAINT k UNIQUE (a, b), CHECK (a > 0))`;
+  const reference = await snapshot(base);
+  assert.deepEqual(await snapshot(base), reference);
+  for (const [from, to] of [
+    ["CREATE SCHEMA s;", "CREATE SCHEMA s; CREATE SCHEMA u;"],
+    ["integer", "bigint"],
+    ["START 5", "START 6"],
+    [`COLLATE "C"`, `COLLATE "POSIX"`],
+    ["'x'", "'y'"],
+    [" NOT NULL", ""],
+    ["CONSTRAINT k", "CONSTRAINT j"],
+    ["UNIQUE (a, b)", "UNIQUE (b, a)"],
+    ["a > 0", "a >= 0"],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+for (const file of valid) {
+  native(`${file} and its formatted form give equal catalogs`, async () => {
+    const original = source(file);
+    const formatted = format(original);
+    const before = await snapshot(original);
+    assert.ok(before.relations.length + before.schemas.length > 1, `${file} creates objects`);
+    assert.deepEqual(await snapshot(formatted), before);
+  });
+}

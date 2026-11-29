@@ -15,8 +15,16 @@ test("dependencies are exactly codec, core and effect at the SQLite-pinned effec
   assert.equal(manifest.dependencies["@uncutsql/core"], "workspace:*");
 });
 
-test("devDependencies contain only tsdown", () => {
-  assert.deepEqual(Object.keys(manifest.devDependencies), ["tsdown"]);
+test("devDependencies are tsdown and the exact native test server and client pins", () => {
+  assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
+    "@types/pg",
+    "embedded-postgres",
+    "pg",
+    "tsdown",
+  ]);
+  // ADR 0003 Decision 6: PostgreSQL 18.7, upgraded together with `pinnedVersionNum`.
+  assert.equal(manifest.devDependencies["embedded-postgres"], "18.7.0-beta.19");
+  assert.equal(manifest.devDependencies.pg, "8.23.1");
 });
 
 test("no manifest section depends on @uncutsql/sqlite", () => {

@@ -2,7 +2,8 @@
 
 Bidirectional PostgreSQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 This package has **no database-driver dependency**, and its source never imports `pg` or
-`embedded-postgres`. The native test harness, added later, is the only place those clients appear.
+`embedded-postgres`. The native test harness (`tests/native/`) is the only place those clients
+appear.
 
 The package is under construction. The lexical layer (trivia, keywords, identifiers, string and
 numeric constants, and operator tokens), built-in type names, expressions, CREATE SCHEMA,
@@ -53,11 +54,36 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `MATCH PARTIAL`, `STORAGE`, `COMPRESSION`, `EXCLUDE`, table-level `NOT NULL`,
       `WITHOUT OVERLAPS`, `PERIOD`, `AUTHORIZATION` and schema elements) is a parse error that
       names it. The fixtures under `tests/fixtures/schema/` drive the conformance harness.
-- [ ] 7. Native harness against a pinned PostgreSQL.
+- [x] 7. Native harness against a pinned PostgreSQL 18.7: version check, acceptance oracle over
+      the fixtures and formatting fidelity by catalog snapshot (see Verification).
 - [ ] 8. Model: namespaces, tables and constraints (`toDatabaseSchema` and `fromDatabaseSchema`).
 - [ ] 9. CREATE INDEX.
 - [ ] 10. Views.
 - [ ] 11. Closure: final checks and documentation.
+
+## Verification
+
+`pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
+against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr-0003-postgresql-schema-subset.md)):
+
+- the server reports `server_version_num = 180007` (the first test);
+- every `tests/fixtures/schema/valid/*.sql` and `rejected/out-of-scope/*.sql` executes on a fresh
+  database, and every `rejected/invalid/*.sql` is rejected by PostgreSQL;
+- every valid fixture and its formatted form give equal catalog snapshots
+  (`tests/native/catalog.ts`).
+
+The server comes from the exact dev dependency `embedded-postgres` 18.7.0-beta.19, whose
+`@embedded-postgres/<os>-<cpu>` package is allowlisted under `allowBuilds` in
+`pnpm-workspace.yaml`. `tests/native/server.ts` runs `initdb` (UTF-8, `C` locale, trust) in a
+fresh directory under the system temporary directory, listens only on a Unix socket there, creates
+a database from `template0` for each check, and deletes the directory when the tests end.
+Measured cluster startup (initdb and start) on an Apple Silicon Mac: about 0.8 s, and about 7 s on
+the very first run after installation; the whole native file takes about 6 s.
+
+- `UNCUTSQL_POSTGRES_URL=postgres://…` uses an external PostgreSQL 18.7 server instead (the
+  version check still applies).
+- `UNCUTSQL_POSTGRES=off` skips the native tests, with that reason shown by the test reporter.
+- Otherwise a missing binary or a failed `initdb` fails the tests with the error and the remedy.
 
 ## Roadmap
 
