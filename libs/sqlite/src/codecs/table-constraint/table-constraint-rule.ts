@@ -19,6 +19,9 @@ import { uniqueTableConstraint } from "./unique-table-constraint.ts";
 
 /** Table constraint forms, each under the `_tag` of the constraint it reads and writes. */
 export type TableConstraintMembers = ColumnConstraintMembers;
+/** Requires each member to read and write the table constraint named by its key. */
+export type TaggedTableConstraintMembers<Members extends TableConstraintMembers> =
+  TaggedColumnConstraintMembers<Members>;
 /** The table constraint read by a record of members: one of their values, optionally named. */
 export type TableConstraintOf<Members extends TableConstraintMembers> = ColumnConstraintOf<Members>;
 /** The codec built by {@link tableConstraintRule} from a record of members. */
@@ -52,6 +55,6 @@ export const sqliteTableConstraintMembers = <Self extends ExpressionNode>(
  * order. Its value type is the union of the members' values.
  */
 export const tableConstraintRule = <const Members extends TableConstraintMembers>(
-  members: TaggedColumnConstraintMembers<Members>,
+  members: TaggedTableConstraintMembers<Members>,
 ): TableConstraintCodec<Members> =>
-  lexeme(located("TableConstraint", namedConstraint(taggedUnion<Members>(members))));
+  lexeme(located("TableConstraint", namedConstraint(taggedUnion(members))));

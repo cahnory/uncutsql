@@ -73,6 +73,7 @@ export type {
   SqliteGrammar,
   SqliteGrammarOverrides,
   SqliteGrammarRules,
+  TableConstraintsOverride,
 } from "./grammar.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";
@@ -101,6 +102,7 @@ export type {
   TableConstraintMembers,
   TableConstraintOf,
 } from "./codecs/table-constraint.ts";
+export type { TaggedTableConstraintMembers } from "./codecs/table-constraint/table-constraint-rule.ts";
 export { tableDefinitionRule } from "./codecs/table-definition.ts";
 export type { TableDefinition, TableDefinitionRules } from "./codecs/table-definition.ts";
 export { createTableAsRule } from "./codecs/create-table-as.ts";

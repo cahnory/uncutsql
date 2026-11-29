@@ -263,3 +263,27 @@ Instantiations are now 1.2 points under the G2 threshold. Before more rules are 
 
 - Explicit `TriggerAction<Self>` and `CreateTrigger<Self>` interfaces instead of types inferred from the factories. The current types expose the inferred mutable `_tag` and `value` fields, so this choice affects the published types.
 - Removing the redundant forwarded type arguments listed in note 1 of the gate.
+
+### DIA-03-2: table constraint override
+
+`sqliteGrammar` accepts a `tableConstraints: (base) => members` override that mirrors `columnConstraints`. `SqliteGrammar`, `SqliteGrammarOverrides`, `DerivedSqliteGrammarOverrides` and `SqliteTableDefinition` take a third type parameter, `TableMembers`, which defaults to `SqliteTableConstraintMembers<Self>`. So the published types do not change. The grammar exposes the frozen `tableConstraints` record. The codecs that contain table constraints fail and require what either member record does. The three redundant `<Members>` arguments of gate note 1 are removed.
+
+The implementation assembles one of four combinations: with or without each override. TypeScript cannot prove that a missing override means the default members, so each combination is a separate `assemble` call, and the return type is their union (`AssembledGrammar`). A single helper, `assembleOverrides`, holds the four calls. Splitting it into one helper per override cost about 400 more instantiations.
+
+Same command and machine as above.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-1 | After DIA-03-2 | Change vs DIA-03-1 | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -------: | -------------: | ------------------ | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |   45,740 |         46,811 | +1,071 (+2.3 %)    | +42.5 %              | —         |
+| Instantiations |     62,526 |      88,190 |   93,044 |         98,555 | +5,511 (+5.9 %)    | **+57.6 %**          | ≤ +50 %   |
+| Check time     |     0.71 s |      1.04 s |   0.94 s |         1.14 s | +0.20 s            | **+61 %**            | ≤ +50 %   |
+| Total time     |     1.60 s |      2.05 s |   1.68 s |         2.05 s | +0.37 s            | +28 %                | —         |
+
+Times are the median of five sequential runs: check time 1.01–1.23 s, total time 1.81–2.31 s. DIA-03-1 (`af8e63e`) measured in the same session gave 93,044 instantiations and a 0.97 s median check time (0.95–1.18 s, three runs). So in this session check time changed by about +18 %. This session was noisier than the DIA-03-1 session.
+
+With only `src` checked (a temporary tsconfig that includes `src/**/*.ts`), instantiations go from 66,963 to 70,018. The source changes therefore account for +3,055, and the new tests for the other +2,456. Each `SqliteGrammar<Self, Members, TableMembers>` instantiation at a new set of type arguments re-instantiates every codec field. The four `assemble` calls in the generic helper, the third type parameter on each field type, and the union of both records' errors account for the source cost. Writing that union as `Errors<column> | Errors<table>` rather than `Errors<column | table>` saved about 150. No "excessively deep" or "possibly infinite" error was reported.
+
+**Instantiations are now 7.6 points over the G2 threshold**, and check time is over it too, though check time is noisy. The remaining DIA-03 work must bring the cost back under the threshold, or a decision must revise the threshold. The candidates listed for DIA-03-1 still apply, and the redundant type arguments are now gone. Two more:
+
+- Make the implementation signature of `sqliteGrammar` non-generic, or move the four combinations into the overloads, so the generic helper does not instantiate `SqliteGrammar` at its own type parameters.
+- Collapse the column and table member records into one type parameter (a record of records) to halve the parameters threaded through each field type. This changes the published generic signatures.

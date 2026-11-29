@@ -46,7 +46,9 @@ import {
 import type {
   SqliteTableConstraintMembers,
   TableConstraintCodec,
+  TableConstraintMembers,
   TableConstraintOf,
+  TaggedTableConstraintMembers,
 } from "./codecs/table-constraint/table-constraint-rule.ts";
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
@@ -69,8 +71,9 @@ import type { Statement } from "./schema-rule.ts";
  *
  * A grammar with another expression type can annotate this override with
  * `PrimaryExpressionsOverride<Self>` instead of passing `Self` to
- * `sqliteGrammar`: the call then infers `Self` from it, and the column
- * constraint type from the `columnConstraints` override. TypeScript does not
+ * `sqliteGrammar`: the call then infers `Self` from it, and the column and
+ * table constraint types from the `columnConstraints` and `tableConstraints`
+ * overrides. TypeScript does not
  * infer the remaining type arguments of a call that passes one explicitly.
  */
 export type PrimaryExpressionsOverride<Self extends ExpressionNode = Expression> = (
@@ -93,6 +96,20 @@ export type ColumnConstraintsOverride<
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
 > = (base: SqliteColumnConstraintMembers<Self>) => TaggedColumnConstraintMembers<Members>;
 
+/**
+ * Replaces the table constraint forms of a grammar.
+ *
+ * `base` holds the SQLite forms, built over the grammar's expression. Spread it
+ * to keep them, and leave a key out to remove a form: `({ Check, ...base }) =>
+ * base`. Forms are tried in the record's order. Each key must be the `_tag` of
+ * the constraint its member reads, and the grammar's table constraint type is
+ * the union of the members' values.
+ */
+export type TableConstraintsOverride<
+  Self extends ExpressionNode = Expression,
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+> = (base: SqliteTableConstraintMembers<Self>) => TaggedTableConstraintMembers<TableMembers>;
+
 /** The rule factories that a grammar calls on its recursive chain. */
 export interface SqliteGrammarRules extends QueryRules, SubqueryRules {
   readonly expressionFamily: typeof expressionFamily;
@@ -107,6 +124,7 @@ const sqliteGrammarRules: SqliteGrammarRules = Object.freeze({
 export interface SqliteGrammarOverrides<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
 > {
   readonly columnConstraints?: ColumnConstraintsOverride<Self, Members>;
   /**
@@ -115,93 +133,138 @@ export interface SqliteGrammarOverrides<
    */
   readonly instrumentRules?: (rules: SqliteGrammarRules) => SqliteGrammarRules;
   readonly primaryExpressions?: PrimaryExpressionsOverride<Self>;
+  readonly tableConstraints?: TableConstraintsOverride<Self, TableMembers>;
 }
 
 /** Overrides of a grammar whose expression type is not the SQLite `Expression`. */
 export interface DerivedSqliteGrammarOverrides<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
-> extends SqliteGrammarOverrides<Self, Members> {
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+> extends SqliteGrammarOverrides<Self, Members, TableMembers> {
   /** Required: its result is what relates the SQLite nodes to `Self`. */
   readonly primaryExpressions: PrimaryExpressionsOverride<Self>;
 }
 
-/** The table definition of a grammar: its columns and the SQLite table constraints. */
+/** The table definition of a grammar: its columns and its table constraints. */
 export type SqliteTableDefinition<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
-> = TableDefinition<
-  ColumnDefinition<ColumnConstraintOf<Members>>,
-  TableConstraintOf<SqliteTableConstraintMembers<Self>>
->;
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+> = TableDefinition<ColumnDefinition<ColumnConstraintOf<Members>>, TableConstraintOf<TableMembers>>;
 
-/** A codec of a grammar, which fails and requires what its column constraints do. */
-type GrammarCodec<A, Members extends ColumnConstraintMembers> = Codec<
+/**
+ * A codec of a grammar, which fails and requires what its constraints do. A
+ * column codec passes its column members only.
+ */
+type GrammarCodec<
   A,
-  Errors<Members[keyof Members]>,
-  Requirements<Members[keyof Members]>
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers = Members,
+> = Codec<
+  A,
+  Errors<Members[keyof Members]> | Errors<TableMembers[keyof TableMembers]>,
+  Requirements<Members[keyof Members]> | Requirements<TableMembers[keyof TableMembers]>
 >;
 /** A whole-source codec of a grammar. */
-type GrammarDocument<A, Members extends ColumnConstraintMembers> = StatementDocument<
+type GrammarDocument<
   A,
-  Errors<Members[keyof Members]>,
-  Requirements<Members[keyof Members]>
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+> = StatementDocument<
+  A,
+  Errors<Members[keyof Members]> | Errors<TableMembers[keyof TableMembers]>,
+  Requirements<Members[keyof Members]> | Requirements<TableMembers[keyof TableMembers]>
 >;
 
 /** The CREATE TABLE statement of a grammar: explicit columns, or AS a query of `Self`. */
 type GrammarCreateTableStatement<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers,
-> = CreateTableStatement<SqliteTableDefinition<Self, Members>, Self>;
+  TableMembers extends TableConstraintMembers,
+> = CreateTableStatement<SqliteTableDefinition<Self, Members, TableMembers>, Self>;
+
+/** The CREATE TABLE of a grammar with explicit columns. */
+type GrammarCreateTable<
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+> = CreateTable<SqliteTableDefinition<Self, Members, TableMembers>>;
+
+/** The schema statements of a grammar. */
+type GrammarStatements<
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+> = readonly Statement<GrammarCreateTableStatement<Self, Members, TableMembers>, Self>[];
 
 /**
  * The codecs of one grammar. Every field is built from the same expression,
- * and the column codecs from the same constraint members. CREATE TABLE AS,
- * INDEX, VIEW and TRIGGER read the grammar's own expression and queries.
+ * and the column and table codecs from the same constraint members. CREATE
+ * TABLE AS, INDEX, VIEW and TRIGGER read the grammar's own expression and
+ * queries.
  */
 export interface SqliteGrammar<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
 > extends ExpressionGrammar<Self> {
   readonly columnConstraint: ColumnConstraintCodec<Members>;
   /** The column constraint forms, after the `columnConstraints` override. */
   readonly columnConstraints: Members;
   readonly columnDefinition: GrammarCodec<ColumnDefinition<ColumnConstraintOf<Members>>, Members>;
-  readonly createTable: GrammarDocument<CreateTable<SqliteTableDefinition<Self, Members>>, Members>;
+  readonly createTable: GrammarDocument<
+    GrammarCreateTable<Self, Members, TableMembers>,
+    Members,
+    TableMembers
+  >;
   /** CREATE TABLE with explicit columns, without terminator. */
   readonly createTableBodyGrammar: GrammarCodec<
-    CreateTable<SqliteTableDefinition<Self, Members>>,
-    Members
+    GrammarCreateTable<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   readonly createTableGrammar: GrammarCodec<
-    CreateTable<SqliteTableDefinition<Self, Members>>,
-    Members
+    GrammarCreateTable<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   readonly createTableStatement: GrammarDocument<
-    GrammarCreateTableStatement<Self, Members>,
-    Members
+    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTableStatementBodyGrammar: GrammarCodec<
-    GrammarCreateTableStatement<Self, Members>,
-    Members
+    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   readonly createTableStatementGrammar: GrammarCodec<
-    GrammarCreateTableStatement<Self, Members>,
-    Members
+    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   /** The query for each context in which result columns are named. */
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
   readonly schema: GrammarDocument<
-    readonly Statement<GrammarCreateTableStatement<Self, Members>, Self>[],
-    Members
+    GrammarStatements<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
   readonly schemaGrammar: GrammarCodec<
-    readonly Statement<GrammarCreateTableStatement<Self, Members>, Self>[],
-    Members
+    GrammarStatements<Self, Members, TableMembers>,
+    Members,
+    TableMembers
   >;
-  readonly tableConstraint: TableConstraintCodec<SqliteTableConstraintMembers<Self>>;
-  readonly tableDefinition: GrammarCodec<SqliteTableDefinition<Self, Members>, Members>;
+  readonly tableConstraint: TableConstraintCodec<TableMembers>;
+  /** The table constraint forms, after the `tableConstraints` override. */
+  readonly tableConstraints: TableMembers;
+  readonly tableDefinition: GrammarCodec<
+    SqliteTableDefinition<Self, Members, TableMembers>,
+    Members,
+    TableMembers
+  >;
 }
 
 /** Builds a value on the first call, and returns it on every call. */
@@ -213,11 +276,16 @@ const once = <A>(build: () => A): (() => A) => {
   };
 };
 
-const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintMembers>(
+const assemble = <
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+>(
   primaryExpressions: PrimaryExpressionsOverride<Self>,
   columnConstraints: ColumnConstraintsOverride<Self, Members>,
+  tableConstraints: TableConstraintsOverride<Self, TableMembers>,
   rules: SqliteGrammarRules,
-): SqliteGrammar<Self, Members> => {
+): SqliteGrammar<Self, Members, TableMembers> => {
   // Expressions contain queries and queries contain expressions. The expression
   // family is built on first use, inside this call, so its memo belongs to this
   // grammar alone. The queries, their FROM clause and the column codecs are
@@ -239,8 +307,10 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
   };
   const members = columnConstraints(sqliteColumnConstraintMembers(expressions));
   Object.freeze(members);
-  const columnConstraint = columnConstraintRule<Members>(members);
-  const tableConstraint = tableConstraintRule(sqliteTableConstraintMembers(expressions));
+  const columnConstraint = columnConstraintRule(members);
+  const tableMembers = tableConstraints(sqliteTableConstraintMembers(expressions));
+  Object.freeze(tableMembers);
+  const tableConstraint = tableConstraintRule(tableMembers);
   const tableDefinition = tableDefinitionRule({
     column: columnWithLabelRule({ constraint: columnConstraint }),
     tableConstraint,
@@ -257,7 +327,10 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
     createTableStatementBodyGrammar,
   );
   const schemaGrammar = schemaGrammarRule(
-    statementBodyRule({ createTable: createTableStatementBodyGrammar, statements }),
+    statementBodyRule({
+      createTable: createTableStatementBodyGrammar,
+      statements,
+    }),
   );
   return Object.freeze({
     ...expressions,
@@ -274,6 +347,7 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
     schema: statementDocument(schemaGrammar),
     schemaGrammar,
     tableConstraint,
+    tableConstraints: tableMembers,
     tableDefinition,
   });
 };
@@ -283,13 +357,51 @@ const sqliteExpressions: PrimaryExpressionsOverride = (base) => base;
 const sqliteColumnConstraints = <Self extends ExpressionNode>(
   base: SqliteColumnConstraintMembers<Self>,
 ): TaggedColumnConstraintMembers<SqliteColumnConstraintMembers<Self>> => base;
+const sqliteTableConstraints = <Self extends ExpressionNode>(
+  base: SqliteTableConstraintMembers<Self>,
+): TaggedTableConstraintMembers<SqliteTableConstraintMembers<Self>> => base;
+
+/** A grammar assembled with or without each constraint override. */
+type AssembledGrammar<
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+> =
+  | SqliteGrammar<Self>
+  | SqliteGrammar<Self, Members>
+  | SqliteGrammar<Self, SqliteColumnConstraintMembers<Self>, TableMembers>
+  | SqliteGrammar<Self, Members, TableMembers>;
+
+/** Assembles a grammar with its constraint overrides, or SQLite's forms without them. */
+const assembleOverrides = <
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+>(
+  primaryExpressions: PrimaryExpressionsOverride<Self>,
+  { columnConstraints, tableConstraints }: SqliteGrammarOverrides<Self, Members, TableMembers>,
+  rules: SqliteGrammarRules,
+): AssembledGrammar<Self, Members, TableMembers> => {
+  if (columnConstraints === undefined) {
+    return tableConstraints === undefined
+      ? assemble(primaryExpressions, sqliteColumnConstraints, sqliteTableConstraints, rules)
+      : assemble(primaryExpressions, sqliteColumnConstraints, tableConstraints, rules);
+  }
+  return tableConstraints === undefined
+    ? assemble(primaryExpressions, columnConstraints, sqliteTableConstraints, rules)
+    : assemble(primaryExpressions, columnConstraints, tableConstraints, rules);
+};
 
 /** True for overrides that bring their own expression forms, and so their own `Self`. */
-const isDerived = <Self extends ExpressionNode, Members extends ColumnConstraintMembers>(
+const isDerived = <
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+>(
   overrides:
-    | SqliteGrammarOverrides<Expression, Members>
-    | DerivedSqliteGrammarOverrides<Self, Members>,
-): overrides is DerivedSqliteGrammarOverrides<Self, Members> =>
+    | SqliteGrammarOverrides<Expression, Members, TableMembers>
+    | DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
+): overrides is DerivedSqliteGrammarOverrides<Self, Members, TableMembers> =>
   overrides.primaryExpressions !== undefined;
 
 /**
@@ -300,38 +412,45 @@ const isDerived = <Self extends ExpressionNode, Members extends ColumnConstraint
  *
  * A grammar with another expression type passes that type as `Self`, the only
  * explicit type argument, and must override `primaryExpressions`. The column
- * constraint type is inferred from the `columnConstraints` override.
+ * and table constraint types are inferred from the `columnConstraints` and
+ * `tableConstraints` overrides.
  */
 export function sqliteGrammar<
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers,
->(overrides?: SqliteGrammarOverrides<Expression, Members>): SqliteGrammar<Expression, Members>;
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers,
+>(
+  overrides?: SqliteGrammarOverrides<Expression, Members, TableMembers>,
+): SqliteGrammar<Expression, Members, TableMembers>;
 export function sqliteGrammar<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
->(overrides: DerivedSqliteGrammarOverrides<Self, Members>): SqliteGrammar<Self, Members>;
-export function sqliteGrammar<Self extends ExpressionNode, Members extends ColumnConstraintMembers>(
+  TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+>(
+  overrides: DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
+): SqliteGrammar<Self, Members, TableMembers>;
+export function sqliteGrammar<
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+  TableMembers extends TableConstraintMembers,
+>(
   overrides?:
-    | SqliteGrammarOverrides<Expression, Members>
-    | DerivedSqliteGrammarOverrides<Self, Members>,
+    | SqliteGrammarOverrides<Expression, Members, TableMembers>
+    | DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
 ):
-  | SqliteGrammar
-  | SqliteGrammar<Expression, Members>
-  | SqliteGrammar<Self>
-  | SqliteGrammar<Self, Members> {
+  | AssembledGrammar<Expression, Members, TableMembers>
+  | AssembledGrammar<Self, Members, TableMembers> {
   if (overrides === undefined) {
-    return assemble(sqliteExpressions, sqliteColumnConstraints, sqliteGrammarRules);
+    return assemble(
+      sqliteExpressions,
+      sqliteColumnConstraints,
+      sqliteTableConstraints,
+      sqliteGrammarRules,
+    );
   }
   const rules = overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules;
-  if (isDerived(overrides)) {
-    const { columnConstraints, primaryExpressions } = overrides;
-    return columnConstraints === undefined
-      ? assemble(primaryExpressions, sqliteColumnConstraints, rules)
-      : assemble(primaryExpressions, columnConstraints, rules);
-  }
-  const { columnConstraints } = overrides;
-  return columnConstraints === undefined
-    ? assemble(sqliteExpressions, sqliteColumnConstraints, rules)
-    : assemble(sqliteExpressions, columnConstraints, rules);
+  return isDerived(overrides)
+    ? assembleOverrides(overrides.primaryExpressions, overrides, rules)
+    : assembleOverrides(sqliteExpressions, overrides, rules);
 }
 
 /** The default grammar. The published SQLite codecs are its fields. */

@@ -348,6 +348,22 @@ const shared: Corpus = {
     accepted: [`PRIMARY KEY ("a", "b")`, "CHECK (a > 0)", `FOREIGN KEY ("a") REFERENCES "u"`],
     rejected: ["PRIMARY KEY", "CHECK a"],
   },
+  "tableConstraints.Check": {
+    accepted: ["CHECK (a > 0 AND b IN (1, 2))"],
+    rejected: ["CHECK a > 0", "CHECK ()"],
+  },
+  "tableConstraints.ForeignKey": {
+    accepted: [`FOREIGN KEY ("a", "b") REFERENCES "u" ("x", "y") ON DELETE CASCADE`],
+    rejected: ["FOREIGN KEY", `FOREIGN KEY ("a")`],
+  },
+  "tableConstraints.PrimaryKey": {
+    accepted: [`PRIMARY KEY ("a" DESC, "b") ON CONFLICT ROLLBACK`],
+    rejected: ["PRIMARY KEY", "PRIMARY KEY ()"],
+  },
+  "tableConstraints.Unique": {
+    accepted: [`UNIQUE ("a", "b")`],
+    rejected: ["UNIQUE", "UNIQUE ()"],
+  },
   tableDefinition: {
     accepted: [`("a" INTEGER, "b" TEXT, UNIQUE ("a"), CHECK ("b" <> ''))`],
     rejected: ["()", `(UNIQUE ("a"))`],
@@ -401,6 +417,7 @@ const sqliteCorpus = extend(shared, {
   query: { rejected: ["SELECT 1 WHERE ARRAY[1] = 1"] },
   schema: { rejected: [`${arrayTable};`, arraySchema, ...arrayStatements] },
   schemaGrammar: { rejected: arrayStatements },
+  "tableConstraints.Check": { rejected: ["CHECK (ARRAY[a] IN (SELECT ARRAY[1]))"] },
 });
 
 const miniCorpus = extend(shared, {
@@ -449,6 +466,7 @@ const miniCorpus = extend(shared, {
     rejected: [`CREATE VIEW "v" AS SELECT ARRAY[1,]`],
   },
   tableConstraint: { accepted: ["CHECK (ARRAY[a] <> ARRAY[b])"] },
+  "tableConstraints.Check": { accepted: ["CHECK (ARRAY[a] IN (SELECT ARRAY[1]))"] },
 });
 
 // ---------------------------------------------------------------------------

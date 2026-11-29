@@ -95,4 +95,4 @@ export const sqliteColumnConstraintMembers = <Self extends ExpressionNode>(
 export const columnConstraintRule = <const Members extends ColumnConstraintMembers>(
   members: TaggedColumnConstraintMembers<Members>,
 ): ColumnConstraintCodec<Members> =>
-  lexeme(located("ColumnConstraint", namedConstraint(taggedUnion<Members>(members))));
+  lexeme(located("ColumnConstraint", namedConstraint(taggedUnion(members))));

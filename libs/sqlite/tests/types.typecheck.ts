@@ -33,6 +33,7 @@ import type {
   CreateView,
   IndexTerm,
   SqliteSchemaStatements,
+  SqliteTableConstraintMembers,
   Statement,
   TableConstraint,
   tableConstraint,
@@ -326,6 +327,93 @@ type _ExtTableCheck = Assert<
     Extract<Value<SqliteGrammar<Ext>["tableConstraint"]>, { readonly _tag: "Check" }>["expression"],
     Ext
   >
+>;
+// Table constraint members: an added member enters the inferred table
+// constraint type, and a removed one leaves it, up to CREATE TABLE and the schema.
+const t = sqliteGrammar({
+  tableConstraints: ({ Check: _check, ...base }) => ({ ...base, Comment: comment }),
+});
+type DerivedTableDefinitionConstraint = Value<typeof t.tableDefinition>["tableConstraints"][number];
+type _AddedTableMember = Assert<
+  Equal<
+    Extract<DerivedTableDefinitionConstraint, { readonly _tag: "Comment" }>,
+    Named<CommentConstraint>
+  >
+>;
+type _RemovedTableMember = Assert<
+  Equal<Extract<DerivedTableDefinitionConstraint, { readonly _tag: "Check" }>, never>
+>;
+type _DerivedTableTags = Assert<
+  Equal<
+    DerivedTableDefinitionConstraint["_tag"],
+    "PrimaryKey" | "Unique" | "ForeignKey" | "Comment"
+  >
+>;
+type _DerivedTableConstraintCodec = Assert<
+  Equal<Value<typeof t.tableConstraint>, DerivedTableDefinitionConstraint>
+>;
+type DerivedCreateTableTableConstraint = Extract<
+  Value<typeof t.createTableStatementGrammar>,
+  { readonly _tag: "CreateTable" }
+>["tableConstraints"][number];
+type _CreateTableAddedTableMember = Assert<
+  Equal<
+    Extract<DerivedCreateTableTableConstraint, { readonly _tag: "Comment" }>,
+    Named<CommentConstraint>
+  >
+>;
+type _CreateTableRemovedTableMember = Assert<
+  Equal<Extract<DerivedCreateTableTableConstraint, { readonly _tag: "Check" }>, never>
+>;
+type _CreateTableTableConstraint = Assert<
+  Equal<DerivedCreateTableTableConstraint, DerivedTableDefinitionConstraint>
+>;
+type _SchemaTableConstraint = Assert<
+  Equal<
+    Extract<
+      Value<typeof t.schemaGrammar>[number],
+      { readonly _tag: "CreateTable" }
+    >["tableConstraints"][number],
+    DerivedTableDefinitionConstraint
+  >
+>;
+// The column constraints keep SQLite's forms.
+type _TableOverrideColumns = Assert<
+  Equal<Value<typeof t.columnConstraint>, Value<typeof grammar.columnConstraint>>
+>;
+// @ts-expect-error The derived table definition has COMMENT and lacks CHECK.
+const sqliteTableDefinition: typeof grammar.tableDefinition = t.tableDefinition;
+void sqliteTableDefinition;
+// @ts-expect-error The derived grammar has no table Check constraint.
+t.tableConstraint.encode({ _tag: "Check", expression: { _tag: "NullLiteral" } });
+sqliteGrammar({
+  // @ts-expect-error A table member's key must be the tag of the constraint it reads.
+  tableConstraints: (base) => ({ ...base, Remark: comment }),
+});
+// Both overrides, with a derived expression, infer both constraint types.
+const extExpressions: PrimaryExpressionsOverride<Ext> = (base) => ({
+  ...base,
+  ArrayExpression: arrayMember,
+});
+const both = sqliteGrammar({
+  columnConstraints: ({ Collate: _collate, ...base }) => ({ ...base, Comment: comment }),
+  primaryExpressions: extExpressions,
+  tableConstraints: ({ Check: _check, ...base }) => ({ ...base, Comment: comment }),
+});
+type BothTable = Extract<
+  Value<typeof both.createTableStatementGrammar>,
+  { readonly _tag: "CreateTable" }
+>;
+type _BothTableTags = Assert<
+  Equal<BothTable["tableConstraints"][number]["_tag"], DerivedTableDefinitionConstraint["_tag"]>
+>;
+type _BothColumnTags = Assert<
+  Equal<BothTable["columns"][number]["constraints"][number]["_tag"], DerivedConstraint["_tag"]>
+>;
+type _BothExpression = Assert<Equal<Value<typeof both.expression>, Ext>>;
+// The default grammar keeps the published table constraint forms.
+type _PublishedTableConstraints = Assert<
+  Equal<typeof grammar.tableConstraints, SqliteTableConstraintMembers>
 >;
 // The default grammar keeps the published CREATE TABLE and schema types.
 type _PublishedCreateTable = Assert<Equal<Decoded<typeof grammar.createTable>, CreateTable>>;

@@ -486,6 +486,73 @@ test("a columnConstraints override reaches CREATE TABLE and the schema", () => {
   assert.equal(createTableStatement, grammar.createTableStatement);
 });
 
+test("a tableConstraints override that removes a form rejects it", () => {
+  const without = sqliteGrammar({ tableConstraints: ({ Check: _removed, ...base }) => base });
+  const source = 'CREATE TABLE "t" ("a" INTEGER, PRIMARY KEY ("a"), CHECK ("a" > 0));';
+  assert.ok(failure(without.schema.decode(source)) instanceof ParseError);
+  assert.ok(failure(without.createTableStatement.decode(source)) instanceof ParseError);
+  assert.ok(
+    failure(document(without.tableConstraint).decode('CHECK ("a" > 0)')) instanceof ParseError,
+  );
+  // The default grammar, and so the published schema, keeps the form.
+  assert.equal(run(schema.encode(run(schema.decode(source)))), source);
+  assert.deepEqual(Object.keys(without.tableConstraints), ["PrimaryKey", "Unique", "ForeignKey"]);
+  assert.deepEqual(Object.keys(grammar.tableConstraints), [
+    "PrimaryKey",
+    "Unique",
+    "Check",
+    "ForeignKey",
+  ]);
+  assert.ok(Object.isFrozen(without.tableConstraints));
+  assert.ok(Object.isFrozen(grammar.tableConstraints));
+  // The other forms and the column constraints are unchanged.
+  const kept = 'CREATE TABLE "t" ("a" INTEGER CHECK ("a" > 0), UNIQUE ("a"));';
+  assert.deepEqual(run(without.schema.decode(kept)), run(schema.decode(kept)));
+  // Encoding dispatches on the member record: the removed constraint is an error.
+  const check: Value<typeof grammar.tableConstraint> = {
+    _tag: "Check",
+    expression: { _tag: "NullLiteral" },
+  };
+  // @ts-expect-error The grammar's table constraint type no longer contains Check.
+  const error = failure(without.tableConstraint.encode(check));
+  assert.ok(error instanceof EncodeError);
+  assert.match(error.message, /Check/);
+});
+
+test("a tableConstraints override that adds a form reaches CREATE TABLE and the schema", () => {
+  const withComment = sqliteGrammar({
+    tableConstraints: (base) => ({ ...base, Comment: comment }),
+  });
+  const table = `CREATE TABLE "t" ("a" TEXT NOT NULL, PRIMARY KEY ("a"), CONSTRAINT "c" COMMENT 'the t', CHECK ("a" != ''))`;
+  const source = `${table};\nCREATE INDEX "i" ON "t" ("a");`;
+  const statements = run(withComment.schema.decode(source));
+  assert.deepEqual(
+    statements.map((statement) => statement._tag),
+    ["CreateTable", "CreateIndex"],
+  );
+  const created = statements[0];
+  assert.ok(created?._tag === "CreateTable");
+  assert.deepEqual(
+    created.tableConstraints.map((constraint) => constraint._tag),
+    ["PrimaryKey", "Comment", "Check"],
+  );
+  assert.deepEqual(created.tableConstraints[1], { _tag: "Comment", name: "c", text: "the t" });
+  assert.equal(run(withComment.schema.encode(statements)), source);
+  assert.deepEqual(run(withComment.schema.decode(run(withComment.schema.encode(statements)))), [
+    ...statements,
+  ]);
+  // The single-statement codecs read the same CREATE TABLE.
+  assert.deepEqual(run(withComment.createTableStatement.decode(`${table};`)), created);
+  assert.deepEqual(run(withComment.createTable.decode(`${table};`)), created);
+  // The member keeps its key's position: it is tried after the base forms.
+  assert.deepEqual(Object.keys(withComment.tableConstraints).at(-1), "Comment");
+  assert.notEqual(withComment.tableConstraint, grammar.tableConstraint);
+  // The default grammar, and so the published schema, does not know the form.
+  assert.ok(failure(grammar.schema.decode(source)) instanceof ParseError);
+  assert.ok(failure(schema.decode(source)) instanceof ParseError);
+  assert.equal(schema, grammar.schema);
+});
+
 test("an expression override reaches table CHECK constraints through the schema", () => {
   const source =
     'CREATE TABLE "t" ("a" DEFAULT (#TODAY), CHECK (#TODAY > 0));\nCREATE VIEW "v" AS SELECT 1;';
