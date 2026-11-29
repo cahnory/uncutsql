@@ -437,3 +437,27 @@ Same command and machine as above; both columns measured in this session.
 With only `src` checked (the temporary tsconfig outside the repository), instantiations stay at 63,809 and types at 26,813: the hook costs nothing in the source. The +143 come from the tests. Earlier versions cost more: a compile-only check that inferred a derived grammar with all four hooks cost 210, an `@ts-expect-error` call with an ill-typed hook 78 (both overloads are tried), `Object.fromEntries`/`map` to build the fixtures 182, and `Equal` instead of the mutual-assignability `Same` 42. No "excessively deep" or "possibly infinite" error was reported.
 
 **Instantiations are under the G2 ceiling by 17.** Slices 8 and 9 add cost; under Decision 10 they must first find savings (F1 and F2 remain available).
+
+### DIA-03-11-a: F1 member-record parameter (rejected)
+
+Fallback F1 of [Decision 10](adr-0002-multi-dialect-grammar-composition.md#decision-10--type-cost-rule-for-dia-03), measured on `b644ca5` (DIA-03-10) in one session, with the same command and machine as DIA-03-10. Instantiations are deterministic, so each variant is a single run. Nothing is committed.
+
+**Baseline for the next slice.** Slice 8 (statement kinds as an internal member record, typed through `StatementOf`) measured 95,006 instantiations against the 93,789 ceiling, 1,217 over. Against HEAD's 93,772 that is +1,234: source +631 (64,440 source only) and tests +603. In the source, typing `schema` through `StatementOf` cost about 360, the typed `statements` field about 135 and the dispatch chain about 136. That work is in stash `ee8754ab` and is not applied.
+
+| Variant                                                              | Instantiations | Δ vs HEAD | Source only | Δ source |
+| -------------------------------------------------------------------- | -------------: | --------: | ----------: | -------: |
+| HEAD `b644ca5`                                                       |         93,772 |         — |      63,809 |        — |
+| One `M` parameter threaded through every type                        |         94,229 |      +457 |      63,868 |      +59 |
+| With shared error/requirement aliases                                |         94,325 |      +553 |      63,952 |     +143 |
+| `SqliteMembers` as an interface                                      |         94,175 |      +403 |      63,866 |      +57 |
+| Thin one-parameter public types over private two-parameter internals |         94,125 |      +353 |      63,934 |     +125 |
+| Same, with overloads typed through the private hooks (best)          |         93,887 |      +115 |      63,850 |      +41 |
+| Best, plus `assemble` returning the private type                     |         93,958 |      +186 |      63,921 |     +112 |
+| Best, with `SqliteGrammar` as a type alias                           |         93,923 |      +151 |      63,924 |     +115 |
+| Best, with `SqliteMembers` as a type alias                           |         93,939 |      +167 |      63,852 |      +43 |
+
+HEAD's types were 46,761 and its check time 0.94 s. The variants' check times were not recorded. No variant reported "excessively deep" or "possibly infinite" errors.
+
+**Cause.** There are only two member records (column and table). F1 adds a layer of indexed access (`M["column"]`) and a record-of-records type, and it removes no parameter. The best variant still needs the private two-parameter hooks, so the public types save little.
+
+**Outcome.** F1 is not committed, and its partial work is in stash `5c7a0153`, not applied. ADR 0002 applies F2 to slice 8 and drops slice 9. Headroom under the 93,789 ceiling is 17 at HEAD. The best F1 variant is 98 over it.
