@@ -4,7 +4,8 @@ Bidirectional PostgreSQL schema syntax codecs, built on `@uncutsql/codec` and Ef
 This package has **no database-driver dependency**, and its source never imports `pg` or
 `embedded-postgres`. The native test harness, added later, is the only place those clients appear.
 
-The package is under construction. Only the lexical trivia rules are implemented so far.
+The package is under construction. Only the lexical layer is implemented so far: trivia,
+keywords, identifiers, string and numeric constants, and operator tokens.
 
 ## Progress at a glance
 
@@ -13,7 +14,10 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 - [x] 1. Package scaffold and trivia: whitespace, `--` line comments and nested `/* */` block comments.
 - [ ] 2. Core namespace extension.
-- [ ] 3. Lexical layer: identifiers, keywords, strings, numbers and operators.
+- [x] 3. Lexical layer: identifiers, keywords, strings, numbers and operators. Bare names fold to
+      lower case, and names are written bare only when they read back unchanged. `E''` strings
+      decode their escapes, and strings are always written as standard strings. Dollar quotes,
+      `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
 - [ ] 4. Type names.
 - [ ] 5. Expressions.
 - [ ] 6. CREATE SCHEMA, CREATE TABLE and the schema document, with the conformance harness.
