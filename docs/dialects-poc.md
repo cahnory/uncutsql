@@ -483,3 +483,98 @@ Same command and machine as above; both columns measured in this session. Check 
 **Source and tests.** Source only (temporary tsconfig outside the repository): 63,448 instantiations and 26,745 types, against 63,809 and 26,813 at `b644ca5`, so the source is −361 (the guards and the generic `statementBodyRule` chain are gone, and the record is untyped in the grammar). Tests are +250. Cheaper test forms were needed: `Effect.flip` instead of `Effect.result` (about 60), a `satisfies [string, string][]` table instead of `as const` (about 80), one loose `statementBodyRule` type for the `TypeError` calls instead of inferring each record (about 55), and `Same` instead of `Equal` for the `StatementOf` check (13). A second `StatementOf` equality over the mini-dialect's types cost 279 and was left out. No "excessively deep" or "possibly infinite" error was reported.
 
 **Headroom.** 128 under the 93,789 ceiling. Slice 9 (the `statements` hook) is dropped under F2, as ADR 0002 records; this headroom is for the end-of-DIA-03 checks.
+
+### DIA-03-12: benchmarks and closure
+
+Slice 10 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan), the last one. Slices 1–8 are done, and slice 9 was dropped under F2. Measured at `aaed270` (DIA-03-11-b) with a clean tree, on the same machine as the baseline and the gate: Apple M1 Pro (10 logical cores), macOS Darwin 25.6.0 arm64, Node v24.22.3, TypeScript 5.9.3. No source changed in this slice.
+
+#### Runtime
+
+Two runs of `scripts/bench/dialect-baseline.ts`. The full `pnpm bench:dialects` run (defaults: 30 runs, 5 warm-ups, 200 tables) is compared with the [DIA-01 baseline](dialects-baseline.md), which used the same command. The gate configuration (`--tables 25 --synthetic-runs 3 --synthetic-warmup 0`) is compared with the [DIA-02 gate](#runtime-g6). Both runs use the same demo iterations.
+
+Demo parse and format medians (ms):
+
+| Document                              | Parse, full | vs DIA-01   | Parse, gate config | vs gate    | Format, full | vs DIA-01   | Format, gate config | vs gate    |
+| ------------------------------------- | ----------: | ----------- | -----------------: | ---------- | -----------: | ----------- | ------------------: | ---------- |
+| codegen/schema/accounts.uncut.sql     |       0.725 | −33.0 %     |              0.673 | −12.5 %    |        0.136 | −34.3 %     |               0.151 | +5.6 %     |
+| codegen/schema/orders.uncut.sql       |       1.018 | −42.2 %     |              1.000 | −8.3 %     |        0.201 | −20.6 %     |               0.201 | +0.5 %     |
+| multipart/schema/blog/posts.uncut.sql |       0.715 | −21.3 %     |              0.649 | −0.2 %     |        0.145 | −10.5 %     |               0.147 | −3.3 %     |
+| multipart/schema/users.uncut.sql      |       1.193 | −32.5 %     |              1.096 | −5.8 %     |        0.152 | −5.6 %      |               0.153 | +12.5 %    |
+| schema-expand.sql                     |       2.764 | −40.5 %     |              2.815 | −3.1 %     |        0.362 | −10.8 %     |               0.368 | +0.3 %     |
+| schema-next.sql                       |       3.359 | −39.1 %     |              2.908 | −6.4 %     |        0.409 | −17.7 %     |               0.404 | +7.2 %     |
+| schema-renamed.sql                    |       2.831 | −49.5 %     |              2.802 | −4.4 %     |        0.382 | −21.6 %     |               0.363 | −3.5 %     |
+| schema.sql                            |       1.489 | −47.8 %     |              1.545 | −1.8 %     |        0.257 | −23.3 %     |               0.259 | −0.4 %     |
+| **Sum of medians**                    |  **14.094** | **−41.6 %** |         **13.488** | **−4.9 %** |    **2.044** | **−18.5 %** |           **2.046** | **+1.7 %** |
+
+In the full run, the other demo operations are also faster than DIA-01: `toDatabaseSchema` sums to 5.818 ms (−41.5 %; the only slower document, `blog/posts.uncut.sql`, is +1.5 %, 0.202 against 0.199 ms) and `analyzeSchema` sums to 13.565 ms (−43.1 %, every document faster).
+
+Synthetic schema (3 samples, 0 warm-up):
+
+| Operation                     | 200 tables | DIA-01 baseline | Change  | 25 tables | DIA-02 gate | Change  |
+| ----------------------------- | ---------: | --------------: | ------- | --------: | ----------: | ------- |
+| parse                         |   1356.811 |        2936.923 | −53.8 % |   164.336 |     192.013 | −14.4 % |
+| format (encode)               |    140.091 |         176.181 | −20.5 % |    15.807 |      18.653 | −15.3 % |
+| toDatabaseSchema              |    490.905 |        1124.429 | −56.3 % |    59.593 |      61.234 | −2.7 %  |
+| analyzeSchema                 |   1353.092 |        2961.792 | −54.3 % |   165.621 |     189.288 | −12.5 % |
+| analyzeSchema, trailing error |   1349.276 |        3058.208 | −55.9 % |   161.620 |     174.899 | −7.6 %  |
+
+Assembly construction, `node scripts/bench/grammar-assembly.ts` (30 samples, 0 warm-up), two runs:
+
+| Run | Median (ms) | p95 (ms) | Min (ms) | Max (ms) | Gate median (ms) |
+| --- | ----------: | -------: | -------: | -------: | ---------------: |
+| 1   |       0.604 |    7.231 |    0.487 |    7.897 |            0.312 |
+| 2   |       0.486 |    5.314 |    0.424 |    6.044 |            0.337 |
+
+#### Type-check cost
+
+Command: `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` for `libs/sqlite` (run from the repository root as `-p libs/sqlite/tsconfig.json`, the same project). Five sequential runs: 93,661 instantiations and 46,833 types on each run, check time 0.97, 0.97, 0.95, 0.93 and 0.97 s, total time 1.88, 1.68, 1.66, 1.66 and 1.70 s.
+
+| Metric         | Pre-change | DIA-02 gate | DIA-03-11-b (recorded) | DIA-03-12 (median of 5) | Change vs gate   | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | ---------------------: | ----------------------: | ---------------- | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |                 46,833 |                  46,833 | +2,487 (+5.6 %)  | +42.6 %              | —         |
+| Instantiations |     62,526 |      88,190 |                 93,661 |                  93,661 | +5,471 (+6.2 %)  | +49.8 %              | ≤ 93,789  |
+| Check time     |     0.71 s |      1.04 s |                 0.96 s |                  0.97 s | −0.07 s (−6.7 %) | +37 %                | ≤ 1.07 s  |
+| Total time     |     1.60 s |      2.05 s |                      — |                  1.68 s | −0.37 s (−18 %)  | +5 %                 | —         |
+
+**Same-session run at the gate commit.** It was not possible in this session: the runner's command filter refused both a temporary worktree at `4fc9be5` (`git worktree add`) and an extracted copy of its tree (`git archive`) outside the repository, as in DIA-03-6, DIA-03-8 and DIA-03-9. Instantiations are deterministic, so the gate's 88,190 is exact. The ratio is only needed when check time exceeds 1.07 s; the median of five, 0.97 s, is under it without that allowance. For reference, the DIA-03-1 session measured the gate commit at 0.91 s, and against that figure this run is +6.6 %, across sessions.
+
+**Source only.** With the temporary tsconfig outside the repository (it includes `libs/sqlite/src/**/*.ts` and sets `typeRoots` to the repository's `node_modules/@types`): 63,448 instantiations and 26,745 types, unchanged from DIA-03-11-b. The tests account for the other 30,213. Pre-change and gate source-only figures were not recorded; the first source-only figure, 64,135 at DIA-03-4, is 687 above today's.
+
+No "excessively deep" or "possibly infinite" error was reported, by either configuration.
+
+**Hover (G2).** Repeated with the gate's method: a script loads `libs/sqlite/tsconfig.json` into the TypeScript 5.9.3 language service, adds a virtual probe in `libs/sqlite/tests/` (never written) and prints `getQuickInfoAtPosition`. The probe has no diagnostics. `Value<typeof mini.createTableStatement>` is still `never` (a document, as at the gate). The decoded type of `mini.createTableStatement` and `Value<typeof mini.createTableStatementGrammar>` show `CreateTable<SqliteTableDefinition<MiniExpression, { Comment: Codec<CommentConstraint, never, never>; Check: Codec<CheckColumnConstraint<MiniExpression>, never, never>; …; References: Codec<ReferencesColumnConstraint>; … }, SqliteTableConstraintMembers<...>>> | CreateTableAs<...>`. A narrowed column shows `ColumnDefinition<ColumnConstraintOf<{ … }>>`, a constraint `ColumnConstraintOf<{ … }>` and a narrowed CHECK expression `MiniExpression`. Every level is a named type, with no anonymous expansion and no `any`. The differences from the gate follow from DIA-03: the third type argument (the table constraint record, shown as `SqliteTableConstraintMembers<...>`), and `References` typed as `Codec<ReferencesColumnConstraint>` since DIA-03-8.
+
+#### Thresholds
+
+| Rule (source)                                       | Measured                                                                                                               | Threshold                                             | Result                            |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------- |
+| Demo sums (slice 10, G6)                            | parse −41.6 % / −4.9 %, format −18.5 % / +1.7 % (vs DIA-01 / vs gate)                                                  | ≤ +10 %                                               | Pass                              |
+| Single demo median (slice 10, G6)                   | worst +12.5 % (format of `users.uncut.sql` vs gate, note 1); worst vs DIA-01 +1.5 % (`toDatabaseSchema`, `blog/posts`) | ≤ +25 %                                               | Pass                              |
+| Synthetic medians (slice 10, G6)                    | parse −53.8 % / −14.4 %, format −20.5 % / −15.3 %; every synthetic operation faster                                    | ≤ +15 %                                               | Pass                              |
+| Assembly (slice 10, G6)                             | median 0.49–0.60 ms, about +55 % to +95 % on the gate (note 2)                                                         | ≤ 10 ms                                               | Pass                              |
+| Instantiations (Decision 10, end of DIA-03)         | 93,661                                                                                                                 | ≤ 93,789                                              | Pass, 128 under                   |
+| Check time (Decision 10, end of DIA-03)             | 0.97 s (median of 5)                                                                                                   | ≤ 1.07 s, or same-session ratio vs `4fc9be5` ≤ +6.3 % | Pass, without the noise allowance |
+| Deep or infinite instantiation errors (Decision 10) | none                                                                                                                   | none                                                  | Pass                              |
+| Hover (G2)                                          | named types at every level                                                                                             | named types                                           | Pass                              |
+| Breaking changes documented (Decision 11)           | every change in the entry-point diff from `4fc9be5` has a README entry (below)                                         | all                                                   | Pass                              |
+
+Notes:
+
+1. The format medians that are slower than the gate are all on documents under 0.41 ms: `users.uncut.sql` +12.5 % (+17 µs), `schema-next.sql` +7.2 % (+27 µs) and `accounts.uncut.sql` +5.6 % (+8 µs), while the format sum is +1.7 %. The same documents are 5.6–34.3 % faster than DIA-01. Encoding a statement now goes through the statement member's tag index (DIA-03-11-b) and the per-assembly name codecs of the lexical record instead of module constants, which adds at most a few lookups per statement. At this scale the 30-sample medians move by about as much from run to run: `accounts.uncut.sql` format is 0.136 ms in the full run and 0.151 ms in the gate-configuration run of the same session. This is an accepted trade-off and stays far inside the +25 % threshold.
+2. Each `sqliteGrammar()` call now also builds the lexical record (names, CREATE headers, type names, table reference, foreign-key and index leaves), passes the `lexicon` hook a fresh copy of SQLite's words, folds and copies its result into private Sets and a frozen copy, builds both constraint member records over that record, and builds and checks the statement member record and its tag index. That is DIA-03's per-assembly lexical state (Decision 7) and statement kinds as data (Decision 9), both intended. The median roughly doubles but stays about 17× under the 10 ms threshold. The p95 and maximum (5.3–7.9 ms) come from one or two slow samples per run, as at the gate (max 5.9–7.7 ms there). The benchmark has no warm-up, so these are most likely cold calls or garbage collection. They are also under 10 ms.
+
+The parse and synthetic speed-ups since DIA-01 date from DIA-02 (expression and query codecs built once per grammar, see the gate). DIA-03 kept them: against the gate, every demo parse and every synthetic operation is faster.
+
+#### Breaking changes
+
+`git diff 4fc9be5 -- libs/sqlite/src/index.ts libs/sqlite/src/tokens.ts libs/sqlite/src/create-table.ts libs/sqlite/src/language-service.ts` shows:
+
+- `create-table.ts`: unchanged.
+- `language-service.ts`: `analyzeSchema` reads names with `grammar.lexical.names.nameIdentifier` instead of importing `nameIdentifier`. Its signature and behavior are unchanged.
+- `tokens.ts` and `index.ts`: `identifier`, `columnType`, `tableReference` and `foreignKeyClause` are now fields of the default grammar's `lexical` record, declared with their former types. The [DIA-03-6 entry](../libs/sqlite/README.md#breaking-changes) records this, and compile-only checks confirm the types.
+- `index.ts`: `StatementRules` is gone (renamed `SqliteStatementRules`, DIA-03-11-b entry). Its old signature is now given as of the gate, `StatementRules<CreateTableBody, E, R>`, with DIA-03-1's added `Self` noted.
+- `index.ts` additions: `LexiconOverride`, `TableConstraintsOverride`, `SqliteLexicon`, `TaggedTableConstraintMembers`, `sqliteStatementMembers`, `SqliteStatementMembers`, `StatementMember`, `StatementMembers` and `StatementOf`. These are additive.
+
+The exports re-exported unchanged from the gate's `index.ts` also changed where their modules changed. The README already recorded `TriggerAction`/`CreateTrigger` (DIA-03-4), `SqliteGrammarRules` (DIA-03-6), the expression family (DIA-03-7), the constraints and CREATE TABLE factories (DIA-03-8), the query and INDEX/VIEW/TRIGGER factories and `SqliteStatementSources` (DIA-03-9), and `statementBodyRule` (DIA-03-11-b). One entry was missing and is added: `SqliteGrammar` has a third type parameter, `TableMembers` (defaulted), and new required `tableConstraints` (DIA-03-2) and `statements` (DIA-03-11-b) fields, which hand-built grammar values must provide. The type parameters added by DIA-03-1 (`Self` on the statement types, `SqliteSchemaStatements` and `SqliteStatementSources`) and DIA-03-2 (`TableMembers` on `SqliteGrammarOverrides`, `DerivedSqliteGrammarOverrides` and `SqliteTableDefinition`) all have defaults that reproduce the gate types, so they need no entry.
+
+**Outcome: DIA-03 is closed.** Every threshold passes, the regressions (assembly median, three small format medians) are explained, and every breaking change of the published entry points is in the README.

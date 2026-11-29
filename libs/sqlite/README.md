@@ -213,6 +213,24 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
   the interfaces bring the type check back under the G2 ceiling
   ([record](../../docs/dialects-poc.md#dia-03-4-type-cost-recovery)).
 
+### `SqliteGrammar` has `tableConstraints` and `statements` fields (DIA-03-2, DIA-03-11-b)
+
+- **Export:** `SqliteGrammar` from `index.ts`.
+- **Old:** `SqliteGrammar<Self, Members>` at the DIA-02 gate (`4fc9be5`), with
+  `columnConstraints` as its only member record.
+- **New:** `SqliteGrammar<Self, Members, TableMembers>`. The third parameter
+  defaults to `SqliteTableConstraintMembers<Self>`, so existing type arguments
+  still apply. Every grammar also has a frozen `tableConstraints` record (the
+  table constraint forms after the `tableConstraints` override, DIA-03-2) and a
+  frozen `statements` record (`{ TABLE, INDEX, VIEW, TRIGGER }`, the statement
+  kinds that `schema` dispatches on, typed as `StatementMembers`, DIA-03-11-b).
+  The types of the existing fields are unchanged for the default arguments.
+- **Migration:** code that only reads grammars needs no change. Code that
+  builds a `SqliteGrammar` value by hand must add both fields, as well as
+  `lexicon` and `lexical` (DIA-03-6, below).
+- **Why:** table constraints follow the same override as column constraints,
+  and statement kinds are data (ADR 0002, Decisions 2 and 9).
+
 ### `SqliteGrammarRules` requires `sqliteLexical`; grammars expose `lexicon` and `lexical` (DIA-03-6)
 
 - **Export:** `SqliteGrammarRules` and `SqliteGrammar` from `index.ts`.
@@ -358,11 +376,13 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
 ### `StatementRules` is renamed `SqliteStatementRules` (DIA-03-11-b)
 
 - **Export:** `SqliteStatementRules` from `index.ts`.
-- **Old:** `StatementRules<CreateTableBody, E, R, Self>`, the argument of
-  `statementBodyRule`.
+- **Old:** `StatementRules<CreateTableBody, E, R>` at the DIA-02 gate
+  (`4fc9be5`), the argument of `statementBodyRule`. DIA-03-1 added a fourth
+  parameter, `Self = Expression`.
 - **New:** `SqliteStatementRules<CreateTableBody, E, R, Self>`, with the same
   members, the argument of `sqliteStatementMembers`.
-- **Migration:** rename the type.
+- **Migration:** rename the type. The new `Self` parameter has a default, so
+  existing type arguments still apply.
 - **Why:** it describes the SQLite statement kinds only; `statementBodyRule`
   takes any record of statement members.
 
