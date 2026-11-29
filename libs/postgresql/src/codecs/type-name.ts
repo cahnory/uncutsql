@@ -1,0 +1,481 @@
+import { Effect, Result } from "effect";
+
+import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
+
+import { lowercaseAscii } from "../lexer/characters.ts";
+import { scanWord } from "../lexer/identifier.ts";
+import { trivia } from "../lexer/trivia.ts";
+import { keyword, lexeme, numberValue, punctuation } from "./lexical.ts";
+
+/**
+ * The base names a type-name AST can hold. Aliases decode to the name of their family
+ * (`int4` → `integer`, `decimal` → `numeric`, `timestamptz` → `timestamp with time zone`), so
+ * formatting is canonical and `decode → encode → decode` is the identity.
+ *
+ * `float` is the only name that is not a `format_type` name: `float(p)` keeps its precision,
+ * and the model (`src/model/data-type.ts`) normalizes it to `real` or `double precision`, with
+ * the bound check.
+ */
+export const typeNames = Object.freeze([
+  "smallint",
+  "integer",
+  "bigint",
+  "real",
+  "double precision",
+  "float",
+  "numeric",
+  "boolean",
+  "text",
+  "bytea",
+  "uuid",
+  "json",
+  "jsonb",
+  "date",
+  "character varying",
+  "character",
+  "time without time zone",
+  "time with time zone",
+  "timestamp without time zone",
+  "timestamp with time zone",
+  "interval",
+] as const);
+
+export type TypeNameKey = (typeof typeNames)[number];
+
+/** One array dimension: `[]` or `[n]`. PostgreSQL ignores the size. */
+export interface ArrayDimension {
+  readonly size?: number;
+}
+
+/**
+ * A built-in type name. Absent modifiers and dimensions are omitted, never `undefined`, so the
+ * AST survives a JSON round trip unchanged. `T ARRAY[n]` decodes as `T[n]`.
+ */
+export interface TypeName {
+  readonly dimensions?: readonly ArrayDimension[];
+  readonly modifiers?: readonly number[];
+  readonly name: TypeNameKey;
+}
+
+/** The most type modifiers each name accepts. */
+const maxModifiers: Readonly<Record<TypeNameKey, number>> = {
+  bigint: 0,
+  boolean: 0,
+  bytea: 0,
+  character: 1,
+  "character varying": 1,
+  date: 0,
+  "double precision": 0,
+  float: 1,
+  integer: 0,
+  interval: 1,
+  json: 0,
+  jsonb: 0,
+  numeric: 2,
+  real: 0,
+  smallint: 0,
+  text: 0,
+  "timestamp without time zone": 1,
+  "timestamp with time zone": 1,
+  "time without time zone": 1,
+  "time with time zone": 1,
+  uuid: 0,
+};
+
+/** Spellings that need no further word. Multi-word spellings are handled in `decodeBase`. */
+const singleWords: Readonly<Record<string, TypeNameKey>> = {
+  bigint: "bigint",
+  bool: "boolean",
+  boolean: "boolean",
+  bytea: "bytea",
+  char: "character",
+  date: "date",
+  decimal: "numeric",
+  float: "float",
+  float4: "real",
+  float8: "double precision",
+  int: "integer",
+  int2: "smallint",
+  int4: "integer",
+  int8: "bigint",
+  integer: "integer",
+  interval: "interval",
+  json: "json",
+  jsonb: "jsonb",
+  numeric: "numeric",
+  real: "real",
+  smallint: "smallint",
+  text: "text",
+  timestamptz: "timestamp with time zone",
+  timetz: "time with time zone",
+  uuid: "uuid",
+  varchar: "character varying",
+};
+
+/** Built-in names outside ADR 0003's subset, rejected with a committed error. */
+const outOfScope: ReadonlySet<string> = new Set([
+  "serial",
+  "serial2",
+  "serial4",
+  "serial8",
+  "smallserial",
+  "bigserial",
+  "money",
+  "inet",
+  "cidr",
+  "macaddr",
+  "macaddr8",
+  "point",
+  "line",
+  "lseg",
+  "box",
+  "path",
+  "polygon",
+  "circle",
+  "bit",
+  "varbit",
+  "tsvector",
+  "tsquery",
+  "xml",
+  "oid",
+  "regclass",
+  "regconfig",
+  "regdictionary",
+  "regnamespace",
+  "regoper",
+  "regoperator",
+  "regproc",
+  "regprocedure",
+  "regrole",
+  "regtype",
+  "regcollation",
+  "xid",
+  "xid8",
+  "cid",
+  "tid",
+  "pg_lsn",
+  "name",
+]);
+
+const intervalFields: ReadonlySet<string> = new Set([
+  "year",
+  "month",
+  "day",
+  "hour",
+  "minute",
+  "second",
+]);
+
+/** Any unquoted word, folded to lower case. Unlike `keyword`, it allows digits (`int4`). */
+const word: Codec<string> = lexeme(
+  make<string>({
+    decode: (cursor) => {
+      const end = scanWord(cursor.source, cursor.offset);
+      return end === undefined
+        ? Effect.fail(parseError(cursor, "type name"))
+        : Effect.succeed(
+            read(lowercaseAscii(cursor.source.slice(cursor.offset, end)), {
+              ...cursor,
+              offset: end,
+            }),
+          );
+    },
+    encode: (value) => Effect.succeed(value),
+  }),
+);
+
+/** An unsigned integer constant, as PostgreSQL's `Iconst`. Other numbers are committed errors. */
+const integer: Codec<number> = make<number>({
+  decode: (cursor) =>
+    Effect.flatMap(numberValue.decode(cursor), (result) => {
+      const value = Number(result.value);
+      return /^\d+$/.test(result.value) && Number.isSafeInteger(value)
+        ? Effect.succeed(read(value, result.next, result.nodes))
+        : Effect.fail(
+            parseError(
+              { ...cursor, offset: result.nodes[0]?.start ?? cursor.offset },
+              "integer",
+              true,
+            ),
+          );
+    }),
+  encode: (value) =>
+    Number.isSafeInteger(value) && value >= 0
+      ? Effect.succeed(String(value))
+      : Effect.fail(new EncodeError({ message: `Invalid type modifier: ${String(value)}` })),
+});
+
+const openParen = punctuation("(");
+const closeParen = punctuation(")");
+const comma = punctuation(",");
+const openBracket = punctuation("[");
+const closeBracket = punctuation("]");
+const dot = punctuation(".");
+const arrayKeyword = keyword("ARRAY");
+const precisionKeyword = keyword("PRECISION");
+const varyingKeyword = keyword("VARYING");
+const withKeyword = keyword("WITH");
+const withoutKeyword = keyword("WITHOUT");
+const timeKeyword = keyword("TIME");
+const zoneKeyword = keyword("ZONE");
+
+/** Runs `codec`; an uncommitted failure gives `undefined`, a committed one propagates. */
+const attempt = <A>(
+  codec: Codec<A>,
+  cursor: Cursor,
+): Effect.Effect<Read<A> | undefined, ParseError> =>
+  Effect.flatMap(Effect.result(codec.decode(cursor)), (result) =>
+    Result.isSuccess(result)
+      ? Effect.succeed(result.success)
+      : result.failure.committed
+        ? Effect.fail(result.failure)
+        : Effect.succeed(undefined),
+  );
+
+/** `codec` that must match: a failure is committed. */
+const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
+  Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
+
+/** The offset of the next token after trivia. */
+const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>
+  Effect.map(trivia.decode(cursor), (result) => result.next);
+
+/** `( n [, n …] )` with at most `max` integers, or nothing. */
+const decodeModifiers = (
+  cursor: Cursor,
+  max: number,
+  label: string,
+): Effect.Effect<Read<readonly number[] | undefined>, ParseError> =>
+  Effect.gen(function* () {
+    const open = yield* attempt(openParen, cursor);
+    if (open === undefined) {
+      return read(undefined, cursor);
+    }
+    if (max === 0) {
+      const at = yield* tokenStart(cursor);
+      return yield* Effect.fail(parseError(at, `${label} without type modifiers`, true));
+    }
+    const values: number[] = [];
+    let next = open.next;
+    while (true) {
+      const value = yield* expect(integer, next);
+      values.push(value.value);
+      next = value.next;
+      const separator = yield* attempt(comma, next);
+      if (separator === undefined) {
+        break;
+      }
+      if (values.length === max) {
+        const at = yield* tokenStart(next);
+        return yield* Effect.fail(parseError(at, `at most ${max} modifiers for ${label}`, true));
+      }
+      next = separator.next;
+    }
+    const close = yield* expect(closeParen, next);
+    return read(values, close.next);
+  });
+
+/** `WITH TIME ZONE` or `WITHOUT TIME ZONE`; `WITH` alone is left to the caller. */
+const decodeZone = (cursor: Cursor): Effect.Effect<Read<boolean | undefined>, ParseError> =>
+  Effect.gen(function* () {
+    const without = yield* attempt(withoutKeyword, cursor);
+    if (without !== undefined) {
+      const time = yield* expect(timeKeyword, without.next);
+      const zone = yield* expect(zoneKeyword, time.next);
+      return read(false, zone.next);
+    }
+    const withWord = yield* attempt(withKeyword, cursor);
+    const time = withWord && (yield* attempt(timeKeyword, withWord.next));
+    if (time === undefined) {
+      return read(undefined, cursor);
+    }
+    const zone = yield* expect(zoneKeyword, time.next);
+    return read(true, zone.next);
+  });
+
+const datetime = (base: "time" | "timestamp", zone: boolean): TypeNameKey =>
+  zone ? `${base} with time zone` : `${base} without time zone`;
+
+interface Base {
+  readonly modifiers: readonly number[] | undefined;
+  readonly name: TypeNameKey;
+}
+
+/** The base type after its first word, with its modifiers. */
+const decodeBase = (
+  start: Cursor,
+  first: string,
+  cursor: Cursor,
+): Effect.Effect<Read<Base>, ParseError> =>
+  Effect.gen(function* () {
+    if (outOfScope.has(first)) {
+      return yield* Effect.fail(
+        parseError(start, `built-in type name (${first} is not supported)`, true),
+      );
+    }
+    if (first === "double") {
+      const precision = yield* expect(precisionKeyword, cursor);
+      return read({ modifiers: undefined, name: "double precision" }, precision.next);
+    }
+    if (first === "time" || first === "timestamp") {
+      const modifiers = yield* decodeModifiers(cursor, 1, first);
+      const zone = yield* decodeZone(modifiers.next);
+      return read(
+        { modifiers: modifiers.value, name: datetime(first, zone.value ?? false) },
+        zone.next,
+      );
+    }
+    if (first === "character") {
+      const varying = yield* attempt(varyingKeyword, cursor);
+      const name = varying === undefined ? "character" : "character varying";
+      const modifiers = yield* decodeModifiers(varying?.next ?? cursor, 1, name);
+      return read({ modifiers: modifiers.value, name }, modifiers.next);
+    }
+    if (first === "bpchar") {
+      const modifiers = yield* decodeModifiers(cursor, 1, first);
+      if (modifiers.value === undefined) {
+        const at = yield* tokenStart(cursor);
+        return yield* Effect.fail(parseError(at, "bpchar length (n)", true));
+      }
+      return read({ modifiers: modifiers.value, name: "character" }, modifiers.next);
+    }
+    const name = Object.hasOwn(singleWords, first) ? singleWords[first] : undefined;
+    if (name === undefined) {
+      return yield* Effect.fail(
+        parseError(start, "built-in type name (user-defined types are not supported)"),
+      );
+    }
+    const modifiers = yield* decodeModifiers(cursor, maxModifiers[name], first);
+    if (name === "interval") {
+      const field = yield* attempt(word, modifiers.next);
+      if (field !== undefined && intervalFields.has(field.value)) {
+        const at = yield* tokenStart(modifiers.next);
+        return yield* Effect.fail(
+          parseError(at, "end of interval type (interval fields are not supported)", true),
+        );
+      }
+    }
+    return read({ modifiers: modifiers.value, name }, modifiers.next);
+  });
+
+/** `[]`/`[n]` repeated, or one `ARRAY`/`ARRAY[n]`. */
+const decodeDimensions = (
+  cursor: Cursor,
+): Effect.Effect<Read<readonly ArrayDimension[]>, ParseError> =>
+  Effect.gen(function* () {
+    const dimensions: ArrayDimension[] = [];
+    let next = cursor;
+    while (true) {
+      const open = yield* attempt(openBracket, next);
+      if (open === undefined) {
+        break;
+      }
+      const size = yield* attempt(integer, open.next);
+      const close = yield* expect(closeBracket, size?.next ?? open.next);
+      dimensions.push(size === undefined ? {} : { size: size.value });
+      next = close.next;
+    }
+    if (dimensions.length > 0) {
+      return read(dimensions, next);
+    }
+    const array = yield* attempt(arrayKeyword, cursor);
+    if (array === undefined) {
+      return read(dimensions, cursor);
+    }
+    const open = yield* attempt(openBracket, array.next);
+    if (open === undefined) {
+      return read([{}], array.next);
+    }
+    const size = yield* expect(integer, open.next);
+    const close = yield* expect(closeBracket, size.next);
+    return read([{ size: size.value }], close.next);
+  });
+
+const decodeTypeName = (cursor: Cursor): Effect.Effect<Read<TypeName>, ParseError> =>
+  Effect.gen(function* () {
+    const start = yield* tokenStart(cursor);
+    if (start.source[start.offset] === '"') {
+      return yield* Effect.fail(
+        parseError(start, "built-in type name (quoted type names are not supported)", true),
+      );
+    }
+    const first = yield* word.decode(cursor);
+    const qualified = yield* attempt(dot, first.next);
+    if (qualified !== undefined) {
+      return yield* Effect.fail(
+        parseError(start, "built-in type name (schema-qualified names are not supported)", true),
+      );
+    }
+    const base = yield* decodeBase(start, first.value, first.next);
+    const extra = yield* attempt(openParen, base.next);
+    if (extra !== undefined) {
+      const at = yield* tokenStart(base.next);
+      return yield* Effect.fail(parseError(at, `${base.value.name} without type modifiers`, true));
+    }
+    const dimensions = yield* decodeDimensions(base.next);
+    return read(
+      {
+        name: base.value.name,
+        ...(base.value.modifiers === undefined ? {} : { modifiers: base.value.modifiers }),
+        ...(dimensions.value.length === 0 ? {} : { dimensions: dimensions.value }),
+      },
+      dimensions.next,
+    );
+  });
+
+const invalid = (message: string) =>
+  Effect.fail(new EncodeError({ message: `Invalid PostgreSQL type name: ${message}` }));
+
+const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (typeof value !== "object" || value === null) {
+      return yield* invalid("expected an object");
+    }
+    const { dimensions, modifiers, name } = value;
+    if (!(typeNames as readonly unknown[]).includes(name)) {
+      return yield* invalid(`unknown name ${String(name)}`);
+    }
+    let modifierText = "";
+    if (modifiers !== undefined) {
+      if (!Array.isArray(modifiers) || modifiers.length === 0) {
+        return yield* invalid("modifiers must be a non-empty array");
+      }
+      if (modifiers.length > maxModifiers[name]) {
+        return yield* invalid(`too many modifiers for ${name}`);
+      }
+      const parts: string[] = [];
+      for (const modifier of modifiers) {
+        parts.push(yield* integer.encode(modifier));
+      }
+      modifierText = `(${parts.join(", ")})`;
+    }
+    let dimensionText = "";
+    if (dimensions !== undefined) {
+      if (!Array.isArray(dimensions) || dimensions.length === 0) {
+        return yield* invalid("dimensions must be a non-empty array");
+      }
+      for (const dimension of dimensions) {
+        if (typeof dimension !== "object" || dimension === null) {
+          return yield* invalid("a dimension must be an object");
+        }
+        dimensionText +=
+          dimension.size === undefined ? "[]" : `[${yield* integer.encode(dimension.size)}]`;
+      }
+    }
+    // `WITHOUT TIME ZONE` is the default and is not written.
+    const zone = / (with(?:out)?) time zone$/.exec(name);
+    const base = zone ? name.slice(0, zone.index) : name;
+    const suffix = zone?.[1] === "with" ? " WITH TIME ZONE" : "";
+    return `${base.toUpperCase()}${modifierText}${suffix}${dimensionText}`;
+  });
+
+/**
+ * Builds the type-name codec of ADR 0003 Decision 3: a closed list of built-in spellings with
+ * their modifiers, then array dimensions. Formatting writes the canonical name in upper case
+ * (`TIME`/`TIMESTAMP` for the `without time zone` forms) and arrays with brackets.
+ */
+export const typeName = (): Codec<TypeName> =>
+  Object.freeze(
+    located("TypeName", make<TypeName>({ decode: decodeTypeName, encode: encodeTypeName })),
+  );

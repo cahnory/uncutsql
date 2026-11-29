@@ -4,8 +4,8 @@ Bidirectional PostgreSQL schema syntax codecs, built on `@uncutsql/codec` and Ef
 This package has **no database-driver dependency**, and its source never imports `pg` or
 `embedded-postgres`. The native test harness, added later, is the only place those clients appear.
 
-The package is under construction. Only the lexical layer is implemented so far: trivia,
-keywords, identifiers, string and numeric constants, and operator tokens.
+The package is under construction. Only the lexical layer (trivia, keywords, identifiers, string
+and numeric constants, and operator tokens) and built-in type names are implemented so far.
 
 ## Progress at a glance
 
@@ -18,7 +18,13 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       lower case, and names are written bare only when they read back unchanged. `E''` strings
       decode their escapes, and strings are always written as standard strings. Dollar quotes,
       `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
-- [ ] 4. Type names.
+- [x] 4. Type names: the closed list of built-in spellings from ADR 0003 Decision 3, with
+      modifiers and arrays (`T[]`, `T[n]…`, `T ARRAY[n]`). Aliases decode to the canonical name
+      (`int4` → `integer`), so formatting is canonical and round trips are stable; only
+      `float(p)` stays in the AST and the model maps it to `real` or `double precision`. The
+      model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
+      the dimension count. `serial`, user-defined, quoted and qualified names, interval fields and
+      the other out-of-scope built-ins are rejected.
 - [ ] 5. Expressions.
 - [ ] 6. CREATE SCHEMA, CREATE TABLE and the schema document, with the conformance harness.
 - [ ] 7. Native harness against a pinned PostgreSQL.
