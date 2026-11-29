@@ -13,20 +13,19 @@ import type { Codec } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { inTableTarget } from "../expression/in-table-target.ts";
-import type { Expression } from "../expression/types.ts";
 import { sourceAlias } from "./alias.ts";
 import { fromClause } from "./from-clause.ts";
 import { indexHint } from "./index-hint.ts";
 import { query } from "./query.ts";
 import type { FromClause, Query, TableSource } from "./types.ts";
 
-export const tableSource = (expression: Codec<Expression>): Codec<TableSource> => {
+export const tableSource = <Self>(expression: Codec<Self>): Codec<TableSource<Self>> => {
   // Defer recursive grammar construction until reading/writing a derived table.
-  const nestedQuery = make<Query>({
+  const nestedQuery = make<Query<Self>>({
     decode: (cursor) => query(expression, "from-subquery").decode(cursor),
     encode: (value) => query(expression, "from-subquery").encode(value),
   });
-  const nestedSources = make<FromClause>({
+  const nestedSources = make<FromClause<Self>>({
     decode: (cursor) => fromClause(expression).decode(cursor),
     encode: (value) => fromClause(expression).encode(value),
   });
@@ -57,12 +56,12 @@ export const tableSource = (expression: Codec<Expression>): Codec<TableSource> =
   const syntax = transform(
     struct({ target, alias: optional(sourceAlias), indexHint: optional(indexHint) }, " "),
     {
-      decode: ({ alias, indexHint, target }): TableSource => ({
+      decode: ({ alias, indexHint, target }): TableSource<Self> => ({
         ...(target._tag === "Table" ? target.target : target.source),
         ...(alias === undefined ? {} : { alias }),
         ...(indexHint === undefined ? {} : { indexHint }),
       }),
-      encode: (value: TableSource) => ({
+      encode: (value: TableSource<Self>) => ({
         alias: value.alias,
         indexHint: "indexHint" in value ? value.indexHint : undefined,
         target:
@@ -72,13 +71,13 @@ export const tableSource = (expression: Codec<Expression>): Codec<TableSource> =
       }),
     },
   );
-  const valid = (value: TableSource) =>
+  const valid = (value: TableSource<Self>) =>
     !(
       "indexHint" in value &&
       value.indexHint !== undefined &&
       ("_tag" in value || value.arguments !== undefined)
     );
-  return make<TableSource>({
+  return make<TableSource<Self>>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const result = yield* syntax.decode(cursor);

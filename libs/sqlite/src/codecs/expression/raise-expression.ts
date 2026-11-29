@@ -16,9 +16,9 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression, RaiseExpression } from "./types.ts";
+import type { RaiseExpression } from "./types.ts";
 
-export const raiseExpression = (expression: Codec<Expression>): Codec<RaiseExpression> => {
+export const raiseExpression = <Self>(expression: Codec<Self>): Codec<RaiseExpression<Self>> => {
   const syntax = prefixed(
     keyword("RAISE"),
     parenthesized(
@@ -30,12 +30,20 @@ export const raiseExpression = (expression: Codec<Expression>): Codec<RaiseExpre
   );
   return located(
     "RaiseExpression",
-    make<RaiseExpression>({
+    make<RaiseExpression<Self>>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const result = yield* syntax.decode(cursor);
           const { action, message } = result.value;
-          if ((action === "IGNORE") !== (message === undefined)) {
+          const value: RaiseExpression<Self> | undefined =
+            action === "IGNORE"
+              ? message === undefined
+                ? { _tag: "RaiseExpression", action }
+                : undefined
+              : message === undefined
+                ? undefined
+                : { _tag: "RaiseExpression", action, message };
+          if (value === undefined) {
             return yield* Effect.fail(
               parseError(
                 cursor,
@@ -44,10 +52,6 @@ export const raiseExpression = (expression: Codec<Expression>): Codec<RaiseExpre
               ),
             );
           }
-          const value: RaiseExpression =
-            action === "IGNORE"
-              ? { _tag: "RaiseExpression", action }
-              : { _tag: "RaiseExpression", action, message: message! };
           return read(value, result.next, result.nodes);
         }),
       encode: (value) =>

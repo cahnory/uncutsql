@@ -3,9 +3,9 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
-import type { Expression, OrderingTerm } from "./expression/types.ts";
+import type { OrderingTerm } from "./expression/types.ts";
 
-export const orderingTerm = (expression: Codec<Expression>): Codec<OrderingTerm> =>
+export const orderingTerm = <Self>(expression: Codec<Self>): Codec<OrderingTerm<Self>> =>
   transform(
     struct(
       {
@@ -16,12 +16,12 @@ export const orderingTerm = (expression: Codec<Expression>): Codec<OrderingTerm>
       " ",
     ),
     {
-      decode: ({ direction, expression, nulls }): OrderingTerm => ({
+      decode: ({ direction, expression, nulls }): OrderingTerm<Self> => ({
         expression,
         ...(direction === undefined ? {} : { direction }),
         ...(nulls === undefined ? {} : { nulls }),
       }),
-      encode: (value: OrderingTerm) => ({
+      encode: (value: OrderingTerm<Self>) => ({
         direction: value.direction,
         expression: value.expression,
         nulls: value.nulls,

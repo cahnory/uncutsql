@@ -11,14 +11,13 @@ import {
 } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import type { Expression } from "../expression/types.ts";
 import { joinConstraint } from "./join-constraint.ts";
 import { joinOperator } from "./join-operator.ts";
 import { tableSource } from "./table-source.ts";
 import type { FromClause, JoinedSource } from "./types.ts";
 
-const isJoined = (value: FromClause): value is JoinedSource => "_tag" in value;
-export const fromClause = (expression: Codec<Expression>): Codec<FromClause> => {
+const isJoined = <Self>(value: FromClause<Self>): value is JoinedSource<Self> => "_tag" in value;
+export const fromClause = <Self>(expression: Codec<Self>): Codec<FromClause<Self>> => {
   const source = tableSource(expression);
   const syntax = transform(
     struct(
@@ -39,7 +38,7 @@ export const fromClause = (expression: Codec<Expression>): Codec<FromClause> => 
       " ",
     ),
     {
-      decode: ({ head, joins }): FromClause =>
+      decode: ({ head, joins }): FromClause<Self> =>
         joins.every((join) => join.operator._tag === "CommaJoin" && join.constraint === undefined)
           ? [head, ...joins.map((join) => join.right)]
           : {
@@ -51,7 +50,7 @@ export const fromClause = (expression: Codec<Expression>): Codec<FromClause> => 
                 ...(constraint === undefined ? {} : { constraint }),
               })),
             },
-      encode: (value: FromClause) =>
+      encode: (value: FromClause<Self>) =>
         isJoined(value)
           ? {
               head: value.head,
@@ -67,7 +66,7 @@ export const fromClause = (expression: Codec<Expression>): Codec<FromClause> => 
             },
     },
   );
-  const valid = (value: FromClause) =>
+  const valid = (value: FromClause<Self>) =>
     isJoined(value)
       ? value.joins.length > 0 &&
         value.joins.every(
@@ -79,7 +78,7 @@ export const fromClause = (expression: Codec<Expression>): Codec<FromClause> => 
             ),
         )
       : value.length > 0;
-  return make<FromClause>({
+  return make<FromClause<Self>>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const result = yield* syntax.decode(cursor);

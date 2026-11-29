@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document, EncodeError, literal, ParseError, transform } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+
+import {
+  expression,
+  grammar,
+  primaryMember,
+  queryGrammar,
+  sqlExpression,
+  sqliteGrammar,
+} from "../src/index.ts";
+import type {
+  BetweenExpression,
+  BinaryExpression,
+  BindParameter,
+  BlobLiteral,
+  CaseExpression,
+  CastExpression,
+  CollateExpression,
+  ColumnReference,
+  ExistsExpression,
+  Expression,
+  FunctionCall,
+  InExpression,
+  InQueryExpression,
+  InTableExpression,
+  KeywordLiteral,
+  NullLiteral,
+  NullTestExpression,
+  NumericLiteral,
+  PatternExpression,
+  Query,
+  RaiseIgnoreExpression,
+  RaiseMessageExpression,
+  ResultColumn,
+  RowValueExpression,
+  SqliteGrammar,
+  StringLiteral,
+  SubqueryExpression,
+  UnaryExpression,
+} from "../src/index.ts";
+
+// A test-local dialect: the SQLite expression plus one primary form, `#TODAY`.
+interface Today {
+  readonly _tag: "Today";
+}
+type TestExpression =
+  | RaiseIgnoreExpression
+  | RaiseMessageExpression<TestExpression>
+  | RowValueExpression<TestExpression>
+  | BindParameter
+  | PatternExpression<TestExpression>
+  | CaseExpression<TestExpression>
+  | CastExpression<TestExpression>
+  | CollateExpression<TestExpression>
+  | InExpression<TestExpression>
+  | InTableExpression<TestExpression>
+  | InQueryExpression<TestExpression>
+  | SubqueryExpression<TestExpression>
+  | ExistsExpression<TestExpression>
+  | BetweenExpression<TestExpression>
+  | FunctionCall<TestExpression>
+  | BlobLiteral
+  | KeywordLiteral
+  | NullLiteral
+  | NumericLiteral
+  | StringLiteral
+  | ColumnReference
+  | UnaryExpression<TestExpression>
+  | BinaryExpression<TestExpression>
+  | NullTestExpression<TestExpression>
+  | Today;
+
+const today: Codec<Today> = transform(literal("#TODAY"), {
+  decode: (): Today => ({ _tag: "Today" }),
+  encode: (_value: Today): "#TODAY" => "#TODAY",
+});
+const makeTestGrammar = () =>
+  sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({ ...base, Today: primaryMember(today) }),
+  });
+const test_ = makeTestGrammar();
+const testExpression = document(test_.expression);
+const testQuery = document(test_.queries.result);
+const sqliteQuery = document(queryGrammar);
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+const failure = <A, E>(effect: Effect.Effect<A, E>): E => {
+  const result = Effect.runSync(Effect.result(effect));
+  assert.ok(Result.isFailure(result));
+  return result.failure;
+};
+const column = (value: TestExpression, alias: string): ResultColumn<TestExpression> => ({
+  _tag: "ExpressionColumn",
+  alias,
+  expression: value,
+});
+const select = (...columns: ResultColumn<TestExpression>[]): Query<TestExpression> => ({
+  _tag: "SelectQuery",
+  columns,
+});
+const node: Today = { _tag: "Today" };
+
+test("a primary expression override is read and written inside a subquery", () => {
+  const source = "SELECT (SELECT #TODAY)";
+  const value = run(testQuery.decode(source));
+  assert.deepEqual(
+    value,
+    select(
+      column(
+        { _tag: "SubqueryExpression", query: select(column(node, "#TODAY")) },
+        "(SELECT #TODAY)",
+      ),
+    ),
+  );
+  const rendered = run(testQuery.encode(value));
+  assert.match(rendered, /^SELECT \(SELECT #TODAY\b/);
+  assert.deepEqual(run(testQuery.decode(rendered)), value);
+});
+
+test("a primary expression override reaches every expression and query position", () => {
+  for (const source of [
+    "#TODAY",
+    "(#TODAY)",
+    "#TODAY + 1 * #TODAY",
+    "NOT #TODAY",
+    "-#TODAY",
+    "#TODAY COLLATE nocase",
+    "#TODAY ISNULL",
+    "#TODAY BETWEEN #TODAY AND #TODAY",
+    "#TODAY LIKE 'a' ESCAPE #TODAY",
+    "#TODAY IN (#TODAY, 1)",
+    "#TODAY IN (SELECT #TODAY)",
+    "(1, #TODAY)",
+    "(SELECT #TODAY)",
+    "EXISTS (SELECT #TODAY)",
+    "CASE #TODAY WHEN #TODAY THEN #TODAY ELSE #TODAY END",
+    "CAST(#TODAY AS TEXT)",
+    "coalesce(#TODAY, max(#TODAY) OVER (PARTITION BY #TODAY ORDER BY #TODAY))",
+    "RAISE(ABORT, #TODAY)",
+  ]) {
+    const value = run(testExpression.decode(source));
+    const rendered = run(testExpression.encode(value));
+    assert.ok(rendered.includes("#TODAY"), source);
+    assert.deepEqual(run(testExpression.decode(rendered)), value, source);
+  }
+  for (const source of [
+    "SELECT a FROM (SELECT #TODAY AS a)",
+    "WITH c AS (SELECT #TODAY AS a) SELECT a FROM c",
+    "SELECT 1 FROM t JOIN u ON #TODAY WHERE #TODAY GROUP BY #TODAY HAVING #TODAY",
+    "SELECT 1 ORDER BY #TODAY LIMIT #TODAY OFFSET #TODAY",
+    "VALUES (#TODAY), ((SELECT #TODAY))",
+    "SELECT 1 UNION SELECT #TODAY",
+  ]) {
+    const value = run(testQuery.decode(source));
+    const rendered = run(testQuery.encode(value));
+    assert.ok(rendered.includes("#TODAY"), source);
+    assert.deepEqual(run(testQuery.decode(rendered)), value, source);
+  }
+  for (const context of ["cte", "from-subquery", "result", "schema"] as const) {
+    const codec = document(test_.queries[context]);
+    const value = run(codec.decode("SELECT (SELECT #TODAY) AS a"));
+    assert.deepEqual(run(codec.decode(run(codec.encode(value)))), value, context);
+  }
+});
+
+test("the default grammar rejects a form added by another grammar", () => {
+  for (const source of ["#TODAY", "(SELECT #TODAY)", "1 + #TODAY"]) {
+    assert.ok(failure(sqlExpression.decode(source)) instanceof ParseError, source);
+    assert.ok(failure(document(grammar.expression).decode(source)) instanceof ParseError, source);
+    assert.ok(failure(document(sqliteGrammar().expression).decode(source)) instanceof ParseError);
+  }
+  assert.ok(failure(sqliteQuery.decode("SELECT (SELECT #TODAY)")) instanceof ParseError);
+  assert.ok(
+    failure(document(grammar.queries.result).decode("SELECT (SELECT #TODAY)")) instanceof
+      ParseError,
+  );
+  // Encoding dispatches on the member record: a node without a member is an error.
+  // @ts-expect-error The SQLite expression has no Today node.
+  const foreign: Expression = node;
+  const error = failure(expression.encode(foreign));
+  assert.ok(error instanceof EncodeError);
+  assert.match(error.message, /Today/);
+  assert.ok(
+    failure(
+      expression.encode({ _tag: "BinaryExpression", left: foreign, operator: "+", right: foreign }),
+    ) instanceof EncodeError,
+  );
+});
+
+test("each sqliteGrammar call returns a distinct frozen record", () => {
+  const first = sqliteGrammar();
+  const second = sqliteGrammar();
+  assert.notEqual(first, second);
+  assert.notEqual(first.expression, second.expression);
+  assert.notEqual(first, grammar);
+  for (const instance of [first, second, grammar, test_]) {
+    assert.ok(Object.isFrozen(instance));
+    assert.ok(Object.isFrozen(instance.queries));
+    assert.deepEqual(Object.keys(instance.queries).toSorted(), [
+      "cte",
+      "from-subquery",
+      "result",
+      "schema",
+    ]);
+    assert.equal(new Set(Object.values(instance.queries)).size, 4);
+  }
+  assert.notEqual(first.queries.result, second.queries.result);
+  assert.throws(() => Object.assign(first, { expression: second.expression }), TypeError);
+  assert.throws(() => Object.assign(first.queries, { result: second.queries.result }), TypeError);
+  // The published codec is the default instance's field.
+  assert.equal(expression, grammar.expression);
+});
+
+test("grammars are independent: building or using one does not change another", () => {
+  const before = run(sqlExpression.decode("a + (SELECT b FROM t WHERE c IN (1, 2))"));
+  const other = makeTestGrammar();
+  assert.notEqual(other.expression, test_.expression);
+  run(document(other.expression).decode("#TODAY + (SELECT #TODAY)"));
+  assert.ok(failure(sqlExpression.decode("#TODAY")) instanceof ParseError);
+  const fresh = sqliteGrammar();
+  for (const instance of [grammar, fresh]) {
+    const codec = document(instance.expression);
+    const value = run(codec.decode("a + (SELECT b FROM t WHERE c IN (1, 2))"));
+    assert.deepEqual(value, before);
+    assert.equal(run(codec.encode(value)), run(sqlExpression.encode(before)));
+  }
+  // An override that keeps the SQLite forms builds the SQLite grammar.
+  const same = sqliteGrammar({ primaryExpressions: (base) => base });
+  assert.deepEqual(run(document(same.expression).decode("NOT a = b AND c")), {
+    _tag: "BinaryExpression",
+    left: {
+      _tag: "UnaryExpression",
+      operand: {
+        _tag: "BinaryExpression",
+        left: { _tag: "ColumnReference", parts: ["a"] },
+        operator: "=",
+        right: { _tag: "ColumnReference", parts: ["b"] },
+      },
+      operator: "NOT",
+    },
+    operator: "AND",
+    right: { _tag: "ColumnReference", parts: ["c"] },
+  });
+});
+
+test("an override can replace a base form and choose where a new form is tried", () => {
+  // `NULL` is read by the new form because it is placed before the base forms.
+  const first = sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({
+      Today: primaryMember(
+        transform(literal("NULL"), {
+          decode: (): Today => ({ _tag: "Today" }),
+          encode: (_value: Today): "NULL" => "NULL",
+        }),
+      ),
+      ...base,
+    }),
+  });
+  assert.deepEqual(run(document(first.expression).decode("NULL")), node);
+  // Placed after them, the base NULL literal wins.
+  const last = sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({
+      ...base,
+      Today: primaryMember(
+        transform(literal("NULL"), {
+          decode: (): Today => ({ _tag: "Today" }),
+          encode: (_value: Today): "NULL" => "NULL",
+        }),
+      ),
+    }),
+  });
+  assert.deepEqual(run(document(last.expression).decode("NULL")), { _tag: "NullLiteral" });
+  // A member's precedence is data: a low one parenthesizes the form as an operand.
+  const loose = sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({
+      ...base,
+      Today: { decode: today.decode, encode: today.encode, precedence: 0 },
+    }),
+  });
+  const codec = document(loose.expression);
+  assert.equal(run(codec.encode(run(codec.decode("#TODAY")))), "#TODAY");
+  assert.equal(run(codec.encode(run(codec.decode("1 + #TODAY")))), "1 + (#TODAY)");
+});
+
+// Compile-only: the member record is checked against the expression type.
+const compileOnly = (): void => {
+  const accepted: SqliteGrammar<TestExpression> = makeTestGrammar();
+  void accepted;
+  // @ts-expect-error A grammar with another expression type must override the forms.
+  sqliteGrammar<TestExpression>();
+  // @ts-expect-error A grammar with another expression type must override the forms.
+  sqliteGrammar<TestExpression>({});
+  // @ts-expect-error The Today node has no member.
+  sqliteGrammar<TestExpression>({ primaryExpressions: (base) => base });
+  sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({
+      ...base,
+      // @ts-expect-error A member without a precedence is not a member.
+      Today: { decode: today.decode, encode: today.encode },
+    }),
+  });
+  sqliteGrammar<TestExpression>({
+    // @ts-expect-error Removing a base form leaves its node kind without a member.
+    primaryExpressions: ({ CaseExpression: _removed, ...base }) => ({
+      ...base,
+      Today: primaryMember(today),
+    }),
+  });
+  sqliteGrammar<TestExpression>({
+    primaryExpressions: (base) => ({
+      ...base,
+      // @ts-expect-error A member must encode its own node kind.
+      Today: primaryMember(expression),
+    }),
+  });
+  // @ts-expect-error The SQLite grammar cannot add a node its expression does not contain.
+  sqliteGrammar({ primaryExpressions: (base) => ({ ...base, Today: primaryMember(today) }) });
+};
+void compileOnly;

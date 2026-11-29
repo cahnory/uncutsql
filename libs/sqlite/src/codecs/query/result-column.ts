@@ -16,21 +16,40 @@ import type { Codec } from "@uncutsql/codec";
 import { lexeme } from "../../operators/lexeme.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { skipSqliteTrivia } from "../../operators/trivia.ts";
-import type { Expression } from "../expression/types.ts";
 import { qualifierName } from "../identifier.ts";
 import { resultAlias, resultAliasAfter } from "./alias.ts";
 import type { ResultColumn } from "./types.ts";
 
 export type ResultColumnContext = "result" | "from-subquery" | "cte" | "schema";
 
-const keepsBooleanSource = (expression: Expression, derivesNames: boolean): boolean => {
-  let operand = expression;
-  while (derivesNames && operand._tag === "CollateExpression") {
-    operand = operand.operand;
+/*
+ * SQLite derives result names from a few node shapes. The expression type is a
+ * parameter and may hold other nodes, so these shapes are read structurally.
+ */
+const isNode = (value: unknown, tag: string): value is object =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === tag;
+
+const operandOf = (node: object): unknown => ("operand" in node ? node.operand : undefined);
+
+/** The spelling of a keyword literal; `undefined` for any other expression. */
+const keywordOf = (expression: unknown): unknown =>
+  isNode(expression, "KeywordLiteral") && "value" in expression ? expression.value : undefined;
+
+const firstArgumentOf = (node: object): unknown => {
+  if (!("arguments" in node) || !Array.isArray(node.arguments)) {
+    return undefined;
   }
-  return (
-    operand._tag === "KeywordLiteral" && (operand.value === "TRUE" || operand.value === "FALSE")
-  );
+  const [first]: readonly unknown[] = node.arguments;
+  return first;
+};
+
+const keepsBooleanSource = (expression: unknown, derivesNames: boolean): boolean => {
+  let operand = expression;
+  while (derivesNames && isNode(operand, "CollateExpression")) {
+    operand = operandOf(operand);
+  }
+  const keyword = keywordOf(operand);
+  return keyword === "TRUE" || keyword === "FALSE";
 };
 
 const trimLabelEnd = (source: string, end: number): number => {
@@ -47,28 +66,30 @@ const canFollowWithSql = (source: string, offset: number): boolean =>
 
 // COLLATE preserves direct column names in derived tables and schema definitions.
 // Schema definitions also look through likelihood calls.
-const derivesColumnName = (expression: Expression, unwrapLikelihood: boolean): boolean => {
-  if (expression._tag === "ColumnReference") {
+const derivesColumnName = (expression: unknown, unwrapLikelihood: boolean): boolean => {
+  if (isNode(expression, "ColumnReference")) {
     return true;
   }
-  if (expression._tag === "CollateExpression") {
-    return derivesColumnName(expression.operand, unwrapLikelihood);
+  if (isNode(expression, "CollateExpression")) {
+    return derivesColumnName(operandOf(expression), unwrapLikelihood);
   }
   if (
     unwrapLikelihood &&
-    expression._tag === "FunctionCall" &&
-    /^(?:likely|unlikely|likelihood)$/i.test(expression.name) &&
-    expression.arguments[0] !== undefined
+    isNode(expression, "FunctionCall") &&
+    "name" in expression &&
+    typeof expression.name === "string" &&
+    /^(?:likely|unlikely|likelihood)$/i.test(expression.name)
   ) {
-    return derivesColumnName(expression.arguments[0], unwrapLikelihood);
+    const first = firstArgumentOf(expression);
+    return first !== undefined && derivesColumnName(first, unwrapLikelihood);
   }
   return false;
 };
 
-export const resultColumn = (
-  expression: Codec<Expression>,
+export const resultColumn = <Self>(
+  expression: Codec<Self>,
   context: ResultColumnContext,
-): Codec<ResultColumn> => {
+): Codec<ResultColumn<Self>> => {
   const derivesNames = context !== "result";
   const unwrapLikelihood = context === "schema";
   const qualifiedStar = followedBy(qualifierName, prefixed(punctuation("."), punctuation("*")));
@@ -88,14 +109,14 @@ export const resultColumn = (
       encode: (value) => value.table,
     }),
     ExpressionColumn: lexeme(
-      make<Extract<ResultColumn, { _tag: "ExpressionColumn" }>>({
+      make<Extract<ResultColumn<Self>, { _tag: "ExpressionColumn" }>>({
         decode: (cursor) =>
           Effect.gen(function* () {
             const value = yield* expression.decode(cursor);
             const name = yield* optional(resultAliasAfter(value)).decode(value.next);
             const usesColumnName = derivesNames
               ? derivesColumnName(value.value, unwrapLikelihood)
-              : value.value._tag === "ColumnReference";
+              : isNode(value.value, "ColumnReference");
             let resultName = name.value;
             let implicitBooleanSource: string | undefined;
             if (resultName === undefined && !usesColumnName) {
@@ -110,7 +131,7 @@ export const resultColumn = (
                 keepsBooleanSource(value.value, derivesNames) &&
                 canFollowWithSql(source, value.next.offset - cursor.offset)
               ) {
-                if (value.value._tag !== "KeywordLiteral" || source !== value.value.value) {
+                if (keywordOf(value.value) !== source) {
                   implicitBooleanSource = source;
                 }
               } else {

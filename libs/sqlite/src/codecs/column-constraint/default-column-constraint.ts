@@ -9,6 +9,7 @@ import { expression } from "../expression.ts";
 import type { Expression } from "../expression.ts";
 import { parenthesizedExpression } from "../expression/parenthesized-expression.ts";
 import { literalValue } from "../literal-value.ts";
+import { query } from "../query/query.ts";
 import { signedNumber } from "../signed-number.ts";
 
 export interface DefaultColumnConstraint {
@@ -66,7 +67,7 @@ const isConstant = (value: Expression): boolean => {
   }
 };
 
-const grouped = parenthesizedExpression(expression);
+const grouped: Codec<Expression> = parenthesizedExpression(expression, query(expression));
 const defaultValue: Codec<Expression> = make<Expression>({
   decode: (cursor) =>
     Effect.gen(function* () {

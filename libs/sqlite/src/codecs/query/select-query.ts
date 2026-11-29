@@ -8,7 +8,6 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { windowKeyword } from "../../operators/window-keyword.ts";
-import type { Expression } from "../expression/types.ts";
 import { windowDefinition } from "../over-clause.ts";
 import { windowName, windowNameAfterKeyword } from "../window-name.ts";
 import { fromClause } from "./from-clause.ts";
@@ -16,10 +15,10 @@ import { resultColumn } from "./result-column.ts";
 import type { ResultColumnContext } from "./result-column.ts";
 import type { SelectCore } from "./types.ts";
 
-export const selectCore = (
-  expression: Codec<Expression>,
+export const selectCore = <Self>(
+  expression: Codec<Self>,
   context: ResultColumnContext,
-): Codec<SelectCore> => {
+): Codec<SelectCore<Self>> => {
   const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
   const clause = <A>(words: readonly string[], codec: Codec<A>) =>
     optional(prefixed(keywordSequence(words), codec, " "));
@@ -29,7 +28,7 @@ export const selectCore = (
       " ",
     ),
   );
-  const windows = make<NonNullable<SelectCore["windows"]>>({
+  const windows = make<NonNullable<SelectCore<Self>["windows"]>>({
     decode: declarations.decode,
     encode: (values) =>
       Effect.gen(function* () {
@@ -59,7 +58,15 @@ export const selectCore = (
         " ",
       ),
       {
-        decode: ({ columns, from, groupBy, having, modifier, where, windows }): SelectCore => ({
+        decode: ({
+          columns,
+          from,
+          groupBy,
+          having,
+          modifier,
+          where,
+          windows,
+        }): SelectCore<Self> => ({
           _tag: "SelectQuery",
           columns,
           ...(modifier === undefined ? {} : { modifier }),
@@ -69,7 +76,7 @@ export const selectCore = (
           ...(having === undefined ? {} : { having }),
           ...(windows === undefined ? {} : { windows }),
         }),
-        encode: (value: SelectCore) => ({
+        encode: (value: SelectCore<Self>) => ({
           columns: value.columns,
           from: value.from,
           groupBy: value.groupBy,

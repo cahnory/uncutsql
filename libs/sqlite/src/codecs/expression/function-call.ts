@@ -23,10 +23,10 @@ import { windowKeyword } from "../../operators/window-keyword.ts";
 import { functionName } from "../identifier.ts";
 import { orderingTerm } from "../ordering-term.ts";
 import { overClause } from "../over-clause.ts";
-import type { Expression, FunctionCall } from "./types.ts";
+import type { FunctionCall } from "./types.ts";
 
 /** The opening parenthesis commits; bare names remain column references. */
-export const functionCall = (expression: Codec<Expression>): Codec<FunctionCall> => {
+export const functionCall = <Self>(expression: Codec<Self>): Codec<FunctionCall<Self>> => {
   const args = taggedUnion({
     Star: transform(punctuation("*"), {
       decode: () => ({ _tag: "Star" as const }),
@@ -65,7 +65,7 @@ export const functionCall = (expression: Codec<Expression>): Codec<FunctionCall>
     " ",
   );
   const mapped = transform(syntax, {
-    decode: ([[name, args], filter, over]): FunctionCall => ({
+    decode: ([[name, args], filter, over]): FunctionCall<Self> => ({
       _tag: "FunctionCall",
       arguments: args._tag === "Star" ? [] : args.values,
       name,
@@ -78,7 +78,7 @@ export const functionCall = (expression: Codec<Expression>): Codec<FunctionCall>
       ...(filter === undefined ? {} : { filter }),
       ...(over === undefined ? {} : { over }),
     }),
-    encode: (value: FunctionCall) =>
+    encode: (value: FunctionCall<Self>) =>
       [
         [
           value.name,
@@ -97,7 +97,7 @@ export const functionCall = (expression: Codec<Expression>): Codec<FunctionCall>
   });
   return located(
     "FunctionCall",
-    make<FunctionCall>({
+    make<FunctionCall<Self>>({
       decode: mapped.decode,
       encode: (value) =>
         value.star &&

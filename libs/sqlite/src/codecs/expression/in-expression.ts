@@ -1,42 +1,44 @@
 import { Effect } from "effect";
 
 import { commit, read, repeat, taggedUnion, transform } from "@uncutsql/codec";
-import type { Cursor, Read } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { query } from "../query/query.ts";
+import type { Query } from "../query/types.ts";
 import { inTableTarget } from "./in-table-target.ts";
-import type {
-  Expression,
-  ExpressionAt,
-  InExpression,
-  InQueryExpression,
-  InTableExpression,
-} from "./types.ts";
+import type { InfixMember } from "./members.ts";
+import type { ExpressionAt, InExpression, InQueryExpression, InTableExpression } from "./types.ts";
 
 export const inPrecedence = 40;
 export const inOperator = keywordChoice(["NOT IN", "IN"]);
-const values = (at: ExpressionAt) =>
-  parenthesized(repeat(at(0), { separator: punctuation(",", ", ") }));
 
-export const readIn = (
-  start: Cursor,
-  operand: Read<Expression>,
-  operator: Read<InExpression["operator"]>,
-  at: ExpressionAt,
-) =>
-  Effect.gen(function* () {
-    const target = taggedUnion({
+/** IN over a value list, a subquery, or a table or table-valued function. */
+export const inExpression = <Self>(
+  at: ExpressionAt<Self>,
+  query: Codec<Query<Self>>,
+): InfixMember<
+  Self,
+  InExpression<Self> | InQueryExpression<Self> | InTableExpression<Self>,
+  InExpression["operator"]
+> => {
+  const expression = at(0);
+  const operandCodec = at(inPrecedence);
+  const list = repeat(expression, { separator: punctuation(",", ", ") });
+  const valuesCodec = parenthesized(list);
+  const queryCodec = parenthesized(query);
+  const tableCodec = inTableTarget(expression);
+  const target = commit(
+    taggedUnion({
       Parenthesized: transform(
         parenthesized(
           taggedUnion({
-            Query: transform(query(at(0)), {
+            Query: transform(query, {
               decode: (query) => ({ _tag: "Query" as const, query }),
               encode: (value) => value.query,
             }),
-            List: transform(repeat(at(0), { separator: punctuation(",", ", ") }), {
+            List: transform(list, {
               decode: (values) => ({ _tag: "List" as const, values }),
               encode: (value) => value.values,
             }),
@@ -47,40 +49,46 @@ export const readIn = (
           encode: (value) => value.target,
         },
       ),
-      Table: transform(inTableTarget(at(0)), {
+      Table: transform(tableCodec, {
         decode: (target) => ({ _tag: "Table" as const, target }),
         encode: (value) => value.target,
       }),
-    });
-    const list = yield* commit(target).decode(operator.next);
-    const common = { operand: operand.value, operator: operator.value };
-    const value: InExpression | InTableExpression | InQueryExpression =
-      list.value._tag === "Table"
-        ? { _tag: "InTableExpression", ...common, target: list.value.target }
-        : list.value.target._tag === "Query"
-          ? { _tag: "InQueryExpression", ...common, query: list.value.target.query }
-          : { _tag: "InExpression", ...common, values: list.value.target.values };
-    return read<Expression>(value, list.next, [
-      {
-        children: [...operand.nodes, ...operator.nodes, ...list.nodes],
-        end: list.next.offset,
-        kind: value._tag,
-        start: start.offset,
-      },
-    ]);
-  });
-
-export const encodeIn = (
-  value: InExpression | InTableExpression | InQueryExpression,
-  at: ExpressionAt,
-) =>
-  Effect.gen(function* () {
-    const operator = yield* inOperator.encode(value.operator);
-    const operand = yield* at(inPrecedence).encode(value.operand);
-    const list = yield* value._tag === "InExpression"
-      ? values(at).encode(value.values)
-      : value._tag === "InQueryExpression"
-        ? parenthesized(query(at(0))).encode(value.query)
-        : inTableTarget(at(0)).encode(value.target);
-    return `${operand} ${operator} ${list}`;
-  });
+    }),
+  );
+  return {
+    binding: () => inPrecedence,
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operator = yield* inOperator.encode(value.operator);
+        const operand = yield* operandCodec.encode(value.operand);
+        const members = yield* value._tag === "InExpression"
+          ? valuesCodec.encode(value.values)
+          : value._tag === "InQueryExpression"
+            ? queryCodec.encode(value.query)
+            : tableCodec.encode(value.target);
+        return `${operand} ${operator} ${members}`;
+      }),
+    operator: inOperator,
+    precedence: inPrecedence,
+    read: (start, operand, operator) =>
+      Effect.gen(function* () {
+        const members = yield* target.decode(operator.next);
+        const common = { operand: operand.value, operator: operator.value };
+        const value: InExpression<Self> | InQueryExpression<Self> | InTableExpression<Self> =
+          members.value._tag === "Table"
+            ? { _tag: "InTableExpression", ...common, target: members.value.target }
+            : members.value.target._tag === "Query"
+              ? { _tag: "InQueryExpression", ...common, query: members.value.target.query }
+              : { _tag: "InExpression", ...common, values: members.value.target.values };
+        return read(value, members.next, [
+          {
+            children: [...operand.nodes, ...operator.nodes, ...members.nodes],
+            end: members.next.offset,
+            kind: value._tag,
+            start: start.offset,
+          },
+        ]);
+      }),
+  };
+};

@@ -3,11 +3,10 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
 import type { LimitClause } from "./types.ts";
 
 /** Keep comma syntax: reordering its expressions would renumber anonymous parameters. */
-export const limitClause = (expression: Codec<Expression>): Codec<LimitClause> => {
+export const limitClause = <Self>(expression: Codec<Self>): Codec<LimitClause<Self>> => {
   const tail = taggedUnion({
     Offset: transform(prefixed(keyword("OFFSET"), expression, " "), {
       decode: (value) => ({ _tag: "Offset" as const, value }),
@@ -21,7 +20,7 @@ export const limitClause = (expression: Codec<Expression>): Codec<LimitClause> =
   return transform(
     prefixed(keyword("LIMIT"), struct({ first: expression, tail: optional(tail) }, " "), " "),
     {
-      decode: ({ first, tail }): LimitClause =>
+      decode: ({ first, tail }): LimitClause<Self> =>
         tail?._tag === "Comma"
           ? { _tag: "CommaLimit", count: tail.value, offset: first }
           : {
@@ -29,7 +28,7 @@ export const limitClause = (expression: Codec<Expression>): Codec<LimitClause> =
               count: first,
               ...(tail === undefined ? {} : { offset: tail.value }),
             },
-      encode: (value: LimitClause) =>
+      encode: (value: LimitClause<Self>) =>
         value._tag === "CommaLimit"
           ? { first: value.offset, tail: { _tag: "Comma" as const, value: value.count } }
           : {

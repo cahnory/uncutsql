@@ -1,34 +1,53 @@
 import { Effect } from "effect";
 
-import { commit, read } from "@uncutsql/codec";
-import type { Cursor, Read } from "@uncutsql/codec";
+import { commit, read, transform } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { collationName } from "../identifier.ts";
-import type { CollateExpression, Expression, ExpressionAt } from "./types.ts";
+import type { InfixMember } from "./members.ts";
+import type { CollateExpression, ExpressionAt } from "./types.ts";
 
 // SQLite binds COLLATE below symbolic unary operators and above concatenation.
 export const collatePrecedence = 95;
 export const collateOperator = keyword("COLLATE");
-export const readCollate = (start: Cursor, operand: Read<Expression>, operator: Read<void>) =>
-  Effect.gen(function* () {
-    const collation = yield* commit(collationName).decode(operator.next);
-    return read<Expression>(
-      { _tag: "CollateExpression", collation: collation.value, operand: operand.value },
-      collation.next,
-      [
-        {
-          children: [...operand.nodes, ...operator.nodes, ...collation.nodes],
-          end: collation.next.offset,
-          kind: "CollateExpression",
-          start: start.offset,
-        },
-      ],
-    );
-  });
-export const encodeCollate = (value: CollateExpression, at: ExpressionAt) =>
-  Effect.gen(function* () {
-    const operand = yield* at(collatePrecedence).encode(value.operand);
-    const collation = yield* collationName.encode(value.collation);
-    return `${operand} COLLATE ${collation}`;
-  });
+// The keyword carries no value: decode a marker so that its presence is visible.
+const collateMarker = transform(collateOperator, {
+  decode: (): true => true,
+  encode: (_value: true) => undefined,
+});
+const committedCollationName = commit(collationName);
+
+export const collateExpression = <Self>(
+  at: ExpressionAt<Self>,
+): InfixMember<Self, CollateExpression<Self>, true> => {
+  const operandCodec = at(collatePrecedence);
+  return {
+    binding: () => collatePrecedence,
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operand = yield* operandCodec.encode(value.operand);
+        const collation = yield* collationName.encode(value.collation);
+        return `${operand} COLLATE ${collation}`;
+      }),
+    operator: collateMarker,
+    precedence: collatePrecedence,
+    read: (start, operand, operator) =>
+      Effect.gen(function* () {
+        const collation = yield* committedCollationName.decode(operator.next);
+        const value: CollateExpression<Self> = {
+          _tag: "CollateExpression",
+          collation: collation.value,
+          operand: operand.value,
+        };
+        return read(value, collation.next, [
+          {
+            children: [...operand.nodes, ...operator.nodes, ...collation.nodes],
+            end: collation.next.offset,
+            kind: "CollateExpression",
+            start: start.offset,
+          },
+        ]);
+      }),
+  };
+};

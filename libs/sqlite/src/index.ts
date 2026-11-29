@@ -8,7 +8,13 @@ export type { BlobLiteral } from "./codecs/blob-literal.ts";
 export type { StringLiteral } from "./codecs/string-literal.ts";
 export type { NullLiteral } from "./codecs/null-literal.ts";
 export type { KeywordLiteral } from "./codecs/keyword-literal.ts";
-export { expression, sqlExpression } from "./codecs/expression.ts";
+export {
+  expression,
+  expressionRule,
+  primaryMember,
+  sqlExpression,
+  sqliteExpressionMembers,
+} from "./codecs/expression.ts";
 export type {
   BetweenExpression,
   BinaryExpression,
@@ -20,9 +26,19 @@ export type {
   ColumnReference,
   ExistsExpression,
   Expression,
+  ExpressionAt,
+  ExpressionContext,
+  ExpressionDecoder,
+  ExpressionMember,
+  ExpressionMembers,
+  ExpressionNode,
+  ExpressionRules,
   FrameBoundary,
   FunctionCall,
   InExpression,
+  InfixContinuation,
+  InfixExpressionMembers,
+  InfixMember,
   InQueryExpression,
   InTableExpression,
   InTableTarget,
@@ -33,14 +49,23 @@ export type {
   RaiseIgnoreExpression,
   RaiseMessageExpression,
   RowValueExpression,
+  SqliteExpressionMembers,
   SqliteExpressionNode,
   SubqueryExpression,
+  TaggedExpressionMembers,
   UnaryExpression,
   UnaryOperator,
   WindowDefinition,
   WindowFrame,
   WindowReference,
 } from "./codecs/expression.ts";
+export { grammar, sqliteGrammar } from "./grammar.ts";
+export type {
+  DerivedSqliteGrammarOverrides,
+  PrimaryExpressionsOverride,
+  SqliteGrammar,
+  SqliteGrammarOverrides,
+} from "./grammar.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";
 export { foreignKeyClause } from "./codecs/foreign-key-clause.ts";

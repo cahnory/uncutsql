@@ -13,12 +13,12 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
-import type { Expression, FrameBoundary, WindowFrame } from "./expression/types.ts";
+import type { FrameBoundary, WindowFrame } from "./expression/types.ts";
 
 const specialBoundaryPrefix = optional(keywordChoice(["UNBOUNDED", "CURRENT"]));
 
-export const windowFrame = (expression: Codec<Expression>): Codec<WindowFrame> => {
-  const offsetExpression = make<Expression>({
+export const windowFrame = <Self>(expression: Codec<Self>): Codec<WindowFrame<Self>> => {
+  const offsetExpression = make<Self>({
     decode: (cursor) =>
       Effect.flatMap(specialBoundaryPrefix.decode(cursor), (prefix) =>
         prefix.value === undefined
@@ -27,7 +27,7 @@ export const windowFrame = (expression: Codec<Expression>): Codec<WindowFrame> =
       ),
     encode: expression.encode,
   });
-  const boundary = (start: boolean): Codec<FrameBoundary> =>
+  const boundary = (start: boolean): Codec<FrameBoundary<Self>> =>
     taggedUnion({
       SpecialBoundary: transform(
         keywordChoice(
@@ -88,13 +88,13 @@ export const windowFrame = (expression: Codec<Expression>): Codec<WindowFrame> =
       " ",
     ),
     {
-      decode: ({ bounds, exclude, unit }): WindowFrame => ({
+      decode: ({ bounds, exclude, unit }): WindowFrame<Self> => ({
         start: bounds.start,
         unit,
         ...(bounds._tag === "BetweenBounds" ? { end: bounds.end } : {}),
         ...(exclude === undefined ? {} : { exclude }),
       }),
-      encode: (value: WindowFrame) => ({
+      encode: (value: WindowFrame<Self>) => ({
         bounds:
           value.end === undefined
             ? { _tag: "SingleBound" as const, start: value.start }

@@ -8,7 +8,9 @@ import { punctuation } from "../../operators/punctuation.ts";
 import { nameIdentifier } from "../identifier.ts";
 import type { CommonTableExpression, Query } from "./types.ts";
 
-export const commonTableExpression = (query: Codec<Query>): Codec<CommonTableExpression> =>
+export const commonTableExpression = <Self>(
+  query: Codec<Query<Self>>,
+): Codec<CommonTableExpression<Self>> =>
   transform(
     struct(
       {
@@ -31,7 +33,7 @@ export const commonTableExpression = (query: Codec<Query>): Codec<CommonTableExp
       " ",
     ),
     {
-      decode: ({ columns, definition, name }): CommonTableExpression => ({
+      decode: ({ columns, definition, name }): CommonTableExpression<Self> => ({
         name,
         query: definition.query,
         ...(columns === undefined ? {} : { columns }),
@@ -39,7 +41,7 @@ export const commonTableExpression = (query: Codec<Query>): Codec<CommonTableExp
           ? {}
           : { materialization: definition.materialization }),
       }),
-      encode: (value: CommonTableExpression) => ({
+      encode: (value: CommonTableExpression<Self>) => ({
         columns: value.columns,
         definition: { materialization: value.materialization, query: value.query },
         name: value.name,

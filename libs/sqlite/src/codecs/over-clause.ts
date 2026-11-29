@@ -5,12 +5,12 @@ import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
 import { windowKeyword } from "../operators/window-keyword.ts";
-import type { Expression, WindowDefinition, WindowReference } from "./expression/types.ts";
+import type { WindowDefinition, WindowReference } from "./expression/types.ts";
 import { orderingTerm } from "./ordering-term.ts";
 import { windowFrame } from "./window-frame.ts";
 import { baseWindowName, windowNameAfterKeyword } from "./window-name.ts";
 
-export const windowDefinition = (expression: Codec<Expression>): Codec<WindowDefinition> =>
+export const windowDefinition = <Self>(expression: Codec<Self>): Codec<WindowDefinition<Self>> =>
   transform(
     parenthesized(
       struct(
@@ -36,14 +36,14 @@ export const windowDefinition = (expression: Codec<Expression>): Codec<WindowDef
       ),
     ),
     {
-      decode: ({ base, frame, orderBy, partitionBy }): WindowDefinition => ({
+      decode: ({ base, frame, orderBy, partitionBy }): WindowDefinition<Self> => ({
         _tag: "WindowDefinition",
         ...(base === undefined ? {} : { base }),
         ...(partitionBy === undefined ? {} : { partitionBy }),
         ...(orderBy === undefined ? {} : { orderBy }),
         ...(frame === undefined ? {} : { frame }),
       }),
-      encode: (value: WindowDefinition) => ({
+      encode: (value: WindowDefinition<Self>) => ({
         base: value.base,
         frame: value.frame,
         orderBy: value.orderBy,
@@ -52,7 +52,7 @@ export const windowDefinition = (expression: Codec<Expression>): Codec<WindowDef
     },
   );
 
-export const overClause = (expression: Codec<Expression>): Codec<WindowReference> =>
+export const overClause = <Self>(expression: Codec<Self>): Codec<WindowReference<Self>> =>
   prefixed(
     windowKeyword("OVER"),
     taggedUnion({

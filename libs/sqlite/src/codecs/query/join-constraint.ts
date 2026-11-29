@@ -4,11 +4,10 @@ import type { Codec } from "@uncutsql/codec";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
 import type { JoinConstraint } from "./types.ts";
 
-export const joinConstraint = (expression: Codec<Expression>): Codec<JoinConstraint> =>
+export const joinConstraint = <Self>(expression: Codec<Self>): Codec<JoinConstraint<Self>> =>
   taggedUnion({
     On: transform(prefixed(keyword("ON"), expression, " "), {
       decode: (expression) => ({ _tag: "On" as const, expression }),

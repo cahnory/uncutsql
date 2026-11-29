@@ -6,7 +6,7 @@ import { punctuation } from "../../operators/punctuation.ts";
 import { commonTableExpression } from "./common-table-expression.ts";
 import type { Query, WithClause } from "./types.ts";
 
-export const withClause = (query: Codec<Query>): Codec<WithClause> =>
+export const withClause = <Self>(query: Codec<Query<Self>>): Codec<WithClause<Self>> =>
   transform(
     prefixed(
       keyword("WITH"),
@@ -28,11 +28,11 @@ export const withClause = (query: Codec<Query>): Codec<WithClause> =>
       " ",
     ),
     {
-      decode: ({ expressions, recursive }): WithClause => ({
+      decode: ({ expressions, recursive }): WithClause<Self> => ({
         expressions,
         recursive: recursive ?? false,
       }),
-      encode: (value: WithClause) => ({
+      encode: (value: WithClause<Self>) => ({
         expressions: value.expressions,
         recursive: value.recursive ? (true as const) : undefined,
       }),

@@ -17,7 +17,6 @@ import type { Codec, Value } from "@uncutsql/codec";
 import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
 import { orderingTerm } from "../ordering-term.ts";
 import { limitClause } from "./limit-clause.ts";
 import type { ResultColumnContext } from "./result-column.ts";
@@ -26,15 +25,15 @@ import type { Query } from "./types.ts";
 import { valuesQuery } from "./values-query.ts";
 import { withClause } from "./with-clause.ts";
 
-export const query = (
-  expression: Codec<Expression>,
+export const query = <Self>(
+  expression: Codec<Self>,
   context: ResultColumnContext = "result",
-): Codec<Query> => {
+): Codec<Query<Self>> => {
   const core = taggedUnion({
     SelectQuery: selectCore(expression, context),
     ValuesQuery: valuesQuery(expression),
   });
-  const nested = make<Query>({
+  const nested = make<Query<Self>>({
     decode: (cursor) => query(expression, "cte").decode(cursor),
     encode: (value) => query(expression, "cte").encode(value),
   });
@@ -66,7 +65,7 @@ export const query = (
     orderBy,
     rest,
     with: withDefinition,
-  }: Value<typeof syntax>): Query =>
+  }: Value<typeof syntax>): Query<Self> =>
     rest.length === 0
       ? {
           ...head,
@@ -84,7 +83,7 @@ export const query = (
         };
   const mapped = transform(syntax, {
     decode: toQuery,
-    encode: (value: Query) => ({
+    encode: (value: Query<Self>) => ({
       head: value._tag === "CompoundQuery" ? value.head : value,
       limit: value._tag === "ValuesQuery" ? undefined : value.limit,
       orderBy: value._tag === "ValuesQuery" ? undefined : value.orderBy,
@@ -92,7 +91,7 @@ export const query = (
       with: value.with,
     }),
   });
-  return make<Query>({
+  return make<Query<Self>>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const result = yield* syntax.decode(cursor);

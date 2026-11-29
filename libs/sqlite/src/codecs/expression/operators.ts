@@ -46,6 +46,25 @@ export const unaryPrecedence = { "-": 100, "+": 100, "~": 100, NOT: 30 } as cons
 export type UnaryOperator = keyof typeof unaryPrecedence;
 export const primaryPrecedence = 110;
 
+/**
+ * Builds one codec per precedence and reuses it. The memo belongs to the caller,
+ * so each expression instance keeps its own codecs.
+ */
+export const memoizeByPrecedence = <A>(
+  build: (precedence: number) => Codec<A>,
+): ((precedence: number) => Codec<A>) => {
+  const memo = new Map<number, Codec<A>>();
+  return (precedence) => {
+    const known = memo.get(precedence);
+    if (known !== undefined) {
+      return known;
+    }
+    const codec = build(precedence);
+    memo.set(precedence, codec);
+    return codec;
+  };
+};
+
 // Match a complete symbolic operator before checking its role. In particular,
 // never interpret the first '<' in '<<' as a comparison, or '-' in '->' as subtraction.
 const symbolPattern = /^(?:->>|->|\|\||<<|>>|<=|>=|==|!=|<>|[+~*/%&|<>=-])/;

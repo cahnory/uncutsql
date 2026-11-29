@@ -273,4 +273,12 @@ export type Expression =
   | BinaryExpression<Expression>
   | NullTestExpression<Expression>;
 
+/**
+ * The least an expression type must provide: a `_tag` that selects its member
+ * when encoding. Every SQLite node and every derived node satisfies it.
+ */
+export interface ExpressionNode {
+  readonly _tag: string;
+}
+
 export type ExpressionAt<Self = Expression> = (minimumPrecedence: number) => Codec<Self>;

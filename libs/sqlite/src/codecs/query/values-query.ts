@@ -4,10 +4,9 @@ import type { Codec } from "@uncutsql/codec";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
 import type { ValuesQuery } from "./types.ts";
 
-export const valuesQuery = (expression: Codec<Expression>): Codec<ValuesQuery> =>
+export const valuesQuery = <Self>(expression: Codec<Self>): Codec<ValuesQuery<Self>> =>
   located(
     "ValuesQuery",
     transform(
@@ -20,8 +19,8 @@ export const valuesQuery = (expression: Codec<Expression>): Codec<ValuesQuery> =
         " ",
       ),
       {
-        decode: (rows): ValuesQuery => ({ _tag: "ValuesQuery", rows }),
-        encode: (value: ValuesQuery) => value.rows,
+        decode: (rows): ValuesQuery<Self> => ({ _tag: "ValuesQuery", rows }),
+        encode: (value: ValuesQuery<Self>) => value.rows,
       },
     ),
   );

@@ -61,3 +61,63 @@ Expression and query AST types made generic in their expression type (`Self`, de
 | Instantiations | 63,988 | +1,297 (+2.1 %)       |
 | Check time     | 0.75 s | unchanged             |
 | Total time     | 1.71 s | +0.02 s               |
+
+## After DIA-02-3 (expression factory and `sqliteGrammar`)
+
+The expression is built by `expressionRule` over a member record, and `sqliteGrammar` ties expression and query with `lazy`. The expression sub-rules and the query rules are generic in `Self`. Same machine and commands as the pre-change measurements.
+
+### How a derived expression type is checked without a cast
+
+A generic body cannot prove that a SQLite node belongs to `Self`: TypeScript has no lower-bound constraint. The check therefore happens where `Self` is concrete, on the value returned by the `primaryExpressions` hook.
+
+- `sqliteExpressionMembers(context)` returns `SqliteExpressionMembers<Self>`. Its members keep their own node types, for example `ExpressionMember<CaseExpression<Self>>`.
+- The hook returns `ExpressionMembers<Self>`, a mapped type over `Self["_tag"]`. The member under a tag encodes `Self & { _tag: Tag }` and decodes into `Self`. An index signature applies the decoder check to keys that are not tags of `Self`.
+- Assigning the first to the second is the proof. It fails to compile if a node kind has no member, if a member has no precedence, or if a decoder yields a node outside `Self`.
+- Inside `expressionRule`, a guard narrows a node to `Self & { _tag: Self["_tag"] }` after checking that the record has a member for its tag. Indexing the mapped type by that tag then accepts the node. An unknown tag is an `EncodeError`.
+
+Consequences for the ADR's design target:
+
+- The record passed to the hook holds the infix forms (COLLATE, null test, BETWEEN, IN, pattern, binary) next to the primary forms. Infix forms build nodes too, so they need the same check. The hook is still named `primaryExpressions`.
+- `sqliteGrammar` has two signatures. `sqliteGrammar(overrides?)` builds the SQLite `Expression`. `sqliteGrammar<Self>(overrides)` requires `primaryExpressions`, because only its result relates the SQLite nodes to `Self`.
+- Primary forms are tried in the record's key order. The lint rule sorts object keys within a group, so `sqliteExpressionMembers` separates the order groups with blank lines.
+- `result-column.ts` reads the node shapes that decide result names structurally, so the query rules need no bound on `Self`.
+
+Not converted here: the internals of `query` still rebuild the nested CTE and derived-table queries on each nested read, as before. ADR 0002 assigns that to the assembly's own `lazy` instances (DIA-03).
+
+### Type-check cost
+
+The figures include the new compile-only checks and tests.
+
+| Metric         | Value  | Change vs. pre-change |
+| -------------- | ------ | --------------------- |
+| Types          | 38,232 | +5,374 (+16.4 %)      |
+| Instantiations | 72,029 | +9,338 (+14.9 %)      |
+| Check time     | 0.85 s | +0.10 s               |
+| Total time     | 1.86 s | +0.17 s               |
+
+### Runtime (reduced gate configuration)
+
+Demo schema files, medians in ms:
+
+| Document                              | Parse median (ms) | Format median (ms) |
+| ------------------------------------- | ----------------: | -----------------: |
+| codegen/schema/accounts.uncut.sql     |             1.878 |              0.290 |
+| codegen/schema/orders.uncut.sql       |             2.943 |              0.359 |
+| multipart/schema/blog/posts.uncut.sql |             2.057 |              0.337 |
+| multipart/schema/users.uncut.sql      |             3.569 |              0.289 |
+| schema-expand.sql                     |            10.208 |              0.840 |
+| schema-next.sql                       |            12.247 |              0.789 |
+| schema-renamed.sql                    |            11.918 |              0.831 |
+| schema.sql                            |             5.691 |              0.607 |
+| **Sum of medians**                    |        **50.511** |          **4.342** |
+
+Change in the sums vs. pre-change: parse −14.0 %, format −11.1 %.
+
+Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
+
+| Operation       | Median (ms) |  p95 (ms) | Change in median vs. pre-change |
+| --------------- | ----------: | --------: | ------------------------------- |
+| parse           |   1,537.085 | 1,549.620 | −11.4 %                         |
+| format (encode) |      35.502 |    36.678 | −13.0 %                         |
+
+Expression codecs are now built once per grammar instead of on every primary read. Where the remaining parse time goes was not profiled.

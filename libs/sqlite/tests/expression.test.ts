@@ -4,12 +4,27 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { document, EncodeError, ParseError } from "@uncutsql/codec";
-import type { SourceNode } from "@uncutsql/codec";
+import { document, EncodeError, lazy, literal, ParseError, transform } from "@uncutsql/codec";
+import type { Codec, SourceNode } from "@uncutsql/codec";
 
 import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/operators.ts";
-import { blobLiteral, expression, numericLiteral, sqlExpression } from "../src/index.ts";
-import type { BinaryOperator, Expression, NumericLiteral, UnaryOperator } from "../src/index.ts";
+import { query } from "../src/codecs/query/query.ts";
+import {
+  blobLiteral,
+  expression,
+  expressionRule,
+  numericLiteral,
+  sqlExpression,
+  sqliteExpressionMembers,
+  sqliteGrammar,
+} from "../src/index.ts";
+import type {
+  BinaryOperator,
+  Expression,
+  NumericLiteral,
+  Query,
+  UnaryOperator,
+} from "../src/index.ts";
 
 const decode = (sql: string) => Effect.runSync(sqlExpression.decode(sql));
 const encode = (value: Expression) => Effect.runSync(sqlExpression.encode(value));
@@ -345,4 +360,100 @@ test("equality, BETWEEN, IN and null tests share SQLite's left-associative prece
   } finally {
     database.close();
   }
+});
+
+const factorySources = [
+  "1 + 2 * 3",
+  "NOT a = b AND c",
+  "- -1",
+  "a COLLATE nocase || b",
+  "a BETWEEN 1 AND 2 = 1",
+  "a IN (1, 2) OR a NOT LIKE 'x' ESCAPE '!'",
+  "CASE WHEN a ISNULL THEN CAST(b AS TEXT) ELSE coalesce(?, :name) END",
+  "(1, 2) = (SELECT 1, 2)",
+  "EXISTS (SELECT 1 WHERE a IN (SELECT b FROM t))",
+  "RAISE(IGNORE)",
+  "X'00' IS NOT CURRENT_DATE",
+];
+
+test("expressionRule builds the published expression from its member record", () => {
+  let builds = 0;
+  const assembled: Codec<Expression> = lazy(() =>
+    expressionRule({
+      members: (context) => {
+        builds++;
+        return sqliteExpressionMembers(context);
+      },
+      query: lazy(() => query(assembled)),
+    }),
+  );
+  const codec = document(assembled);
+  // Assembling a grammar reads nothing: the record is built by the first use.
+  assert.equal(builds, 0);
+  for (const source of factorySources) {
+    const ast = Effect.runSync(codec.decode(source));
+    assert.deepEqual(ast, decode(source), source);
+    assert.equal(Effect.runSync(codec.encode(ast)), encode(ast), source);
+  }
+  for (const source of ["1 +", "(SELECT)", "a IN (1,", "CASE END", "?1x"]) {
+    assert.deepEqual(failure(codec.decode(source)), failure(sqlExpression.decode(source)), source);
+  }
+  // Decoding and encoding reuse the codecs built by that first use.
+  assert.equal(builds, 1);
+});
+
+test("a grammar builds its expression members once, on first use", () => {
+  let builds = 0;
+  const instance = sqliteGrammar({
+    primaryExpressions: (base) => {
+      builds++;
+      return base;
+    },
+  });
+  assert.equal(builds, 0);
+  const codec = document(instance.expression);
+  const queries = document(instance.queries.schema);
+  for (const source of factorySources) {
+    const ast = Effect.runSync(codec.decode(source));
+    assert.deepEqual(ast, decode(source), source);
+    assert.equal(Effect.runSync(codec.encode(ast)), encode(ast), source);
+    const selected = Effect.runSync(queries.decode(`SELECT ${source} AS v FROM (SELECT 1) AS s`));
+    const rendered = Effect.runSync(queries.encode(selected));
+    assert.deepEqual(Effect.runSync(queries.decode(rendered)), selected, source);
+  }
+  assert.equal(builds, 1);
+});
+
+test("subquery, EXISTS, IN and parenthesized forms use the injected query", () => {
+  // A stand-in query that reads one word: only an injected codec can accept it.
+  const marker: Query = { _tag: "ValuesQuery", rows: [[{ _tag: "NullLiteral" }]] };
+  const stub: Codec<Query> = transform(literal("QUERY"), {
+    decode: (): Query => marker,
+    encode: (_value: Query): "QUERY" => "QUERY",
+  });
+  const codec = document(expressionRule({ members: sqliteExpressionMembers, query: stub }));
+  const one: Expression = { _tag: "NumericLiteral", value: "1" };
+  const cases: readonly (readonly [string, Expression])[] = [
+    ["(QUERY)", { _tag: "SubqueryExpression", query: marker }],
+    ["EXISTS (QUERY)", { _tag: "ExistsExpression", query: marker }],
+    ["1 IN (QUERY)", { _tag: "InQueryExpression", operand: one, operator: "IN", query: marker }],
+    [
+      "1 + (QUERY)",
+      {
+        _tag: "BinaryExpression",
+        left: one,
+        operator: "+",
+        right: { _tag: "SubqueryExpression", query: marker },
+      },
+    ],
+  ];
+  for (const [source, expected] of cases) {
+    assert.deepEqual(Effect.runSync(codec.decode(source)), expected, source);
+    assert.equal(Effect.runSync(codec.encode(expected)), source);
+  }
+  // The published expression reads the word as a column, or rejects it where a query is required.
+  assert.deepEqual(decode("(QUERY)"), column("QUERY"));
+  assert.ok(failure(sqlExpression.decode("EXISTS (QUERY)")) instanceof ParseError);
+  // The SQLite query is not reachable from this expression.
+  assert.ok(failure(codec.decode("(SELECT 1)")) instanceof ParseError);
 });

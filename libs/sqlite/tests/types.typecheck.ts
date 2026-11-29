@@ -7,6 +7,7 @@ import type { diffDatabases, SchemaDiffError } from "@uncutsql/core";
 import type {
   createTable,
   encodeMigration,
+  grammar,
   lowerMigration,
   MigrationPlanError,
   sqlExpression,
@@ -22,6 +23,8 @@ import type {
   ColumnReference,
   ExistsExpression,
   Expression,
+  ExpressionMember,
+  ExpressionMembers,
   FunctionCall,
   InExpression,
   InQueryExpression,
@@ -33,7 +36,9 @@ import type {
   RaiseIgnoreExpression,
   RaiseMessageExpression,
   RowValueExpression,
+  SqliteExpressionMembers,
   SqliteExpressionNode,
+  SqliteGrammar,
   SubqueryExpression,
   UnaryExpression,
 } from "../src/index.ts";
@@ -136,6 +141,27 @@ const extendedQuery: Query<Ext> = {
 const sqliteLeft: BinaryExpression["left"] = arrayExpression;
 // @ts-expect-error A SQLite query cannot carry the derived node in `where`.
 const sqliteQuery: Query = { _tag: "SelectQuery", columns: [], where: arrayExpression };
+// A grammar carries its expression type into every codec it exposes.
+type _GrammarExpression = Assert<Equal<Value<typeof grammar.expression>, Expression>>;
+type _GrammarQuery = Assert<Equal<Value<typeof grammar.queries.schema>, Query>>;
+type _DerivedGrammarExpression = Assert<Equal<Value<SqliteGrammar<Ext>["expression"]>, Ext>>;
+type _DerivedGrammarQuery = Assert<
+  Equal<Value<SqliteGrammar<Ext>["queries"]["from-subquery"]>, Query<Ext>>
+>;
+// The SQLite forms cover exactly the SQLite nodes: `Ext` needs a member for its own node.
+type _SqliteMembersCoverExpression = Assert<
+  SqliteExpressionMembers<Expression> extends ExpressionMembers<Expression> ? true : false
+>;
+type _SqliteMembersDoNotCoverExt = Assert<
+  SqliteExpressionMembers<Ext> extends ExpressionMembers<Ext> ? false : true
+>;
+type _ExtMembersCoverExt = Assert<
+  SqliteExpressionMembers<Ext> & {
+    readonly ArrayExpression: ExpressionMember<ArrayExpression>;
+  } extends ExpressionMembers<Ext>
+    ? true
+    : false
+>;
 void extendedLeft;
 void extendedQuery;
 void sqliteLeft;
