@@ -6,40 +6,47 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
 import { tableReference } from "../table-reference.ts";
 
-export interface IndexTerm {
+/** An index term over the expression type `Self`, SQLite's `Expression` by default. */
+export interface IndexTerm<Self extends ExpressionNode = Expression> {
   readonly direction?: "ASC" | "DESC";
-  readonly expression: Expression;
+  readonly expression: Self;
 }
-export interface CreateIndex {
+/** CREATE INDEX over the expression type `Self` of its terms and WHERE clause. */
+export interface CreateIndex<Self extends ExpressionNode = Expression> {
   readonly _tag: "CreateIndex";
   readonly ifNotExists: boolean;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
-  readonly terms: readonly IndexTerm[];
+  readonly terms: readonly IndexTerm<Self>[];
   readonly unique: boolean;
-  readonly where?: Expression;
+  readonly where?: Self;
 }
 
 /** Builds an index term. COLLATE is part of the expression; NULLS FIRST/LAST is not accepted. */
-export const indexTermRule = (expression: Codec<Expression>): Codec<IndexTerm> =>
+export const indexTermRule = <Self extends ExpressionNode>(
+  expression: Codec<Self>,
+): Codec<IndexTerm<Self>> =>
   transform(struct({ expression, direction: optional(keywordChoice(["ASC", "DESC"])) }, " "), {
-    decode: ({ direction, expression }): IndexTerm => ({
+    decode: ({ direction, expression }): IndexTerm<Self> => ({
       expression,
       ...(direction === undefined ? {} : { direction }),
     }),
-    encode: (value: IndexTerm) => ({ direction: value.direction, expression: value.expression }),
+    encode: (value: IndexTerm<Self>) => ({
+      direction: value.direction,
+      expression: value.expression,
+    }),
   });
 
 /** Builds CREATE INDEX without its terminator, over its term and WHERE expression. */
-export const createIndexBodyRule = (
-  expression: Codec<Expression>,
-  indexTerm: Codec<IndexTerm> = indexTermRule(expression),
-): Codec<CreateIndex> =>
+export const createIndexBodyRule = <Self extends ExpressionNode>(
+  expression: Codec<Self>,
+  indexTerm: Codec<IndexTerm<Self>> = indexTermRule(expression),
+): Codec<CreateIndex<Self>> =>
   prefixed(
     keyword("CREATE"),
     transform(
@@ -56,7 +63,7 @@ export const createIndexBodyRule = (
         " ",
       ),
       {
-        decode: ({ ifNotExists, reference, table, terms, unique, where }): CreateIndex => ({
+        decode: ({ ifNotExists, reference, table, terms, unique, where }): CreateIndex<Self> => ({
           _tag: "CreateIndex",
           ifNotExists,
           unique,
@@ -65,7 +72,7 @@ export const createIndexBodyRule = (
           terms,
           ...(where === undefined ? {} : { where }),
         }),
-        encode: (value: CreateIndex) => ({
+        encode: (value: CreateIndex<Self>) => ({
           ifNotExists: value.ifNotExists,
           indexKeyword: undefined,
           reference: {

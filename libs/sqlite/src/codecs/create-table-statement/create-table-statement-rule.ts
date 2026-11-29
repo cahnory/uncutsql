@@ -23,6 +23,7 @@ import type {
 } from "../create-table-as/create-table-as-rule.ts";
 import { createTableHeader } from "../create-table-header.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 import type { TableDefinition } from "../table-definition/table-definition-rule.ts";
 import { tableOptions } from "../table-options.ts";
 import type { TableOption } from "../table-options.ts";
@@ -38,14 +39,22 @@ export interface CreateTable<
   readonly options?: readonly TableOption[];
   readonly tableConstraints: Definition["tableConstraints"];
 }
-export type CreateTableStatement<Definition extends AnyTableDefinition = TableDefinition> =
-  | CreateTable<Definition>
-  | CreateTableAs;
+/** CREATE TABLE with explicit columns, or CREATE TABLE AS over a query of `Self`. */
+export type CreateTableStatement<
+  Definition extends AnyTableDefinition = TableDefinition,
+  Self extends ExpressionNode = Expression,
+> = CreateTable<Definition> | CreateTableAs<Self>;
 
 /** The rules a CREATE TABLE statement is built from. */
-export interface CreateTableStatementRules<Column, Constraint, E = never, R = never> {
+export interface CreateTableStatementRules<
+  Column,
+  Constraint,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+> {
   /** `AS query`, built by `createTableAsRule`. */
-  readonly createTableAs: Codec<CreateTableAsDefinition>;
+  readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly tableDefinition: Codec<TableDefinition<Column, Constraint>, E, R>;
 }
 
@@ -53,15 +62,21 @@ export interface CreateTableStatementRules<Column, Constraint, E = never, R = ne
  * Builds the shared CREATE TABLE body, without terminator: single-statement
  * and schema-file codecs own their terminators.
  */
-export const createTableStatementBodyRule = <Column, Constraint, E = never, R = never>({
+export const createTableStatementBodyRule = <
+  Column,
+  Constraint,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+>({
   createTableAs,
   tableDefinition,
-}: CreateTableStatementRules<Column, Constraint, E, R>): Codec<
-  CreateTableStatement<TableDefinition<Column, Constraint>>,
+}: CreateTableStatementRules<Column, Constraint, E, R, Self>): Codec<
+  CreateTableStatement<TableDefinition<Column, Constraint>, Self>,
   E,
   R
 > => {
-  type Statement = CreateTableStatement<TableDefinition<Column, Constraint>>;
+  type Statement = CreateTableStatement<TableDefinition<Column, Constraint>, Self>;
   const definition = taggedUnion({
     CreateTable: transform(
       struct({ definition: tableDefinition, options: optional(tableOptions) }, " "),
@@ -87,8 +102,13 @@ export const createTableStatementBodyRule = <Column, Constraint, E = never, R = 
 };
 
 /** Narrows a CREATE TABLE body to explicit column definitions, for schema models and migrations. */
-export const createTableBodyRule = <Definition extends AnyTableDefinition, E = never, R = never>(
-  body: Codec<CreateTableStatement<Definition>, E, R>,
+export const createTableBodyRule = <
+  Definition extends AnyTableDefinition,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+>(
+  body: Codec<CreateTableStatement<Definition, Self>, E, R>,
 ): Codec<CreateTable<Definition>, E, R> =>
   make<CreateTable<Definition>, E, R>({
     decode: (cursor) =>
@@ -119,9 +139,10 @@ export const createTableStatementGrammarRule = <
   Definition extends AnyTableDefinition,
   E = never,
   R = never,
+  Self extends ExpressionNode = Expression,
 >(
-  body: Codec<CreateTableStatement<Definition>, E, R>,
-): Codec<CreateTableStatement<Definition>, E, R> =>
+  body: Codec<CreateTableStatement<Definition, Self>, E, R>,
+): Codec<CreateTableStatement<Definition, Self>, E, R> =>
   lexeme(located("CreateTableStatement", followedBy(body, terminator)));
 
 /** Reads a whole source holding one statement, with surrounding trivia. */

@@ -51,7 +51,7 @@ import type {
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import { schemaGrammarRule, sqliteSchemaStatements, statementBodyRule } from "./schema-rule.ts";
-import type { SqliteSchemaStatements, Statement } from "./schema-rule.ts";
+import type { Statement } from "./schema-rule.ts";
 
 /**
  * Replaces the expression forms of a grammar.
@@ -148,10 +148,16 @@ type GrammarDocument<A, Members extends ColumnConstraintMembers> = StatementDocu
   Requirements<Members[keyof Members]>
 >;
 
+/** The CREATE TABLE statement of a grammar: explicit columns, or AS a query of `Self`. */
+type GrammarCreateTableStatement<
+  Self extends ExpressionNode,
+  Members extends ColumnConstraintMembers,
+> = CreateTableStatement<SqliteTableDefinition<Self, Members>, Self>;
+
 /**
  * The codecs of one grammar. Every field is built from the same expression,
  * and the column codecs from the same constraint members. CREATE TABLE AS,
- * INDEX, VIEW and TRIGGER read SQLite expressions in every grammar.
+ * INDEX, VIEW and TRIGGER read the grammar's own expression and queries.
  */
 export interface SqliteGrammar<
   Self extends ExpressionNode = Expression,
@@ -172,36 +178,30 @@ export interface SqliteGrammar<
     Members
   >;
   readonly createTableStatement: GrammarDocument<
-    CreateTableStatement<SqliteTableDefinition<Self, Members>>,
+    GrammarCreateTableStatement<Self, Members>,
     Members
   >;
   /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTableStatementBodyGrammar: GrammarCodec<
-    CreateTableStatement<SqliteTableDefinition<Self, Members>>,
+    GrammarCreateTableStatement<Self, Members>,
     Members
   >;
   readonly createTableStatementGrammar: GrammarCodec<
-    CreateTableStatement<SqliteTableDefinition<Self, Members>>,
+    GrammarCreateTableStatement<Self, Members>,
     Members
   >;
   /** The query for each context in which result columns are named. */
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
   readonly schema: GrammarDocument<
-    readonly Statement<CreateTableStatement<SqliteTableDefinition<Self, Members>>>[],
+    readonly Statement<GrammarCreateTableStatement<Self, Members>, Self>[],
     Members
   >;
   readonly schemaGrammar: GrammarCodec<
-    readonly Statement<CreateTableStatement<SqliteTableDefinition<Self, Members>>>[],
+    readonly Statement<GrammarCreateTableStatement<Self, Members>, Self>[],
     Members
   >;
   readonly tableConstraint: TableConstraintCodec<SqliteTableConstraintMembers<Self>>;
   readonly tableDefinition: GrammarCodec<SqliteTableDefinition<Self, Members>, Members>;
-}
-
-/** What a grammar reads its SQLite statements from: its own expression and queries. */
-interface StatementSources<Self> {
-  readonly expression: Codec<Self>;
-  readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
 }
 
 /** Builds a value on the first call, and returns it on every call. */
@@ -217,7 +217,6 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
   primaryExpressions: PrimaryExpressionsOverride<Self>,
   columnConstraints: ColumnConstraintsOverride<Self, Members>,
   rules: SqliteGrammarRules,
-  statements: (sources: StatementSources<Self>) => SqliteSchemaStatements,
 ): SqliteGrammar<Self, Members> => {
   // Expressions contain queries and queries contain expressions. The expression
   // family is built on first use, inside this call, so its memo belongs to this
@@ -246,9 +245,10 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
     column: columnWithLabelRule({ constraint: columnConstraint }),
     tableConstraint,
   });
-  const sqlite = statements({ expression, queries });
+  // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression and queries.
+  const statements = sqliteSchemaStatements({ expression, queries });
   const createTableStatementBodyGrammar = createTableStatementBodyRule({
-    createTableAs: sqlite.createTableAs,
+    createTableAs: statements.createTableAs,
     tableDefinition,
   });
   const createTableBodyGrammar = createTableBodyRule(createTableStatementBodyGrammar);
@@ -257,7 +257,7 @@ const assemble = <Self extends ExpressionNode, Members extends ColumnConstraintM
     createTableStatementBodyGrammar,
   );
   const schemaGrammar = schemaGrammarRule(
-    statementBodyRule({ createTable: createTableStatementBodyGrammar, statements: sqlite }),
+    statementBodyRule({ createTable: createTableStatementBodyGrammar, statements }),
   );
   return Object.freeze({
     ...expressions,
@@ -318,31 +318,21 @@ export function sqliteGrammar<Self extends ExpressionNode, Members extends Colum
   | SqliteGrammar<Expression, Members>
   | SqliteGrammar<Self>
   | SqliteGrammar<Self, Members> {
-  // A grammar over SQLite expressions builds the SQLite statements over its
-  // own; a grammar over another expression type reads them from the default.
   if (overrides === undefined) {
-    return assemble(
-      sqliteExpressions,
-      sqliteColumnConstraints,
-      sqliteGrammarRules,
-      sqliteSchemaStatements,
-    );
+    return assemble(sqliteExpressions, sqliteColumnConstraints, sqliteGrammarRules);
   }
   const rules = overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules;
   if (isDerived(overrides)) {
     const { columnConstraints, primaryExpressions } = overrides;
     return columnConstraints === undefined
-      ? assemble(primaryExpressions, sqliteColumnConstraints, rules, defaultSchemaStatements)
-      : assemble(primaryExpressions, columnConstraints, rules, defaultSchemaStatements);
+      ? assemble(primaryExpressions, sqliteColumnConstraints, rules)
+      : assemble(primaryExpressions, columnConstraints, rules);
   }
   const { columnConstraints } = overrides;
   return columnConstraints === undefined
-    ? assemble(sqliteExpressions, sqliteColumnConstraints, rules, sqliteSchemaStatements)
-    : assemble(sqliteExpressions, columnConstraints, rules, sqliteSchemaStatements);
+    ? assemble(sqliteExpressions, sqliteColumnConstraints, rules)
+    : assemble(sqliteExpressions, columnConstraints, rules);
 }
-
-/** The SQLite statements over the default grammar, which exists by the time a derived grammar is built. */
-const defaultSchemaStatements = (): SqliteSchemaStatements => sqliteSchemaStatements(grammar);
 
 /** The default grammar. The published SQLite codecs are its fields. */
 export const grammar = sqliteGrammar();

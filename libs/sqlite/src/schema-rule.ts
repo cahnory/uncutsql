@@ -13,7 +13,7 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
-import type { Expression } from "./codecs/expression/types.ts";
+import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
@@ -23,36 +23,36 @@ import { trivia } from "./operators/trivia.ts";
 
 /**
  * Supported schema statements, in source order. `CreateTableBody` is the
- * statement read after `CREATE TABLE`. Extend this union with further DDL.
+ * statement read after `CREATE TABLE`, and `Self` the expression type of the
+ * other statements. Extend this union with further DDL.
  */
-export type Statement<CreateTableBody = CreateTableStatement> =
-  | CreateTableBody
-  | CreateIndex
-  | CreateView
-  | CreateTrigger;
+export type Statement<
+  CreateTableBody = CreateTableStatement,
+  Self extends ExpressionNode = Expression,
+> = CreateTableBody | CreateIndex<Self> | CreateView<Self> | CreateTrigger<Self>;
 
 /**
- * The SQLite statements that a grammar does not yet derive: CREATE TABLE AS,
- * INDEX, VIEW and TRIGGER read SQLite expressions and queries.
+ * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
+ * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`.
  */
-export interface SqliteSchemaStatements {
-  readonly createIndexBody: Codec<CreateIndex>;
-  readonly createTableAs: Codec<CreateTableAsDefinition>;
-  readonly createTriggerBody: Codec<CreateTrigger>;
-  readonly createViewBody: Codec<CreateView>;
+export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression> {
+  readonly createIndexBody: Codec<CreateIndex<Self>>;
+  readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
+  readonly createTriggerBody: Codec<CreateTrigger<Self>>;
+  readonly createViewBody: Codec<CreateView<Self>>;
 }
 
-/** The SQLite expression and queries that {@link sqliteSchemaStatements} reads. */
-export interface SqliteStatementSources {
-  readonly expression: Codec<Expression>;
-  readonly queries: Readonly<Record<ResultColumnContext, Codec<Query>>>;
+/** The expression and queries that {@link sqliteSchemaStatements} reads. */
+export interface SqliteStatementSources<Self extends ExpressionNode = Expression> {
+  readonly expression: Codec<Self>;
+  readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
 }
 
-/** Builds the SQLite statements over a SQLite expression and its queries. */
-export const sqliteSchemaStatements = ({
+/** Builds the SQLite statements over a grammar's expression and its queries. */
+export const sqliteSchemaStatements = <Self extends ExpressionNode>({
   expression,
   queries,
-}: SqliteStatementSources): SqliteSchemaStatements => ({
+}: SqliteStatementSources<Self>): SqliteSchemaStatements<Self> => ({
   createIndexBody: createIndexBodyRule(expression),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
@@ -63,31 +63,43 @@ export const sqliteSchemaStatements = ({
 });
 
 /** The rules a schema statement is built from. */
-export interface StatementRules<CreateTableBody, E = never, R = never> {
+export interface StatementRules<
+  CreateTableBody,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+> {
   readonly createTable: Codec<CreateTableBody, E, R>;
-  readonly statements: SqliteSchemaStatements;
+  readonly statements: SqliteSchemaStatements<Self>;
 }
 
 /** A schema statement: tagged. */
 type AnyStatement = { readonly _tag: string };
 
-const isTagged =
-  <const Tag extends string, A extends AnyStatement & { readonly _tag: Tag }>(tag: Tag) =>
-  (value: AnyStatement): value is A =>
-    value._tag === tag;
-const isIndex = isTagged<"CreateIndex", CreateIndex>("CreateIndex");
-const isTrigger = isTagged<"CreateTrigger", CreateTrigger>("CreateTrigger");
-const isView = isTagged<"CreateView", CreateView>("CreateView");
+const isIndex = <Body extends AnyStatement, Self extends ExpressionNode>(
+  value: Statement<Body, Self>,
+): value is CreateIndex<Self> => value._tag === "CreateIndex";
+const isTrigger = <Body extends AnyStatement, Self extends ExpressionNode>(
+  value: Statement<Body, Self>,
+): value is CreateTrigger<Self> => value._tag === "CreateTrigger";
+const isView = <Body extends AnyStatement, Self extends ExpressionNode>(
+  value: Statement<Body, Self>,
+): value is CreateView<Self> => value._tag === "CreateView";
 
 /**
  * Builds a schema statement without terminator. The CREATE TABLE body must not
  * read the tags of the other statements.
  */
-export const statementBodyRule = <CreateTableBody extends AnyStatement, E = never, R = never>({
+export const statementBodyRule = <
+  CreateTableBody extends AnyStatement,
+  E = never,
+  R = never,
+  Self extends ExpressionNode = Expression,
+>({
   createTable,
   statements,
-}: StatementRules<CreateTableBody, E, R>): Codec<Statement<CreateTableBody>, E, R> =>
-  make<Statement<CreateTableBody>, E, R>({
+}: StatementRules<CreateTableBody, E, R, Self>): Codec<Statement<CreateTableBody, Self>, E, R> =>
+  make<Statement<CreateTableBody, Self>, E, R>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const start = yield* keyword("CREATE").decode(cursor);

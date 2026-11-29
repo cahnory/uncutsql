@@ -241,3 +241,25 @@ Notes:
 4. Nine existing test files changed in DIA-02-5 (`between-expression`, `bind-parameter`, `case-expression`, `cast-expression`, `collate-expression`, `function-call`, `in-expression`, `pattern-expression` and `row-value-expression`): they imported the internal `defaultColumnConstraint` constant, which became a factory, and now encode with `grammar.columnConstraints.Default`. Inputs and assertions are unchanged, and no published name or behavior changed. `expression.test.ts` and `types.typecheck.ts` only gained tests and imports.
 
 **Outcome: go.** Every criterion holds. ADR 0002 is accepted, and DIA-03 may start.
+
+## DIA-03: schema statements over the grammar's expression
+
+DIA-03-1 makes CREATE TABLE AS, INDEX, VIEW and TRIGGER (their AST types, rule factories, `SqliteSchemaStatements`, `Statement` and `CreateTableStatement`) generic in `Self`, with SQLite's `Expression` as the default. Every grammar now builds these statements over its own expression and queries. `defaultSchemaStatements`, which read them from the default grammar, is gone. `TriggerAction<Self>` and `CreateTrigger<Self>` are still inferred from their factories: `Value<ReturnType<typeof triggerActionRule<Self>>>`, the same form as `StatementDocument`.
+
+Same machine, Node and TypeScript as the gate. Command: `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/sqlite`. The figures include the new runtime and compile-only tests.
+
+| Metric         | Pre-change | DIA-02 gate | After DIA-03-1 | Change vs gate   | Change vs pre-change | Threshold |
+| -------------- | ---------: | ----------: | -------------: | ---------------- | -------------------- | --------- |
+| Types          |     32,849 |      44,346 |         45,740 | +1,394 (+3.1 %)  | +39.2 %              | —         |
+| Instantiations |     62,526 |      88,190 |         93,044 | +4,854 (+5.5 %)  | +48.8 %              | ≤ +50 %   |
+| Check time     |     0.71 s |      1.04 s |         0.94 s | −0.10 s (−9.6 %) | +32 %                | ≤ +50 %   |
+| Total time     |     1.60 s |      2.05 s |         1.68 s | −0.37 s          | +5 %                 | —         |
+
+Times are the median of five sequential runs: check time 0.92–0.94 s, total time 1.66–1.82 s. The gate commit (`4fc9be5`) measured in the same session gave 88,190 instantiations (deterministic, unchanged), a 0.91 s check time and a 1.80 s total time in a single run. So the gate's 1.04 s median came from a noisier session. On this session's figures, check time changed by about +3 %.
+
+The source changes alone account for +3,278 instantiations (91,468, 45,259 types). The new tests account for the other +1,576. No "excessively deep" or "possibly infinite" error was reported.
+
+Instantiations are now 1.2 points under the G2 threshold. Before more rules are converted, the next DIA-03 task should look for savings. Candidates:
+
+- Explicit `TriggerAction<Self>` and `CreateTrigger<Self>` interfaces instead of types inferred from the factories. The current types expose the inferred mutable `_tag` and `value` fields, so this choice affects the published types.
+- Removing the redundant forwarded type arguments listed in note 1 of the gate.

@@ -371,6 +371,15 @@ const extend = (
 };
 
 const arrayTable = `CREATE TABLE "t" ("a" DEFAULT (ARRAY[1, 2]) CHECK ("a" IN (SELECT ARRAY["a"])) COMMENT 'list', CHECK (ARRAY[1] <> ARRAY[2]))`;
+/** ARRAY in the expressions and queries of CREATE TABLE AS, INDEX, VIEW and TRIGGER. */
+const arrayTableAs = `CREATE TABLE "t2" AS SELECT ARRAY["a"] AS "b" FROM "t" WHERE ARRAY["a"] <> ARRAY[2]`;
+const arrayStatements = [
+  `CREATE INDEX "i" ON "t" (ARRAY["a", 1] DESC) WHERE ARRAY["a"] <> ARRAY[1]`,
+  `CREATE VIEW "v" AS SELECT ARRAY["a"] AS "b" FROM "t" WHERE ARRAY["a"] <> ARRAY[2]`,
+  `CREATE TRIGGER "g" AFTER INSERT ON "t" WHEN ARRAY["NEW"."a"] <> ARRAY[1] BEGIN UPDATE "u" SET "b" = ARRAY["NEW"."a"] WHERE ARRAY["b"] IS NOT NULL; END`,
+  arrayTableAs,
+];
+const arraySchema = arrayStatements.map((statement) => `${statement};`).join("\n");
 
 const sqliteCorpus = extend(shared, {
   columnConstraint: {
@@ -384,10 +393,14 @@ const sqliteCorpus = extend(shared, {
     rejected: [`"a" NOT NULL COMMENT 'x'`],
   },
   createTable: { rejected: [`${arrayTable};`] },
+  createTableStatement: { rejected: [`${arrayTableAs};`] },
+  createTableStatementBodyGrammar: { rejected: [arrayTableAs] },
+  createTableStatementGrammar: { rejected: [`${arrayTableAs};`] },
   expression: { rejected: ["ARRAY[1, 2]"] },
   // `SELECT ARRAY[1]` is the column `ARRAY` with the bracket-quoted alias `1`.
   query: { rejected: ["SELECT 1 WHERE ARRAY[1] = 1"] },
-  schema: { rejected: [`${arrayTable};`] },
+  schema: { rejected: [`${arrayTable};`, arraySchema, ...arrayStatements] },
+  schemaGrammar: { rejected: arrayStatements },
 });
 
 const miniCorpus = extend(shared, {
@@ -409,14 +422,32 @@ const miniCorpus = extend(shared, {
     accepted: [`"a" TEXT NOT NULL COMMENT 'x'`],
     rejected: [`"a" TEXT COLLATE "nocase"`],
   },
-  createTable: { accepted: [`${arrayTable};`] },
-  createTableStatement: { accepted: [`${arrayTable};`] },
+  createTable: { accepted: [`${arrayTable};`], rejected: [`${arrayTableAs};`] },
+  createTableStatement: {
+    accepted: [`${arrayTable};`, `${arrayTableAs};`],
+    rejected: [`CREATE TABLE "t" AS SELECT 1 WHERE ARRAY[];`],
+  },
+  createTableStatementBodyGrammar: {
+    accepted: [arrayTableAs],
+    rejected: [`CREATE TABLE "t" AS SELECT ARRAY[1,]`],
+  },
+  createTableStatementGrammar: {
+    accepted: [`${arrayTableAs};`],
+    rejected: [`CREATE TABLE "t" AS SELECT ARRAY 1;`],
+  },
   expression: {
     accepted: ["ARRAY[1, ARRAY[a, 2 + 3]] || 'x'", "-ARRAY[1] COLLATE nocase", "ARRAY[(SELECT 1)]"],
     rejected: ["ARRAY[]", "ARRAY[1,]", "ARRAY 1"],
   },
   query: { accepted: ["SELECT ARRAY[a] AS b FROM t WHERE ARRAY[1] IN (SELECT ARRAY[1])"] },
-  schema: { accepted: [`${arrayTable};`] },
+  schema: {
+    accepted: [`${arrayTable};`, arraySchema],
+    rejected: [`CREATE INDEX "i" ON "t" (ARRAY[]);`],
+  },
+  schemaGrammar: {
+    accepted: arrayStatements,
+    rejected: [`CREATE VIEW "v" AS SELECT ARRAY[1,]`],
+  },
   tableConstraint: { accepted: ["CHECK (ARRAY[a] <> ARRAY[b])"] },
 });
 
@@ -522,6 +553,137 @@ test("mini reads ARRAY in DEFAULT, GENERATED and nested ARRAY", () => {
     "CREATE TABLE t (x CHECK (-ARRAY[1] || ARRAY[2 + 3] COLLATE nocase))",
     `CREATE TABLE "t" ("x" CHECK (-ARRAY[1] || ARRAY[2 + 3] COLLATE "nocase"));`,
   );
+});
+
+/** Reads one schema statement with mini, and checks that its output is stable. */
+const miniStatement = (source: string, expected: string) => {
+  const value = run(mini.schema.decode(source));
+  const formatted = run(mini.schema.encode(value));
+  assert.equal(formatted, expected);
+  assert.deepEqual(run(mini.schema.decode(formatted)), value);
+  assert.equal(run(mini.schema.encode(run(mini.schema.decode(formatted)))), formatted);
+  assert.equal(value.length, 1);
+  const [statement] = value;
+  assert.ok(statement);
+  return statement;
+};
+const array = (...elements: readonly unknown[]) => ({ _tag: "ArrayExpression", elements });
+const a = { _tag: "ColumnReference", parts: ["a"] };
+const newA = { _tag: "ColumnReference", parts: ["NEW", "a"] };
+/** `ARRAY[a] <> ARRAY[n]`, which the formatter writes with `!=`. */
+const arraysDiffer = (left: unknown, right: unknown) => ({
+  _tag: "BinaryExpression",
+  left: array(left),
+  operator: "!=",
+  right: array(right),
+});
+/** `SELECT ARRAY[a] AS b FROM t WHERE ARRAY[a] <> ARRAY[2]`. */
+const arrayQuery = {
+  _tag: "SelectQuery",
+  columns: [{ _tag: "ExpressionColumn", alias: "b", expression: array(a) }],
+  from: [{ table: { name: "t" } }],
+  where: arraysDiffer(a, two),
+};
+
+test("mini reads ARRAY in CREATE INDEX, VIEW, TRIGGER and TABLE AS", () => {
+  const index = miniStatement(
+    "CREATE INDEX i ON t (ARRAY[a, 1] DESC) WHERE ARRAY[a] <> ARRAY[1];",
+    `CREATE INDEX "i" ON "t" (ARRAY["a", 1] DESC) WHERE ARRAY["a"] != ARRAY[1];`,
+  );
+  assert.ok(index._tag === "CreateIndex");
+  assert.deepEqual(index.terms, [{ direction: "DESC", expression: array(a, one) }]);
+  assert.deepEqual(index.where, arraysDiffer(a, one));
+
+  const view = miniStatement(
+    "CREATE VIEW v AS SELECT ARRAY[a] AS b FROM t WHERE ARRAY[a] <> ARRAY[2];",
+    `CREATE VIEW "v" AS SELECT ARRAY["a"] AS "b" FROM "t" WHERE ARRAY["a"] != ARRAY[2];`,
+  );
+  assert.ok(view._tag === "CreateView");
+  assert.deepEqual(view.query, arrayQuery);
+
+  const tableAsSource =
+    "CREATE TABLE t2 AS SELECT ARRAY[a] AS b FROM t WHERE ARRAY[a] <> ARRAY[2];";
+  const tableAs = miniStatement(
+    tableAsSource,
+    `CREATE TABLE "t2" AS SELECT ARRAY["a"] AS "b" FROM "t" WHERE ARRAY["a"] != ARRAY[2];`,
+  );
+  assert.ok(tableAs._tag === "CreateTableAs");
+  assert.deepEqual(tableAs.query, arrayQuery);
+  // The single-statement codec reads the same CREATE TABLE AS.
+  assert.deepEqual(run(mini.createTableStatement.decode(tableAsSource)), tableAs);
+
+  const trigger = miniStatement(
+    "CREATE TRIGGER g AFTER INSERT ON t WHEN ARRAY[NEW.a] <> ARRAY[1] BEGIN " +
+      "UPDATE u SET b = ARRAY[NEW.a] WHERE ARRAY[b] IS NOT NULL; " +
+      "INSERT INTO u (b) SELECT ARRAY[1] AS b; DELETE FROM u WHERE b = ARRAY[2]; " +
+      "SELECT ARRAY[3] AS c; END;",
+    `CREATE TRIGGER "g" AFTER INSERT ON "t" WHEN ARRAY["NEW"."a"] != ARRAY[1] BEGIN ` +
+      `UPDATE "u" SET "b" = ARRAY["NEW"."a"] WHERE ARRAY["b"] IS NOT NULL; ` +
+      `INSERT INTO "u" ("b") SELECT ARRAY[1] AS "b"; DELETE FROM "u" WHERE "b" = ARRAY[2]; ` +
+      `SELECT ARRAY[3] AS "c"; END;`,
+  );
+  assert.ok(trigger._tag === "CreateTrigger");
+  assert.deepEqual(trigger.when, arraysDiffer(newA, one));
+  const b = { _tag: "ColumnReference", parts: ["b"] };
+  const selectArray = (value: unknown, alias: string) => ({
+    _tag: "SelectQuery",
+    columns: [{ _tag: "ExpressionColumn", alias, expression: array(value) }],
+  });
+  assert.deepEqual(trigger.actions, [
+    {
+      _tag: "TriggerUpdate",
+      value: {
+        assignments: [{ column: "b", value: array(newA) }],
+        conflict: undefined,
+        table: "u",
+        where: {
+          _tag: "BinaryExpression",
+          left: array(b),
+          operator: "IS NOT",
+          right: { _tag: "NullLiteral" },
+        },
+      },
+    },
+    {
+      _tag: "TriggerInsert",
+      value: { columns: ["b"], conflict: undefined, source: selectArray(one, "b"), table: "u" },
+    },
+    {
+      _tag: "TriggerDelete",
+      value: {
+        table: "u",
+        where: { _tag: "BinaryExpression", left: b, operator: "=", right: array(two) },
+      },
+    },
+    { _tag: "TriggerSelect", value: selectArray({ _tag: "NumericLiteral", value: "3" }, "c") },
+  ]);
+});
+
+test("SQLite rejects ARRAY in CREATE INDEX, VIEW, TRIGGER and TABLE AS, or reads another tree", () => {
+  for (const source of [
+    "CREATE INDEX i ON t (ARRAY[a, 1]);",
+    "CREATE INDEX i ON t (a) WHERE ARRAY[a] <> ARRAY[1];",
+    "CREATE TRIGGER g AFTER INSERT ON t WHEN ARRAY[NEW.a] <> ARRAY[1] BEGIN SELECT 1; END;",
+    "CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM u WHERE b = ARRAY[2]; END;",
+    "CREATE VIEW v AS SELECT ARRAY[a] AS b FROM t;",
+    "CREATE TABLE t2 AS SELECT 1 WHERE ARRAY[1] = 1;",
+  ]) {
+    assert.ok(!accepts(schema.decode(source)), source);
+    assert.ok(!accepts(grammar.schema.decode(source)), source);
+    assert.ok(accepts(mini.schema.decode(source)), source);
+  }
+  // In a result column, SQLite reads `ARRAY[1]` as the column ARRAY with the
+  // bracket-quoted alias `1`: the same text, another tree.
+  for (const source of [
+    "CREATE VIEW v AS SELECT ARRAY[1];",
+    "CREATE TABLE t2 AS SELECT ARRAY[1];",
+    "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT ARRAY[1]; END;",
+  ]) {
+    const sqliteText = run(schema.encode(run(schema.decode(source))));
+    const miniText = run(mini.schema.encode(run(mini.schema.decode(source))));
+    assert.match(sqliteText, /SELECT "ARRAY" AS "1"/, source);
+    assert.match(miniText, /SELECT ARRAY\[1\] AS "ARRAY\[1\]"/, source);
+  }
 });
 
 test("SQLite rejects ARRAY and COMMENT, and mini rejects the COLLATE column constraint", () => {

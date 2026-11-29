@@ -6,15 +6,15 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import type { Expression } from "../expression/types.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
 import type { Query } from "../query/types.ts";
 
-/** The rules a trigger body is built from. */
-export interface TriggerRules {
-  readonly expression: Codec<Expression>;
+/** The rules a trigger body is built from, over the expression type `Self`. */
+export interface TriggerRules<Self extends ExpressionNode = Expression> {
+  readonly expression: Codec<Self>;
   /** The query of a SELECT action, and of the source of an INSERT action. */
-  readonly select: Codec<Query>;
+  readonly select: Codec<Query<Self>>;
 }
 
 const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
@@ -28,7 +28,10 @@ const action = <const Tag extends string, A>(tag: Tag, syntax: Codec<A>) =>
   });
 
 /** Builds a statement of a trigger body. */
-export const triggerActionRule = ({ expression, select }: TriggerRules) => {
+export const triggerActionRule = <Self extends ExpressionNode>({
+  expression,
+  select,
+}: TriggerRules<Self>) => {
   const where = optional(prefixed(keyword("WHERE"), expression, " "));
   const insert = struct(
     {

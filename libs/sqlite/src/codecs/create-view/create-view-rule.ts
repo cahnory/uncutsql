@@ -6,17 +6,21 @@ import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { createRelationHeader } from "../create-table-header.ts";
 import type { CreateTableHeader } from "../create-table-header.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
 import type { Query } from "../query/types.ts";
 
-export interface CreateView extends CreateTableHeader {
+/** CREATE VIEW over a query of the expression type `Self`. */
+export interface CreateView<Self extends ExpressionNode = Expression> extends CreateTableHeader {
   readonly _tag: "CreateView";
   readonly columns?: readonly string[];
-  readonly query: Query;
+  readonly query: Query<Self>;
 }
 
 /** Builds CREATE VIEW without its terminator, over the query of a schema statement. */
-export const createViewBodyRule = (query: Codec<Query>): Codec<CreateView> =>
+export const createViewBodyRule = <Self extends ExpressionNode>(
+  query: Codec<Query<Self>>,
+): Codec<CreateView<Self>> =>
   transform(
     struct(
       {
@@ -29,12 +33,16 @@ export const createViewBodyRule = (query: Codec<Query>): Codec<CreateView> =>
       " ",
     ),
     {
-      decode: ({ columns, header, query }): CreateView => ({
+      decode: ({ columns, header, query }): CreateView<Self> => ({
         _tag: "CreateView",
         ...header,
         ...(columns === undefined ? {} : { columns }),
         query,
       }),
-      encode: (view: CreateView) => ({ columns: view.columns, header: view, query: view.query }),
+      encode: (view: CreateView<Self>) => ({
+        columns: view.columns,
+        header: view,
+        query: view.query,
+      }),
     },
   );

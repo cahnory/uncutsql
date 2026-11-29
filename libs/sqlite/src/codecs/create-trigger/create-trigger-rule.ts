@@ -15,12 +15,15 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { punctuation } from "../../operators/punctuation.ts";
 import { createRelationHeader } from "../create-table-header.ts";
-import type { Expression } from "../expression/types.ts";
+import type { Expression, ExpressionNode } from "../expression/types.ts";
 import { nameIdentifier } from "../identifier.ts";
 import { tableReference } from "../table-reference.ts";
 import type { triggerActionRule } from "./trigger-action-rule.ts";
 
-export type TriggerAction = Value<ReturnType<typeof triggerActionRule>>;
+/** A statement of a trigger body, over the expression type `Self`. */
+export type TriggerAction<Self extends ExpressionNode = Expression> = Value<
+  ReturnType<typeof triggerActionRule<Self>>
+>;
 
 const simpleEvent = <const Tag extends "INSERT" | "DELETE">(tag: Tag) =>
   transform(keyword(tag), {
@@ -50,9 +53,9 @@ const event = taggedUnion({
 });
 
 /** Builds CREATE TRIGGER without its terminator, over its WHEN expression and actions. */
-export const createTriggerBodyRule = (
-  expression: Codec<Expression>,
-  triggerAction: Codec<TriggerAction>,
+export const createTriggerBodyRule = <Self extends ExpressionNode>(
+  expression: Codec<Self>,
+  triggerAction: Codec<TriggerAction<Self>>,
 ) => {
   const syntax = struct(
     {
@@ -79,4 +82,7 @@ export const createTriggerBodyRule = (
     encode: (value) => ({ header: value, ...value }),
   });
 };
-export type CreateTrigger = Value<ReturnType<typeof createTriggerBodyRule>>;
+/** CREATE TRIGGER over the expression type `Self` of its WHEN clause and actions. */
+export type CreateTrigger<Self extends ExpressionNode = Expression> = Value<
+  ReturnType<typeof createTriggerBodyRule<Self>>
+>;

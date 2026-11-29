@@ -20,18 +20,24 @@ import {
   literalValue,
   primaryMember,
   sqliteGrammar,
+  sqliteSchemaStatements,
   stringValue,
 } from "../src/index.ts";
 import type {
   CreateIndex,
   CreateTable,
+  CreateTableAs,
+  CreateTableAsDefinition,
   CreateTableStatement,
   CreateTrigger,
   CreateView,
+  IndexTerm,
+  SqliteSchemaStatements,
   Statement,
   TableConstraint,
   tableConstraint,
   TableDefinition,
+  TriggerAction,
 } from "../src/index.ts";
 import type {
   BetweenExpression,
@@ -407,6 +413,115 @@ type _MiniArray = Assert<
   >
 >;
 type _MiniQuery = Assert<Equal<Value<typeof mini.queries.result>, Query<MiniExpression>>>;
+// CREATE TABLE AS, INDEX, VIEW and TRIGGER read the mini expression and queries.
+type MiniStatement = Value<typeof mini.schemaGrammar>[number];
+type _MiniSchemaDocument = Assert<Equal<Decoded<typeof mini.schema>[number], MiniStatement>>;
+type MiniIndex = Extract<MiniStatement, { readonly _tag: "CreateIndex" }>;
+type _MiniIndex = Assert<Equal<MiniIndex, CreateIndex<MiniExpression>>>;
+type _MiniIndexTerm = Assert<Equal<MiniIndex["terms"][number], IndexTerm<MiniExpression>>>;
+type _MiniIndexTermExpression = Assert<
+  Equal<MiniIndex["terms"][number]["expression"], MiniExpression>
+>;
+type _MiniIndexWhere = Assert<Equal<MiniIndex["where"], MiniExpression | undefined>>;
+type MiniView = Extract<MiniStatement, { readonly _tag: "CreateView" }>;
+type _MiniView = Assert<Equal<MiniView, CreateView<MiniExpression>>>;
+type _MiniViewQuery = Assert<Equal<MiniView["query"], Query<MiniExpression>>>;
+type MiniTrigger = Extract<MiniStatement, { readonly _tag: "CreateTrigger" }>;
+type _MiniTrigger = Assert<Equal<MiniTrigger, CreateTrigger<MiniExpression>>>;
+type _MiniTriggerWhen = Assert<Equal<MiniTrigger["when"], MiniExpression | undefined>>;
+type MiniTriggerAction = MiniTrigger["actions"][number];
+type _MiniTriggerAction = Assert<Equal<MiniTriggerAction, TriggerAction<MiniExpression>>>;
+type _MiniTriggerSelect = Assert<
+  Equal<
+    Extract<MiniTriggerAction, { readonly _tag: "TriggerSelect" }>["value"],
+    Query<MiniExpression>
+  >
+>;
+type _MiniTriggerAssignment = Assert<
+  Equal<
+    Extract<
+      MiniTriggerAction,
+      { readonly _tag: "TriggerUpdate" }
+    >["value"]["assignments"][number]["value"],
+    MiniExpression
+  >
+>;
+type _MiniTriggerDelete = Assert<
+  Equal<
+    Extract<MiniTriggerAction, { readonly _tag: "TriggerDelete" }>["value"]["where"],
+    MiniExpression | undefined
+  >
+>;
+type MiniTableAs = Extract<MiniStatement, { readonly _tag: "CreateTableAs" }>;
+type _MiniTableAs = Assert<Equal<MiniTableAs, CreateTableAs<MiniExpression>>>;
+type _MiniTableAsQuery = Assert<Equal<MiniTableAs["query"], Query<MiniExpression>>>;
+type _MiniCreateTableStatementAs = Assert<
+  Equal<
+    Extract<MiniCreateTableStatement, { readonly _tag: "CreateTableAs" }>,
+    CreateTableAs<MiniExpression>
+  >
+>;
+type _MiniSchemaStatements = Assert<
+  Equal<
+    Exclude<MiniStatement, { readonly _tag: "CreateTable" }>,
+    | CreateTableAs<MiniExpression>
+    | CreateIndex<MiniExpression>
+    | CreateView<MiniExpression>
+    | CreateTrigger<MiniExpression>
+  >
+>;
+// The default grammar's statements keep the published SQLite types.
+type SqliteStatement = Value<typeof grammar.schemaGrammar>[number];
+type _SqliteIndex = Assert<
+  Equal<Extract<SqliteStatement, { readonly _tag: "CreateIndex" }>, CreateIndex>
+>;
+type _SqliteView = Assert<
+  Equal<Extract<SqliteStatement, { readonly _tag: "CreateView" }>, CreateView>
+>;
+type _SqliteTrigger = Assert<
+  Equal<Extract<SqliteStatement, { readonly _tag: "CreateTrigger" }>, CreateTrigger>
+>;
+type _SqliteTableAs = Assert<
+  Equal<Extract<SqliteStatement, { readonly _tag: "CreateTableAs" }>, CreateTableAs>
+>;
+type _PublishedIndexDefault = Assert<Equal<CreateIndex, CreateIndex<Expression>>>;
+type _PublishedIndexTerm = Assert<Equal<IndexTerm["expression"], Expression>>;
+type _PublishedViewQuery = Assert<Equal<CreateView["query"], Query>>;
+type _PublishedTriggerWhen = Assert<Equal<CreateTrigger["when"], Expression | undefined>>;
+type _PublishedTriggerAction = Assert<Equal<CreateTrigger["actions"][number], TriggerAction>>;
+type _PublishedTableAsQuery = Assert<Equal<CreateTableAs["query"], Query>>;
+type _PublishedTableAsDefinition = Assert<
+  Equal<CreateTableAsDefinition, Pick<CreateTableAs, "_tag" | "query">>
+>;
+type _PublishedSchemaStatements = Assert<
+  Equal<SqliteSchemaStatements, SqliteSchemaStatements<Expression>>
+>;
+type _PublishedStatementSelf = Assert<
+  Equal<Statement, Statement<CreateTableStatement, Expression>>
+>;
+type _PublishedCreateTableStatementSelf = Assert<
+  Equal<CreateTableStatement, CreateTableStatement<TableDefinition, Expression>>
+>;
+const miniArrayNode: MiniExpression = {
+  _tag: "ArrayExpression",
+  elements: [{ _tag: "NullLiteral" }],
+};
+const miniIndex: CreateIndex<MiniExpression> = {
+  _tag: "CreateIndex",
+  ifNotExists: false,
+  name: "i",
+  table: "t",
+  terms: [{ expression: miniArrayNode }],
+  unique: false,
+};
+// @ts-expect-error A SQLite index term cannot hold the mini ARRAY node.
+const sqliteIndex: CreateIndex = miniIndex;
+// @ts-expect-error The statements over the mini expression are not the SQLite ones.
+const sqliteStatements: SqliteSchemaStatements = sqliteSchemaStatements(mini);
+const miniStatements: SqliteSchemaStatements<MiniExpression> = sqliteSchemaStatements(mini);
+void sqliteIndex;
+void sqliteStatements;
+void miniStatements;
 // A mini codec is not a SQLite codec.
 // @ts-expect-error The mini CREATE TABLE has COMMENT and ARRAY, and lacks COLLATE.
 const sqliteCreateTable: typeof grammar.createTableStatementGrammar =
