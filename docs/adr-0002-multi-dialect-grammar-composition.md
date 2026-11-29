@@ -109,15 +109,17 @@ Every assembly, base or derived, passes the same checks. DIA-02 introduces them 
 
 ## Decision 6 — Performance
 
-Baseline ([dialects-baseline.md](dialects-baseline.md), commit `97481a0`, Node v24.22.3, Apple M1 Pro):
+Baseline ([dialects-baseline.md](dialects-baseline.md), commit `7ff3186` with the `ParseError` fix from `b87a5a1` applied, Node v24.22.3, Apple M1 Pro):
 
-| Input                          | Parse median          | Format median | `analyzeSchema` median |
-| ------------------------------ | --------------------- | ------------- | ---------------------- |
-| Demo schemas (8 files)         | 2.4–14.6 ms           | 0.34–0.94 ms  | 1.9–17.0 ms            |
-| Synthetic, 25 tables (31 KB)   | 1,732 ms (one sample) | —             | —                      |
-| Synthetic, 200 tables (257 KB) | 93,901 ms             | 518 ms        | 78,020 ms              |
+| Input                          | Parse median | Format median | `analyzeSchema` median |
+| ------------------------------ | ------------ | ------------- | ---------------------- |
+| Demo schemas (8 files)         | 0.9–5.6 ms   | 0.16–0.50 ms  | 0.8–5.8 ms             |
+| Synthetic, 25 tables (31 KB)   | 367 ms       | 21 ms         | 367 ms                 |
+| Synthetic, 200 tables (257 KB) | 2,937 ms     | 176 ms        | 2,962 ms               |
 
-Reproduce with `pnpm bench:dialects` (the full run takes about 20 minutes). The reduced gate configuration is `node scripts/bench/dialect-baseline.ts --tables 25 --synthetic-runs 3 --synthetic-warmup 0`. Parsing dominates and is superlinear (each doubling of the document costs 3–4×), and `analyzeSchema` latency is essentially parse latency. That superlinearity predates this work and is tracked separately. This ADR only forbids making it worse.
+Reproduce with `pnpm bench:dialects` (the full run takes about 40 seconds). The reduced gate configuration is `node scripts/bench/dialect-baseline.ts --tables 25 --synthetic-runs 3 --synthetic-warmup 0`. Parsing dominates and scales linearly, and `analyzeSchema` latency is essentially parse latency. This ADR forbids making it worse.
+
+The first baseline, at `97481a0`, measured a superlinear parse (93,901 ms for 200 tables). Its cause was the cost of discarded `ParseError` values, not the grammar, and `b87a5a1` removed it. See the history section of the baseline.
 
 Type-checking baseline, recorded for this ADR at `d9e2ab3` with TypeScript 5.9.3 (`npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/sqlite`): 32,858 types, 62,691 instantiations, check time 0.73 s, total 1.65 s. Instantiation counts are deterministic, so they are the primary type-cost metric. Times are indicative.
 

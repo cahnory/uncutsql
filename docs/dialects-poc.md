@@ -51,6 +51,46 @@ Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
 
 The script also reports `toDatabaseSchema` (257.965 ms median) and `analyzeSchema` (1,742.837 ms median) for the synthetic schema, plus `analyzeSchema` on the same schema with a trailing syntax error (1,836.720 ms median). These are not part of the G6 gate and are listed for reference.
 
+## Pre-change measurements with the `ParseError` fix
+
+`b87a5a1` changed `libs/codec/src/model.ts` so that discarded parse errors no longer compute their line and column or capture a stack trace. This removed a quadratic parse cost and speeds up every runtime figure, so measurements taken with the fix cannot be compared with the pre-change figures above. The rows below were re-measured at `7ff3186` with `b87a5a1` applied, on the same machine and with the same commands. From `b87a5a1` onward, compare runtime against these rows. The "After DIA-02-2" and "After DIA-02-3" sections below predate the fix and remain comparable with the original pre-change figures.
+
+### Type-check cost
+
+| Metric         | Value  | Change vs. pre-change |
+| -------------- | ------ | --------------------- |
+| Types          | 32,849 | −9                    |
+| Instantiations | 62,526 | −165 (−0.3 %)         |
+| Check time     | 0.71 s | −0.04 s               |
+| Total time     | 1.60 s | −0.09 s               |
+
+### Runtime (reduced gate configuration)
+
+Demo schema files, medians in ms:
+
+| Document                              | Parse median (ms) | Format median (ms) |
+| ------------------------------------- | ----------------: | -----------------: |
+| codegen/schema/accounts.uncut.sql     |             1.030 |              0.188 |
+| codegen/schema/orders.uncut.sql       |             1.626 |              0.253 |
+| multipart/schema/blog/posts.uncut.sql |             0.911 |              0.160 |
+| multipart/schema/users.uncut.sql      |             1.812 |              0.165 |
+| schema-expand.sql                     |             4.946 |              0.415 |
+| schema-next.sql                       |             5.565 |              0.533 |
+| schema-renamed.sql                    |             5.686 |              0.490 |
+| schema.sql                            |             2.779 |              0.315 |
+| **Sum of medians**                    |        **24.355** |          **2.519** |
+
+Synthetic 25-table schema (31,527 bytes, 96 statements, 3 samples, 0 warm-up):
+
+| Operation       | Median (ms) | p95 (ms) |
+| --------------- | ----------: | -------: |
+| parse           |     366.791 |  372.029 |
+| format (encode) |      20.824 |   23.257 |
+
+For reference: `toDatabaseSchema` 138.052 ms, `analyzeSchema` 366.641 ms, and `analyzeSchema` with a trailing syntax error 368.374 ms.
+
+An indicative measurement, not taken with the gate command (`--runs 20 --warmup 5 --tables 25 --synthetic-runs 3`): at `e706824` with the fix, the 25-table parse median was 165.703 ms, about 2.2× faster than the row above. With the quadratic error cost gone, the grammar changes account for a larger share of the parse time than the "After DIA-02-3" figures suggest.
+
 ## After DIA-02-2 (types only)
 
 Expression and query AST types made generic in their expression type (`Self`, defaulting to the SQLite `Expression`); codecs unchanged. Same machine and command as the pre-change measurements (`npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/sqlite`). The figures include the new compile-only checks in `libs/sqlite/tests/types.typecheck.ts`.

@@ -14,8 +14,8 @@ import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
 import type { Statement } from "../../libs/sqlite/src/index.ts";
 import { analyzeSchema } from "../../libs/sqlite/src/language-service.ts";
 
-// Defaults are the recorded baseline parameters. Parsing the synthetic document takes over a
-// minute at baseline, so it has its own (smaller) iteration counts. Before any synthetic sample,
+// Defaults are the recorded baseline parameters. The synthetic document has its own (smaller)
+// iteration counts, chosen when one parse took over a minute and kept for comparability. Before any synthetic sample,
 // the demo runs warm up the JIT and the correctness checks in `benchmark` exercise every
 // synthetic code path once (two parses, two encodes, one lowering).
 const { values: options } = parseArgs({
