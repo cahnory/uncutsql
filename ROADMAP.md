@@ -68,7 +68,7 @@ SQLite rebuilds now recognize single-quoted `INTEGER` rowid aliases regardless o
 
 ## Code generation
 
-SQLite schema-only generation for Kysely is complete. The TypeScript mapper resolves operation types and key brands, and the CLI publishes or checks generated files. The [code generation roadmap](ROADMAP.codegen.md) records the milestones and release verification. See the [quick start](docs/codegen.md) to run the multipart example.
+SQLite schema-only generation for Kysely and Effect SQL is complete. The TypeScript mapper resolves operation types and key brands, and the CLI publishes or checks generated files. The [code generation roadmap](ROADMAP.codegen.md) records the milestones and release verification. See the [quick start](docs/codegen.md) to run the multipart example.
 
 ## VS Code support
 

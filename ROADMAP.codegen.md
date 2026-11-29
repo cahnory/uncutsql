@@ -2,9 +2,9 @@
 
 ## Goal and scope
 
-Generate deterministic, type-safe Kysely database interfaces directly from the desired UncutSQL schema. Establish independent extension axes for SQL dialects, application representations and generation targets. Kysely is the **only concrete generator** in this roadmap; SQLite is the first dialect and TypeScript the first application ecosystem.
+Generate deterministic, type-safe Kysely database interfaces and Effect SQL models directly from the desired UncutSQL schema. Establish independent extension axes for SQL dialects, application representations and generation targets. Kysely was the first concrete generator. GEN-12 adds Effect SQL as a second generator for the same application contract. SQLite is the first dialect and TypeScript the first application ecosystem.
 
-Generation must work without a running database, migration driver, migration or migration lock. It must preserve existing migration and editor behavior. GEN-01 through GEN-11 are complete. The milestone sections record implementation and verification.
+Generation must work without a running database, migration driver, migration or migration lock. It must preserve existing migration and editor behavior. GEN-01 through GEN-12 are complete. The milestone sections record implementation and verification.
 
 ## Architectural invariants
 
@@ -29,8 +29,10 @@ flowchart TD
     P[Shared application mapping profile] --> M
     M --> APP[TypeScriptApplicationSchema]
     APP --> K[Kysely generator]
+    APP --> E[Effect SQL generator]
     APP -. future .-> F[Other TypeScript generators]
     K --> A[Artifacts and diagnostics]
+    E --> A
     A --> CLI[CLI publication / check]
 ```
 
@@ -42,6 +44,7 @@ The resolution step is a general-purpose database capability, not a codegen hook
 | `@uncutsql/sqlite`                 | SQLite-specific conversion and semantic resolution                                                       | Core and existing codec infrastructure                                                         |
 | `@uncutsql/typescript` (new)       | Structured application type contract, mapper, mapping policies, canonical shared type/brand declarations | Core                                                                                           |
 | `@uncutsql/generator-kysely` (new) | Kysely-specific rendering and options                                                                    | Core, TypeScript contract; Kysely as needed                                                    |
+| `@uncutsql/generator-effect` (new) | Effect SQL model rendering and options                                                                   | Core, TypeScript contract; Effect as needed                                                    |
 | `@uncutsql/cli`                    | Generic plugin loading/composition and output publication                                                | Core and existing CLI infrastructure; no concrete mapper/generator dependency in orchestration |
 | `apps/demo`                        | Consumer examples and end-to-end integration                                                             | Relevant public packages                                                                       |
 
@@ -165,6 +168,7 @@ Stable IDs below supersede the earlier _unintegrated_ codegen proposal. If older
 | GEN-09 | CLI                           | GEN-08                         | Safe publication and check mode (complete)               | Medium          |
 | GEN-10 | Workspace / demo              | GEN-03, GEN-06, GEN-07, GEN-09 | Architectural and end-to-end conformance (complete)      | Medium–high     |
 | GEN-11 | Workspace / demo              | GEN-10                         | Documentation and release readiness (complete)           | Medium          |
+| GEN-12 | Effect SQL                    | GEN-05, GEN-10                 | Effect SQL model generator (complete)                    | Medium          |
 
 ```mermaid
 flowchart TD
@@ -181,6 +185,8 @@ flowchart TD
     G7 --> G10
     G9 --> G10
     G10 --> G11[GEN-11 Release readiness]
+    G5 --> G12[GEN-12 Effect SQL]
+    G10 --> G12
 ```
 
 ### GEN-01 — Source audit and ADR
@@ -311,6 +317,18 @@ flowchart TD
 
 **Release verification.** The workspace check and build passed, including migration regressions and package boundary checks. The VS Code host verified foreign key navigation, Outline and diagnostics in its isolated profile. A fresh project installed the six packed UncutSQL dependencies, Kysely 0.29.5 and TypeScript 5.9.3. The installed CLI generated both profiles and passed `--check`. A strict NodeNext consumer compiled branded and plain inserts, checked cross-format brand assignability and executed the example queries against native SQLite. No packages were published.
 
+### GEN-12 — Effect SQL model generator
+
+- [x] Scaffold `libs/generator-effect` and render one `Model.Class` per mapped table targeting Effect 4.1.4. Each column is a `Model.Field` with separate select, insert and update schemas. The JSON variants reuse the same application representations. Prohibited writes render as `Schema.optionalKey(Schema.Never)` and omittable writes as `Schema.optionalKey`. Export a `tables` lookup keyed by mapped table name.
+- [x] Render named types as runtime schemas with deterministic, collision-safe aliases. Report missing and cyclic references, non-finite literals and duplicate keys as qualified errors. Opaque external types have no runtime schema and produce an `effect-opaque-type` diagnostic instead of a substitution.
+- [x] Refine branded values to the canonical type-only `Brand<Base, Identity>` from `@uncutsql/typescript`. Do not use Effect's native brand helper, so a generated Effect ID is assignable to the Kysely ID of the same profile.
+- [x] Extract the shared single-file plugin plumbing into `makeTypeScriptFileGenerator` in `@uncutsql/typescript` and reuse it from the Kysely generator without output changes. The plumbing covers contract negotiation, `fileName` option decoding, mapper error relay and omitted-relation warnings. Extend the package boundary check to every `generator-*` package.
+- [x] Add the generator to the multipart demo with the shared branded profile. Run all four `SqlModel.makeRepository` operations against in-memory SQLite, and check that insert and update schemas reject missing required and computed fields.
+
+**Acceptance:** the generator imports only core and the TypeScript contract and makes no data policy decisions. Identical mapped schemas and options yield identical bytes. Kysely and Effect outputs from one profile agree on key brand identity.
+
+**Verified:** `pnpm check` passed, including formatting, lint, boundary checks, types and every package test suite. Generator tests import the generated module at runtime and verify output stability, named dependencies, operation schemas and the error cases above. The demo test compiles the Effect example, which assigns a model ID to the Kysely `AccountsId`, and runs it. `codegen --check` passed for the demo and the generator package build passed. No packed-package install outside the workspace has been run for this generator.
+
 ## Representative result
 
 ```sql
@@ -365,15 +383,16 @@ GEN-03, GEN-04 can proceed after GEN-02. GEN-05 and GEN-08 are independent after
 
 ## Out of scope
 
-- Any concrete generator other than Kysely, any application ecosystem other than TypeScript, new production dialects, and automatic driver discovery.
+- Any concrete generator other than Kysely and Effect SQL, any application ecosystem other than TypeScript, new production dialects, and automatic driver discovery.
 - General view/query type inference, CHECK-derived value unions, trigger/expression analysis, runtime validation and database introspection for generation.
 - Watch mode, generation on migrate/save, VS Code codegen commands, automatic stale-file deletion, and publishing packages automatically.
 - General TypeScript AST/compiler infrastructure, speculative type-system features and target-specific SQL workarounds.
 
 ## Verification limits and references
 
-The initial proposal was audited against the repository in GEN-01. The implementation supports SQLite, the TypeScript application contract v1 and the Kysely generator. The [quick start](docs/codegen.md) documents the tested configuration and supported runtime assumptions.
+The initial proposal was audited against the repository in GEN-01. The implementation supports SQLite, the TypeScript application contract v1, and the Kysely and Effect SQL generators. The [quick start](docs/codegen.md) documents the tested configuration and supported runtime assumptions.
 
 - [UncutSQL repository](https://github.com/cahnory/uncutsql)
 - [SQLite CREATE TABLE](https://www.sqlite.org/lang_createtable.html), [typing and affinity](https://www.sqlite.org/datatype3.html), [STRICT tables](https://www.sqlite.org/stricttables.html), [generated columns](https://www.sqlite.org/gencol.html)
 - [Kysely ColumnType](https://kysely-org.github.io/kysely-apidoc/types/ColumnType.html), [Generated](https://kysely-org.github.io/kysely-apidoc/types/Generated.html), [GeneratedAlways](https://kysely-org.github.io/kysely-apidoc/types/GeneratedAlways.html)
+- [Effect SQL model API](https://effect.website/docs/v4/api/effect/sql/SqlModel)
