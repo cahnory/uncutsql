@@ -10,14 +10,15 @@ import { punctuation } from "../../operators/punctuation.ts";
 import { windowKeyword } from "../../operators/window-keyword.ts";
 import { windowDefinition } from "../over-clause.ts";
 import { windowName, windowNameAfterKeyword } from "../window-name.ts";
-import { fromClause } from "./from-clause.ts";
 import { resultColumn } from "./result-column.ts";
 import type { ResultColumnContext } from "./result-column.ts";
-import type { SelectCore } from "./types.ts";
+import type { FromClause, SelectCore } from "./types.ts";
 
+/** Builds a SELECT core. `from` is the FROM clause of the assembly. */
 export const selectCore = <Self>(
   expression: Codec<Self>,
   context: ResultColumnContext,
+  from: Codec<FromClause<Self>>,
 ): Codec<SelectCore<Self>> => {
   const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
   const clause = <A>(words: readonly string[], codec: Codec<A>) =>
@@ -47,7 +48,7 @@ export const selectCore = <Self>(
           {
             modifier: optional(keywordChoice(["DISTINCT", "ALL"])),
             columns: list(resultColumn(expression, context)),
-            from: clause(["FROM"], fromClause(expression)),
+            from: clause(["FROM"], from),
             where: clause(["WHERE"], expression),
             groupBy: clause(["GROUP", "BY"], list(expression)),
             having: clause(["HAVING"], expression),

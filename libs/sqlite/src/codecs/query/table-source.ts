@@ -14,21 +14,25 @@ import type { Codec } from "@uncutsql/codec";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { inTableTarget } from "../expression/in-table-target.ts";
 import { sourceAlias } from "./alias.ts";
-import { fromClause } from "./from-clause.ts";
 import { indexHint } from "./index-hint.ts";
-import { query } from "./query.ts";
 import type { FromClause, Query, TableSource } from "./types.ts";
 
-export const tableSource = <Self>(expression: Codec<Self>): Codec<TableSource<Self>> => {
-  // Defer recursive grammar construction until reading/writing a derived table.
-  const nestedQuery = make<Query<Self>>({
-    decode: (cursor) => query(expression, "from-subquery").decode(cursor),
-    encode: (value) => query(expression, "from-subquery").encode(value),
-  });
-  const nestedSources = make<FromClause<Self>>({
-    decode: (cursor) => fromClause(expression).decode(cursor),
-    encode: (value) => fromClause(expression).encode(value),
-  });
+/** What a parenthesized source contains. Both close a recursion knot. */
+export interface NestedSources<Self> {
+  /** The FROM clause of a grouped source. */
+  readonly from: Codec<FromClause<Self>>;
+  /** The query of a derived table, in the `"from-subquery"` context. */
+  readonly query: Codec<Query<Self>>;
+}
+
+/**
+ * Builds a table source. The nested query and FROM clause are parameters: the
+ * assembly passes its own instances, so reading or writing builds nothing.
+ */
+export const tableSource = <Self>(
+  expression: Codec<Self>,
+  { from: nestedSources, query: nestedQuery }: NestedSources<Self>,
+): Codec<TableSource<Self>> => {
   const target = taggedUnion({
     Table: transform(inTableTarget(expression), {
       decode: (target) => ({ _tag: "Table" as const, target }),

@@ -106,22 +106,38 @@ export type SqliteExpressionMembers<Self> = {
   readonly UnaryExpression: ExpressionMember<UnaryExpression<Self>>;
 };
 
+/** The factories of the forms that contain a query. */
+export interface SubqueryRules {
+  readonly existsExpression: typeof existsExpression;
+  readonly inExpression: typeof inExpression;
+  readonly parenthesizedExpression: typeof parenthesizedExpression;
+  readonly subqueryExpression: typeof subqueryExpression;
+}
+
+export const subqueryRules: SubqueryRules = Object.freeze({
+  existsExpression,
+  inExpression,
+  parenthesizedExpression,
+  subqueryExpression,
+});
+
 /**
  * Builds the SQLite expression forms. Every sub-rule codec is built here, once
- * per call, from the expression and query codecs of `context`.
+ * per call, from the expression and query codecs of `context`. `rules` builds
+ * the forms that contain a query.
  */
-export const sqliteExpressionMembers = <Self extends ExpressionNode>({
-  at,
-  query,
-}: ExpressionContext<Self>): SqliteExpressionMembers<Self> => {
+export const sqliteExpressionMembers = <Self extends ExpressionNode>(
+  { at, query }: ExpressionContext<Self>,
+  rules: SubqueryRules = subqueryRules,
+): SqliteExpressionMembers<Self> => {
   const expression = at(0);
   const unary = unaryExpression(at);
-  const membership = inExpression(at, query);
+  const membership = rules.inExpression(at, query);
   return {
     // Primary forms, in the order they are tried. Object keys are sorted within a
     // group, so each blank line below fixes a position: keep them.
     RowValueExpression: {
-      decode: parenthesizedExpression(expression, query).decode,
+      decode: rules.parenthesizedExpression(expression, query).decode,
       encode: rowValueExpression(expression).encode,
       precedence: primaryPrecedence,
     },
@@ -134,11 +150,11 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>({
 
     RaiseExpression: primaryMember(raiseExpression(expression)),
 
-    ExistsExpression: primaryMember(existsExpression(query)),
+    ExistsExpression: primaryMember(rules.existsExpression(query)),
     // A subquery is read by the parenthesized form above.
     SubqueryExpression: {
       decode: undefined,
-      encode: subqueryExpression(query).encode,
+      encode: rules.subqueryExpression(query).encode,
       precedence: primaryPrecedence,
     },
 

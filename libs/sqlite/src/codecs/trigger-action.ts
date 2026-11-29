@@ -1,6 +1,7 @@
 import { optional, prefixed, repeat, struct, taggedUnion, transform } from "@uncutsql/codec";
 import type { Codec, Value } from "@uncutsql/codec";
 
+import { grammar } from "../grammar.ts";
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { keyword } from "../operators/keyword.ts";
@@ -8,14 +9,13 @@ import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
 import { expression } from "./expression.ts";
 import { nameIdentifier } from "./identifier.ts";
-import { query } from "./query/query.ts";
 
 const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
 const onConflict = optional(
   prefixed(keyword("OR"), keywordChoice(["ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE"]), " "),
 );
 const where = optional(prefixed(keyword("WHERE"), expression, " "));
-const select = query(expression);
+const select = grammar.queries.result;
 const insert = struct(
   {
     conflict: onConflict,

@@ -65,6 +65,7 @@ export type {
   PrimaryExpressionsOverride,
   SqliteGrammar,
   SqliteGrammarOverrides,
+  SqliteGrammarRules,
 } from "./grammar.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";

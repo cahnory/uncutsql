@@ -4,12 +4,12 @@ import { EncodeError, make, parseError, prefixed, transform } from "@uncutsql/co
 import type { Codec } from "@uncutsql/codec";
 import { mergeErrors } from "@uncutsql/codec";
 
+import { grammar } from "../../grammar.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { expression } from "../expression.ts";
 import type { Expression } from "../expression.ts";
 import { parenthesizedExpression } from "../expression/parenthesized-expression.ts";
 import { literalValue } from "../literal-value.ts";
-import { query } from "../query/query.ts";
 import { signedNumber } from "../signed-number.ts";
 
 export interface DefaultColumnConstraint {
@@ -67,7 +67,7 @@ const isConstant = (value: Expression): boolean => {
   }
 };
 
-const grouped: Codec<Expression> = parenthesizedExpression(expression, query(expression));
+const grouped: Codec<Expression> = parenthesizedExpression(expression, grammar.queries.result);
 const defaultValue: Codec<Expression> = make<Expression>({
   decode: (cursor) =>
     Effect.gen(function* () {

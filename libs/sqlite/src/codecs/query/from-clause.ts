@@ -13,12 +13,14 @@ import type { Codec } from "@uncutsql/codec";
 
 import { joinConstraint } from "./join-constraint.ts";
 import { joinOperator } from "./join-operator.ts";
-import { tableSource } from "./table-source.ts";
-import type { FromClause, JoinedSource } from "./types.ts";
+import type { FromClause, JoinedSource, TableSource } from "./types.ts";
 
 const isJoined = <Self>(value: FromClause<Self>): value is JoinedSource<Self> => "_tag" in value;
-export const fromClause = <Self>(expression: Codec<Self>): Codec<FromClause<Self>> => {
-  const source = tableSource(expression);
+/** Builds a FROM clause whose head and joined sources are read by `source`. */
+export const fromClause = <Self>(
+  expression: Codec<Self>,
+  source: Codec<TableSource<Self>>,
+): Codec<FromClause<Self>> => {
   const syntax = transform(
     struct(
       {

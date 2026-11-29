@@ -3,10 +3,11 @@ import type { Codec } from "@uncutsql/codec";
 
 import { expressionRule } from "./codecs/expression/expression-rule.ts";
 import type { ExpressionMembers } from "./codecs/expression/members.ts";
-import { sqliteExpressionMembers } from "./codecs/expression/sqlite-members.ts";
-import type { SqliteExpressionMembers } from "./codecs/expression/sqlite-members.ts";
+import { sqliteExpressionMembers, subqueryRules } from "./codecs/expression/sqlite-members.ts";
+import type { SqliteExpressionMembers, SubqueryRules } from "./codecs/expression/sqlite-members.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
-import { query } from "./codecs/query/query.ts";
+import { queryFamily, queryRules } from "./codecs/query/query.ts";
+import type { QueryRules } from "./codecs/query/query.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
 
@@ -27,7 +28,23 @@ export type PrimaryExpressionsOverride<Self extends ExpressionNode = Expression>
   self: Codec<Self>,
 ) => ExpressionMembers<Self>;
 
+/** The rule factories that a grammar calls on its recursive chain. */
+export interface SqliteGrammarRules extends QueryRules, SubqueryRules {
+  readonly expressionRule: typeof expressionRule;
+}
+
+const sqliteGrammarRules: SqliteGrammarRules = Object.freeze({
+  ...queryRules,
+  ...subqueryRules,
+  expressionRule,
+});
+
 export interface SqliteGrammarOverrides<Self extends ExpressionNode = Expression> {
+  /**
+   * Wraps the rule factories, to observe when they run. A wrapper must return
+   * what the factory returns: this hook does not change the grammar.
+   */
+  readonly instrumentRules?: (rules: SqliteGrammarRules) => SqliteGrammarRules;
   readonly primaryExpressions?: PrimaryExpressionsOverride<Self>;
 }
 
@@ -48,23 +65,19 @@ export interface SqliteGrammar<Self = Expression> {
 
 const assemble = <Self extends ExpressionNode>(
   primaryExpressions: PrimaryExpressionsOverride<Self>,
+  rules: SqliteGrammarRules,
 ): SqliteGrammar<Self> => {
   // Expressions contain queries and queries contain expressions. `lazy` ties
-  // that knot inside this call, so the memo belongs to this grammar alone.
+  // that knot inside this call, so the memo belongs to this grammar alone. The
+  // expression is built on first use; the queries and their FROM clause are
+  // built now, and reading or writing builds nothing.
   const expression: Codec<Self> = lazy(() =>
-    expressionRule({
-      members: (context) => primaryExpressions(sqliteExpressionMembers(context), expression),
+    rules.expressionRule({
+      members: (context) => primaryExpressions(sqliteExpressionMembers(context, rules), expression),
       query: queries.result,
     }),
   );
-  const queryIn = (context: ResultColumnContext): Codec<Query<Self>> =>
-    lazy(() => query(expression, context));
-  const queries = Object.freeze({
-    cte: queryIn("cte"),
-    "from-subquery": queryIn("from-subquery"),
-    result: queryIn("result"),
-    schema: queryIn("schema"),
-  });
+  const { queries } = queryFamily(expression, rules);
   return Object.freeze({ expression, queries });
 };
 
@@ -88,9 +101,10 @@ export function sqliteGrammar<Self extends ExpressionNode>(
   overrides?: SqliteGrammarOverrides<Self>,
 ): SqliteGrammar | SqliteGrammar<Self> {
   const primaryExpressions = overrides?.primaryExpressions;
+  const rules = overrides?.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules;
   return primaryExpressions === undefined
-    ? assemble(sqliteExpressions)
-    : assemble(primaryExpressions);
+    ? assemble(sqliteExpressions, rules)
+    : assemble(primaryExpressions, rules);
 }
 
 /** The default grammar. The published SQLite codecs are its fields. */

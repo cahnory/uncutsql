@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { document, EncodeError, literal, ParseError, transform } from "@uncutsql/codec";
+import { document, EncodeError, literal, make, ParseError, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import {
@@ -286,6 +286,90 @@ test("an override can replace a base form and choose where a new form is tried",
   const codec = document(loose.expression);
   assert.equal(run(codec.encode(run(codec.decode("#TODAY")))), "#TODAY");
   assert.equal(run(codec.encode(run(codec.decode("1 + #TODAY")))), "1 + (#TODAY)");
+});
+
+test("assembly builds the recursive chain once; reading and writing build nothing", () => {
+  const calls = new Map<string, number>();
+  let decodes = 0;
+  let encodes = 0;
+  const called = (name: string) => calls.set(name, (calls.get(name) ?? 0) + 1);
+  // Counts the calls of a factory.
+  const spy =
+    <Args extends unknown[], R>(name: string, factory: (...args: Args) => R) =>
+    (...args: Args): R => {
+      called(name);
+      return factory(...args);
+    };
+  // Counts the calls of a codec factory, and of its codecs' decoders and encoders.
+  const spyCodec =
+    <Args extends unknown[], A>(name: string, factory: (...args: Args) => Codec<A>) =>
+    (...args: Args): Codec<A> => {
+      called(name);
+      const codec = factory(...args);
+      return make<A>({
+        decode: (cursor) => {
+          decodes++;
+          return codec.decode(cursor);
+        },
+        encode: (value) => {
+          encodes++;
+          return codec.encode(value);
+        },
+      });
+    };
+  const instance = sqliteGrammar({
+    instrumentRules: (rules) => ({
+      existsExpression: spy("existsExpression", rules.existsExpression),
+      expressionRule: spyCodec("expressionRule", rules.expressionRule),
+      fromClause: spyCodec("fromClause", rules.fromClause),
+      inExpression: spy("inExpression", rules.inExpression),
+      parenthesizedExpression: spy("parenthesizedExpression", rules.parenthesizedExpression),
+      query: spyCodec("query", rules.query),
+      selectCore: spyCodec("selectCore", rules.selectCore),
+      subqueryExpression: spy("subqueryExpression", rules.subqueryExpression),
+      tableSource: spyCodec("tableSource", rules.tableSource),
+    }),
+  });
+  // Building the grammar runs no decoder or encoder. It builds one query per
+  // context and one FROM clause; the expression is built on first use.
+  assert.equal(decodes, 0);
+  assert.equal(encodes, 0);
+  const assembled = Object.fromEntries(calls);
+  assert.deepEqual(assembled, { fromClause: 1, query: 4, selectCore: 4, tableSource: 1 });
+
+  const corpus = [
+    "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) SELECT n FROM c",
+    "WITH a AS (WITH b AS (SELECT 1 AS x) SELECT x FROM b) SELECT x FROM a",
+    "SELECT a FROM (SELECT b AS a FROM (SELECT 1 AS b) AS i) AS o",
+    "SELECT 1 FROM (t JOIN (u, (SELECT 1 AS x) AS v) ON t.a = v.x)",
+    "SELECT (SELECT max(x) FROM t WHERE EXISTS (SELECT 1 FROM u WHERE a IN (SELECT a FROM v)))",
+    "SELECT (1, 2) = (SELECT 1, 2) FROM ((t)) WHERE (a) IN (VALUES (1)) UNION SELECT 2",
+  ];
+  const codec = document(instance.queries.result);
+  const roundTrip = () => {
+    for (const source of corpus) {
+      const value = run(codec.decode(source));
+      assert.deepEqual(value, run(sqliteQuery.decode(source)), source);
+      const rendered = run(codec.encode(value));
+      assert.equal(rendered, run(sqliteQuery.encode(value)), source);
+      assert.deepEqual(run(codec.decode(rendered)), value, source);
+    }
+  };
+  roundTrip();
+  assert.ok(decodes > 0 && encodes > 0);
+  // However deep the nesting, every factory ran once per instance: the first
+  // use tied the expression knot, and nested reads reused the assembled codecs.
+  const used = Object.fromEntries(calls);
+  assert.deepEqual(used, {
+    ...assembled,
+    existsExpression: 1,
+    expressionRule: 1,
+    inExpression: 1,
+    parenthesizedExpression: 1,
+    subqueryExpression: 1,
+  });
+  roundTrip();
+  assert.deepEqual(Object.fromEntries(calls), used);
 });
 
 // Compile-only: the member record is checked against the expression type.
