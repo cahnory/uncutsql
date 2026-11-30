@@ -8,6 +8,10 @@ import { relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 
+// libs/postgresql resolves the same `effect` copy as libs/sqlite.
+import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
+import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
+import { languageService as postgresqlService } from "../../libs/postgresql/src/language-service.ts";
 // The workspace root does not depend on `effect`; reuse the exact copy the SQLite package resolves.
 import { Effect } from "../../libs/sqlite/node_modules/effect/dist/index.js";
 import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
@@ -20,6 +24,7 @@ import { languageService } from "../../libs/sqlite/src/language-service.ts";
 // synthetic code path once (two parses, two encodes, one lowering).
 const { values: options } = parseArgs({
   options: {
+    "postgresql-tables": { default: "25", type: "string" },
     runs: { default: "30", type: "string" },
     "synthetic-runs": { default: "3", type: "string" },
     "synthetic-warmup": { default: "0", type: "string" },
@@ -44,6 +49,7 @@ const syntheticIterations: Iterations = {
   warmup: integer("synthetic-warmup", 0),
 };
 const tableCount = integer("tables", 2);
+const postgresqlTableCount = integer("postgresql-tables", 2);
 
 const root = resolve(import.meta.dirname, "../..");
 
@@ -137,6 +143,74 @@ const synthesize = (tables: number) => {
   return parts.join("\n\n") + "\n";
 };
 
+// Deterministic synthetic PostgreSQL schema (DIA-09): tables alternate between `public` and `app`,
+// with column and table foreign keys (qualified and unqualified), a quoted table every 5th table,
+// one index per table and a view every 3rd table.
+const postgresqlColumnTypes = [
+  "integer",
+  "text",
+  "bigint",
+  "boolean",
+  "numeric(10, 2)",
+  "varchar(255)",
+  "timestamp with time zone",
+  "double precision",
+] as const;
+const postgresqlHasView = (t: number) => t % 3 === 0;
+const postgresqlTable = (t: number) =>
+  `${t % 2 === 0 ? "" : "app."}${t % 5 === 4 ? `"Table_${t}"` : `table_${t}`}`;
+
+/** Statements emitted by `synthesizePostgresql`: CREATE SCHEMA, then a table, an index and an optional view each. */
+const synthesizedPostgresqlStatements = (tables: number) => {
+  let count = 1;
+  for (let t = 0; t < tables; t++) {
+    count += 2 + Number(postgresqlHasView(t));
+  }
+  return count;
+};
+
+const synthesizePostgresql = (tables: number) => {
+  const parts = ["CREATE SCHEMA app;"];
+  for (let t = 0; t < tables; t++) {
+    const name = postgresqlTable(t);
+    const columns = [
+      "  id integer PRIMARY KEY",
+      "  code text NOT NULL UNIQUE CHECK (length(code) BETWEEN 1 AND 32)",
+      "  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived'))",
+      "  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP",
+    ];
+    for (let c = 0; c < 3 + (t % 4); c++) {
+      const type = postgresqlColumnTypes[(t + c) % postgresqlColumnTypes.length]!;
+      columns.push(`  attr_${c} ${type}${c % 2 === 0 ? " NOT NULL" : " DEFAULT NULL"}`);
+    }
+    const constraints: string[] = [];
+    if (t > 0) {
+      columns.push(
+        `  parent_id integer REFERENCES ${postgresqlTable(t - 1)} (id) ON DELETE CASCADE`,
+      );
+    }
+    if (t > 1) {
+      columns.push("  other_id integer", "  other_code text");
+      constraints.push(
+        `  CONSTRAINT fk_${t}_other FOREIGN KEY (other_id) REFERENCES ${postgresqlTable(Math.floor(t / 2))} (id) ON DELETE SET NULL`,
+        "  UNIQUE (other_id, other_code)",
+      );
+    }
+    parts.push(
+      `-- Table ${t}\nCREATE TABLE ${name} (\n${[...columns, ...constraints].join(",\n")}\n);`,
+      `CREATE ${t % 2 === 0 ? "UNIQUE " : ""}INDEX idx_${t}_code ON ${name} (code, created_at DESC);`,
+    );
+    if (postgresqlHasView(t)) {
+      parts.push(
+        `CREATE VIEW ${t % 2 === 0 ? "" : "app."}view_${t} (id, code, label) AS\n` +
+          `SELECT t.id, t.code, CASE WHEN t.status = 'active' THEN 'on' ELSE 'off' END\n` +
+          `FROM ${name} AS t\nWHERE t.code <> ''\nORDER BY t.code\nLIMIT 100;`,
+      );
+    }
+  }
+  return parts.join("\n\n") + "\n";
+};
+
 // Measurement helpers.
 const parse = (source: string) => Effect.runSync(schema.decode(source));
 const format = (statements: readonly Statement[]) => Effect.runSync(schema.encode(statements));
@@ -208,6 +282,40 @@ const benchmark = (iterations: Iterations, document: string, source: string) => 
   ];
 };
 
+const postgresqlParse = (source: string) => Effect.runSync(postgresql.parse(source));
+const postgresqlFormat = (statements: readonly PostgresqlStatement[]) =>
+  Effect.runSync(postgresql.format(statements));
+const postgresqlLower = (statements: readonly PostgresqlStatement[]) =>
+  Effect.runSync(Effect.result(postgresql.toDatabaseSchema(statements)));
+
+/** The same operations and correctness checks as `benchmark`, through the PostgreSQL dialect record. */
+const benchmarkPostgresql = (iterations: Iterations, document: string, source: string) => {
+  const bytes = Buffer.byteLength(source);
+  const statements = postgresqlParse(source);
+  const formatted = postgresqlFormat(statements);
+  if (postgresqlFormat(postgresqlParse(formatted)) !== formatted) {
+    throw new Error(`${document}: formatting is not stable`);
+  }
+  if (postgresqlLower(statements)._tag === "Failure") {
+    throw new Error(`${document}: toDatabaseSchema failed`);
+  }
+  const count = statements.length;
+  return [
+    measure(iterations, document, "parse", bytes, count, () => postgresqlParse(source)),
+    measure(iterations, document, "format (encode)", bytes, count, () =>
+      postgresqlFormat(statements),
+    ),
+    measure(iterations, document, "toDatabaseSchema", bytes, count, () =>
+      postgresqlLower(statements),
+    ),
+    measure(iterations, document, "languageService.analyze", bytes, count, () => {
+      if (postgresqlService.analyze(source).diagnostics.length > 0) {
+        throw new Error(`${document}: unexpected diagnostic`);
+      }
+    }),
+  ];
+};
+
 // Every demo is SQLite except the PostgreSQL codegen example (DIA-06), which SQLite cannot parse.
 const demoFiles = globSync("apps/demo/examples/**/*.sql", {
   cwd: root,
@@ -218,6 +326,18 @@ const syntheticBytes = Buffer.byteLength(synthetic);
 const syntheticStatements = synthesizedStatements(tableCount);
 // A syntax error near the end exercises the language service's failing-diagnostics path.
 const broken = synthetic + "CREATE TABLE broken (id INTEGER,, name TEXT);\n";
+
+// PostgreSQL inputs (DIA-09): the extension-host fixture when it exists, else the package's valid
+// schema fixtures, plus the synthetic PostgreSQL schema.
+const postgresqlFixtureRoot = globSync("apps/vscode/tests/fixtures/postgresql/**/*.sql", {
+  cwd: root,
+}).length
+  ? "apps/vscode/tests/fixtures/postgresql"
+  : "libs/postgresql/tests/fixtures/schema/valid";
+const postgresqlFiles = globSync(`${postgresqlFixtureRoot}/**/*.sql`, { cwd: root }).sort();
+const postgresqlSynthetic = synthesizePostgresql(postgresqlTableCount);
+const postgresqlSyntheticStatements = synthesizedPostgresqlStatements(postgresqlTableCount);
+const postgresqlBroken = postgresqlSynthetic + "CREATE TABLE broken (id integer,, name text);\n";
 
 const commit = (() => {
   try {
@@ -236,7 +356,7 @@ console.log("# UncutSQL dialect baseline\n");
 console.log(
   `- command: pnpm bench:dialects --runs ${demoIterations.runs} --warmup ${demoIterations.warmup}` +
     ` --tables ${tableCount} --synthetic-runs ${syntheticIterations.runs}` +
-    ` --synthetic-warmup ${syntheticIterations.warmup}`,
+    ` --synthetic-warmup ${syntheticIterations.warmup} --postgresql-tables ${postgresqlTableCount}`,
 );
 console.log(`- commit: ${commit}`);
 console.log(`- node: ${process.version}`);
@@ -248,6 +368,10 @@ console.log(
 );
 console.log(
   `- synthetic schema: ${tableCount} tables, ${syntheticStatements} statements, ${syntheticBytes} bytes`,
+);
+console.log(
+  `- PostgreSQL synthetic schema: ${postgresqlTableCount} tables, ${postgresqlSyntheticStatements} statements, ` +
+    `${Buffer.byteLength(postgresqlSynthetic)} bytes; fixtures from ${postgresqlFixtureRoot}; demo iterations`,
 );
 console.log("");
 
@@ -271,6 +395,42 @@ rows.push(
     () => {
       if (languageService.analyze(broken).diagnostics.length !== 1) {
         throw new Error("the broken synthetic document must produce one diagnostic");
+      }
+    },
+  ),
+);
+
+// PostgreSQL rows use the demo iteration counts: the inputs are small enough.
+for (const file of postgresqlFiles) {
+  const source = readFileSync(resolve(root, file), "utf8");
+  rows.push(
+    ...benchmarkPostgresql(
+      demoIterations,
+      `postgresql: ${relative(postgresqlFixtureRoot, file)}`,
+      source,
+    ),
+  );
+}
+const postgresqlLabel = `postgresql: synthetic (${postgresqlTableCount} tables)`;
+const postgresqlRows = benchmarkPostgresql(demoIterations, postgresqlLabel, postgresqlSynthetic);
+if (postgresqlRows[0]!.statements !== postgresqlSyntheticStatements) {
+  throw new Error("PostgreSQL synthetic statement count does not match the generator");
+}
+const postgresqlAnalysis = postgresqlService.analyze(postgresqlSynthetic);
+if (postgresqlAnalysis.references.length === 0 || postgresqlAnalysis.symbols.length === 0) {
+  throw new Error("the PostgreSQL synthetic schema must produce symbols and references");
+}
+rows.push(...postgresqlRows);
+rows.push(
+  measure(
+    demoIterations,
+    `${postgresqlLabel} + trailing syntax error`,
+    "languageService.analyze",
+    Buffer.byteLength(postgresqlBroken),
+    postgresqlSyntheticStatements + 1,
+    () => {
+      if (postgresqlService.analyze(postgresqlBroken).diagnostics.length !== 1) {
+        throw new Error("the broken PostgreSQL synthetic document must produce one diagnostic");
       }
     },
   ),

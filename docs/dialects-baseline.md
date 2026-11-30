@@ -110,6 +110,73 @@ Parse time grows linearly with document size: throughput stays between about 77 
 |    100 | 127,700 |   383 |               1,527 | 83.7 |
 |    200 | 257,203 |   766 | 2,937 (median of 3) | 87.6 |
 
+## PostgreSQL language service (DIA-09)
+
+Reference numbers for `@uncutsql/postgresql`, recorded when its language service was added (DIA-09-6). Later milestones compare against this table.
+
+The same script measures PostgreSQL rows after the SQLite ones, through the dialect record (`dialect.parse`, `dialect.format`, `dialect.toDatabaseSchema`) and `languageService.analyze` (`libs/postgresql/src/language-service.ts`), with the same correctness checks. They use the demo iteration counts (5 warm-up + 30 samples), and `--tables`/`--synthetic-runs` do not affect them.
+
+Inputs:
+
+- **Fixtures**: every `apps/vscode/tests/fixtures/postgresql/**/*.sql` file when that directory exists (DIA-09-7), otherwise every `libs/postgresql/tests/fixtures/schema/valid/*.sql` file. This run used the latter.
+- **Synthetic PostgreSQL schema** (`--postgresql-tables N`, default 25), deterministic: `CREATE SCHEMA app`, then for table `t` a table in `public` (even `t`) or `app` (odd `t`), quoted as `"Table_t"` every 5th table, with `id integer PRIMARY KEY`, `code` with `NOT NULL UNIQUE CHECK (... BETWEEN ...)`, `status` with `DEFAULT` and `CHECK ... IN (...)`, a `CURRENT_TIMESTAMP` default, 3–6 attribute columns, a column `REFERENCES` to table `t-1`, a named table `FOREIGN KEY` to table `t/2` and a composite `UNIQUE`; one index per table, and a view with a column list, `CASE`, `ORDER BY` and `LIMIT` every 3rd table. At 25 tables this is **60 statements, 19,709 bytes**. It is also measured with one invalid statement appended.
+
+Command: `node scripts/bench/dialect-baseline.ts --tables 2 --synthetic-runs 1` (the SQLite synthetic rows are reduced so the run takes seconds; the PostgreSQL rows are at their defaults). Environment: commit `9c4a95e` with the DIA-09-6 changes, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-11-30.
+
+| Document                                      | Bytes | Stmts | Operation               | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |
+| --------------------------------------------- | ----: | ----: | ----------------------- | --------: | -----: | ------------: | ---------------: |
+| column-constraints.sql                        |   886 |     2 | parse                   |     2.367 |  4.742 |         374.3 |              845 |
+| column-constraints.sql                        |   886 |     2 | format (encode)         |     0.133 |  0.164 |        6663.7 |            15042 |
+| column-constraints.sql                        |   886 |     2 | toDatabaseSchema        |     0.045 |  0.057 |       19743.7 |            44568 |
+| column-constraints.sql                        |   886 |     2 | languageService.analyze |     2.158 |  4.075 |         410.6 |              927 |
+| columns.sql                                   |   478 |     4 | parse                   |     1.111 |  1.318 |         430.4 |             3601 |
+| columns.sql                                   |   478 |     4 | format (encode)         |     0.046 |  0.068 |       10288.9 |            86099 |
+| columns.sql                                   |   478 |     4 | toDatabaseSchema        |     0.025 |  0.035 |       19216.1 |           160804 |
+| columns.sql                                   |   478 |     4 | languageService.analyze |     1.165 |  1.331 |         410.4 |             3434 |
+| create-schema.sql                             |   133 |     3 | parse                   |     0.046 |  0.073 |        2875.7 |            64865 |
+| create-schema.sql                             |   133 |     3 | format (encode)         |     0.004 |  0.005 |       32904.5 |           742207 |
+| create-schema.sql                             |   133 |     3 | toDatabaseSchema        |     0.004 |  0.007 |       31606.5 |           712928 |
+| create-schema.sql                             |   133 |     3 | languageService.analyze |     0.049 |  0.055 |        2709.6 |            61120 |
+| default-expressions.sql                       |   454 |     1 | parse                   |     2.041 |  4.237 |         222.5 |              490 |
+| default-expressions.sql                       |   454 |     1 | format (encode)         |     0.061 |  0.076 |        7382.1 |            16260 |
+| default-expressions.sql                       |   454 |     1 | toDatabaseSchema        |     0.017 |  0.024 |       27308.3 |            60150 |
+| default-expressions.sql                       |   454 |     1 | languageService.analyze |     2.037 |  4.116 |         222.9 |              491 |
+| empty-statements.sql                          |   157 |     2 | parse                   |     0.072 |  0.100 |        2189.4 |            27891 |
+| empty-statements.sql                          |   157 |     2 | format (encode)         |     0.005 |  0.006 |       30145.9 |           384025 |
+| empty-statements.sql                          |   157 |     2 | toDatabaseSchema        |     0.005 |  0.006 |       30145.9 |           384025 |
+| empty-statements.sql                          |   157 |     2 | languageService.analyze |     0.074 |  0.080 |        2110.9 |            26891 |
+| generated.sql                                 |   341 |     1 | parse                   |     1.252 |  1.805 |         272.3 |              799 |
+| generated.sql                                 |   341 |     1 | format (encode)         |     0.032 |  0.041 |       10559.9 |            30967 |
+| generated.sql                                 |   341 |     1 | toDatabaseSchema        |     0.008 |  0.022 |       40117.6 |           117647 |
+| generated.sql                                 |   341 |     1 | languageService.analyze |     1.225 |  1.584 |         278.5 |              817 |
+| identity.sql                                  |   353 |     1 | parse                   |     0.579 |  0.619 |         610.0 |             1728 |
+| identity.sql                                  |   353 |     1 | format (encode)         |     0.022 |  0.028 |       15954.8 |            45198 |
+| identity.sql                                  |   353 |     1 | toDatabaseSchema        |     0.008 |  0.009 |       46041.5 |           130429 |
+| identity.sql                                  |   353 |     1 | languageService.analyze |     0.588 |  0.837 |         600.8 |             1702 |
+| index-expressions.sql                         |   642 |     6 | parse                   |     2.632 |  4.557 |         243.9 |             2279 |
+| index-expressions.sql                         |   642 |     6 | format (encode)         |     0.079 |  0.094 |        8130.8 |            75989 |
+| index-expressions.sql                         |   642 |     6 | toDatabaseSchema        |     0.021 |  0.027 |       30451.1 |           284589 |
+| index-expressions.sql                         |   642 |     6 | languageService.analyze |     2.666 |  4.665 |         240.8 |             2250 |
+| indexes.sql                                   |   653 |     8 | parse                   |     1.579 |  2.033 |         413.5 |             5066 |
+| indexes.sql                                   |   653 |     8 | format (encode)         |     0.048 |  0.058 |       13521.9 |           165659 |
+| indexes.sql                                   |   653 |     8 | toDatabaseSchema        |     0.021 |  0.025 |       31853.7 |           390244 |
+| indexes.sql                                   |   653 |     8 | languageService.analyze |     1.633 |  3.710 |         399.8 |             4898 |
+| table-constraints.sql                         |   983 |     3 | parse                   |     1.879 |  4.751 |         523.2 |             1597 |
+| table-constraints.sql                         |   983 |     3 | format (encode)         |     0.079 |  0.093 |       12423.4 |            37915 |
+| table-constraints.sql                         |   983 |     3 | toDatabaseSchema        |     0.027 |  0.036 |       36632.6 |           111798 |
+| table-constraints.sql                         |   983 |     3 | languageService.analyze |     1.797 |  4.112 |         547.1 |             1670 |
+| views.sql                                     |  1288 |    10 | parse                   |     3.790 |  5.889 |         339.8 |             2638 |
+| views.sql                                     |  1288 |    10 | format (encode)         |     0.178 |  0.199 |        7227.5 |            56114 |
+| views.sql                                     |  1288 |    10 | toDatabaseSchema        |     0.029 |  0.033 |       44096.0 |           342360 |
+| views.sql                                     |  1288 |    10 | languageService.analyze |     3.814 |  5.763 |         337.7 |             2622 |
+| synthetic (25 tables)                         | 19709 |    60 | parse                   |    66.840 | 81.085 |         294.9 |              898 |
+| synthetic (25 tables)                         | 19709 |    60 | format (encode)         |     2.146 |  5.057 |        9186.0 |            27965 |
+| synthetic (25 tables)                         | 19709 |    60 | toDatabaseSchema        |     0.421 |  0.511 |       46800.8 |           142476 |
+| synthetic (25 tables)                         | 19709 |    60 | languageService.analyze |    67.374 | 82.754 |         292.5 |              891 |
+| synthetic (25 tables) + trailing syntax error | 19755 |    61 | languageService.analyze |    66.186 | 82.663 |         298.5 |              922 |
+
+As with SQLite, `analyze` costs about one parse: symbols, keys and references add under 1 ms on the 25-table schema. Every fixture stays under 4 ms median and the 20 KB synthetic schema takes about 67 ms. PostgreSQL parsing runs at about 220–600 KB/s on documents of a few hundred bytes or more, against about 80–190 KB/s for SQLite in the table above.
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 80–190 KB/s, so parsing is roughly 10× slower.

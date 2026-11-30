@@ -4,7 +4,7 @@ export default defineConfig({
   clean: true,
   deps: { neverBundle: true },
   dts: true,
-  entry: ["src/index.ts", "src/tokens.ts"],
+  entry: ["src/index.ts", "src/tokens.ts", "src/language-service.ts"],
   exports: {
     // The native test harness is a development-only export for the driver's tests; it is never
     // published.

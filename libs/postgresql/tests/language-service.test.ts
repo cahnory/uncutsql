@@ -1,0 +1,309 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { definitions, referenceAt } from "@uncutsql/core";
+import type { SchemaAnalysis, SchemaSymbol, SourceSpan } from "@uncutsql/core";
+
+import { languageService } from "../src/index.ts";
+import { languageService as subpathService } from "../src/language-service.ts";
+
+const { analyze } = languageService;
+
+const text = (source: string, span: SourceSpan | undefined) =>
+  span === undefined ? undefined : source.slice(span.start, span.end);
+
+/** The declaration texts that the reference starting at `token` navigates to. */
+const navigate = (
+  source: string,
+  token: string,
+  target: { analysis: SchemaAnalysis; source: string },
+) => {
+  const reference = referenceAt(analyze(source), source.indexOf(token));
+  assert.ok(reference, `no reference at ${token}`);
+  return definitions(reference, target.analysis).map((span) => text(target.source, span));
+};
+
+const outline = (source: string, symbol: SchemaSymbol): unknown => ({
+  children: symbol.children.map((child) => outline(source, child)),
+  detail: symbol.detail,
+  kind: symbol.kind,
+  name: symbol.name,
+  range: text(source, symbol.range),
+  selection: text(source, symbol.selection),
+});
+
+test("is exported from the package entry and the language-service subpath", () => {
+  assert.equal(languageService, subpathService);
+});
+
+test("a parse failure gives one diagnostic at the failure offset, one character wide", () => {
+  const source = "CREATE TABLE t (a integer,, b text);";
+  const analysis = analyze(source);
+  assert.equal(analysis.diagnostics.length, 1);
+  const [diagnostic] = analysis.diagnostics;
+  assert.equal(diagnostic!.start, source.indexOf(",,") + 1);
+  assert.equal(diagnostic!.end, diagnostic!.start + 1);
+  assert.match(diagnostic!.message, /Expected/);
+  assert.deepEqual(analysis.symbols, []);
+  assert.deepEqual(analysis.declarations, []);
+  assert.deepEqual(analysis.references, []);
+  const eof = "CREATE TABLE t (";
+  assert.deepEqual(
+    [analyze(eof).diagnostics[0]?.start, analyze(eof).diagnostics[0]?.end],
+    [eof.length, eof.length],
+  );
+});
+
+test("the Outline lists each statement kind flat, in document order", () => {
+  const source = [
+    "CREATE SCHEMA IF NOT EXISTS App;",
+    'CREATE TABLE app."Accounts" (ID integer PRIMARY KEY, "Name" text, CHECK (id > 0));',
+    "CREATE TABLE plain (a integer);",
+    'CREATE UNIQUE INDEX Accounts_Name ON app."Accounts" ("Name");',
+    "CREATE INDEX plain_a ON plain (a);",
+    'CREATE VIEW app.Totals (Total, "Count") AS SELECT 1, 2;',
+    "CREATE VIEW names AS SELECT a FROM plain;",
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => outline(source, symbol)),
+    [
+      {
+        children: [],
+        detail: undefined,
+        kind: "namespace",
+        name: "app",
+        range: "CREATE SCHEMA IF NOT EXISTS App;",
+        selection: "App",
+      },
+      {
+        children: [
+          {
+            children: [],
+            detail: undefined,
+            kind: "column",
+            name: "id",
+            range: "ID integer PRIMARY KEY",
+            selection: "ID",
+          },
+          {
+            children: [],
+            detail: undefined,
+            kind: "column",
+            name: "Name",
+            range: ' "Name" text',
+            selection: '"Name"',
+          },
+        ],
+        detail: "app",
+        kind: "table",
+        name: "Accounts",
+        range: 'CREATE TABLE app."Accounts" (ID integer PRIMARY KEY, "Name" text, CHECK (id > 0));',
+        selection: '"Accounts"',
+      },
+      {
+        children: [
+          {
+            children: [],
+            detail: undefined,
+            kind: "column",
+            name: "a",
+            range: "a integer",
+            selection: "a",
+          },
+        ],
+        detail: undefined,
+        kind: "table",
+        name: "plain",
+        range: "CREATE TABLE plain (a integer);",
+        selection: "plain",
+      },
+      {
+        children: [],
+        detail: "app",
+        kind: "index",
+        name: "accounts_name",
+        range: 'CREATE UNIQUE INDEX Accounts_Name ON app."Accounts" ("Name");',
+        selection: "Accounts_Name",
+      },
+      {
+        children: [],
+        detail: undefined,
+        kind: "index",
+        name: "plain_a",
+        range: "CREATE INDEX plain_a ON plain (a);",
+        selection: "plain_a",
+      },
+      {
+        children: [
+          {
+            children: [],
+            detail: undefined,
+            kind: "column",
+            name: "total",
+            range: "Total",
+            selection: "Total",
+          },
+          {
+            children: [],
+            detail: undefined,
+            kind: "column",
+            name: "Count",
+            range: '"Count"',
+            selection: '"Count"',
+          },
+        ],
+        detail: "app",
+        kind: "view",
+        name: "totals",
+        range: 'CREATE VIEW app.Totals (Total, "Count") AS SELECT 1, 2;',
+        selection: "Totals",
+      },
+      {
+        children: [],
+        detail: undefined,
+        kind: "view",
+        name: "names",
+        range: "CREATE VIEW names AS SELECT a FROM plain;",
+        selection: "names",
+      },
+    ],
+  );
+});
+
+test("tables declare folded table and column keys in their written schema or public", () => {
+  const analysis = analyze('CREATE TABLE App.T (A integer); CREATE TABLE u ("B" text);');
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => JSON.parse(declaration.key)),
+    [
+      ["app", "t"],
+      ["app", "t", "a"],
+      ["public", "u"],
+      ["public", "u", "B"],
+    ],
+  );
+});
+
+const parentSource = [
+  "CREATE SCHEMA app;",
+  "CREATE TABLE app.accounts (id integer PRIMARY KEY, code text UNIQUE);",
+  "CREATE TABLE accounts (id integer PRIMARY KEY);",
+  'CREATE TABLE "Accounts" ("ID" integer PRIMARY KEY);',
+].join("\n");
+const parent = { analysis: analyze(parentSource), source: parentSource };
+
+test("column and table constraints navigate to tables and columns in another document", () => {
+  const source =
+    "CREATE TABLE orders (account integer REFERENCES App.Accounts (ID), code text, " +
+    "CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE);";
+  assert.deepEqual(analyze(source).diagnostics, []);
+  assert.deepEqual(navigate(source, "App.Accounts", parent), ["accounts"]);
+  assert.deepEqual(navigate(source, "ID)", parent), ["id"]);
+  assert.deepEqual(navigate(source, "app.accounts", parent), ["accounts"]);
+  assert.deepEqual(navigate(source, "id, Code", parent), ["id"]);
+  assert.deepEqual(navigate(source, "Code)", parent), ["code"]);
+  // The constrained columns and actions are not references.
+  assert.equal(referenceAt(analyze(source), source.indexOf("account, code")), undefined);
+  assert.equal(referenceAt(analyze(source), source.indexOf("CASCADE")), undefined);
+});
+
+test("unqualified targets resolve to public, never to another schema with the same table name", () => {
+  const publicTable = parentSource.indexOf("CREATE TABLE accounts") + "CREATE TABLE ".length;
+  const appTable = parentSource.indexOf("app.accounts") + "app.".length;
+  const starts = (source: string, token: string) =>
+    definitions(referenceAt(analyze(source), source.indexOf(token))!, parent.analysis).map(
+      (span) => span.start,
+    );
+  assert.deepEqual(starts("CREATE TABLE a (x integer REFERENCES accounts (id));", "accounts"), [
+    publicTable,
+  ]);
+  assert.deepEqual(starts("CREATE TABLE a (x integer REFERENCES public.ACCOUNTS);", "public"), [
+    publicTable,
+  ]);
+  assert.deepEqual(starts("CREATE TABLE a (x integer REFERENCES app.accounts);", "app"), [
+    appTable,
+  ]);
+  const column =
+    "CREATE TABLE a (x integer REFERENCES accounts (id), y integer REFERENCES app.accounts (id));";
+  assert.deepEqual(starts(column, "id)"), [parentSource.indexOf("id integer PRIMARY KEY);")]);
+  assert.deepEqual(starts(column, "id))"), [parentSource.indexOf("id integer PRIMARY KEY, code")]);
+});
+
+test("quoted names match only the verbatim declaration, not folded ones", () => {
+  const source =
+    'CREATE TABLE a (x integer REFERENCES "Accounts" ("ID"), y integer REFERENCES "accounts");';
+  assert.deepEqual(navigate(source, '"Accounts"', parent), ['"Accounts"']);
+  assert.deepEqual(navigate(source, '"ID"', parent), ['"ID"']);
+  assert.deepEqual(navigate(source, '"accounts"', parent), ["accounts"]);
+  const folded = "CREATE TABLE a (x integer REFERENCES Accounts (Id));";
+  assert.deepEqual(navigate(folded, "Accounts", parent), ["accounts"]);
+  assert.deepEqual(navigate(folded, "Id", parent), ["id"]);
+});
+
+test("references within the same document and spans of the reference nodes", () => {
+  const source =
+    "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (p integer REFERENCES p, q integer REFERENCES s.p (id));";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.references.map((reference) => [text(source, reference), JSON.parse(reference.key)]),
+    [
+      ["p", ["public", "p"]],
+      ["s.p", ["s", "p"]],
+      ["id", ["s", "p", "id"]],
+    ],
+  );
+  assert.deepEqual(
+    definitions(analysis.references[0]!, analysis).map((span) => text(source, span)),
+    ["p"],
+  );
+  assert.deepEqual(definitions(analysis.references[1]!, analysis), []);
+});
+
+test("views, index targets and query tables are not references", () => {
+  const source =
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t (a); CREATE VIEW v AS SELECT a FROM t;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => JSON.parse(declaration.key)),
+    [
+      ["public", "t"],
+      ["public", "t", "a"],
+    ],
+  );
+});
+
+test("analyze is total on malformed input", () => {
+  const inputs = [
+    "",
+    ";",
+    ";;",
+    "CREATE",
+    "CREATE TABLE",
+    '"',
+    "/* unterminated",
+    "CREATE TABLE t (a integer REFERENCES",
+    "\u0000￿\ud800 random \u{1f600} bytes",
+    "SELECT 1;",
+  ];
+  for (const source of inputs) {
+    const analysis = analyze(source);
+    for (const diagnostic of analysis.diagnostics) {
+      assert.ok(diagnostic.start >= 0 && diagnostic.start <= diagnostic.end);
+      assert.ok(diagnostic.end <= source.length, JSON.stringify(source));
+    }
+  }
+  assert.deepEqual(analyze(""), { declarations: [], diagnostics: [], references: [], symbols: [] });
+  assert.equal(analyze("SELECT 1;").diagnostics.length, 1);
+  for (let seed = 1; seed < 50; seed++) {
+    let state = seed;
+    const chars: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      chars.push(String.fromCharCode(state % 128));
+    }
+    assert.doesNotThrow(() => analyze(chars.join("")));
+  }
+});

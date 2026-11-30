@@ -82,6 +82,17 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
   assert.equal(Effect.runSync(dialect.format(statements)), "CREATE TABLE t (\n  a INTEGER\n);");
 });
 
+test("the language-service entry point imports through its subpath and the root", async () => {
+  const subpath = await import("@uncutsql/postgresql/language-service");
+  const root = await import("@uncutsql/postgresql");
+  assert.equal(typeof subpath.languageService.analyze, "function");
+  assert.equal(root.languageService, subpath.languageService);
+  assert.equal(subpath.languageService.analyze("CREATE SCHEMA app;").symbols[0]?.kind, "namespace");
+  for (const exports of [manifest.exports, manifest.publishConfig.exports]) {
+    assert.ok(exports["./language-service"], "./language-service is exported");
+  }
+});
+
 test("the tokens entry point imports through its subpath", async () => {
   const tokens = await import("@uncutsql/postgresql/tokens");
   assert.equal(typeof tokens.trivia, "object");

@@ -93,6 +93,26 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
+## Language service
+
+`languageService` (from `@uncutsql/postgresql` and `@uncutsql/postgresql/language-service`)
+implements the `@uncutsql/core` contract of
+[ADR 0006, Decision 3](../../docs/adr-0006-language-service-dialect-selection.md). Select it in
+`uncutsql.config.json` with `"dialect": "@uncutsql/postgresql"`. `languageService.analyze(source)`
+is synchronous and total:
+
+- a parse failure gives one diagnostic, one character wide, at the failure offset;
+- the Outline lists `CREATE SCHEMA` (namespace), `CREATE TABLE` (table, one column per column
+  definition), `CREATE INDEX` (index) and `CREATE VIEW` (view, one column per name in its column
+  list) flat in document order. `detail` is the written schema of a table or view, or of an
+  index's target;
+- foreign-key navigation: each table declares the key `[namespace, table]` and each column
+  `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
+  each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
+  reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
+  View, index and query tables are not references, and model diagnostics (undeclared schema,
+  name length) are not reported.
+
 ## Verification
 
 `pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
