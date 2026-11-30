@@ -1,8 +1,11 @@
-# @uncutsql/codec
+# @uncutsql/codec — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Bidirectional codecs with Effect errors, services, source maps and observability.
 
-See the [workspace README](../../README.md) for API examples and supported syntax.
+See the [workspace README](../../DEVELOPMENT.md) for API examples and supported syntax.
 
 ```sh
 pnpm --filter @uncutsql/codec check

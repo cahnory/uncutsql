@@ -1,4 +1,7 @@
-# @uncutsql/core
+# @uncutsql/core — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Dialect-independent database models, structural comparison and logical migration
 procedures. The only runtime dependency is Effect. No SQL parser, codec, dialect,

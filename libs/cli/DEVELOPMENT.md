@@ -1,8 +1,11 @@
-# @uncutsql/cli
+# @uncutsql/cli — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 The `uncutsql` executable and generic schema/migration workflows. This package has
 no dependency on a concrete dialect or database driver. Choose plugins through
-`--dialect`, `--driver` or configuration; see the [workspace README](../../README.md).
+`--dialect`, `--driver` or configuration; see the [workspace README](../../DEVELOPMENT.md).
 
 `pnpm cli --help` runs source in this workspace. Building produces the executable
 `dist/index.mjs` and the public API `dist/api.mjs` with declarations. Package exports

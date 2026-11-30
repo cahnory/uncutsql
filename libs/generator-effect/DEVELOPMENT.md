@@ -1,4 +1,7 @@
-# @uncutsql/generator-effect
+# @uncutsql/generator-effect — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Generate an Effect SQL model class for each mapped table. Select this package as a generator plugin with an `@uncutsql/typescript` mapper profile. The default artifact is `models.ts`. Set `options.fileName` to choose a different path relative to the output directory. See the [configuration and repository example](../../docs/codegen.md#effect-sql-quick-start).
 

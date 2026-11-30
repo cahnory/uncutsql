@@ -149,7 +149,7 @@ Use the second command after checking generated files into your application repo
 
 ## Extend the pipeline
 
-A dialect supplies `resolveSemanticSchema` for a structural database schema. It owns facts such as nullability and key relationships. A mapper consumes those facts and supplies a versioned application contract. A generator consumes that contract and returns relative artifacts. The CLI owns configuration, plugin loading and publication. The [core plugin contracts](../libs/core/README.md#code-generation-extension-contracts) describe the named exports, option decoders and Effect error channels.
+A dialect supplies `resolveSemanticSchema` for a structural database schema. It owns facts such as nullability and key relationships. A mapper consumes those facts and supplies a versioned application contract. A generator consumes that contract and returns relative artifacts. The CLI owns configuration, plugin loading and publication. The [core plugin contracts](../libs/core/DEVELOPMENT.md#code-generation-extension-contracts) describe the named exports, option decoders and Effect error channels.
 
 For example, compose the public plugins with a synthetic empty semantic schema. This runs the same mapper and generator in memory.
 

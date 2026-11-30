@@ -1,4 +1,7 @@
-# @uncutsql/sqlite-driver
+# @uncutsql/sqlite-driver — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Optional Node SQLite migration executor. Exports `executor`, `applyMigrations`
 and `SqliteExecutionError`; implements the core `MigrationExecutor` contract.
@@ -7,7 +10,7 @@ This package owns `node:sqlite` access. It depends on `@uncutsql/sqlite` for sch
 inspection; the dialect never imports this driver. Select it with the CLI's
 `--driver @uncutsql/sqlite-driver` flag or `driver` configuration setting.
 
-See the [workspace README](../../README.md) for execution constraints and history
+See the [workspace README](../../DEVELOPMENT.md) for execution constraints and history
 semantics. Run `pnpm --filter @uncutsql/sqlite-driver check` to verify the driver.
 
 ## Conformance

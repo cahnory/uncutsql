@@ -1,4 +1,7 @@
-# @uncutsql/mysql
+# @uncutsql/mysql — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Bidirectional MySQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 

@@ -1,4 +1,8 @@
-# uncutsql — Effect foundation
+# UncutSQL — development notes
+
+> Maintainer notes for the workspace: implementation details, contracts and decisions.
+> For installation and usage, see the [README](README.md). For the contribution workflow, see
+> [CONTRIBUTING.md](CONTRIBUTING.md).
 
 A new implementation of uncutsql with a bidirectional SQL grammar, structural
 schema comparison and composable Effect operations. The CLI checks, formats and
@@ -37,7 +41,7 @@ The [workspace roadmap](ROADMAP.md) tracks shared milestones and their dependenc
 - `libs/generator-effect` — Effect SQL models with runtime schemas for reads and writes.
 - `libs/generator-kysely` — Kysely interfaces and type-only imports.
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
-- [apps/vscode](apps/vscode/README.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
+- [apps/vscode](apps/vscode/DEVELOPMENT.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
 - `apps/demo` — `@uncutsql/demo`, an executable consumer of both libraries.
 
 Each library owns its tests; SQLite fixtures stay beside its tests. Shared
@@ -86,7 +90,7 @@ with a filename, line, column and source excerpt. Exit codes are 0 for success,
 
 Files can contain multiple supported CREATE TABLE, CREATE INDEX and CREATE VIEW statements, separated by
 semicolons. The final semicolon is optional; empty statements and empty files
-are accepted. Views participate in schema comparison and migration generation. The [SQLite package roadmap](libs/sqlite/README.md) lists the supported query forms.
+are accepted. Views participate in schema comparison and migration generation. The [SQLite package roadmap](libs/sqlite/DEVELOPMENT.md) lists the supported query forms.
 
 The library exposes the same file grammar through `Sqlite.schema.decode(sql)`,
 `encode(statements)` and `decodeWithSourceMap(sql)`. It returns an ordered
@@ -393,9 +397,9 @@ Use `--schema path` and `--migrations directory` to override config from the CLI
 positional paths take precedence over flags. Without a configured schema, a bare
 invocation reports a usage error.
 
-Set `schema` and `migrations` to use project defaults for the input and output paths. See the [multipart schema example](libs/cli/README.md#keep-schema-paths-in-project-config).
+Set `schema` and `migrations` to use project defaults for the input and output paths. See the [multipart schema example](libs/cli/DEVELOPMENT.md#keep-schema-paths-in-project-config).
 
-JSON config and decision files have [JSON schemas](libs/cli/README.md#json-schemas) for editor completion and validation.
+JSON config and decision files have [JSON schemas](libs/cli/DEVELOPMENT.md#json-schemas) for editor completion and validation.
 
 Save this as `uncutsql.config.json` (or use `.uncutsqlrc.json`, a default-exported
 `uncutsql.config.{js,cjs,mjs,ts,cts,mts}`, or the `uncutsql` object in package.json).

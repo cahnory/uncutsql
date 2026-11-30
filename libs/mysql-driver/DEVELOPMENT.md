@@ -1,4 +1,7 @@
-# @uncutsql/mysql-driver
+# @uncutsql/mysql-driver — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Optional MySQL 8.4 LTS migration driver ([ADR 0010](../../docs/adr-0010-mysql-migrations-and-driver.md)).
 This package owns `mysql2` access. It depends on `@uncutsql/mysql`; the dialect never imports this

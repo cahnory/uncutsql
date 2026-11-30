@@ -1,4 +1,7 @@
-# @uncutsql/typescript
+# @uncutsql/typescript — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its initial version is

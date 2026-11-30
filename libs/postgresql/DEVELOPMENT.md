@@ -1,4 +1,7 @@
-# @uncutsql/postgresql
+# @uncutsql/postgresql — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Bidirectional PostgreSQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 This package has **no database-driver dependency**, and its source never imports `pg` or

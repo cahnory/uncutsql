@@ -1,4 +1,7 @@
-# @uncutsql/generator-kysely
+# @uncutsql/generator-kysely — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 The named `generator` export accepts version 1 of the `@uncutsql/typescript`
 application contract. It returns one type-only artifact, `database.ts` by

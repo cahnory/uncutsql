@@ -1,4 +1,7 @@
-# @uncutsql/sqlite
+# @uncutsql/sqlite — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Bidirectional SQLite syntax codecs and migration rendering, built on
 `@uncutsql/codec` and Effect. This package has **no database-driver dependency**.
@@ -170,7 +173,7 @@ for them. For example, generating ALTER TABLE ADD COLUMN does **not** mean that
 Core owns comparison and logical planning; this dialect lowers those procedures
 and renders SQL. Execution is supplied separately by `@uncutsql/sqlite-driver`,
 which currently applies migrations to persistent main SQLite databases. See the
-[workspace migration documentation](../../README.md#generate-migration-files-with-a-lock)
+[workspace migration documentation](../../DEVELOPMENT.md#generate-migration-files-with-a-lock)
 for execution, drift-checking and rebuild limitations.
 
 The exported `dialect.resolveSemanticSchema` derives column types, read
@@ -472,7 +475,7 @@ pnpm --filter @uncutsql/sqlite build
 
 For runnable examples and plugin configuration, see the
 [demo walkthrough](../../apps/demo/README.md). API examples and package boundaries
-are documented in the [workspace README](../../README.md).
+are documented in the [workspace README](../../DEVELOPMENT.md).
 
 ## Query progress
 

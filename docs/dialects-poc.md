@@ -293,7 +293,7 @@ With only `src` checked (a temporary tsconfig that includes `src/**/*.ts`), inst
 Slice 1 of the [DIA-03 conversion plan](adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan) applied the Decision 10 savings in order and stopped after the second:
 
 1. **Linear hook defaulting.** `sqliteGrammar` keeps its two generic overloads, but its implementation signature is non-generic. It reads every call as one over `Expression` with any member records, defaults each missing hook (`primaryExpressions`, `columnConstraints`, `tableConstraints`, `instrumentRules`) and calls `assemble` once. `AssembledGrammar`, `assembleOverrides` and `isDerived` are gone. Alone, this brought the total from 98,555 to 95,764 instantiations, still over the ceiling.
-2. **Explicit trigger interfaces.** `TriggerAction<Self>` is the union of `TriggerSelect`, `TriggerInsert`, `TriggerUpdate` and `TriggerDelete` interfaces, and `CreateTrigger<Self>` an interface extending `CreateTableHeader`, all with `readonly` fields. `triggerActionRule` and `createTriggerBodyRule` declare them as their codec types. This brought the total to 93,344 before the new tests. This is a published type change, recorded in [Breaking changes](../libs/sqlite/README.md#breaking-changes).
+2. **Explicit trigger interfaces.** `TriggerAction<Self>` is the union of `TriggerSelect`, `TriggerInsert`, `TriggerUpdate` and `TriggerDelete` interfaces, and `CreateTrigger<Self>` an interface extending `CreateTableHeader`, all with `readonly` fields. `triggerActionRule` and `createTriggerBodyRule` declare them as their codec types. This brought the total to 93,344 before the new tests. This is a published type change, recorded in [Breaking changes](../libs/sqlite/DEVELOPMENT.md#breaking-changes).
 
 F1 was not needed: the published generic signatures of `SqliteGrammar` and its overrides are unchanged. The new compile-only checks (the four hook combinations, plus a derived expression without constraint hooks) add 352 instantiations.
 
@@ -571,7 +571,7 @@ The parse and synthetic speed-ups since DIA-01 date from DIA-02 (expression and 
 
 - `create-table.ts`: unchanged.
 - `language-service.ts`: `analyzeSchema` reads names with `grammar.lexical.names.nameIdentifier` instead of importing `nameIdentifier`. Its signature and behavior are unchanged.
-- `tokens.ts` and `index.ts`: `identifier`, `columnType`, `tableReference` and `foreignKeyClause` are now fields of the default grammar's `lexical` record, declared with their former types. The [DIA-03-6 entry](../libs/sqlite/README.md#breaking-changes) records this, and compile-only checks confirm the types.
+- `tokens.ts` and `index.ts`: `identifier`, `columnType`, `tableReference` and `foreignKeyClause` are now fields of the default grammar's `lexical` record, declared with their former types. The [DIA-03-6 entry](../libs/sqlite/DEVELOPMENT.md#breaking-changes) records this, and compile-only checks confirm the types.
 - `index.ts`: `StatementRules` is gone (renamed `SqliteStatementRules`, DIA-03-11-b entry). Its old signature is now given as of the gate, `StatementRules<CreateTableBody, E, R>`, with DIA-03-1's added `Self` noted.
 - `index.ts` additions: `LexiconOverride`, `TableConstraintsOverride`, `SqliteLexicon`, `TaggedTableConstraintMembers`, `sqliteStatementMembers`, `SqliteStatementMembers`, `StatementMember`, `StatementMembers` and `StatementOf`. These are additive.
 

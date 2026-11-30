@@ -1,4 +1,7 @@
-# UncutSQL for VS Code
+# UncutSQL for VS Code — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
 
 Open an UncutSQL schema in a trusted local workspace to see parser errors in Problems and declarations in Outline. Press F12 on the table or a column in a `REFERENCES` clause to jump to its declaration. Navigation reads closed files from disk and uses the current text of open files.
 
