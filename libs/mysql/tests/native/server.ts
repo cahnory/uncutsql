@@ -13,9 +13,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import mysql from "mysql2/promise";
 import type { Connection, ConnectionOptions, RowDataPacket } from "mysql2/promise";
 
-import { ensureServer, pinnedVersion, remedy } from "./download.ts";
+import { ensureServer, pinnedVersion, remedy, serverVersion } from "./download.ts";
 
-export { pinnedVersion };
+export { pinnedVersion, serverVersion };
 
 /** How the native tests reach a server, read from the environment. */
 export type ServerConfig =
@@ -95,6 +95,8 @@ export interface Cluster {
   readonly socket?: string;
   readonly startupMs: number;
   readonly stop: () => Promise<void>;
+  /** The driver target of `database` (ADR 0010 Decision 7, Harness reuse). */
+  readonly target: (database: string) => string;
 }
 
 /** Options every connection passes (ADR 0009, Decision 7). */
@@ -245,6 +247,8 @@ export const startEmbedded = async (options: EmbeddedOptions = {}): Promise<Clus
       timer.abort();
       await remove();
     },
+    target: (database) =>
+      `mysql://root@localhost/${encodeURIComponent(database)}?${new URLSearchParams({ socket })}`,
   };
 };
 
@@ -262,6 +266,11 @@ export const externalCluster = (url: string): Cluster => {
     }),
     startupMs: 0,
     stop: async () => {},
+    target: (database) => {
+      const target = new URL(base);
+      target.pathname = `/${encodeURIComponent(database)}`;
+      return target.href;
+    },
   };
 };
 
@@ -272,11 +281,18 @@ export interface NativeServer {
   readonly config: ServerConfig;
   /** The `skip` option of every native test: the reason when disabled, `false` otherwise. */
   readonly skip: string | false;
+  /** The driver target of `database` on this server, which it starts on first use. */
+  readonly target: (database: string) => Promise<string>;
   /**
    * Runs `body` connected to a fresh database as the default database. Afterwards it drops that
    * database and every database that appeared during the check.
    */
   readonly withDatabase: <A>(body: (client: Connection) => Promise<A>) => Promise<A>;
+  /**
+   * Runs `body` with the driver target of a fresh, empty database, with `withDatabase`'s cleanup.
+   * With `skip`, it gives the conformance suite's `NativeTargets`.
+   */
+  readonly withTarget: <A>(body: (target: string) => Promise<A>) => Promise<A>;
 }
 
 let databases = 0;
@@ -322,7 +338,9 @@ export const nativeServer = (
     const running = await started?.catch(() => undefined);
     await running?.stop();
   });
-  const withDatabase = async <A>(body: (client: Connection) => Promise<A>): Promise<A> => {
+  const withFreshDatabase = async <A>(
+    body: (running: Cluster, name: string) => Promise<A>,
+  ): Promise<A> => {
     const running = await cluster();
     databases += 1;
     const name = `uncutsql_${process.pid}_${databases}`;
@@ -332,7 +350,7 @@ export const nativeServer = (
       return existing;
     });
     try {
-      return await withClient(running.connection(name), body);
+      return await body(running, name);
     } finally {
       await withClient(running.connection(), async (client) => {
         const created = [...(await showDatabases(client))].filter((db) => !before.has(db));
@@ -342,10 +360,16 @@ export const nativeServer = (
       });
     }
   };
+  const withDatabase = <A>(body: (client: Connection) => Promise<A>): Promise<A> =>
+    withFreshDatabase((running, name) => withClient(running.connection(name), body));
+  const withTarget = <A>(body: (target: string) => Promise<A>): Promise<A> =>
+    withFreshDatabase((running, name) => body(running.target(name)));
   return {
     cluster,
     config,
     skip: config.kind === "off" ? config.reason : false,
+    target: async (database) => (await cluster()).target(database),
     withDatabase,
+    withTarget,
   };
 };

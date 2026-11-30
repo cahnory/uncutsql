@@ -1029,6 +1029,30 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         66,357 | 41,968 |     1.38 s |
 
+### DIA-10-24: driver scaffold, connection and script protocol
+
+**Files.** New package `libs/mysql-driver` (manifest, tsconfig and tsdown config mirroring `libs/postgresql-driver`, `README.md`), `src/error.ts`, `src/connection.ts`, `src/script.ts`, `src/index.ts`, and `tests/{script,connection,package,native}.test.ts`; `libs/mysql/tests/native/server.ts` (`target`, `withTarget`, re-exported `serverVersion`); `scripts/check-codegen-boundaries.ts` (the `mysql-driver` edge); `pnpm-lock.yaml`.
+
+**Exports.** `MysqlExecutionError` (`message`, `migrationId`, `appliedIds`, `statementNumber`, `statementCount`), `parseTarget`, `redactTarget`, `redactMessage`, `passwordVariable`, `sessionSqlMode`, `sessionStatements`, `checkServerVersion`, `checkNameCase`, `lowerCaseNamesMessage`, `splitScript` and `checkScript`. `openConnection`, `setUpSession`, `verifyServerVersion` and `readLowerCaseTableNames` stay internal to `src/connection.ts` for the executor slice.
+
+**Decisions within the ADR.**
+
+- `parseTarget(target, env)` takes the environment for `UNCUTSQL_MYSQL_PASSWORD`; a URL password wins. A repeated `socket` or `ssl`, an empty `socket` and `ssl` other than `true` are refused like unknown parameters.
+- Session setup reads `lock_wait_timeout` first, runs the statements, then reads back `sql_mode`, the three utf8mb4 charset variables, `collation_connection`, `foreign_key_checks` and, when it was the default, `lock_wait_timeout = 5`. A mismatch fails with every wrong value.
+- `checkNameCase(setting, names)` takes the names to check; collecting database, table and view names from the desired model is left to the executor slice. An upper-case letter is `\p{Lu}`.
+- `checkScript` returns each statement with `guard: { table, constraint }` (as written) for the guard forms, which the executor needs to drop added guards. `CREATE TABLE` is refused when `LIKE`, `TABLE`, `VALUES` or `WITH` appears at parenthesis depth 0, `LIKE` or `SELECT` opens the element list, or `SELECT` appears anywhere. `CREATE VIEW` must be exactly those leading words, so `OR REPLACE` and `ALGORITHM` are refused. Reserved names compare case-insensitively.
+
+**Native.** On MySQL 8.4.13: the driver's `VERSION()` check passes; with the global `sql_mode` extended by `ANSI_QUOTES,NO_BACKSLASH_ESCAPES` the new session inherits them, and after setup it holds the Decision 7 mode, utf8mb4 / `utf8mb4_0900_ai_ci`, `foreign_key_checks = 1`, `lock_wait_timeout = 5`, and `'a\'b'` reads `a'b`; a global `lock_wait_timeout = 50` is kept. The globals are restored afterwards. `lower_case_table_names` matches `@@lower_case_table_names`, and `checkNameCase` follows it.
+
+**Commands.** `pnpm --filter @uncutsql/mysql-driver check` (25 tests; 4 native, skipped under `UNCUTSQL_MYSQL=off`), `node scripts/check-codegen-boundaries.ts`.
+
+**Type cost.** Command as in DIA-10-2, from each package. `libs/mysql` source is unchanged; its count moves with the harness.
+
+| Project             | Instantiations |  Types | Check time |
+| ------------------- | -------------: | -----: | ---------: |
+| `libs/mysql`        |         68,966 | 45,081 |     0.95 s |
+| `libs/mysql-driver` |         15,928 |  9,880 |     0.24 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types

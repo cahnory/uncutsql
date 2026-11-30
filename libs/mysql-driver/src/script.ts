@@ -1,0 +1,330 @@
+// The script protocol of ADR 0010 Decision 3: split, allowlist (with Decision 4's guard forms) and
+// reserved names. This targets trusted, checksummed, generated migrations; it is not a sandbox for
+// arbitrary SQL.
+import { Effect } from "effect";
+
+import { skipMysqlTrivia } from "@uncutsql/mysql/tokens";
+
+import { describeCause, MysqlExecutionError } from "./error.ts";
+
+type Token =
+  /** An unquoted key word or identifier, folded to lower case. */
+  | { readonly end: number; readonly kind: "word"; readonly start: number; readonly value: string }
+  /** A backtick-quoted identifier, unescaped. */
+  | {
+      readonly end: number;
+      readonly kind: "quoted";
+      readonly start: number;
+      readonly value: string;
+    }
+  /** A single-quoted string. */
+  | { readonly end: number; readonly kind: "string"; readonly start: number }
+  /** A number, an operator character or a punctuation mark. */
+  | {
+      readonly end: number;
+      readonly kind: "symbol";
+      readonly start: number;
+      readonly value: string;
+    };
+
+interface Statement {
+  readonly number: number;
+  readonly sql: string;
+  readonly tokens: readonly Token[];
+}
+
+/** A drop guard of Decision 4, as the SQL text of its table and constraint names. */
+export interface ScriptGuard {
+  /** The constraint name as written, for `ALTER TABLE <table> DROP CHECK <constraint>`. */
+  readonly constraint: string;
+  /** The table name as written, possibly qualified. */
+  readonly table: string;
+}
+
+/** One statement of a migration script, numbered from 1 over the whole script. */
+export interface ScriptStatement {
+  /** Present when the statement is one of Decision 4's guard forms. */
+  readonly guard?: ScriptGuard;
+  readonly number: number;
+  readonly sql: string;
+}
+
+class ScriptError extends Error {}
+
+const word = /[A-Za-z_$\u0080-￿][A-Za-z0-9_$\u0080-￿]*/y;
+const number = /[0-9][A-Za-z0-9_$.\u0080-￿]*/y;
+
+const match = (pattern: RegExp, source: string, offset: number): string | undefined => {
+  pattern.lastIndex = offset;
+  return pattern.exec(source)?.[0];
+};
+
+/**
+ * The offset after the quoted token opened at `start`. A doubled quote is an escaped quote, and in
+ * a string a backslash escapes the next character.
+ */
+const quotedEnd = (source: string, start: number, quote: string): number => {
+  let offset = start + 1;
+  while (offset < source.length) {
+    const char = source[offset];
+    if (quote === "'" && char === "\\") {
+      offset += 2;
+    } else if (char === quote) {
+      if (source[offset + 1] !== quote) {
+        return offset + 1;
+      }
+      offset += 2;
+    } else {
+      offset++;
+    }
+  }
+  throw new ScriptError(
+    `unterminated ${quote === "`" ? "quoted identifier" : "string literal"} at offset ${start}`,
+  );
+};
+
+/** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
+const split = (source: string): readonly Statement[] => {
+  const statements: Statement[] = [];
+  let tokens: Token[] = [];
+  const flush = () => {
+    if (tokens.length > 0) {
+      statements.push({
+        number: statements.length + 1,
+        sql: source.slice(tokens[0]!.start, tokens.at(-1)!.end),
+        tokens,
+      });
+    }
+    tokens = [];
+  };
+  let offset = 0;
+  while ((offset = skipMysqlTrivia(source, offset)) < source.length) {
+    const start = offset;
+    const char = source[start]!;
+    if (source.startsWith("/*!", start)) {
+      throw new ScriptError(
+        `version comments are not supported: MySQL executes their content (offset ${start})`,
+      );
+    }
+    if (source.startsWith("/*+", start)) {
+      throw new ScriptError(
+        `optimizer hints are not supported: MySQL applies their content (offset ${start})`,
+      );
+    }
+    if (source.startsWith("/*", start)) {
+      throw new ScriptError(`unterminated block comment at offset ${start}`);
+    }
+    if (char === ";") {
+      flush();
+      offset++;
+      continue;
+    }
+    if (char === '"') {
+      throw new ScriptError(
+        `double quotes are not supported at offset ${start}: use '…' for strings and \`…\` for identifiers`,
+      );
+    }
+    const name = match(word, source, start);
+    if (name !== undefined) {
+      offset = start + name.length;
+      tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
+    } else if (char === "'") {
+      offset = quotedEnd(source, start, "'");
+      tokens.push({ end: offset, kind: "string", start });
+    } else if (char === "`") {
+      offset = quotedEnd(source, start, "`");
+      tokens.push({
+        end: offset,
+        kind: "quoted",
+        start,
+        value: source.slice(start + 1, offset - 1).replaceAll("``", "`"),
+      });
+    } else {
+      const digits = match(number, source, start);
+      offset = start + (digits?.length ?? 1);
+      tokens.push({ end: offset, kind: "symbol", start, value: source.slice(start, offset) });
+    }
+  }
+  flush();
+  return statements;
+};
+
+const reservedTables = new Set(["__uncutsql_migrations", "__uncutsql_progress"]);
+const reservedPrefix = "__uncutsql_";
+const guardName = /^__uncutsql_guard_[1-9][0-9]*$/;
+
+const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
+  const token = tokens[index];
+  return token?.kind === "word" ? token.value : undefined;
+};
+
+const symbolAt = (tokens: readonly Token[], index: number): string | undefined => {
+  const token = tokens[index];
+  return token?.kind === "symbol" ? token.value : undefined;
+};
+
+const isName = (token: Token | undefined): token is Extract<Token, { kind: "quoted" | "word" }> =>
+  token?.kind === "word" || token?.kind === "quoted";
+
+/** Whether the name at `index` is a plain name, not reserved by uncutsql. */
+const isPlainName = (tokens: readonly Token[], index: number): boolean => {
+  const token = tokens[index];
+  return isName(token) && !token.value.toLowerCase().startsWith(reservedPrefix);
+};
+
+/**
+ * The guard when the statement is exactly one of Decision 4's forms, and the index of its
+ * constraint name: `ALTER TABLE [db.]t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or
+ * `… CHECK (column IS NULL)`, with optionally backtick-quoted names.
+ */
+const guardOf = (
+  statement: Statement,
+): { readonly guard: ScriptGuard; readonly index: number } | undefined => {
+  const { sql, tokens } = statement;
+  if (wordAt(tokens, 0) !== "alter" || wordAt(tokens, 1) !== "table" || !isPlainName(tokens, 2)) {
+    return undefined;
+  }
+  let next = 3;
+  if (symbolAt(tokens, 3) === "." && isPlainName(tokens, 4)) {
+    next = 5;
+  }
+  const constraint = tokens[next + 2];
+  if (
+    wordAt(tokens, next) !== "add" ||
+    wordAt(tokens, next + 1) !== "constraint" ||
+    !isName(constraint) ||
+    !guardName.test(constraint.value.toLowerCase()) ||
+    wordAt(tokens, next + 3) !== "check" ||
+    symbolAt(tokens, next + 4) !== "("
+  ) {
+    return undefined;
+  }
+  const rest = tokens.slice(next + 5);
+  const tableCheck = rest.length === 2 && wordAt(rest, 0) === "false";
+  const columnCheck =
+    rest.length === 4 &&
+    isPlainName(rest, 0) &&
+    wordAt(rest, 1) === "is" &&
+    wordAt(rest, 2) === "null";
+  if ((!tableCheck && !columnCheck) || symbolAt(rest, rest.length - 1) !== ")") {
+    return undefined;
+  }
+  const base = statement.tokens[0]!.start;
+  const slice = (token: Token) => sql.slice(token.start - base, token.end - base);
+  return {
+    guard: {
+      constraint: slice(constraint),
+      table: sql.slice(tokens[2]!.start - base, tokens[next - 1]!.end - base),
+    },
+    index: next + 2,
+  };
+};
+
+/** Words that make `CREATE TABLE` copy another table or a query when they appear at depth 0. */
+const copyingWords = new Set(["like", "select", "table", "values", "with"]);
+
+/** Whether `CREATE TABLE` (at `tokens[0..1]`) copies another table or a query. */
+const copiesTable = (tokens: readonly Token[]): boolean => {
+  let depth = 0;
+  for (let index = 2; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token.kind === "symbol") {
+      if (token.value === "(") {
+        depth++;
+        // `CREATE TABLE t (LIKE u)` and `CREATE TABLE t (SELECT …)`.
+        const inner = wordAt(tokens, index + 1);
+        if (depth === 1 && (inner === "like" || inner === "select")) {
+          return true;
+        }
+      } else if (token.value === ")") {
+        depth--;
+      }
+    } else if (token.kind === "word") {
+      if (token.value === "select" || (depth === 0 && copyingWords.has(token.value))) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/** Whether the leading key words are allowed (Decision 3, step 2). */
+const allowed = (tokens: readonly Token[]): boolean => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  switch (first) {
+    case "create":
+      return (
+        second === "database" || second === "view" || (second === "table" && !copiesTable(tokens))
+      );
+    case "alter":
+      return second === "database" || second === "table";
+    case "drop":
+      return second === "database" || second === "table" || second === "view";
+    case "rename":
+      return second === "table";
+    default:
+      return false;
+  }
+};
+
+/** One line of at most 80 characters of a statement, for error messages. */
+export const excerpt = (sql: string): string => {
+  const line = sql.replace(/\s+/g, " ");
+  return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+};
+
+const checkStatement = (statement: Statement): ScriptStatement => {
+  const { tokens } = statement;
+  const recognized = guardOf(statement);
+  tokens.forEach((token, index) => {
+    if (!isName(token)) {
+      return;
+    }
+    const name = token.value.toLowerCase();
+    if (reservedTables.has(name)) {
+      throw new ScriptError(
+        `statement ${statement.number} cannot access the uncutsql table ${name}: ${excerpt(statement.sql)}`,
+      );
+    }
+    if (name.startsWith(reservedPrefix) && index !== recognized?.index) {
+      throw new ScriptError(
+        `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+      );
+    }
+  });
+  if (recognized === undefined && !allowed(tokens)) {
+    throw new ScriptError(
+      `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+    );
+  }
+  return {
+    ...(recognized === undefined ? {} : { guard: recognized.guard }),
+    number: statement.number,
+    sql: statement.sql,
+  };
+};
+
+const scriptError = (cause: unknown) =>
+  new MysqlExecutionError({ message: `Invalid migration script: ${describeCause(cause)}` });
+
+/**
+ * Splits a script into its statements with a scanner built on `skipMysqlTrivia` (`#`, `-- ` and
+ * non-nesting block comments) that recognizes `'…'` with backslash escapes and `''`, and `` `…` ``
+ * with doubled backticks. `"`, an unterminated token, `/*!` and `/*+` are errors.
+ */
+export const splitScript = (
+  source: string,
+): Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> =>
+  Effect.try({
+    catch: scriptError,
+    try: () => split(source).map(({ number, sql }) => ({ number, sql })),
+  });
+
+/**
+ * Checks a migration script before anything executes (Decision 3, steps 1 to 3) and returns its
+ * statements, with the recognized drop guards of Decision 4.
+ */
+export const checkScript = (
+  source: string,
+): Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> =>
+  Effect.try({ catch: scriptError, try: () => split(source).map(checkStatement) });

@@ -13,6 +13,7 @@ const boundaries = {
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
   mysql: ["codec", "conformance", "core"],
+  "mysql-driver": ["conformance", "core", "mysql"],
   postgresql: ["codec", "conformance", "core"],
   "postgresql-driver": ["conformance", "core", "postgresql"],
   sqlite: ["codec", "conformance", "core"],
