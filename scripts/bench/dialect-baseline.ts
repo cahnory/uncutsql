@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 import { Effect } from "../../libs/sqlite/node_modules/effect/dist/index.js";
 import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
 import type { Statement } from "../../libs/sqlite/src/index.ts";
-import { analyzeSchema } from "../../libs/sqlite/src/language-service.ts";
+import { languageService } from "../../libs/sqlite/src/language-service.ts";
 
 // Defaults are the recorded baseline parameters. The synthetic document has its own (smaller)
 // iteration counts, chosen when one parse took over a minute and kept for comparability. Before any synthetic sample,
@@ -201,14 +201,18 @@ const benchmark = (iterations: Iterations, document: string, source: string) => 
     measure(iterations, document, "toDatabaseSchema", bytes, count, () => lower(statements)),
     measure(iterations, document, "analyzeSchema (diagnostics + outline)", bytes, count, () => {
       // The VS Code extension computes diagnostics and Outline from this single call.
-      if (analyzeSchema(source).diagnostics.length > 0) {
+      if (languageService.analyze(source).diagnostics.length > 0) {
         throw new Error(`${document}: unexpected diagnostic`);
       }
     }),
   ];
 };
 
-const demoFiles = globSync("apps/demo/examples/**/*.sql", { cwd: root }).sort();
+// Every demo is SQLite except the PostgreSQL codegen example (DIA-06), which SQLite cannot parse.
+const demoFiles = globSync("apps/demo/examples/**/*.sql", {
+  cwd: root,
+  exclude: ["apps/demo/examples/codegen-postgresql/**"],
+}).sort();
 const synthetic = synthesize(tableCount);
 const syntheticBytes = Buffer.byteLength(synthetic);
 const syntheticStatements = synthesizedStatements(tableCount);
@@ -265,7 +269,7 @@ rows.push(
     Buffer.byteLength(broken),
     syntheticStatements + 1,
     () => {
-      if (analyzeSchema(broken).diagnostics.length !== 1) {
+      if (languageService.analyze(broken).diagnostics.length !== 1) {
         throw new Error("the broken synthetic document must produce one diagnostic");
       }
     },

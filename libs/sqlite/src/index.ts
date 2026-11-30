@@ -160,6 +160,7 @@ export type { RebuildTableOperation } from "./rebuild.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 
 export { dialect } from "./dialect.ts";
+export { languageService } from "./language-service.ts";
 
 export { queryGrammar, sqlQuery } from "./query.ts";
 export type {

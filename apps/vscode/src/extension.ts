@@ -5,12 +5,14 @@ import { Effect } from "effect";
 import * as vscode from "vscode";
 
 import { resolveConfig, schemaFiles } from "@uncutsql/cli";
-import { analyzeSchema, definitions, referenceAt } from "@uncutsql/sqlite/language-service";
-import type { SchemaSymbol, Span } from "@uncutsql/sqlite/language-service";
+import { definitions, referenceAt } from "@uncutsql/core";
+import type { SchemaAnalysis, SchemaSymbol, SchemaSymbolKind, SourceSpan } from "@uncutsql/core";
+import { languageService } from "@uncutsql/sqlite/language-service";
 
+const analyzeSchema = languageService.analyze;
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
-const range = (doc: vscode.TextDocument, span: Span) =>
+const range = (doc: vscode.TextDocument, span: SourceSpan) =>
   new vscode.Range(doc.positionAt(span.start), doc.positionAt(span.end));
 
 async function schemaPath(doc: vscode.TextDocument) {
@@ -44,19 +46,19 @@ async function schemaPath(doc: vscode.TextDocument) {
   }
 }
 
-const kinds = {
-  Column: vscode.SymbolKind.Field,
-  CreateIndex: vscode.SymbolKind.Key,
-  CreateTable: vscode.SymbolKind.Struct,
-  CreateTableAs: vscode.SymbolKind.Struct,
-  CreateTrigger: vscode.SymbolKind.Event,
-  CreateView: vscode.SymbolKind.Interface,
+const kinds: Record<SchemaSymbolKind, vscode.SymbolKind> = {
+  column: vscode.SymbolKind.Field,
+  index: vscode.SymbolKind.Key,
+  namespace: vscode.SymbolKind.Namespace,
+  table: vscode.SymbolKind.Struct,
+  trigger: vscode.SymbolKind.Event,
+  view: vscode.SymbolKind.Interface,
 };
 
 function outline(doc: vscode.TextDocument, symbol: SchemaSymbol): vscode.DocumentSymbol {
   const entry = new vscode.DocumentSymbol(
     symbol.name,
-    "",
+    symbol.detail ?? "",
     kinds[symbol.kind],
     range(doc, symbol.range),
     range(doc, symbol.selection),
@@ -67,10 +69,7 @@ function outline(doc: vscode.TextDocument, symbol: SchemaSymbol): vscode.Documen
 
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
-  const cache = new WeakMap<
-    vscode.TextDocument,
-    { parsed: ReturnType<typeof analyzeSchema>; version: number }
-  >();
+  const cache = new WeakMap<vscode.TextDocument, { parsed: SchemaAnalysis; version: number }>();
   function analysis(doc: vscode.TextDocument) {
     const previous = cache.get(doc);
     if (previous?.version === doc.version) {

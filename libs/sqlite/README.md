@@ -193,6 +193,24 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
 
+### The language service implements the core contract (DIA-09)
+
+The SQLite language service now implements the dialect-neutral `LanguageService`
+contract of `@uncutsql/core`
+([ADR 0006](../../docs/adr-0006-language-service-dialect-selection.md), Decision 4).
+
+- `@uncutsql/sqlite/language-service` no longer exports `analyzeSchema`,
+  `referenceAt`, `definitions`, `SchemaSymbol`, `SchemaDocument` or `Span`. Use
+  `languageService.analyze(source)`, and `referenceAt`, `definitions`,
+  `SchemaSymbol`, `SchemaAnalysis` and `SourceSpan` from `@uncutsql/core`.
+- `SchemaSymbol.kind` holds the neutral kinds instead of statement tags:
+  `CreateTable` and `CreateTableAs` become `table`, `CreateIndex` becomes
+  `index`, `CreateTrigger` becomes `trigger`, `CreateView` becomes `view`, and
+  `Column` becomes `column`.
+- `SchemaDocument.tables` and `references` with `schema`, `table` and `column`
+  fields are replaced by `declarations` and `references` with opaque keys.
+- Added: `languageService` is also exported from `@uncutsql/sqlite`.
+
 ### `TriggerAction` and `CreateTrigger` are explicit read-only interfaces (DIA-03-4)
 
 - **Export:** `TriggerAction<Self>` and `CreateTrigger<Self>` from `index.ts`.

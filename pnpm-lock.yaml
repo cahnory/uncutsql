@@ -239,6 +239,9 @@ importers:
       '@uncutsql/cli':
         specifier: workspace:*
         version: link:../../libs/cli
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../../libs/core
       '@uncutsql/sqlite':
         specifier: workspace:*
         version: link:../../libs/sqlite
