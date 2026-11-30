@@ -27,7 +27,7 @@ This ADR covers parsing, formatting, the model and native verification of schema
   - `default_storage_engine = InnoDB`.
   - `lower_case_table_names` is not assumed. It is 0 on Linux and 2 on macOS by default (Decision 3).
 - **One version, no version contract.** ADR 0007 Decision 3 holds: the dialect supports exactly one line. A second line would change at least parsing. MySQL 8.4 parses and ignores inline column `REFERENCES` (`create-table-foreign-keys.html`), which this subset therefore rejects (Decision 4). A line that enforces it would need a different rule. Supporting two lines is a separate task that designs the version contract with both as consumers.
-- **Patch confirmation.** DIA-10-7 reads the 8.4 release notes. If a later 8.4 patch is current, it moves the pin and `pinnedVersion` together before the first native run. No decision here depends on the patch number. DIA-10-7 confirmed 8.4.13.1 as current on 2026-11-30, and `VERSION()` must equal '8.4.13.1'.
+- **Patch confirmation.** DIA-10-7 reads the 8.4 release notes. If a later 8.4 patch is current, it moves the pin and `pinnedVersion` together before the first native run. No decision here depends on the patch number. DIA-10-7 confirmed 8.4.13.1 as current on 2026-11-30, The pinned build is the 8.4.13.1 archive, identified by its file name and SHA-256 in `tests/native/download.ts`. That build reports `VERSION() = '8.4.13'` (constant `serverVersion`), so the harness asserts '8.4.13'. The checksum, not the version string, tells 8.4.13.1 apart from 8.4.13.
 
 ## Decision 2 — Package layout and published entry points
 
@@ -313,12 +313,12 @@ So `CHARSET utf8mb4`, `CHARACTER SET = utf8mb4` and `DEFAULT CHARSET=utf8mb4 COL
 
 **Alternatives compared.**
 
-| Option                                                                                       | Provisioning                                                                                                                                                                      | Lifecycle control                                             | On the development Mac (arm64, no Docker)                                  |
-| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **`mysql-memory-server` 1.18.0** (downloaded binary)                                         | Downloads the official MySQL build for the platform on first use and caches it outside the repository. No install script, so no `allowBuilds` entry (`pnpm-workspace.yaml:5-14`). | Starts and stops one `mysqld` per call, with a version option | Runs, but selects 8.4.13, not the pin (revision note).                     |
-| External server through `UNCUTSQL_MYSQL_URL` (container, Homebrew `mysql@8.4`, a CI service) | Outside the repository                                                                                                                                                            | None. The server is shared and must be dedicated to tests.    | Needs an install the machine does not have                                 |
-| Own downloader with a pinned SHA-256                                                         | A test helper fetches and checks the exact archive                                                                                                                                | Full                                                          | Possible, but more code: tar.xz extraction on Linux needs the system `tar` |
-| Container by default (Docker, testcontainers)                                                | Container runtime                                                                                                                                                                 | Full                                                          | No runtime is installed (Context)                                          |
+| Option                                                                                       | Provisioning                                                                                                                                                                      | Lifecycle control                                             | On the development Mac (arm64, no Docker)                                      |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| **`mysql-memory-server` 1.18.0** (downloaded binary)                                         | Downloads the official MySQL build for the platform on first use and caches it outside the repository. No install script, so no `allowBuilds` entry (`pnpm-workspace.yaml:5-14`). | Starts and stops one `mysqld` per call, with a version option | Runs, but selects the 8.4.13 archive, not the pinned 8.4.13.1 (revision note). |
+| External server through `UNCUTSQL_MYSQL_URL` (container, Homebrew `mysql@8.4`, a CI service) | Outside the repository                                                                                                                                                            | None. The server is shared and must be dedicated to tests.    | Needs an install the machine does not have                                     |
+| Own downloader with a pinned SHA-256                                                         | A test helper fetches and checks the exact archive                                                                                                                                | Full                                                          | Possible, but more code: tar.xz extraction on Linux needs the system `tar`     |
+| Container by default (Docker, testcontainers)                                                | Container runtime                                                                                                                                                                 | Full                                                          | No runtime is installed (Context)                                              |
 
 **Decision.**
 
@@ -328,12 +328,14 @@ So `CHARSET utf8mb4`, `CHARACTER SET = utf8mb4` and `DEFAULT CHARSET=utf8mb4 COL
 
 **Revised by DIA-10-7-a, 2026-11-30.** DIA-10-7 measured `mysql-memory-server` 1.18.0 on the development platform. It cannot select the pinned patch 8.4.13.1 (Decision 1), so the default is the downloader below. The alternatives table is kept as the comparison. Measured wrapper results:
 
-- It runs on macOS 26 arm64 and selects 8.4.13 exactly.
+- It runs on macOS 26 arm64 and selects the 8.4.13 archive, not the pinned 8.4.13.1 build.
 - It downloads 165 MB over HTTPS from `cdn.mysql.com` and caches it in `os.tmpdir()/mysqlmsn/binaries` (637 MB extracted).
 - Startup takes 21.6 s on the first run and 7.4 s once cached.
 - The server binds 127.0.0.1 with a socket in a temporary directory, but the X plugin listens on `*` unless `xEnabled` is `"OFF"`.
 - The settings match Decision 1, and `lower_case_table_names` is 2.
 - Check 2 fails for 8.4.13.1.
+
+**Revised by DIA-10-7-b-a, 2026-11-30.** The pinned build is the official archive `mysql-8.4.13.1-macos15-arm64.tar.gz` (165,361,031 bytes; MD5 `caf8e9207d6a99585448690cd3802599`, matching the published value). The server it starts reports `VERSION() = '8.4.13'`, and `mysqld --version` prints `Ver 8.4.13`. The hotfix build keeps the 8.4.13 version string, so the pin is the archive (file name and SHA-256), not `VERSION()`. `mysql-memory-server` fetches the 8.4.13 archive, so the downloader stays the default.
 
 **Downloader.**
 
@@ -349,7 +351,7 @@ So `CHARSET utf8mb4`, `CHARACTER SET = utf8mb4` and `DEFAULT CHARSET=utf8mb4 COL
 - Stop with SHUTDOWN or SIGTERM, wait for the process to exit, then remove the directory.
 - Clients connect over `socketPath` as root with no password.
 
-Unlike `embedded-postgres` (ADR 0003 Decision 6), the server binary is not installed by `pnpm install` and not pinned by `pnpm-lock.yaml`. The first native run downloads it. The downloader, its pinned checksum and the version assertion together pin the server.
+Unlike `embedded-postgres` (ADR 0003 Decision 6), the server binary is not installed by `pnpm install` and not pinned by `pnpm-lock.yaml`. The first native run downloads it. The downloader, its pinned checksum and the version assertion together pin the server. Only the checksum separates the patch builds.
 
 **Wrapper checks (DIA-10-7; results in the revision note):**
 
@@ -372,7 +374,7 @@ Check 2 failed, so the downloader replaced the wrapper as the default.
 
 **What the native tests verify** (`tests/native.test.ts`):
 
-1. **Version and settings.** The first test asserts `VERSION() = '8.4.13.1'` (`pinnedVersion`) and the settings of Decision 1. It records `@@lower_case_table_names` in its output. A different server, including another MySQL-family server, fails here.
+1. **Version and settings.** The first test asserts `VERSION() = '8.4.13'` (`serverVersion`) and the settings of Decision 1. `pinnedVersion` ('8.4.13.1') names the archive and the cache directory. It records `@@lower_case_table_names` in its output. A different server, including another MySQL-family server, fails here.
 2. **Word lists.** `INFORMATION_SCHEMA.KEYWORDS` equals `lexer/keywords.ts`.
 3. **Collation table.** `INFORMATION_SCHEMA.COLLATIONS` and `CHARACTER_SETS`, restricted to the subset's charsets, equal `model/charsets.ts`.
 4. **Acceptance oracle.** As in PostgreSQL:
@@ -445,7 +447,7 @@ Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `li
 6. **DIA-10-7 — Native harness.**
    - Files: `package.json` (`mysql2`, the `./native-testing` export), `pnpm-lock.yaml`, `tests/native/download.ts`, `tests/native/server.ts`, `tests/native/catalog.ts`, `tests/native.test.ts`.
    - Split (DIA-10-7-a): DIA-10-7-b takes the downloader, server, configuration tests and item 1; DIA-10-7-c takes the catalog, items 2–5 and the docs.
-   - The patch is confirmed (Decision 1): `VERSION()` must equal `8.4.13.1`.
+   - The patch is confirmed (Decision 1): `VERSION()` must equal `8.4.13` (`serverVersion`), and the downloaded archive must match the pinned 8.4.13.1 SHA-256.
    - Tests: native items 1–5 for the slice 5 corpus, and the configuration paths: default, `off` with its reason, URL, malformed values, and a failing start with its remedy.
    - Docs: README "Testing" (environment variables, first-run download). `docs/dialects-poc.md` records the startup time, the download size and the `lower_case_table_names` seen on macOS.
    - If an item fails, return `rescope` (Decision 7).
@@ -471,7 +473,7 @@ Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `li
 
 ## Rejected alternatives
 
-- **`mysql-memory-server` as the default harness.** Its fixed version list ends at 8.4.13, so it rejects the current patch 8.4.13.1 (Decision 1). Pinning 8.4.13 through it would contradict Decision 1.
+- **`mysql-memory-server` as the default harness.** Its version list ends at 8.4.13, so it downloads the 8.4.13 archive and cannot fetch the pinned 8.4.13.1 build (Decision 1). Both report `VERSION()` '8.4.13', so only the archive checksum tells them apart. Pinning 8.4.13 would contradict Decision 1.
 - **Reusing SQLite or PostgreSQL lexer code, or a SQL-family lexer package.** No candidate matches exactly (Decision 3). A parameterized merge would be a modified copy with flags (invariant 2, ADR 0008).
 - **Folding names in the AST, as PostgreSQL does.** MySQL never folds in the parser, and folding would rename tables where `lower_case_table_names = 0`.
 - **Case-insensitive identity keys for tables and databases** (the semantics of settings 1 and 2). They would merge distinct tables on Linux. The subset instead rejects documents whose meaning depends on the setting.
