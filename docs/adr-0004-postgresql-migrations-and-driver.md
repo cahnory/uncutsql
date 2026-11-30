@@ -2,6 +2,8 @@
 
 **Accepted (DIA-05-1, 2026-11-30).** This ADR records the design decisions that DIA-05 needs before implementation starts. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-05--postgresql-migration-lowering-and-execution) tracks implementation status. The decisions are based on the source at `1f72b38`, [ADR 0003](adr-0003-postgresql-schema-subset.md) and the [integration-boundary audit](dialects-audit.md#integration-boundaries). Paths are relative to the repository root. PostgreSQL behavior refers to the PostgreSQL 18 documentation (`ALTER TABLE`, `CREATE TABLE`, `DROP …`, "Explicit Locking — Advisory Locks", "System Catalogs" and the `pg_get_*def` functions) and to the pinned 18.7 server.
 
+**Revised (DIA-05-9-a, 2026-11-30).** The first `generate` has no lock, so the CLI's empty baseline must be a model that the PostgreSQL dialect accepts. An empty PostgreSQL database always declares the predefined `public` namespace, so `{ tables: [] }` is refused. Core's `Dialect` gains one optional member, `emptyDatabaseSchema?: DatabaseSchema`, which the CLI uses as the migration baseline when there is no lock; the PostgreSQL dialect sets it to the public-only model (Decision 6). This replaces the open choice noted in the DIA-05-9 progress entry. The rejected alternative is to accept namespace-less empty models in the PostgreSQL dialect (Rejected alternatives). Core still names no dialect, and SQLite and fixture dialects are unchanged.
+
 ## Context
 
 - **The contract.** `Dialect` (`libs/core/src/dialect.ts:9-37`) gives the dialect `lowerMigration(migration, before, after)` (`:21-25`), which returns an opaque `PhysicalPlan`, and `encodeMigration(plan)` (`:19`), which returns the complete migration text including its transaction envelope. `supportsDropGuards` is an optional flag (`:32`). `MigrationProcedure` is logical and unordered (`libs/core/src/migration.ts:9-28`). It has `Create/Drop/AlterNamespace` since DIA-04-3 (`:11-16`). `DatabaseMigration` carries the procedures and the `dropGuards` (`:29-32`). Down migrations are planned in core: `planDownMigration` swaps procedures, guards every added table and column (`:85-86`, `:118-120`), and refuses to invert a removed column or a `dataType` change (`:116-117`, `:130-132`). Table alterations are `TableAlteration` values (`libs/core/src/diff.ts:32-64`). `compareTable` reports added and removed columns with their position, `ColumnChanged` with `dataType`/`constraints` fields, `ColumnOrderChanged`, the whole before/after table constraint lists, options and index changes (`diff.ts:241-309`). `DropGuard` is `{ table, column? }` (`diff.ts:105-109`).
@@ -349,14 +351,16 @@ The three omitted operations are follow-up candidates. Leaving them out of the e
   - `parse` and `format` over the schema document with trivia (`libs/postgresql/src/database.ts:451`);
   - `combineSchemas: (parts) => parts.flat()`, which keeps source order, which namespace declaration relies on;
   - `toDatabaseSchema`, `lowerMigration` and `encodeMigration`;
+  - `emptyDatabaseSchema` (see Empty baseline below);
   - `supportsDropGuards: true`.
 
   It has no `resolveSemanticSchema`, which is DIA-06. `src/index.ts` adds `dialect`, `lowerMigration`, `encodeMigration`, `canonicalDatabaseSchema` and the plan, diagnostic and warning types. As ADR 0003 line 33 requires, the record is exported only once lowering is complete (slice 5).
 
+- **Empty baseline.** `Dialect` (`libs/core/src/dialect.ts`) gains the optional readonly member `emptyDatabaseSchema?: DatabaseSchema`, documented as "the model of an empty database, used as the migration baseline before the first migration; defaults to `{ tables: [] }`". When there is no lock, the CLI's `readBaseline` (`libs/cli/src/generate.ts:132-160`, line 145) uses `dialect.emptyDatabaseSchema ?? { tables: [] }` and validates it with core's `decodeDatabaseSchema`. A malformed value fails with a `GenerationError` that names the dialect. The default stays in the CLI, so `libs/core/src` still contains no `postgres`, `pg_` or `public` token. The PostgreSQL `dialect` record sets the value to the public-only model `{ namespaces: [{ identity: { name: "public" }, name: "public", options: { "postgresql:predefined": true } }], tables: [] }`, which must deep-equal `toDatabaseSchema(parse(""))` (the same value as `emptySchema` in `libs/postgresql-driver/src/history.ts:46-51`). Consequences: migration 1's diff against this baseline contains no namespace procedure for `public`, so its down migration is valid. SQLite and fixture dialects do not set the field and behave as before. The plugin loader (`libs/cli/src/plugins.ts`) does not require the member.
 - **Driver record.** `executor: MigrationExecutor<PostgresExecutionError> = { apply, checkpoint, rollback, dialect: "postgresql" }`.
 - **Lock dialect string.** `"postgresql"` is used in three places: `dialect.name` (written to the lock by `libs/cli/src/generate.ts:274`), `executor.dialect` (checked by `libs/cli/src/lock.ts:66-72`) and the history `dialect` column.
 - **`official-plugins.json`** gains `{ "dialect": "@uncutsql/postgresql", "drivers": ["@uncutsql/postgresql-driver"] }`. `init` offers it without code changes (`libs/cli/src/prompts/init.ts:115-133`). Only its tests change, to expect the second entry.
-- **No new CLI dependencies.** `libs/cli/package.json` gains no dependency, and the boundary list `cli: ["codec", "core"]` stays. The workflow, lock format (version 2), decisions, down rendering and messages are unchanged. Adapter selection (`dialect`/`driver` in the configuration) and the target string are the only differences from SQLite. The command examples (`project.sqlite`) stay generic examples.
+- **No new CLI dependencies.** `libs/cli/package.json` gains no dependency, and the boundary list `cli: ["codec", "core"]` stays. The CLI's only code change for PostgreSQL is the baseline default in `readBaseline` (Empty baseline). The workflow, lock format (version 2), decisions, down rendering and messages are unchanged. Adapter selection (`dialect`/`driver` in the configuration) and the target string are the only differences from SQLite. The command examples (`project.sqlite`) stay generic examples.
 
 ## Decision 7 — Native test plan
 
@@ -433,8 +437,8 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
 7. **DIA-05-8 — Execution.**
    - Files: `libs/postgresql-driver/src/history.ts` and `src/index.ts` (`apply`, `checkpoint`, `rollback`, `executor`).
    - Tests: the native driver list of Decision 7. The slice records the run time of the driver's native file.
-8. **DIA-05-9 — CLI connection and end-to-end.**
-   - Files: `libs/cli/src/official-plugins.json` and its init tests, `apps/demo/package.json`, `apps/demo/tests/postgresql.test.ts`, `pnpm-lock.yaml`, the driver README, and `docs/architecture.md` (one paragraph under "Migration execution").
+8. **DIA-05-9 — CLI connection and end-to-end.** Split into DIA-05-9-b (core, CLI and the dialect field) and DIA-05-9-c (end-to-end), after the revision in Decision 6 (Empty baseline).
+   - Files: `libs/cli/src/official-plugins.json` and its init tests, `libs/core/src/dialect.ts` (`emptyDatabaseSchema`), `libs/cli/src/generate.ts` (`readBaseline` default), `libs/postgresql/src/dialect.ts` (the public-only value), `apps/demo/package.json`, `apps/demo/tests/postgresql.test.ts`, `pnpm-lock.yaml`, the driver README, and `docs/architecture.md` (one paragraph under "Migration execution").
    - Tests: the end-to-end sequence of Decision 7, and a check that `libs/cli/package.json` still has no PostgreSQL dependency.
 9. **DIA-05-10 — Closure.**
    - Files: `ROADMAP.dialects.md` (ticks and Outcome) and `docs/architecture.md` ("Portable engine and dialect adapters" and "Plugin loading and package independence").
@@ -452,10 +456,11 @@ If a slice does not fit, it returns `rescope` with the split point. The natural 
 - **`NOT VALID`/`VALIDATE` and `CONCURRENTLY`** for online migrations. `CONCURRENTLY` cannot run in a transaction, and both are optimizations beyond the roadmap item.
 - **History in a dedicated schema**, a session-level advisory lock, and plpgsql guards. See Decision 5 and Decision 4.
 - **Engine or version profiles.** The driver requires PostgreSQL 18, and `supportsDropGuards` stays a plain flag. Capability and version contracts are DIA-07.
+- **Namespace-less empty models (option b).** The PostgreSQL dialect accepts a model without `namespaces` in `fromDatabaseSchema`, `lowerMigration` and `canonicalDatabaseSchema`, and ignores `NamespaceAdded`/`NamespaceRemoved` of `public`. It was rejected because it spreads special cases through lowering, weakens model validation and complicates down planning. The optional `Dialect.emptyDatabaseSchema` (Decision 6) keeps the special case in the dialect's own record.
 
 ## Consequences
 
-- **Core and CLI.** Core is unchanged, and lowering strategy stays in the dialect (invariant 7). The CLI gains one JSON entry and no dependency.
+- **Core and CLI.** Core gains one optional `Dialect` member, `emptyDatabaseSchema`, and no PostgreSQL knowledge; lowering strategy stays in the dialect (invariant 7). The CLI gains one JSON entry and the baseline default in `readBaseline`, and no dependency.
 - **Explicit constraint names.** The migration path writes explicit derived names, so migrated and freshly created databases have identical catalogs. Models with colliding derived names need an explicit name.
 - **Verification depth.** Run-time verification is structural through the canonical model and exact for drift through the fingerprint. Expression fidelity of the desired state is proven by the native oracle instead of being rechecked at each apply.
 - **Unsupported operations.** `adopt`, `compact` and `extract` are unavailable for PostgreSQL in DIA-05, so existing nonempty databases cannot be brought under uncutsql yet. They are the first follow-up candidates.
