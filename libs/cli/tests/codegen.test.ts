@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Effect, Result } from "effect";
 
+import { CodegenError } from "@uncutsql/core";
+
 import { generateCode } from "../src/api.ts";
 import type { CodegenOptions, UncutConfig } from "../src/api.ts";
 
@@ -492,4 +494,30 @@ test("partial publication reports written and pending paths and removes staging"
   );
   assert.deepEqual(readdirSync(join(f.project, "out/first")), ["first.txt"]);
   assert.deepEqual(readdirSync(join(f.project, "out/second")), []);
+});
+
+test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fails on a missing foreign-key target", async (t) => {
+  const f = await fixture(t);
+  // The CLI does not depend on @uncutsql/postgresql, so the dialect is loaded from its source.
+  const postgresql = new URL("../../postgresql/src/index.ts", import.meta.url).href;
+  f.put("desired.sql", 'CREATE TABLE "child" ("id" integer PRIMARY KEY);');
+  f.configure({ dialect: postgresql, schema: "./desired.sql" });
+
+  const { outputs } = await Effect.runPromise(f.run());
+  assert.deepEqual(
+    f.calls.filter((call) => call.startsWith("map:")),
+    ["map:primary", "map:secondary"],
+  );
+  assert.deepEqual(
+    outputs.map((output) => output.artifacts[0]?.content.split("\n").at(-1)),
+    ["primary:child", "primary:child", "secondary:child"],
+  );
+
+  f.put("desired.sql", 'CREATE TABLE "child" ("parent_id" integer REFERENCES "missing" ("id"));');
+  const callsBefore = f.calls.length;
+  const result = await Effect.runPromise(Effect.result(f.run()));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof CodegenError);
+  assert.equal(result.failure.code, "postgresql.foreign-key.missing-target");
+  assert.equal(f.calls.length, callsBefore);
 });

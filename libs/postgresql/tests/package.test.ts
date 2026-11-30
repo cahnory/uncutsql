@@ -51,8 +51,8 @@ test("the root entry point exports resolveSemanticSchema", async () => {
   assert.equal(root.resolveSemanticSchema, resolveSemanticSchema);
 });
 
-test("the dialect record has the members of ADR 0004 Decision 6", async () => {
-  const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
+test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005 resolver", async () => {
+  const { dialect, encodeMigration, lowerMigration, resolveSemanticSchema, toDatabaseSchema } =
     await import("@uncutsql/postgresql");
   assert.deepEqual(Object.keys(dialect).toSorted(), [
     "combineSchemas",
@@ -62,12 +62,13 @@ test("the dialect record has the members of ADR 0004 Decision 6", async () => {
     "lowerMigration",
     "name",
     "parse",
+    "resolveSemanticSchema",
     "supportsDropGuards",
     "toDatabaseSchema",
   ]);
   assert.equal(dialect.name, "postgresql");
   assert.equal(dialect.supportsDropGuards, true);
-  assert.equal(dialect.resolveSemanticSchema, undefined);
+  assert.equal(dialect.resolveSemanticSchema, resolveSemanticSchema);
   assert.equal(dialect.encodeMigration, encodeMigration);
   assert.equal(dialect.lowerMigration, lowerMigration);
   assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
