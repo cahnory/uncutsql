@@ -6,8 +6,24 @@ export {
   expression,
   grammar,
   postgresqlGrammar,
+  query,
   schema,
 } from "./grammar.ts";
+export type {
+  AllColumns,
+  CompoundSelect,
+  ExpressionColumn,
+  FromItem,
+  Join,
+  JoinKind,
+  OrderTerm,
+  Query,
+  QueryBody,
+  ResultColumn,
+  SelectCore,
+  SetOperator,
+  TableReference,
+} from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";

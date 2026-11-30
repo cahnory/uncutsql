@@ -7,7 +7,7 @@ import { document, make } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { assemblePostgresqlGrammar, postgresqlGrammarRules } from "../src/grammar.ts";
-import { expression, grammar, postgresqlGrammar } from "../src/index.ts";
+import { expression, grammar, postgresqlGrammar, query } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 
@@ -68,6 +68,11 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       called("postgresNames");
       return postgresqlGrammarRules.postgresNames(lexicon);
     },
+    query: (rules) => {
+      called("query");
+      // The query reads the expression through this wrapper, so its reads are counted too.
+      return postgresqlGrammarRules.query({ ...rules, expression: counted(rules.expression) });
+    },
     typeName: () => {
       called("typeName");
       return counted(postgresqlGrammarRules.typeName());
@@ -81,6 +86,7 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
     expressionFamily: 1,
     expressionMembers: 2,
     postgresNames: 1,
+    query: 1,
     typeName: 1,
   });
   const requestedAtAssembly = requested;
@@ -95,7 +101,18 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
   ];
   const codec = document(instance.expression);
   const restricted = document(instance.defaultExpression);
+  const queries = [
+    "SELECT DISTINCT t.*, a + 1 AS b FROM s.t JOIN u USING (id) LEFT JOIN v ON v.x = t.x WHERE a > 0",
+    "SELECT a, count(*) FROM t GROUP BY a HAVING count(*) > 1 UNION ALL SELECT b, 1 FROM u",
+    "SELECT a INTERSECT SELECT b EXCEPT SELECT c ORDER BY 1 DESC NULLS LAST LIMIT 1 OFFSET 2",
+  ];
+  const queryCodec = document(instance.query);
   const roundTrip = () => {
+    for (const source of queries) {
+      const value = run(queryCodec.decode(source));
+      assert.deepEqual(value, run(document(query).decode(source)), source);
+      assert.equal(run(queryCodec.encode(value)), source);
+    }
     for (const source of corpus) {
       const value = run(codec.decode(source));
       assert.deepEqual(value, run(document(expression).decode(source)), source);

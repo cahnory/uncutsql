@@ -31,6 +31,8 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { queryRule } from "./codecs/query/query.ts";
+import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeName } from "./codecs/type-name.ts";
@@ -66,6 +68,11 @@ export interface PostgresqlGrammar {
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
+  /**
+   * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
+   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions; expressions never read it.
+   */
+  readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
@@ -84,6 +91,7 @@ export interface PostgresqlGrammarRules {
   readonly expressionFamily: typeof expressionFamily;
   readonly expressionMembers: typeof postgresqlExpressionMembers;
   readonly postgresNames: typeof postgresNames;
+  readonly query: typeof queryRule;
   readonly typeName: typeof typeName;
 }
 
@@ -91,6 +99,7 @@ export const postgresqlGrammarRules: PostgresqlGrammarRules = Object.freeze({
   expressionFamily,
   expressionMembers: postgresqlExpressionMembers,
   postgresNames,
+  query: queryRule,
   typeName,
 });
 
@@ -124,6 +133,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     postgresqlStatementMembers({ createIndex, createSchema, createTable }),
   );
   const statement = statementRule(statements);
+  // Queries take the expression as a parameter; the subset has no subquery, so no knot.
+  const query = rules.query({ expression, lexicon, names });
   return Object.freeze({
     columnConstraint,
     columnConstraints,
@@ -135,6 +146,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     expression,
     lexicon: freezeLexicon(lexicon),
     names,
+    query,
     schema: schemaRule(statement),
     statement,
     statements,
@@ -156,6 +168,9 @@ export const grammar: PostgresqlGrammar = postgresqlGrammar();
 
 /** The full PostgreSQL expression of the default grammar. */
 export const expression: Codec<Expression> = grammar.expression;
+
+/** The query of the default grammar. */
+export const query: Codec<Query> = grammar.query;
 
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;

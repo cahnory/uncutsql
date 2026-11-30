@@ -1,0 +1,309 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+
+import { expression, grammar, postgresqlGrammar, query } from "../src/index.ts";
+import type { Expression, Query, QueryBody, SelectCore } from "../src/index.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+const full = document(query);
+const decode = (source: string): Query => run(full.decode(source));
+const encode = (value: Query): string => run(full.encode(value));
+
+/** decode → encode gives `expected`; the output reads back to the same AST and formats stably. */
+const roundTrip = (source: string, expected = source): Query => {
+  const value = decode(source);
+  const rendered = encode(value);
+  assert.equal(rendered, expected, source);
+  const again = decode(rendered);
+  assert.deepEqual(again, value, source);
+  assert.equal(encode(again), rendered, source);
+  const restored = JSON.parse(JSON.stringify(value)) as Query;
+  assert.deepEqual(restored, value, `${source} survives JSON`);
+  assert.equal(encode(restored), rendered, source);
+  return value;
+};
+
+const failure = (source: string): string => {
+  const result = run(Effect.result(full.decode(source)));
+  assert.ok(Result.isFailure(result), `${source} is accepted`);
+  return String(result.failure);
+};
+
+/** The source is rejected with a committed error naming `form` as unsupported. */
+const unsupported = (source: string, form: string) => {
+  const message = failure(source);
+  assert.ok(message.includes(`${form} is not supported`), `${source}: ${message}`);
+};
+
+const column = (name: string): Expression => ({ _tag: "ColumnReference", column: name });
+const core = (name: string): SelectCore => ({
+  _tag: "SelectCore",
+  columns: [{ _tag: "ExpressionColumn", expression: column(name) }],
+  distinct: false,
+});
+
+test("a SELECT core reads result columns, DISTINCT and ALL", () => {
+  roundTrip("SELECT 1");
+  roundTrip("SELECT *");
+  roundTrip("SELECT t.*, a, b + 1 AS c");
+  roundTrip("select distinct a, b", "SELECT DISTINCT a, b");
+  roundTrip("SELECT ALL a", "SELECT a");
+  roundTrip(`SELECT "T".*, "Mixed" AS "Label"`);
+  assert.deepEqual(decode("SELECT t.*, a x").body, {
+    _tag: "SelectCore",
+    columns: [
+      { _tag: "AllColumns", table: "t" },
+      { _tag: "ExpressionColumn", expression: column("a"), label: "x" },
+    ],
+    distinct: false,
+  });
+});
+
+test("labels: every key word after AS, only non-key-word or quoted names bare", () => {
+  roundTrip("SELECT a AS select, b AS from", `SELECT a AS "select", b AS "from"`);
+  roundTrip("SELECT a AS name, b AS day");
+  roundTrip('SELECT a b, c "Quoted"', `SELECT a AS b, c AS "Quoted"`);
+  roundTrip(`SELECT a "select"`, `SELECT a AS "select"`);
+  // Unreserved key words such as DAY are not bare labels in the subset; they need AS.
+  assert.ok(failure("SELECT a day").length > 0);
+  assert.ok(failure("SELECT a name").length > 0);
+  assert.ok(failure("SELECT a select").length > 0);
+});
+
+test("FROM reads tables, aliases and every join kind", () => {
+  roundTrip("SELECT a FROM t");
+  roundTrip("SELECT a FROM s.t AS x");
+  roundTrip("SELECT a FROM s.t x", "SELECT a FROM s.t AS x");
+  roundTrip("SELECT * FROM a JOIN b ON a.id = b.id");
+  roundTrip("SELECT * FROM a INNER JOIN b ON true", "SELECT * FROM a JOIN b ON TRUE");
+  roundTrip(
+    "SELECT * FROM a LEFT OUTER JOIN b USING (id)",
+    "SELECT * FROM a LEFT JOIN b USING (id)",
+  );
+  roundTrip("SELECT * FROM a RIGHT JOIN b USING (x, y)");
+  roundTrip(
+    "SELECT * FROM a FULL OUTER JOIN b ON a.x = b.x",
+    "SELECT * FROM a FULL JOIN b ON a.x = b.x",
+  );
+  roundTrip("SELECT * FROM a CROSS JOIN b");
+  const joined = roundTrip(
+    "SELECT * FROM a AS p JOIN b AS q ON p.x = q.x LEFT JOIN c USING (y) CROSS JOIN d",
+  );
+  const from = (joined.body as SelectCore).from;
+  // Joins are left associative: the last join has the others as its left side.
+  assert.equal(from?._tag, "Join");
+  if (from?._tag === "Join") {
+    assert.equal(from.kind, "CROSS");
+    assert.deepEqual(from.right, { _tag: "TableReference", table: "d" });
+    assert.equal(from.left._tag === "Join" && from.left.kind, "LEFT");
+  }
+  // ON reads a full expression; join key words end it.
+  roundTrip("SELECT * FROM a JOIN b ON a.x = b.x AND NOT a.y IS NULL JOIN c ON TRUE WHERE a.x > 0");
+});
+
+test("WHERE, GROUP BY and HAVING", () => {
+  roundTrip(
+    "select a, count(*) from t where a > 0 group by a, b + 1 having count(*) > 1",
+    "SELECT a, count(*) FROM t WHERE a > 0 GROUP BY a, b + 1 HAVING count(*) > 1",
+  );
+  roundTrip("SELECT count(DISTINCT a) FROM t HAVING count(*) > 0");
+  roundTrip("SELECT a FROM t WHERE a IN (1, 2) AND b BETWEEN 1 AND 2");
+});
+
+test("set operators: INTERSECT binds tighter, every level is left associative", () => {
+  const compound = (
+    left: QueryBody,
+    operator: "EXCEPT" | "INTERSECT" | "UNION",
+    right: QueryBody,
+    all = false,
+  ): QueryBody => ({ _tag: "CompoundSelect", all, left, operator, right });
+  const body = (source: string) => roundTrip(source).body;
+  assert.deepEqual(
+    body("SELECT a UNION SELECT b INTERSECT SELECT c"),
+    compound(core("a"), "UNION", compound(core("b"), "INTERSECT", core("c"))),
+  );
+  assert.deepEqual(
+    body("SELECT a INTERSECT SELECT b UNION ALL SELECT c"),
+    compound(compound(core("a"), "INTERSECT", core("b")), "UNION", core("c"), true),
+  );
+  assert.deepEqual(
+    body("SELECT a UNION SELECT b EXCEPT SELECT c"),
+    compound(compound(core("a"), "UNION", core("b")), "EXCEPT", core("c")),
+  );
+  assert.deepEqual(
+    body("SELECT a EXCEPT ALL SELECT b INTERSECT ALL SELECT c INTERSECT SELECT d"),
+    compound(
+      core("a"),
+      "EXCEPT",
+      compound(compound(core("b"), "INTERSECT", core("c"), true), "INTERSECT", core("d")),
+      true,
+    ),
+  );
+  // A tree that would need parentheses cannot be written.
+  const nested = (outer: "INTERSECT" | "UNION", inner: QueryBody): Query => ({
+    _tag: "Query",
+    body: compound(core("a"), outer, inner),
+  });
+  for (const value of [
+    nested("UNION", compound(core("b"), "UNION", core("c"))),
+    nested("INTERSECT", compound(core("b"), "INTERSECT", core("c"))),
+    nested("INTERSECT", compound(core("b"), "EXCEPT", core("c"))),
+    {
+      _tag: "Query",
+      body: compound(compound(core("a"), "UNION", core("b")), "INTERSECT", core("c")),
+    } as Query,
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(full.encode(value)))));
+  }
+});
+
+test("ORDER BY, LIMIT and OFFSET", () => {
+  roundTrip("SELECT a FROM t ORDER BY a");
+  roundTrip("SELECT a FROM t ORDER BY a DESC NULLS LAST, b ASC, c NULLS FIRST LIMIT 10 OFFSET 5");
+  roundTrip("SELECT a FROM t OFFSET 5 LIMIT 10", "SELECT a FROM t LIMIT 10 OFFSET 5");
+  roundTrip("SELECT a UNION SELECT b ORDER BY 1 LIMIT 1");
+  const value = decode("SELECT a UNION SELECT b ORDER BY 1 LIMIT 2 OFFSET 3");
+  assert.equal(value.body._tag, "CompoundSelect");
+  assert.equal(value.limit, "2");
+  assert.equal(value.offset, "3");
+  assert.ok(failure("SELECT a LIMIT 1 LIMIT 2").includes("a single LIMIT clause"));
+  assert.ok(failure("SELECT a OFFSET 1 OFFSET 2").includes("a single OFFSET clause"));
+  assert.ok(failure("SELECT a LIMIT 1.5").includes("an integer"));
+  assert.ok(failure("SELECT a LIMIT x").includes("an integer"));
+});
+
+test("every Out form of Decision 4 is a committed error naming the form", () => {
+  unsupported("WITH x AS (SELECT 1) SELECT * FROM x", "WITH");
+  unsupported("VALUES (1)", "VALUES");
+  unsupported("SELECT 1 UNION VALUES (1)", "VALUES");
+  unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
+  unsupported("SELECT * FROM (VALUES (1)) AS x", "a derived table");
+  unsupported("SELECT * FROM (a JOIN b ON true)", "a parenthesized join");
+  unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
+  unsupported("SELECT * FROM LATERAL f()", "LATERAL");
+  unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "LATERAL");
+  unsupported("SELECT DISTINCT ON (a) a FROM t", "DISTINCT ON");
+  unsupported("SELECT a FROM t WINDOW w AS (PARTITION BY a)", "WINDOW");
+  unsupported("SELECT a FROM t FETCH FIRST 1 ROW ONLY", "FETCH FIRST");
+  unsupported("SELECT a FROM t ORDER BY a FETCH NEXT 1 ROWS ONLY", "FETCH FIRST");
+  unsupported("SELECT a FROM t FOR UPDATE", "a locking clause");
+  unsupported("SELECT a FROM t LIMIT 1 FOR SHARE", "a locking clause");
+  unsupported("SELECT a FROM t TABLESAMPLE system (10)", "TABLESAMPLE");
+  unsupported("SELECT a FROM t AS x TABLESAMPLE bernoulli (5)", "TABLESAMPLE");
+  unsupported("SELECT a FROM t GROUP BY GROUPING SETS ((a), ())", "GROUPING SETS");
+  unsupported("SELECT a FROM t GROUP BY ROLLUP (a)", "GROUPING SETS (ROLLUP)");
+  unsupported("SELECT a FROM t GROUP BY a, CUBE (a)", "GROUPING SETS (CUBE)");
+  unsupported("SELECT a FROM t GROUP BY ()", "GROUPING SETS (an empty grouping set)");
+  unsupported("(SELECT 1)", "a parenthesized compound operand");
+  unsupported("SELECT 1 UNION (SELECT 2)", "a parenthesized compound operand");
+  // Forms beside the Out list, rejected by name too.
+  unsupported("SELECT * FROM a, b", "a comma-separated FROM list");
+  unsupported("SELECT * FROM a NATURAL JOIN b", "NATURAL JOIN");
+  unsupported("SELECT * FROM ONLY t", "ONLY");
+  unsupported("SELECT * FROM generate_series(1, 2)", "a table function");
+  unsupported("SELECT * FROM t AS x (a, b)", "a column alias list");
+  unsupported("SELECT s.t.* FROM s.t", "schema.table.*");
+  unsupported("SELECT a FROM t ORDER BY a USING <", "ORDER BY … USING");
+  unsupported("TABLE t", "TABLE");
+  unsupported("SELECT a INTO b FROM t", "SELECT INTO");
+});
+
+test("invalid queries are rejected", () => {
+  for (const source of [
+    "",
+    "SELECT",
+    "SELECT a,",
+    "SELECT a FROM",
+    "SELECT a FROM t JOIN u",
+    "SELECT a FROM t CROSS JOIN u ON true",
+    "SELECT a FROM t INNER u ON true",
+    "SELECT a FROM t WHERE",
+    "SELECT a GROUP BY",
+    "SELECT a UNION",
+    "SELECT a ORDER BY",
+    "SELECT a LIMIT",
+    "SELECT a FROM t JOIN u USING ()",
+    "CREATE TABLE t ()",
+  ]) {
+    failure(source);
+  }
+});
+
+test("subqueries stay out of expressions, in every position of a query", () => {
+  for (const source of [
+    "SELECT (SELECT 1)",
+    "SELECT a FROM t WHERE EXISTS (SELECT 1)",
+    "SELECT a FROM t WHERE a IN (SELECT b FROM u)",
+    "SELECT a FROM t JOIN u ON a = (SELECT 1)",
+    "SELECT ARRAY(SELECT 1)",
+  ]) {
+    assert.ok(failure(source).includes("a subquery is not supported"), source);
+  }
+  const result = run(Effect.result(document(expression).decode("(SELECT 1)")));
+  assert.ok(Result.isFailure(result));
+});
+
+test("query is a field of every grammar and reads alike in each", () => {
+  const other = postgresqlGrammar();
+  assert.equal(query, grammar.query);
+  assert.notEqual(other.query, grammar.query);
+  const source =
+    "SELECT a AS x FROM s.t JOIN u USING (id) UNION ALL SELECT b FROM v ORDER BY 1 DESC";
+  assert.deepEqual(run(document(other.query).decode(source)), decode(source));
+  assert.equal(run(document(other.query).encode(decode(source))), source);
+});
+
+test("encoding rejects malformed nodes", () => {
+  const bad: readonly unknown[] = [
+    { _tag: "Query", body: { ...core("a"), columns: [] } },
+    { _tag: "Query", body: core("a"), limit: "-1" },
+    { _tag: "Query", body: core("a"), orderBy: [] },
+    { _tag: "Query", body: { ...core("a"), groupBy: [] } },
+    {
+      _tag: "Query",
+      body: {
+        ...core("a"),
+        from: {
+          _tag: "Join",
+          kind: "CROSS",
+          left: { _tag: "TableReference", table: "a" },
+          on: column("x"),
+          right: { _tag: "TableReference", table: "b" },
+        },
+      },
+    },
+    {
+      _tag: "Query",
+      body: {
+        ...core("a"),
+        from: {
+          _tag: "Join",
+          kind: "LEFT",
+          left: { _tag: "TableReference", table: "a" },
+          right: { _tag: "TableReference", table: "b" },
+        },
+      },
+    },
+    {
+      _tag: "Query",
+      body: {
+        _tag: "CompoundSelect",
+        all: false,
+        left: core("a"),
+        operator: "MINUS",
+        right: core("b"),
+      },
+    },
+  ];
+  for (const value of bad) {
+    assert.ok(
+      Result.isFailure(run(Effect.result(full.encode(value as Query)))),
+      JSON.stringify(value),
+    );
+  }
+});

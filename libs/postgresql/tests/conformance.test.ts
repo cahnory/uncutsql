@@ -345,6 +345,26 @@ const postgresqlCorpus: Corpus = {
     accepted: ["a", "left", `"Quoted"`],
     rejected: ["select", "1a", "between"],
   },
+  query: {
+    accepted: [
+      "SELECT 1",
+      "select distinct t.*, a b, c + 1 as select from s.t as x left outer join u using (id)",
+      "SELECT a, count(*) FROM t CROSS JOIN u WHERE a > 0 GROUP BY a HAVING count(*) > 1",
+      "SELECT a UNION ALL SELECT b INTERSECT SELECT c EXCEPT SELECT d ORDER BY 1 DESC NULLS LAST LIMIT 10 OFFSET 2",
+      "SELECT * FROM a FULL JOIN b ON a.x = b.x RIGHT JOIN c ON TRUE OFFSET 1 LIMIT 2",
+    ],
+    rejected: [
+      "SELECT",
+      "WITH x AS (SELECT 1) SELECT 1",
+      "VALUES (1)",
+      "SELECT * FROM (SELECT 1) x",
+      "SELECT * FROM a, b",
+      "SELECT DISTINCT ON (a) a",
+      "SELECT a FROM t FOR UPDATE",
+      "SELECT 1 UNION (SELECT 2)",
+      "SELECT (SELECT 1)",
+    ],
+  },
   schema: {
     accepted: ["", ";;", `${table};\nCREATE SCHEMA s`, ...valid.map(source)],
     rejected: [

@@ -6,21 +6,38 @@ import type { Codec } from "@uncutsql/codec";
 import { expressionFamily } from "../src/codecs/expression/expression-family.ts";
 import type { ExpressionMember, ExpressionMembers } from "../src/codecs/expression/members.ts";
 import { grammar } from "../src/index.ts";
-import type { createIndex, createSchema, createTable, expression, schema } from "../src/index.ts";
 import type {
+  createIndex,
+  createSchema,
+  createTable,
+  expression,
+  query,
+  schema,
+} from "../src/index.ts";
+import type {
+  AllColumns,
   ColumnConstraint,
   ColumnDefinition,
+  CompoundSelect,
   CreateIndex,
   CreateSchema,
   CreateTable,
   Expression,
+  ExpressionColumn,
+  FromItem,
+  Join,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
+  Query,
+  QueryBody,
+  ResultColumn,
+  SelectCore,
   Statement,
   StatementMember,
   TableConstraint,
   TableElement,
+  TableReference,
 } from "../src/index.ts";
 
 type Equal<A, B> =
@@ -43,6 +60,13 @@ assertType<Equal<typeof grammar.columnConstraint, Codec<ColumnConstraint>>>();
 assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
 assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable>>();
 assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
+
+// The published query codec has the documented AST type.
+assertType<Equal<typeof query, Codec<Query>>>();
+assertType<Equal<typeof grammar.query, Codec<Query>>>();
+assertType<Equal<QueryBody, CompoundSelect | SelectCore>>();
+assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
+assertType<Equal<FromItem, Join | TableReference>>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
 assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();
