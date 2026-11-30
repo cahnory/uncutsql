@@ -44,7 +44,9 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       (InnoDB only), charset and collation options. The root entry point exports
       `createDatabase`, `createTable` and `schema`. Inline `REFERENCES`, unnamed indexes and every
       other out-of-scope form of ADR 0009 Decision 4 are named committed errors.
-- [ ] 6. DIA-10-7, native harness against a pinned MySQL 8.4 server.
+- [x] 6. DIA-10-7, native harness against a pinned MySQL 8.4.13.1: version and settings check,
+      keyword and collation tables against `INFORMATION_SCHEMA`, acceptance oracle over the
+      fixtures and formatting fidelity by catalog snapshot (`tests/native.test.ts`).
 - [ ] 7. DIA-10-8, model: databases, tables, constraints and charsets.
 - [ ] 8. DIA-10-9, indexes.
 - [ ] 9. DIA-10-10, views.

@@ -3,15 +3,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { Effect, Result } from "effect";
 import type { RowDataPacket } from "mysql2/promise";
 
+import { document } from "@uncutsql/codec";
+
+import { schema, trivia } from "../src/index.ts";
+import {
+  canonicalCharset,
+  canonicalCollation,
+  collationCharsets,
+  defaultCollations,
+} from "../src/model/charsets.ts";
+import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
+import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
 import {
   externalCluster,
@@ -116,6 +128,184 @@ native("a stopped embedded server leaves no directory behind", async () => {
   await cluster.stop();
   assert.ok(!existsSync(cluster.directory), cluster.directory);
 });
+
+// ---------------------------------------------------------------------------
+// 2. Word lists.
+
+native("INFORMATION_SCHEMA.KEYWORDS equals lexer/keywords.ts", async () => {
+  const rows = await server.withDatabase(async (client) => {
+    const [result] = await client.query<RowDataPacket[]>(
+      "SELECT WORD AS word, RESERVED AS reserved FROM INFORMATION_SCHEMA.KEYWORDS",
+    );
+    return result;
+  });
+  const wordsWith = (reserved: number) =>
+    rows
+      .filter((row) => Number(row["reserved"]) === reserved)
+      .map((row) => String(row["word"]))
+      .toSorted();
+  assert.deepEqual([...reservedKeywords].toSorted(), wordsWith(1));
+  assert.deepEqual([...nonReservedKeywords].toSorted(), wordsWith(0));
+});
+
+// ---------------------------------------------------------------------------
+// 3. Collation table.
+
+native(
+  "INFORMATION_SCHEMA collations of the subset's charsets equal model/charsets.ts",
+  async () => {
+    const charsets = Object.keys(defaultCollations);
+    const { aliases, collations, defaults } = await server.withDatabase(async (client) => {
+      const [defaultRows] = await client.query<RowDataPacket[]>(
+        `SELECT CHARACTER_SET_NAME AS charset, DEFAULT_COLLATE_NAME AS collation
+        FROM INFORMATION_SCHEMA.CHARACTER_SETS WHERE CHARACTER_SET_NAME IN (?)`,
+        [charsets],
+      );
+      const [collationRows] = await client.query<RowDataPacket[]>(
+        `SELECT COLLATION_NAME AS collation, CHARACTER_SET_NAME AS charset
+        FROM INFORMATION_SCHEMA.COLLATIONS WHERE CHARACTER_SET_NAME IN (?)`,
+        [charsets],
+      );
+      // The `utf8` alias: the charset and every `utf8_` collation name resolve to `utf8mb3`.
+      const aliasNames = Object.keys(collationCharsets)
+        .filter((name) => name.startsWith("utf8mb3_"))
+        .map((name) => `utf8_${name.slice("utf8mb3_".length)}`);
+      const [aliasRows] = await client.query<RowDataPacket[]>(
+        [
+          "SELECT 'utf8' AS name, CHARSET(CONVERT('a' USING utf8)) AS resolved",
+          ...aliasNames.map(
+            (name) => `SELECT '${name}', COLLATION(CONVERT('a' USING utf8) COLLATE ${name})`,
+          ),
+        ].join(" UNION ALL "),
+      );
+      return { aliases: aliasRows, collations: collationRows, defaults: defaultRows };
+    });
+    assert.deepEqual(
+      defaultCollations,
+      Object.fromEntries(defaults.map((row) => [row["charset"], row["collation"]])),
+    );
+    const byName = (entries: readonly (readonly [string, string])[]) =>
+      Object.fromEntries(entries.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    assert.deepEqual(
+      byName(Object.entries(collationCharsets)),
+      byName(collations.map((row) => [String(row["collation"]), String(row["charset"])])),
+    );
+    for (const row of aliases) {
+      const name = String(row["name"]);
+      const canonical = name === "utf8" ? canonicalCharset(name) : canonicalCollation(name);
+      assert.equal(canonical, row["resolved"], name);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// 4. Acceptance oracle.
+
+const fixtures = new URL("./fixtures/schema/", import.meta.url);
+const filesOf = (directory: string): readonly string[] =>
+  globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .map((file) => `${directory}/${file}`)
+    .toSorted();
+const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+
+const schemaDocument = document(schema, trivia);
+const parses = (text: string): boolean =>
+  Result.isSuccess(Effect.runSync(Effect.result(schemaDocument.decode(text))));
+const format = (text: string): string =>
+  Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
+
+const valid = filesOf("valid");
+const invalid = filesOf("rejected/invalid");
+const outOfScope = filesOf("rejected/out-of-scope");
+
+test("the fixture directories are not empty", () => {
+  assert.ok(valid.length >= 5 && invalid.length >= 5 && outOfScope.length >= 5);
+});
+
+for (const file of valid) {
+  native(`MySQL accepts ${file}`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(source(file));
+    });
+  });
+}
+
+for (const file of outOfScope) {
+  native(`MySQL accepts ${file}, which our parser rejects`, async () => {
+    assert.equal(parses(source(file)), false);
+    await server.withDatabase(async (client) => {
+      await client.query(source(file));
+    });
+  });
+}
+
+for (const file of invalid) {
+  native(`MySQL rejects ${file}`, async () => {
+    await server.withDatabase(async (client) => {
+      await assert.rejects(client.query(source(file)), (error: { sqlMessage?: unknown }) => {
+        assert.equal(typeof error.sqlMessage, "string");
+        return true;
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 5. Formatting fidelity.
+
+/** Runs `text` on a fresh database and snapshots it with every database `text` created. */
+const snapshot = (text: string) =>
+  server.withDatabase(async (client) => {
+    const [before] = await client.query<RowDataPacket[]>("SHOW DATABASES");
+    const existing = new Set(before.map((row) => String(Object.values(row)[0])));
+    await client.query(text);
+    const [after] = await client.query<RowDataPacket[]>("SHOW DATABASES");
+    const created = after
+      .map((row) => String(Object.values(row)[0]))
+      .filter((name) => !existing.has(name));
+    return catalogSnapshot(client, created);
+  });
+
+native("catalog snapshots tell apart schemas that differ in any compared part", async () => {
+  const base = `CREATE DATABASE uncutsql_snapshot_d CHARACTER SET latin1;
+    CREATE TABLE p (id INT PRIMARY KEY);
+    CREATE TABLE t (a INT NOT NULL AUTO_INCREMENT, b VARCHAR(10) COLLATE utf8mb4_bin DEFAULT 'x',
+      c INT AS (d + 1) VIRTUAL, d INT, PRIMARY KEY (a), UNIQUE KEY k (b(4), c DESC),
+      INDEX e ((d * 2)), CONSTRAINT f FOREIGN KEY (d) REFERENCES p (id) ON DELETE CASCADE,
+      CHECK (b <> '')) ENGINE = InnoDB;
+    CREATE VIEW v AS SELECT a FROM t WHERE a > 1`;
+  const reference = await snapshot(base);
+  assert.deepEqual(await snapshot(base), reference);
+  assert.ok(reference.schemata.some((row) => row["name"] === defaultDatabase));
+  assert.equal(reference.views.length, 1);
+  for (const [from, to] of [
+    ["CHARACTER SET latin1", "CHARACTER SET ascii"],
+    ["uncutsql_snapshot_d", "uncutsql_snapshot_e"],
+    ["a INT NOT NULL", "a BIGINT NOT NULL"],
+    ["utf8mb4_bin", "utf8mb4_general_ci"],
+    ["'x'", "'y'"],
+    ["(d + 1)", "(d + 2)"],
+    ["b(4)", "b(5)"],
+    ["c DESC", "c"],
+    ["UNIQUE KEY k", "UNIQUE KEY j"],
+    ["(d * 2)", "(d * 3)"],
+    ["ON DELETE CASCADE", "ON DELETE SET NULL"],
+    ["b <> ''", "b <> 'z'"],
+    ["ENGINE = InnoDB", "ENGINE = InnoDB COLLATE latin1_bin"],
+    ["a > 1", "a > 2"],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+for (const file of valid) {
+  native(`${file} and its formatted form give equal catalogs`, async () => {
+    const original = source(file);
+    const before = await snapshot(original);
+    assert.ok(before.tables.length + before.schemata.length > 1, `${file} creates objects`);
+    assert.deepEqual(await snapshot(format(original)), before);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Configuration: the environment switches and the errors of a missing server.

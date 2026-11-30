@@ -234,9 +234,15 @@ export const startEmbedded = async (options: EmbeddedOptions = {}): Promise<Clus
       } catch {
         running.kill("SIGTERM");
       }
-      const timeout = sleep(30_000).then(() => running.kill("SIGKILL"));
+      // An abortable timer, so that a prompt exit does not keep the process alive for 30 s.
+      const timer = new AbortController();
+      const timeout = sleep(30_000, undefined, { signal: timer.signal }).then(
+        () => running.kill("SIGKILL"),
+        () => undefined,
+      );
       await Promise.race([exited, timeout]);
       await exited;
+      timer.abort();
       await remove();
     },
   };

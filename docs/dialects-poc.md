@@ -782,16 +782,34 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         38,981 | 22,860 |     0.52 s |
 
-### DIA-10-7 native harness
+### DIA-10-7: native harness
 
-**Files.** `libs/mysql/tests/native/download.ts` (pinned archive, SHA-256 check, cache), `tests/native/server.ts` (environment rules, embedded and external servers) and `tests/native.test.ts` (native checks and unit tests of the configuration and downloader). `mysql2` 3.24.6 is a test-only devDependency; `src/` imports no MySQL client. The package export `./native-testing` points at `tests/native/server.ts`.
+**Files.** `libs/mysql/tests/native/download.ts` (pinned archive, SHA-256 check, cache), `tests/native/server.ts` (environment rules, embedded and external servers), `tests/native/catalog.ts` (`INFORMATION_SCHEMA` snapshot) and `tests/native.test.ts` (native checks and unit tests of the configuration and downloader). `mysql2` 3.24.6 is a test-only devDependency; `src/` imports no MySQL client. The package export `./native-testing` points at `tests/native/server.ts`.
 
 **Measurements** (macOS 26, arm64):
 
 - Archive: 165,361,031 bytes, SHA-256 checked before extraction (its MD5 matches the published value).
 - Cache: `$TMPDIR/uncutsql-mysql/8.4.13.1-darwin-arm64`, reused without network access on later runs.
-- Embedded startup (`startupMs`), cached tree: 2,019 ms.
+- Embedded startup (`startupMs`, download, extraction, `--initialize-insecure` and first connection): 8,868 ms on the first run with an empty cache, 1,989 to 2,038 ms with the cached tree.
 - `@@lower_case_table_names`: 2.
 - TCP listener and X plugin: off (`skip_networking` = 1, no active `mysqlx` plugin).
+- Native suite (`node --test tests/native.test.ts` from `libs/mysql`, cached tree): 69 tests in 6.4 s. It took 36 s before `stop()` cancelled its 30 s kill timer, which kept the process alive after a prompt exit.
 
-**Native items.** Item 1 asserts `VERSION()` = `serverVersion` ('8.4.13') and the Decision 1 settings. Items 2 to 6 (keywords, collations, acceptance, formatting, model fidelity) are DIA-10-7-c.
+**Native items.** Item 1 asserts `VERSION()` = `serverVersion` ('8.4.13') and the Decision 1 settings. Item 2 compares `INFORMATION_SCHEMA.KEYWORDS` with both keyword arrays. Item 3 compares `CHARACTER_SETS` and `COLLATIONS`, restricted to `ascii`, `latin1`, `utf8mb3` and `utf8mb4`, with `defaultCollations` and `collationCharsets`, and checks that the `utf8` alias and every `utf8_…` collation name resolve as `canonicalCharset`/`canonicalCollation` do. Item 4 runs every fixture: valid and out-of-scope files execute, `rejected/invalid` files fail, and out-of-scope files stay rejected by the parser. Item 5 compares the snapshot of each valid fixture with that of its formatted form, each on a fresh database. Model fidelity (item 6) waits for the model (DIA-10-8).
+
+**Catalog snapshot.** `catalogSnapshot(client, databases)` reads `SCHEMATA`, `TABLES`, `COLUMNS`, `STATISTICS`, `TABLE_CONSTRAINTS`, `KEY_COLUMN_USAGE`, `REFERENTIAL_CONSTRAINTS`, `CHECK_CONSTRAINTS` and `VIEWS` for the per-check database and the databases the fixture created. Every occurrence of the per-check database name in a value becomes `<default>`, and rows are sorted by their JSON text. A test checks that the snapshot is stable across runs and changes with each compared part.
+
+**Corrections from the server.**
+
+- `keywords.ts`: `OJ` and `SOURCE_CONNECTION_AUTO_FAILOVER` added as non-reserved. The reserved list matched.
+- `charsets.ts`: none; the 127 collations, their charsets and the four default collations match.
+- `valid/empty-statements.sql`: MySQL rejects an empty statement before or between statements (`;` first: "Query was empty"; `;;` mid-document: ER_PARSE_ERROR) and accepts trailing ones. The fixture keeps only trailing empty statements; the parser still accepts the other positions (`tests/create-table.test.ts`).
+- `rejected/invalid/set-default.sql` moved to `rejected/out-of-scope/`: InnoDB 8.4.13 accepts `ON DELETE SET DEFAULT` and stores it (`DELETE_RULE = 'SET DEFAULT'`, no warning), contrary to the manual and ADR 0009 Decision 4. The parser's named error still says "InnoDB rejects it"; correcting that message and the ADR is left to a later slice.
+
+Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` files.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         45,150 | 26,632 |     0.65 s |
