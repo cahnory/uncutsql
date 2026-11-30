@@ -150,6 +150,24 @@ test("values the subset cannot write fail as fromDatabaseSchema refuses them", (
   assert.ok(Result.isFailure(result) && result.failure instanceof EncodeError);
 });
 
+test("core's default baseline { tables: [] } lowers as the empty database, up and down", () => {
+  const baseline: DatabaseSchema = { tables: [] };
+  const model = modelOf("CREATE DATABASE d; CREATE TABLE d.t (a INT); CREATE TABLE u (b INT)");
+  const up = upMigration(baseline, model);
+  assert.equal(
+    Effect.runSync(Effect.flatMap(lowerMigration(up, baseline, model), encodeMigration)),
+    migrationScript(modelOf(""), model),
+  );
+  const down = upMigration(model, baseline, {
+    "d.t": { action: "drop" },
+    u: { action: "drop" },
+  });
+  assert.ok(Result.isSuccess(lower(down, model, baseline)));
+  // A model with tables still declares its namespaces.
+  const { namespaces: _, ...undeclared } = model;
+  assert.ok(Result.isFailure(lower(up, baseline, undeclared)));
+});
+
 // ---------------------------------------------------------------------------
 // Ordering (Decision 2) for whole-object statements.
 

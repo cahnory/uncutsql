@@ -52,14 +52,16 @@ test("the dialect exposes its native test harness in development exports only", 
   assert.ok(!dialect.files.includes("tests"));
 });
 
-test("the entry point exports the error, the connection checks and the script protocol", async () => {
+test("the entry point exports the executor, the error, the checks and the script protocol", async () => {
   const driver = await import("@uncutsql/mysql-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "MysqlExecutionError",
+    "applyMigrations",
     "catalogFingerprint",
     "checkNameCase",
     "checkScript",
     "checkServerVersion",
+    "executor",
     "fingerprintDifferences",
     "historyTables",
     "inspectDatabase",
@@ -69,10 +71,19 @@ test("the entry point exports the error, the connection checks and the script pr
     "passwordVariable",
     "redactMessage",
     "redactTarget",
+    "rollbackMigration",
     "sessionSqlMode",
     "sessionStatements",
     "splitScript",
   ]);
+  // No adopt, compact or extract (ADR 0010, "Execution loop and executor operations").
+  assert.deepEqual(Object.keys(driver.executor).toSorted(), [
+    "apply",
+    "checkpoint",
+    "dialect",
+    "rollback",
+  ]);
+  assert.equal(driver.executor.dialect, "mysql");
   const error = new driver.MysqlExecutionError({
     appliedIds: [1],
     message: "failed",

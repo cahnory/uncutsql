@@ -450,6 +450,12 @@ const foreignKeySyntax = (
     return element as ForeignKeyElement;
   });
 
+/** A model without namespaces, tables or views as the empty MySQL model; others unchanged. */
+const emptyBaseline = (model: DatabaseSchema): DatabaseSchema =>
+  model.namespaces === undefined && model.tables.length === 0 && !model.views?.length
+    ? { ...model, namespaces: [] }
+    : model;
+
 /**
  * Lowers caller-approved logical procedures to a physical plan in the execution order of
  * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
@@ -500,9 +506,10 @@ export const lowerMigration = (
     if (early.length) {
       return yield* fail(early);
     }
-    // Lowering refuses exactly what materialization refuses.
-    yield* fromDatabaseSchema(before);
-    yield* fromDatabaseSchema(after);
+    // Lowering refuses exactly what materialization refuses. Core's default baseline
+    // `{ tables: [] }` is the empty database (ADR 0010 Decision 6).
+    yield* fromDatabaseSchema(emptyBaseline(before));
+    yield* fromDatabaseSchema(emptyBaseline(after));
     const derived: MigrationDiagnostic[] = [
       ...longDerivedNames(after).map((issue): MigrationDiagnostic => ({
         code: "DerivedNameTooLong",

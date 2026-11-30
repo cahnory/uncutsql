@@ -3,14 +3,34 @@
 // in its own process). `UNCUTSQL_MYSQL=off` skips them with their reason; `UNCUTSQL_MYSQL_URL`
 // selects an external server.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { Effect } from "effect";
 import type { Connection } from "mysql2/promise";
 
-import type { DatabaseSchema } from "@uncutsql/core";
-import { canonicalDatabaseSchema, dialect, toDatabaseSchema } from "@uncutsql/mysql";
+import { migrationConformance } from "@uncutsql/conformance";
+import type { NativeTargets } from "@uncutsql/conformance";
+import {
+  diffDatabases,
+  planDatabaseMigration,
+  planDownMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type {
+  DatabaseMigration,
+  DatabaseSchema,
+  MigrationCheckpoint,
+  MigrationSource,
+} from "@uncutsql/core";
+import {
+  canonicalDatabaseSchema,
+  dialect,
+  fromDatabaseSchema,
+  toDatabaseSchema,
+} from "@uncutsql/mysql";
 import { schemas } from "@uncutsql/mysql/conformance";
 import { nativeServer, serverVersion } from "@uncutsql/mysql/native-testing";
 
@@ -25,6 +45,9 @@ import {
   verifyServerVersion,
 } from "../src/connection.ts";
 import type { MysqlConnection, MysqlSession } from "../src/connection.ts";
+import { MysqlExecutionError } from "../src/error.ts";
+import { lockMessage, lockName } from "../src/history.ts";
+import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
 
 const server = nativeServer();
@@ -334,5 +357,465 @@ native(`per-statement inspection time on ${largest.file}`, async (t) => {
         `${label}: median ${sorted[Math.floor(sorted.length / 2)]!.toFixed(2)} ms over ${sorted.length}`,
       );
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Execution: history and progress tables, the lock, apply, checkpoint and rollback (DIA-10-26).
+
+const targets: NativeTargets = { skip: server.skip, withTarget: server.withTarget };
+
+migrationConformance("MySQL", { dialect, executor, fromDatabaseSchema, schemas, targets });
+
+const encode = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) =>
+  Effect.runSync(
+    Effect.flatMap(dialect.lowerMigration(migration, before, after), dialect.encodeMigration),
+  );
+
+/** The up migration between two models, every removal answered `drop`. */
+const upMigration = (before: DatabaseSchema, after: DatabaseSchema): DatabaseMigration =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const pending = yield* prepareMigrationDecisions(before, after);
+      const supplied = {
+        ...pending,
+        decisions: pending.decisions.map((decision) => ({
+          ...decision,
+          resolution: { action: "drop" as const },
+        })),
+      };
+      const { diff } = yield* resolveMigrationDecisions(before, after, supplied);
+      return planDatabaseMigration(diff);
+    }),
+  );
+
+/** Migration files 1…n from the empty database through each schema, with down SQL. */
+const migrationFiles = (steps: readonly string[]) => {
+  const models = [{ tables: [] } as DatabaseSchema, ...steps.map(modelOf)];
+  const files = steps.map((_, index): MigrationSource => {
+    const before = models[index]!;
+    const after = models[index + 1]!;
+    const up = upMigration(before, after);
+    const sql = encode(up, before, after);
+    const downPlan = planDownMigration(up);
+    return {
+      down:
+        typeof downPlan === "string"
+          ? { reason: downPlan }
+          : { sql: encode(downPlan, after, before) },
+      id: index + 1,
+      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
+      sql,
+    };
+  });
+  return { files, models };
+};
+
+class VerifyError extends Error {}
+
+/** A verifier with the CLI's shape: any structural difference fails with the stage. */
+const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
+  Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
+    diff.changes.length
+      ? Effect.fail(new VerifyError(`Database schema differs (${stage}): ${diff.changes.length}`))
+      : Effect.void,
+  );
+
+const apply = (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+  start?: MigrationCheckpoint,
+) => Effect.runPromise(applyMigrations(target, files, desired, verify, start));
+
+const applyFailure = async (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+  start?: MigrationCheckpoint,
+) => {
+  const error = await Effect.runPromise(
+    Effect.flip(applyMigrations(target, files, desired, verify, start)),
+  );
+  // The driver reports every failure, the verifier's included, as its own error.
+  assert.ok(error instanceof MysqlExecutionError, String(error));
+  return error;
+};
+
+const checkpointOf = (target: string) => Effect.runPromise(executor.checkpoint(target));
+
+type Rows = Record<string, unknown>[];
+
+const rowsOf = async (client: Connection, sql: string): Promise<Rows> =>
+  (await client.query(sql))[0] as Rows;
+
+const historyRows = (client: Connection) =>
+  rowsOf(
+    client,
+    "SELECT id, sha256, dialect, format_version, database_json, catalog_json, server_version, applied_at FROM __uncutsql_migrations ORDER BY id",
+  );
+
+const tableExists = async (client: Connection, name: string) =>
+  (
+    await rowsOf(
+      client,
+      `SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${name}'`,
+    )
+  )[0]!["n"] === 1;
+
+/** Runs `body` with a harness client on a fresh database and that database's driver target. */
+const withTarget = <A>(body: (client: Connection, target: string) => Promise<A>): Promise<A> =>
+  server.withDatabase(async (client) => {
+    const [row] = await rowsOf(client, "SELECT DATABASE() AS db");
+    return body(client, await server.target(String(row!["db"])));
+  });
+
+/** The canonical live model and fingerprint of the harness client's database. */
+const read = async (client: Connection, databases: readonly string[] = []) => {
+  const session = await sessionOf(client);
+  const live = await Effect.runPromise(inspectDatabase(session, databases));
+  const fingerprint = await Effect.runPromise(catalogFingerprint(session, databases));
+  return { fingerprint, live };
+};
+
+const steps = [
+  "CREATE TABLE t (a INT NOT NULL PRIMARY KEY DEFAULT 1)",
+  "CREATE TABLE t (a INT NOT NULL PRIMARY KEY DEFAULT 1); CREATE DATABASE app; CREATE TABLE app.u (b VARCHAR(20))",
+  `CREATE TABLE t (a INT NOT NULL PRIMARY KEY DEFAULT 1, c TEXT); CREATE DATABASE app;
+   CREATE TABLE app.u (b VARCHAR(20)); CREATE INDEX u_b ON app.u (b); CREATE VIEW app.v AS SELECT b FROM app.u`,
+];
+
+test("apply refuses reserved desired names and invalid files before connecting", async () => {
+  const reserved = modelOf("CREATE TABLE __uncutsql_other (a INT)");
+  const target = "mysql://nobody@localhost:1/none";
+  const error = await applyFailure(target, [], reserved);
+  assert.match(error.message, /reserves names starting with __uncutsql_/);
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  const tampered = [{ ...files[0]!, sql: `${files[0]!.sql}\n` }];
+  const invalid = await applyFailure(target, tampered, models[1]!);
+  assert.equal(invalid.message, "Invalid migration IDs, SQL or checksums");
+});
+
+test("the executor has apply, checkpoint, rollback and the dialect only", () => {
+  assert.deepEqual(Object.keys(executor).toSorted(), [
+    "apply",
+    "checkpoint",
+    "dialect",
+    "rollback",
+  ]);
+  assert.equal(executor.dialect, "mysql");
+});
+
+native(
+  "apply creates both tables, records history, resumes from a checkpoint and no-ops",
+  async () => {
+    const { files, models } = migrationFiles(steps);
+    await withTarget(async (client, target) => {
+      // A read-only checkpoint never creates the tables.
+      assert.deepEqual(await checkpointOf(target), { id: 0, sha256: null });
+      assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
+      assert.equal(await tableExists(client, "__uncutsql_progress"), false);
+
+      assert.deepEqual(await apply(target, files.slice(0, 1), models[1]!), {
+        appliedIds: [1],
+        lastAppliedId: 1,
+      });
+      assert.equal(await tableExists(client, "__uncutsql_progress"), true);
+      const first = await checkpointOf(target);
+      assert.deepEqual(first, { id: 1, sha256: files[0]!.sha256 });
+      assert.deepEqual(await apply(target, files.slice(1), models[3]!, first), {
+        appliedIds: [2, 3],
+        lastAppliedId: 3,
+      });
+      assert.deepEqual(await apply(target, files, models[3]!), {
+        appliedIds: [],
+        lastAppliedId: 3,
+      });
+
+      const rows = await historyRows(client);
+      assert.deepEqual(
+        rows.map((row) => [row["id"], row["sha256"], row["dialect"], row["format_version"]]),
+        files.map((file) => [file.id, file.sha256, "mysql", 1]),
+      );
+      const live = await read(client, ["app"]);
+      const tip = rows.at(-1)!;
+      assert.deepEqual(JSON.parse(String(tip["database_json"])), live.live.schema);
+      assert.deepEqual(JSON.parse(String(tip["catalog_json"])), live.fingerprint);
+      assert.equal(tip["server_version"], serverVersion);
+      assert.ok(tip["applied_at"] instanceof Date);
+      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(models[3]!, live.live.defaults));
+      assert.deepEqual(await rowsOf(client, "SELECT * FROM __uncutsql_progress"), []);
+    });
+  },
+);
+
+const historyDdl = `CREATE TABLE __uncutsql_migrations (
+  id INT NOT NULL PRIMARY KEY CHECK (id > 0),
+  sha256 CHAR(64) NOT NULL,
+  dialect VARCHAR(64) NOT NULL,
+  format_version INT NOT NULL,
+  database_json LONGTEXT NOT NULL,
+  catalog_json LONGTEXT NOT NULL,
+  server_version VARCHAR(64) NOT NULL,
+  applied_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`;
+
+const progressDdl = `CREATE TABLE __uncutsql_progress (
+  id INT NOT NULL PRIMARY KEY,
+  sha256 CHAR(64) NOT NULL,
+  direction VARCHAR(4) NOT NULL,
+  statements_total INT NOT NULL,
+  statements_done INT NOT NULL,
+  database_json LONGTEXT NOT NULL,
+  catalog_json LONGTEXT NOT NULL,
+  last_error TEXT NULL,
+  updated_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`;
+
+native("the history and progress tables are validated; malformed ones are rejected", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  const cases: readonly (readonly [string, RegExp])[] = [
+    [
+      "CREATE VIEW __uncutsql_migrations AS SELECT 1 AS id",
+      /^The reserved applied-history name __uncutsql_migrations is not a table$/,
+    ],
+    [
+      historyDdl.replace(",\n  applied_at DATETIME(6) NOT NULL", ""),
+      /^Unrecognized applied-history table format$/,
+    ],
+    [historyDdl.replace("DATETIME(6)", "DATETIME"), /^Unrecognized applied-history table format$/],
+    [
+      historyDdl.replace("COLLATE=utf8mb4_bin", "COLLATE=utf8mb4_0900_ai_ci"),
+      /^Unrecognized applied-history table format$/,
+    ],
+    [
+      progressDdl.replace("last_error TEXT NULL", "last_error TEXT NOT NULL"),
+      /^Unrecognized migration-progress table format$/,
+    ],
+    [
+      "CREATE VIEW __uncutsql_progress AS SELECT 1 AS id",
+      /^The reserved migration-progress name __uncutsql_progress is not a table$/,
+    ],
+  ];
+  for (const [setup, message] of cases) {
+    await withTarget(async (client, target) => {
+      await client.query(setup);
+      assert.match((await applyFailure(target, files, models[1]!)).message, message, setup);
+      assert.match(
+        (await Effect.runPromise(Effect.flip(executor.checkpoint(target)))).message,
+        message,
+      );
+    });
+  }
+  // Tables created as the driver creates them are accepted.
+  await withTarget(async (client, target) => {
+    await client.query(historyDdl);
+    await client.query(progressDdl);
+    assert.deepEqual(await checkpointOf(target), { id: 0, sha256: null });
+    assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, [1]);
+  });
+  for (const update of ["dialect = 'postgresql'", "format_version = 2", "sha256 = 'x'"]) {
+    await withTarget(async (client, target) => {
+      await apply(target, files, models[1]!);
+      await client.query(`UPDATE __uncutsql_migrations SET ${update}`);
+      assert.match(
+        (await applyFailure(target, files, models[1]!)).message,
+        /^Applied migration history is not a matching prefix/,
+        update,
+      );
+    });
+  }
+});
+
+native("a failing statement names it, and earlier files stay committed", async () => {
+  const { files, models } = migrationFiles([
+    "CREATE TABLE t (a INT)",
+    "CREATE TABLE t (a INT); CREATE TABLE u (b INT)",
+    "CREATE TABLE t (a INT, CONSTRAINT positive CHECK (a > 0)); CREATE TABLE u (b INT); CREATE TABLE w (c INT)",
+  ]);
+  await withTarget(async (client, target) => {
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("INSERT INTO t VALUES (-1)");
+    const error = await applyFailure(target, files, models[3]!);
+    assert.match(
+      error.message,
+      /^Migration 3 stopped at statement \d of 2 \(ALTER TABLE `?t`? ADD/,
+    );
+    assert.match(error.message, /Check constraint 'positive' is violated/);
+    assert.match(error.message, /; migrations 2 were committed before this failure$/);
+    assert.equal(error.migrationId, 3);
+    assert.deepEqual(error.appliedIds, [2]);
+    assert.equal(error.statementCount, 2);
+    assert.ok(error.statementNumber !== undefined);
+    assert.equal(await tableExists(client, "u"), true);
+    assert.deepEqual(await checkpointOf(target), { id: 2, sha256: files[1]!.sha256 });
+    // Nothing of file 3 is recorded; its progress row holds the error.
+    const [progress] = await rowsOf(
+      client,
+      "SELECT id, direction, statements_done, statements_total, last_error FROM __uncutsql_progress",
+    );
+    assert.equal(progress!["id"], 3);
+    assert.equal(progress!["direction"], "up");
+    assert.equal(progress!["statements_done"], error.statementNumber! - 1);
+    assert.match(String(progress!["last_error"]), /Check constraint 'positive' is violated/);
+    // An existing progress row stops the next run (resumption comes with DIA-10-27).
+    await client.query("DELETE FROM t");
+    assert.match(
+      (await applyFailure(target, files, models[3]!)).message,
+      /^Migration 3 has an unfinished up run \(statement \d of 2 done\); resumption is not implemented$/,
+    );
+    assert.deepEqual(await checkpointOf(target), { id: 2, sha256: files[1]!.sha256 });
+  });
+});
+
+native("rollback undoes the latest migration, down to the empty database", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 2));
+  await withTarget(async (client, target) => {
+    const empty = await read(client, ["app"]);
+    await apply(target, files, models[2]!);
+    const rollback = async (start: MigrationCheckpoint, file: MigrationSource) =>
+      Effect.runPromise(rollbackMigration(target, [file], models[0]!, verify, start));
+    assert.deepEqual(await rollback(await checkpointOf(target), files[1]!), {
+      appliedIds: [],
+      lastAppliedId: 1,
+      rolledBackId: 2,
+    });
+    const middle = await read(client, ["app"]);
+    assert.deepEqual(middle.live.schema, canonicalDatabaseSchema(models[1]!, middle.live.defaults));
+    assert.deepEqual(await rollback(await checkpointOf(target), files[0]!), {
+      appliedIds: [],
+      lastAppliedId: 0,
+      rolledBackId: 1,
+    });
+    assert.deepEqual(await read(client, ["app"]), empty);
+    assert.deepEqual(await checkpointOf(target), { id: 0, sha256: null });
+    assert.deepEqual(await historyRows(client), []);
+    assert.deepEqual(await rowsOf(client, "SELECT * FROM __uncutsql_progress"), []);
+  });
+});
+
+native(
+  "drift: structural through verifySchema, expression-only through the fingerprint",
+  async () => {
+    const { files, models } = migrationFiles(steps.slice(0, 2));
+    await withTarget(async (client, target) => {
+      await apply(target, files.slice(0, 1), models[1]!);
+      await client.query("ALTER TABLE t ADD COLUMN extra INT");
+      const structural = await applyFailure(target, files, models[2]!);
+      assert.equal(structural.message, "Database schema differs (applied): 1");
+      await client.query("ALTER TABLE t DROP COLUMN extra");
+      await client.query("ALTER TABLE t ALTER COLUMN a SET DEFAULT 2");
+      const expression = await applyFailure(target, files, models[2]!);
+      assert.equal(
+        expression.message,
+        `Database catalog differs from the last applied migration: default ${defaultDatabase}.t.a`,
+      );
+      await client.query("UPDATE __uncutsql_migrations SET server_version = '8.4.0'");
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        `Database catalog differs from the last applied migration: default ${defaultDatabase}.t.a. The server changed from MySQL 8.4.0 to ${serverVersion}: a server upgrade can change catalog text without a schema change`,
+      );
+      assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
+    });
+  },
+);
+
+native("an untracked nonempty database is refused", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 2));
+  const refusal =
+    "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for MySQL)";
+  for (const setup of ["CREATE TABLE x (a INT)", "CREATE VIEW x AS SELECT 1 AS one"]) {
+    await withTarget(async (client, target) => {
+      await client.query(setup);
+      assert.equal((await applyFailure(target, files, models[2]!)).message, refusal);
+      assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
+      assert.equal(await tableExists(client, "__uncutsql_progress"), false);
+    });
+  }
+  // A declared database that already exists.
+  await withTarget(async (client, target) => {
+    await client.query("CREATE DATABASE app");
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "uncutsql creates the databases it declares; app already exists",
+    );
+    assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
+  });
+  // A declared database equal to the connection's database.
+  await withTarget(async (client, target) => {
+    const [row] = await rowsOf(client, "SELECT DATABASE() AS db");
+    const own = String(row!["db"]);
+    const model = modelOf(`CREATE DATABASE ${own}`);
+    const file = migrationFiles([`CREATE DATABASE ${own}`]).files;
+    assert.equal(
+      (await applyFailure(target, file, model)).message,
+      `uncutsql creates the databases it declares; ${own} already exists`,
+    );
+  });
+});
+
+native(
+  "a migration with a backslash in a default applies under a global sql_mode with ANSI_QUOTES and NO_BACKSLASH_ESCAPES",
+  async () => {
+    const schema = String.raw`CREATE TABLE t (a VARCHAR(10) NOT NULL DEFAULT 'a\\b''c')`;
+    const { files, models } = migrationFiles([schema]);
+    await withGlobals(
+      ["sql_mode"],
+      "SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES')",
+      () =>
+        withTarget(async (client, target) => {
+          assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, [1]);
+          const [row] = await rowsOf(
+            client,
+            "SELECT COLUMN_DEFAULT AS dflt FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't'",
+          );
+          assert.equal(row!["dflt"], String.raw`a\b'c`);
+          // The no-op run verifies the recorded fingerprint and the desired model again.
+          assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, []);
+        }),
+    );
+  },
+);
+
+native("two concurrent applies record each migration once", async () => {
+  const { files, models } = migrationFiles(steps);
+  await withTarget(async (client, target) => {
+    const results = await Promise.all([
+      apply(target, files, models[3]!),
+      apply(target, files, models[3]!),
+    ]);
+    assert.deepEqual(
+      results.flatMap((result) => result.appliedIds).toSorted(),
+      files.map((file) => file.id),
+    );
+    assert.deepEqual(
+      results.map((result) => result.lastAppliedId),
+      [3, 3],
+    );
+    assert.deepEqual(
+      (await historyRows(client)).map((row) => row["id"]),
+      [1, 2, 3],
+    );
+  });
+});
+
+native("GET_LOCK times out against a held migration lock", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withTarget(async (client, target) => {
+    const [row] = await rowsOf(
+      client,
+      "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lctn",
+    );
+    const database = String(row!["db"]);
+    const name = lockName(database, Number(row!["lctn"]));
+    assert.match(name, /^uncutsql:[0-9a-f]{32}$/);
+    const [held] = await rowsOf(client, `SELECT GET_LOCK('${name}', 0) AS held`);
+    assert.equal(held!["held"], 1);
+    const started = performance.now();
+    assert.equal((await applyFailure(target, files, models[1]!)).message, lockMessage(database));
+    assert.ok(performance.now() - started >= 4500, "GET_LOCK waited about 5 s");
+    assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
+    await client.query(`SELECT RELEASE_LOCK('${name}')`);
+    assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, [1]);
   });
 });

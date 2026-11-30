@@ -1091,6 +1091,35 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | `libs/mysql`        |         69,313 | 45,474 |     0.96 s |
 | `libs/mysql-driver` |         59,631 | 32,676 |     0.81 s |
 
+### DIA-10-26: execution
+
+**Files.** `libs/mysql-driver/src/history.ts` (new), `src/index.ts`, `tests/native.test.ts`, `tests/package.test.ts`, `README.md`; `libs/mysql/src/migration/lower.ts` and `tests/migration.test.ts`.
+
+**Dialect fix.** `lowerMigration` refused core's default baseline `{ tables: [] }` (no `namespaces`) through `fromDatabaseSchema`, so the conformance harness and the CLI's first migration could not be lowered, contrary to Decision 6. Lowering now reads a model without namespaces, tables or views as the empty model; a model with tables and no namespaces is still refused.
+
+**Decisions within the ADR.**
+
+- Each loop iteration reads the history, rechecks the tip with `continuesRun`, then refuses a progress row ("Migration n has an unfinished up run (statement c of t done); resumption is not implemented"), as Decision 3 orders them.
+- On a run without history, tables or views in the connection's database give the "Refusing to apply to a nonempty database…" message, and a declared database that exists or equals the connection's database gives "uncutsql creates the databases it declares; d already exists".
+- Both tables are created (`IF NOT EXISTS`, then validated) just before the first file executes. Validation checks `TABLE_TYPE`, and per column the name, `COLUMN_TYPE`, nullability, no default, `EXTRA` or generation, `PRI` on `id` only and `utf8mb4_bin` text. `readHistory` validates the progress table too.
+- A statement error records `last_error` in the progress row and fails with "Migration n stopped at statement k of t (excerpt): cause", `statementNumber` and `statementCount`; a verification failure after the last statement records it too. The full Decision 3 message comes with resumption.
+- A server version change reads ". The server changed from MySQL a to b: a server upgrade can change catalog text without a schema change".
+- Rollback verifies against the previous history snapshot and fingerprint, as PostgreSQL does. `checkNameCase` runs on the desired database, table and view names.
+- History and progress values are inlined with `quoteString`, as the session has backslash escapes on; JSON text contains no control characters.
+
+**Native.** On MySQL 8.4.13, 60 native tests pass, including 14 `migrationConformance` tests (13 fixtures, up, teardown, re-apply and rollback) at 90–215 ms each. The `GET_LOCK` test waits 5.08 s against a held lock.
+
+**Run time.** `node --test tests/native.test.ts` in `libs/mysql-driver`: 11.5 s wall time, embedded server, darwin-arm64, of which about 1.8 s server start and 5.1 s the lock timeout.
+
+**Commands.** `pnpm --filter @uncutsql/mysql-driver check` (81 tests); `pnpm --filter @uncutsql/mysql exec node --test tests/migration.test.ts`.
+
+**Type cost.** Command as in DIA-10-2.
+
+| Project             | Instantiations |  Types | Check time |
+| ------------------- | -------------: | -----: | ---------: |
+| `libs/mysql`        |         69,330 | 45,497 |     0.93 s |
+| `libs/mysql-driver` |         63,639 | 34,336 |     0.81 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types

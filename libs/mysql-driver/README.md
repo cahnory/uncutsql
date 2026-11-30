@@ -6,12 +6,38 @@ driver.
 
 ## Scope
 
-This version holds the connection, script and introspection layers. The entry point exports
-`MysqlExecutionError`, `parseTarget`, `redactTarget`, `redactMessage`, the session and version
-checks, `checkNameCase`, `splitScript`, `checkScript`, `inspectDatabase`, `parseColumnType`,
-`historyTables`, `catalogFingerprint` and `fingerprintDifferences`. `executor`,
-`applyMigrations` and `rollbackMigration` come in a later slice, so the CLI cannot use the driver
-yet.
+The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "mysql"`),
+`applyMigrations`, `rollbackMigration`, `MysqlExecutionError`, `parseTarget`, `redactTarget`,
+`redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
+`inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint` and
+`fingerprintDifferences`. `adopt`, `compact` and `extract` are not exported. Resuming a partly
+applied migration is not implemented yet: a run that finds a progress row fails with "resumption
+is not implemented".
+
+## Execution
+
+`apply` and `rollback` open one connection, set up the session and check the version, then hold
+`GET_LOCK('uncutsql:<32 hex>', 5)` for the whole run. The digits start the SHA-256 of the
+connection's database name, lower-cased unless `lower_case_table_names = 0`. If another session
+holds the lock for 5 s, the run fails with "Another uncutsql run, or a statement of an interrupted
+run, holds the migration lock for database d; retry when it has finished".
+
+Under the lock, each file:
+
+1. rechecks the history tip, and verifies the live model (`verifySchema(…, "applied")`) and the
+   exact catalog fingerprint against the last recorded state;
+2. inserts its row in `__uncutsql_progress`;
+3. runs each statement, then inspects and updates the progress row in its own transaction;
+4. on the last file, verifies `canonicalDatabaseSchema(desired, defaults)`; a rollback verifies
+   the previous recorded state instead;
+5. inserts (up) or deletes (down) its `__uncutsql_migrations` row and deletes the progress row in
+   one transaction. History rows store the canonical model, the fingerprint and `VERSION()`.
+
+Both tables are created in the connection's database before the first file runs. Without history,
+the connection's database must hold no table or view, and no declared database may exist. A
+failing statement stops the run with "Migration n stopped at statement k of t (…)"; earlier files
+stay committed and are listed. `checkpoint` reads only the history table, without the lock; a
+missing table is `{ id: 0, sha256: null }`.
 
 ## Live introspection
 
