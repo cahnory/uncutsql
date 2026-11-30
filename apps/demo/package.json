@@ -29,6 +29,8 @@
     "@uncutsql/core": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
+    "@uncutsql/postgresql": "workspace:*",
+    "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite-driver": "workspace:*",
     "@uncutsql/typescript": "workspace:*",
     "kysely": "0.29.5"

@@ -215,6 +215,12 @@ importers:
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../../libs/postgresql
+      '@uncutsql/postgresql-driver':
+        specifier: workspace:*
+        version: link:../../libs/postgresql-driver
       '@uncutsql/sqlite-driver':
         specifier: workspace:*
         version: link:../../libs/sqlite-driver

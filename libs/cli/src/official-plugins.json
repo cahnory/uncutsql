@@ -2,5 +2,9 @@
   {
     "dialect": "@uncutsql/sqlite",
     "drivers": ["@uncutsql/sqlite-driver"]
+  },
+  {
+    "dialect": "@uncutsql/postgresql",
+    "drivers": ["@uncutsql/postgresql-driver"]
   }
 ]

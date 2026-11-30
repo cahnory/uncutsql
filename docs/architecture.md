@@ -522,6 +522,17 @@ and supplies a core-based schema verifier. The file lock is released after loadi
 the SQLite database's writer transaction serializes actual execution. Generation
 metadata is never changed by application.
 
+The separate @uncutsql/postgresql-driver package executes PostgreSQL migrations
+transactionally, because PostgreSQL DDL is transactional. Each migration file runs in its own
+READ COMMITTED transaction on one `pg` connection, after `SET LOCAL` session settings and a
+transaction-scoped advisory lock that serializes concurrent appliers. Under that lock the driver
+creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint, verifies the live
+model and the catalog fingerprint against the last applied state, executes the body statements
+one at a time (the `BEGIN`/`COMMIT` envelope is never executed), verifies the desired model after
+the last file, and inserts the history row before `COMMIT`. A failing statement rolls back its
+whole migration; earlier files stay committed. Down runs the same way. `adopt`, `compact` and
+`extract` are not available.
+
 The separate @uncutsql/sqlite-driver package implements execution with Node's
 DatabaseSync. The regular syntax/model entry point does not import node:sqlite.
 This first executor supports persistent main databases only and reserves

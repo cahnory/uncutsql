@@ -188,6 +188,10 @@ test("package boundaries keep the CLI independent and the dialect driver-free", 
   const cli = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(cli.dependencies["@uncutsql/sqlite"], undefined);
   assert.equal(cli.dependencies["@uncutsql/sqlite-driver"], undefined);
+  for (const name of ["@uncutsql/postgresql", "@uncutsql/postgresql-driver", "pg"]) {
+    assert.equal(cli.dependencies[name], undefined);
+    assert.equal(cli.devDependencies?.[name], undefined);
+  }
   const visit = (path: URL): string[] =>
     readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
       const child = new URL(entry.name + (entry.isDirectory() ? "/" : ""), path);
@@ -300,6 +304,8 @@ test("init offers official plugins by number and accepts custom modules independ
     ["1", "1", "@uncutsql/sqlite", "@uncutsql/sqlite-driver"],
     ["1", "./custom-driver.mjs", "@uncutsql/sqlite", "./custom-driver.mjs"],
     ["./dialect.mjs", "1", "./dialect.mjs", "@uncutsql/sqlite-driver"],
+    ["./dialect.mjs", "2", "./dialect.mjs", "@uncutsql/postgresql-driver"],
+    ["2", "1", "@uncutsql/postgresql", "@uncutsql/postgresql-driver"],
     ["", "", undefined, undefined],
   ] as const) {
     const f = fixture();
@@ -307,7 +313,13 @@ test("init offers official plugins by number and accepts custom modules independ
       const result = f.run(["init"], ["", dialectAnswer, driverAnswer, "", "", "y", ""].join("\n"));
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stderr, /1\) @uncutsql\/sqlite\n/);
-      assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
+      assert.match(result.stderr, /2\) @uncutsql\/postgresql\n/);
+      if (dialect === "@uncutsql/postgresql") {
+        assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
+        assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
+      } else {
+        assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
+      }
       const config = JSON.parse(readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8"));
       assert.equal(config.dialect, dialect);
       assert.equal(config.driver, driver);

@@ -5,9 +5,35 @@ This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect
 this driver.
 
 The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "postgresql"`),
-`applyMigrations`, `rollbackMigration` and `PostgresExecutionError`. `adopt`, `compact` and
-`extract` are not exported, so the CLI reports that the driver does not support them. CLI
-selection of the driver follows in DIA-05-9.
+`applyMigrations`, `rollbackMigration` and `PostgresExecutionError`.
+
+## Usage
+
+Select the dialect and the driver in `uncutsql.config.json` (`uncutsql init` offers both), and
+pass a PostgreSQL URI as the target, without its password (see Targets: use `PGPASSWORD` or
+`~/.pgpass`):
+
+```json
+{
+  "dialect": "@uncutsql/postgresql",
+  "driver": "@uncutsql/postgresql-driver"
+}
+```
+
+```sh
+uncutsql generate schema.uncut.sql
+uncutsql apply postgresql://app@db.example.com/app
+uncutsql down postgresql://app@db.example.com/app
+```
+
+The workflow, lock and messages are those of every other dialect. The first migration starts
+from an empty database (`public` only); a nonempty database without history is refused.
+
+## Unsupported operations
+
+`adopt`, `compact` and `extract` are not implemented, so the CLI reports "Driver does not support
+adoption", "Driver does not support compaction" and "Driver does not support schema extraction."
+Existing nonempty databases cannot be brought under uncutsql yet.
 
 ## Execution
 
