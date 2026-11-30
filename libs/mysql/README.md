@@ -49,3 +49,24 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
 - [ ] 8. DIA-10-9, indexes.
 - [ ] 9. DIA-10-10, views.
 - [ ] 10. DIA-10-11, closure of the schema subset.
+
+## Testing
+
+`tests/native.test.ts` checks the codecs against a real MySQL 8.4.13.1 server
+([ADR 0009, Decision 7](../../docs/adr-0009-mysql-schema-subset.md)). The environment selects it:
+
+- Unset: an embedded server. The first run downloads the official MySQL 8.4.13.1 archive over HTTPS
+  from `cdn.mysql.com` (about 165 MB), verifies its pinned SHA-256 and extracts it into
+  `$TMPDIR/uncutsql-mysql/8.4.13.1-darwin-arm64` (`os.tmpdir()`). Later runs reuse that tree without
+  network access. Each run starts the server on a Unix socket in a fresh temporary data directory,
+  with no TCP listener and no X plugin, and deletes the directory when it stops.
+- `UNCUTSQL_MYSQL_URL=mysql://user[:password]@host[:port]`: an external MySQL 8.4.13.1 server. It
+  must be dedicated to tests, because fixtures create and drop databases.
+- `UNCUTSQL_MYSQL=off`: the native tests are reported as skipped with
+  `UNCUTSQL_MYSQL=off: native MySQL tests are disabled (unset it to run them)`.
+
+The 8.4.13.1 build reports `VERSION()` 8.4.13, so the version check asserts 8.4.13. Only
+`darwin-arm64` is pinned; other platforms need `UNCUTSQL_MYSQL_URL` or `UNCUTSQL_MYSQL=off`.
+
+Any other value, a malformed URL, a failed download or a server that cannot start fails the run.
+Native tests never skip on their own. The client is `mysql2`, used from tests only.

@@ -15,28 +15,32 @@ test("dependencies are exactly codec, core and effect at the PostgreSQL-pinned e
   assert.equal(manifest.dependencies["@uncutsql/core"], "workspace:*");
 });
 
-test("devDependencies are exactly the conformance suite and tsdown", () => {
+test("devDependencies are exactly the conformance suite, the pinned mysql2 client and tsdown", () => {
   assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
     "@uncutsql/conformance",
+    "mysql2",
     "tsdown",
   ]);
   assert.equal(manifest.devDependencies["@uncutsql/conformance"], "workspace:*");
+  assert.equal(manifest.devDependencies.mysql2, "3.24.6");
 });
 
-test("no manifest section depends on a MySQL client or server before the native slice", () => {
+test("the MySQL client is a test-only devDependency and no other driver or server package is used", () => {
   for (const field of [
     "dependencies",
     "devDependencies",
     "peerDependencies",
     "optionalDependencies",
   ]) {
-    for (const name of [
-      "mysql2",
-      "mysql-memory-server",
-      "@uncutsql/sqlite",
-      "@uncutsql/postgresql",
-    ]) {
-      assert.equal(manifest[field]?.[name], undefined, `${field} ${name}`);
+    assert.equal(
+      manifest[field]?.["mysql-memory-server"],
+      undefined,
+      `${field} mysql-memory-server`,
+    );
+    assert.equal(manifest[field]?.["@uncutsql/sqlite"], undefined, `${field} @uncutsql/sqlite`);
+    assert.equal(manifest[field]?.["@uncutsql/postgresql"], undefined, `${field} postgresql`);
+    if (field !== "devDependencies") {
+      assert.equal(manifest[field]?.mysql2, undefined, `${field} mysql2`);
     }
   }
 });
@@ -67,8 +71,17 @@ test("the tokens entry point imports through its subpath", async () => {
   assert.equal(tokens.skipMysqlTrivia("  x", 0), 2);
 });
 
-test("the package does not export the native or conformance harnesses yet", () => {
-  for (const exports of [manifest.exports, manifest.publishConfig.exports]) {
-    assert.deepEqual(Object.keys(exports).sort(), [".", "./package.json", "./tokens"]);
-  }
+test("the native harness is exported from the workspace only, not from the published package", () => {
+  assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    ".",
+    "./native-testing",
+    "./package.json",
+    "./tokens",
+  ]);
+  assert.equal(manifest.exports["./native-testing"], "./tests/native/server.ts");
+  assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [
+    ".",
+    "./package.json",
+    "./tokens",
+  ]);
 });

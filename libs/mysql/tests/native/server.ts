@@ -1,0 +1,345 @@
+// Native MySQL server for tests only (ADR 0009, Decision 7). One MySQL 8.4.13.1 server per test
+// process, started from the pinned downloaded archive, listening only on a Unix socket in a fresh
+// temporary directory, and a fresh database for every check. `src/` never imports this file or
+// `mysql2`.
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import mysql from "mysql2/promise";
+import type { Connection, ConnectionOptions, RowDataPacket } from "mysql2/promise";
+
+import { ensureServer, pinnedVersion, remedy } from "./download.ts";
+
+export { pinnedVersion };
+
+/** How the native tests reach a server, read from the environment. */
+export type ServerConfig =
+  | { readonly kind: "embedded" }
+  | { readonly kind: "external"; readonly url: string }
+  | { readonly kind: "off"; readonly reason: string };
+
+export const offReason =
+  "UNCUTSQL_MYSQL=off: native MySQL tests are disabled (unset it to run them)";
+
+const urlShape = "mysql://user[:password]@host[:port]";
+
+/**
+ * `UNCUTSQL_MYSQL=off` skips the native tests, `UNCUTSQL_MYSQL_URL` selects an external server, and
+ * the embedded server is the default. Any other value of `UNCUTSQL_MYSQL` and a URL that is not
+ * `mysql://user[:password]@host[:port]` are configuration errors.
+ */
+export const resolveServerConfig = (
+  env: Readonly<Record<string, string | undefined>>,
+): ServerConfig => {
+  const mode = env["UNCUTSQL_MYSQL"]?.trim() ?? "";
+  if (mode === "off") {
+    return { kind: "off", reason: offReason };
+  }
+  if (mode !== "") {
+    throw new Error(`UNCUTSQL_MYSQL must be "off" or unset, got ${JSON.stringify(mode)}`);
+  }
+  const url = env["UNCUTSQL_MYSQL_URL"]?.trim() ?? "";
+  if (url === "") {
+    return { kind: "embedded" };
+  }
+  const parsed = URL.canParse(url) ? new URL(url) : undefined;
+  if (
+    parsed === undefined ||
+    parsed.protocol !== "mysql:" ||
+    parsed.username === "" ||
+    parsed.hostname === "" ||
+    !["", "/"].includes(parsed.pathname) ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
+    throw new Error(`UNCUTSQL_MYSQL_URL must be ${urlShape}, got ${JSON.stringify(url)}`);
+  }
+  return { kind: "external", url };
+};
+
+const describe = (cause: unknown): string =>
+  cause instanceof Error
+    ? cause.message
+    : cause === undefined
+      ? "no error reported"
+      : String(cause);
+
+/** The error of a server that cannot start, with the underlying error and the remedy. */
+export const serverUnavailable = (cause: unknown, log: readonly string[] = []): Error => {
+  // Downloader errors already end with the remedy.
+  const message = describe(cause).replace(`\n${remedy}`, "");
+  return new Error(
+    [
+      `The embedded MySQL ${pinnedVersion} server could not start: ${message}`,
+      ...(log.length > 0 ? ["Server output (last lines):", ...log.slice(-20)] : []),
+      remedy,
+    ].join("\n"),
+    { cause },
+  );
+};
+
+/** A running server: how to connect to it, and how to stop it. */
+export interface Cluster {
+  /** The extracted server tree in the cache, for the embedded server. */
+  readonly cacheDirectory?: string;
+  /** The connection options of the server, with `database` as the default database if given. */
+  readonly connection: (database?: string) => ConnectionOptions;
+  /** The directory holding the data, the socket and the log, for the embedded server. */
+  readonly directory?: string;
+  /** The socket path, for the embedded server. */
+  readonly socket?: string;
+  readonly startupMs: number;
+  readonly stop: () => Promise<void>;
+}
+
+/** Options every connection passes (ADR 0009, Decision 7). */
+const clientOptions = {
+  // mysql2 otherwise adds IGNORE_SPACE to the session sql_mode.
+  flags: ["-IGNORE_SPACE"],
+  multipleStatements: true,
+} as const satisfies ConnectionOptions;
+
+/** Returns the base directory of the server binaries: the pinned archive by default. */
+export type EmbeddedLoader = () => Promise<string>;
+
+const loadEmbedded: EmbeddedLoader = () => ensureServer();
+
+export interface EmbeddedOptions {
+  readonly load?: EmbeddedLoader;
+  /** Bound on the wait for the first successful connection, 60 s by default. */
+  readonly timeoutMs?: number;
+}
+
+const exitOf = (child: ChildProcess): Promise<number | null> =>
+  child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve(child.exitCode)
+    : new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+
+const run = (command: string, args: readonly string[], log: string[]): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const record = (chunk: unknown) => log.push(...String(chunk).trimEnd().split("\n"));
+    child.stdout.on("data", record);
+    child.stderr.on("data", record);
+    child.once("error", reject);
+    child.once("exit", (code, signal) =>
+      code === 0
+        ? resolve()
+        : reject(
+            new Error(
+              `${command} ${args.join(" ")} exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
+            ),
+          ),
+    );
+  });
+
+const lastLines = async (file: string): Promise<string[]> =>
+  (await readFile(file, "utf8").catch(() => "")).trimEnd().split("\n").filter(Boolean).slice(-20);
+
+/**
+ * Initializes a data directory with `--initialize-insecure` in a fresh directory under
+ * `os.tmpdir()` and starts `mysqld` on a Unix socket in that directory only, without TCP and
+ * without the X plugin. A failure kills the process, removes the directory and reports
+ * `serverUnavailable`.
+ */
+export const startEmbedded = async (options: EmbeddedOptions = {}): Promise<Cluster> => {
+  const started = performance.now();
+  const directory = await mkdtemp(join(tmpdir(), "uncutsql-mysql-"));
+  const datadir = join(directory, "data");
+  const socket = join(directory, "mysqld.sock");
+  const logFile = join(directory, "mysqld.log");
+  const log: string[] = [];
+  const remove = () => rm(directory, { force: true, recursive: true });
+  const connection = (database?: string): ConnectionOptions => ({
+    ...clientOptions,
+    socketPath: socket,
+    user: "root",
+    ...(database === undefined ? {} : { database }),
+  });
+  let child: ChildProcess | undefined;
+  let basedir: string | undefined;
+  try {
+    basedir = await (options.load ?? loadEmbedded)();
+    const mysqld = join(basedir, "bin", "mysqld");
+    await run(
+      mysqld,
+      ["--no-defaults", "--initialize-insecure", `--basedir=${basedir}`, `--datadir=${datadir}`],
+      log,
+    );
+    const server = spawn(
+      mysqld,
+      [
+        "--no-defaults",
+        `--basedir=${basedir}`,
+        `--datadir=${datadir}`,
+        "--skip-networking",
+        "--mysqlx=OFF",
+        `--socket=${socket}`,
+        `--pid-file=${join(directory, "mysqld.pid")}`,
+        `--tmpdir=${directory}`,
+        `--log-error=${logFile}`,
+      ],
+      { stdio: "ignore" },
+    );
+    child = server;
+    const spawnError = new Promise<never>((_, reject) => server.once("error", reject));
+    spawnError.catch(() => undefined);
+    const deadline = performance.now() + (options.timeoutMs ?? 60_000);
+    for (;;) {
+      if (server.exitCode !== null || server.signalCode !== null) {
+        throw new Error(`mysqld exited with code ${server.exitCode ?? server.signalCode}`);
+      }
+      try {
+        const probe = await Promise.race([mysql.createConnection(connection()), spawnError]);
+        await probe.end();
+        break;
+      } catch (cause) {
+        if (performance.now() > deadline) {
+          throw new Error(
+            `mysqld did not accept a connection within the timeout: ${describe(cause)}`,
+            {
+              cause,
+            },
+          );
+        }
+      }
+      await sleep(200);
+    }
+  } catch (cause) {
+    if (child !== undefined) {
+      child.kill("SIGKILL");
+      await exitOf(child);
+    }
+    log.push(...(await lastLines(logFile)));
+    await remove();
+    throw serverUnavailable(cause, log);
+  }
+  const running = child;
+  return {
+    ...(basedir === undefined ? {} : { cacheDirectory: basedir }),
+    connection,
+    directory,
+    socket,
+    startupMs: performance.now() - started,
+    stop: async () => {
+      const exited = exitOf(running);
+      try {
+        const client = await mysql.createConnection(connection());
+        await client.query("SHUTDOWN").finally(() => client.end().catch(() => undefined));
+      } catch {
+        running.kill("SIGTERM");
+      }
+      const timeout = sleep(30_000).then(() => running.kill("SIGKILL"));
+      await Promise.race([exited, timeout]);
+      await exited;
+      await remove();
+    },
+  };
+};
+
+/** An external server: `mysql://user[:password]@host[:port]`. */
+export const externalCluster = (url: string): Cluster => {
+  const base = new URL(url);
+  return {
+    connection: (database) => ({
+      ...clientOptions,
+      host: base.hostname,
+      password: decodeURIComponent(base.password),
+      port: base.port === "" ? 3306 : Number(base.port),
+      user: decodeURIComponent(base.username),
+      ...(database === undefined ? {} : { database }),
+    }),
+    startupMs: 0,
+    stop: async () => {},
+  };
+};
+
+/** The native server of a test file. */
+export interface NativeServer {
+  /** Starts the server on first use (once per process) and returns it. */
+  readonly cluster: () => Promise<Cluster>;
+  readonly config: ServerConfig;
+  /** The `skip` option of every native test: the reason when disabled, `false` otherwise. */
+  readonly skip: string | false;
+  /**
+   * Runs `body` connected to a fresh database as the default database. Afterwards it drops that
+   * database and every database that appeared during the check.
+   */
+  readonly withDatabase: <A>(body: (client: Connection) => Promise<A>) => Promise<A>;
+}
+
+let databases = 0;
+
+/** A backtick-quoted identifier. */
+export const quoteName = (name: string): string => `\`${name.replaceAll("`", "``")}\``;
+
+const withClient = async <A>(
+  options: ConnectionOptions,
+  body: (client: Connection) => Promise<A>,
+): Promise<A> => {
+  const client = await mysql.createConnection(options);
+  try {
+    return await body(client);
+  } finally {
+    await client.end();
+  }
+};
+
+const showDatabases = async (client: Connection): Promise<Set<string>> => {
+  const [rows] = await client.query<RowDataPacket[]>("SHOW DATABASES");
+  return new Set(rows.map((row) => String(Object.values(row)[0])));
+};
+
+/**
+ * The server of this test process, configured from `env`. The embedded server starts on first use
+ * and is stopped, and its directory deleted, in `after`.
+ */
+export const nativeServer = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): NativeServer => {
+  const config = resolveServerConfig(env);
+  let started: Promise<Cluster> | undefined;
+  const cluster = (): Promise<Cluster> => {
+    if (config.kind === "off") {
+      return Promise.reject(new Error(config.reason));
+    }
+    started ??=
+      config.kind === "embedded" ? startEmbedded() : Promise.resolve(externalCluster(config.url));
+    return started;
+  };
+  after(async () => {
+    const running = await started?.catch(() => undefined);
+    await running?.stop();
+  });
+  const withDatabase = async <A>(body: (client: Connection) => Promise<A>): Promise<A> => {
+    const running = await cluster();
+    databases += 1;
+    const name = `uncutsql_${process.pid}_${databases}`;
+    const before = await withClient(running.connection(), async (client) => {
+      const existing = await showDatabases(client);
+      await client.query(`CREATE DATABASE ${quoteName(name)}`);
+      return existing;
+    });
+    try {
+      return await withClient(running.connection(name), body);
+    } finally {
+      await withClient(running.connection(), async (client) => {
+        const created = [...(await showDatabases(client))].filter((db) => !before.has(db));
+        for (const db of new Set([name, ...created])) {
+          await client.query(`DROP DATABASE IF EXISTS ${quoteName(db)}`);
+        }
+      });
+    }
+  };
+  return {
+    cluster,
+    config,
+    skip: config.kind === "off" ? config.reason : false,
+    withDatabase,
+  };
+};

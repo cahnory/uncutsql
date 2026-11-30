@@ -781,3 +781,17 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         38,981 | 22,860 |     0.52 s |
+
+### DIA-10-7 native harness
+
+**Files.** `libs/mysql/tests/native/download.ts` (pinned archive, SHA-256 check, cache), `tests/native/server.ts` (environment rules, embedded and external servers) and `tests/native.test.ts` (native checks and unit tests of the configuration and downloader). `mysql2` 3.24.6 is a test-only devDependency; `src/` imports no MySQL client. The package export `./native-testing` points at `tests/native/server.ts`.
+
+**Measurements** (macOS 26, arm64):
+
+- Archive: 165,361,031 bytes, SHA-256 checked before extraction (its MD5 matches the published value).
+- Cache: `$TMPDIR/uncutsql-mysql/8.4.13.1-darwin-arm64`, reused without network access on later runs.
+- Embedded startup (`startupMs`), cached tree: 2,019 ms.
+- `@@lower_case_table_names`: 2.
+- TCP listener and X plugin: off (`skip_networking` = 1, no active `mysqlx` plugin).
+
+**Native items.** Item 1 asserts `VERSION()` = `serverVersion` ('8.4.13') and the Decision 1 settings. Items 2 to 6 (keywords, collations, acceptance, formatting, model fidelity) are DIA-10-7-c.
