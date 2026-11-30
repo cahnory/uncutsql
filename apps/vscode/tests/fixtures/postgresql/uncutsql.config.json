@@ -1,0 +1,4 @@
+{
+  "dialect": "@uncutsql/postgresql",
+  "schema": "./schema"
+}

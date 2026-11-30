@@ -465,6 +465,14 @@ and the implementation slices are recorded in [ADR 0003](adr-0003-postgresql-sch
 the migration lowering, the driver and the CLI connection are recorded in
 [ADR 0004](adr-0004-postgresql-migrations-and-driver.md).
 
+Editor support is dialect-neutral too. Core defines the language-service contract (diagnostics,
+Outline symbols, declaration and reference keys) and compares keys exactly; each dialect exports
+a `languageService` that parses its own SQL and folds names into those keys. The VS Code
+extension loads the service from the project's configured `dialect`, with the bundled SQLite
+service as the default when no dialect is configured. The contract, the loading rules and the
+PostgreSQL service are recorded in
+[ADR 0006](adr-0006-language-service-dialect-selection.md).
+
 ## Consumer-owned wiring
 
 Core defines the Dialect capability interface with independent AST and physical

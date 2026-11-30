@@ -55,15 +55,29 @@ async function inactive() {
 }
 
 exports.run = async () => {
+  const workspaceRoot = vscode.Uri.joinPath(vscode.workspace.workspaceFile, "..");
+  try {
+    await checks(workspaceRoot);
+  } catch (error) {
+    // The CLI may exit 0 on failure, so run.ts prints this record.
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(workspaceRoot, "host-tests-failed"),
+      new TextEncoder().encode(String(error?.stack ?? error)),
+    );
+    throw error;
+  }
+};
+
+async function checks(workspaceRoot) {
   // Measured before any SQL document activates the extension, so this is the
   // cold one-time cost the extension pays when it loads the configured module.
-  const workspaceRoot = vscode.Uri.joinPath(vscode.workspace.workspaceFile, "..");
   const standIn = vscode.Uri.joinPath(workspaceRoot, "node_modules/@uncutsql/sqlite/index.js");
   const started = performance.now();
   const loaded = await import(pathToFileURL(standIn.fsPath).href);
   const loadMs = performance.now() - started;
   assert.equal(typeof loaded.languageService.analyze, "function");
   await sqliteFolder();
+  await postgresqlFolder();
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -71,7 +85,7 @@ exports.run = async () => {
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
   );
-};
+}
 
 async function sqliteFolder() {
   const root = folder("sqlite");
@@ -116,20 +130,95 @@ async function sqliteFolder() {
     outline[0].children.map((column) => column.name),
     ["id", "name", "status"],
   );
+  await diagnosticClears(target);
+}
+
+/** Appends an incomplete statement, expects one diagnostic at EOF, then removes it. */
+async function diagnosticClears(target) {
+  const uri = target.uri;
   const eof = target.positionAt(target.getText().length);
   const broken = new vscode.WorkspaceEdit();
-  broken.insert(users, eof, "CREATE TABLE");
+  broken.insert(uri, eof, "CREATE TABLE");
   assert.ok(await vscode.workspace.applyEdit(broken));
   const waitForDiagnostics = (count) =>
     waitFor(
-      () => uncutDiagnostics(users),
+      () => uncutDiagnostics(uri),
       (diagnostics) => diagnostics.length === count,
-      "Timed out waiting for diagnostics",
+      `Timed out waiting for ${count} diagnostics in ${uri.fsPath}`,
     );
   const [error] = await waitForDiagnostics(1);
   assert.ok(error.range.start.isEqual(target.positionAt(target.getText().length)));
   const repair = new vscode.WorkspaceEdit();
-  repair.delete(users, new vscode.Range(eof, target.positionAt(target.getText().length)));
+  repair.delete(uri, new vscode.Range(eof, target.positionAt(target.getText().length)));
   assert.ok(await vscode.workspace.applyEdit(repair));
   await waitForDiagnostics(0);
+}
+
+async function postgresqlFolder() {
+  const root = folder("postgresql");
+  const app = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/app.uncut.sql"),
+  );
+  const pub = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/public.uncut.sql"),
+  );
+  const outline = await waitFor(
+    () => symbols(app.uri),
+    (outline) => outline?.length > 0,
+    "Timed out waiting for the PostgreSQL Outline",
+  );
+  const { SymbolKind } = vscode;
+  assert.deepEqual(
+    outline.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.children.map((column) => [column.kind, column.name]),
+    ]),
+    [
+      [SymbolKind.Namespace, "app", []],
+      [
+        SymbolKind.Struct,
+        "accounts",
+        [
+          [SymbolKind.Field, "id"],
+          [SymbolKind.Field, "Name"],
+        ],
+      ],
+      [SymbolKind.Key, "accounts_name", []],
+      [SymbolKind.Interface, "account_names", []],
+      [SymbolKind.Struct, "users", [[SymbolKind.Field, "id"]]],
+      [
+        SymbolKind.Struct,
+        "posts",
+        [
+          [SymbolKind.Field, "id"],
+          [SymbolKind.Field, "author"],
+        ],
+      ],
+    ],
+  );
+  /** F12 at `token` in `from` must land only on `declaration` in `to`. */
+  async function navigate(from, token, to, declaration) {
+    const offset = from.getText().indexOf(token);
+    assert.ok(offset >= 0, `Missing ${token}`);
+    const result = await vscode.commands.executeCommand(
+      "vscode.executeDefinitionProvider",
+      from.uri,
+      from.positionAt(offset),
+    );
+    assert.equal(result.length, 1, `F12 on ${token}`);
+    assert.equal(result[0].uri.fsPath, to.uri.fsPath);
+    const start = to.getText().indexOf(declaration);
+    const expected = new vscode.Range(
+      to.positionAt(start),
+      to.positionAt(start + declaration.length),
+    );
+    assert.ok(result[0].range.isEqual(expected), `F12 on ${token} selects ${declaration}`);
+  }
+  // Bare names fold across files; `public.users` skips app.users.
+  await navigate(pub, "APP.ACCOUNTS", app, "Accounts");
+  await navigate(pub, "Id)", app, "ID");
+  await navigate(app, "public.users", pub, "Users");
+  await navigate(app, "id)", pub, "ID");
+  await diagnosticClears(pub);
 }

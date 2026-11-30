@@ -46,6 +46,8 @@ try {
   }
   // A same-named declaration outside config.schema must never become an F12 target.
   await folder("sqlite", { "decoy.uncut.sql": "CREATE TABLE users (id INT);" });
+  await standIn(directory, "@uncutsql/postgresql", "../../libs/postgresql/src/index.ts");
+  await cp("tests/fixtures/postgresql", join(directory, "postgresql"), { recursive: true });
   const table = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n";
   await folder("loose", { "users.uncut.sql": table });
   await folder("relative", {
@@ -62,7 +64,9 @@ try {
   await writeFile(
     workspace,
     JSON.stringify({
-      folders: ["sqlite", "loose", "relative", "no-service"].map((path) => ({ path })),
+      folders: ["sqlite", "postgresql", "loose", "relative", "no-service"].map((path) => ({
+        path,
+      })),
     }),
   );
   const result = spawnSync(
@@ -85,13 +89,17 @@ try {
   if (result.error) {
     throw result.error;
   }
+  const failure = await readFile(join(directory, "host-tests-failed"), "utf8").catch(() => "");
+  if (failure) {
+    throw new Error("Extension-host checks failed:\n" + failure);
+  }
   if (result.status !== 0) {
     throw new Error("VS Code exited with status " + result.status);
   }
   const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
   console.log(
-    "VS Code verified navigation, Outline and diagnostics in the sqlite, loose, relative" +
-      " and no-service folders.",
+    "VS Code verified navigation, Outline and diagnostics in the sqlite, postgresql, loose," +
+      " relative and no-service folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {

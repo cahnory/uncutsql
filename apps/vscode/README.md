@@ -23,13 +23,18 @@ The language service comes from the `dialect` of that configuration. The extensi
 - Without a configuration, or with a configuration that selects no `dialect`, the extension uses its bundled SQLite service.
 - If the configured module has no `languageService` export, or cannot be loaded, the extension shows one warning per dialect selection and session and stays inactive for that project's files. It never falls back to SQLite.
 
+Two dialects provide a language service:
+
+- `@uncutsql/sqlite`: the bundled default.
+- `@uncutsql/postgresql`: Outline lists schemas, tables with their columns, indexes and views. F12 resolves `REFERENCES` targets across the schema files: unquoted names fold to lower case, quoted names match exactly, and an unqualified table resolves in `public`.
+
 Loaded services are cached until a configuration file changes. Node never reloads a module it has already imported, so after editing a relative dialect module such as `./dialect.mjs`, run **Developer: Restart Extension Host**.
 
 In this repository, `@uncutsql/*` packages resolve to their TypeScript sources. The development command above still works because VS Code's Electron runtime (verified with Electron 43, Node 24.22) strips TypeScript types when it imports them.
 
 ## Verification
 
-Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` into a self-contained stand-in package and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, a file without configuration, a relative dialect module and a module without a language service. It uses `code` on PATH or the executable named by `VSCODE_CLI`.
+Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` and `@uncutsql/postgresql` into self-contained stand-in packages and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, the PostgreSQL schema in `tests/fixtures/postgresql`, a file without configuration, a relative dialect module and a module without a language service. If a check fails, the command prints the extension-host error. It uses `code` on PATH or the executable named by `VSCODE_CLI`.
 
 ## Roadmap
 
