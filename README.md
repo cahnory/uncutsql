@@ -1,0 +1,193 @@
+# UncutSQL
+
+**Your database schema, written as plain SQL, is the source of truth.**
+
+Describe the schema you want with ordinary `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`
+statements. UncutSQL checks and formats those files, compares them with the last generated
+migration, writes the next migration for you, applies it safely, and generates TypeScript
+types from the same schema.
+
+```sql
+-- schema.uncut.sql
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+```
+
+```sh
+npx uncutsql generate        # writes migrations/000001.sql
+npx uncutsql apply app.sqlite
+```
+
+> [!WARNING]
+> UncutSQL is at an early stage (0.1). Commands, configuration and file formats can still
+> change between releases. Review every generated migration before applying it.
+
+## Features
+
+- **Declarative migrations.** Edit the schema files; `uncutsql generate` works out the
+  difference and writes a numbered SQL migration, including table rebuilds when the engine
+  cannot alter a table in place.
+- **No guessing.** A removed table or column is never silently dropped or treated as a rename.
+  You answer each question once, in a decision file or interactively, and the answer is
+  recorded in the migration.
+- **Reversible.** Every migration carries its down script. `uncutsql down` rolls back the last
+  one, refusing when that would lose data.
+- **Tamper-evident history.** Migrations are chained by SHA-256 digests. `uncutsql verify`
+  catches an edited, missing or reordered file, and `apply` refuses a database whose live
+  schema drifted from the recorded one.
+- **Typed code from the same schema.** Generate [Kysely](https://kysely.dev) database types
+  and [Effect SQL](https://effect.website) models, with branded primary and foreign keys.
+- **Editor support.** A VS Code extension reports syntax errors, fills the Outline and jumps
+  from a `REFERENCES` clause to the referenced table or column.
+
+## Supported databases
+
+UncutSQL understands a defined subset of each dialect: the statements that describe a
+schema. Anything outside that subset is rejected with a file, line and column, never ignored.
+
+|                                              | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS |
+| -------------------------------------------- | -------------- | ------------- | ------------- |
+| Tables, indexes, views                       | ✓              | ✓             | ✓             |
+| Triggers                                     | ✓              | –             | –             |
+| Schemas / databases as namespaces            | `main`, `temp` | ✓             | ✓             |
+| Check, format, diff                          | ✓              | ✓             | ✓             |
+| Generate, apply and roll back migrations     | ✓              | ✓             | ✓             |
+| Adopt an existing database, extract, compact | ✓              | –             | –             |
+| Kysely and Effect SQL code generation        | ✓              | ✓             | ✓             |
+| VS Code language support                     | ✓              | ✓             | –             |
+| Published on npm                             | ✓              | not yet       | not yet       |
+
+Each dialect's README lists exactly what it accepts:
+[SQLite](libs/sqlite/README.md), [PostgreSQL](libs/postgresql/README.md),
+[MySQL](libs/mysql/README.md).
+
+## Quick start
+
+UncutSQL requires **Node.js 24.11** or later. The CLI, the dialect (which understands SQL) and
+the driver (which talks to the database) are separate packages. Install the three for SQLite:
+
+```sh
+npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
+npx uncutsql init
+```
+
+`init` asks for a dialect, a driver and the paths to use, then creates
+`uncutsql.config.json`, an empty `schema.uncut.sql` and a `migrations/` directory.
+
+Write your first table in `schema.uncut.sql`, then:
+
+```sh
+npx uncutsql check              # validate the syntax
+npx uncutsql diff               # see what changed since the last migration
+npx uncutsql generate           # write migrations/000001.sql and the schema lock
+npx uncutsql apply app.sqlite   # apply pending migrations to the database
+```
+
+From then on, the loop is always the same: **edit the schema, `generate`, review the SQL,
+`apply`.** Commit the schema files, the numbered migrations and `migrations/uncutsql.lock.json`
+together.
+
+The [CLI guide](libs/cli/README.md) covers every command, the configuration file, schema
+directories, renames and removals, rollbacks and CI usage.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Schema["schema.uncut.sql<br/>(desired state)"] -->|uncutsql generate| Migrations["migrations/000001.sql …<br/>+ uncutsql.lock.json"]
+  Migrations -->|uncutsql apply| Database[("Database<br/>+ __uncutsql_migrations")]
+  Schema -->|uncutsql codegen| Code["Kysely types<br/>Effect SQL models"]
+```
+
+- The **schema files** describe the state you want. They can be a single file or a directory
+  of `*.uncut.sql` files.
+- The **lock file** records the schema as of the latest generated migration. `generate`
+  compares your schema with it, never with a live database, so generation works offline.
+- Each **migration** is a plain SQL file you can read and review. It records its parent's
+  digest, its resulting schema and its down script in leading comments.
+- The **database** records which migrations it has applied in a reserved
+  `__uncutsql_migrations` table. `apply` checks that the live schema still matches before
+  running anything.
+
+## Renames and removals
+
+When a table or column disappears from the schema, UncutSQL cannot know whether you dropped
+it or renamed it. Generation stops and asks:
+
+```sh
+npx uncutsql generate --interactive
+```
+
+Or record the answers in a reviewable file:
+
+```sh
+npx uncutsql generate --write-decisions   # creates uncutsql.decisions.json
+# set each "resolution" to drop, drop_if_empty or rename
+npx uncutsql generate
+```
+
+See [Review removals and renames](libs/cli/README.md#review-removals-and-renames).
+
+## Generate TypeScript code
+
+Add a mapper profile and one or more generators to the configuration, then run
+`npx uncutsql codegen`. Generation reads only the schema files: it needs no database, driver
+or migration directory.
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "schema": "./schema.uncut.sql",
+  "mappers": { "app": { "plugin": "@uncutsql/typescript" } },
+  "generators": {
+    "db": { "plugin": "@uncutsql/generator-kysely", "mapper": "app", "output": "./generated" }
+  }
+}
+```
+
+```ts
+import type { Kysely } from "kysely";
+
+import type { DB } from "./generated/database.js";
+
+export const addUser = (db: Kysely<DB>, email: string) =>
+  db.insertInto("users").values({ email }).returning("id").executeTakeFirstOrThrow();
+```
+
+The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, PostgreSQL and MySQL
+driver settings, and CI checks.
+
+## Packages
+
+| Package                                                           | Use it to                                                            |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`@uncutsql/cli`](libs/cli/README.md)                             | Run the `uncutsql` command. Always needed.                           |
+| [`@uncutsql/sqlite`](libs/sqlite/README.md)                       | Read and write SQLite schemas.                                       |
+| [`@uncutsql/sqlite-driver`](libs/sqlite-driver/README.md)         | Apply migrations to a SQLite database file.                          |
+| [`@uncutsql/postgresql`](libs/postgresql/README.md)               | Read and write PostgreSQL schemas.                                   |
+| [`@uncutsql/postgresql-driver`](libs/postgresql-driver/README.md) | Apply migrations to a PostgreSQL 18 server.                          |
+| [`@uncutsql/mysql`](libs/mysql/README.md)                         | Read and write MySQL schemas.                                        |
+| [`@uncutsql/mysql-driver`](libs/mysql-driver/README.md)           | Apply migrations to a MySQL 8.4 LTS server.                          |
+| [`@uncutsql/typescript`](libs/typescript/README.md)               | Map a schema to TypeScript types (the mapper for code generation).   |
+| [`@uncutsql/generator-kysely`](libs/generator-kysely/README.md)   | Generate Kysely `DB` interfaces.                                     |
+| [`@uncutsql/generator-effect`](libs/generator-effect/README.md)   | Generate Effect SQL model classes.                                   |
+| [`@uncutsql/core`](libs/core/README.md)                           | Build your own dialect, driver or generator.                         |
+| [`@uncutsql/codec`](libs/codec/README.md)                         | Write bidirectional parsers (the library the dialects are built on). |
+| [`uncutsql`](npm/uncutsql/README.md)                              | Copy a ready-made SQLite configuration.                              |
+| [UncutSQL for VS Code](apps/vscode/README.md)                     | Get diagnostics, Outline and go-to-definition in the editor.         |
+
+You only install the CLI, one dialect, its driver if you run migrations, and the code
+generation packages if you use them.
+
+## Try it from this repository
+
+The [demo](apps/demo/README.md) walks through checks, migrations, a column rename, multipart
+schemas and code generation on a SQLite database, using the packages in this repository.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workspace setup, checks and where the design
+and maintenance notes live.

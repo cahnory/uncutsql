@@ -1,0 +1,117 @@
+# @uncutsql/sqlite
+
+The SQLite dialect for [UncutSQL](../../README.md). It reads your SQLite schema files, and
+writes the SQLite migrations that take a database from one schema to the next.
+
+To apply those migrations, also install [`@uncutsql/sqlite-driver`](../sqlite-driver/README.md).
+
+## Install
+
+```sh
+npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
+npx uncutsql init
+```
+
+Or select it in an existing configuration:
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "driver": "@uncutsql/sqlite-driver"
+}
+```
+
+## What you can write in a schema
+
+Schema files contain declarations only:
+
+- **`CREATE TABLE`**, with column types, `PRIMARY KEY` (with `AUTOINCREMENT`), `NOT NULL`,
+  `UNIQUE`, `DEFAULT`, `CHECK`, `COLLATE`, `REFERENCES` / `FOREIGN KEY` with their actions and
+  deferrability, generated columns (`GENERATED ALWAYS AS (…) VIRTUAL | STORED`), named
+  constraints, `ON CONFLICT` clauses, and the `STRICT` and `WITHOUT ROWID` options.
+  `TEMP` tables and `IF NOT EXISTS` are accepted.
+- **`CREATE INDEX`**, including `UNIQUE`, expression and partial (`WHERE`) indexes.
+- **`CREATE VIEW`**, with `SELECT` and `VALUES` queries: joins, subqueries, compound queries,
+  window functions and `WITH` / recursive CTEs.
+- **`CREATE TRIGGER`** on tables and views, with `SELECT`, `INSERT`, `UPDATE` and `DELETE`
+  actions.
+
+Expressions cover what defaults, checks, generated columns and views commonly use: arithmetic
+and comparison operators, function calls (including aggregates with `FILTER` and `OVER`),
+`CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
+row values.
+
+Any other statement (`ALTER TABLE`, `INSERT`, `PRAGMA`, …) is rejected in a schema file, with
+the file, line and column. `CREATE TABLE … AS SELECT` can be parsed but not used for
+migrations: tables need explicit columns.
+
+**Writing tips**
+
+- Quote reserved words used as names: `"order"`, not `order`. Most non-reserved keywords work
+  bare, as in SQLite.
+- Prefer `STRICT` tables. SQLite lets an ordinary table store a value of any type in any
+  column, and code generation then has to trust the declared types.
+- `uncutsql format` prints the canonical form: double-quoted names, upper-case keywords, no
+  comments. Type names keep your spelling, since SQLite derives column affinity from it. Your
+  files are never rewritten.
+
+## How migrations are generated
+
+- New tables, indexes, views and triggers are created; removed ones are dropped, children
+  before parents.
+- A column is added with `ALTER TABLE … ADD COLUMN` when SQLite allows it.
+- Any other change to a table (changing, reordering or removing a column, changing a
+  constraint or a table option) **rebuilds the table**: create the new table, copy the rows,
+  drop the old table, rename the new one, and recreate its indexes, the views that depend on
+  it and their triggers. Row IDs and `AUTOINCREMENT` counters are preserved.
+- A table rename uses `ALTER TABLE … RENAME TO`; a column rename copies the column during a
+  rebuild.
+
+Every migration runs in a single transaction. A rebuild disables foreign keys first, checks
+them before committing, and turns them back on: `@uncutsql/sqlite-driver` handles this for you.
+If existing rows do not satisfy the new constraints or types, the migration fails and is rolled
+back; rows are never skipped or replaced to make it succeed.
+
+**Limits**
+
+- Removing a table or column, or reading it as a rename, needs your
+  [explicit decision](../cli/README.md#review-removals-and-renames). Renames are never
+  guessed, and custom data transformations are not supported: write a separate data migration
+  for those.
+- Turning an existing column into a generated column is refused, because its stored values
+  would be lost.
+- A database object that the schema does not declare (an index, view or trigger created by
+  hand) blocks a rebuild that would affect it, rather than being silently dropped.
+
+## Editor support
+
+The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this package by default:
+syntax errors in Problems, tables, columns, indexes and views in the Outline, and go to
+definition from `REFERENCES`.
+
+## Code generation
+
+The dialect provides the column facts that `uncutsql codegen` uses: types, nullability,
+defaults, generated columns, keys and foreign keys. Views are reported and skipped. See the
+[code generation guide](../../docs/codegen.md).
+
+## Use as a library
+
+All operations return [Effect](https://effect.website) values.
+
+```ts
+import { Effect } from "effect";
+
+import * as Sqlite from "@uncutsql/sqlite";
+
+const statements = await Effect.runPromise(
+  Sqlite.schema.decode(`create table users (id integer primary key, name text not null)`),
+);
+const sql = await Effect.runPromise(Sqlite.schema.encode(statements));
+// CREATE TABLE "users" ("id" integer PRIMARY KEY, "name" text NOT NULL);
+```
+
+`schema`, `createTable`, `sqlQuery` and `sqlExpression` each decode SQL to a typed syntax tree
+and encode it back to canonical SQL. Parse errors carry the line, column and expected tokens.
+The package also exports the `dialect` object used by the CLI. See
+[DEVELOPMENT.md](DEVELOPMENT.md) for the full syntax checklist and API details.

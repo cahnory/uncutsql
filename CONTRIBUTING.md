@@ -1,0 +1,84 @@
+# Contributing to UncutSQL
+
+This page is the entry point for working on UncutSQL itself. For using it, start with the
+[README](README.md).
+
+## Set up the workspace
+
+Requires Node.js **24.11+** and pnpm **12.4.2** (pinned in `packageManager`).
+
+```sh
+pnpm install
+pnpm check        # format, lint, tests and type checks, in parallel
+```
+
+No build step is needed for development: workspace packages export their TypeScript sources,
+which Node runs directly. `pnpm build` builds every library with tsdown (ESM, CommonJS and
+declarations in each `dist/`), in dependency order.
+
+| Command                                | Purpose                                                        |
+| -------------------------------------- | -------------------------------------------------------------- |
+| `pnpm check`                           | Everything CI runs.                                            |
+| `pnpm test`                            | Runtime tests of every package.                                |
+| `pnpm check:types`                     | Workspace type checks, including compile-only inference tests. |
+| `pnpm --filter @uncutsql/sqlite check` | Check one package.                                             |
+| `pnpm fix:lint && pnpm fix:format`     | Apply lint fixes, then format.                                 |
+| `pnpm cli --help`                      | Run the CLI from source, in the current directory.             |
+| `pnpm demo:cli …`                      | Run the CLI from `apps/demo`, with its configuration.          |
+| `pnpm build`                           | Build the publishable packages.                                |
+
+### Native database tests
+
+The dialects and drivers test against real engines:
+
+- **SQLite**: Node's built-in `node:sqlite`. Nothing to set up.
+- **PostgreSQL 18.7**: an embedded server from the `embedded-postgres` dev dependency.
+  `UNCUTSQL_POSTGRES_URL` selects an external server, `UNCUTSQL_POSTGRES=off` skips the tests.
+- **MySQL 8.4.13**: downloaded once (about 165 MB, `darwin-arm64` only).
+  `UNCUTSQL_MYSQL_URL` selects an external server, `UNCUTSQL_MYSQL=off` skips the tests.
+
+Native tests never skip on their own: a missing server fails the run with the remedy.
+
+## Code conventions
+
+- Use braces around control-flow bodies.
+- Separate type-only imports and exports from runtime ones.
+- Sort object properties and named imports and exports alphabetically, except the fields
+  passed to `struct` and `taggedUnion`: they stay in grammar order, because that order is the
+  parsing order.
+- Libraries return Effects; only application boundaries run them.
+- `pnpm check:lint` also enforces which workspace packages may depend on which
+  (`scripts/check-codegen-boundaries.ts`): for example, a dialect never depends on its driver.
+
+## Where the documentation lives
+
+| Audience    | Location                                                               | Content                                                           |
+| ----------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Users       | `README.md` in the root and in each package                            | Installation, usage, configuration, limits. Published to npm.     |
+| Users       | [`docs/codegen.md`](docs/codegen.md)                                   | Code generation guide.                                            |
+| Users       | [`apps/demo/README.md`](apps/demo/README.md)                           | Hands-on walkthrough from this repository.                        |
+| Maintainers | `DEVELOPMENT.md` beside each README                                    | Internals, contracts, test setup, package roadmap. Not published. |
+| Maintainers | [`DEVELOPMENT.md`](DEVELOPMENT.md)                                     | Workspace-level internals: dialect boundaries, migration engine.  |
+| Maintainers | [`docs/architecture.md`](docs/architecture.md)                         | Codec contracts and implementation history.                       |
+| Maintainers | `docs/adr-*.md`                                                        | Architecture decision records.                                    |
+| Maintainers | `docs/dialects-*.md`                                                   | Dialect research, audits and benchmarks.                          |
+| Maintainers | [`ROADMAP.md`](ROADMAP.md), [`ROADMAP.codegen.md`](ROADMAP.codegen.md) | Milestones and sequencing.                                        |
+
+Package `files` fields only include `dist` (and the CLI's `schemas`), so `DEVELOPMENT.md` never
+ships to npm, while `README.md` always does.
+
+When you change behavior, update both sides: the README describes what a user can rely on, and
+`DEVELOPMENT.md` records how and why. A migration script format or a public contract change is
+a breaking change and is recorded in the package's `DEVELOPMENT.md`.
+
+### Package development notes
+
+- [`@uncutsql/cli`](libs/cli/DEVELOPMENT.md)
+- [`@uncutsql/core`](libs/core/DEVELOPMENT.md)
+- [`@uncutsql/codec`](libs/codec/DEVELOPMENT.md)
+- [`@uncutsql/sqlite`](libs/sqlite/DEVELOPMENT.md) and [`@uncutsql/sqlite-driver`](libs/sqlite-driver/DEVELOPMENT.md)
+- [`@uncutsql/postgresql`](libs/postgresql/DEVELOPMENT.md) and [`@uncutsql/postgresql-driver`](libs/postgresql-driver/DEVELOPMENT.md)
+- [`@uncutsql/mysql`](libs/mysql/DEVELOPMENT.md) and [`@uncutsql/mysql-driver`](libs/mysql-driver/DEVELOPMENT.md)
+- [`@uncutsql/typescript`](libs/typescript/DEVELOPMENT.md), [`@uncutsql/generator-kysely`](libs/generator-kysely/DEVELOPMENT.md) and [`@uncutsql/generator-effect`](libs/generator-effect/DEVELOPMENT.md)
+- [`@uncutsql/conformance`](libs/conformance/README.md) (private test suite)
+- [VS Code extension](apps/vscode/DEVELOPMENT.md)

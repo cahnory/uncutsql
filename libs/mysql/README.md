@@ -1,0 +1,98 @@
+# @uncutsql/mysql
+
+The MySQL dialect for [UncutSQL](../../README.md). It reads your MySQL schema files and writes
+the migrations that take a database from one schema to the next. It targets
+**MySQL 8.4 LTS**.
+
+To apply those migrations, also install [`@uncutsql/mysql-driver`](../mysql-driver/README.md).
+
+> [!NOTE]
+> This package is not published on npm yet. Until it is, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Setup
+
+```json
+{
+  "dialect": "@uncutsql/mysql",
+  "driver": "@uncutsql/mysql-driver"
+}
+```
+
+`npx uncutsql init` offers both packages.
+
+## What you can write in a schema
+
+- **`CREATE DATABASE`** (or `CREATE SCHEMA`), with a character set and collation. Objects can be
+  qualified with a declared database; unqualified objects go to the database you connect to.
+- **`CREATE TABLE`** with `ENGINE = InnoDB`, a table character set and collation, and:
+  - column attributes `NOT NULL` / `NULL`, `DEFAULT` (a literal, `CURRENT_TIMESTAMP` or an
+    `(expression)`), `ON UPDATE CURRENT_TIMESTAMP`, `AUTO_INCREMENT`, `CHECK`, `UNIQUE`,
+    `PRIMARY KEY`, `CHARACTER SET` / `COLLATE`, and generated columns
+    (`AS (…) VIRTUAL | STORED`);
+  - table elements `PRIMARY KEY`, `UNIQUE`, named `INDEX` / `KEY` (including prefix and
+    functional key parts), `FOREIGN KEY … REFERENCES table (columns)` with `ON DELETE` /
+    `ON UPDATE` actions, and `CHECK`.
+- **`CREATE [UNIQUE] INDEX name ON table (…)`.**
+- **`CREATE VIEW`** with `SELECT` queries: `INNER`, `CROSS`, `LEFT` and `RIGHT` joins, `WHERE`,
+  `GROUP BY`, `HAVING`, set operators, `ORDER BY` and `LIMIT`.
+
+**Types.** Integers (`tinyint` to `bigint`, optionally `UNSIGNED`), `boolean`, `decimal`,
+`float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,
+`binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`.
+
+**Not supported** (rejected with a message naming the form):
+
+- inline `REFERENCES` on a column, which MySQL silently ignores: write a `FOREIGN KEY` table
+  constraint instead;
+- unnamed `INDEX` / `KEY` definitions: give each index a name;
+- deprecated type forms such as `int(11)`, `tinyint(1)` or `ZEROFILL`, and the `bit` and
+  spatial types;
+- other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
+  `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events;
+- `"double-quoted"` names (use backticks) and `/*! … */` version comments.
+
+Names keep the spelling you wrote. `uncutsql format` writes them bare when possible, otherwise
+in backticks.
+
+## How migrations are generated
+
+Changes are made in place with `ALTER TABLE`, one statement per table where possible: adding,
+dropping, renaming, modifying and moving columns (`FIRST` / `AFTER`), indexes, primary keys,
+`CHECK` and foreign keys, and character set changes. Tables are renamed with `RENAME TABLE`.
+Views over changed tables are recreated. Every `CHECK` and foreign key gets an explicit name,
+and the index that InnoDB needs for each foreign key is declared explicitly, so the database
+ends up exactly as described.
+
+> [!IMPORTANT]
+> MySQL commits each DDL statement on its own, so a migration cannot be rolled back as a
+> whole if one of its statements fails. The driver records how far it got and resumes at the
+> failed statement on the next `apply`. See
+> [When a migration fails](../mysql-driver/README.md#when-a-migration-fails).
+
+Warnings at the top of the generated file flag data loss, narrowing type conversions, rows
+that may fail a new constraint, and `AUTO_INCREMENT` effects. Removing or renaming a table or
+column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
+
+## Good to know
+
+- Two non-ASCII column names that differ only by accents (`é` and `e`) are the same name for
+  MySQL. UncutSQL does not detect this; the server rejects the migration.
+- A table or column with no character set declared at its level or above uses the defaults of
+  the database you connect to.
+
+## Code generation
+
+`uncutsql codegen` works with this dialect. Match the mapper profile to what `mysql2`
+returns: `TINYINT(1)` as a number, `DECIMAL` as a string, and `BIGINT` as an imprecise number
+unless `supportBigNumbers` is set. The [code generation guide](../../docs/codegen.md#mysql) has
+the settings to copy.
+
+Editor support in VS Code is not available for MySQL yet.
+
+## Use as a library
+
+The package exports the codecs (`schema`, `createTable`, `createIndex`, `createView`,
+`expression`, `query`, …) and the `dialect` object used by the CLI. All operations return
+[Effect](https://effect.website) values. See [DEVELOPMENT.md](DEVELOPMENT.md) for the exact
+grammar and the migration script format.

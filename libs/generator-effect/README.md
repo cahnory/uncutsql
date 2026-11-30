@@ -1,0 +1,107 @@
+# @uncutsql/generator-effect
+
+Generate [Effect SQL](https://effect.website/docs/v4/api/effect/sql/SqlModel) model classes from
+your UncutSQL schema. Each table becomes a `Model.Class` with separate schemas for reading,
+inserting and updating rows, ready for `SqlModel.makeRepository`.
+
+> [!NOTE]
+> This package is not published on npm yet. Until it is, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Setup
+
+```sh
+npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/generator-effect
+npm install @uncutsql/typescript effect
+```
+
+The generated module uses `effect` at runtime and imports the `Brand` type from
+`@uncutsql/typescript`. It targets Effect 4.1.4.
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "schema": "./schema",
+  "mappers": {
+    "app": { "plugin": "@uncutsql/typescript" }
+  },
+  "generators": {
+    "models": {
+      "plugin": "@uncutsql/generator-effect",
+      "mapper": "app",
+      "output": "./src/generated"
+    }
+  }
+}
+```
+
+```sh
+npx uncutsql codegen models
+```
+
+## Example
+
+For an `accounts` table with an integer primary key, a required `email` and a `created_at`
+column with a default, `src/generated/models.ts` contains (abridged):
+
+```ts
+export const AccountsId = canonicalBrand(
+  Schema.Number,
+  '["column",null,"main",null,"accounts","id"]',
+);
+export type AccountsId = typeof AccountsId.Type;
+
+export class Accounts extends Model.Class<Accounts>("accounts")({
+  ["created_at"]: sqlField(
+    Schema.String,
+    Schema.optionalKey(Schema.String),
+    Schema.optionalKey(Schema.String),
+  ),
+  ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
+  ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId), Schema.optionalKey(AccountsId)),
+}) {}
+
+export const tables = { ["accounts"]: Accounts } as const;
+```
+
+Use a class with a repository:
+
+```ts
+import { Effect } from "effect";
+import { SqlModel } from "effect/sql";
+
+import { Accounts } from "./generated/models.js";
+
+export const addAccount = (email: string) =>
+  Effect.gen(function* () {
+    const accounts = yield* SqlModel.makeRepository(Accounts, {
+      idColumn: "id",
+      spanPrefix: "accounts",
+      tableName: "accounts",
+    });
+    return yield* accounts.insert({ email });
+  });
+```
+
+Provide your SQL client layer when you run the effect. Pass the ID when calling the
+repository's `update`.
+
+- Each class's `.insert` and `.update` schemas follow the database: required columns, columns
+  with defaults, nullability, and generated columns that cannot be written.
+- The exported `tables` object maps each table name to its class.
+- Key types carry the same brand as the Kysely types generated from the same mapper profile,
+  so both can be used in one application.
+
+## Options
+
+| Option     | Meaning                                           | Default     |
+| ---------- | ------------------------------------------------- | ----------- |
+| `fileName` | Path of the generated file, relative to `output`. | `models.ts` |
+
+Type mappings are set in the mapper profile: see
+[`@uncutsql/typescript`](../typescript/README.md). An external TypeScript type (for example
+`Buffer` from `node:buffer`) cannot be used here, because Effect needs a runtime schema for
+each field: generation reports it.
+
+Views are skipped, with a warning. The [code generation guide](../../docs/codegen.md#effect-sql-quick-start)
+has a complete example.

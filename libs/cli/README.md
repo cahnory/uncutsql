@@ -1,0 +1,324 @@
+# @uncutsql/cli
+
+The `uncutsql` command: check and format SQL schema files, generate and apply migrations, and
+generate TypeScript code from your schema.
+
+The CLI does not know any SQL dialect by itself. You install a **dialect** package (how to
+read and write SQL) and, to run migrations, a **driver** package (how to reach the database).
+
+- [Install](#install)
+- [Configuration](#configuration)
+- [Schema files](#schema-files)
+- [Commands](#commands)
+- [Everyday workflow](#everyday-workflow)
+- [Review removals and renames](#review-removals-and-renames)
+- [Roll back a migration](#roll-back-a-migration)
+- [Start from an existing database](#start-from-an-existing-database)
+- [Compact old migrations](#compact-old-migrations)
+- [Generate code](#generate-code)
+- [Use in CI](#use-in-ci)
+- [Migration files and the lock](#migration-files-and-the-lock)
+- [Exit codes](#exit-codes)
+
+## Install
+
+Node.js 24.11 or later is required.
+
+```sh
+# SQLite
+npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
+```
+
+For PostgreSQL use `@uncutsql/postgresql` and `@uncutsql/postgresql-driver`; for MySQL,
+`@uncutsql/mysql` and `@uncutsql/mysql-driver`. The driver is only needed by the commands that
+open a database (`apply`, `up`, `down`, `adopt`, `extract`, `compact`).
+
+Then set up the project:
+
+```sh
+npx uncutsql init
+```
+
+`init` asks which dialect and driver to use and where the schema and migrations live, shows a
+summary, and writes the files once you confirm. It never overwrites existing schema files or
+migrations, and it reuses a configuration it finds. Run it again at any time to complete a
+partial setup. To set up a configuration with another name, pass `--config db/reporting.json`
+(and use the same option with every later command).
+
+## Configuration
+
+```json
+{
+  "$schema": "./node_modules/@uncutsql/cli/schemas/config.schema.json",
+  "dialect": "@uncutsql/sqlite",
+  "driver": "@uncutsql/sqlite-driver",
+  "schema": "./db/schema",
+  "migrations": "./db/migrations"
+}
+```
+
+| Key          | Meaning                                                                         | Default                   |
+| ------------ | ------------------------------------------------------------------------------- | ------------------------- |
+| `dialect`    | Dialect module: a package name, a relative or absolute path, or a `file:` URL.  | none (required)           |
+| `driver`     | Driver module, same forms. Only needed to open a database.                      | none                      |
+| `schema`     | Schema file or directory.                                                       | none                      |
+| `migrations` | Directory holding the numbered migrations and `uncutsql.lock.json`.             | `./migrations`            |
+| `decisions`  | Decision file read by `generate` and `migration`.                               | `uncutsql.decisions.json` |
+| `mappers`    | Named mapper profiles for code generation. See [Generate code](#generate-code). | none                      |
+| `generators` | Named code generators. See [Generate code](#generate-code).                     | none                      |
+
+Paths and package names in the configuration resolve from the configuration file's directory.
+The `$schema` line is optional and gives completion and validation in editors.
+
+**Where the configuration is found.** In the current directory, in this order: the `uncutsql`
+key of `package.json`, `.uncutsqlrc.json`, then `uncutsql.config.json`, `.js`, `.cjs`, `.mjs`,
+`.ts`, `.cts` or `.mts`. Parent directories are not searched. `--config <file>` selects a file
+explicitly.
+
+**TypeScript or JavaScript configuration.** Use `defineConfig` for completion:
+
+```ts
+// uncutsql.config.ts
+import { defineConfig } from "@uncutsql/cli";
+
+export default defineConfig({
+  dialect: "@uncutsql/sqlite",
+  driver: "@uncutsql/sqlite-driver",
+  schema: "./db/schema",
+  migrations: "./db/migrations",
+});
+```
+
+**Command-line overrides.** `--dialect`, `--driver`, `--schema` and `--migrations` override the
+configuration for one command. Paths given on the command line resolve from the current
+directory, and positional arguments take precedence over these flags.
+
+## Schema files
+
+A schema is either:
+
+- a **single file** of any name, such as `schema.uncut.sql`; or
+- a **directory**: every `*.uncut.sql` file inside it, recursively, read in sorted path order.
+  Split it the way you like, for example `users.uncut.sql` and `blog/posts.uncut.sql`. A table
+  can reference a table declared in another file.
+
+Each file holds complete `CREATE` statements separated by semicolons; the last semicolon is
+optional. An empty file is an empty schema. Wherever a schema is expected, `-` reads it from
+standard input.
+
+## Commands
+
+All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migrations`, and
+`--help`.
+
+| Command                                      | What it does                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| `uncutsql init`                              | Create or complete the project configuration.                                   |
+| `uncutsql check [schema]`                    | Validate the schema syntax. Nothing is executed.                                |
+| `uncutsql format [schema]`                   | Print the schema as canonical SQL on stdout. Files are never modified.          |
+| `uncutsql diff [schema]`                     | Show what changed since the last generated migration, as JSON. Read-only.       |
+| `uncutsql` (no command)                      | Same as `uncutsql diff`.                                                        |
+| `uncutsql diff <before> <after>`             | Compare two schemas.                                                            |
+| `uncutsql migration <before> <after>`        | Print the migration SQL between two schemas, without writing anything.          |
+| `uncutsql decisions <before> <after>`        | Print the removal and rename questions between two schemas, as JSON.            |
+| `uncutsql generate [schema] [migrations]`    | Write the next numbered migration and update the lock.                          |
+| `uncutsql verify [migrations]`               | Check the whole migration chain and the lock, without a database.               |
+| `uncutsql apply <database> [migrations]`     | Apply pending migrations. `up` is an alias.                                     |
+| `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                                  |
+| `uncutsql extract <database> [destination]`  | Write the schema of an existing database. SQLite only.                          |
+| `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database. SQLite only. |
+| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline. SQLite only.                  |
+| `uncutsql codegen [generator]`               | Run the configured code generators.                                             |
+
+`format` drops comments and normalizes quoting and spacing, so use it to see how UncutSQL reads
+a schema rather than to rewrite your files.
+
+The `<database>` target depends on the driver: a file path for SQLite, a
+`postgresql://user@host/db` URI for PostgreSQL, a `mysql://user@host/db` URL for MySQL. See
+each driver's README for details and how to pass passwords.
+
+## Everyday workflow
+
+1. Edit the schema files.
+2. `uncutsql diff` to see the changes UncutSQL detects.
+3. `uncutsql generate` to write the next migration, for example `migrations/000002.sql`.
+4. Read the generated SQL. Warnings about data loss appear as `-- WARNING:` comments at the top.
+5. `uncutsql apply <database>` on each database.
+6. Commit the schema, the new migration and `uncutsql.lock.json` together.
+
+If nothing changed, `generate` prints `No schema changes.` and writes nothing. If the database
+is current, `apply` prints `Database is up to date.`
+
+Each migration runs in a transaction where the engine allows it (SQLite, PostgreSQL). If one
+fails, it is rolled back and stays pending, while the migrations before it remain applied. Fix
+the cause and run `apply` again. MySQL commits each DDL statement, so its driver records
+progress and resumes at the failed statement; see the
+[MySQL driver](../mysql-driver/README.md#when-a-migration-fails).
+
+## Review removals and renames
+
+When a table or column present in the last migration is missing from your schema, UncutSQL
+does not guess whether you removed it or renamed it. `generate` stops until each case has an
+answer:
+
+| Answer                                    | Effect                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `{ "action": "drop_if_empty" }`           | Drop the table only if it has no rows, or the column only if every value is NULL. |
+| `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
+| `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
+
+**Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
+keys and Enter). Choosing a table rename can lead to questions about its columns.
+
+**With a decision file.** Better when someone else reviews the change:
+
+```sh
+uncutsql generate --write-decisions    # write the questions to uncutsql.decisions.json
+# Edit each "resolution" from { "action": "pending" } to your answer.
+uncutsql generate                      # reads the answers and writes the migration
+```
+
+After answering a table rename, run `uncutsql generate --merge-decisions`: it keeps your
+answers and adds the questions about the renamed table's columns. Run it again whenever you
+change the schema during the review. `--rewrite-decisions` starts over with every question
+pending. All three flags accept a file path, and `--decisions <file>` reads answers from a
+specific file.
+
+The answers are stored inside the generated migration, so the decision file is no longer
+needed once the migration is written. A decision file that no longer matches the schema or
+the last migration is refused rather than applied.
+
+## Roll back a migration
+
+```sh
+uncutsql down app.sqlite
+```
+
+`down` undoes the most recently applied migration using the down script stored in its file.
+Run it again to go back further.
+
+- A renamed table or column is renamed back, with its data.
+- Rolling back an added table requires that table to be empty, and an added column requires
+  every value to be NULL. Otherwise nothing changes.
+- A migration that dropped a table or a column, or changed a column type, cannot be rolled back.
+  Its file says so.
+
+## Start from an existing database
+
+With SQLite, you can bring a database that already exists under UncutSQL:
+
+```sh
+uncutsql extract app.sqlite schema/        # one *.uncut.sql file per table and view
+uncutsql generate schema/ migrations       # migration 1 recreates that schema
+uncutsql adopt app.sqlite 1 migrations     # record migration 1 as already applied
+```
+
+`extract` groups each table with its indexes and triggers. Use a file name such as
+`schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
+
+If you already have migrations and the database corresponds to migration N, run
+`uncutsql adopt app.sqlite N`. Adoption replays migrations 1 to N in memory and compares the
+result with the live schema. It records them only if they match, and changes nothing
+otherwise. It checks structure only: make sure any data changes in those migrations are
+already reflected in the database.
+
+PostgreSQL and MySQL drivers do not support `extract`, `adopt` or `compact` yet: they start
+from an empty database.
+
+## Compact old migrations
+
+```sh
+uncutsql compact 800
+```
+
+Replaces migrations 1 to 800 with a single `baseline-000800.sql` (SQLite only). The CLI asks for
+confirmation before deleting files; `--yes` confirms in a script. Commit the baseline, the
+lock and the deletions together.
+
+Before you ship this change, bring every existing database to at least migration 800: a
+database still inside the deleted range needs the old files to catch up. New databases apply
+the baseline, and databases already past 800 continue as before. Rollback stops at the
+baseline.
+
+## Generate code
+
+Code generation reads the schema files only. It needs a dialect, but no driver, database or
+migration directory.
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "schema": "./db/schema",
+  "mappers": {
+    "app": { "plugin": "@uncutsql/typescript" }
+  },
+  "generators": {
+    "db": { "plugin": "@uncutsql/generator-kysely", "mapper": "app", "output": "./src/generated" },
+    "models": {
+      "plugin": "@uncutsql/generator-effect",
+      "mapper": "app",
+      "output": "./src/generated"
+    }
+  }
+}
+```
+
+- A **mapper profile** decides how each SQL column maps to a TypeScript type. Its optional
+  `options` are described in [`@uncutsql/typescript`](../typescript/README.md).
+- A **generator** writes files into `output` from a mapper profile. Its optional `options` are
+  described in each generator's README.
+
+```sh
+uncutsql codegen          # run every generator
+uncutsql codegen db       # run one generator by name
+uncutsql codegen --check  # compare without writing; exits 1 if a file is missing or stale
+```
+
+Each generated file starts with `// Generated by UncutSQL. Do not edit.` The CLI only
+overwrites files that carry this line, and only writes files whose content changed. It does not
+delete files that a generator no longer produces: remove those yourself.
+
+The [code generation guide](../../docs/codegen.md) walks through Kysely and Effect SQL setups.
+
+## Use in CI
+
+```sh
+uncutsql verify             # migration chain and lock are intact
+uncutsql check              # schema files parse
+uncutsql codegen --check    # generated code is up to date
+```
+
+Run `verify` after a rebase as well. It checks every migration file name, every link of the
+chain and the lock, so it reports a missing file, a broken chain or an edit to a migration
+that may already be applied.
+
+## Migration files and the lock
+
+`generate` writes into the migrations directory:
+
+- `000001.sql`, `000002.sql`, …: one plain SQL file per change. Leading `-- uncutsql-…` comments
+  hold the link to the previous migration, the resulting schema digest, your recorded decisions
+  and the down script. Leave them in place.
+- `uncutsql.lock.json`: the schema as of the latest migration. `generate` and `diff` compare
+  your schema with it. It is managed by the CLI.
+
+Do not edit a migration once it has been generated: its digest is part of the chain and the
+change will be reported. To change a migration that has not been applied anywhere yet, revert
+the files and the lock, adjust the schema and generate again.
+
+The database keeps its own history in a `__uncutsql_migrations` table. Do not use that name
+or other `__uncutsql_` names in your schema.
+
+## Exit codes
+
+| Code | Meaning                                                            |
+| ---- | ------------------------------------------------------------------ |
+| 0    | Success, including a diff that finds changes.                      |
+| 1    | Invalid SQL, failed check, stale generated code or database error. |
+| 2    | Invalid command usage.                                             |
+
+## Programmatic use
+
+The package also exports `defineConfig` and an API for running the same workflows from code,
+including `generateCode`, which returns generated artifacts in memory. See
+[DEVELOPMENT.md](DEVELOPMENT.md) for details.

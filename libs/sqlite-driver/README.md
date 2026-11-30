@@ -1,0 +1,68 @@
+# @uncutsql/sqlite-driver
+
+The SQLite driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
+SQLite database file, and can bring an existing database under UncutSQL.
+
+It uses the SQLite built into Node.js (`node:sqlite`), so there is no native module to compile.
+
+## Install
+
+```sh
+npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
+```
+
+```json
+{
+  "dialect": "@uncutsql/sqlite",
+  "driver": "@uncutsql/sqlite-driver"
+}
+```
+
+Requires Node.js 24.11 or later. The SQLite version is the one bundled with your Node.js
+version.
+
+## Usage
+
+The database target is the path of the database file:
+
+```sh
+npx uncutsql apply app.sqlite      # apply pending migrations (the file is created if needed)
+npx uncutsql down app.sqlite       # roll back the last applied migration
+npx uncutsql extract app.sqlite schema/
+npx uncutsql adopt app.sqlite 1
+npx uncutsql compact 800
+```
+
+See the [CLI guide](../cli/README.md) for each command. Only a persistent database file is
+supported: not `:memory:`, and not an attached database.
+
+## What it guarantees
+
+- **One transaction per migration.** A migration and its history record are committed together.
+  If a migration fails, it is rolled back and stays pending; the ones before it stay applied.
+  Fix the cause and run `apply` again.
+- **Checks before running.** Before the first migration runs, the driver checks the whole
+  pending chain against the lock, and checks that the live schema still matches the last
+  applied migration. A table, index, view or trigger changed by hand is reported as drift
+  instead of being overwritten.
+- **Foreign keys stay consistent.** Table rebuilds turn foreign keys off for the copy, check
+  them before committing and turn them back on, also after a failure.
+- **Safe with concurrent runs.** Two `apply` runs on the same file wait for each other (up to
+  five seconds) instead of interleaving.
+
+Applied migrations are recorded in the `__uncutsql_migrations` table of the database. Leave
+it in place.
+
+## Good to know
+
+- A first `apply` that fails can leave an empty database file behind. Delete it before trying
+  again if you do not need it.
+- Migrations must come from `uncutsql generate`: the driver refuses statements it does not
+  expect, such as `ATTACH` or a `PRAGMA` other than the foreign-key ones.
+- `adopt` checks structure only. If migrations 1 to N also changed data, make sure the database
+  already reflects those changes.
+
+## Use as a library
+
+The package exports `executor`, the object the CLI loads, along with `applyMigrations` and
+`SqliteExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).

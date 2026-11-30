@@ -1,0 +1,93 @@
+# @uncutsql/postgresql
+
+The PostgreSQL dialect for [UncutSQL](../../README.md). It reads your PostgreSQL schema files and
+writes the migrations that take a database from one schema to the next. It targets
+**PostgreSQL 18**.
+
+To apply those migrations, also install
+[`@uncutsql/postgresql-driver`](../postgresql-driver/README.md).
+
+> [!NOTE]
+> This package is not published on npm yet. Until it is, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Setup
+
+```json
+{
+  "dialect": "@uncutsql/postgresql",
+  "driver": "@uncutsql/postgresql-driver"
+}
+```
+
+`npx uncutsql init` offers both packages.
+
+## What you can write in a schema
+
+- **`CREATE SCHEMA name`.** `public` always exists and must not be declared.
+- **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
+  `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
+  `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
+  (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
+  (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+- **`CREATE [UNIQUE] INDEX name ON table (…) [WHERE …]`** on columns or expressions, with
+  `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+- **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
+  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`.
+
+**Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
+`numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
+`jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
+usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
+
+**Not supported yet** (rejected with a message naming the form): `serial` types (use an
+identity column), enums, domains and other user-defined types, sequences, functions,
+triggers, materialized views, partitioned, inherited, temporary or unlogged tables,
+`EXCLUDE` constraints, `CONCURRENTLY`, `USING` and `INCLUDE` on indexes, and expression forms
+such as subqueries, `ANY` / `ALL`, regular expressions and JSON operators.
+
+Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
+`public`.
+
+## How migrations are generated
+
+Changes are applied in place with `ALTER TABLE` wherever PostgreSQL allows it: adding,
+dropping and renaming columns, changing a type when PostgreSQL has an implicit or assignment
+cast, setting or dropping `NOT NULL`, defaults, identity and generated expressions, and adding
+or dropping constraints and indexes. Constraint names are always written explicitly, so that
+they stay stable. Views that depend on a changed table are dropped and recreated.
+
+Each migration runs in one transaction, so a failure leaves the database unchanged.
+
+Some changes are refused with an explanation and a way forward, before any SQL is written:
+
+| Change                                                             | What to do instead                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Add a column anywhere but at the end of a table                    | Declare the new column last.                                       |
+| Reorder existing columns                                           | Keep the existing order.                                           |
+| Change a type with no assignment cast (for example text → integer) | Add a new column, copy the data yourself, then remove the old one. |
+| Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
+| Drop `public`                                                      | Keep `public`.                                                     |
+
+As with every dialect, removing or renaming a table or column needs your
+[explicit decision](../cli/README.md#review-removals-and-renames).
+
+## Editor support
+
+The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
+configuration selects it: syntax errors, an Outline of schemas, tables, indexes and views,
+and go to definition from `REFERENCES`.
+
+## Code generation
+
+`uncutsql codegen` works with this dialect. Match the mapper profile to what `pg`
+(node-postgres) returns: `bigint` as a string, `numeric` as a string, dates and timestamps as
+`Date`. The [code generation guide](../../docs/codegen.md#postgresql) has the settings to
+copy.
+
+## Use as a library
+
+The package exports the codecs (`schema`, `createTable`, `createIndex`, `createView`,
+`expression`, …), the `dialect` object used by the CLI and the `languageService` used by the
+editor. All operations return [Effect](https://effect.website) values. See
+[DEVELOPMENT.md](DEVELOPMENT.md) for the exact grammar and the migration script format.

@@ -1,0 +1,87 @@
+# @uncutsql/mysql-driver
+
+The MySQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
+**MySQL 8.4 LTS** server, using [`mysql2`](https://sidorares.github.io/node-mysql2/docs).
+
+> [!NOTE]
+> This package is not published on npm yet. Until it is, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Setup
+
+```json
+{
+  "dialect": "@uncutsql/mysql",
+  "driver": "@uncutsql/mysql-driver"
+}
+```
+
+## Usage
+
+The database target is a URL:
+
+```text
+mysql://user@host[:port]/database[?socket=/path/to/mysqld.sock&ssl=true]
+```
+
+- `database` is the database you connect to. It receives unqualified tables and views, and
+  the UncutSQL history tables. It is required, and cannot be a system database.
+- `socket` connects through a Unix socket. `ssl=true` enables TLS with certificate
+  verification. No other parameter is accepted.
+- Leave the password out of the URL and provide it through `UNCUTSQL_MYSQL_PASSWORD`, so it
+  stays out of your shell history. Error messages never show it.
+
+```sh
+UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql apply "mysql://app@db.example.com/app?ssl=true"
+npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
+```
+
+## What to expect
+
+- **Start from an empty database.** The first migration runs on a database with no tables or
+  views. `adopt`, `extract` and `compact` are not available for MySQL yet.
+- **One run at a time.** A run holds a named lock on the database. If another run holds it for
+  more than five seconds, the new run stops and asks you to retry.
+- **Drift detection.** Before each migration, the driver checks that the live schema still
+  matches the last recorded state, and reports any difference instead of overwriting it.
+- **Predictable session.** The driver sets a strict `sql_mode`, `utf8mb4`, foreign key checks
+  and a five-second lock wait, and checks they took effect, whatever the server defaults.
+  Configure your application's connections the same way, or it may store values that the
+  schema forbids, such as zero dates.
+- **Name case.** On servers with `lower_case_table_names = 1` (the Windows
+  default), database, table and view names containing upper-case letters are refused.
+- **MySQL 8.4 only.** Other server versions are refused.
+
+Applied migrations are recorded in `__uncutsql_migrations`, and a migration in progress in
+`__uncutsql_progress`. Leave both in place.
+
+## When a migration fails
+
+MySQL commits every DDL statement immediately, so a failing migration leaves the statements
+before it applied. The driver records its progress, and the error tells you where it stopped:
+
+```text
+Migration 3 stopped at statement 4 of 9 (…): <server message>. Statements 1–3 are committed,
+because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at
+statement 4.
+```
+
+Fix the cause (data that violates a new constraint, missing privileges, …) and run `apply`
+again with the same files: it resumes at the failed statement. The same goes for `down`: a
+rollback that stopped half-way is completed by running `down` again.
+
+A migration is always completed in the direction it started: run `apply` to finish a partial
+migration before rolling it back. There is no command to discard a partial migration; if it
+cannot be completed, restore the database from a backup.
+
+An interrupted run (crash, Ctrl-C, lost connection) needs nothing special: the next run
+compares the database with the recorded progress and continues. If someone changed the
+database in the meantime, it lists the differences and asks you to undo them first.
+
+A removal answered `drop_if_empty` is checked before anything runs: if the table or column
+still holds data, nothing is applied.
+
+## Use as a library
+
+The package exports `executor`, the object the CLI loads, along with `applyMigrations`,
+`rollbackMigration` and `MysqlExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).

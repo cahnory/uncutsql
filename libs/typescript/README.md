@@ -1,0 +1,145 @@
+# @uncutsql/typescript
+
+The TypeScript mapper for UncutSQL code generation. It decides which TypeScript type each SQL
+column gets when reading, inserting and updating, and which keys get a brand. The Kysely and
+Effect SQL generators both use it, so one profile gives consistent types everywhere.
+
+It also exports the `Brand` type that generated files import, so install it as a regular
+dependency of the code that uses the generated types.
+
+> [!NOTE]
+> This package is not published on npm yet. Until it is, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Setup
+
+```sh
+npm install @uncutsql/typescript
+```
+
+Declare one or more profiles under `mappers` and reference them from your generators:
+
+```json
+{
+  "mappers": {
+    "app": { "plugin": "@uncutsql/typescript" },
+    "plain": { "plugin": "@uncutsql/typescript", "options": { "branding": false } }
+  },
+  "generators": {
+    "db": { "plugin": "@uncutsql/generator-kysely", "mapper": "app", "output": "./src/generated" }
+  }
+}
+```
+
+## Defaults
+
+Without options, a profile maps:
+
+| SQL                                                                 | TypeScript    |
+| ------------------------------------------------------------------- | ------------- |
+| integers                                                            | `number`      |
+| floating-point                                                      | `number`      |
+| text                                                                | `string`      |
+| binary                                                              | `Uint8Array`  |
+| nullable columns                                                    | `T \| null`   |
+| single-column primary keys and the foreign keys that reference them | branded types |
+
+Booleans, dates, times, timestamps, decimals, JSON and other types have no safe default
+because each database driver returns them differently: configure them (see below) or
+generation reports an error naming the column.
+
+**Insert and update types follow the database.** A column with a default, an identity or an
+auto-increment key is optional on insert. A generated column cannot be written. Every column
+is optional on update. Reading, inserting and updating can each have their own type.
+
+## Options
+
+```json
+{
+  "runtime": "bigint",
+  "mode": "conservative",
+  "types": {
+    "binary": {
+      "kind": "external",
+      "reference": { "moduleSpecifier": "node:buffer", "exportName": "Buffer" }
+    },
+    "byKind": {
+      "boolean": { "value": "boolean" },
+      "timestamp": { "select": "Date", "value": "string" }
+    }
+  },
+  "branding": { "namespace": "billing" },
+  "columns": [
+    {
+      "selector": { "table": { "name": "accounts" }, "key": "id" },
+      "types": { "value": "number" },
+      "branding": { "key": "account" }
+    }
+  ]
+}
+```
+
+| Option          | Meaning                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                         |
+| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                  |
+| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                             |
+| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                         |
+| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`. |
+| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                            |
+| `columns`       | Overrides for individual columns, selected by table and column name.                                                                        |
+
+**Representations** are `"number"`, `"bigint"`, `"string"`, `"boolean"`, `"Date"`,
+`"Uint8Array"`, a literal (`{ "kind": "literal", "value": "draft" }`), an external type
+(`{ "kind": "external", "reference": { "moduleSpecifier": "…", "exportName": "…" } }`), or a
+union of at least two of those (`{ "kind": "union", "members": ["string", "number"] }`).
+
+**Per operation.** Wherever a representation is expected, give `"value"` for all operations, or
+`"select"`, `"insert"` and `"update"` separately. In the example above, timestamps are read as
+`Date` but written as strings.
+
+**Precedence**, from lowest to highest: built-in defaults, `runtime`, profile-wide `types`,
+then `columns` entries.
+
+**Column selectors** match the table name and the column key. Add `catalog` or `schema` to the
+`table` selector to disambiguate; use `null` to match an unqualified table. Each selector must
+match exactly one column.
+
+## Choose types that match your driver
+
+The mapper cannot see how your database driver converts values, so the profile must agree
+with it, both when reading and when writing:
+
+- **SQLite.** Integers beyond 2^53 lose precision as `number`: use `"runtime": "bigint"` with a
+  driver that returns bigints. Ordinary (non-`STRICT`) tables can store any type in any column;
+  `"mode": "conservative"` types columns with every possibility.
+- **PostgreSQL** with `pg`, and **MySQL** with `mysql2`: see the settings in the
+  [code generation guide](../../docs/codegen.md#postgresql).
+
+## Branded keys
+
+Each single-column primary key gets a brand, and every foreign key that references it,
+directly or through a chain, shares that brand. Composite keys stay unbranded. Columns that
+share a brand must map to the same type: if you override the type of a primary key, override
+its foreign keys too, or generation reports `typescript-incompatible-brand`.
+
+```ts
+import type { Brand } from "@uncutsql/typescript";
+
+// generated
+export type AccountsId = Brand<number, '["column",null,"main",null,"accounts","id"]'>;
+```
+
+A brand exists only at compile time: it proves nothing about the row existing. IDs returned by
+the database can be used directly. For IDs coming from outside (a URL, a form), validate the
+value and cast it at that boundary.
+
+The brand is derived from the table and column names, so renaming either changes it. To keep a
+brand stable across renames, give the column an explicit key:
+`"branding": { "key": "account" }` in its `columns` entry.
+
+## Programmatic use
+
+`mapper` (the plugin), `decodeTypeScriptMapperOptions`, `createTypeScriptBrandIdentity` and the
+application schema types are exported for generator authors. See
+[DEVELOPMENT.md](DEVELOPMENT.md).
