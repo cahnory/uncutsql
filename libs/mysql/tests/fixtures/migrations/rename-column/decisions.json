@@ -1,0 +1,1 @@
+{ "t.a": { "action": "rename", "target": "total" }, "t.b": { "action": "rename", "target": "b2" } }

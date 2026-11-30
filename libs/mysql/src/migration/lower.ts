@@ -35,6 +35,14 @@ import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
 import {
+  alterActions,
+  alterationDiagnostics,
+  alterStatement,
+  foreignKeyTarget,
+  renamesOf,
+} from "./alter.ts";
+import type { AlteredTable } from "./alter.ts";
+import {
   constraintNames,
   derivedNameCollisions,
   longDerivedNames,
@@ -50,8 +58,9 @@ import type {
 } from "./plan.ts";
 
 /*
- * Lowering of ADR 0010 Decisions 1 and 2, slice 2: databases, whole tables and views. Table
- * alterations, renames and drop guards fail with the temporary `UnsupportedAlteration`.
+ * Lowering of ADR 0010 Decisions 1 and 2, slices 2 and 3: databases, whole tables, views, table
+ * renames and the column and index alterations of `alter.ts`. Charset and constraint changes and
+ * drop guards fail with the temporary `UnsupportedAlteration`.
  */
 
 /** Names reserved for the history tables and the guards (Decisions 4 and 5). */
@@ -65,13 +74,6 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** The option keys of a model value other than the charset keys. */
 const unknownOptions = (options: unknown): readonly string[] =>
   isRecord(options) ? Object.keys(options).filter((key) => !charsetKeys.has(key)) : [];
-
-/** The relation a foreign key references, qualified as the model resolves it. */
-const foreignKeyTarget = (item: Constraint): TableIdentity =>
-  relationIdentity(
-    typeof item.properties["database"] === "string" ? item.properties["database"] : undefined,
-    String(item.properties["table"]),
-  );
 
 const foreignKeysOf = (table: DatabaseTable): readonly Constraint[] =>
   table.constraints.filter((item) => item.kind === "ForeignKey");
@@ -150,12 +152,6 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
         message: `Table ${relationLabel(procedure.table.identity)} has option ${key}, which MySQL lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
         table: procedure.table.identity,
       }));
-    case "AlterTable":
-      return [unsupportedAlteration(procedure.after.identity, "changes")];
-    case "RenameTable":
-      return [
-        unsupportedAlteration(procedure.before.identity, `is renamed to ${procedure.after.name}`),
-      ];
     default:
       return [];
   }
@@ -396,9 +392,18 @@ export const lowerMigration = (
       procedure._tag === "DropTable" ? [procedure.table] : [],
     );
     const droppedKeys = new Set(droppedTables.map((table) => tableKey(table.identity)));
+    const altered = new Map(
+      procedures.flatMap((procedure): (readonly [string, AlteredTable])[] =>
+        procedure._tag === "AlterTable" || procedure._tag === "RenameTable"
+          ? [[tableKey(procedure.after.identity), procedure]]
+          : [],
+      ),
+    );
+    const renames = renamesOf([...altered.values()]);
 
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
+      ...[...altered.values()].flatMap((table) => alterationDiagnostics(table, renames, after)),
       ...(migration.dropGuards ?? []).map((guard) =>
         unsupportedAlteration(
           guard.table,
@@ -476,12 +481,25 @@ export const lowerMigration = (
         affected.add(tableKey(procedure.before.identity));
       }
     }
+    // Relations whose readers are affected: dropped, renamed, or with any column added, removed,
+    // renamed or changed, since a view's definition is frozen at creation.
+    const changedKeys = new Set(droppedKeys);
+    for (const table of altered.values()) {
+      if (
+        table.before.name !== table.after.name ||
+        table.changes.some((change) =>
+          ["ColumnAdded", "ColumnChanged", "ColumnRemoved", "ColumnRenamed"].includes(change._tag),
+        )
+      ) {
+        changedKeys.add(tableKey(table.before.identity));
+      }
+    }
     const readers = new Map<string, string[]>();
     for (const [key, view] of beforeViews) {
       for (const target of viewReads(view)) {
         const targetKey = tableKey(target);
         readers.set(targetKey, [...(readers.get(targetKey) ?? []), key]);
-        if (droppedKeys.has(targetKey)) {
+        if (changedKeys.has(targetKey)) {
           affected.add(key);
         }
       }
@@ -548,6 +566,28 @@ export const lowerMigration = (
           message: `Dropping table ${relationLabel(table)} removes all its data.`,
           table,
         });
+      }
+    }
+
+    // Phase 6: rename tables, in one statement. A rename never moves a table between databases.
+    const renamed = [...altered.values()].filter((table) => table.before.name !== table.after.name);
+    if (renamed.length) {
+      statements.push({
+        _tag: "RenameTables",
+        pairs: renamed.map((table) => [table.before.identity, table.after.name] as const),
+      });
+    }
+
+    // Phase 7: alter surviving tables, one statement each, in model order.
+    for (const table of after.tables) {
+      const alteration = altered.get(tableKey(table.identity));
+      if (alteration !== undefined) {
+        const result = yield* alterActions(alteration);
+        const statement = alterStatement(table.identity, result.actions);
+        if (statement !== undefined) {
+          statements.push(statement);
+        }
+        warnings.push(...result.warnings);
       }
     }
 

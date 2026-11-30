@@ -70,6 +70,16 @@ export type AlterAction =
       readonly column: ColumnDefinition;
       readonly position?: ColumnPosition;
     }
+  /**
+   * `CHANGE COLUMN name definition`: a renamed column that also changes or moves, which `MODIFY`
+   * cannot name in the statement that renames it. Ordered with `ModifyColumn`.
+   */
+  | {
+      readonly _tag: "ChangeColumn";
+      readonly column: ColumnDefinition;
+      readonly name: string;
+      readonly position?: ColumnPosition;
+    }
   | { readonly _tag: "SetDefault"; readonly column: string; readonly value: ColumnAttribute }
   | { readonly _tag: "DropDefault"; readonly column: string }
   | { readonly _tag: "AddPrimaryKey"; readonly keyParts: readonly KeyPart[] }

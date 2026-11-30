@@ -89,8 +89,15 @@ Decision 10.
       foreign-key order) and views, and `encodeMigration` writes the script below. Table
       alterations, renames and drop guards fail with the temporary `UnsupportedAlteration`
       ([record](../../docs/dialects-poc.md#dia-10-15-plan-encoder-and-whole-object-lowering)).
-- [ ] 3. Columns, renames, charsets and indexes.
-- [ ] 4. Constraints, drop guards and the `dialect` export.
+- [x] 3a. DIA-10-16, table renames, columns and indexes: one `RENAME TABLE`, then one
+      `ALTER TABLE` per table that adds (with `FIRST`/`AFTER`), drops, renames, modifies and
+      moves columns and adds, drops and renames indexes, with the views over changed tables
+      recreated. `AlterAction` gains `ChangeColumn` for a renamed column that also changes or
+      moves. `UnsupportedGeneratedChange` and `DanglingColumnReference` are reported
+      ([record](../../docs/dialects-poc.md#dia-10-16-table-renames-column-changes-and-index-changes)).
+- [ ] 3b. Charsets and table options; until then they fail with `UnsupportedAlteration`.
+- [ ] 4. Constraints (`CHECK`, foreign key and primary key changes, still
+      `UnsupportedAlteration`), drop guards and the `dialect` export.
 
 ## Migration script format
 

@@ -4,18 +4,25 @@
 // procedures, lowering and encoding, wired as the CLI does.
 import { existsSync, readFileSync } from "node:fs";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import {
   diffDatabases,
   planDatabaseMigration,
+  planDownMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, MigrationDecision } from "@uncutsql/core";
 
-import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "../../src/index.ts";
+import {
+  encodeMigration,
+  lowerMigration,
+  MigrationPlanError,
+  schema,
+  toDatabaseSchema,
+} from "../../src/index.ts";
 import { constraintNames, supportIndexes } from "../../src/migration/names.ts";
 import { trivia } from "../../src/tokens.ts";
 import { defaultDatabase } from "./catalog.ts";
@@ -119,6 +126,32 @@ export const migrationScript = (
       encodeMigration,
     ),
   );
+
+/**
+ * The script of the down migration of the up migration between two models, or `undefined` when
+ * there is none: core refuses to reverse it (a removal or a type change), or lowering refuses it
+ * with `MigrationPlanError` (the drop guards of added columns and tables).
+ */
+export const downScript = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  resolutions?: Resolutions,
+): string | undefined => {
+  const down = planDownMigration(upMigration(before, after, resolutions));
+  if (typeof down === "string") {
+    return undefined;
+  }
+  const result = Effect.runSync(
+    Effect.result(Effect.flatMap(lowerMigration(down, after, before), encodeMigration)),
+  );
+  if (Result.isSuccess(result)) {
+    return result.success;
+  }
+  if (result.failure instanceof MigrationPlanError) {
+    return undefined;
+  }
+  throw result.failure;
+};
 
 /** The statements of a script, without its comment lines. */
 export const scriptStatements = (text: string): readonly string[] =>

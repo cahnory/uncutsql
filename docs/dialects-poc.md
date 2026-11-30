@@ -960,3 +960,25 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         61,854 | 39,531 |     0.91 s |
+
+### DIA-10-16: table renames, column changes and index changes
+
+**Files.** New `libs/mysql/src/migration/alter.ts`; `lower.ts` adds phases 6 and 7 and the column part of the view closure; `plan.ts` and `encode.ts` add `ChangeColumn`. Tests: `tests/migration.test.ts` (51), 14 `unsupported/<case>` fixtures and 9 pair cases (7 new: `rename-table`, `rename-column`, `add-column`, `drop-column`, `change-column`, `reorder-columns`, `index-changes`), 4 with a golden `down.sql`. `tests/native/migrations.ts` adds `downScript`, and the native pair check runs `down.sql` after the up script.
+
+**Lowering.**
+
+- Phase 6: one `RENAME TABLE` for every renamed table. Phase 7: one `ALTER TABLE` per altered table in `after` model order, with actions sorted by `alterStatement` in the ADR order (`RenameIndex` right after `DropIndex`; equal ranks keep their order).
+- Columns: dropped in `before` order with `ColumnDataLoss`; renamed; added in `after` order with `FIRST` or `AFTER` the `after` predecessor; then, in `after` order, a `ModifyColumn` with the full definition for each changed column and for each column whose predecessor still differs once drops, renames and additions apply (simulated, so a column already in place does not move). Only a literal or expression default change is `SetDefault`/`DropDefault`; `CURRENT_TIMESTAMP` is not accepted by `ALTER COLUMN … SET DEFAULT` (probed), so it is a `ModifyColumn`.
+- `ChangeColumn` (`CHANGE COLUMN old definition [position]`, in the modify slot): probed on 8.4.13, `RENAME COLUMN a TO c, MODIFY COLUMN c …` fails with "Unknown column 'c'", and so does `MODIFY COLUMN a`. A renamed column that also changes or moves is therefore one `CHANGE COLUMN`; `ADD … AFTER c` and `MODIFY g … AS (c + 1)` in the same statement work.
+- Warnings: `TypeConversion` unless the type widens (larger integer, text or blob of the same sign, longer string, wider decimal, finer time, enum or set members appended, `FLOAT` → `DOUBLE`), `RowsMayFail` for a new `NOT NULL`, `AutoIncrementValues`.
+- Indexes: the physical sets of `physicalTable` (supporting indexes included), with `before` key-part columns mapped through column renames. A name in both with a different definition is dropped and added; an unmatched drop and add with equal definitions is a `RenameIndex`. A functional key part over a renamed column is dropped and re-added, since the server refuses to rename the column otherwise (probed).
+- View closure: renamed tables and tables with any column added, removed, renamed or changed join dropped tables as phase-3 triggers.
+- Diagnostics, per altered table, before `fromDatabaseSchema`: `UnsupportedAlteration` for `TableOptionsChanged`, a column charset or collation change, a retyped foreign-key column on either side, and any difference between the `after` physical constraints and the `before` ones as the server holds them after the renames (renamed key columns, renamed referenced tables and columns, `RENAME TABLE`'s constraint-name rewrite); `UnsupportedGeneratedChange` for `VIRTUAL` ↔ `STORED`, plain → `VIRTUAL` and `VIRTUAL` → plain; `DanglingColumnReference` for a `CHECK`, generated column or key part of the `after` table that reads a column it lacks.
+
+**Native.** On MySQL 8.4.13.1, the 9 pair checks pass: each golden up script turns the seeded `before` database into the fresh `after` snapshot and `check.sql` confirms the data; for `rename-table`, `rename-column`, `reorder-columns` and `index-changes`, `down.sql` then restores the fresh `before` snapshot. The other new cases have no down: core refuses to reverse a removal or a type change, and added columns need drop guards (slice 4).
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         63,724 | 40,749 |     0.92 s |

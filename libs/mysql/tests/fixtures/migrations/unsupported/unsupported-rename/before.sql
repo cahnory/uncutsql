@@ -1,1 +1,1 @@
-CREATE TABLE t (a INT);
+CREATE TABLE t (a INT, CONSTRAINT t_chk_x CHECK (a > 0));

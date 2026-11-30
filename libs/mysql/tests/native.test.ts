@@ -560,7 +560,7 @@ const pairCases = globSync("*/expected.sql", { cwd: migrationCases })
 
 for (const name of pairCases) {
   native(
-    `pair case ${name}: the up script turns the seeded before into the fresh after`,
+    `pair case ${name}: the up script turns the seeded before into the fresh after, and down.sql back`,
     async () => {
       const directory = new URL(`${name}/`, migrationCases);
       const read = (file: string) => {
@@ -570,20 +570,30 @@ for (const name of pairCases) {
       const before = caseModel(directory, "before");
       const after = caseModel(directory, "after");
       const script = readFileSync(new URL("expected.sql", directory), "utf8");
+      const down = read("down.sql");
       const fresh = await snapshot(read("after.sql")!);
-      const { checks, migrated } = await server.withDatabase(async (client) => {
+      const databases = databasesOf(before, after);
+      const { checks, migrated, restored } = await server.withDatabase(async (client) => {
         await client.query(read("before.sql")!);
         const seed = read("seed.sql");
         if (seed !== undefined) {
           await client.query(seed);
         }
         await execute(client, script);
-        const migrated = await catalogSnapshot(client, databasesOf(before, after));
+        const migrated = await catalogSnapshot(client, databases);
         const check = read("check.sql");
         const [results] = check === undefined ? [[]] : await client.query<RowDataPacket[][]>(check);
-        return { checks: results, migrated };
+        if (down !== undefined) {
+          await execute(client, down);
+        }
+        const restored = down === undefined ? undefined : await catalogSnapshot(client, databases);
+        return { checks: results, migrated, restored };
       });
       assert.deepEqual(migrated, fresh);
+      if (restored !== undefined) {
+        // The down script restores the fresh before snapshot.
+        assert.deepEqual(restored, await snapshot(read("before.sql")!));
+      }
       const rows = (Array.isArray(checks[0]) ? checks : [checks]) as RowDataPacket[][];
       assert.ok(rows.length > 0);
       for (const result of rows) {

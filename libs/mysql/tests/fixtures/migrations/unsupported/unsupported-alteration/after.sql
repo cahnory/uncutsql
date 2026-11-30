@@ -1,1 +1,1 @@
-CREATE TABLE t (a INT, b INT);
+CREATE TABLE t (a INT CHECK (a > 1));

@@ -1,0 +1,4 @@
+{
+  "parent": { "action": "rename", "target": "owner" },
+  "note": { "action": "rename", "target": "memo" }
+}

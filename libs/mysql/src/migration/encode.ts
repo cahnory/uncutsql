@@ -54,15 +54,21 @@ const encodeAction = (action: AlterAction): Effect.Effect<string, EncodeError> =
       case "RenameIndex":
         return `RENAME INDEX ${yield* name(action.name)} TO ${yield* name(action.target)}`;
       case "AddColumn":
-      case "ModifyColumn": {
+      case "ModifyColumn":
+      case "ChangeColumn": {
         const position =
           action.position === undefined
             ? ""
             : "first" in action.position
               ? " FIRST"
               : ` AFTER ${yield* name(action.position.after)}`;
-        const verb = action._tag === "AddColumn" ? "ADD" : "MODIFY";
-        return `${verb} COLUMN ${yield* grammar.columnDefinition.encode(action.column)}${position}`;
+        const verb =
+          action._tag === "ChangeColumn"
+            ? `CHANGE COLUMN ${yield* name(action.name)}`
+            : action._tag === "AddColumn"
+              ? "ADD COLUMN"
+              : "MODIFY COLUMN";
+        return `${verb} ${yield* grammar.columnDefinition.encode(action.column)}${position}`;
       }
       case "SetDefault":
         if (action.value._tag !== "Default") {

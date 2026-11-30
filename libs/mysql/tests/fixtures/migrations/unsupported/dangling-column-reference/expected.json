@@ -1,0 +1,1 @@
+[{ "code": "DanglingColumnReference", "column": "b", "table": { "name": "t" } }]

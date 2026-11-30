@@ -1,0 +1,4 @@
+CREATE TABLE owner (id INT PRIMARY KEY, label VARCHAR(20), CHECK (id > 0));
+CREATE TABLE child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES owner (id));
+CREATE TABLE memo (id INT PRIMARY KEY, body VARCHAR(20));
+CREATE VIEW labels AS SELECT label FROM owner;

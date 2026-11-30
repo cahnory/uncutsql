@@ -1,0 +1,1 @@
+CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT, h INT AS (c + 1) STORED, KEY iab (a));

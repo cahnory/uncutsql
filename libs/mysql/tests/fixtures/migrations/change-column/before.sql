@@ -1,0 +1,13 @@
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  n INT,
+  s VARCHAR(20),
+  r INT,
+  d INT DEFAULT 1,
+  e INT DEFAULT 2,
+  ts DATETIME,
+  g INT AS (n + 1),
+  st INT AS (n * 2) STORED,
+  p INT
+);
+CREATE TABLE seq (id INT PRIMARY KEY, x INT);
