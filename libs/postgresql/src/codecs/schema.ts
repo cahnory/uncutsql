@@ -6,11 +6,12 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
 
-/** A schema statement. CREATE INDEX and CREATE VIEW join this union in later slices. */
-export type Statement = CreateSchema | CreateTable;
+/** A schema statement. CREATE VIEW joins this union in a later slice. */
+export type Statement = CreateIndex | CreateSchema | CreateTable;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its key. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -24,15 +25,18 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly TABLE: StatementMember<CreateTable>;
 }
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
 }): PostgresqlStatementMembers => ({
+  INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
   TABLE: {
     codec: codecs.createTable,

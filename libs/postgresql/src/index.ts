@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  createIndex,
   createSchema,
   createTable,
   expression,
@@ -10,6 +11,7 @@ export {
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
+export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";

@@ -1,0 +1,182 @@
+// CREATE INDEX of ADR 0003 Decision 3: forms, term ordering, collation and nulls, expression and
+// function terms, partial indexes, rejections and canonical formatting.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+
+import { createIndex, grammar, schema } from "../src/index.ts";
+import type { CreateIndex } from "../src/index.ts";
+import { trivia } from "../src/tokens.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+const indexes = document(createIndex, trivia);
+
+/** decode → encode gives `expected`, which reads back to the same AST, also after JSON. */
+const roundTrip = (source: string, expected: string): CreateIndex => {
+  const value = run(indexes.decode(source));
+  const rendered = run(indexes.encode(value));
+  assert.equal(rendered, expected, source);
+  assert.deepEqual(run(indexes.decode(rendered)), value, source);
+  assert.equal(run(indexes.encode(JSON.parse(JSON.stringify(value)) as CreateIndex)), rendered);
+  return value;
+};
+
+const failure = (source: string): string => {
+  const result = run(Effect.result(indexes.decode(source)));
+  assert.ok(Result.isFailure(result), `${source} should be rejected`);
+  return String(result.failure);
+};
+
+/** `source` is rejected with a committed error naming `what` as not supported. */
+const unsupported = (source: string, what: string) => {
+  const message = failure(source);
+  assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
+};
+
+const column = (name: string) => ({ _tag: "ColumnReference", column: name }) as const;
+
+test("CREATE INDEX parses its forms and formats them canonically", () => {
+  assert.deepEqual(roundTrip("create index i on t (a)", "CREATE INDEX i ON t (a)"), {
+    _tag: "CreateIndex",
+    ifNotExists: false,
+    name: "i",
+    table: "t",
+    terms: [{ expression: column("a") }],
+    unique: false,
+  });
+  assert.deepEqual(
+    roundTrip(
+      `CREATE   UNIQUE INDEX IF NOT EXISTS "Idx" ON App.T(a,b)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "Idx" ON app.t (a, b)`,
+    ),
+    {
+      _tag: "CreateIndex",
+      ifNotExists: true,
+      name: "Idx",
+      schema: "app",
+      table: "t",
+      terms: [{ expression: column("a") }, { expression: column("b") }],
+      unique: true,
+    },
+  );
+  // Key words are quoted where a bare name would not read back.
+  roundTrip(
+    `CREATE INDEX "select" ON "from" ("where")`,
+    `CREATE INDEX "select" ON "from" ("where")`,
+  );
+});
+
+test("terms keep their collation, ordering and nulls ordering", () => {
+  const value = roundTrip(
+    `CREATE INDEX i ON t (a COLLATE "C" DESC NULLS LAST, b asc, c nulls first, d desc)`,
+    `CREATE INDEX i ON t (a COLLATE "C" DESC NULLS LAST, b ASC, c NULLS FIRST, d DESC)`,
+  );
+  assert.deepEqual(value.terms, [
+    { collation: "C", expression: column("a"), nulls: "LAST", order: "DESC" },
+    { expression: column("b"), order: "ASC" },
+    { expression: column("c"), nulls: "FIRST" },
+    { expression: column("d"), order: "DESC" },
+  ]);
+});
+
+test("expression and function terms: parentheses are written only where needed", () => {
+  const value = roundTrip(
+    `CREATE INDEX i ON t (lower(a), (a + 1) DESC, (b), ((lower(b))), (a COLLATE "C"), lower(b) COLLATE "C", coalesce(a, b), CAST(a AS TEXT), (a::TEXT))`,
+    `CREATE INDEX i ON t (lower(a), (a + 1) DESC, b, lower(b), (a COLLATE "C"), lower(b) COLLATE "C", COALESCE(a, b), CAST(a AS TEXT), (a::TEXT))`,
+  );
+  assert.equal(value.terms[0]?.expression._tag, "FunctionCall");
+  assert.equal(value.terms[1]?.expression._tag, "BinaryExpression");
+  assert.deepEqual(value.terms[2], { expression: column("b") });
+  assert.deepEqual(value.terms[4]?.expression._tag, "CollateExpression");
+  assert.equal(value.terms[5]?.collation, "C");
+  // A parenthesized term takes its own COLLATE.
+  assert.equal(
+    roundTrip(
+      `CREATE INDEX i ON t ((a || b) COLLATE "C")`,
+      `CREATE INDEX i ON t ((a || b) COLLATE "C")`,
+    ).terms[0]?.collation,
+    "C",
+  );
+});
+
+test("a partial index reads the full expression after WHERE", () => {
+  const value = roundTrip(
+    "create index i on t (a) where a > 0 and b is not null or c in (1, 2)",
+    "CREATE INDEX i ON t (a) WHERE a > 0 AND b IS NOT NULL OR c IN (1, 2)",
+  );
+  assert.equal(value.where?._tag, "LogicalExpression");
+});
+
+test("out-of-scope forms are committed errors naming the form", () => {
+  unsupported("CREATE INDEX CONCURRENTLY i ON t (a)", "CONCURRENTLY");
+  unsupported("CREATE INDEX ON t (a)", "an unnamed index");
+  unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
+  unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
+  unsupported("CREATE INDEX i ON t USING btree (a)", "USING method");
+  unsupported("CREATE INDEX i ON t (a text_pattern_ops)", "an operator class");
+  unsupported(`CREATE INDEX i ON t (a COLLATE "C" text_pattern_ops DESC)`, "an operator class");
+  unsupported("CREATE INDEX i ON t (a) INCLUDE (b)", "INCLUDE");
+  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
+  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS DISTINCT", "NULLS DISTINCT");
+  unsupported("CREATE INDEX i ON t (a) WITH (fillfactor = 70)", "WITH (…) storage parameters");
+  unsupported("CREATE INDEX i ON t (a) TABLESPACE x", "TABLESPACE");
+});
+
+test("invalid indexes are rejected", () => {
+  assert.match(failure("CREATE INDEX s.i ON t (a)"), /cannot be qualified/);
+  assert.match(failure("CREATE INDEX i ON t (a + 1)"), /parenthesized expression/);
+  assert.match(failure("CREATE INDEX i ON t (t.a)"), /parenthesized expression/);
+  assert.match(failure("CREATE INDEX i ON t (a::text)"), /parenthesized expression/);
+  assert.match(
+    failure(`CREATE INDEX i ON t ((a) COLLATE pg_catalog."C")`),
+    /unqualified collation/,
+  );
+  for (const source of [
+    "CREATE INDEX i ON t ()",
+    "CREATE INDEX i ON t (a,)",
+    "CREATE INDEX i ON t",
+    "CREATE INDEX i t (a)",
+    "CREATE INDEX i ON t (a) WHERE",
+    "CREATE INDEX i ON a.b.c (a)",
+    "CREATE INDEX i ON t (a ASC DESC)",
+    "CREATE INDEX i ON t (a NULLS)",
+    "CREATE INDEX i ON t ((SELECT 1))",
+  ]) {
+    failure(source);
+  }
+});
+
+test("the schema document dispatches INDEX and UNIQUE INDEX", () => {
+  const statements = document(schema, trivia);
+  const value = run(
+    statements.decode(
+      "CREATE TABLE t (a int); create unique index u on t (a); CREATE INDEX i ON t (a)",
+    ),
+  );
+  assert.deepEqual(
+    value.map((statement) => statement._tag),
+    ["CreateTable", "CreateIndex", "CreateIndex"],
+  );
+  assert.equal(
+    run(statements.encode(value)),
+    "CREATE TABLE t (\n  a INTEGER\n);\nCREATE UNIQUE INDEX u ON t (a);\nCREATE INDEX i ON t (a);",
+  );
+  assert.equal(grammar.statements.INDEX.codec, grammar.createIndex);
+});
+
+test("encoding refuses malformed index values", () => {
+  const base = run(indexes.decode("CREATE INDEX i ON t (a)"));
+  for (const value of [
+    { ...base, terms: [] },
+    { ...base, terms: [{ expression: column("a"), order: "UP" }] },
+    { ...base, terms: [{ expression: column("a"), nulls: "MIDDLE" }] },
+    { ...base, terms: [{}] },
+  ]) {
+    const result = run(Effect.result(indexes.encode(value as unknown as CreateIndex)));
+    assert.ok(Result.isFailure(result), JSON.stringify(value));
+  }
+});

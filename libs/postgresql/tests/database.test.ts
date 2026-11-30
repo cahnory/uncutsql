@@ -120,12 +120,133 @@ test("names longer than 63 bytes in UTF-8 get a diagnostic", () => {
     `CREATE TABLE t (a text, CONSTRAINT ${ascii64} CHECK (a <> ''))`,
     `CREATE TABLE t (a integer REFERENCES ${ascii64})`,
     `CREATE TABLE t (a text COLLATE "${wide}")`,
+    `CREATE TABLE t (a text); CREATE INDEX ${ascii64} ON t (a)`,
+    `CREATE TABLE t (a text); CREATE INDEX "${wide}" ON t (a)`,
   ]) {
     assert.ok(codes(sql).includes("NameTooLong"), sql);
   }
 });
 
 const table = (sql: string): DatabaseTable => convert(sql).tables.at(-1)!;
+
+test("indexes join their table in its schema with semantic terms and where", () => {
+  const model = convert(`CREATE SCHEMA app; CREATE TABLE app.t (a text, b integer);
+    CREATE TABLE t (a text);
+    CREATE UNIQUE INDEX T_A ON app.t (lower(a) COLLATE "C" DESC, (b + 1) NULLS FIRST, b ASC NULLS LAST)
+      WHERE b > 0;
+    CREATE INDEX t_a ON t (a DESC NULLS FIRST);
+    CREATE INDEX "Second" ON public.t (a DESC NULLS LAST)`);
+  const [qualified, unqualified] = model.tables;
+  assert.deepEqual(qualified!.indexes, [
+    {
+      key: "t_a",
+      name: "t_a",
+      terms: [
+        {
+          collation: "C",
+          expression: {
+            _tag: "FunctionCall",
+            arguments: [{ _tag: "ColumnReference", column: "a" }],
+            name: "lower",
+          },
+          order: "DESC",
+        },
+        {
+          expression: {
+            _tag: "BinaryExpression",
+            left: { _tag: "ColumnReference", column: "b" },
+            operator: "+",
+            right: { _tag: "NumericLiteral", value: "1" },
+          },
+          nulls: "FIRST",
+        },
+        { expression: { _tag: "ColumnReference", column: "b" } },
+      ],
+      unique: true,
+      where: {
+        _tag: "BinaryExpression",
+        left: { _tag: "ColumnReference", column: "b" },
+        operator: ">",
+        right: { _tag: "NumericLiteral", value: "0" },
+      },
+    },
+  ]);
+  // Equal index names in different schemas do not collide; defaults are omitted.
+  assert.deepEqual(unqualified!.indexes, [
+    {
+      key: "t_a",
+      name: "t_a",
+      terms: [{ expression: { _tag: "ColumnReference", column: "a" }, order: "DESC" }],
+      unique: false,
+      where: null,
+    },
+    {
+      key: "Second",
+      name: "Second",
+      terms: [
+        { expression: { _tag: "ColumnReference", column: "a" }, nulls: "LAST", order: "DESC" },
+      ],
+      unique: false,
+      where: null,
+    },
+  ]);
+  // Equivalent spellings give equal models.
+  assert.deepEqual(
+    convert("CREATE TABLE t (a text); CREATE INDEX i ON t ((a) ASC NULLS LAST)"),
+    convert("CREATE TABLE t (a text); CREATE INDEX i ON public.t (a)"),
+  );
+  // IF NOT EXISTS on an equal index adds nothing.
+  assert.deepEqual(
+    convert(
+      "CREATE TABLE t (a text); CREATE INDEX i ON t (a); CREATE INDEX IF NOT EXISTS i ON t (a ASC)",
+    ),
+    convert("CREATE TABLE t (a text); CREATE INDEX i ON t (a)"),
+  );
+  const text = write(model);
+  assert.match(text, /CREATE TABLE app\.t \([^;]*\);\nCREATE UNIQUE INDEX t_a ON app\.t /);
+  assert.match(text, /CREATE INDEX "Second" ON public\.t \(a DESC NULLS LAST\);$/);
+  assert.deepEqual(convert(text), model);
+});
+
+test("index diagnostics: undeclared tables, relation-name collisions and IF NOT EXISTS", () => {
+  assert.deepEqual(codes("CREATE INDEX i ON t (a)"), ["UndeclaredTable"]);
+  // Statements are read in order: the table must exist before its index.
+  assert.deepEqual(codes("CREATE INDEX i ON t (a); CREATE TABLE t (a text)"), ["UndeclaredTable"]);
+  assert.deepEqual(
+    codes("CREATE SCHEMA app; CREATE TABLE t (a text); CREATE INDEX i ON app.t (a)"),
+    ["UndeclaredTable"],
+  );
+  assert.deepEqual(codes("CREATE TABLE t (a text); CREATE INDEX t ON t (a)"), [
+    "RelationNameCollision",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (a text); CREATE INDEX i ON t (a); CREATE TABLE i ()"), [
+    "RelationNameCollision",
+  ]);
+  assert.deepEqual(
+    codes("CREATE TABLE t (a text, b text); CREATE INDEX i ON t (a); CREATE INDEX I ON t (b)"),
+    ["RelationNameCollision"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a text, b text); CREATE INDEX i ON t (a); CREATE INDEX IF NOT EXISTS i ON t (b)",
+    ),
+    ["IgnoredIfNotExists"],
+  );
+  assert.deepEqual(codes("CREATE TABLE t (a text); CREATE INDEX IF NOT EXISTS t ON t (a)"), [
+    "IgnoredIfNotExists",
+  ]);
+  assert.deepEqual(
+    codes("CREATE TABLE t (a text); CREATE INDEX i ON t (a); CREATE TABLE IF NOT EXISTS i ()"),
+    ["IgnoredIfNotExists"],
+  );
+  // An index name is free in another schema.
+  assert.equal(
+    convert(
+      "CREATE SCHEMA app; CREATE TABLE t (a text); CREATE TABLE app.u (a text); CREATE INDEX t ON app.u (a)",
+    ).tables[1]!.indexes!.length,
+    1,
+  );
+});
 
 test("column constraints map to their AST kind with semantic properties", () => {
   const model = table(`CREATE TABLE t (
@@ -292,6 +413,10 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
   });
   const withColumn = (changes: object): DatabaseSchema =>
     withTable({ columns: [{ ...column, ...changes }, base.columns[1]!] });
+  const term = { expression: { _tag: "ColumnReference", column: "id" } };
+  const index = { key: "i", name: "i", terms: [term], unique: false, where: null };
+  // The index model itself is writable.
+  assert.match(write(withTable({ indexes: [index] })), /CREATE INDEX i ON app\.t \(id\);$/);
   const refused: readonly (readonly [string, DatabaseSchema])[] = [
     ["no namespaces", { tables: model.tables }],
     ["no public", { ...model, namespaces: namespaces.slice(1) }],
@@ -331,10 +456,20 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
     ["undeclared namespace", withTable({ identity: { name: "t", schema: "other" } })],
     ["identity name", withTable({ identity: { name: "T", schema: "app" } })],
     ["table option", withTable({ options: { "postgresql:unlogged": true } })],
+    ["string index term", withTable({ indexes: [{ ...index, terms: ["id"] }] })],
+    ["index key", withTable({ indexes: [{ ...index, key: "I" }] })],
+    ["index unique flag", withTable({ indexes: [{ ...index, unique: null as never }] })],
+    ["index where", withTable({ indexes: [{ ...index, where: "id > 0" }] })],
     [
-      "indexes",
-      withTable({ indexes: [{ key: "i", name: "i", terms: ["id"], unique: false, where: null }] }),
+      "unknown index term field",
+      withTable({ indexes: [{ ...index, terms: [{ ...term, opclass: "int4_ops" }] }] }),
     ],
+    ["ascending order", withTable({ indexes: [{ ...index, terms: [{ ...term, order: "ASC" }] }] })],
+    [
+      "default nulls ordering",
+      withTable({ indexes: [{ ...index, terms: [{ ...term, nulls: "LAST" }] }] }),
+    ],
+    ["unknown where node", withTable({ indexes: [{ ...index, where: { _tag: "Subquery" } }] })],
     ["unknown table constraint", withTable({ constraints: [{ kind: "Exclude", properties: {} }] })],
     [
       "unknown column constraint",

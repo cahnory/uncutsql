@@ -1,0 +1,310 @@
+import { Effect } from "effect";
+
+import { located, make, parseError } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
+
+import {
+  closeParen,
+  comma,
+  decodeQualifiedName,
+  dot,
+  encodeQualifiedName,
+  finish,
+  need,
+  nonEmpty,
+  openParen,
+  peek,
+  phrase,
+  reader,
+  rejectForms,
+  take,
+  unsupported,
+} from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import { encodeError, rejectAt } from "./expression/members.ts";
+import type { Expression } from "./expression/types.ts";
+import { keyword } from "./lexical.ts";
+import type { PostgresNames } from "./lexical.ts";
+
+/**
+ * One index term: `column`, `(expr)` or a function call, then `[COLLATE collation] [ASC | DESC]
+ * [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function call a
+ * `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
+ * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term.
+ */
+export interface IndexTerm {
+  readonly collation?: string;
+  readonly expression: Expression;
+  readonly nulls?: "FIRST" | "LAST";
+  readonly order?: "ASC" | "DESC";
+}
+
+/**
+ * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] ) [WHERE predicate]`.
+ * The index name is unqualified: the index lives in its table's schema.
+ */
+export interface CreateIndex {
+  readonly _tag: "CreateIndex";
+  readonly ifNotExists: boolean;
+  readonly name: string;
+  readonly schema?: string;
+  readonly table: string;
+  readonly terms: readonly IndexTerm[];
+  readonly unique: boolean;
+  readonly where?: Expression;
+}
+
+/** The codecs CREATE INDEX is built from. */
+export interface CreateIndexRules {
+  readonly expression: Codec<Expression>;
+  readonly names: PostgresNames;
+}
+
+const words = {
+  asc: keyword("ASC"),
+  collate: keyword("COLLATE"),
+  create: keyword("CREATE"),
+  desc: keyword("DESC"),
+  ifNotExists: phrase("IF NOT EXISTS"),
+  index: keyword("INDEX"),
+  nullsFirst: phrase("NULLS FIRST"),
+  nullsLast: phrase("NULLS LAST"),
+  on: keyword("ON"),
+  unique: keyword("UNIQUE"),
+  where: keyword("WHERE"),
+};
+
+/** Forms after INDEX, outside the subset. */
+const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("CONCURRENTLY"), "CONCURRENTLY"],
+];
+
+/** Forms after ON, outside the subset. */
+const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
+
+/** Forms between the table and the term list, outside the subset. */
+const rejectedMethods: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("USING"), "USING method"],
+];
+
+/** Index options after the term list, outside the subset. */
+const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("INCLUDE"), "INCLUDE"],
+  [phrase("NULLS NOT DISTINCT"), "NULLS NOT DISTINCT"],
+  [phrase("NULLS DISTINCT"), "NULLS DISTINCT"],
+  [keyword("WITH"), "WITH (…) storage parameters"],
+  [keyword("TABLESPACE"), "TABLESPACE"],
+];
+
+/** Whether `expression` is written without parentheses as a term: a column or a function call. */
+const bare = (expression: Expression): boolean => {
+  switch (expression._tag) {
+    case "ColumnReference":
+      return expression.table === undefined && expression.schema === undefined;
+    case "FunctionCall":
+    case "ConditionalExpression":
+      return true;
+    case "CastExpression":
+      return expression.syntax === "CAST";
+    default:
+      return false;
+  }
+};
+
+const termShape = "a column, a function call or a parenthesized expression";
+
+/** Builds one index term. */
+const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm> =>
+  make<IndexTerm>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        let value: Expression;
+        let collation: string | undefined;
+        if ((yield* take(state, openParen)) !== undefined) {
+          value = yield* need(state, expression);
+          yield* need(state, closeParen);
+          collation = yield* decodeCollation(names, state);
+        } else {
+          const start = state.cursor;
+          const found = yield* take(state, expression);
+          if (found === undefined) {
+            return yield* Effect.fail(parseError(start, termShape));
+          }
+          value = found.value;
+          // The expression reads a trailing COLLATE; it belongs to the term.
+          if (value._tag === "CollateExpression" && bare(value.expression)) {
+            if (value.schema !== undefined) {
+              return yield* rejectAt(start, "an unqualified collation");
+            }
+            collation = value.collation;
+            value = value.expression;
+          }
+          if (!bare(value)) {
+            return yield* rejectAt(start, termShape);
+          }
+        }
+        const ordered = yield* peekOrdering(state);
+        if (!ordered && (yield* peek(state, names.columnId))) {
+          return yield* rejectAt(state.cursor, unsupported("an operator class"));
+        }
+        const order =
+          (yield* take(state, words.asc)) !== undefined
+            ? "ASC"
+            : (yield* take(state, words.desc)) !== undefined
+              ? "DESC"
+              : undefined;
+        const nulls =
+          (yield* take(state, words.nullsFirst)) !== undefined
+            ? "FIRST"
+            : (yield* take(state, words.nullsLast)) !== undefined
+              ? "LAST"
+              : undefined;
+        return finish(state, {
+          ...(collation === undefined ? {} : { collation }),
+          expression: value,
+          ...(nulls === undefined ? {} : { nulls }),
+          ...(order === undefined ? {} : { order }),
+        } as IndexTerm);
+      }),
+    encode: (term) =>
+      Effect.gen(function* () {
+        if (typeof term !== "object" || term === null || typeof term.expression !== "object") {
+          return yield* encodeError("An index term needs an expression");
+        }
+        const value = term.expression;
+        const parts = [
+          value._tag === "ColumnReference" && bare(value)
+            ? yield* names.columnId.encode(value.column)
+            : bare(value)
+              ? yield* expression.encode(value)
+              : `(${yield* expression.encode(value)})`,
+        ];
+        if (term.collation !== undefined) {
+          parts.push(`COLLATE ${yield* names.columnId.encode(term.collation)}`);
+        }
+        if (term.order !== undefined) {
+          if (term.order !== "ASC" && term.order !== "DESC") {
+            return yield* encodeError(`Unknown index term order ${String(term.order)}`);
+          }
+          parts.push(term.order);
+        }
+        if (term.nulls !== undefined) {
+          if (term.nulls !== "FIRST" && term.nulls !== "LAST") {
+            return yield* encodeError(`Unknown index term nulls ${String(term.nulls)}`);
+          }
+          parts.push(`NULLS ${term.nulls}`);
+        }
+        return parts.join(" ");
+      }),
+  });
+
+/** `[COLLATE collation]` after a parenthesized term; a qualified collation is rejected. */
+const decodeCollation = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<string | undefined, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.collate)) === undefined) {
+      return undefined;
+    }
+    const collation = yield* need(state, names.columnId);
+    if (yield* peek(state, dot)) {
+      return yield* rejectAt(state.cursor, "an unqualified collation");
+    }
+    return collation;
+  });
+
+/** Whether an ordering clause (`ASC`, `DESC`, `NULLS FIRST | LAST`) starts at the reader. */
+const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
+  Effect.gen(function* () {
+    for (const codec of [words.asc, words.desc, words.nullsFirst, words.nullsLast]) {
+      if (yield* peek(state, codec)) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+/**
+ * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
+ * [WHERE predicate]`. The predicate and parenthesized terms read the full `expression`. The forms
+ * of ADR 0003 Decision 3's Out list, and an unnamed index, are rejected with committed errors; a
+ * qualified index name is a committed error too, as in PostgreSQL.
+ */
+export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
+  const { expression, names } = rules;
+  const term = indexTermRule(rules);
+  return located(
+    "CreateIndex",
+    make<CreateIndex>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.create)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "CREATE INDEX"));
+          }
+          const unique = (yield* take(state, words.unique)) !== undefined;
+          if ((yield* take(state, words.index)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "CREATE INDEX"));
+          }
+          yield* rejectForms(state, rejectedHeads);
+          const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
+          if (yield* peek(state, words.on)) {
+            return yield* rejectAt(state.cursor, unsupported("an unnamed index"));
+          }
+          const name = yield* need(state, names.columnId);
+          if (yield* peek(state, dot)) {
+            return yield* rejectAt(
+              state.cursor,
+              "ON (an index name cannot be qualified; the index lives in its table's schema)",
+            );
+          }
+          yield* need(state, words.on);
+          yield* rejectForms(state, rejectedTargets);
+          const target = yield* decodeQualifiedName(names, state);
+          yield* rejectForms(state, rejectedMethods);
+          yield* need(state, openParen);
+          const terms: IndexTerm[] = [];
+          do {
+            terms.push(yield* need(state, term));
+          } while ((yield* take(state, comma)) !== undefined);
+          yield* need(state, closeParen);
+          yield* rejectForms(state, rejectedOptions);
+          const where =
+            (yield* take(state, words.where)) === undefined
+              ? undefined
+              : yield* need(state, expression);
+          return finish(state, {
+            _tag: "CreateIndex" as const,
+            ifNotExists,
+            name,
+            ...(target.schema === undefined ? {} : { schema: target.schema }),
+            table: target.name,
+            terms,
+            unique,
+            ...(where === undefined ? {} : { where }),
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const parts: string[] = [];
+          for (const item of yield* nonEmpty(value.terms, "index term")) {
+            parts.push(yield* term.encode(item));
+          }
+          const target = yield* encodeQualifiedName(
+            names,
+            value.schema === undefined
+              ? { name: value.table }
+              : { name: value.table, schema: value.schema },
+          );
+          return [
+            `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
+            value.ifNotExists === true ? "IF NOT EXISTS " : "",
+            `${yield* names.columnId.encode(value.name)} ON ${target} (${parts.join(", ")})`,
+            value.where === undefined ? "" : ` WHERE ${yield* expression.encode(value.where)}`,
+          ].join("");
+        }),
+    }),
+  );
+};

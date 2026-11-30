@@ -287,6 +287,23 @@ const postgresqlCorpus: Corpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial"],
   },
+  createIndex: {
+    accepted: [
+      "CREATE INDEX i ON t (a)",
+      `create unique index if not exists "I" on s.t (a COLLATE "C" DESC NULLS LAST, lower(b), (a + 1)) where a > 0`,
+      "CREATE INDEX i ON t (coalesce(a, b) ASC NULLS FIRST, (a))",
+    ],
+    rejected: [
+      "CREATE INDEX ON t (a)",
+      "CREATE INDEX s.i ON t (a)",
+      "CREATE INDEX CONCURRENTLY i ON t (a)",
+      "CREATE INDEX i ON t USING btree (a)",
+      "CREATE INDEX i ON t (a + 1)",
+      "CREATE INDEX i ON t (a text_pattern_ops)",
+      "CREATE INDEX i ON t (a) INCLUDE (b)",
+      "CREATE TABLE t ()",
+    ],
+  },
   createSchema: {
     accepted: ["CREATE SCHEMA s", 'create schema if not exists "S"'],
     rejected: [
@@ -337,8 +354,23 @@ const postgresqlCorpus: Corpus = {
     ],
   },
   statement: {
-    accepted: [table, "CREATE SCHEMA IF NOT EXISTS s"],
-    rejected: ["CREATE INDEX i ON t (a)", "CREATE", "DROP TABLE t", "CREATE UNLOGGED TABLE t ()"],
+    accepted: [
+      table,
+      "CREATE SCHEMA IF NOT EXISTS s",
+      "CREATE INDEX i ON t (a)",
+      "CREATE UNIQUE INDEX i ON t (a)",
+    ],
+    rejected: [
+      "CREATE VIEW v AS SELECT 1",
+      "CREATE",
+      "DROP TABLE t",
+      "CREATE UNLOGGED TABLE t ()",
+      "CREATE UNIQUE TABLE t ()",
+    ],
+  },
+  "statements.INDEX.codec": {
+    accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''"],
+    rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE x"],
   },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],

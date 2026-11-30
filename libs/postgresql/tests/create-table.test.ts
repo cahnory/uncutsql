@@ -413,10 +413,13 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
   // CREATE TABLE AS and other statements are rejected too.
   unsupported(createTable, "CREATE TABLE t AS SELECT 1", "CREATE TABLE AS");
   const statements = document(schema, trivia);
-  for (const source of ["CREATE VIEW v AS SELECT 1", "CREATE INDEX i ON t (a)", "CREATE TYPE x"]) {
+  for (const source of ["CREATE VIEW v AS SELECT 1", "CREATE SEQUENCE s", "CREATE TYPE x"]) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), /SCHEMA or TABLE \(other statements are not supported\)/);
+    assert.match(
+      String(result.failure),
+      /INDEX, SCHEMA or TABLE \(other statements are not supported\)/,
+    );
   }
   // The modifiers reach CREATE TABLE, which names them.
   unsupported(schema, "CREATE LOCAL TEMPORARY TABLE t ()", "TEMPORARY");

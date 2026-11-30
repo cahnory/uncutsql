@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createIndexRule } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import {
@@ -44,6 +46,11 @@ export interface PostgresqlGrammar {
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /**
+   * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
+   * [WHERE predicate]`.
+   */
+  readonly createIndex: Codec<CreateIndex>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
@@ -112,12 +119,16 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
-  const statements = Object.freeze(postgresqlStatementMembers({ createSchema, createTable }));
+  const createIndex = createIndexRule({ expression, names });
+  const statements = Object.freeze(
+    postgresqlStatementMembers({ createIndex, createSchema, createTable }),
+  );
   const statement = statementRule(statements);
   return Object.freeze({
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    createIndex,
     createSchema,
     createTable,
     defaultExpression: family.defaultExpression,
@@ -148,6 +159,9 @@ export const expression: Codec<Expression> = grammar.expression;
 
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `CREATE INDEX` of the default grammar. */
+export const createIndex: Codec<CreateIndex> = grammar.createIndex;
 
 /** `CREATE SCHEMA` of the default grammar. */
 export const createSchema: Codec<CreateSchema> = grammar.createSchema;

@@ -5,6 +5,7 @@ import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
@@ -13,6 +14,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type {
   ColumnConstraint,
@@ -42,6 +44,7 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
+import { indexModel, indexSyntax } from "./model/indexes.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -119,9 +122,11 @@ export const toDatabaseSchema = (
     const namespaces = new Map<string, DatabaseNamespace>(
       predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
     );
-    // PostgreSQL relations share one name space per schema (`pg_class`): tables now, indexes
-    // and views in later slices.
+    // PostgreSQL relations share one name space per schema (`pg_class`): tables and indexes
+    // now, views in a later slice. `indexes` maps an index's relation key to its table's key.
     const relations = new Map<string, DatabaseTable>();
+    const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
+    const tableIndexes = new Map<string, DatabaseIndex[]>();
     const createSchema = (statement: CreateSchema) => {
       const identity = { name: statement.name };
       if (nameTooLong(statement.name)) {
@@ -166,10 +171,11 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined) {
+      if (existing === undefined && !indexes.has(key)) {
         relations.set(key, table);
       } else if (
         !statement.ifNotExists ||
+        existing === undefined ||
         !schemaValueEqual(existing as unknown as SchemaValue, table as unknown as SchemaValue)
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
@@ -182,16 +188,65 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const createIndex = (statement: CreateIndex) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      // The index lives in its table's schema; PostgreSQL forbids qualifying its name.
+      const identity = relationIdentity(target.schema, statement.name);
+      for (const name of [statement.schema, statement.table, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in index ${identity.schema}.${identity.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const owner = tableKey(target);
+      if (!relations.has(owner)) {
+        report(
+          identity,
+          "UndeclaredTable",
+          `Index ${identity.schema}.${identity.name} is on table ${target.schema}.${target.name}, which no earlier CREATE TABLE declares`,
+        );
+        return;
+      }
+      const index = indexModel(statement);
+      const key = tableKey(identity);
+      const existing = indexes.get(key);
+      if (existing === undefined && !relations.has(key)) {
+        indexes.set(key, { index, table: owner });
+        tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
+      } else if (
+        !statement.ifNotExists ||
+        existing === undefined ||
+        existing.table !== owner ||
+        !schemaValueEqual(existing.index as unknown as SchemaValue, index as unknown as SchemaValue)
+      ) {
+        // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+        report(
+          identity,
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE INDEX IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+            : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+        );
+      }
+    };
     for (const statement of statements) {
       if (statement._tag === "CreateSchema") {
         createSchema(statement);
-      } else {
+      } else if (statement._tag === "CreateTable") {
         createTable(statement);
+      } else {
+        createIndex(statement);
       }
     }
     const database: DatabaseSchema = {
       namespaces: [...namespaces.values()],
-      tables: [...relations.values()],
+      tables: [...relations].map(([key, table]) => {
+        const items = tableIndexes.get(key);
+        return items === undefined ? table : { ...table, indexes: items };
+      }),
     };
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
@@ -295,11 +350,6 @@ const tableSyntax = (
         `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
       );
     }
-    if (table.indexes?.length) {
-      return yield* refuse(
-        `Table ${identity.schema}.${identity.name} has indexes, which the PostgreSQL model does not support yet`,
-      );
-    }
     const columns = yield* Effect.forEach(table.columns ?? [], columnSyntax);
     const constraints: TableConstraint[] = yield* Effect.forEach(
       table.constraints ?? [],
@@ -314,11 +364,30 @@ const tableSyntax = (
     };
   });
 
-/** Whether two models are equal, with namespaces compared as a set and tables in order. */
+/** The statements of a table: `CREATE TABLE`, then each of its indexes in order. */
+const tableStatements = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+): Effect.Effect<readonly Statement[], EncodeError> =>
+  Effect.gen(function* () {
+    const created = yield* tableSyntax(table, declared);
+    if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
+      return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
+    }
+    const items = yield* Effect.forEach(table.indexes ?? [], (index) =>
+      indexSyntax(index, created.schema!, created.name),
+    );
+    return [created, ...items];
+  });
+
+/**
+ * Whether two models are equal, with namespaces compared as a set and tables in order. An empty
+ * index list is the same as none.
+ */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
   const comparable = (table: DatabaseTable) => {
-    const { indexes: _, ...rest } = table;
-    return rest as unknown as SchemaValue;
+    const { indexes, ...rest } = table;
+    return (indexes?.length ? table : rest) as unknown as SchemaValue;
   };
   const before = model.namespaces ?? [];
   const after = restored.namespaces ?? [];
@@ -337,9 +406,10 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then every table with a qualified name. Values the
- * subset cannot write (catalogs, unknown options and constraint kinds, undeclared namespaces,
- * views, triggers, indexes for now) fail with `EncodeError`, as does any model that does not read
+ * for every namespace that is not predefined, then every table with a qualified name, each
+ * followed by its indexes. Values the subset cannot write (catalogs, unknown options, constraint
+ * kinds and index terms, undeclared namespaces, views and triggers for now) fail with
+ * `EncodeError`, as does any model that does not read
  * back as itself; an invalid model fails with the `SchemaDiffError` of `validateDatabase`.
  */
 export const fromDatabaseSchema = (
@@ -362,7 +432,7 @@ export const fromDatabaseSchema = (
     }
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
-      ...(yield* Effect.forEach(model.tables, (table) => tableSyntax(table, declared))),
+      ...(yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared))).flat(),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

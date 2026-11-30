@@ -69,7 +69,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       defaults are omitted and referenced tables carry their schema. `fromDatabaseSchema` writes
       `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
       values with `EncodeError` and checks that its output maps back to the input model.
-- [ ] 9. CREATE INDEX.
+- [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
+      [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
+      with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
+      unqualified. `CONCURRENTLY`, `ONLY`, `USING`, operator classes, `INCLUDE`,
+      `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
+      errors naming the form. In the model each index joins `indexes` of its table, in the table's
+      schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
+      omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
+      collisions with tables and indexes, names over 63 UTF-8 bytes and differing
+      `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
 - [ ] 10. Views.
 - [ ] 11. Closure: final checks and documentation.
 

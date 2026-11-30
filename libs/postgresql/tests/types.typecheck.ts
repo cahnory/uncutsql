@@ -6,10 +6,11 @@ import type { Codec } from "@uncutsql/codec";
 import { expressionFamily } from "../src/codecs/expression/expression-family.ts";
 import type { ExpressionMember, ExpressionMembers } from "../src/codecs/expression/members.ts";
 import { grammar } from "../src/index.ts";
-import type { createSchema, createTable, expression, schema } from "../src/index.ts";
+import type { createIndex, createSchema, createTable, expression, schema } from "../src/index.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
+  CreateIndex,
   CreateSchema,
   CreateTable,
   Expression,
@@ -32,13 +33,15 @@ assertType<Equal<typeof grammar.defaultExpression, Codec<Expression>>>();
 
 // The published statement codecs have the documented AST types.
 assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
+assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
+assertType<Equal<typeof grammar.createIndex, Codec<CreateIndex>>>();
 assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof grammar.statement, Codec<Statement>>>();
 assertType<Equal<typeof grammar.columnDefinition, Codec<ColumnDefinition>>>();
 assertType<Equal<typeof grammar.columnConstraint, Codec<ColumnConstraint>>>();
 assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
-assertType<Equal<Statement, CreateSchema | CreateTable>>();
+assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable>>();
 assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
