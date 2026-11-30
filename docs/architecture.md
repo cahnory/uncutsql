@@ -439,6 +439,13 @@ provenance. Native diff/planning convenience APIs have been removed. The interna
 procedure projection resolves native definitions for physical operations; it
 contains no comparison algorithm.
 
+The engine, version and capability contracts are recorded in
+[ADR 0007](adr-0007-engine-version-capability-contracts.md). Core adds no capability
+profile and no version contract: `supportsDropGuards` remains a flag, and version checks stay in
+drivers. Header comments (`-- ` lines) and the transaction envelope are documented conventions
+of the migration scripts, not core types. The provider seam for DIA-12 is scheduled, not
+implemented.
+
 Tests exercise core without importing SQLite or codecs, including case-sensitive
 keys, multiple namespace components, structured types and arbitrary vendor options.
 SQLite adapter tests round-trip JSON models and execute migrations planned solely
