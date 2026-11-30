@@ -8,6 +8,7 @@ export interface MigrationSource {
   readonly down?: { readonly sql: string } | { readonly reason: string };
   readonly id: number;
   readonly sha256: string;
+  /** The whole migration file, including the CLI's `-- ` header lines. */
   readonly sql: string;
 }
 export interface MigrationCheckpoint {
@@ -45,6 +46,7 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
   readonly checkpoint: (target: string) => Effect.Effect<MigrationCheckpoint, E, R>;
   /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
   readonly compact?: (migrations: readonly MigrationSource[]) => Effect.Effect<string, E, R>;
+  /** Equal to the `Dialect.name` that produced the lock. Core and the CLI compare it only for equality. */
   readonly dialect: string;
   /** Schema-only SQL grouped by owning relation, in declaration order. */
   readonly extract?: (

@@ -31,6 +31,12 @@ export interface Dialect<
   readonly resolveSemanticSchema?: (
     schema: DatabaseSchema,
   ) => Effect.Effect<SemanticSchemaResolution, SemanticError, SemanticServices>;
+  /**
+   * When `true`, `lowerMigration` turns every `DatabaseMigration.dropGuards` entry into a check
+   * that runs in the migration's transaction, before any drop. The check aborts the whole
+   * migration if the table has a row, or the column has a non-NULL value. When absent or
+   * `false`, a migration with guards is refused before lowering.
+   */
   readonly supportsDropGuards?: boolean;
   readonly toDatabaseSchema: (
     ast: Ast,

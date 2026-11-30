@@ -257,6 +257,25 @@ The decisions schema covers the snapshots, pending `{ "action": "pending" }` res
 identities, rename candidates, and duplicate targets when consuming answers.
 The generated `uncutsql.lock.json` is managed by the CLI and has no editor schema.
 
+## Migration file headers
+
+The CLI writes header lines at the top of each migration file and reads them back. Every line
+starts with `-- ` (two hyphens and a space). The CLI is the only writer and reader, except that
+the SQLite driver's compaction header is also read back by the CLI.
+
+- `-- uncutsql-chain v1 <parent> <schema-sha256>`: the chain header. `<parent>` is `root` or the
+  checksum of the previous migration; `<schema-sha256>` is the digest of the resulting schema.
+- `-- uncutsql-decisions: <JSON>`: the validated decision answers, on one line.
+- `-- uncutsql-down unavailable: <reason>`: the migration has no down body. The reason is on one
+  line, and the up SQL follows.
+- `-- uncutsql-down v1`: starts the down body. Each of its lines is prefixed with `-- | `.
+- `-- uncutsql-up`: ends the down body; the up SQL follows.
+- `-- | <line>`: one line of the down body.
+
+**Engine requirement.** The executed `MigrationSource.sql` includes these lines. The target engine
+must treat `--` to the end of the line as a comment, and its driver must skip them. The required
+space after `--` is what MySQL and MariaDB need for this comment style.
+
 ## Roadmap
 
 - [x] Schema-only codegen, file publication and CI check mode. See the [code generation milestones](../../ROADMAP.codegen.md).

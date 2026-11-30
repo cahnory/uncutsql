@@ -70,7 +70,7 @@ const renderUp = <Ast, Plan, E extends Error, R>(
     if (procedures.dropGuards?.length && dialect.supportsDropGuards !== true) {
       return yield* Effect.fail(
         new MigrationDecisionError({
-          message: `Dialect ${dialect.name} does not support drop_if_empty.`,
+          message: `Dialect ${dialect.name} does not support drop_if_empty; answer drop or rename instead.`,
           pending: resolved.decisions,
         }),
       );

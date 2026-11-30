@@ -9,7 +9,7 @@ import { style } from "../terminal.ts";
 import { promptIO, withConversation } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
-const chooseResolution = async (
+export const chooseResolution = async (
   item: MigrationDecision,
   candidates: readonly string[],
   supportsDropGuards: boolean,

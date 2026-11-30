@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { prepareMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, Dialect } from "@uncutsql/core";
 
-import { compareSchemas, renderMigration } from "../src/workflow.ts";
+import { compareSchemas, renderMigration, renderMigrationFile } from "../src/workflow.ts";
 
 // A second adapter with a different AST/plan and case-sensitive names. It has no diff function.
 const adapter: Dialect<{ model: DatabaseSchema }, { logical: DatabaseMigration }, never> = {
@@ -54,11 +54,24 @@ test("consumer workflow swaps dialect adapters without changing its diff or plan
           })),
         }),
       ),
-    /does not support drop_if_empty/,
+    {
+      message: "Dialect fixture does not support drop_if_empty; answer drop or rename instead.",
+    },
   );
   assert.match(
     Effect.runSync(renderMigration(adapter, comparison, choices)),
     /DropTable,CreateTable$/,
+  );
+});
+
+test("a down plan that needs guards is recorded as unavailable without the dialect flag", () => {
+  // Creating a table makes its down plan drop the table, which needs a drop guard.
+  const comparison = Effect.runSync(
+    compareSchemas(adapter, { model: { tables: [] } }, { model: model("foo") }),
+  );
+  assert.equal(
+    Effect.runSync(renderMigrationFile(adapter, comparison)),
+    "-- uncutsql-down unavailable: Dialect fixture cannot guard destructive drops.\nCreateTable",
   );
 });
 
