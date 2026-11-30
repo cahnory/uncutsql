@@ -16,7 +16,9 @@ implemented so far.
 The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr-0003-postgresql-schema-subset.md).
 
 - [x] 1. Package scaffold and trivia: whitespace, `--` line comments and nested `/* */` block comments.
-- [ ] 2. Core namespace extension.
+- [x] 2. Core namespace extension: the namespace model, JSON decoding, `DuplicateNamespace` and
+      `UndeclaredNamespace` validation, namespace changes in the diff, `Create`/`Drop`/`AlterNamespace`
+      procedures, SQLite rejection of namespace models and procedures, and CLI drift descriptions.
 - [x] 3. Lexical layer: identifiers, keywords, strings, numbers and operators. Bare names fold to
       lower case, and names are written bare only when they read back unchanged. `E''` strings
       decode their escapes, and strings are always written as standard strings. Dollar quotes,
@@ -88,7 +90,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       semantic query, where FROM tables always carry their schema. View names share the
       relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
       after the tables; native tests compare `pg_get_viewdef`.
-- [ ] 11. Closure: final checks and documentation.
+- [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
+      token, and the native suite passes (see Verification).
 
 ## Verification
 
@@ -107,7 +110,8 @@ The server comes from the exact dev dependency `embedded-postgres` 18.7.0-beta.1
 fresh directory under the system temporary directory, listens only on a Unix socket there, creates
 a database from `template0` for each check, and deletes the directory when the tests end.
 Measured cluster startup (initdb and start) on an Apple Silicon Mac: about 0.8 s, and about 7 s on
-the very first run after installation; the whole native file takes about 6 s.
+the very first run after installation; the whole native file takes about 6 s. In the DIA-04-13 closure run, `node --test libs/postgresql/tests/native.test.ts`
+reported 112 passing tests in 14.4 s (`duration_ms`, including cluster startup).
 
 - `UNCUTSQL_POSTGRES_URL=postgres://…` uses an external PostgreSQL 18.7 server instead (the
   version check still applies).

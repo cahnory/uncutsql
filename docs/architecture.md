@@ -447,6 +447,14 @@ or derived dialect composes grammar rules: typed factories with explicit
 parameters, one assembly per dialect, and a go/no-go gate for the DIA-02 proof
 of concept.
 
+`@uncutsql/postgresql` parses, formats and models a bounded PostgreSQL 18 schema subset:
+schemas, CREATE TABLE with built-in types, column and table constraints, identity columns,
+CREATE INDEX and views. Its native tests run against PostgreSQL 18.7. Core gained only the
+general namespace object (model, JSON decoding, validation, diff changes and procedures) and
+has no PostgreSQL-specific code. Migrations, the driver and the `dialect` export come in DIA-05.
+The package layout, the exact subset and the implementation slices are recorded in
+[ADR 0003](adr-0003-postgresql-schema-subset.md).
+
 ## Consumer-owned wiring
 
 Core defines the Dialect capability interface with independent AST and physical
