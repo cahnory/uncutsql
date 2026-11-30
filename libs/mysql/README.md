@@ -41,16 +41,21 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 `float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,
 `binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`.
 
-**Not supported** (rejected with a message naming the form):
+**Not supported yet** (rejected with a message naming the form): the `bit` and spatial types,
+other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
+`CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events.
+
+**Rejected on purpose**, because accepting them would change what the schema means:
 
 - inline `REFERENCES` on a column, which MySQL silently ignores: write a `FOREIGN KEY` table
   constraint instead;
-- unnamed `INDEX` / `KEY` definitions: give each index a name;
-- deprecated type forms such as `int(11)`, `tinyint(1)` or `ZEROFILL`, and the `bit` and
-  spatial types;
-- other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
-  `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events;
-- `"double-quoted"` names (use backticks) and `/*! … */` version comments.
+- unnamed `INDEX` / `KEY` definitions, whose names the server picks: give each index a name
+  so that it stays stable across migrations;
+- deprecated type forms such as `int(11)`, `tinyint(1)` or `ZEROFILL`: write `int`,
+  `tinyint` or `boolean`;
+- `"double-quoted"` text, which is a string or a name depending on `ANSI_QUOTES`: use backticks
+  for names and single quotes for strings;
+- `/*! … */` version comments, whose content MySQL executes: write the statement itself.
 
 Names keep the spelling you wrote. `uncutsql format` writes them bare when possible, otherwise
 in backticks.

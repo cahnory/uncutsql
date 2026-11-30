@@ -45,13 +45,14 @@ npx uncutsql apply app.sqlite
 
 ## Supported databases
 
-UncutSQL understands a defined subset of each dialect: the statements that describe a
-schema. Anything outside that subset is rejected with a file, line and column, never ignored.
+The goal is full coverage of each dialect. Today each one covers part of its schema SQL, and
+coverage grows release by release. Anything not covered yet is rejected with a file, line and
+column, never ignored.
 
 |                                              | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS |
 | -------------------------------------------- | -------------- | ------------- | ------------- |
 | Tables, indexes, views                       | ✓              | ✓             | ✓             |
-| Triggers                                     | ✓              | no            | no            |
+| Triggers                                     | ✓              | not yet       | not yet       |
 | Schemas / databases as namespaces            | `main`, `temp` | ✓             | ✓             |
 | Check, format, diff                          | ✓              | ✓             | ✓             |
 | Generate, apply and roll back migrations     | ✓              | ✓             | ✓             |
@@ -60,8 +61,7 @@ schema. Anything outside that subset is rejected with a file, line and column, n
 | VS Code language support                     | ✓              | ✓             | not yet       |
 | Published on npm                             | ✓              | not yet       | not yet       |
 
-"not yet" marks work that is coming. "no" marks SQL outside the dialect's supported subset: a
-schema that declares it is rejected. Each dialect's README lists exactly what it accepts:
+Each dialect's README lists exactly what it accepts today:
 [SQLite](libs/sqlite/README.md), [PostgreSQL](libs/postgresql/README.md),
 [MySQL](libs/mysql/README.md).
 
