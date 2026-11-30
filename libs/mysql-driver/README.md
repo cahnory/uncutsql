@@ -1,7 +1,7 @@
 # @uncutsql/mysql-driver
 
 The MySQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
-**MySQL 8.4 LTS** server, using [`mysql2`](https://sidorares.github.io/node-mysql2/docs).
+**MySQL 8.4 LTS** server, using [mysql2](https://sidorares.github.io/node-mysql2/docs).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the

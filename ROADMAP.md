@@ -80,7 +80,7 @@ Use feedback from this milestone to decide whether to index references next. Rev
 
 ## Project roadmaps
 
-Each project maintains its priorities and completion status in its README. Update this file when a workspace milestone, its order, or a dependency between projects changes.
+Each project maintains its priorities and completion status in its `DEVELOPMENT.md` (the demo in its README). Update this file when a workspace milestone, its order, or a dependency between projects changes.
 
 - [Codec](libs/codec/DEVELOPMENT.md#roadmap)
 - [Core](libs/core/DEVELOPMENT.md#roadmap)

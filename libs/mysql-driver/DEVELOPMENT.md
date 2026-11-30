@@ -13,9 +13,7 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 `applyMigrations`, `rollbackMigration`, `MysqlExecutionError`, `parseTarget`, `redactTarget`,
 `redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
 `inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint` and
-`fingerprintDifferences`. `adopt`, `compact` and `extract` are not exported. Resuming a partly
-applied migration is not implemented yet: a run that finds a progress row fails with "resumption
-is not implemented".
+`fingerprintDifferences`. `adopt`, `compact` and `extract` are not exported.
 
 ## Execution
 

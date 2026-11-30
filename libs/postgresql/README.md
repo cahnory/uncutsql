@@ -5,7 +5,7 @@ writes the migrations that take a database from one schema to the next. It targe
 **PostgreSQL 18**.
 
 To apply those migrations, also install
-[`@uncutsql/postgresql-driver`](../postgresql-driver/README.md).
+[@uncutsql/postgresql-driver](../postgresql-driver/README.md).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the

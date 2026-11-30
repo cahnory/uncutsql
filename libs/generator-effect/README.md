@@ -99,7 +99,7 @@ repository's `update`.
 | `fileName` | Path of the generated file, relative to `output`. | `models.ts` |
 
 Type mappings are set in the mapper profile: see
-[`@uncutsql/typescript`](../typescript/README.md). An external TypeScript type (for example
+[@uncutsql/typescript](../typescript/README.md). An external TypeScript type (for example
 `Buffer` from `node:buffer`) cannot be used here, because Effect needs a runtime schema for
 each field: generation reports it.
 

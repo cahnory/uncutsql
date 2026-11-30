@@ -4,7 +4,7 @@ The MySQL dialect for [UncutSQL](../../README.md). It reads your MySQL schema fi
 the migrations that take a database from one schema to the next. It targets
 **MySQL 8.4 LTS**.
 
-To apply those migrations, also install [`@uncutsql/mysql-driver`](../mysql-driver/README.md).
+To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the

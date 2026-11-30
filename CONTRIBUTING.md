@@ -52,17 +52,17 @@ Native tests never skip on their own: a missing server fails the run with the re
 
 ## Where the documentation lives
 
-| Audience    | Location                                                               | Content                                                           |
-| ----------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Users       | `README.md` in the root and in each package                            | Installation, usage, configuration, limits. Published to npm.     |
-| Users       | [`docs/codegen.md`](docs/codegen.md)                                   | Code generation guide.                                            |
-| Users       | [`apps/demo/README.md`](apps/demo/README.md)                           | Hands-on walkthrough from this repository.                        |
-| Maintainers | `DEVELOPMENT.md` beside each README                                    | Internals, contracts, test setup, package roadmap. Not published. |
-| Maintainers | [`DEVELOPMENT.md`](DEVELOPMENT.md)                                     | Workspace-level internals: dialect boundaries, migration engine.  |
-| Maintainers | [`docs/architecture.md`](docs/architecture.md)                         | Codec contracts and implementation history.                       |
-| Maintainers | `docs/adr-*.md`                                                        | Architecture decision records.                                    |
-| Maintainers | `docs/dialects-*.md`                                                   | Dialect research, audits and benchmarks.                          |
-| Maintainers | [`ROADMAP.md`](ROADMAP.md), [`ROADMAP.codegen.md`](ROADMAP.codegen.md) | Milestones and sequencing.                                        |
+| Audience    | Location                                                           | Content                                                           |
+| ----------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Users       | `README.md` in the root and in each package                        | Installation, usage, configuration, limits. Published to npm.     |
+| Users       | [docs/codegen.md](docs/codegen.md)                                 | Code generation guide.                                            |
+| Users       | [apps/demo/README.md](apps/demo/README.md)                         | Hands-on walkthrough from this repository.                        |
+| Maintainers | `DEVELOPMENT.md` beside each README                                | Internals, contracts, test setup, package roadmap. Not published. |
+| Maintainers | [DEVELOPMENT.md](DEVELOPMENT.md)                                   | Workspace-level internals: dialect boundaries, migration engine.  |
+| Maintainers | [docs/architecture.md](docs/architecture.md)                       | Codec contracts and implementation history.                       |
+| Maintainers | `docs/adr-*.md`                                                    | Architecture decision records.                                    |
+| Maintainers | `docs/dialects-*.md`                                               | Dialect research, audits and benchmarks.                          |
+| Maintainers | [ROADMAP.md](ROADMAP.md), [ROADMAP.codegen.md](ROADMAP.codegen.md) | Milestones and sequencing.                                        |
 
 Package `files` fields only include `dist` (and the CLI's `schemas`), so `DEVELOPMENT.md` never
 ships to npm, while `README.md` always does.
@@ -73,12 +73,12 @@ a breaking change and is recorded in the package's `DEVELOPMENT.md`.
 
 ### Package development notes
 
-- [`@uncutsql/cli`](libs/cli/DEVELOPMENT.md)
-- [`@uncutsql/core`](libs/core/DEVELOPMENT.md)
-- [`@uncutsql/codec`](libs/codec/DEVELOPMENT.md)
-- [`@uncutsql/sqlite`](libs/sqlite/DEVELOPMENT.md) and [`@uncutsql/sqlite-driver`](libs/sqlite-driver/DEVELOPMENT.md)
-- [`@uncutsql/postgresql`](libs/postgresql/DEVELOPMENT.md) and [`@uncutsql/postgresql-driver`](libs/postgresql-driver/DEVELOPMENT.md)
-- [`@uncutsql/mysql`](libs/mysql/DEVELOPMENT.md) and [`@uncutsql/mysql-driver`](libs/mysql-driver/DEVELOPMENT.md)
-- [`@uncutsql/typescript`](libs/typescript/DEVELOPMENT.md), [`@uncutsql/generator-kysely`](libs/generator-kysely/DEVELOPMENT.md) and [`@uncutsql/generator-effect`](libs/generator-effect/DEVELOPMENT.md)
-- [`@uncutsql/conformance`](libs/conformance/README.md) (private test suite)
+- [@uncutsql/cli](libs/cli/DEVELOPMENT.md)
+- [@uncutsql/core](libs/core/DEVELOPMENT.md)
+- [@uncutsql/codec](libs/codec/DEVELOPMENT.md)
+- [@uncutsql/sqlite](libs/sqlite/DEVELOPMENT.md) and [@uncutsql/sqlite-driver](libs/sqlite-driver/DEVELOPMENT.md)
+- [@uncutsql/postgresql](libs/postgresql/DEVELOPMENT.md) and [@uncutsql/postgresql-driver](libs/postgresql-driver/DEVELOPMENT.md)
+- [@uncutsql/mysql](libs/mysql/DEVELOPMENT.md) and [@uncutsql/mysql-driver](libs/mysql-driver/DEVELOPMENT.md)
+- [@uncutsql/typescript](libs/typescript/DEVELOPMENT.md), [@uncutsql/generator-kysely](libs/generator-kysely/DEVELOPMENT.md) and [@uncutsql/generator-effect](libs/generator-effect/DEVELOPMENT.md)
+- [@uncutsql/conformance](libs/conformance/README.md) (private test suite)
 - [VS Code extension](apps/vscode/DEVELOPMENT.md)

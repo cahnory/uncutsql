@@ -3,7 +3,7 @@
 The SQLite dialect for [UncutSQL](../../README.md). It reads your SQLite schema files, and
 writes the SQLite migrations that take a database from one schema to the next.
 
-To apply those migrations, also install [`@uncutsql/sqlite-driver`](../sqlite-driver/README.md).
+To apply those migrations, also install [@uncutsql/sqlite-driver](../sqlite-driver/README.md).
 
 ## Install
 

@@ -264,7 +264,7 @@ migration directory.
 ```
 
 - A **mapper profile** decides how each SQL column maps to a TypeScript type. Its optional
-  `options` are described in [`@uncutsql/typescript`](../typescript/README.md).
+  `options` are described in [@uncutsql/typescript](../typescript/README.md).
 - A **generator** writes files into `output` from a mapper profile. Its optional `options` are
   described in each generator's README.
 

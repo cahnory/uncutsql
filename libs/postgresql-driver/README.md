@@ -1,7 +1,7 @@
 # @uncutsql/postgresql-driver
 
 The PostgreSQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
-**PostgreSQL 18** server, using [`pg`](https://node-postgres.com).
+**PostgreSQL 18** server, using [pg](https://node-postgres.com).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the

@@ -517,15 +517,17 @@ ADR 0009 left lowering, the driver and semantic resolution to ADRs 0010 and 0011
 Each slice fits one session and ends with `pnpm check` green. Each updates:
 
 - the DIA-14 progress in `ROADMAP.dialects.md`;
-- the checklist in `libs/duckdb/README.md`;
+- the checklist in `libs/duckdb/DEVELOPMENT.md`;
 - a subsection of "DIA-14: DuckDB schema subset" in `docs/dialects-poc.md`, with the instantiation count (Decision 8).
 
 Paths are relative to `libs/duckdb` unless stated otherwise. No slice changes `libs/core`, `libs/codec`, `libs/sqlite`, `libs/postgresql` or `libs/mysql`. The native harness comes second because most probes gate later slices.
 
+In the slices below, "README" and "driver README" mean the package's maintainer notes in `DEVELOPMENT.md` (checklist, Testing, records, changed messages, script formats). A package's `README.md` is user-facing: a slice updates it only when users see the change, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. A new package gets both files.
+
 1. **DIA-14-2 — Package scaffold and trivia.**
-   - Files: `package.json` (without `@duckdb/node-api`), `tsconfig.json`, `tsdown.config.ts`, `README.md`, `src/index.ts`, `src/tokens.ts`, `src/lexer/characters.ts`, `src/lexer/trivia.ts`; `scripts/check-codegen-boundaries.ts` (the entry and the driver ban); `pnpm-lock.yaml`.
+   - Files: `package.json` (without `@duckdb/node-api`), `tsconfig.json`, `tsdown.config.ts`, `README.md`, `DEVELOPMENT.md`, `src/index.ts`, `src/tokens.ts`, `src/lexer/characters.ts`, `src/lexer/trivia.ts`; `scripts/check-codegen-boundaries.ts` (the entry and the driver ban); `pnpm-lock.yaml`.
    - Tests: `tests/trivia.test.ts` covers the whitespace class, `--`, block comments, the inner `/*` and unterminated errors, and `skipDuckdbTrivia` offsets. `tests/package.test.ts` checks the dependencies (codec, core and effect), both entry points and the absence of a `dialect` export.
-   - Docs: README with scope and checklist.
+   - Docs: README with scope, and `DEVELOPMENT.md` with the checklist.
 2. **DIA-14-3 — Native harness and probes.**
    - Files: `package.json` (`@duckdb/node-api` `2.0.1-r.1`, the `./native-testing` export), `pnpm-lock.yaml`, `tests/native/engine.ts`, `tests/native/probes.ts`, `tests/native.test.ts`.
    - Tests: native item 1, and probes P1–P6, P13 and P15, which need no grammar. The configuration paths are covered: default, `off` with its reason, an invalid value, and a failing bindings load with its remedy.
@@ -568,7 +570,7 @@ Paths are relative to `libs/duckdb` unless stated otherwise. No slice changes `l
    - If the slice does not fit, return `rescope`: views move to a follow-up task.
    - Docs: README.
 10. **DIA-14-11 — Closure of the schema subset.**
-    - Files: `ROADMAP.dialects.md` (progress only: no DIA-14 checkbox is ticked, since both need the follow-up ADRs), `libs/duckdb/README.md`, and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
+    - Files: `ROADMAP.dialects.md` (progress only: no DIA-14 checkbox is ticked, since both need the follow-up ADRs), `libs/duckdb/README.md` and `libs/duckdb/DEVELOPMENT.md`, and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
     - Checks: the full `pnpm check`, the native suite timing, and greps confirming that:
       - `libs/core/src` gained no `duckdb` token;
       - `libs/duckdb` imports no `@uncutsql/postgresql`, `@uncutsql/mysql` or `@uncutsql/sqlite`;

@@ -115,7 +115,7 @@ columns that cannot be written at all are read-only (`GeneratedAlways`).
 | `fileName` | Path of the generated file, relative to `output`, e.g. `types/db.ts`. | `database.ts` |
 
 How SQL types map to TypeScript (numbers or bigints, `Date` or strings, brands or plain keys)
-is set in the mapper profile: see [`@uncutsql/typescript`](../typescript/README.md).
+is set in the mapper profile: see [@uncutsql/typescript](../typescript/README.md).
 
 ## Good to know
 

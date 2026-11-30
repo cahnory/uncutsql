@@ -259,7 +259,7 @@ What differs is data (word lists, comment forms, type and cast lists, the charse
   - Model, lowering and driver hooks are fields of a profile record passed to a factory, which returns the functions that today's module-level exports are default instances of.
 - **Added only when used.** Each hook lands in the slice whose MariaDB code first needs it. That slice measures the `libs/mysql` (or `libs/mysql-driver`) type-check instantiations before and after, as ADR 0002 Decision 10 requires. A hook that a probe makes unnecessary is not added.
 - **Tested without MariaDB.** `libs/mysql` tests each hook with a neutral test-local derivation, as the DIA-02 mini-dialect does: for example, a trivia that rejects a made-up `/*X!` prefix, and a lexicon with one more reserved word. Propagation and independence are checked there, and MariaDB's behavior is tested in `libs/mariadb`.
-- **Neutral shared messages.** A message in shared code that a MariaDB user can see is reworded so that it names the subset or "the server" instead of MySQL (fact 4). The wording is MySQL-neutral, not MariaDB-specific. Messages of members that MariaDB replaces stay as they are. `libs/mysql/README.md` lists the changed messages.
+- **Neutral shared messages.** A message in shared code that a MariaDB user can see is reworded so that it names the subset or "the server" instead of MySQL (fact 4). The wording is MySQL-neutral, not MariaDB-specific. Messages of members that MariaDB replaces stay as they are. `libs/mysql/DEVELOPMENT.md` lists the changed messages.
 
 **Hooks** (names illustrative, fixed by the slices):
 
@@ -376,15 +376,17 @@ A probe that contradicts a row changes only that row's handling within Decision 
 Each slice fits one session and ends with `pnpm check` green. It updates:
 
 - the DIA-11 progress in `ROADMAP.dialects.md`;
-- the checklist in `libs/mariadb/README.md`;
+- the checklist in `libs/mariadb/DEVELOPMENT.md`;
 - a subsection of a "DIA-11: MariaDB" section in `docs/dialects-poc.md`, with the type-check instantiation counts of `libs/mysql`, and of `libs/mariadb` and the drivers when they change.
 
 No slice changes `libs/core`, `libs/codec`, `libs/sqlite`, `libs/postgresql` or their drivers. Paths are relative to the repository root.
 
+In the slices below, "README" and "driver README" mean the package's maintainer notes in `DEVELOPMENT.md` (checklist, Testing, records, changed messages, script formats). A package's `README.md` is user-facing: a slice updates it only when users see the change, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. A new package gets both files.
+
 1. **Harness and package scaffold** (Decision 2's source build; it starts by measuring the build's prerequisites and time).
    - Files:
      - `libs/mysql/tests/native/download.ts` and `server.ts` (the distribution record, with MySQL behavior unchanged);
-     - `libs/mariadb/` (`package.json`, `tsconfig.json`, `tsdown.config.ts`, `README.md`, an empty `src/index.ts`, `tests/native/server.ts` with the MariaDB record, `tests/native.test.ts`);
+     - `libs/mariadb/` (`package.json`, `tsconfig.json`, `tsdown.config.ts`, `README.md`, `DEVELOPMENT.md`, an empty `src/index.ts`, `tests/native/server.ts` with the MariaDB record, `tests/native.test.ts`);
      - `scripts/check-codegen-boundaries.ts` (the `mariadb` edge, the driver-ban owner and the `mariadb` grep gate) and `pnpm-lock.yaml`.
    - Tests: native item 1 (P1), and the configuration paths (default, `off`, URL, malformed values, a failing download or build with its remedy). The MySQL harness tests pass unchanged.
    - Docs: README "Testing", and `docs/dialects-poc.md` (download or build size, first-run and cached startup times, `lower_case_table_names`).
@@ -396,12 +398,12 @@ No slice changes `libs/core`, `libs/codec`, `libs/sqlite`, `libs/postgresql` or 
 3. **Per-assembly trivia and tokens in `libs/mysql`.**
    - Files: `libs/mysql/src/lexer/trivia.ts`, `src/codecs/lexical.ts`, every `src/codecs/**` factory that uses the tokens, `src/grammar.ts` (the `trivia` hook) and `src/tokens.ts` (default exports unchanged).
    - Tests: the MySQL suites unchanged; a neutral derivation that rejects `/*X!` everywhere a token is read; independence; `types.typecheck.ts`.
-   - Docs: `libs/mysql/README.md`, and the measurement of fact 2's cost.
+   - Docs: `libs/mysql/DEVELOPMENT.md`, and the measurement of fact 2's cost.
    - If it does not fit, it splits by codec directory.
 4. **Grammar hooks in `libs/mysql`.**
    - Files: `libs/mysql/src/grammar.ts` (`lexicon`, `typeNames`, `castTypes`, `keyParts`), `src/codecs/type-name.ts` and `src/codecs/create-table/table-elements.ts` (member records), and the neutral messages of fact 4 for the grammar.
    - Tests: neutral derivations for each hook, propagation into `CREATE TABLE`, `CREATE INDEX` and `CAST`, and `types.typecheck.ts`.
-   - Docs: `libs/mysql/README.md` (changed messages).
+   - Docs: `libs/mysql/DEVELOPMENT.md` (changed messages).
 5. **MariaDB grammar.**
    - Files: `libs/mariadb/src/lexer/keywords.ts`, `src/lexer/trivia.ts`, `src/grammar.ts`, `src/index.ts`, `src/tokens.ts`, `tests/fixtures/schema/{valid,rejected/invalid,rejected/out-of-scope}/` and `tests/conformance/corpus.ts`.
    - Tests:
@@ -420,7 +422,7 @@ No slice changes `libs/core`, `libs/codec`, `libs/sqlite`, `libs/postgresql` or 
 8. **Driver hooks in `libs/mysql-driver`.**
    - Files: `libs/mysql-driver/src/index.ts`, `connection.ts`, `history.ts`, `inspect.ts`, `catalog.ts` and `script.ts` (`mysqlExecutor(profile)`, with `executor` as its default instance).
    - Tests: the driver suites unchanged; a neutral profile test for each hook.
-   - Docs: `libs/mysql-driver/README.md`.
+   - Docs: `libs/mysql-driver/DEVELOPMENT.md`.
 9. **MariaDB driver: connection, introspection and fingerprint.**
    - Files: `libs/mariadb-driver/` (package files, `src/profile.ts`, `src/index.ts`), `scripts/check-codegen-boundaries.ts` and `pnpm-lock.yaml`.
    - Tests: target parsing and redaction; native version, session (P2) and `lower_case_table_names` checks; canonical live-model equality for every valid fixture; unsupported live objects; fingerprint stability.

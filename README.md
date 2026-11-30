@@ -162,22 +162,22 @@ driver settings, and CI checks.
 
 ## Packages
 
-| Package                                                           | Use it to                                                            |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`@uncutsql/cli`](libs/cli/README.md)                             | Run the `uncutsql` command. Always needed.                           |
-| [`@uncutsql/sqlite`](libs/sqlite/README.md)                       | Read and write SQLite schemas.                                       |
-| [`@uncutsql/sqlite-driver`](libs/sqlite-driver/README.md)         | Apply migrations to a SQLite database file.                          |
-| [`@uncutsql/postgresql`](libs/postgresql/README.md)               | Read and write PostgreSQL schemas.                                   |
-| [`@uncutsql/postgresql-driver`](libs/postgresql-driver/README.md) | Apply migrations to a PostgreSQL 18 server.                          |
-| [`@uncutsql/mysql`](libs/mysql/README.md)                         | Read and write MySQL schemas.                                        |
-| [`@uncutsql/mysql-driver`](libs/mysql-driver/README.md)           | Apply migrations to a MySQL 8.4 LTS server.                          |
-| [`@uncutsql/typescript`](libs/typescript/README.md)               | Map a schema to TypeScript types (the mapper for code generation).   |
-| [`@uncutsql/generator-kysely`](libs/generator-kysely/README.md)   | Generate Kysely `DB` interfaces.                                     |
-| [`@uncutsql/generator-effect`](libs/generator-effect/README.md)   | Generate Effect SQL model classes.                                   |
-| [`@uncutsql/core`](libs/core/README.md)                           | Build your own dialect, driver or generator.                         |
-| [`@uncutsql/codec`](libs/codec/README.md)                         | Write bidirectional parsers (the library the dialects are built on). |
-| [`uncutsql`](npm/uncutsql/README.md)                              | Copy a ready-made SQLite configuration.                              |
-| [UncutSQL for VS Code](apps/vscode/README.md)                     | Get diagnostics, Outline and go-to-definition in the editor.         |
+| Package                                                         | Use it to                                                            |
+| --------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [@uncutsql/cli](libs/cli/README.md)                             | Run the `uncutsql` command. Always needed.                           |
+| [@uncutsql/sqlite](libs/sqlite/README.md)                       | Read and write SQLite schemas.                                       |
+| [@uncutsql/sqlite-driver](libs/sqlite-driver/README.md)         | Apply migrations to a SQLite database file.                          |
+| [@uncutsql/postgresql](libs/postgresql/README.md)               | Read and write PostgreSQL schemas.                                   |
+| [@uncutsql/postgresql-driver](libs/postgresql-driver/README.md) | Apply migrations to a PostgreSQL 18 server.                          |
+| [@uncutsql/mysql](libs/mysql/README.md)                         | Read and write MySQL schemas.                                        |
+| [@uncutsql/mysql-driver](libs/mysql-driver/README.md)           | Apply migrations to a MySQL 8.4 LTS server.                          |
+| [@uncutsql/typescript](libs/typescript/README.md)               | Map a schema to TypeScript types (the mapper for code generation).   |
+| [@uncutsql/generator-kysely](libs/generator-kysely/README.md)   | Generate Kysely `DB` interfaces.                                     |
+| [@uncutsql/generator-effect](libs/generator-effect/README.md)   | Generate Effect SQL model classes.                                   |
+| [@uncutsql/core](libs/core/README.md)                           | Build your own dialect, driver or generator.                         |
+| [@uncutsql/codec](libs/codec/README.md)                         | Write bidirectional parsers (the library the dialects are built on). |
+| [uncutsql](npm/uncutsql/README.md)                              | Copy a ready-made SQLite configuration.                              |
+| [UncutSQL for VS Code](apps/vscode/README.md)                   | Get diagnostics, Outline and go-to-definition in the editor.         |
 
 You only install the CLI, one dialect, its driver if you run migrations, and the code
 generation packages if you use them.
