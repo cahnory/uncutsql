@@ -8,6 +8,8 @@ export {
   schema,
 } from "./grammar.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
+export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export type { DataType, DataTypeName } from "./model/data-type.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";

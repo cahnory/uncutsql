@@ -1,5 +1,6 @@
 import { Data, Result } from "effect";
 
+import { typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 
 /** The `format_type` names of ADR 0003 Decision 3. `float(p)` is normalized away. */
@@ -80,6 +81,47 @@ const base = (
         ? Result.succeed({ name: type.name })
         : outOfRange(`type ${type.name} takes no modifiers`);
   }
+};
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The type-name AST that writes a model value back: the inverse of `toDataType` on its image.
+ * A value of another shape, an unknown name or extra fields fail; values whose modifiers
+ * `toDataType` would normalize differently are caught by the caller's reparse.
+ */
+export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeError> => {
+  const invalid = () =>
+    Result.fail(
+      new DataTypeError({ message: `unsupported column data type ${JSON.stringify(value)}` }),
+    );
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => !["dimensions", "modifiers", "name"].includes(key)) ||
+    typeof value["name"] !== "string" ||
+    value["name"] === "float" ||
+    !(typeNames as readonly string[]).includes(value["name"])
+  ) {
+    return invalid();
+  }
+  const { dimensions, modifiers } = value;
+  if (
+    (modifiers !== undefined &&
+      (!Array.isArray(modifiers) ||
+        modifiers.length === 0 ||
+        !modifiers.every((item) => Number.isSafeInteger(item) && item >= 0))) ||
+    (dimensions !== undefined && !(Number.isSafeInteger(dimensions) && (dimensions as number) > 0))
+  ) {
+    return invalid();
+  }
+  return Result.succeed({
+    name: value["name"] as TypeName["name"],
+    ...(modifiers === undefined ? {} : { modifiers: [...(modifiers as number[])] }),
+    ...(dimensions === undefined
+      ? {}
+      : { dimensions: Array.from({ length: dimensions as number }, () => ({})) }),
+  });
 };
 
 /** Maps a type-name AST to its canonical model value, or fails when a modifier is out of range. */

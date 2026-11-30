@@ -1,5 +1,5 @@
 // Native PostgreSQL checks of ADR 0003 Decision 6, against the pinned PostgreSQL 18.7 server:
-// version, acceptance oracle and formatting fidelity. Every native check lives in this one file so
+// version, acceptance oracle, formatting fidelity and model fidelity. Every native check lives in this one file so
 // that a test run starts one cluster (`node --test` runs each file in its own process).
 import assert from "node:assert/strict";
 import { existsSync, globSync, readFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import pg from "pg";
 
 import { document } from "@uncutsql/codec";
 
-import { schema } from "../src/index.ts";
+import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import {
@@ -229,5 +229,24 @@ for (const file of valid) {
     const before = await snapshot(original);
     assert.ok(before.relations.length + before.schemas.length > 1, `${file} creates objects`);
     assert.deepEqual(await snapshot(formatted), before);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. Model fidelity.
+
+const fromModel = (text: string): string =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const model = yield* toDatabaseSchema(yield* schemaDocument.decode(text));
+      const statements = yield* fromDatabaseSchema(JSON.parse(JSON.stringify(model)));
+      return yield* schemaDocument.encode(statements);
+    }),
+  );
+
+for (const file of valid) {
+  native(`${file} and the statements of its JSON-restored model give equal catalogs`, async () => {
+    const original = source(file);
+    assert.deepEqual(await snapshot(fromModel(original)), await snapshot(original));
   });
 }

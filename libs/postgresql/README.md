@@ -7,7 +7,8 @@ appear.
 
 The package is under construction. The lexical layer (trivia, keywords, identifiers, string and
 numeric constants, and operator tokens), built-in type names, expressions, CREATE SCHEMA,
-CREATE TABLE and the schema document are implemented so far.
+CREATE TABLE, the schema document and its model (`toDatabaseSchema`/`fromDatabaseSchema`) are
+implemented so far.
 
 ## Progress at a glance
 
@@ -56,7 +57,18 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       names it. The fixtures under `tests/fixtures/schema/` drive the conformance harness.
 - [x] 7. Native harness against a pinned PostgreSQL 18.7: version check, acceptance oracle over
       the fixtures and formatting fidelity by catalog snapshot (see Verification).
-- [ ] 8. Model: namespaces, tables and constraints (`toDatabaseSchema` and `fromDatabaseSchema`).
+- [x] 8. Model: namespaces, tables and constraints (`toDatabaseSchema` and `fromDatabaseSchema`).
+      Identities have no catalog; `schema` is the namespace, and unqualified names resolve to
+      `public`, always present as `{ "postgresql:predefined": true }`. Statements are read in
+      order: an object must follow its `CREATE SCHEMA`, and `IF NOT EXISTS` on an existing object
+      adds nothing. Diagnostics: `CREATE SCHEMA public`, `pg_` and `information_schema` names,
+      undeclared schemas, names over 63 UTF-8 bytes, relation-name collisions, duplicate schemas,
+      differing `IF NOT EXISTS` definitions and out-of-range types. Columns hold the canonical
+      `dataType`; `COLLATE` is a leading `Collate` constraint and identity columns an `Identity`
+      constraint with `generation` and named sequence options. Constraint properties are semantic:
+      defaults are omitted and referenced tables carry their schema. `fromDatabaseSchema` writes
+      `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
+      values with `EncodeError` and checks that its output maps back to the input model.
 - [ ] 9. CREATE INDEX.
 - [ ] 10. Views.
 - [ ] 11. Closure: final checks and documentation.

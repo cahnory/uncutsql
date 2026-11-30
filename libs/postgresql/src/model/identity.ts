@@ -1,0 +1,46 @@
+import type { DatabaseNamespace, NamespaceIdentity, TableIdentity } from "@uncutsql/core";
+
+/*
+ * Model identities of ADR 0003 Decision 5. A PostgreSQL connection sees one database, so
+ * `catalog` is always omitted; `schema` is the namespace and `name` the semantic name, which the
+ * decoder has already folded (bare) or kept verbatim (quoted).
+ */
+
+/**
+ * The namespace of unqualified names. The subset fixes `search_path` to PostgreSQL's default
+ * (`"$user", public`, with no `$user` schema), because `SET` statements are out of scope.
+ */
+export const defaultNamespace = "public";
+
+/** The option that marks a namespace every database already has: no `CREATE SCHEMA` is written. */
+export const predefinedOption = "postgresql:predefined";
+
+/** The namespaces that exist in a fresh database and that a schema document cannot create. */
+export const predefinedNamespaces: readonly string[] = Object.freeze([defaultNamespace]);
+
+/** The identity of a relation: an unqualified name resolves to `public`. */
+export const relationIdentity = (schema: string | undefined, name: string): TableIdentity => ({
+  name,
+  schema: schema ?? defaultNamespace,
+});
+
+export const namespaceIdentity = (name: string): NamespaceIdentity => ({ name });
+
+/** The model of a namespace, predefined or declared by `CREATE SCHEMA`. */
+export const namespaceModel = (name: string): DatabaseNamespace => ({
+  identity: namespaceIdentity(name),
+  name,
+  options: predefinedNamespaces.includes(name) ? { [predefinedOption]: true } : {},
+});
+
+/** `NAMEDATALEN - 1`: PostgreSQL truncates longer names with only a notice. */
+export const maxNameBytes = 63;
+
+const utf8 = new TextEncoder();
+
+/** Whether a name is longer than PostgreSQL keeps, counted in UTF-8 bytes. */
+export const nameTooLong = (name: string): boolean => utf8.encode(name).length > maxNameBytes;
+
+/** Schema names PostgreSQL reserves for system schemas (`pg_…`) and `information_schema`. */
+export const reservedNamespaceName = (name: string): boolean =>
+  name.startsWith("pg_") || name === "information_schema";

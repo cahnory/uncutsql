@@ -1,6 +1,6 @@
 // Conformance checks of ADR 0003 Decision 7 for the PostgreSQL grammar: every rule has accepted
 // and rejected fixtures, round-trip symmetry, formatting stability, JSON restoration of the AST,
-// and independence of grammar instances. Item 4 (the model chain) is added by the model slice.
+// the model chain, and independence of grammar instances.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -9,17 +9,21 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { decodeDatabaseSchema, diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import {
   binaryPrecedence,
+  fromDatabaseSchema,
   grammar,
   logicalPrecedence,
   postgresqlGrammar,
   precedence,
   schema,
+  toDatabaseSchema,
 } from "../src/index.ts";
+import type { Statement } from "../src/index.ts";
 import {
   columnNameKeywords,
   reservedKeywords,
@@ -443,6 +447,24 @@ test("every rejected fixture is rejected; out-of-scope ones name the unsupported
     if (file.startsWith("rejected/out-of-scope/")) {
       assert.match(String(result.failure), /is not supported|are not supported/, file);
     }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// (4) Model chain.
+
+test("every valid fixture survives the model chain with an empty diff and no procedures", () => {
+  const rule = textRule(schema);
+  for (const file of valid) {
+    const model = run(toDatabaseSchema(run(rule.decode(source(file))) as readonly Statement[]));
+    const decoded = run(decodeDatabaseSchema(JSON.parse(JSON.stringify(model))));
+    const restored = run(
+      Effect.flatMap(fromDatabaseSchema(decoded), (ast) => toDatabaseSchema(ast)),
+    );
+    assert.deepEqual(restored, model, file);
+    const diff = run(diffDatabases(model, restored));
+    assert.deepEqual(diff.changes, [], file);
+    assert.deepEqual(planDatabaseMigration(diff).procedures, [], file);
   }
 });
 

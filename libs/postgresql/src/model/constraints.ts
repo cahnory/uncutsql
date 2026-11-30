@@ -1,0 +1,283 @@
+import { Effect } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import type { Constraint, SchemaValue } from "@uncutsql/core";
+
+import type {
+  ColumnConstraint,
+  Deferrability,
+  ReferenceClause,
+  SequenceOption,
+  TableConstraint,
+} from "../codecs/create-table/types.ts";
+import { defaultNamespace } from "./identity.ts";
+
+/*
+ * Constraints of ADR 0003 Decision 5: `kind` is the AST tag and `properties` its semantic fields.
+ * Spellings that mean the same thing give equal properties: defaults (`MATCH SIMPLE`,
+ * `NO ACTION`, `NULLS DISTINCT`, `NOT DEFERRABLE`, `INITIALLY IMMEDIATE`, `NO MINVALUE`,
+ * `NO MAXVALUE`, `NO CYCLE`) are omitted, `INITIALLY DEFERRED` implies `deferrable`, sequence
+ * values are canonical integers, and a referenced table always has its schema. Expressions are
+ * their AST values, which hold no source positions.
+ */
+
+/** The model kind of a column's `COLLATE` clause, the first constraint of its column. */
+export const collateKind = "Collate";
+
+type Properties = { [key: string]: SchemaValue };
+
+const value = (item: unknown): SchemaValue => item as SchemaValue;
+
+const deferrability = (constraint: Deferrability): Properties => ({
+  ...(constraint.deferrable === true || constraint.initially === "DEFERRED"
+    ? { deferrable: true }
+    : {}),
+  ...(constraint.initially === "DEFERRED" ? { initially: "DEFERRED" } : {}),
+});
+
+const reference = (clause: ReferenceClause): Properties => ({
+  schema: clause.schema ?? defaultNamespace,
+  table: clause.table,
+  ...(clause.match === "FULL" ? { match: "FULL" } : {}),
+  ...(clause.onDelete === undefined || clause.onDelete === "NO ACTION"
+    ? {}
+    : { onDelete: clause.onDelete }),
+  ...(clause.onUpdate === undefined || clause.onUpdate === "NO ACTION"
+    ? {}
+    : { onUpdate: clause.onUpdate }),
+});
+
+const named = (constraint: { readonly name?: string }): Properties =>
+  constraint.name === undefined ? {} : { name: constraint.name };
+
+/** Signed integer text in canonical form (`+05` → `5`). */
+const integer = (text: string): string => {
+  try {
+    return BigInt(text).toString();
+  } catch {
+    return text;
+  }
+};
+
+/** The sequence options of an identity column, by name, with defaults omitted. */
+const sequence = (options: readonly SequenceOption[] = []): Properties => {
+  const properties: Properties = {};
+  for (const option of options) {
+    switch (option._tag) {
+      case "Start":
+        properties["start"] = integer(option.value);
+        break;
+      case "Increment":
+        properties["increment"] = integer(option.value);
+        break;
+      case "MinValue":
+        properties["minValue"] = integer(option.value);
+        break;
+      case "MaxValue":
+        properties["maxValue"] = integer(option.value);
+        break;
+      case "Cache":
+        properties["cache"] = integer(option.value);
+        break;
+      case "Cycle":
+        if (option.cycle) {
+          properties["cycle"] = true;
+        }
+        break;
+      case "NoMinValue":
+      case "NoMaxValue":
+        break;
+    }
+  }
+  return properties;
+};
+
+const constraint = (kind: string, properties: Properties): Constraint => ({ kind, properties });
+
+/** The model of a column constraint. Identity columns keep their generation and sequence options. */
+export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
+  switch (item._tag) {
+    case "Null":
+    case "NotNull":
+    case "PrimaryKey":
+      return constraint(item._tag, {
+        ...named(item),
+        ...(item._tag === "PrimaryKey" ? deferrability(item) : {}),
+      });
+    case "Check":
+    case "Default":
+      return constraint(item._tag, { ...named(item), expression: value(item.expression) });
+    case "Generated":
+      return constraint(item._tag, {
+        ...named(item),
+        expression: value(item.expression),
+        storage: item.storage,
+      });
+    case "Identity":
+      return constraint(item._tag, {
+        ...named(item),
+        generation: item.generation,
+        ...sequence(item.options),
+      });
+    case "Unique":
+      return constraint(item._tag, {
+        ...named(item),
+        ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
+        ...deferrability(item),
+      });
+    case "References":
+      return constraint(item._tag, {
+        ...named(item),
+        ...reference(item),
+        ...(item.column === undefined ? {} : { column: item.column }),
+        ...deferrability(item),
+      });
+  }
+};
+
+/** The model of a table constraint. */
+export const tableConstraintModel = (item: TableConstraint): Constraint => {
+  switch (item._tag) {
+    case "Check":
+      return constraint(item._tag, { ...named(item), expression: value(item.expression) });
+    case "PrimaryKey":
+      return constraint(item._tag, {
+        ...named(item),
+        columns: [...item.columns],
+        ...deferrability(item),
+      });
+    case "Unique":
+      return constraint(item._tag, {
+        ...named(item),
+        columns: [...item.columns],
+        ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
+        ...deferrability(item),
+      });
+    case "ForeignKey":
+      return constraint(item._tag, {
+        ...named(item),
+        columns: [...item.columns],
+        ...reference(item),
+        ...(item.referencedColumns === undefined
+          ? {}
+          : { referencedColumns: [...item.referencedColumns] }),
+        ...deferrability(item),
+      });
+  }
+};
+
+/** The names referred to by a constraint model: its own name and the names it references. */
+export const constraintNames = (item: Constraint): readonly string[] =>
+  ["name", "schema", "table", "column", "collation", "columns", "referencedColumns"].flatMap(
+    (key) => {
+      const property = item.properties[key];
+      return typeof property === "string"
+        ? [property]
+        : Array.isArray(property)
+          ? property.filter((name): name is string => typeof name === "string")
+          : [];
+    },
+  );
+
+// From the model back to the AST.
+
+const deferrabilityKeys = ["deferrable", "initially"];
+const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
+const sequenceKeys = ["start", "increment", "minValue", "maxValue", "cache", "cycle"];
+
+/** The properties each kind may hold. Anything else is refused rather than dropped. */
+const columnKinds: Readonly<Record<string, readonly string[]>> = {
+  Check: ["expression"],
+  Default: ["expression"],
+  Generated: ["expression", "storage"],
+  Identity: ["generation", ...sequenceKeys],
+  NotNull: [],
+  Null: [],
+  PrimaryKey: deferrabilityKeys,
+  References: [...referenceKeys, "column", ...deferrabilityKeys],
+  Unique: ["nulls", ...deferrabilityKeys],
+};
+
+const tableKinds: Readonly<Record<string, readonly string[]>> = {
+  Check: ["expression"],
+  ForeignKey: ["columns", ...referenceKeys, "referencedColumns", ...deferrabilityKeys],
+  PrimaryKey: ["columns", ...deferrabilityKeys],
+  Unique: ["columns", "nulls", ...deferrabilityKeys],
+};
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+const checked = (
+  item: Constraint,
+  kinds: Readonly<Record<string, readonly string[]>>,
+  place: string,
+): Effect.Effect<Properties, EncodeError> => {
+  if (
+    item === null ||
+    typeof item !== "object" ||
+    typeof item.kind !== "string" ||
+    !Object.hasOwn(kinds, item.kind)
+  ) {
+    return refuse(`Database model contains a ${place} constraint kind unsupported by PostgreSQL`);
+  }
+  const allowed = ["name", ...kinds[item.kind]!];
+  const unknown = Object.keys(item.properties ?? {}).filter((key) => !allowed.includes(key));
+  return unknown.length
+    ? refuse(
+        `${item.kind} constraint has properties unsupported by PostgreSQL: ${unknown.join(", ")}`,
+      )
+    : Effect.succeed({ ...item.properties });
+};
+
+const sequenceOptions = (properties: Properties): readonly SequenceOption[] => [
+  ...(["start", "increment", "minValue", "maxValue", "cache"] as const).flatMap((key) =>
+    properties[key] === undefined
+      ? []
+      : [
+          {
+            _tag: (
+              {
+                cache: "Cache",
+                increment: "Increment",
+                maxValue: "MaxValue",
+                minValue: "MinValue",
+                start: "Start",
+              } as const
+            )[key],
+            value: properties[key] as string,
+          },
+        ],
+  ),
+  ...(properties["cycle"] === undefined
+    ? []
+    : [{ _tag: "Cycle" as const, cycle: properties["cycle"] as boolean }]),
+];
+
+// The shared model is extensible, so asserting an AST is confined to this adapter boundary.
+// `fromDatabaseSchema` encodes, reparses and remaps every result before returning it.
+
+/** The AST of a column constraint model (not `Collate`, which the column holds). */
+export const columnConstraintSyntax = (
+  item: Constraint,
+): Effect.Effect<ColumnConstraint, EncodeError> =>
+  Effect.map(checked(item, columnKinds, "column"), (properties) => {
+    if (item.kind !== "Identity") {
+      return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
+    }
+    const options = sequenceOptions(properties);
+    return {
+      _tag: "Identity",
+      generation: properties["generation"],
+      ...(properties["name"] === undefined ? {} : { name: properties["name"] }),
+      ...(options.length ? { options } : {}),
+    } as unknown as ColumnConstraint;
+  });
+
+/** The AST of a table constraint model. */
+export const tableConstraintSyntax = (
+  item: Constraint,
+): Effect.Effect<TableConstraint, EncodeError> =>
+  Effect.map(
+    checked(item, tableKinds, "table"),
+    (properties) => ({ _tag: item.kind, ...properties }) as unknown as TableConstraint,
+  );
