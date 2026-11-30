@@ -3,6 +3,7 @@ export {
   createIndex,
   createSchema,
   createTable,
+  createView,
   expression,
   grammar,
   postgresqlGrammar,
@@ -29,6 +30,7 @@ export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
 export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
+export type { CreateView } from "./codecs/create-view.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
 export type { PostgresqlTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";

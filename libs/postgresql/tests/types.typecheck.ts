@@ -10,6 +10,7 @@ import type {
   createIndex,
   createSchema,
   createTable,
+  createView,
   expression,
   query,
   schema,
@@ -22,6 +23,7 @@ import type {
   CreateIndex,
   CreateSchema,
   CreateTable,
+  CreateView,
   Expression,
   ExpressionColumn,
   FromItem,
@@ -58,7 +60,10 @@ assertType<Equal<typeof grammar.statement, Codec<Statement>>>();
 assertType<Equal<typeof grammar.columnDefinition, Codec<ColumnDefinition>>>();
 assertType<Equal<typeof grammar.columnConstraint, Codec<ColumnConstraint>>>();
 assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
-assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable>>();
+assertType<Equal<typeof createView, Codec<CreateView>>>();
+assertType<Equal<typeof grammar.createView, Codec<CreateView>>>();
+assertType<Equal<CreateView["query"], Query>>();
+assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable | CreateView>>();
 assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
 
 // The published query codec has the documented AST type.

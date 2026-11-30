@@ -22,6 +22,8 @@ import type {
   CreateTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
+import { createViewRule } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -57,6 +59,8 @@ export interface PostgresqlGrammar {
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
+  readonly createView: Codec<CreateView>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
@@ -129,12 +133,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
   const createIndex = createIndexRule({ expression, names });
-  const statements = Object.freeze(
-    postgresqlStatementMembers({ createIndex, createSchema, createTable }),
-  );
-  const statement = statementRule(statements);
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, lexicon, names });
+  const createView = createViewRule({ names, query });
+  const statements = Object.freeze(
+    postgresqlStatementMembers({ createIndex, createSchema, createTable, createView }),
+  );
+  const statement = statementRule(statements);
   return Object.freeze({
     columnConstraint,
     columnConstraints,
@@ -142,6 +147,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createIndex,
     createSchema,
     createTable,
+    createView,
     defaultExpression: family.defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -183,3 +189,6 @@ export const createSchema: Codec<CreateSchema> = grammar.createSchema;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+
+/** `CREATE VIEW` of the default grammar. */
+export const createView: Codec<CreateView> = grammar.createView;

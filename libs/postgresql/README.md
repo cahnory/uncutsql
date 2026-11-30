@@ -79,7 +79,15 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
-- [ ] 10. Views.
+- [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
+      `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
+      `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,
+      `WITH (…)`, `WITH [CASCADED | LOCAL] CHECK OPTION` and `MATERIALIZED VIEW` are committed
+      parse errors naming the form; a column list longer than the result columns is rejected, as
+      in PostgreSQL. In the model each view is `{ identity, name, columns?, query }` with the
+      semantic query, where FROM tables always carry their schema. View names share the
+      relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
+      after the tables; native tests compare `pg_get_viewdef`.
 - [ ] 11. Closure: final checks and documentation.
 
 ## Verification

@@ -1,0 +1,173 @@
+// CREATE VIEW of ADR 0003 Decision 3: forms, column lists, canonical formatting, statement
+// dispatch and every Out rejection.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+
+import { createView, grammar, schema } from "../src/index.ts";
+import type { CreateView } from "../src/index.ts";
+import { trivia } from "../src/tokens.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+const views = document(createView, trivia);
+const schemaDocument = document(schema, trivia);
+
+/** decode → encode gives `expected`, which reads back to the same AST, also after JSON. */
+const roundTrip = (source: string, expected: string): CreateView => {
+  const value = run(views.decode(source));
+  const rendered = run(views.encode(value));
+  assert.equal(rendered, expected, source);
+  assert.deepEqual(run(views.decode(rendered)), value, source);
+  assert.equal(run(views.encode(JSON.parse(JSON.stringify(value)) as CreateView)), rendered);
+  return value;
+};
+
+const failure = (source: string, codec = views): string => {
+  const result = run(Effect.result(codec.decode(source)));
+  assert.ok(Result.isFailure(result), `${source} should be rejected`);
+  return String(result.failure);
+};
+
+/** `source` is rejected with a committed error naming `what` as not supported. */
+const unsupported = (source: string, what: string) => {
+  for (const codec of [views, schemaDocument] as const) {
+    const message = failure(source, codec as typeof views);
+    assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
+  }
+};
+
+const one = {
+  _tag: "Query",
+  body: {
+    _tag: "SelectCore",
+    columns: [{ _tag: "ExpressionColumn", expression: { _tag: "NumericLiteral", value: "1" } }],
+    distinct: false,
+  },
+} as const;
+
+test("CREATE VIEW parses its forms and formats them canonically", () => {
+  assert.deepEqual(roundTrip("create view v as select 1", "CREATE VIEW v AS SELECT 1"), {
+    _tag: "CreateView",
+    name: "v",
+    query: one,
+  });
+  assert.deepEqual(
+    roundTrip(
+      `CREATE   VIEW App."V" ( A,"B" ) AS SELECT 1, 2`,
+      `CREATE VIEW app."V" (a, "B") AS SELECT 1, 2`,
+    ),
+    {
+      _tag: "CreateView",
+      columns: ["a", "B"],
+      name: "V",
+      query: {
+        _tag: "Query",
+        body: {
+          _tag: "SelectCore",
+          columns: [
+            { _tag: "ExpressionColumn", expression: { _tag: "NumericLiteral", value: "1" } },
+            { _tag: "ExpressionColumn", expression: { _tag: "NumericLiteral", value: "2" } },
+          ],
+          distinct: false,
+        },
+      },
+      schema: "app",
+    },
+  );
+  // Key words are quoted where a bare name would not read back.
+  roundTrip(
+    `CREATE VIEW "select" ("from") AS SELECT 1`,
+    `CREATE VIEW "select" ("from") AS SELECT 1`,
+  );
+});
+
+test("the query keeps joins, grouping, compounds and ORDER/LIMIT in canonical form", () => {
+  roundTrip(
+    `create view s.v as select all c.name n, count(*) from s.c inner join s.o on o.c = c.id
+      left outer join p using (id) where c.id > 0 group by c.name having count(*) > 1`,
+    "CREATE VIEW s.v AS SELECT c.name AS n, count(*) FROM s.c JOIN s.o ON o.c = c.id LEFT JOIN p USING (id) WHERE c.id > 0 GROUP BY c.name HAVING count(*) > 1",
+  );
+  roundTrip(
+    "CREATE VIEW v (x) AS SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT SELECT c FROM w ORDER BY 1 DESC OFFSET 2 LIMIT 3",
+    "CREATE VIEW v (x) AS SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT SELECT c FROM w ORDER BY 1 DESC LIMIT 3 OFFSET 2",
+  );
+});
+
+test("a column list is at most as long as the query's result columns", () => {
+  roundTrip("CREATE VIEW v (a) AS SELECT 1, 2", "CREATE VIEW v (a) AS SELECT 1, 2");
+  roundTrip(
+    "CREATE VIEW v (a, b, c) AS SELECT * FROM t",
+    "CREATE VIEW v (a, b, c) AS SELECT * FROM t",
+  );
+  roundTrip(
+    "CREATE VIEW v (a, b) AS SELECT 1, 2 UNION SELECT 3, 4",
+    "CREATE VIEW v (a, b) AS SELECT 1, 2 UNION SELECT 3, 4",
+  );
+  assert.match(failure("CREATE VIEW v (a, b) AS SELECT 1"), /at most 1 view column name/);
+  assert.match(
+    failure("CREATE VIEW v (a, b, c) AS SELECT 1, 2 UNION SELECT 3, 4"),
+    /at most 2 view column names/,
+  );
+  assert.ok(failure("CREATE VIEW v () AS SELECT 1").length > 0);
+  assert.ok(failure("CREATE VIEW v (a,) AS SELECT 1").length > 0);
+  const encoded = run(
+    Effect.result(views.encode({ _tag: "CreateView", columns: ["a", "b"], name: "v", query: one })),
+  );
+  assert.ok(Result.isFailure(encoded));
+  assert.equal(
+    Result.isFailure(
+      run(Effect.result(views.encode({ _tag: "CreateView", columns: [], name: "v", query: one }))),
+    ),
+    true,
+  );
+});
+
+test("malformed statements are rejected", () => {
+  for (const source of [
+    "CREATE VIEW v",
+    "CREATE VIEW v AS",
+    "CREATE VIEW AS SELECT 1",
+    "CREATE VIEW a.b.c AS SELECT 1",
+    "CREATE VIEW v AS SELECT 1 SELECT 2",
+    "CREATE VIEW v AS (SELECT 1)",
+  ]) {
+    failure(source);
+  }
+});
+
+test("every Out form is a committed error naming it", () => {
+  unsupported("CREATE OR REPLACE VIEW v AS SELECT 1", "OR REPLACE");
+  unsupported("CREATE TEMPORARY VIEW v AS SELECT 1", "TEMPORARY");
+  unsupported("CREATE TEMP VIEW v AS SELECT 1", "TEMPORARY");
+  unsupported("CREATE LOCAL TEMP VIEW v AS SELECT 1", "TEMPORARY");
+  unsupported("CREATE RECURSIVE VIEW v (n) AS SELECT 1", "RECURSIVE");
+  unsupported("CREATE MATERIALIZED VIEW v AS SELECT 1", "MATERIALIZED VIEW");
+  unsupported("CREATE VIEW v WITH (security_barrier) AS SELECT 1", "WITH (…) view options");
+  unsupported("CREATE VIEW v (a) WITH (check_option = local) AS SELECT 1", "WITH (…) view options");
+  for (const tail of [
+    "WITH CHECK OPTION",
+    "WITH CASCADED CHECK OPTION",
+    "WITH LOCAL CHECK OPTION",
+  ]) {
+    unsupported(`CREATE VIEW v AS SELECT a FROM t ${tail}`, "WITH [CASCADED | LOCAL] CHECK OPTION");
+  }
+  // The query's own Out forms keep their messages.
+  unsupported("CREATE VIEW v AS WITH x AS (SELECT 1) SELECT 1", "WITH");
+});
+
+test("the schema document dispatches CREATE VIEW by key word and _tag", () => {
+  const statements = run(
+    schemaDocument.decode("CREATE TABLE t (a integer); create view v as select a from t;"),
+  );
+  assert.deepEqual(
+    statements.map((statement) => statement._tag),
+    ["CreateTable", "CreateView"],
+  );
+  assert.match(run(schemaDocument.encode(statements)), /\nCREATE VIEW v AS SELECT a FROM t;$/);
+  assert.equal(grammar.statements.VIEW.codec, grammar.createView);
+  assert.deepEqual(grammar.statements.VIEW.tags, { CreateView: true });
+});

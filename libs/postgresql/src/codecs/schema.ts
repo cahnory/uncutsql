@@ -9,9 +9,11 @@ import { trivia } from "../lexer/trivia.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
+import { createViewModifiers } from "./create-view.ts";
+import type { CreateView } from "./create-view.ts";
 
-/** A schema statement. CREATE VIEW joins this union in a later slice. */
-export type Statement = CreateIndex | CreateSchema | CreateTable;
+/** A schema statement. */
+export type Statement = CreateIndex | CreateSchema | CreateTable | CreateView;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its key. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -28,6 +30,7 @@ export interface PostgresqlStatementMembers {
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly TABLE: StatementMember<CreateTable>;
+  readonly VIEW: StatementMember<CreateView>;
 }
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
@@ -35,6 +38,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
+  readonly createView: Codec<CreateView>;
 }): PostgresqlStatementMembers => ({
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
@@ -43,6 +47,12 @@ export const postgresqlStatementMembers = (codecs: {
     // Rejected by the CREATE TABLE codec with a message naming them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true },
+  },
+  VIEW: {
+    codec: codecs.createView,
+    // Rejected by the CREATE VIEW codec with a message naming them.
+    modifiers: createViewModifiers,
+    tags: { CreateView: true },
   },
 });
 

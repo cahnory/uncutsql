@@ -325,6 +325,25 @@ const postgresqlCorpus: Corpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createView: {
+    accepted: [
+      "CREATE VIEW v AS SELECT 1",
+      `create view s."V" (a, b) as select x, y from s.t as u join t on u.id = t.id order by 1 limit 5`,
+      "CREATE VIEW v (a) AS SELECT * FROM t UNION SELECT 1 EXCEPT ALL SELECT 2",
+    ],
+    rejected: [
+      "CREATE VIEW v",
+      "CREATE VIEW v () AS SELECT 1",
+      "CREATE VIEW v (a, b) AS SELECT 1",
+      "CREATE OR REPLACE VIEW v AS SELECT 1",
+      "CREATE TEMP VIEW v AS SELECT 1",
+      "CREATE RECURSIVE VIEW v (n) AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v AS SELECT 1",
+      "CREATE VIEW v WITH (security_barrier) AS SELECT 1",
+      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
+      "CREATE TABLE t ()",
+    ],
+  },
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +"],
@@ -366,10 +385,16 @@ const postgresqlCorpus: Corpus = {
     ],
   },
   schema: {
-    accepted: ["", ";;", `${table};\nCREATE SCHEMA s`, ...valid.map(source)],
+    accepted: [
+      "",
+      ";;",
+      `${table};\nCREATE SCHEMA s`,
+      "CREATE TABLE t (a int); CREATE VIEW v AS SELECT a FROM t",
+      ...valid.map(source),
+    ],
     rejected: [
       "CREATE TABLE a () CREATE TABLE b ()",
-      "CREATE VIEW v AS SELECT 1",
+      "CREATE VIEW v AS SELECT 1 CREATE VIEW w AS SELECT 2",
       ...rejected.map(source),
     ],
   },
@@ -379,9 +404,12 @@ const postgresqlCorpus: Corpus = {
       "CREATE SCHEMA IF NOT EXISTS s",
       "CREATE INDEX i ON t (a)",
       "CREATE UNIQUE INDEX i ON t (a)",
+      "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
     ],
     rejected: [
-      "CREATE VIEW v AS SELECT 1",
+      "CREATE OR REPLACE VIEW v AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v AS SELECT 1",
+      "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
       "CREATE",
       "DROP TABLE t",
       "CREATE UNLOGGED TABLE t ()",
@@ -399,6 +427,10 @@ const postgresqlCorpus: Corpus = {
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
+  },
+  "statements.VIEW.codec": {
+    accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
+    rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
   },
   tableConstraint: {
     accepted: [
@@ -518,6 +550,18 @@ test("every valid fixture survives the model chain with an empty diff and no pro
     assert.deepEqual(diff.changes, [], file);
     assert.deepEqual(planDatabaseMigration(diff).procedures, [], file);
   }
+});
+
+test("the model chain covers views in public and in a declared namespace", () => {
+  const model = run(
+    toDatabaseSchema(
+      run(textRule(schema).decode(source("valid/views.sql"))) as readonly Statement[],
+    ),
+  );
+  const schemas = new Set(model.views?.map((view) => view.identity.schema));
+  assert.deepEqual([...schemas].toSorted(), ["public", "shop"]);
+  const restored = run(Effect.flatMap(fromDatabaseSchema(model), (ast) => toDatabaseSchema(ast)));
+  assert.deepEqual(restored.views, model.views);
 });
 
 // ---------------------------------------------------------------------------

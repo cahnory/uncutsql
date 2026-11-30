@@ -9,6 +9,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseView,
   DiffDiagnostic,
   SchemaValue,
   TableIdentity,
@@ -22,6 +23,7 @@ import type {
   CreateTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
+import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
@@ -45,6 +47,7 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { indexModel, indexSyntax } from "./model/indexes.ts";
+import { viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -122,11 +125,12 @@ export const toDatabaseSchema = (
     const namespaces = new Map<string, DatabaseNamespace>(
       predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
     );
-    // PostgreSQL relations share one name space per schema (`pg_class`): tables and indexes
-    // now, views in a later slice. `indexes` maps an index's relation key to its table's key.
+    // PostgreSQL relations share one name space per schema (`pg_class`): tables, indexes and
+    // views. `indexes` maps an index's relation key to its table's key.
     const relations = new Map<string, DatabaseTable>();
     const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
     const tableIndexes = new Map<string, DatabaseIndex[]>();
+    const views = new Map<string, DatabaseView>();
     const createSchema = (statement: CreateSchema) => {
       const identity = { name: statement.name };
       if (nameTooLong(statement.name)) {
@@ -171,7 +175,7 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined && !indexes.has(key)) {
+      if (existing === undefined && !indexes.has(key) && !views.has(key)) {
         relations.set(key, table);
       } else if (
         !statement.ifNotExists ||
@@ -213,7 +217,7 @@ export const toDatabaseSchema = (
       const index = indexModel(statement);
       const key = tableKey(identity);
       const existing = indexes.get(key);
-      if (existing === undefined && !relations.has(key)) {
+      if (existing === undefined && !relations.has(key) && !views.has(key)) {
         indexes.set(key, { index, table: owner });
         tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
       } else if (
@@ -232,13 +236,50 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const createView = (statement: CreateView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const label = `view ${identity.schema}.${identity.name}`;
+      for (const name of [statement.schema, statement.name, ...(statement.columns ?? [])]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+        );
+      }
+      const key = tableKey(identity);
+      if (relations.has(key) || indexes.has(key) || views.has(key)) {
+        report(
+          identity,
+          "RelationNameCollision",
+          `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+        );
+        return;
+      }
+      views.set(key, viewModel(statement, identity));
+    };
     for (const statement of statements) {
-      if (statement._tag === "CreateSchema") {
-        createSchema(statement);
-      } else if (statement._tag === "CreateTable") {
-        createTable(statement);
-      } else {
-        createIndex(statement);
+      switch (statement._tag) {
+        case "CreateSchema":
+          createSchema(statement);
+          break;
+        case "CreateTable":
+          createTable(statement);
+          break;
+        case "CreateIndex":
+          createIndex(statement);
+          break;
+        case "CreateView":
+          createView(statement);
+          break;
       }
     }
     const database: DatabaseSchema = {
@@ -247,6 +288,7 @@ export const toDatabaseSchema = (
         const items = tableIndexes.get(key);
         return items === undefined ? table : { ...table, indexes: items };
       }),
+      ...(views.size ? { views: [...views.values()] } : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
@@ -398,7 +440,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
-    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable))
+    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    schemaValueEqual(
+      (model.views ?? []) as unknown as SchemaValue,
+      (restored.views ?? []) as unknown as SchemaValue,
+    )
   );
 };
 
@@ -407,10 +453,11 @@ const schemaDocument = document(schema, trivia);
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
  * for every namespace that is not predefined, then every table with a qualified name, each
- * followed by its indexes. Values the subset cannot write (catalogs, unknown options, constraint
- * kinds and index terms, undeclared namespaces, views and triggers for now) fail with
- * `EncodeError`, as does any model that does not read
- * back as itself; an invalid model fails with the `SchemaDiffError` of `validateDatabase`.
+ * followed by its indexes, then every view with a qualified name. Values the subset cannot write
+ * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
+ * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
+ * that does not read back as itself; an invalid model fails with the `SchemaDiffError` of
+ * `validateDatabase`.
  */
 export const fromDatabaseSchema = (
   model: DatabaseSchema,
@@ -419,10 +466,13 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    if (model.views?.length || model.triggers?.length) {
+    if (model.triggers?.length) {
       return yield* refuse(
-        "Database model contains views or triggers, which the PostgreSQL model does not support yet",
+        "Database model contains triggers, which the PostgreSQL model does not support",
       );
+    }
+    if (model.views !== undefined && !Array.isArray(model.views)) {
+      return yield* refuse("Database model contains malformed views");
     }
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
@@ -433,6 +483,7 @@ export const fromDatabaseSchema = (
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
       ...(yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared))).flat(),
+      ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

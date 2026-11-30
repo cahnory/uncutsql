@@ -222,6 +222,21 @@ native("catalog snapshots tell apart schemas that differ in any compared part", 
   }
 });
 
+native("catalog snapshots compare view definitions through pg_get_viewdef", async () => {
+  const base = `CREATE TABLE t (a integer, b text);
+    CREATE VIEW v (x) AS SELECT a, b FROM t WHERE a > 0 ORDER BY b LIMIT 5`;
+  const reference = await snapshot(base);
+  assert.equal(reference.views.length, 1);
+  for (const [from, to] of [
+    ["(x) ", ""],
+    ["a > 0", "a >= 0"],
+    ["ORDER BY b", "ORDER BY b DESC"],
+    ["LIMIT 5", "LIMIT 6"],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
     const original = source(file);

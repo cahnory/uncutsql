@@ -248,6 +248,131 @@ test("index diagnostics: undeclared tables, relation-name collisions and IF NOT 
   );
 });
 
+test("views have schema-qualified identities, optional columns and a resolved semantic query", () => {
+  const model = convert(`CREATE SCHEMA App; CREATE TABLE App.T (a integer); CREATE TABLE u (b text);
+    CREATE VIEW V AS SELECT t.a FROM app.t JOIN u AS x ON x.b = 'k';
+    CREATE VIEW App."W" (Col) AS SELECT b FROM u UNION SELECT b FROM public.u`);
+  const reference = (table: string, schema: string, alias?: string) => ({
+    _tag: "TableReference",
+    ...(alias === undefined ? {} : { alias }),
+    schema,
+    table,
+  });
+  assert.deepEqual(
+    model.views?.map((view) => [view.identity, view.name, view.columns]),
+    [
+      [{ name: "v", schema: "public" }, "v", undefined],
+      [{ name: "W", schema: "app" }, "W", ["col"]],
+    ],
+  );
+  assert.ok(!("columns" in model.views![0]!));
+  const first = model.views![0]!.query as { body: { columns: unknown; from: unknown } };
+  // FROM references carry their schema; column qualifiers and aliases stay as written.
+  assert.deepEqual(first.body.from, {
+    _tag: "Join",
+    kind: "INNER",
+    left: reference("t", "app"),
+    on: {
+      _tag: "BinaryExpression",
+      left: { _tag: "ColumnReference", column: "b", table: "x" },
+      operator: "=",
+      right: { _tag: "StringLiteral", value: "k" },
+    },
+    right: reference("u", "public", "x"),
+  });
+  assert.deepEqual(first.body.columns, [
+    { _tag: "ExpressionColumn", expression: { _tag: "ColumnReference", column: "a", table: "t" } },
+  ]);
+  const second = model.views![1]!.query as {
+    body: { left: { from: unknown }; right: { from: unknown } };
+  };
+  assert.deepEqual(second.body.left.from, reference("u", "public"));
+  assert.deepEqual(second.body.right.from, reference("u", "public"));
+  assert.deepEqual(JSON.parse(JSON.stringify(model)), model);
+  // No view, no views field.
+  assert.ok(!("views" in convert("CREATE TABLE t ()")));
+});
+
+test("view diagnostics: undeclared schemas, long names and relation-name collisions", () => {
+  assert.deepEqual(codes("CREATE VIEW app.v AS SELECT 1"), ["UndeclaredNamespace"]);
+  // Statements are read in order: the schema must exist before its view.
+  assert.deepEqual(codes("CREATE VIEW app.v AS SELECT 1; CREATE SCHEMA app"), [
+    "UndeclaredNamespace",
+  ]);
+  const long = "v".repeat(64);
+  assert.deepEqual(codes(`CREATE VIEW ${long} AS SELECT 1`), ["NameTooLong"]);
+  assert.deepEqual(codes(`CREATE VIEW v (${long}) AS SELECT 1`), ["NameTooLong"]);
+  for (const sql of [
+    "CREATE VIEW v AS SELECT 1; CREATE VIEW V AS SELECT 2",
+    "CREATE TABLE v (); CREATE VIEW v AS SELECT 1",
+    "CREATE VIEW v AS SELECT 1; CREATE TABLE v ()",
+    "CREATE TABLE t (a text); CREATE INDEX v ON t (a); CREATE VIEW v AS SELECT 1",
+    "CREATE TABLE t (a text); CREATE VIEW v AS SELECT 1; CREATE INDEX v ON t (a)",
+  ]) {
+    assert.deepEqual(codes(sql), ["RelationNameCollision"], sql);
+  }
+  assert.deepEqual(codes("CREATE VIEW v AS SELECT 1; CREATE TABLE IF NOT EXISTS v ()"), [
+    "IgnoredIfNotExists",
+  ]);
+  // An index needs a table, not a view.
+  assert.deepEqual(codes("CREATE VIEW v AS SELECT 1 AS a; CREATE INDEX i ON v (a)"), [
+    "UndeclaredTable",
+  ]);
+  // A view name is free in another schema.
+  assert.equal(
+    convert("CREATE SCHEMA app; CREATE TABLE v (); CREATE VIEW app.v AS SELECT 1").views?.length,
+    1,
+  );
+});
+
+test("fromDatabaseSchema writes views after the tables with qualified names", () => {
+  const model = convert(`CREATE VIEW n AS SELECT 1 AS one; CREATE SCHEMA app;
+    CREATE TABLE app.t (a integer); CREATE VIEW app.v (x) AS SELECT a FROM app.t AS t ORDER BY a;
+    CREATE VIEW w AS SELECT t.a FROM app.t JOIN n ON TRUE`);
+  const text = write(model);
+  assert.equal(
+    text.split("\n").slice(-3).join("\n"),
+    [
+      "CREATE VIEW public.n AS SELECT 1 AS one;",
+      "CREATE VIEW app.v (x) AS SELECT a FROM app.t AS t ORDER BY a;",
+      "CREATE VIEW public.w AS SELECT t.a FROM app.t JOIN public.n ON TRUE;",
+    ].join("\n"),
+  );
+  assert.deepEqual(convert(text), model);
+  const view = model.views![1]!;
+  const refused: readonly (readonly [string, object])[] = [
+    ["view catalog", { ...view, identity: { catalog: "db", name: "v", schema: "app" } }],
+    ["view without schema", { ...view, identity: { name: "v" } }],
+    ["undeclared namespace", { ...view, identity: { name: "v", schema: "other" } }],
+    ["identity name", { ...view, name: "V" }],
+    ["unknown field", { ...view, options: {} }],
+    ["empty columns", { ...view, columns: [] }],
+    ["column type", { ...view, columns: [1] }],
+    ["too many columns", { ...view, columns: ["x", "y"] }],
+    ["string query", { ...view, query: "SELECT 1" }],
+    ["unknown query node", { ...view, query: { _tag: "Values" } }],
+    [
+      "unqualified FROM",
+      {
+        ...view,
+        query: JSON.parse(JSON.stringify(view.query).replace(`"schema":"app",`, "")),
+      },
+    ],
+  ];
+  for (const [label, value] of refused) {
+    const result = Effect.runSync(
+      Effect.result(
+        fromDatabaseSchema({
+          ...model,
+          views: [model.views![0]!, value as never, model.views![2]!],
+        }),
+      ),
+    );
+    assert.ok(Result.isFailure(result), label);
+    assert.equal(result.failure._tag, "EncodeError", `${label}: ${result.failure.message}`);
+  }
+});
+
 test("column constraints map to their AST kind with semantic properties", () => {
   const model = table(`CREATE TABLE t (
     a integer CONSTRAINT a_pk PRIMARY KEY DEFERRABLE,
@@ -490,8 +615,22 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
     ["non-canonical modifiers", withColumn({ dataType: { modifiers: [5], name: "numeric" } })],
     ["extra data type field", withColumn({ dataType: { name: "integer", schema: "pg_catalog" } })],
     [
-      "views",
+      "view without query",
       { ...model, views: [{ identity: { name: "v", schema: "app" }, name: "v", query: null }] },
+    ],
+    [
+      "triggers",
+      {
+        ...model,
+        triggers: [
+          {
+            definition: null,
+            identity: { name: "g", schema: "app" },
+            name: "g",
+            target: { name: "t", schema: "app" },
+          },
+        ],
+      },
     ],
   ];
   for (const [label, value] of refused) {
