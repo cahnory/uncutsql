@@ -469,7 +469,10 @@ test("fromDatabaseSchema refuses values MySQL cannot represent", () => {
     tables: [{ ...item!, ...patch }],
   });
   refused({ tables: [] }, /declares its namespaces/);
-  refused({ ...base, views: [{ identity: { name: "v" }, name: "v", query: null }] }, /views/);
+  refused(
+    { ...base, views: [{ identity: { name: "v" }, name: "v", query: null }] },
+    /query unsupported by MySQL/,
+  );
   refused(
     { ...base, namespaces: [{ ...namespace!, identity: { catalog: "c", name: "d" } }] },
     /namespace identity/,

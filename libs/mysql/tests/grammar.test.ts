@@ -24,8 +24,10 @@ test("mysqlGrammar returns a frozen record, distinct on every call", () => {
     "createDatabase",
     "createIndex",
     "createTable",
+    "createView",
     "expression",
     "lexicon",
+    "query",
     "schema",
     "statement",
     "statements",
@@ -114,6 +116,10 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       called("mysqlNames");
       return mysqlGrammarRules.mysqlNames(lexicon);
     },
+    query: (rules) => {
+      called("query");
+      return mysqlGrammarRules.query(rules);
+    },
     typeName: () => {
       called("typeName");
       return counted(mysqlGrammarRules.typeName());
@@ -127,6 +133,7 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
     expressionFamily: 1,
     expressionMembers: 1,
     mysqlNames: 1,
+    query: 1,
     typeName: 1,
   });
   const requestedAtAssembly = requested;

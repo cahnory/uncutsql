@@ -27,6 +27,8 @@ import type {
   TableElement,
   TableOption,
 } from "./codecs/create-table/types.ts";
+import { createViewRule } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view.ts";
 import { castTypeRule, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -34,6 +36,8 @@ import type { ExpressionFamily } from "./codecs/expression/expression-family.ts"
 import { mysqlExpressionMembers, rejectedSubqueries } from "./codecs/expression/mysql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { mysqlNames } from "./codecs/lexical.ts";
+import { queryRule } from "./codecs/query/query.ts";
+import type { Query } from "./codecs/query/types.ts";
 import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
@@ -57,10 +61,17 @@ export interface MysqlGrammar {
   readonly createIndex: Codec<CreateIndex>;
   /** `CREATE TABLE [IF NOT EXISTS] [db.]name ( element [, …] ) [option [[,] …]]`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE VIEW [db.]name [(column, …)] AS query`. */
+  readonly createView: Codec<CreateView>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's keywords. */
   readonly lexicon: MysqlLexicon;
+  /**
+   * The query of ADR 0009 Decision 4, used by views: SELECT cores, joins, set operators, then
+   * `ORDER BY` and `LIMIT`.
+   */
+  readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** One statement without terminator, dispatched on the keyword after `CREATE`. */
@@ -85,6 +96,7 @@ export interface MysqlGrammarRules {
   readonly expressionFamily: typeof expressionFamily;
   readonly expressionMembers: typeof mysqlExpressionMembers;
   readonly mysqlNames: typeof mysqlNames;
+  readonly query: typeof queryRule;
   readonly typeName: typeof typeNameRule;
 }
 
@@ -93,6 +105,7 @@ export const mysqlGrammarRules: MysqlGrammarRules = Object.freeze({
   expressionFamily,
   expressionMembers: mysqlExpressionMembers,
   mysqlNames,
+  query: queryRule,
   typeName: typeNameRule,
 });
 
@@ -131,8 +144,11 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
   });
   const createTable = createTableRule({ names, tableElement, tableOption });
   const createIndex = createIndexRule({ keyParts: keyPartList(elementLexical), names });
+  // Queries take the expression as a parameter; the subset has no subquery, so no knot.
+  const query = rules.query({ expression, names });
+  const createView = createViewRule({ names, query });
   const statements = Object.freeze(
-    mysqlStatementMembers({ createDatabase, createIndex, createTable }),
+    mysqlStatementMembers({ createDatabase, createIndex, createTable, createView }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
@@ -143,8 +159,10 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     createDatabase,
     createIndex,
     createTable,
+    createView,
     expression,
     lexicon: freezeLexicon(lexicon),
+    query,
     schema: schemaRule(statement),
     statement,
     statements,
@@ -180,3 +198,9 @@ export const createTable: Codec<CreateTable> = grammar.createTable;
 
 /** `CREATE INDEX` of the default grammar. */
 export const createIndex: Codec<CreateIndex> = grammar.createIndex;
+
+/** `CREATE VIEW` of the default grammar. */
+export const createView: Codec<CreateView> = grammar.createView;
+
+/** The query of the default grammar. */
+export const query: Codec<Query> = grammar.query;

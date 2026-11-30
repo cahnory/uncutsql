@@ -62,7 +62,13 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       keys are named in declaration order from the declared column spelling, as the server does.
       Unknown target tables, case-only target mismatches, duplicate names and `PRIMARY` as an
       index name are diagnostics.
-- [ ] 9. DIA-10-10, views.
+- [x] 9. DIA-10-10, views: `CREATE VIEW [db.]name [(column, …)] AS query`, exported as
+      `createView`, and the view query, exported as `query` (SELECT cores, `INNER`/`CROSS`/
+      `LEFT`/`RIGHT` joins, `WHERE`, `GROUP BY`, `HAVING`, set operators, `ORDER BY`, `LIMIT`;
+      `LIMIT m, n` is written `LIMIT n OFFSET m`). The Out forms are named errors, as are an
+      unaliased result expression (MySQL names it after its source text) and a join after a
+      `JOIN` without `ON`/`USING` (MySQL nests it). Views share the table name space, may read
+      any declared database, and `fromDatabaseSchema` writes them in dependency order.
 - [ ] 10. DIA-10-11, closure of the schema subset.
 
 ## Known limits

@@ -11,6 +11,8 @@ import type {
   createIndex,
   CreateTable,
   createTable,
+  CreateView,
+  createView,
   DatabaseOption,
   DefaultAttribute,
   Expression,
@@ -22,6 +24,8 @@ import type {
   MysqlTableElementMembers,
   MysqlTableOptionMembers,
   NowDefault,
+  Query,
+  query,
   schema,
   Statement,
   StatementMember,
@@ -40,7 +44,9 @@ assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
 assertType<Equal<typeof createDatabase, Codec<CreateDatabase>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
-assertType<Equal<Statement, CreateDatabase | CreateIndex | CreateTable>>();
+assertType<Equal<typeof createView, Codec<CreateView>>>();
+assertType<Equal<typeof query, Codec<Query>>>();
+assertType<Equal<Statement, CreateDatabase | CreateIndex | CreateTable | CreateView>>();
 
 // The grammar's fields.
 assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();
@@ -54,6 +60,7 @@ assertType<Equal<typeof grammar.tableOptions, MysqlTableOptionMembers>>();
 assertType<Equal<typeof grammar.statements, MysqlStatementMembers>>();
 assertType<Equal<MysqlStatementMembers["TABLE"], StatementMember<CreateTable>>>();
 assertType<Equal<MysqlStatementMembers["INDEX"], StatementMember<CreateIndex>>>();
+assertType<Equal<MysqlStatementMembers["VIEW"], StatementMember<CreateView>>>();
 
 // The three DEFAULT forms are distinct shapes under one tag.
 assertType<Equal<DefaultAttribute, ExpressionDefault | LiteralDefault | NowDefault>>();

@@ -361,6 +361,21 @@ for (const file of valid) {
 }
 
 native(
+  "VIEW_DEFINITION is the fixture's for its formatted form and its restored model",
+  async () => {
+    let count = 0;
+    for (const file of valid) {
+      const original = source(file);
+      const before = (await snapshot(original)).views;
+      count += before.length;
+      assert.deepEqual((await snapshot(format(original))).views, before, file);
+      assert.deepEqual((await snapshot(restored(original))).views, before, file);
+    }
+    assert.ok(count >= 5, `${count} views in the valid fixtures`);
+  },
+);
+
+native(
   "resolved charsets inherit column ← table ← declared database as the server does",
   async () => {
     const text = `CREATE DATABASE uncutsql_charsets_d CHARACTER SET latin1;

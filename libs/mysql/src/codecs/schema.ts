@@ -8,9 +8,11 @@ import { trivia } from "../lexer/trivia.ts";
 import type { CreateDatabase } from "./create-database.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
+import { createViewKeywords, createViewModifiers } from "./create-view.ts";
+import type { CreateView } from "./create-view.ts";
 
 /** A schema statement. */
-export type Statement = CreateDatabase | CreateIndex | CreateTable;
+export type Statement = CreateDatabase | CreateIndex | CreateTable | CreateView;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -29,6 +31,7 @@ export interface MysqlStatementMembers {
   readonly DATABASE: StatementMember<CreateDatabase>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly TABLE: StatementMember<CreateTable>;
+  readonly VIEW: StatementMember<CreateView>;
 }
 
 /** Builds the statement kinds of the subset. */
@@ -36,6 +39,7 @@ export const mysqlStatementMembers = (codecs: {
   readonly createDatabase: Codec<CreateDatabase>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
+  readonly createView: Codec<CreateView>;
 }): MysqlStatementMembers => ({
   DATABASE: {
     codec: codecs.createDatabase,
@@ -56,6 +60,14 @@ export const mysqlStatementMembers = (codecs: {
     // Rejected by the CREATE TABLE codec with a message naming it.
     modifiers: ["temporary"],
     tags: { CreateTable: true },
+  },
+  VIEW: {
+    codec: codecs.createView,
+    // ALGORITHM, DEFINER and SQL SECURITY may be followed by `=`, so they select the member;
+    // the CREATE VIEW codec rejects them and OR REPLACE with a message naming them.
+    keywords: [...createViewKeywords],
+    modifiers: [...createViewModifiers],
+    tags: { CreateView: true },
   },
 });
 

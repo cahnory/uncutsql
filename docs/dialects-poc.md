@@ -854,3 +854,27 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         49,024 | 29,591 |     0.70 s |
+
+### DIA-10-10: views
+
+**Files.** `libs/mysql/src/codecs/query/` (`types.ts`, `result-columns.ts`, `from.ts`, `select-core.ts`, `compound.ts`, `order-limit.ts`, `query.ts`), `src/codecs/create-view.ts` (statement member `VIEW`), `src/model/views.ts` and the `CreateView` case of `toDatabaseSchema`. `queryRule` is a factory of `mysqlGrammarRules`, built once in the assembly over the expression. Tests: `tests/query.test.ts` (7), `tests/create-view.test.ts` (6), corpus rules `query`, `createView` and `statements.VIEW.codec`, fixtures `valid/views.sql`, `invalid/view-column-count.sql` and four `out-of-scope/view-*.sql`.
+
+**AST.** As PostgreSQL's (`libs/postgresql/src/codecs/query/`), with `database` for `schema`, `alias` for a result column's label, no `NULLS` order and join kinds `CROSS`, `INNER`, `LEFT`, `RIGHT`. `DISTINCT` after a set operator and `ALL` after SELECT are defaults and not kept. `LIMIT m, n` and `LIMIT n OFFSET m` give `{ limit: n, offset: m }`.
+
+**Decisions beyond ADR 0009.**
+
+- `INNER` and `CROSS` are synonyms in MySQL: both take `ON`, `USING` or neither, and the spelling is kept. A join after one without a condition is a committed error: MySQL's grammar nests it into the right operand (`a JOIN (b JOIN c ON …)`), which a left-associative AST cannot express.
+- A result column other than a column reference needs `AS alias`: MySQL names it after its source text (`a+1`) and stores that name in `VIEW_DEFINITION`, so formatting would change the view. The rule applies to every SELECT core, since each core's names appear in the definition.
+- A view column list must have as many names as the leftmost core has columns, when no `*` makes the count unknown (`ER_VIEW_WRONG_LIST`).
+- `ALGORITHM`, `DEFINER` and `SQL` are dispatch keywords of the `VIEW` member, so `CREATE ALGORITHM = …` reaches the codec's named error; `OR REPLACE` are modifiers.
+- Other committed errors: `DISTINCTROW`, `FROM DUAL`, `JSON_TABLE`, `PARTITION` selection, string aliases, `db.table.*`, a comma-separated FROM list.
+
+**Model.** `{ identity, name, columns?, query }` with the query AST as written. An unqualified FROM table is in the target database, even in a qualified view, as in MySQL. A view and a table of one database collide (`RelationNameCollision`); a FROM table must be declared earlier (`UnknownTable`, `CaseMismatch`, `UndeclaredNamespace`); views and tables share case collision checks; `CREATE INDEX` on a view is `UnknownTable`. `fromDatabaseSchema` writes views after tables, sorted by their FROM dependencies (a cycle is an `EncodeError`), and compares restored views by identity.
+
+**Native.** All 100 native checks pass on 8.4.13.1. A new check compares `INFORMATION_SCHEMA.VIEWS.VIEW_DEFINITION` of each valid fixture with that of its formatted form and of its JSON-restored model (5 views); the existing catalog checks also compare the views' `COLUMNS` and `TABLES` rows.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         53,077 | 32,557 |     0.78 s |

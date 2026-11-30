@@ -1,0 +1,3 @@
+CREATE TABLE t (a INT, b INT);
+
+CREATE VIEW v (x) AS SELECT a, b FROM t;

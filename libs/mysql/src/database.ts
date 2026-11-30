@@ -6,6 +6,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseView,
   DiffDiagnostic,
   SchemaValue,
   TableIdentity,
@@ -14,6 +15,7 @@ import type {
 import type { CreateDatabase } from "./codecs/create-database.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
@@ -24,6 +26,7 @@ import { withIndex } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
+import { queryRelations, viewModel, viewsInDependencyOrder, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -69,6 +72,8 @@ export const toDatabaseSchema = (
     >();
     const namespaceCase = new Map<string, string>();
     const relations = new Map<string, DatabaseTable>();
+    // Views share the table name space, and its case rules.
+    const views = new Map<string, DatabaseView>();
     const relationCase = new Map<string, string>();
     const constraintNames = new Set<string>();
 
@@ -205,7 +210,9 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined) {
+      if (views.has(key)) {
+        local("RelationNameCollision", `Table ${label} has the name of a view of its database`);
+      } else if (existing === undefined) {
         const other = relationCase.get(relationCaseKey(identity));
         if (other !== undefined) {
           local(
@@ -248,6 +255,10 @@ export const toDatabaseSchema = (
         relations.set(key, withIndex(table, statement, local));
         return;
       }
+      if (views.has(key)) {
+        local("UnknownTable", `${what}: ${label} is a view, which has no index`);
+        return;
+      }
       const declared = relationCase.get(relationCaseKey(identity));
       local(
         declared === undefined ? "UnknownTable" : "CaseMismatch",
@@ -255,6 +266,53 @@ export const toDatabaseSchema = (
           ? `${what}: no earlier CREATE TABLE declares the table`
           : `${what} refers to table ${label}, declared as ${declared}: the spellings differ only by case`,
       );
+    };
+
+    // A view reads tables and views that earlier statements declare, in declared databases.
+    const createView = (statement: CreateView) => {
+      const identity = relationIdentity(statement.database, statement.name);
+      const label = relationLabel(identity);
+      const local = (code: string, message: string) => report(identity, code, message);
+      if (statement.database !== undefined) {
+        database(identity, statement.database, `View ${label}`);
+      }
+      for (const target of queryRelations(statement.query)) {
+        if (
+          target.schema !== undefined &&
+          !database(identity, target.schema, `A FROM table of view ${label}`)
+        ) {
+          continue;
+        }
+        const key = tableKey(target);
+        if (relations.has(key) || views.has(key)) {
+          continue;
+        }
+        const declared = relationCase.get(relationCaseKey(target));
+        local(
+          declared === undefined ? "UnknownTable" : "CaseMismatch",
+          declared === undefined
+            ? `View ${label} reads ${relationLabel(target)}, which no earlier CREATE TABLE or CREATE VIEW declares`
+            : `View ${label} reads ${relationLabel(target)}, declared as ${declared}: the spellings differ only by case`,
+        );
+      }
+      const key = tableKey(identity);
+      if (relations.has(key) || views.has(key)) {
+        local(
+          "RelationNameCollision",
+          `View ${label} has the name of a table or view of its database`,
+        );
+        return;
+      }
+      const other = relationCase.get(relationCaseKey(identity));
+      if (other !== undefined) {
+        local(
+          "CaseCollision",
+          `Relations ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+        );
+      } else {
+        relationCase.set(relationCaseKey(identity), statement.name);
+      }
+      views.set(key, viewModel(statement, identity));
     };
 
     for (const statement of statements) {
@@ -268,11 +326,15 @@ export const toDatabaseSchema = (
         case "CreateTable":
           createTable(statement);
           break;
+        case "CreateView":
+          createView(statement);
+          break;
       }
     }
     const result: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),
       tables: [...relations.values()],
+      ...(views.size ? { views: [...views.values()] } : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
@@ -285,17 +347,26 @@ export const toDatabaseSchema = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-/** Whether two models are equal, tables and namespaces in order. An empty index list is none. */
+/**
+ * Whether two models are equal, tables and namespaces in order and views by identity, since they
+ * are written in dependency order. An empty index list is none.
+ */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
     return (indexes?.length ? table : rest) as unknown as SchemaValue;
   };
+  const viewsOf = (schema: DatabaseSchema) =>
+    (schema.views ?? [])
+      .map((view) => [tableKey(view.identity), view] as const)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
   return (
     schemaValueEqual(
       (model.namespaces ?? []) as unknown as SchemaValue,
       (restored.namespaces ?? []) as unknown as SchemaValue,
-    ) && schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable))
+    ) &&
+    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    schemaValueEqual(viewsOf(model), viewsOf(restored))
   );
 };
 
@@ -304,8 +375,9 @@ const schemaDocument = document(schema, trivia);
 /**
  * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
  * every namespace, then every table, each with both `CHARACTER SET` and `COLLATE` wherever the
- * model has them. Values the subset cannot write (catalogs, unknown options, non-canonical or
- * unsupported charsets, constraint kinds, key parts, undeclared databases, views, triggers) fail
+ * model has them, then every view in dependency order. Values the subset cannot write (catalogs,
+ * unknown options, non-canonical or unsupported charsets, constraint kinds, key parts, undeclared
+ * databases, view cycles, triggers) fail
  * with `EncodeError`, as does any model that does not read back as itself; an invalid model
  * fails with the `SchemaDiffError` of `validateDatabase`.
  */
@@ -324,19 +396,20 @@ export const fromDatabaseSchema = (
         "Database model contains triggers, which the MySQL model does not support",
       );
     }
-    if (model.views?.length) {
-      return yield* refuse(
-        "Database model contains views, which the MySQL model does not support yet",
-      );
+    if (model.views !== undefined && !Array.isArray(model.views)) {
+      return yield* refuse("Database model contains malformed views");
     }
     const databases = yield* Effect.forEach(model.namespaces, namespaceStatement);
     const declared = new Set(databases.map((item) => item.name));
     const tables = yield* Effect.forEach(model.tables, (table) => tableSyntax(table, declared));
+    const views = yield* viewsInDependencyOrder(
+      yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared)),
+    );
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    const statements: readonly Statement[] = [...databases, ...tables];
+    const statements: readonly Statement[] = [...databases, ...tables, ...views];
     // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
     // input, so no value is dropped or normalized silently.
     const text = yield* schemaDocument
