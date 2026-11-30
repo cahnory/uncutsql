@@ -375,6 +375,54 @@ native(
   },
 );
 
+/** The `[database, table, name, unique]` of every index of `model`, as JSON. */
+const modelIndexes = (model: DatabaseSchema): readonly string[] =>
+  model.tables.flatMap((table) =>
+    (table.indexes ?? []).map((index) =>
+      JSON.stringify([
+        table.identity.schema ?? defaultDatabase,
+        table.name,
+        index.name,
+        index.unique,
+      ]),
+    ),
+  );
+
+/** The same for the server's indexes but PRIMARY; foreign keys add implicit ones. */
+const catalogIndexes = (catalog: CatalogSnapshot): ReadonlySet<string> =>
+  new Set(
+    catalog.statistics
+      .filter((row) => row["name"] !== "PRIMARY")
+      .map((row) =>
+        JSON.stringify([row["schema"], row["table"], row["name"], Number(row["nonUnique"]) === 0]),
+      ),
+  );
+
+native("model index names are the server's, derived UNIQUE names included", async () => {
+  for (const file of valid) {
+    const text = source(file);
+    const names = catalogIndexes(await snapshot(text));
+    for (const item of modelIndexes(modelOf(text))) {
+      assert.ok(names.has(item), `${file}: ${item}`);
+    }
+  }
+  const text = `CREATE TABLE t (a INT UNIQUE, b INT, UNIQUE (a), UNIQUE (a, b), INDEX A_4 (b),
+    UNIQUE (A), UNIQUE ((b + 1)), UNIQUE ((a + 1)));
+    CREATE UNIQUE INDEX a_6 ON t (b DESC);
+    CREATE TABLE u (b INT, INDEX b_2 (b), UNIQUE (b), UNIQUE (b))`;
+  const model = modelOf(text);
+  assert.deepEqual(
+    model.tables[0]!.indexes!.map((index) => index.name),
+    ["a", "a_2", "a_3", "A_4", "a_5", "functional_index", "functional_index_2", "a_6"],
+  );
+  // An earlier declared name is skipped; a later one would be ER_DUP_KEYNAME (database tests).
+  assert.deepEqual(
+    model.tables[1]!.indexes!.map((index) => index.name),
+    ["b_2", "b", "b_3"],
+  );
+  assert.deepEqual(new Set(modelIndexes(model)), catalogIndexes(await snapshot(text)));
+});
+
 // ---------------------------------------------------------------------------
 // Configuration: the environment switches and the errors of a missing server.
 

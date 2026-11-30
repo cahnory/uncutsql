@@ -201,6 +201,24 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  createIndex: {
+    accepted: [
+      "CREATE INDEX i ON t (a)",
+      "create unique index `U` on db.t (a(10) DESC, (lower(b)) ASC, c)",
+    ],
+    rejected: [
+      "CREATE INDEX ON t (a)",
+      "CREATE INDEX i ON t",
+      "CREATE INDEX i ON a.b.c (x)",
+      "CREATE FULLTEXT INDEX f ON t (b)",
+      "CREATE SPATIAL INDEX s ON t (g)",
+      "CREATE INDEX i USING BTREE ON t (a)",
+      "CREATE INDEX i ON t (a) COMMENT 'x'",
+      "CREATE INDEX i ON t (a) ALGORITHM = COPY",
+      "CREATE INDEX i ON t (a) LOCK = SHARED",
+      "CREATE TABLE t (a INT)",
+    ],
+  },
   createTable: {
     accepted: [
       table,
@@ -237,20 +255,31 @@ const mysqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE a (x INT) CREATE TABLE b (y INT)", ...rejected.map(source)],
   },
   statement: {
-    accepted: [table, "CREATE DATABASE IF NOT EXISTS d", "CREATE SCHEMA s CHARSET ascii"],
+    accepted: [
+      table,
+      "CREATE DATABASE IF NOT EXISTS d",
+      "CREATE SCHEMA s CHARSET ascii",
+      "CREATE INDEX i ON t (a)",
+      "CREATE UNIQUE INDEX u ON t ((a + 1) DESC)",
+    ],
     rejected: [
       "CREATE",
       "DROP TABLE t",
-      "CREATE INDEX i ON t (a)",
       "CREATE VIEW v AS SELECT 1",
       "CREATE TRIGGER x",
       "CREATE TEMPORARY TABLE t (a INT)",
       "CREATE TEMPORARY DATABASE d",
+      "CREATE FULLTEXT INDEX f ON t (b)",
+      "CREATE UNIQUE TABLE t (a INT)",
     ],
   },
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d READ ONLY 0"],
+  },
+  "statements.INDEX.codec": {
+    accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
+    rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t (a) INVISIBLE"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -387,6 +416,7 @@ test("two grammar instances are independent, frozen and leave shared state untou
     "schema",
     "createTable",
     "createDatabase",
+    "createIndex",
     "columnAttributes",
     "tableElements",
     "tableOptions",

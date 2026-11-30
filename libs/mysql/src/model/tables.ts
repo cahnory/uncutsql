@@ -1,13 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type {
-  Constraint,
-  DatabaseColumn,
-  DatabaseIndex,
-  DatabaseTable,
-  TableIdentity,
-} from "@uncutsql/core";
+import type { Constraint, DatabaseColumn, DatabaseTable, TableIdentity } from "@uncutsql/core";
 
 import type {
   ColumnAttribute,
@@ -26,7 +20,6 @@ import {
   columnAttributeModel,
   columnAttributeSyntax,
   foreignKeyModel,
-  indexModel,
   indexSyntax,
   keyPartColumns,
   primaryKeyModel,
@@ -35,26 +28,14 @@ import {
 } from "./constraints.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
 import { charsetOption, charsetOptions, collationOption, relationLabel } from "./identity.ts";
+import { tableIndexes } from "./indexes.ts";
+import type { DeclaredKey } from "./indexes.ts";
 import { foldKey } from "./names.ts";
 
 export type Report = (code: string, message: string, column?: string) => void;
 
 /** Attributes that MySQL accepts at most once per column in the subset. */
 const singleAttributes = new Set(["AutoIncrement", "Default", "Generated", "OnUpdate"]);
-
-/**
- * The name MySQL derives for an unnamed `UNIQUE`: its first key part's column, or
- * `functional_index` for an expression, then `_2`, `_3`, … until the name is free in the table.
- */
-const derivedName = (parts: readonly KeyPart[], taken: Set<string>): string => {
-  const first = parts[0];
-  const base = first === undefined || !("column" in first) ? "functional_index" : first.column;
-  let name = base;
-  for (let suffix = 2; taken.has(foldKey(name)); suffix++) {
-    name = `${base}_${suffix}`;
-  }
-  return name;
-};
 
 /**
  * The model of a `CREATE TABLE`, with the diagnostics of its columns, keys and charsets. The
@@ -79,11 +60,7 @@ export const tableModel = (
   let primaryKey: Constraint | undefined;
   const constraints: Constraint[] = [];
   // Unnamed UNIQUE keys get their name once every declared name is known.
-  const keys: {
-    readonly name?: string;
-    readonly parts: readonly KeyPart[];
-    readonly unique: boolean;
-  }[] = [];
+  const keys: DeclaredKey[] = [];
   const setPrimaryKey = (parts: readonly KeyPart[]) => {
     if (primaryKey !== undefined) {
       report("MultiplePrimaryKeys", `${label} declares more than one PRIMARY KEY`);
@@ -173,15 +150,13 @@ export const tableModel = (
         break;
     }
   }
-  const taken = new Set([
-    "primary",
-    ...keys.flatMap((item) => (item.name === undefined ? [] : [foldKey(item.name)])),
-  ]);
-  const indexes: DatabaseIndex[] = keys.map((item) => {
-    const name = item.name ?? derivedName(item.parts, taken);
-    taken.add(foldKey(name));
-    return indexModel(name, item.unique, item.parts);
-  });
+  const spellings = new Map(columns.map((column) => [column.key, column.name]));
+  const indexes = tableIndexes(
+    keys,
+    `table ${relationLabel(identity)}`,
+    report,
+    (column) => spellings.get(foldKey(column)) ?? column,
+  );
   // Every referenced column must exist; primary-key columns are NOT NULL.
   const declared = new Set(columns.map((column) => column.key));
   const known = (owner: string, names: readonly string[]) => {

@@ -6,10 +6,11 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { identifierCharacter } from "../lexer/characters.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { CreateDatabase } from "./create-database.ts";
+import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
 
 /** A schema statement. */
-export type Statement = CreateDatabase | CreateTable;
+export type Statement = CreateDatabase | CreateIndex | CreateTable;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -26,12 +27,14 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 /** The MySQL statement kinds. */
 export interface MysqlStatementMembers {
   readonly DATABASE: StatementMember<CreateDatabase>;
+  readonly INDEX: StatementMember<CreateIndex>;
   readonly TABLE: StatementMember<CreateTable>;
 }
 
 /** Builds the statement kinds of the subset. */
 export const mysqlStatementMembers = (codecs: {
   readonly createDatabase: Codec<CreateDatabase>;
+  readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
 }): MysqlStatementMembers => ({
   DATABASE: {
@@ -39,6 +42,13 @@ export const mysqlStatementMembers = (codecs: {
     keywords: ["database", "schema"],
     modifiers: [],
     tags: { CreateDatabase: true },
+  },
+  INDEX: {
+    codec: codecs.createIndex,
+    keywords: ["index"],
+    // FULLTEXT and SPATIAL are rejected by the CREATE INDEX codec with a message naming them.
+    modifiers: ["fulltext", "spatial", "unique"],
+    tags: { CreateIndex: true },
   },
   TABLE: {
     codec: codecs.createTable,

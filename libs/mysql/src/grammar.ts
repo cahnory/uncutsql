@@ -3,6 +3,8 @@ import type { Codec } from "@uncutsql/codec";
 
 import { createDatabaseRule } from "./codecs/create-database.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
+import { createIndexRule } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
 import {
   columnAttributeRule,
   columnDefinitionRule,
@@ -11,6 +13,7 @@ import {
 import type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
 import { createTableRule } from "./codecs/create-table/create-table.ts";
 import {
+  keyPartList,
   mysqlTableElementMembers,
   tableElementRule,
 } from "./codecs/create-table/table-elements.ts";
@@ -50,6 +53,8 @@ export interface MysqlGrammar {
   readonly columnDefinition: Codec<ColumnDefinition>;
   /** `CREATE {DATABASE | SCHEMA} [IF NOT EXISTS] name [option …]`. */
   readonly createDatabase: Codec<CreateDatabase>;
+  /** `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. */
+  readonly createIndex: Codec<CreateIndex>;
   /** `CREATE TABLE [IF NOT EXISTS] [db.]name ( element [, …] ) [option [[,] …]]`. */
   readonly createTable: Codec<CreateTable>;
   /** The expression of ADR 0009 Decision 4. */
@@ -125,7 +130,10 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     names,
   });
   const createTable = createTableRule({ names, tableElement, tableOption });
-  const statements = Object.freeze(mysqlStatementMembers({ createDatabase, createTable }));
+  const createIndex = createIndexRule({ keyParts: keyPartList(elementLexical), names });
+  const statements = Object.freeze(
+    mysqlStatementMembers({ createDatabase, createIndex, createTable }),
+  );
   const statement = statementRule(statements);
   return Object.freeze({
     castType,
@@ -133,6 +141,7 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     columnAttributes,
     columnDefinition,
     createDatabase,
+    createIndex,
     createTable,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -168,3 +177,6 @@ export const createDatabase: Codec<CreateDatabase> = grammar.createDatabase;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+
+/** `CREATE INDEX` of the default grammar. */
+export const createIndex: Codec<CreateIndex> = grammar.createIndex;

@@ -326,7 +326,7 @@ test("the schema accepts empty statements and writes one statement per line", ()
   assert.equal(run(document_.encode(value)), "CREATE DATABASE d;\nCREATE TABLE d.t (\n  a INT\n);");
   assert.match(
     String(
-      run(Effect.result(document_.decode("CREATE INDEX i ON t (a)"))).pipe((result) =>
+      run(Effect.result(document_.decode("CREATE VIEW v AS SELECT 1"))).pipe((result) =>
         Result.isFailure(result) ? result.failure : "",
       ),
     ),

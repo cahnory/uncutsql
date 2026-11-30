@@ -7,6 +7,8 @@ import type {
   ColumnDefinition,
   CreateDatabase,
   createDatabase,
+  CreateIndex,
+  createIndex,
   CreateTable,
   createTable,
   DatabaseOption,
@@ -37,7 +39,8 @@ const assertType = <T extends true>(): T => true as T;
 assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
 assertType<Equal<typeof createDatabase, Codec<CreateDatabase>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
-assertType<Equal<Statement, CreateDatabase | CreateTable>>();
+assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
+assertType<Equal<Statement, CreateDatabase | CreateIndex | CreateTable>>();
 
 // The grammar's fields.
 assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();
@@ -50,6 +53,7 @@ assertType<Equal<typeof grammar.tableElements, MysqlTableElementMembers>>();
 assertType<Equal<typeof grammar.tableOptions, MysqlTableOptionMembers>>();
 assertType<Equal<typeof grammar.statements, MysqlStatementMembers>>();
 assertType<Equal<MysqlStatementMembers["TABLE"], StatementMember<CreateTable>>>();
+assertType<Equal<MysqlStatementMembers["INDEX"], StatementMember<CreateIndex>>>();
 
 // The three DEFAULT forms are distinct shapes under one tag.
 assertType<Equal<DefaultAttribute, ExpressionDefault | LiteralDefault | NowDefault>>();

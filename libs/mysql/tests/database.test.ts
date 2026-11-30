@@ -269,6 +269,97 @@ test("UNIQUE and INDEX are indexes keyed by their folded name; unnamed UNIQUE ge
   );
 });
 
+test("column-attribute, table-level and CREATE INDEX forms give equal models", () => {
+  const forms = [
+    "CREATE TABLE t (a INT UNIQUE, b INT, INDEX Ix (b DESC, (a + 1)))",
+    "CREATE TABLE t (a INT, b INT, UNIQUE (a), KEY Ix (b DESC, (a + 1)))",
+    "CREATE TABLE t (a INT, b INT, CONSTRAINT a UNIQUE INDEX (a), INDEX Ix (b DESC, (a + 1)))",
+    "CREATE TABLE t (a INT, b INT); CREATE UNIQUE INDEX a ON t (a); CREATE INDEX Ix ON t (b DESC, (a + 1))",
+  ];
+  const reference = model(forms[0]!);
+  for (const text of forms) {
+    assert.deepEqual(model(text), reference, text);
+  }
+  assert.deepEqual(
+    reference.tables[0]!.indexes!.map((index) => [index.key, index.name, index.unique]),
+    [
+      ["a", "a", true],
+      ["ix", "Ix", false],
+    ],
+  );
+});
+
+test("unnamed UNIQUE keys take the first column, then _2, _3, … until the name is free", () => {
+  const names = (text: string) => table(text).indexes!.map((index) => index.name);
+  assert.deepEqual(names("CREATE TABLE t (a INT UNIQUE, UNIQUE (a), UNIQUE (a, b), b INT)"), [
+    "a",
+    "a_2",
+    "a_3",
+  ]);
+  // Names are given in declaration order; the base is the declared column.
+  assert.deepEqual(names("CREATE TABLE t (a INT, UNIQUE (a), INDEX A_2 (a), UNIQUE (A))"), [
+    "a",
+    "A_2",
+    "a_3",
+  ]);
+  // A later declaration cannot take a derived name.
+  assert.deepEqual(codes("CREATE TABLE t (b INT, UNIQUE (b), UNIQUE (b), INDEX b_2 (b))"), [
+    "DuplicateIndex",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (a INT UNIQUE); CREATE INDEX A ON t (a)"), [
+    "DuplicateIndex",
+  ]);
+});
+
+test("CREATE INDEX: its table's database, case mismatches, unknown tables and columns", () => {
+  const value = model(`CREATE DATABASE app;
+    CREATE TABLE app.Items (id INT);
+    CREATE INDEX i ON app.Items (id)`);
+  assert.deepEqual(value.tables[0]!.identity, { name: "Items", schema: "app" });
+  assert.deepEqual(
+    value.tables[0]!.indexes!.map((index) => index.key),
+    ["i"],
+  );
+  assert.deepEqual(codes("CREATE TABLE Items (id INT); CREATE INDEX i ON items (id)"), [
+    "CaseMismatch",
+  ]);
+  assert.deepEqual(codes("CREATE INDEX i ON t (id); CREATE TABLE t (id INT)"), ["UnknownTable"]);
+  assert.deepEqual(codes("CREATE TABLE t (id INT); CREATE INDEX i ON app.t (id)"), [
+    "UndeclaredNamespace",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (id INT); CREATE INDEX i ON t (x)"), ["UnknownColumn"]);
+});
+
+test("duplicate and reserved index names are reported", () => {
+  assert.deepEqual(codes("CREATE TABLE t (a INT, INDEX i (a), UNIQUE KEY I (a))"), [
+    "DuplicateIndex",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (a INT, INDEX i (a)); CREATE UNIQUE INDEX I ON t (a)"), [
+    "DuplicateIndex",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (a INT, INDEX `Primary` (a))"), ["ReservedIndexName"]);
+  assert.deepEqual(codes("CREATE TABLE t (a INT); CREATE INDEX `PRIMARY` ON t (a)"), [
+    "ReservedIndexName",
+  ]);
+  // Indexes of different tables do not collide.
+  assert.equal(
+    model("CREATE TABLE t (a INT, INDEX i (a)); CREATE TABLE u (a INT); CREATE INDEX i ON u (a)")
+      .tables.length,
+    2,
+  );
+});
+
+test("fromDatabaseSchema writes the indexes of CREATE INDEX into their table", () => {
+  const value = model(
+    "CREATE TABLE t (a INT, b VARCHAR(8)); CREATE UNIQUE INDEX u ON t (b(4) DESC, a)",
+  );
+  const statements = run(fromDatabaseSchema(JSON.parse(JSON.stringify(value)) as DatabaseSchema));
+  assert.equal(
+    run(schemaDocument.encode(statements)),
+    "CREATE TABLE t (\n  a INT,\n  b VARCHAR(8),\n  UNIQUE KEY u (b(4) DESC, a)\n);",
+  );
+});
+
 test("charsets: equal spellings give equal models", () => {
   const forms = [
     "CREATE TABLE t (a VARCHAR(5)) CHARSET utf8mb4",

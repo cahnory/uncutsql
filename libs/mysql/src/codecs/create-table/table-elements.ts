@@ -69,12 +69,12 @@ const words = {
 };
 
 /** `USING BTREE | HASH` before the key parts. */
-const rejectedIndexType: readonly RejectedForm[] = [
+export const rejectedIndexType: readonly RejectedForm[] = [
   outOfScope(keyword("USING"), "USING BTREE | HASH"),
 ];
 
 /** Index options after the key parts. */
-const rejectedIndexOptions: readonly RejectedForm[] = [
+export const rejectedIndexOptions: readonly RejectedForm[] = [
   ...rejectedIndexType,
   outOfScope(keyword("KEY_BLOCK_SIZE"), "KEY_BLOCK_SIZE"),
   outOfScope(phrase("WITH PARSER"), "WITH PARSER"),
@@ -182,7 +182,7 @@ const keyPart = ({ expression, names }: ElementLexical): Codec<KeyPart> =>
   });
 
 /** `( key_part [, …] )`, at least one. */
-const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> => {
+export const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> => {
   const part = keyPart(lexical);
   return make<readonly KeyPart[]>({
     decode: (cursor) =>

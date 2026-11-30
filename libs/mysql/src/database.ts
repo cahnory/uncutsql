@@ -12,6 +12,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { CreateDatabase } from "./codecs/create-database.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { schema } from "./grammar.ts";
@@ -19,6 +20,7 @@ import { trivia } from "./lexer/trivia.ts";
 import { optionsCharsetPair } from "./model/charsets.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
+import { withIndex } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
@@ -231,10 +233,37 @@ export const toDatabaseSchema = (
       }
     };
 
+    // The index lives in its table's database and joins the table's model.
+    const createIndex = (statement: CreateIndex) => {
+      const identity = relationIdentity(statement.database, statement.table);
+      const label = relationLabel(identity);
+      const local = (code: string, message: string) => report(identity, code, message);
+      const what = `Index ${statement.name} on ${label}`;
+      if (statement.database !== undefined && !database(identity, statement.database, what)) {
+        return;
+      }
+      const key = tableKey(identity);
+      const table = relations.get(key);
+      if (table !== undefined) {
+        relations.set(key, withIndex(table, statement, local));
+        return;
+      }
+      const declared = relationCase.get(relationCaseKey(identity));
+      local(
+        declared === undefined ? "UnknownTable" : "CaseMismatch",
+        declared === undefined
+          ? `${what}: no earlier CREATE TABLE declares the table`
+          : `${what} refers to table ${label}, declared as ${declared}: the spellings differ only by case`,
+      );
+    };
+
     for (const statement of statements) {
       switch (statement._tag) {
         case "CreateDatabase":
           createDatabase(statement);
+          break;
+        case "CreateIndex":
+          createIndex(statement);
           break;
         case "CreateTable":
           createTable(statement);

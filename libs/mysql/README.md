@@ -55,7 +55,13 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       are canonical and inherited column ← table ← declared database. `UNIQUE` and `INDEX`/`KEY`
       elements are indexes, with MySQL's derived name for an unnamed `UNIQUE`. Model conformance
       and native model fidelity pass.
-- [ ] 8. DIA-10-9, indexes.
+- [x] 8. DIA-10-9, indexes: `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`, exported
+      as `createIndex`, with `FULLTEXT`, `SPATIAL`, `USING`, index options and
+      `ALGORITHM`/`LOCK` as named errors. Column `UNIQUE`, table-level `UNIQUE`/`INDEX`/`KEY` and
+      `CREATE INDEX` give one `DatabaseIndex` each, equal for equal declarations. Unnamed `UNIQUE`
+      keys are named in declaration order from the declared column spelling, as the server does.
+      Unknown target tables, case-only target mismatches, duplicate names and `PRIMARY` as an
+      index name are diagnostics.
 - [ ] 9. DIA-10-10, views.
 - [ ] 10. DIA-10-11, closure of the schema subset.
 

@@ -1,8 +1,16 @@
 export { skipMysqlTrivia, trivia } from "./tokens.ts";
-export { createDatabase, createTable, expression, grammar, schema } from "./grammar.ts";
+export {
+  createDatabase,
+  createIndex,
+  createTable,
+  expression,
+  grammar,
+  schema,
+} from "./grammar.ts";
 export type { MysqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
+export type { CreateIndex } from "./codecs/create-index.ts";
 export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
 export type { MysqlTableElementMembers } from "./codecs/create-table/table-elements.ts";

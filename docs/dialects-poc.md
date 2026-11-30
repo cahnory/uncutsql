@@ -836,3 +836,21 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         48,345 | 29,008 |     0.99 s |
+
+### DIA-10-9: indexes
+
+**Files.** `libs/mysql/src/codecs/create-index.ts` (statement member `INDEX`, with `UNIQUE`, `FULLTEXT` and `SPATIAL` as dispatch modifiers), `src/model/indexes.ts` (naming moved from `tables.ts`, plus `withIndex`), the `CreateIndex` case of `toDatabaseSchema`. Tests: `tests/create-index.test.ts`, `tests/database.test.ts`, corpus rules `createIndex` and `statements.INDEX.codec`, fixtures `valid/indexes.sql`, `valid/create-index.sql` and four `out-of-scope/create-index-*.sql`.
+
+**AST.** `{ _tag: "CreateIndex", database?, keyParts, name, table, unique }`. Key parts are the CREATE TABLE codec (`keyPartList`). The name is required; MySQL 8.4 has no `CREATE INDEX IF NOT EXISTS`.
+
+**Model.** A `CREATE INDEX` appends its index to its table's model, so it equals the table-level declaration placed last. `fromDatabaseSchema` writes every index inside its `CREATE TABLE`.
+
+**Derived names, checked against 8.4.13.1.** The server names keys in declaration order: an unnamed `UNIQUE` takes the first key part's column _as the column definition spells it_ (`UNIQUE (A)` on column `a` gives `a_5`), then `_2`, `_3`, … skipping only names of earlier keys. A later declared name equal to an earlier derived one fails with `ER_DUP_KEYNAME` (`UNIQUE (b), UNIQUE (b), INDEX b_2 (b)`). DIA-10-8 reserved every declared name first and used the key part's spelling; both are corrected. A native test compares the model's index names and uniqueness with `STATISTICS` for every valid fixture and a derivation table (`a`, `a_2`, `a_3`, `A_4`, `a_5`, `functional_index`, `functional_index_2`).
+
+**Diagnostics.** `UnknownTable` (no earlier `CREATE TABLE`), `CaseMismatch` (target spelled differently only by case), `UndeclaredNamespace`, `UnknownColumn`, `DuplicateIndex` (now reported by the dialect, first occurrence kept) and `ReservedIndexName` (`PRIMARY`).
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         49,024 | 29,591 |     0.70 s |
