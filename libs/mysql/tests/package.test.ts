@@ -78,6 +78,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "primaryKeyName",
     "query",
     "renamedConstraintName",
+    "resolveSemanticSchema",
     "schema",
     "skipMysqlTrivia",
     "supportIndexes",
@@ -85,7 +86,8 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "toDatabaseSchema",
     "trivia",
   ]);
-  // ADR 0010 Decision 6: no emptyDatabaseSchema and no resolveSemanticSchema.
+  assert.equal(typeof root.resolveSemanticSchema, "function");
+  // ADR 0010 Decision 6: no emptyDatabaseSchema; resolveSemanticSchema joins it in ADR 0011 slice 4.
   const { dialect } = root;
   assert.deepEqual(Object.keys(dialect).sort(), [
     "combineSchemas",

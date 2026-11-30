@@ -120,6 +120,12 @@ Decision 8.
       implies NOT NULL), default kinds, usable defaults under the insert-time rule, write
       policies, computed storage and `mysql.column.conflicting-generation`, and native probes 6
       to 13 pass ([record](../../docs/dialects-poc.md#dia-10-20-column-facts)).
+- [x] 3. DIA-10-21, keys, foreign keys and views: `resolveSemanticSchema`, exported from `.`,
+      gives keys from the primary key and unique column indexes, foreign keys against
+      same-order eligible keys across databases with the `mysql.foreign-key.*` errors, views as
+      `unsupported` and `mysql.relation.default-database` for qualified relations; native probe
+      14 passes. The `dialect` record does not carry it yet (slice 4)
+      ([record](../../docs/dialects-poc.md#dia-10-21-keys-foreign-keys-views-and-the-semantic-schema)).
 
 ## Dialect record
 

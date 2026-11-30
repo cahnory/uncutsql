@@ -1062,3 +1062,19 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         68,285 | 44,165 |     0.94 s |
+
+### DIA-10-21: keys, foreign keys, views and the semantic schema
+
+**Files.** `libs/mysql/src/semantic/keys.ts` (`resolveTableKeys`), `src/semantic/schema.ts` (`resolveSemanticSchema`, exported from `.`), `tests/semantic-schema.test.ts`, `tests/package.test.ts`, `tests/native.test.ts` (section 11, probe 14) and `tests/native/semantic.ts`. The `dialect` record is unchanged; ADR 0011 slice 4 adds the member.
+
+**Rules.** ADR 0011 Decisions 3 and 4. A unique index with a prefix part is a key but not a foreign-key target; the primary key is always a target. A foreign key whose local list repeats a column is an `invalid-declaration`, like one naming an undeclared column. A foreign key without a `table` (or with a non-string `database`) gives the diagnostic only, with no target, as in PostgreSQL.
+
+**Native.** On MySQL 8.4.13.1 probe 14 agrees with the resolver on all seven cases: a permuted reference to a composite primary key, a non-unique index, a prefix unique index and a view fail at `CREATE TABLE`; the primary key, a unique key and a table in another database succeed. `toDatabaseSchema` refuses a foreign key to a view, so the probe retargets the decoded model's foreign key to the view instead. All 13 semantic probes pass.
+
+**Commands.** `pnpm --filter @uncutsql/mysql check:types`; `pnpm --filter @uncutsql/mysql exec node --test tests/semantic-schema.test.ts tests/package.test.ts`; `pnpm --filter @uncutsql/mysql exec node --test --test-name-pattern="semantic probe" tests/native.test.ts`.
+
+**Type cost.** Command as in DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         68,938 | 45,047 |     0.95 s |

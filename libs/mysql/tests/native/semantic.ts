@@ -178,3 +178,28 @@ export const expressionDefaultTypes: Readonly<Record<string, string>> = {
   timestamp: "timestamp",
   varchar: "varchar(36)",
 };
+
+// Native probe 14: foreign-key eligibility, as `src/semantic/keys.ts` resolves it.
+
+/** The second database of probe 14. Databases created in a check are dropped after it. */
+export const otherDatabase = "uncutsql_probe_other";
+
+/** The parents of probe 14: a composite primary key, prefix, unique and plain indexes, a view. */
+export const foreignKeyParents = `CREATE DATABASE ${otherDatabase};
+CREATE TABLE p (
+  a INT NOT NULL, b INT NOT NULL, c VARCHAR(20), d INT, e INT,
+  PRIMARY KEY (a, b), UNIQUE KEY u_c (c(5)), UNIQUE KEY u_d (d), KEY k_e (e)
+);
+CREATE VIEW v AS SELECT a FROM p;
+CREATE TABLE ${otherDatabase}.q (id INT PRIMARY KEY);`;
+
+/** The child tables of probe 14, each with whether the server accepts its foreign key. */
+export const foreignKeyChildren: readonly (readonly [string, boolean])[] = [
+  ["CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES p (b, a))", false],
+  ["CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (e))", false],
+  ["CREATE TABLE c (x VARCHAR(20), FOREIGN KEY (x) REFERENCES p (c))", false],
+  ["CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES v (a))", false],
+  ["CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES p (a, b))", true],
+  ["CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (d))", true],
+  [`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${otherDatabase}.q (id))`, true],
+];

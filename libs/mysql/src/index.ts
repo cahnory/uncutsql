@@ -17,6 +17,7 @@ export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
+export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { MigrationPlanError } from "./migration/plan.ts";
 export type {
   AlterAction,

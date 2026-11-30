@@ -16,7 +16,13 @@ import type { Connection, RowDataPacket } from "mysql2/promise";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
+import {
+  fromDatabaseSchema,
+  resolveSemanticSchema,
+  schema,
+  toDatabaseSchema,
+  trivia,
+} from "../src/index.ts";
 import {
   canonicalCharset,
   canonicalCollation,
@@ -46,6 +52,8 @@ import {
   decimalFits,
   decimalRefusals,
   expressionDefaultTypes,
+  foreignKeyChildren,
+  foreignKeyParents,
   integerBounds,
   integerTypes,
   omit,
@@ -1119,6 +1127,51 @@ native(
         "x int, v int DEFAULT 1 GENERATED ALWAYS AS (x) STORED",
       ]) {
         await assert.rejects(client.query(`CREATE TABLE probe (${definition})`), Error, definition);
+      }
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// 11. Semantic probe 14 (ADR 0011, Decision 7): the foreign keys of `src/semantic/keys.ts`.
+
+native(
+  "semantic probe 14: permuted, non-unique, prefix and view targets fail; unique and cross-database succeed",
+  async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(foreignKeyParents);
+      for (const [child, accepted] of foreignKeyChildren) {
+        // `toDatabaseSchema` refuses a view target: the model's foreign key is retargeted instead.
+        const view = child.includes("REFERENCES v ");
+        const model = modelOf(
+          `${foreignKeyParents}\n${child.replace("REFERENCES v ", "REFERENCES p ")};`,
+        );
+        const tables = model.tables.map((item) =>
+          view && item.name === "c"
+            ? {
+                ...item,
+                constraints: item.constraints.map((constraint) => ({
+                  ...constraint,
+                  properties: { ...constraint.properties, table: "v" },
+                })),
+              }
+            : item,
+        );
+        const relation = Effect.runSync(
+          resolveSemanticSchema({ ...model, tables }),
+        ).schema.relations.find(({ name }) => name === "c");
+        assert.ok(relation !== undefined && "foreignKeys" in relation, child);
+        assert.equal(
+          relation.foreignKeys[0]?.target.status,
+          accepted ? "resolved" : "unresolved",
+          child,
+        );
+        if (accepted) {
+          await client.query(child);
+          await client.query("DROP TABLE c");
+        } else {
+          await assert.rejects(client.query(child), Error, child);
+        }
       }
     });
   },
