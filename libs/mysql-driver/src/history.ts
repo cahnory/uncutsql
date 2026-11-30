@@ -377,6 +377,19 @@ export const recordProgressError = (
     ),
   );
 
+/** Deletes the progress row of a migration that is abandoned before any effect (Decision 4). */
+export const deleteProgress = (
+  session: MysqlSession,
+  id: number,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.asVoid(
+    query(
+      session,
+      `DELETE FROM \`${progressTable}\` WHERE id = ${id}`,
+      "Delete the migration progress",
+    ),
+  );
+
 /**
  * Completes a migration in one transaction: inserts its history row (up) or deletes it (down), and
  * deletes the progress row.

@@ -9,8 +9,10 @@ export interface StatementEvent {
   readonly statement: number;
 }
 
-/** Returning true ends the driver's connection at that point, as a crash or Ctrl-C would. */
-export const StatementHook = Context.Reference<(event: StatementEvent) => boolean>(
-  "@uncutsql/mysql-driver/StatementHook",
-  { defaultValue: () => () => false },
-);
+/**
+ * Returning (or resolving to) true ends the driver's connection at that point, as a crash or Ctrl-C
+ * would. The driver waits for a returned promise, so a test can change the database there.
+ */
+export const StatementHook = Context.Reference<
+  (event: StatementEvent) => boolean | Promise<boolean>
+>("@uncutsql/mysql-driver/StatementHook", { defaultValue: () => () => false });

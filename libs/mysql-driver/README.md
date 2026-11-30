@@ -40,28 +40,46 @@ the connection's database must hold no table or view, and no declared database m
 
 ## Partial failure and resumption
 
-MySQL commits each DDL statement, so a file can stop part way. Its progress row keeps
-`statements_done`, the state after it and `last_error`; the file is not in the history, and
-`checkpoint` still returns the previous file. There is no command to discard a partial migration:
-complete it forward, or restore from a backup.
+MySQL commits each DDL statement, so a file can stop part way, in either direction. Its progress
+row keeps the direction, `statements_done`, the state after it and `last_error`. A partial up is
+not in the history and `checkpoint` still returns the previous file; a partial down keeps its
+history row, so `checkpoint` still returns it. A partial migration is completed only in its own
+direction: an up by `apply`, a down by `down`, because a down script assumes a complete up. There is
+no command to discard a partial migration; restoring the database from a backup is the remedy when
+it cannot be completed.
 
-| Message                                                                                                                                                                                                                                                        | Remedy                                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| "Migration 3 stopped at statement 4 of 9 (excerpt): server message. Statements 1–3 are committed, because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at statement 4. Migrations 1, 2 were committed before this failure." | Fix the cause (data, privileges), then run `apply` with the same files. |
-| "Migration 3 is partly applied (statements 1–3 of 9); run apply to complete it before rolling back"                                                                                                                                                            | Run `apply`, then `down`.                                               |
-| "Migration 3 was partly applied from a different file; restore the file with checksum …"                                                                                                                                                                       | Restore that file content, then run `apply`.                            |
-| "Migration 3 stopped after statement 4 of 9, and the database differs from the recorded state beyond statement 5: entries. Restore those objects, then run apply again."                                                                                       | Undo the listed changes (made outside the run), then run `apply`.       |
-| "Migration 3 is partly applied (…); supply its file to apply to complete it"                                                                                                                                                                                   | Pass the file to `apply`.                                               |
+| Message                                                                                                                                                                                                                                                        | Remedy                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| "Migration 3 stopped at statement 4 of 9 (excerpt): server message. Statements 1–3 are committed, because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at statement 4. Migrations 1, 2 were committed before this failure." | Fix the cause (data, privileges), then run `apply` with the same files.   |
+| "Migration 3 is partly applied (statements 1–3 of 9); run apply to complete it before rolling back"                                                                                                                                                            | Run `apply`, then `down`.                                                 |
+| "Migration 3 was partly applied from a different file; restore the file with checksum …"                                                                                                                                                                       | Restore that file content, then run `apply`.                              |
+| "Migration 3 stopped after statement 4 of 9, and the database differs from the recorded state beyond statement 5: entries. Restore those objects, then run apply again."                                                                                       | Undo the listed changes (made outside the run), then run `apply`.         |
+| "Migration 3 is partly applied (…); supply its file to apply to complete it"                                                                                                                                                                                   | Pass the file to `apply`.                                                 |
+| "Migration 3 is partly applied (…), but the applied history ends at migration 1; restore the database from a backup"                                                                                                                                           | Restore from a backup.                                                    |
+| "The rollback of migration 3 stopped at statement 2 of 5 (excerpt): server message. Statement 1 is committed, … Fix the cause, then run down again to resume at statement 2."                                                                                  | Fix the cause, then run `down` again.                                     |
+| "The rollback of migration 3 stopped at statement 2 of 5; run down again to complete it"                                                                                                                                                                       | Run `down` (with file 3) before `apply`.                                  |
+| "The rollback of migration 3 stopped after statement 1 of 5, and the database differs …. Restore those objects, then run down again."                                                                                                                          | Undo the listed changes, then run `down`.                                 |
+| "drop_if_empty: \`audit\` contains data. Nothing was applied"                                                                                                                                                                                                  | Empty the table or column, or answer the decision otherwise.              |
+| The verifier's error after the last statement (for example "Database schema differs …")                                                                                                                                                                        | Undo the reported drift, then run `apply` (or `down`): it verifies again. |
 
 The last message of a run also lists the files it committed before the failure. A run that ends
 between a statement and its progress update (crash, Ctrl-C, lost connection) needs nothing: the
 next `apply` compares the live state with the recorded one (`src/progress.ts`). If they are equal,
 it reruns the next statement. If they differ only in the relations that statement names (and in
 foreign keys that reference them), it records the statement and continues after it. Otherwise it
-refuses with the "differs" message. Drift on exactly those relations during the stop is read as the
-statement; the final verification against the desired model still reports any structural
-difference. Resuming a partial rollback is not implemented yet: such a row fails with "The
-rollback of migration n stopped at statement k of t; …".
+refuses with the "differs" message. A partial down resumes the same way under `down`.
+
+Residual case: drift on exactly the relation of the next statement during the stop is read as
+that statement having run. The final verification (the desired model after the last up file, the
+previous history snapshot and fingerprint after a down) still reports any structural difference.
+
+Verification after the last statement: on failure the file is not recorded, the progress row stays
+at `statements_total` with the error, and the next run skips the state comparison and verifies the
+live state again.
+
+Drop guards (`__uncutsql_guard_<n>` checks) lead a script. If guard k finds data, the driver drops
+guards 1 to k-1 (`ALTER TABLE t DROP CHECK __uncutsql_guard_i`), deletes the progress row and
+records nothing. A guard that succeeded refuses any write that would put data back until the drop.
 
 ## Live introspection
 

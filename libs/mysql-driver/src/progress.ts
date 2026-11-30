@@ -149,7 +149,11 @@ export const differsMessage = (
   done: number,
   total: number,
   entries: readonly string[],
-): string =>
-  done < total
-    ? `Migration ${id} stopped after statement ${done} of ${total}, and the database differs from the recorded state beyond statement ${done + 1}: ${entries.join(", ")}. Restore those objects, then run apply again.`
-    : `Migration ${id} stopped after its last statement (${total} of ${total}), and the database differs from the recorded state: ${entries.join(", ")}. Restore those objects, then run apply again.`;
+  down = false,
+): string => {
+  const subject = down ? `The rollback of migration ${id}` : `Migration ${id}`;
+  const remedy = `Restore those objects, then run ${down ? "down" : "apply"} again.`;
+  return done < total
+    ? `${subject} stopped after statement ${done} of ${total}, and the database differs from the recorded state beyond statement ${done + 1}: ${entries.join(", ")}. ${remedy}`
+    : `${subject} stopped after its last statement (${total} of ${total}), and the database differs from the recorded state: ${entries.join(", ")}. ${remedy}`;
+};

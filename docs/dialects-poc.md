@@ -1142,6 +1142,27 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | ------------------- | -------------: | -----: | ---------: |
 | `libs/mysql-driver` |         66,194 | 36,146 |     0.83 s |
 
+### DIA-10-28: down resumption, guards and lock wait
+
+**Files.** `libs/mysql-driver/src/index.ts`, `src/history.ts` (`deleteProgress`), `src/progress.ts` (`differsMessage` takes `down`), `src/hook.ts`, `tests/native.test.ts`, `README.md`. ADR 0010 slice 8 is complete.
+
+**Decisions within the ADR.**
+
+- A down progress row is resumed by `rollback` only when its `id` is the history tip; otherwise "The rollback of migration n stopped at statement k of t, but the applied history ends at migration m; restore the database from a backup". Without the file in the run: "The rollback of migration n is unfinished (…); supply its file to down to complete it". The "differs" refusal of a down reads "The rollback of migration n stopped after … then run down again."
+- At `statements_done = statements_total` of a verified file (a down, or the run's last up file), the state comparison is skipped and verification runs again on the live state, so a fixed drift lets the next run record the file. An unverified intermediate up file at its last statement still goes through `resumption` (`equal` or `differs`).
+- The guard prefix is recognized when the failing statement has a recognized guard form, its error is `ER_CHECK_CONSTRAINT_VIOLATED` (3819), and every earlier statement is a guard. Other guard failures (lost connection, missing table) keep the ordinary stop and resumption. The message names the guard's table with its backticks removed.
+- The test hook may return a promise; the driver waits for it, so tests change the database at a hook point (test 7 drifts after the last statement, test 8 inserts between guard and drop).
+
+**Native.** Partial-failure tests 6–9 pass. Test 6 also refuses `down` after a partial up; test 8 uses a table guard then a column guard, and the successful run sees both inserts refused with "Check constraint '__uncutsql_guard_i' is violated."; test 9 holds the lock on the harness client through `DO SLEEP(2)` and checks that `apply` finishes after the release.
+
+**Commands.** `pnpm --filter @uncutsql/mysql-driver check` (98 tests).
+
+**Type cost.** Command as in DIA-10-2. `libs/mysql` is unchanged.
+
+| Project             | Instantiations |  Types | Check time |
+| ------------------- | -------------: | -----: | ---------: |
+| `libs/mysql-driver` |         67,019 | 36,543 |     1.02 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types
