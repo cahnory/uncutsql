@@ -279,6 +279,16 @@ lint and TypeScript configuration. Library builds use tsdown with external
 dependencies, source exports for workspace development, and ESM/CommonJS exports
 for distribution. No release workflow is enabled while the packages are private.
 
+`@uncutsql/conformance` (`libs/conformance`) is a private, unbuilt test suite shared by
+the dialects: grammar and model checks, native migrations through a driver's executor,
+and coexistence of several dialects in one process. It depends only on codec, core and
+Effect, never names a dialect and imports no driver, `pg`, `embedded-postgres` or
+`node:sqlite`. Its edges are test-only: dialects, drivers and the demo list it as a
+devDependency and import it from `tests/`; the boundary script rejects any `src/` import
+and any runtime or peer dependency on it. Each dialect exposes its schema corpus through
+an unpublished `./conformance` export. See
+[ADR 0008](adr-0008-shared-components-and-conformance-suite.md).
+
 ## Function calls
 
 Ordinary calls are primary expressions with a name and ordered expression arguments.

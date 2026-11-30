@@ -651,3 +651,19 @@ Self-tests (`libs/conformance/tests/migration.test.ts`) use a synthetic dialect 
 | `UNCUTSQL_POSTGRES=off` |      11 | the dialect test passes; 11 skipped with `offReason` |
 
 No divergence was found, so no follow-up is needed. No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.
+
+### DIA-08-6: coexistence and closure
+
+**Suite.** `coexistence(subjects, baselines?)` and `snapshotOutputs(subject)` implement ADR 0008 Decision 3 check 5. Choices the ADR left open:
+
+- **Subject type.** `CoexistingDialect` replaces `DialectUnderTest<unknown>`: `Dialect` takes its AST and plan types invariantly, so SQLite and PostgreSQL records do not fit one `DialectUnderTest<unknown>` record. Its members are declared as methods (bivariant parameters) and are the ones the check calls.
+- **Snapshot before import.** Tests run after module load, so the snapshot taken before PostgreSQL's dynamic import comes from `snapshotOutputs` at load and is passed as a baseline; the registered snapshot test must equal it.
+- **Outputs.** Per schema: `format(parse(text))`, the model JSON and `format(fromDatabaseSchema(model))`. Interleaving is per operation: for each fixture index, every subject parses, then every subject formats, derives its model, restores and formats.
+
+Self-tests (`libs/conformance/tests/coexistence.test.ts`) use two synthetic dialects: independent ones pass in both orders, with a baseline; a casing switch shared between them fails both orders.
+
+**Caller.** `apps/demo/tests/coexistence.test.ts` imports SQLite statically, takes its baseline, imports PostgreSQL and its corpus dynamically, and calls `coexistence` with both corpora (9 SQLite and 11 PostgreSQL schemas). It also checks `sqliteGrammar()`, SQLite's default `grammar` and `postgresqlGrammar()` with `assertIndependent` on `createTable` and `columnConstraint`. All 6 tests pass; the demo gains the devDependency.
+
+**Checks.** `libs/conformance/src` names no dialect and imports no driver, `pg`, `embedded-postgres` or `node:sqlite`, and no `src/` directory imports `@uncutsql/conformance` (both by `rg`). No `libs/codec` or dialect `src/` file changed.
+
+**Closure.** Both dialects pass the grammar, model and coexistence checks, and both drivers the native checks. The two extractions each have two consumers: `memoizeByPrecedence` (both dialects) and core's run validation (both drivers).

@@ -52,6 +52,15 @@ pnpm --filter @uncutsql/conformance check
   2 (down SQL: file 1's script) restores the schema's model; without it, a test per schema is
   skipped with "executor has no rollback". A `skip` reason skips every native test; an empty
   `skip` string throws at registration.
+- `snapshotOutputs(subject)`: the outputs of a subject's corpus, taken now, keyed
+  `<file> format` (`format(parse(text))`), `<file> model` (model JSON) and `<file> restored`
+  (`format(fromDatabaseSchema(model))`). `CoexistingDialect` is the part of `DialectUnderTest`
+  it calls, declared with methods so that dialects with different AST types share one record.
+- `coexistence(subjects, baselines?)`: one test that there are at least two subjects with
+  schemas, one snapshot test per subject (equal to its `baselines` entry when given, e.g. taken
+  before another dialect was imported), then two tests that interleave parse, format,
+  `toDatabaseSchema` and `fromDatabaseSchema` across subjects, in declaration order and in
+  reverse, and require every output to equal its snapshot byte for byte.
 
 ## Adopting it in a dialect
 

@@ -1,3 +1,5 @@
+export { coexistence, snapshotOutputs } from "./coexistence.ts";
+export type { CoexistingDialect, Outputs } from "./coexistence.ts";
 export { grammarConformance } from "./grammar.ts";
 export { assertIndependent, captureIsolation } from "./isolation.ts";
 export { migrationConformance } from "./migration.ts";

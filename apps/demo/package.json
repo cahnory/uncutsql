@@ -26,6 +26,7 @@
     "@effect/sql-sqlite-node": "4.1.4",
     "@types/node": "^24.19.2",
     "@uncutsql/cli": "workspace:*",
+    "@uncutsql/conformance": "workspace:*",
     "@uncutsql/core": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",

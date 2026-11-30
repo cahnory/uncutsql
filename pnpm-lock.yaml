@@ -206,6 +206,9 @@ importers:
       '@uncutsql/cli':
         specifier: workspace:*
         version: link:../../libs/cli
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../../libs/conformance
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
