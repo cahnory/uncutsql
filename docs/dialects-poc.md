@@ -598,3 +598,22 @@ Slices of [ADR 0008](adr-0008-shared-components-and-conformance-suite.md) Decisi
 | `libs/sqlite` |    93,661 |                             94,153 | 94,153 |           0 |
 
 Types are 47,246 before and after; check time 0.97–1.00 s. The +492 since DIA-03-12 predates this slice: it comes from the commits that touched `libs/sqlite` afterwards (namespaces in the schema model, the core language-service contract). The "before" figure was measured in the same session by temporarily restoring the local SQLite memo. `libs/postgresql` (`-p libs/postgresql/tsconfig.json`) measures 54,086 instantiations and 37,866 types after the slice; DIA-03 recorded no PostgreSQL figure.
+
+### DIA-08-3: conformance package and grammar checks
+
+**Package.** `libs/conformance` (`@uncutsql/conformance`, private, no build) exports `RuleFixture`, `RuleCorpus`, `TextRule`, `Enumeration`, `rulesOf`, `coverage`, `grammarConformance`, `captureIsolation` and `assertIndependent` ([README](../libs/conformance/README.md)). Two deviations from the ADR 0008 signatures: `captureIsolation` also returns the captured `corpus`, which PostgreSQL's interleaving test compares against, and `assertIndependent` also asserts every record field of each instance frozen (PostgreSQL checked this locally).
+
+**Adoption.** Both conformance files call `grammarConformance`, `captureIsolation` and `assertIndependent`; their corpora and dialect-specific tests are unchanged. SQLite enumerates with `{ data: ["lexicon"], nested: ["lexical"] }`, PostgreSQL with `{ data: ["lexicon"], trivia }`.
+
+| Conformance file                  | Rules before | Rules after | Tests before | Tests after |
+| --------------------------------- | -----------: | ----------: | -----------: | ----------: |
+| SQLite (SQLite and mini, 58 each) |          116 |         116 |          242 |         242 |
+| PostgreSQL                        |           33 |          33 |           40 |          71 |
+
+Rule names were compared from the per-rule test names of both runs; they are identical.
+
+SQLite's test names are byte-identical before and after. PostgreSQL gains the JSON-restoration test per rule (+33) and drops two tests now covered by the suite: its harness self-test (mirrored in `libs/conformance/tests`) and the valid-fixture round trip (the `schema` rule's accepted inputs are those files). Stricter than before: SQLite records, including the nested lexical records, are now asserted frozen; they all are.
+
+**Boundaries.** `scripts/check-codegen-boundaries.ts` adds `conformance: ["codec", "core"]` and the `conformance` edge of `sqlite` and `postgresql`. It reports any `src/` import of `@uncutsql/conformance` and any non-dev manifest entry for it, and bans `pg`, `embedded-postgres` and `node:sqlite` from every conformance source. Checked against a scratch `libs/` tree with each violation.
+
+**Type cost.** No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.

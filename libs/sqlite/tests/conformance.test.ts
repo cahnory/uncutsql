@@ -8,7 +8,14 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import {
+  assertIndependent,
+  captureIsolation,
+  coverage,
+  grammarConformance,
+  rulesOf,
+} from "@uncutsql/conformance";
+import type { Enumeration, RuleCorpus, RuleFixture } from "@uncutsql/conformance";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/operators.ts";
@@ -121,8 +128,7 @@ const sharedState = () => ({
   unaryPrecedence: Object.entries(unaryPrecedence),
 });
 
-const corpusBefore = formatCorpus();
-const stateBefore = sharedState();
+const isolation = captureIsolation({ corpus: formatCorpus, sharedState });
 
 // The fixture builds the mini-dialect when it is loaded: load it only now.
 const { arrayExpression, commentConstraint, makeMini, mini, miniExpressions } =
@@ -135,146 +141,11 @@ const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const accepts = <A, E>(effect: Effect.Effect<A, E>): boolean =>
   Result.isSuccess(Effect.runSync(Effect.result(effect)));
 
-/** A rule read from a whole source string. */
-interface TextRule {
-  readonly decode: (source: string) => Effect.Effect<unknown, unknown>;
-  readonly encode: (value: unknown) => Effect.Effect<string, unknown>;
-}
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
-const hasCodecMethods = (value: Readonly<Record<string, unknown>>): boolean =>
-  typeof value.decode === "function" && typeof value.encode === "function";
-/** A whole-source codec, as built by `document`. */
-const isDocument = (value: unknown): value is TextRule =>
-  isRecord(value) && hasCodecMethods(value) && typeof value.decodeWithSourceMap === "function";
-/** A codec read at a cursor. Every grammar codec fails with errors only and requires nothing. */
-const isCodec = (value: unknown): value is Codec<unknown, unknown, never> =>
-  isRecord(value) && hasCodecMethods(value) && !("decodeWithSourceMap" in value);
-
 /**
- * Adds the codecs of the nested lexical record (`lexical.names.identifier`,
- * `lexical.typeNames.cast`, …). Its function members build rules from their
- * arguments and are skipped.
+ * The lexicon is data; the lexical record is enumerated recursively
+ * (`lexical.names.identifier`, …), skipping its factories.
  */
-const addLexicalRules = (rules: Map<string, TextRule>, prefix: string, record: object): void => {
-  for (const [member, value] of Object.entries(record)) {
-    const name = `${prefix}.${member}`;
-    if (typeof value === "function") {
-      continue;
-    }
-    if (isCodec(value)) {
-      rules.set(name, document(value));
-    } else {
-      assert.ok(isRecord(value), `${name} is neither a codec, a factory nor a record`);
-      addLexicalRules(rules, name, value);
-    }
-  }
-};
-
-/**
- * The rules of an assembly, by name: every codec field, every codec of a
- * record field (`queries.cte`, `columnConstraints.Check`, …) and every codec of
- * the lexical record. Function fields are classifiers, not rules, and the
- * lexicon is data. Any other field fails the enumeration.
- */
-const rulesOf = (assembly: object): ReadonlyMap<string, TextRule> => {
-  const rules = new Map<string, TextRule>();
-  for (const [name, value] of Object.entries(assembly)) {
-    if (typeof value === "function") {
-      continue;
-    }
-    if (name === "lexicon") {
-      assert.ok(isRecord(value) && Object.isFrozen(value), "lexicon is frozen data");
-      continue;
-    }
-    if (name === "lexical") {
-      assert.ok(isRecord(value) && Object.isFrozen(value), "lexical is a frozen record");
-      addLexicalRules(rules, name, value);
-      continue;
-    }
-    if (name === "statements") {
-      assert.ok(isRecord(value) && Object.isFrozen(value), "statements is a frozen record");
-      for (const [key, member] of Object.entries(value)) {
-        assert.ok(isRecord(member) && isCodec(member["codec"]), `${name}.${key} has a codec`);
-        rules.set(`${name}.${key}.codec`, document(member["codec"]));
-      }
-      continue;
-    }
-    if (isDocument(value)) {
-      rules.set(name, value);
-    } else if (isCodec(value)) {
-      rules.set(name, document(value));
-    } else if (isRecord(value)) {
-      for (const [member, codec] of Object.entries(value)) {
-        assert.ok(isCodec(codec), `${name}.${member} is not a codec`);
-        rules.set(`${name}.${member}`, document(codec));
-      }
-    } else {
-      assert.fail(`${name} is neither a rule nor a classifier`);
-    }
-  }
-  return rules;
-};
-
-/** Accepted and rejected inputs for one rule. */
-interface RuleFixture {
-  readonly accepted: readonly string[];
-  readonly rejected: readonly string[];
-}
-type Corpus = Readonly<Record<string, RuleFixture>>;
-
-/** The rules without a fixture, and the fixtures without a rule. */
-const coverage = (assembly: object, corpus: Corpus) => {
-  const rules = [...rulesOf(assembly).keys()];
-  return {
-    missing: rules.filter((rule) => !Object.hasOwn(corpus, rule)).toSorted(),
-    unknown: Object.keys(corpus)
-      .filter((rule) => !rules.includes(rule))
-      .toSorted(),
-  };
-};
-
-/**
- * The table-driven harness. Every rule of the assembly needs a fixture with
- * accepted and rejected inputs. Each accepted input must satisfy
- * decode → encode → decode equality, formatting stability, and JSON restoration.
- */
-const conformance = (name: string, assembly: object, corpus: Corpus): void => {
-  const rules = rulesOf(assembly);
-  test(`${name}: every rule has a fixture with accepted and rejected inputs`, () => {
-    assert.ok(rules.size > 0);
-    assert.deepEqual(coverage(assembly, corpus), { missing: [], unknown: [] });
-    for (const [rule, fixture] of Object.entries(corpus)) {
-      assert.ok(fixture.accepted.length > 0, `${rule} has no accepted input`);
-      assert.ok(fixture.rejected.length > 0, `${rule} has no rejected input`);
-    }
-  });
-  for (const [rule, codec] of rules) {
-    const fixture = corpus[rule];
-    test(`${name}: ${rule} round-trips symmetrically and rejects invalid input`, () => {
-      assert.ok(fixture, `${rule} has no fixture`);
-      for (const source of fixture.accepted) {
-        const decoded = run(codec.decode(source));
-        const formatted = run(codec.encode(decoded));
-        const reparsed = run(codec.decode(formatted));
-        assert.deepEqual(reparsed, decoded, `${rule}: decode → encode → decode of ${source}`);
-        assert.equal(run(codec.encode(reparsed)), formatted, `${rule}: formatting of ${source}`);
-      }
-      for (const source of fixture.rejected) {
-        assert.ok(!accepts(codec.decode(source)), `${rule} accepts ${source}`);
-      }
-    });
-    test(`${name}: ${rule} ASTs survive JSON and encode to the same text`, () => {
-      assert.ok(fixture, `${rule} has no fixture`);
-      for (const source of fixture.accepted) {
-        const decoded = run(codec.decode(source));
-        const restored: unknown = JSON.parse(JSON.stringify(decoded));
-        assert.equal(run(codec.encode(restored)), run(codec.encode(decoded)), source);
-      }
-    });
-  }
-};
+const enumeration: Enumeration = { data: ["lexicon"], nested: ["lexical"] };
 
 // ---------------------------------------------------------------------------
 // Fixture corpora.
@@ -290,7 +161,7 @@ const createTableSource = `CREATE TABLE "t" ("id" INTEGER PRIMARY KEY, "a" TEXT 
 const createTableAsSource = `CREATE TABLE "t2" AS SELECT 1 AS "n"`;
 
 /** Inputs that both the SQLite grammar and the mini-dialect read the same way. */
-const shared: Corpus = {
+const shared: RuleCorpus = {
   columnConstraint: {
     accepted: ["NOT NULL", `CONSTRAINT "c" CHECK (a > 0)`, "DEFAULT -1", "DEFAULT (1 + 2)"],
     rejected: ["NOT", "CHECK a", "DEFAULT (a)"],
@@ -521,7 +392,7 @@ const shared: Corpus = {
 
 /** Adds accepted and rejected inputs to the shared fixture of each rule. */
 const extend = (
-  base: Corpus,
+  base: RuleCorpus,
   additions: Readonly<Record<string, Partial<RuleFixture>>>,
 ): Record<string, RuleFixture> => {
   const corpus: Record<string, RuleFixture> = { ...base };
@@ -659,17 +530,20 @@ const miniCorpus = extend(extend(shared, bareArrayFixtures(false)), {
 // ---------------------------------------------------------------------------
 // (1) and (2): round-trip symmetry and JSON restoration for every rule.
 
-conformance("SQLite", grammar, sqliteCorpus);
-conformance("mini", mini, miniCorpus);
+grammarConformance("SQLite", grammar, sqliteCorpus, enumeration);
+grammarConformance("mini", mini, miniCorpus, enumeration);
 
 test("the harness reports rules without a fixture and fixtures without a rule", () => {
   // The SQLite corpus lacks the added COMMENT form and describes the removed COLLATE one.
-  assert.deepEqual(coverage(mini, sqliteCorpus), {
+  assert.deepEqual(coverage(mini, sqliteCorpus, enumeration), {
     missing: ["columnConstraints.Comment"],
     unknown: ["columnConstraints.Collate"],
   });
   const { expression: _expression, ...partial } = sqliteCorpus;
-  assert.deepEqual(coverage(grammar, partial), { missing: ["expression"], unknown: [] });
+  assert.deepEqual(coverage(grammar, partial, enumeration), {
+    missing: ["expression"],
+    unknown: [],
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -963,7 +837,7 @@ test("SQLite, mini and two independently overridden mini instances coexist", () 
   ];
   const tables = new Map(
     Object.entries(instances).map(([name, instance]) => {
-      const table = rulesOf(instance).get("createTable");
+      const table = rulesOf(instance, enumeration).get("createTable");
       assert.ok(table, name);
       return [name, table];
     }),
@@ -986,18 +860,7 @@ test("SQLite, mini and two independently overridden mini instances coexist", () 
   }
 
   // Each assembly is an independent frozen record.
-  for (const [name, instance] of Object.entries(instances)) {
-    assert.ok(Object.isFrozen(instance), name);
-    assert.ok(Object.isFrozen(instance.queries), name);
-    assert.ok(Object.isFrozen(instance.columnConstraints), name);
-    assert.throws(() => Object.assign(instance, { expression: grammar.expression }), TypeError);
-    for (const [other, peer] of Object.entries(instances)) {
-      if (other !== name) {
-        assert.notEqual(instance.expression, peer.expression, `${name} and ${other}`);
-        assert.notEqual(instance.columnConstraint, peer.columnConstraint, `${name} and ${other}`);
-      }
-    }
-  }
+  assertIndependent(instances, ["expression", "columnConstraint"]);
   assert.deepEqual(Object.keys(full.columnConstraints), Object.keys(mini.columnConstraints));
   assert.ok(!Object.hasOwn(full.columnConstraints, "Collate"));
   assert.ok(Object.hasOwn(commentOnly.columnConstraints, "Collate"));
@@ -1012,16 +875,12 @@ test("SQLite, mini and two independently overridden mini instances coexist", () 
 
   // The SQLite output of the full corpus is byte-identical, and the shared
   // module-level state is untouched.
-  const corpusAfter = formatCorpus();
-  assert.ok(corpusBefore.size > 100, `corpus size ${corpusBefore.size}`);
-  assert.deepEqual([...corpusAfter.keys()], [...corpusBefore.keys()]);
-  for (const [file, output] of corpusBefore) {
-    assert.equal(corpusAfter.get(file), output, file);
-  }
+  isolation.assertUnchanged();
+  assert.ok(isolation.corpus.size > 100, `corpus size ${isolation.corpus.size}`);
   assert.ok(
-    [...corpusBefore.values()].filter((output) => !output.startsWith("rejected: ")).length > 100,
+    [...isolation.corpus.values()].filter((output) => !output.startsWith("rejected: ")).length >
+      100,
   );
-  assert.deepEqual(sharedState(), stateBefore);
 });
 
 test("the mini-dialect uses public entry points only, and SQLite does not know it", () => {

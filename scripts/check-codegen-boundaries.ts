@@ -7,14 +7,17 @@ import ts from "typescript";
 // Non-project packages remain subject to their usual package manifest checks.
 const boundaries = {
   cli: ["codec", "core"],
+  conformance: ["codec", "core"],
   core: [],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
-  postgresql: ["codec", "core"],
+  // The conformance edges are test-only, checked below.
+  postgresql: ["codec", "conformance", "core"],
   "postgresql-driver": ["core", "postgresql"],
-  sqlite: ["codec", "core"],
+  sqlite: ["codec", "conformance", "core"],
   typescript: ["core"],
 } as const;
+const conformancePackage = "@uncutsql/conformance";
 const libs = resolve("libs");
 const errors: string[] = [];
 for (const [owner, allowed] of Object.entries(boundaries)) {
@@ -45,6 +48,10 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
   ]) {
     for (const dependency of Object.keys(manifest[field] ?? {})) {
       check(file, dependency);
+      // The conformance suite is a test-only edge: a devDependency, never a runtime one.
+      if (dependency === conformancePackage && field !== "devDependencies") {
+        errors.push(`${file}: ${conformancePackage} is allowed only in devDependencies`);
+      }
     }
   }
   for (const source of globSync(
@@ -86,15 +93,16 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     const info = ts.preProcessFile(text, true, true);
     for (const item of info.importedFiles) {
       check(path, item.fileName);
-      // Dialect sources stay driver-free; only the native test harness may use a PostgreSQL client.
+      if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
+        errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
+      }
+      // PostgreSQL dialect sources and every conformance source stay driver-free; only the
+      // dialect's native test harness may use a PostgreSQL client.
       if (
-        owner === "postgresql" &&
-        source.startsWith("src" + sep) &&
-        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+)(\/|$)/.test(item.fileName)
+        ((owner === "postgresql" && source.startsWith("src" + sep)) || owner === "conformance") &&
+        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|node:sqlite)(\/|$)/.test(item.fileName)
       ) {
-        errors.push(
-          `${path}: dialect sources must not import a PostgreSQL driver: ${item.fileName}`,
-        );
+        errors.push(`${path}: ${owner} sources must not import a driver: ${item.fileName}`);
       }
     }
   }

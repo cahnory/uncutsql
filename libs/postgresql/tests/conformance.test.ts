@@ -9,6 +9,8 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
 import { decodeDatabaseSchema, diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
@@ -48,12 +50,6 @@ const source = (file: string): string => readFileSync(new URL(file, fixtures), "
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 
-/** A rule read from a whole source string. */
-interface TextRule {
-  readonly decode: (source: string) => Effect.Effect<unknown, unknown>;
-  readonly encode: (value: unknown) => Effect.Effect<string, unknown>;
-}
-
 const textRule = <A>(codec: Codec<A>): TextRule => document(codec, trivia) as unknown as TextRule;
 
 /** Decodes and re-encodes `text`, or describes the rejection. */
@@ -87,106 +83,7 @@ const sharedState = () => ({
   unreservedKeywords: [...unreservedKeywords],
 });
 
-const corpusBefore = formatCorpus();
-const stateBefore = sharedState();
-
-// ---------------------------------------------------------------------------
-// The harness.
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
-/** A codec read at a cursor. Every grammar codec fails with errors only and requires nothing. */
-const isCodec = (value: unknown): value is Codec<unknown> =>
-  isRecord(value) && typeof value.decode === "function" && typeof value.encode === "function";
-
-/**
- * The rules of an assembly, by name: every codec field, every codec of a record field
- * (`names.columnId`, `columnConstraints.Check`, …) and the codec of every statement member
- * (`statements.TABLE.codec`). The lexicon is data. Any other field fails the enumeration, and
- * every record must be frozen.
- */
-const rulesOf = (assembly: object): ReadonlyMap<string, TextRule> => {
-  const rules = new Map<string, TextRule>();
-  for (const [name, value] of Object.entries(assembly)) {
-    if (name === "lexicon") {
-      assert.ok(isRecord(value) && Object.isFrozen(value), "lexicon is frozen data");
-    } else if (isCodec(value)) {
-      rules.set(name, textRule(value));
-    } else if (name === "statements") {
-      assert.ok(isRecord(value) && Object.isFrozen(value), "statements is a frozen record");
-      for (const [key, member] of Object.entries(value)) {
-        assert.ok(isRecord(member) && isCodec(member["codec"]), `${name}.${key} has a codec`);
-        rules.set(`${name}.${key}.codec`, textRule(member["codec"]));
-      }
-    } else if (isRecord(value)) {
-      assert.ok(Object.isFrozen(value), `${name} is a frozen record`);
-      for (const [member, codec] of Object.entries(value)) {
-        assert.ok(isCodec(codec), `${name}.${member} is not a codec`);
-        rules.set(`${name}.${member}`, textRule(codec));
-      }
-    } else {
-      assert.fail(`${name} is neither a rule nor a record of rules`);
-    }
-  }
-  return rules;
-};
-
-/** Accepted and rejected inputs for one rule. */
-interface RuleFixture {
-  readonly accepted: readonly string[];
-  readonly rejected: readonly string[];
-}
-type Corpus = Readonly<Record<string, RuleFixture>>;
-
-/** The rules without a fixture, and the fixtures without a rule. */
-const coverage = (assembly: object, corpus: Corpus) => {
-  const rules = [...rulesOf(assembly).keys()];
-  return {
-    missing: rules.filter((rule) => !Object.hasOwn(corpus, rule)).toSorted(),
-    unknown: Object.keys(corpus)
-      .filter((rule) => !rules.includes(rule))
-      .toSorted(),
-  };
-};
-
-/** Checks decode → encode → decode equality, formatting stability and JSON restoration. */
-const roundTrip = (rule: TextRule, text: string, label: string): string => {
-  const decoded = run(rule.decode(text));
-  const formatted = run(rule.encode(decoded));
-  const reparsed = run(rule.decode(formatted));
-  assert.deepEqual(reparsed, decoded, `${label}: decode → encode → decode of ${text}`);
-  assert.equal(run(rule.encode(reparsed)), formatted, `${label}: formatting of ${text}`);
-  const restored: unknown = JSON.parse(JSON.stringify(decoded));
-  assert.equal(run(rule.encode(restored)), formatted, `${label}: JSON restoration of ${text}`);
-  return formatted;
-};
-
-const accepts = (rule: TextRule, text: string): boolean =>
-  Result.isSuccess(run(Effect.result(rule.decode(text))));
-
-const conformance = (name: string, assembly: object, corpus: Corpus): void => {
-  const rules = rulesOf(assembly);
-  test(`${name}: every rule has a fixture with accepted and rejected inputs`, () => {
-    assert.ok(rules.size > 0);
-    assert.deepEqual(coverage(assembly, corpus), { missing: [], unknown: [] });
-    for (const [rule, fixture] of Object.entries(corpus)) {
-      assert.ok(fixture.accepted.length > 0, `${rule} has no accepted input`);
-      assert.ok(fixture.rejected.length > 0, `${rule} has no rejected input`);
-    }
-  });
-  for (const [rule, codec] of rules) {
-    test(`${name}: ${rule} round-trips, survives JSON and rejects invalid input`, () => {
-      const fixture = corpus[rule];
-      assert.ok(fixture, `${rule} has no fixture`);
-      for (const text of fixture.accepted) {
-        roundTrip(codec, text, rule);
-      }
-      for (const text of fixture.rejected) {
-        assert.ok(!accepts(codec, text), `${rule} accepts ${text}`);
-      }
-    });
-  }
-};
+const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState });
 
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
@@ -196,7 +93,7 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
-const postgresqlCorpus: Corpus = {
+const postgresqlCorpus: RuleCorpus = {
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -478,51 +375,12 @@ const postgresqlCorpus: Corpus = {
 // ---------------------------------------------------------------------------
 // (1), (2) and (3): every rule has fixtures; round trip, formatting and JSON restoration.
 
-conformance("PostgreSQL", grammar, postgresqlCorpus);
+// The lexicon is data; trivia surrounds every rule. The `schema` fixture holds every valid file.
+grammarConformance("PostgreSQL", grammar, postgresqlCorpus, { data: ["lexicon"], trivia });
 
-test("the harness reports rules without a fixture and fixtures without a rule", () => {
-  const { expression: _expression, ...partial } = postgresqlCorpus;
-  assert.deepEqual(coverage(grammar, partial), { missing: ["expression"], unknown: [] });
-  const extra = {
-    ...postgresqlCorpus,
-    "columnConstraints.Collate": { accepted: [], rejected: [] },
-  };
-  assert.deepEqual(coverage(grammar, extra), {
-    missing: [],
-    unknown: ["columnConstraints.Collate"],
-  });
-  // A member added to a record is a rule that needs its own fixture.
-  const widened = Object.freeze({
-    ...grammar,
-    columnConstraints: Object.freeze({
-      ...grammar.columnConstraints,
-      Comment: grammar.columnConstraints.Check,
-    }),
-  });
-  assert.deepEqual(coverage(widened, postgresqlCorpus), {
-    missing: ["columnConstraints.Comment"],
-    unknown: [],
-  });
-  // A field that is neither a rule nor a record of rules fails the enumeration.
-  assert.throws(() => rulesOf({ ...grammar, version: 18 }), /neither a rule/);
-  assert.throws(
-    () => rulesOf({ ...grammar, columnConstraints: { ...grammar.columnConstraints } }),
-    /frozen/,
-  );
-});
-
-test("every valid fixture round-trips through the schema document", () => {
-  assert.ok(valid.length >= 5, `${valid.length} valid fixtures`);
+test("each fixture directory has five files; rejected ones are rejected, out-of-scope ones name the form", () => {
   const rule = textRule(schema);
-  for (const file of valid) {
-    const formatted = roundTrip(rule, source(file), file);
-    assert.ok(formatted.length > 0, file);
-  }
-});
-
-test("every rejected fixture is rejected; out-of-scope ones name the unsupported form", () => {
-  const rule = textRule(schema);
-  for (const directory of ["rejected/invalid", "rejected/out-of-scope"]) {
+  for (const directory of ["valid", "rejected/invalid", "rejected/out-of-scope"]) {
     assert.ok(filesOf(directory).length >= 5, directory);
   }
   for (const file of rejected) {
@@ -570,28 +428,12 @@ test("the model chain covers views in public and in a declared namespace", () =>
 test("two grammar instances are independent, frozen and leave shared state untouched", () => {
   const first = postgresqlGrammar();
   const second = postgresqlGrammar();
-  const instances = { default: grammar, first, second };
-  for (const [name, instance] of Object.entries(instances)) {
-    assert.ok(Object.isFrozen(instance), name);
-    for (const field of [
-      "columnConstraints",
-      "tableConstraints",
-      "statements",
-      "names",
-      "lexicon",
-    ]) {
-      assert.ok(Object.isFrozen(instance[field as keyof typeof instance]), `${name}.${field}`);
-    }
-    assert.throws(() => Object.assign(instance, { schema: undefined }), TypeError);
-    for (const [other, peer] of Object.entries(instances)) {
-      if (other !== name) {
-        assert.notEqual(instance.schema, peer.schema, `${name} and ${other}`);
-        assert.notEqual(instance.createTable, peer.createTable, `${name} and ${other}`);
-        assert.notEqual(instance.columnConstraints, peer.columnConstraints, `${name} and ${other}`);
-        assert.notEqual(instance.columnConstraint, peer.columnConstraint, `${name} and ${other}`);
-      }
-    }
-  }
+  assertIndependent({ default: grammar, first, second }, [
+    "schema",
+    "createTable",
+    "columnConstraints",
+    "columnConstraint",
+  ]);
   const left = textRule(first.schema);
   const right = textRule(second.schema);
   // Interleave parses and formats across instances, in both orders.
@@ -602,22 +444,18 @@ test("two grammar instances are independent, frozen and leave shared state untou
     for (const file of valid) {
       const value = run(reader.decode(source(file)));
       const formatted = run(writer.encode(value));
-      assert.equal(formatted, corpusBefore.get(file), file);
+      assert.equal(formatted, isolation.corpus.get(file), file);
       assert.deepEqual(run(writer.decode(formatted)), run(reader.decode(formatted)), file);
     }
   }
   // Each instance formats the whole corpus byte-identically to the snapshot.
   for (const rule of [left, right]) {
     const outputs = formatCorpus(rule);
-    assert.deepEqual([...outputs.keys()], [...corpusBefore.keys()]);
-    for (const [file, output] of corpusBefore) {
+    assert.deepEqual([...outputs.keys()], [...isolation.corpus.keys()]);
+    for (const [file, output] of isolation.corpus) {
       assert.equal(outputs.get(file), output, file);
     }
   }
-  const corpusAfter = formatCorpus();
-  for (const [file, output] of corpusBefore) {
-    assert.equal(corpusAfter.get(file), output, file);
-  }
-  assert.ok(corpusBefore.size >= 30, `corpus size ${corpusBefore.size}`);
-  assert.deepEqual(sharedState(), stateBefore);
+  isolation.assertUnchanged();
+  assert.ok(isolation.corpus.size >= 30, `corpus size ${isolation.corpus.size}`);
 });
