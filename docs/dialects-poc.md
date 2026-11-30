@@ -1028,3 +1028,21 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         66,357 | 41,968 |     1.38 s |
+
+## DIA-10: MySQL semantic resolution
+
+### DIA-10-19: semantic column types
+
+**Files.** `libs/mysql/src/semantic/column-type.ts` (`columnTypeMappings`, `resolveColumnType`), `tests/semantic-column-type.test.ts`, `tests/types.typecheck.ts` (the table is total over `TypeNameKey`), `tests/native.test.ts` (section 9, probes 1 to 5) and `tests/native/semantic.ts`. `src/index.ts` does not export the resolver yet: slice 3 adds `resolveSemanticSchema`.
+
+**Mapping.** ADR 0011, Decision 1, one table entry per type name. `decimal` bounds are `10^(p−s) − 10^−s` as exact strings, computed from `(p, s)`. `boolean` is advisory with the signed `tinyint` domain as possible values. `time` is `opaque` with one `mysql.type.opaque` warning. Invalid, missing or `null` types give `mysql.type.invalid` with all three facts unknown.
+
+**Native.** On MySQL 8.4.13.1 (cached archive, darwin-arm64) probes 1 to 5 pass; `native.test.ts` runs 167 tests with none failing. A quoted `'0'` stored in a `YEAR` column reads back as `2000`. Probe 5 therefore stores the numeric `0`, which reads back as `0000`. Both are inside the domain `0` to `2155`.
+
+**Commands.** `pnpm --filter @uncutsql/mysql check:types`; `pnpm --filter @uncutsql/mysql exec node --test tests/semantic-column-type.test.ts tests/native.test.ts`.
+
+**Type cost.** Command as in DIA-10-2: `tsc --noEmit -p libs/mysql/tsconfig.json --extendedDiagnostics`.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         67,028 | 42,735 |     0.97 s |

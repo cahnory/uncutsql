@@ -1,6 +1,7 @@
 // Compile-only checks, run by `tsc` (pnpm check:types); not a test file.
 import type { Codec } from "@uncutsql/codec";
 
+import type { TypeNameKey } from "../src/codecs/type-name.ts";
 import type { grammar } from "../src/index.ts";
 import type {
   ColumnAttribute,
@@ -34,6 +35,7 @@ import type {
   TableOption,
   TypeName,
 } from "../src/index.ts";
+import type { columnTypeMappings } from "../src/semantic/column-type.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -88,3 +90,6 @@ void unnamed;
 // @ts-expect-error: the referenced columns are required.
 const noReferenced: TableConstraint = { _tag: "ForeignKey", columns: ["a"], referencedTable: "p" };
 void noReferenced;
+
+// The semantic type table has exactly one entry per type name (ADR 0011, Decision 1).
+assertType<Equal<keyof typeof columnTypeMappings, TypeNameKey>>();

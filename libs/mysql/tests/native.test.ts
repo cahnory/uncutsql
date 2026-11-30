@@ -37,6 +37,20 @@ import {
   scriptStatements,
 } from "./native/migrations.ts";
 import {
+  columnType,
+  decimalFits,
+  decimalRefusals,
+  integerBounds,
+  integerTypes,
+  realRefusals,
+  stepBeyond,
+  store,
+  timeFits,
+  yearFits,
+  yearRefusals,
+  zeroDateTypes,
+} from "./native/semantic.ts";
+import {
   externalCluster,
   nativeServer,
   offReason,
@@ -850,4 +864,88 @@ test("download: a corrupt archive fails at extraction with the remedy", async ()
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 9. Semantic probes 1 to 5 (ADR 0011, Decision 7): the domains of `src/semantic/column-type.ts`.
+
+native("semantic probe 1: the settings the resolver asserts", async () => {
+  const row = await server.withDatabase(async (client) => {
+    const [rows] = await client.query<RowDataPacket[]>(
+      `SELECT CAST(@@SESSION.sql_mode AS CHAR) AS sqlMode,
+        CAST(@@explicit_defaults_for_timestamp AS CHAR) AS explicitDefaults,
+        CAST(@@restrict_fk_on_non_standard_key AS CHAR) AS restrictForeignKeys`,
+    );
+    return rows[0];
+  });
+  assert.deepEqual(row, {
+    explicitDefaults: "1",
+    restrictForeignKeys: "1",
+    sqlMode: defaultSqlMode,
+  });
+});
+
+native(
+  "semantic probe 2: integer bounds are stored exactly, and one beyond each fails",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const { bits, name } of integerTypes) {
+        for (const unsigned of [false, true]) {
+          const type = unsigned ? `${name} unsigned` : name;
+          const { maximum, minimum } = integerBounds(bits, unsigned);
+          assert.equal(await store(client, type, minimum), minimum, type);
+          assert.equal(await store(client, type, maximum), maximum, type);
+          await assert.rejects(store(client, type, stepBeyond(minimum, -1)), Error, type);
+          await assert.rejects(store(client, type, stepBeyond(maximum, 1)), Error, type);
+        }
+      }
+    });
+  },
+);
+
+native(
+  "semantic probe 3: BOOLEAN is tinyint(1), which stores 5, -128 and 127 but not 128",
+  async () => {
+    await server.withDatabase(async (client) => {
+      assert.equal(await columnType(client, "BOOLEAN"), "tinyint(1)");
+      assert.equal(await store(client, "BOOLEAN", "5"), "5");
+      assert.equal(await store(client, "BOOLEAN", "-128"), "-128");
+      assert.equal(await store(client, "BOOLEAN", "127"), "127");
+      await assert.rejects(store(client, "BOOLEAN", "128"), Error, "128");
+    });
+  },
+);
+
+native(
+  "semantic probe 4: decimal(5, 2) bounds, and float and double refuse beyond their range",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const [literal, expected] of decimalFits) {
+        assert.equal(await store(client, "decimal(5,2)", literal), expected, literal);
+      }
+      for (const literal of decimalRefusals) {
+        await assert.rejects(store(client, "decimal(5,2)", literal), Error, literal);
+      }
+      for (const [type, literal] of realRefusals) {
+        await assert.rejects(store(client, type, literal), Error, `${type} ${literal}`);
+      }
+    });
+  },
+);
+
+native("semantic probe 5: TIME and YEAR bounds, and zero dates fail", async () => {
+  await server.withDatabase(async (client) => {
+    for (const [literal, expected] of timeFits) {
+      assert.equal(await store(client, "time", literal), expected, literal);
+    }
+    for (const [literal, expected] of yearFits) {
+      assert.equal(await store(client, "year", literal), expected, String(literal));
+    }
+    for (const literal of yearRefusals) {
+      await assert.rejects(store(client, "year", literal), Error, literal);
+    }
+    for (const type of zeroDateTypes) {
+      await assert.rejects(store(client, type, "0000-00-00"), Error, type);
+    }
+  });
 });

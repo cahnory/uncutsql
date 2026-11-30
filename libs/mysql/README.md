@@ -108,6 +108,15 @@ Decision 10.
       statements. `UnsupportedAlteration` is gone, and the package exports `dialect`
       ([record](../../docs/dialects-poc.md#dia-10-18-constraints-drop-guards-and-the-dialect-record)).
 
+Semantic resolution follows the slices of [ADR 0011](../../docs/adr-0011-mysql-semantic-resolution.md)
+Decision 8.
+
+- [x] 1. DIA-10-19, column types: `resolveColumnType` maps every type name to its ADR 0011 domain
+      (exact signed and unsigned integer bounds, `decimal` bounds, `boolean` as advisory `tinyint`,
+      `time` as `opaque` with `mysql.type.opaque`, invalid types with `mysql.type.invalid`), and
+      native probes 1 to 5 pass. The resolver is not exported yet
+      ([record](../../docs/dialects-poc.md#dia-10-19-semantic-column-types)).
+
 ## Dialect record
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
