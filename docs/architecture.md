@@ -11,6 +11,7 @@ Decisions that span several packages are recorded as standalone ADRs:
 - [ADR 0005 — PostgreSQL semantic resolution and the PostgreSQL codegen demo](adr-0005-postgresql-semantic-resolution.md)
 - [ADR 0006 — Language service contract and dialect selection in the VS Code extension](adr-0006-language-service-dialect-selection.md)
 - [ADR 0009 — MySQL schema subset](adr-0009-mysql-schema-subset.md)
+- [ADR 0012 — MariaDB as a composed MySQL-family target](adr-0012-mariadb-target.md)
 
 ## What carries forward
 
