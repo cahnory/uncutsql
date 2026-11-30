@@ -10,6 +10,12 @@ inspection; the dialect never imports this driver. Select it with the CLI's
 See the [workspace README](../../README.md) for execution constraints and history
 semantics. Run `pnpm --filter @uncutsql/sqlite-driver check` to verify the driver.
 
+## Supported engine
+
+The engine is the SQLite library bundled with Node's `node:sqlite`. The package's `engines` field
+(`node >= 24.11.0`, `package.json`) pins that library. The driver has no runtime version check, so
+the Node version is the only control.
+
 ## Roadmap
 
 - [x] Validate the reserved history table’s column constraints before using it.

@@ -113,6 +113,34 @@ is synchronous and total:
   View, index and query tables are not references, and model diagnostics (undeclared schema,
   name length) are not reported.
 
+## Migration script format
+
+`encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
+driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
+first and exactly `COMMIT;` last, with one `;`-terminated statement per operation between them.
+Nothing else appears outside the envelope, and an empty plan encodes to `""`.
+
+The driver accepts these body statements, matched on their leading keywords:
+
+- `CREATE SCHEMA`, `CREATE TABLE`, `CREATE VIEW`, `CREATE [UNIQUE] INDEX`;
+- `DROP SCHEMA`, `DROP TABLE`, `DROP VIEW`, `DROP INDEX`;
+- `ALTER TABLE` and `LOCK TABLE`.
+
+`CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
+`__uncutsql_` identifier, except in the drop-guard forms below.
+
+Drop guards use three exact forms, all on `"__uncutsql_drop_guard"`:
+
+- `LOCK TABLE schema.table IN ACCESS EXCLUSIVE MODE`, emitted only for a drop guard's table;
+- `CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT
+  NULL CHECK (violation = 0)) ON COMMIT DROP`, created before the first guard of a run of
+  consecutive guards;
+- `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT …, 1 FROM … LIMIT 1`
+  followed by `DROP TABLE pg_temp."__uncutsql_drop_guard"` after the last one.
+
+A failing check reports its reason in the server's `DETAIL`. This format is a contract: a change
+to it is a breaking change of this package and must be recorded in its README.
+
 ## Verification
 
 `pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs

@@ -72,6 +72,13 @@ Each migration transaction sets `search_path = public`, `standard_conforming_str
 `SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
 PostgreSQL 18 are refused.
 
+## Supported engine
+
+PostgreSQL 18 only. Every connection reads `server_version_num` and refuses any value that is not
+`18xxxx` (`src/connection.ts`, `checkServerVersion`). Each applied migration records the server
+version in the history table (`server_version_num`). A later server version is named in drift
+errors (`src/index.ts`), because a server upgrade can change catalog text without a schema change.
+
 ## Script protocol
 
 A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never

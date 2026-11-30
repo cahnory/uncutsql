@@ -50,6 +50,24 @@ test("splitting numbers statements and skips empty ones", () => {
   assert.deepEqual(Effect.runSync(splitScript("  -- only a comment\n")), []);
 });
 
+test("scriptBody skips the CLI header lines and returns only the body statements", () => {
+  // The shape `renderMigrationFile` writes, with the warning line the encoder places before BEGIN.
+  const down = wrap("DROP TABLE public.t");
+  const file = [
+    `-- uncutsql-chain v1 root ${"a".repeat(64)}`,
+    '-- uncutsql-decisions: {"decisions":[]}',
+    "-- uncutsql-down v1",
+    ...down.split("\n").map((line) => `-- | ${line}`),
+    "-- uncutsql-up",
+    "-- WARNING: Dropping public.t loses its rows.",
+    wrap("CREATE TABLE public.t (id integer);", "CREATE INDEX t_id ON public.t (id);"),
+  ].join("\n");
+  assert.deepEqual(
+    body(file).map(({ sql }) => sql),
+    ["CREATE TABLE public.t (id integer)", "CREATE INDEX t_id ON public.t (id)"],
+  );
+});
+
 test("unterminated tokens are errors", () => {
   for (const [sql, reason] of [
     ["BEGIN; SELECT 'a; COMMIT;", "unterminated string literal"],

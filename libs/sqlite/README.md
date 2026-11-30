@@ -187,6 +187,27 @@ source-map assertions, compile-only type checks and native SQLite behavior check
 SQLite is used **in tests**, not imported by the dialect's production code.
 Coverage is evidence for the implemented subset, not an exhaustive conformance score.
 
+## Migration script format
+
+`encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver
+would read. It has this shape, in order:
+
+1. `-- WARNING:` lines, one per plan warning.
+2. For a rebuild, the comment `-- Rebuild: run outside a transaction; …` and `PRAGMA foreign_keys=OFF;`.
+   Only these two lines precede `BEGIN`.
+3. One `BEGIN;`, or `BEGIN IMMEDIATE;` when the plan has a drop guard, then the statements, then
+   one `COMMIT;`.
+4. For a rebuild only, `PRAGMA foreign_keys=ON;` after `COMMIT`. Nothing else appears outside the
+   envelope.
+
+Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
+guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
+for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH,
+DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
+
+This format is a contract. A change to it is a breaking change of this package and is recorded
+under [Breaking changes](#breaking-changes).
+
 ## Breaking changes
 
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,

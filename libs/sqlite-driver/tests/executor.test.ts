@@ -15,7 +15,7 @@ import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "@uncutsql/sqlite";
 
 import { compactSqlite } from "../src/compact.ts";
-import { applyMigrations, SqliteExecutionError } from "../src/index.ts";
+import { applyMigrations, rollbackMigration, SqliteExecutionError } from "../src/index.ts";
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
 const source = (id: number, sql: string): MigrationSource => ({ id, sha256: hash(sql), sql });
@@ -65,6 +65,44 @@ const exec = (path: string, sql: string) => {
     database.close();
   }
 };
+
+test("executor applies and rolls back a migration file carrying the CLI header lines", async () => {
+  // The shape `renderMigrationFile` writes: chain, decisions, the commented down body and up.
+  const up = "BEGIN;\nCREATE TABLE t (id INTEGER PRIMARY KEY);\nCOMMIT;";
+  const down = "BEGIN;\nDROP TABLE t;\nCOMMIT;";
+  const file = [
+    `-- uncutsql-chain v1 root ${hash("root")}`,
+    '-- uncutsql-decisions: {"decisions":[]}',
+    "-- uncutsql-down v1",
+    ...down.split("\n").map((line) => `-- | ${line}`),
+    "-- uncutsql-up",
+    up,
+  ].join("\n");
+  const migration: MigrationSource = { down: { sql: down }, id: 1, sha256: hash(file), sql: file };
+  const empty = { tables: [] };
+  const target = fixture();
+  try {
+    await Effect.runPromise(
+      applyMigrations(
+        target.path,
+        [migration],
+        model("CREATE TABLE t (id INTEGER PRIMARY KEY)"),
+        verify,
+      ),
+    );
+    assert.deepEqual(
+      read(target.path, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 't'"),
+      [{ name: "t" }],
+    );
+    await Effect.runPromise(rollbackMigration(target.path, [migration], empty, verify));
+    assert.deepEqual(
+      read(target.path, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 't'"),
+      [],
+    );
+  } finally {
+    target.close();
+  }
+});
 
 test("executor applies, records and resumes generated rebuilds without rerunning history", async () => {
   const target = fixture();
