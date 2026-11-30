@@ -2,6 +2,8 @@
 
 **Accepted (DIA-10-13, 2026-11-30).** This ADR records the design decisions that MySQL semantic resolution and code generation need before implementation starts. It is the MySQL counterpart of [ADR 0005](adr-0005-postgresql-semantic-resolution.md), as [ADR 0009](adr-0009-mysql-schema-subset.md) Consequences requires. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `b674267`, on ADRs 0005, 0009 and [0010](adr-0010-mysql-migrations-and-driver.md), and on the MySQL 8.4 Reference Manual, cited by page file name as in ADR 0009. Paths are relative to the repository root.
 
+**Amended (DIA-10-20-a, 2026-11-30).** Probe 10 showed that the pinned server stores every `AUTO_INCREMENT` column NOT NULL, which contradicted Decision 2's nullability and policy rules. Those rules, Decision 7's probes and the server facts now follow the server. See Server behavior and Consequences.
+
 ## Context
 
 - **The semantic vocabulary** (`libs/core/src/semantic.ts`). `SemanticFact<T>` is `known`, `unknown` or `conditional` (`:10-13`). `SemanticValueDomain` is a numeric domain (`decimal`, `integer`, `real`) with optional inclusive decimal-string bounds and a precision, or one of `binary`, `boolean`, `date`, `json`, `opaque`, `text`, `time`, `timestamp` (`:16-38`). `SemanticColumnType` separates `declared`, `enforcement` (`advisory`, `enforced`, `unconstrained`) and `possibleValues` (`:40-47`). Write policies have `allowed` and `explicitNull` (`accepted`, `generates-value`, `rejected`), and insert adds `omission` (`:49-59`). A column has `computed`, `default`, `identityGeneration`, `insert`, `readNullable`, `type` and `update` (`:61-77`). Keys, foreign-key targets, relations and diagnostics follow at `:79-148`.
@@ -35,6 +37,7 @@ These facts are based on the manual. Decision 7's probes confirm them on the pin
 - An explicit value or NULL for a generated column fails. Only `DEFAULT` is accepted (`create-table-generated-columns.html`).
 - NULL inserted into an `AUTO_INCREMENT` column generates the next value (`example-auto-increment.html`).
 - An `AUTO_INCREMENT` or generated column cannot have a `DEFAULT`.
+- An `AUTO_INCREMENT` column is stored NOT NULL whatever its declaration: `IS_NULLABLE` is `NO` and `SHOW CREATE TABLE` prints `NOT NULL`. Probe 10 observed this on 8.4.13.1. Updating it to NULL fails, while inserting NULL generates a value.
 - A `CURRENT_TIMESTAMP` default needs the column's `fsp` (`timestamp-initialization.html`).
 - The referenced columns of a foreign key must be the leading columns of a parent index, in the same order. Under `restrict_fk_on_non_standard_key` that index must be the primary key or a unique key over exactly those columns, without prefix parts (`create-table-foreign-keys.html`).
 
@@ -89,7 +92,7 @@ ADR 0005 Decision 2 holds, as amended by DIA-06-7, with MySQL's attributes. The 
 
 For each column:
 
-1. **Nullability.** `readNullable` is `known(false)` when the column has a `NotNull` constraint, and `known(true)` otherwise. Primary-key columns already carry `NotNull` in the model (`tables.ts:184-204`), so no key lookup is needed. Neither `AUTO_INCREMENT` nor `UNIQUE` implies NOT NULL, and an `AUTO_INCREMENT` column in a nullable `UNIQUE` key can be updated to NULL (probe 10). Generated columns follow the same rule. A `TIMESTAMP` column is nullable unless declared `NOT NULL`, because `explicit_defaults_for_timestamp` is `ON`.
+1. **Nullability.** `readNullable` is `known(false)` when the column has a `NotNull` or an `AutoIncrement` constraint, and `known(true)` otherwise. Primary-key columns already carry `NotNull` in the model (`tables.ts:184-204`), so no key lookup is needed. `UNIQUE` does not imply NOT NULL. `AUTO_INCREMENT` does, because the server stores the column NOT NULL (probe 10). Generated columns follow the same rule. A `TIMESTAMP` column is nullable unless declared `NOT NULL`, because `explicit_defaults_for_timestamp` is `ON`.
 2. **Default kind.** `none` without a `Default`. `null` for `{ literal: NullLiteral }` or `{ expression }` whose expression is a `NullLiteral`. Otherwise `expression`, including `{ now }`. A `Default` with none of `literal`, `now` or `expression` as a valid value gives `unknown`. An `AUTO_INCREMENT` or generated column has default `none`.
 3. **Usable defaults.** A non-NULL default is usable when one of these holds:
    - **Literal fit.** `{ literal }` or `{ expression }` is a literal that fits the column under the table below. A numeral is a `NumericLiteral`, a `UnaryExpression` `-`/`+` over one in an expression default, or, for numeric columns, a `StringLiteral` whose text is `-?\d+(\.\d+)?`. That last form covers `DEFAULT '0'`, which `SHOW CREATE TABLE` prints for numeric defaults. `TRUE` and `FALSE` are the numerals 1 and 0 for numeric columns.
@@ -130,12 +133,12 @@ For each column:
 
 4. **Write policies.**
 
-   | Column                                        | `identityGeneration` | insert `allowed` / `omission` / `explicitNull`               | update `allowed` / `explicitNull`                |
-   | --------------------------------------------- | -------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
-   | `AUTO_INCREMENT`                              | `by-default`         | `true` / `allowed` / `generates-value`                       | `true` / `rejected` if NOT NULL, else `accepted` |
-   | `GENERATED ALWAYS AS (…) VIRTUAL` or `STORED` | `none`               | `false` / `allowed` / `rejected`                             | `false` / `rejected`                             |
-   | any other column                              | `none`               | `true` / see below / `rejected` if NOT NULL, else `accepted` | `true` / same as insert                          |
-   - **`AUTO_INCREMENT` is `by-default`.** An explicit value is stored, and omission or NULL generates the next value. `generates-value` is the vocabulary's existing term for that, which SQLite already emits (`semantic-columns.ts:130`). The mapper writes the non-null type for it. An explicit `0` also generates a value unless `NO_AUTO_VALUE_ON_ZERO` is set, which the vocabulary cannot express and does not need to: `0` is still a valid written value.
+   | Column                                        | `identityGeneration` | insert `allowed` / `omission` / `explicitNull`               | update `allowed` / `explicitNull` |
+   | --------------------------------------------- | -------------------- | ------------------------------------------------------------ | --------------------------------- |
+   | `AUTO_INCREMENT`                              | `by-default`         | `true` / `allowed` / `generates-value`                       | `true` / `rejected`               |
+   | `GENERATED ALWAYS AS (…) VIRTUAL` or `STORED` | `none`               | `false` / `allowed` / `rejected`                             | `false` / `rejected`              |
+   | any other column                              | `none`               | `true` / see below / `rejected` if NOT NULL, else `accepted` | `true` / same as insert           |
+   - **`AUTO_INCREMENT` is `by-default`.** An explicit value is stored, and omission or NULL generates the next value. The column is always NOT NULL, so an update to NULL is rejected. `generates-value` is the vocabulary's existing term for that, which SQLite already emits (`semantic-columns.ts:130`). The mapper writes the non-null type for it. An explicit `0` also generates a value unless `NO_AUTO_VALUE_ON_ZERO` is set, which the vocabulary cannot express and does not need to: `0` is still a valid written value.
    - **Generated columns.** An insert accepts only the `DEFAULT` keyword, and the contract describes ordinary values, so writes are not allowed.
    - **`ON UPDATE now`** changes no policy. It refreshes the column when an update leaves it unset, and an explicit value still wins. The vocabulary has no "refreshed on update" fact, and the mapper needs none, since the column stays writable and keeps its insert omission rule. A follow-up can add such a fact when a consumer needs it.
    - **Omission for other columns** is ADR 0005's: `allowed` when the column is nullable, whatever its default; for a NOT NULL column, `allowed` with a usable default, `required` with default `none` or `null`, and `conditional("Omission depends on the default expression evaluating to a permitted non-NULL value.")` with any other default. An `unknown` default gives `unknown` omission.
@@ -309,8 +312,8 @@ The probes run through the `libs/mysql` native harness (ADR 0009 Decision 7): `t
 6. **Usable literals.** For each row of Decision 2's literal table, a fitting literal, the column omitted on insert, stores that value. A non-fitting counterpart fails, at `CREATE TABLE` or at insert; the probe records which, and the rule does not depend on it. The counterparts are `tinyint DEFAULT 300`, `varchar(3) DEFAULT 'abcd'`, `enum('a') DEFAULT 'b'`, a non-ASCII default on an `ascii` column and an invalid date. `int DEFAULT '0'` is usable.
 7. **`now` and expression defaults.** `datetime(3) DEFAULT CURRENT_TIMESTAMP` (precision mismatch) fails. Omission stores a value for each function of Decision 2's expression list on its column type.
 8. **Omission without a default.** On a NOT NULL column it fails. On a nullable column it stores NULL, and on a `TIMESTAMP` column without `NOT NULL` too.
-9. **`AUTO_INCREMENT`.** Omission and explicit NULL generate values, on a NOT NULL primary key and on a nullable `UNIQUE` column. An explicit value is stored, and an update to a value succeeds.
-10. **`AUTO_INCREMENT` updates to NULL.** An update to NULL fails on the NOT NULL column and stores NULL on the nullable one.
+9. **`AUTO_INCREMENT`.** Omission and explicit NULL generate values, on a NOT NULL primary key and on a `UNIQUE` column declared without NOT NULL. The probe also checks that `IS_NULLABLE` is `NO` for the latter. An explicit value is stored, and an update to a value succeeds.
+10. **`AUTO_INCREMENT` updates to NULL.** An update to NULL fails on both columns.
 11. **Generated columns.** For `VIRTUAL` and `STORED`, an explicit value and an explicit NULL fail on insert, and an update fails.
 12. **`ON UPDATE`.** An update that sets the column explicitly stores that value, and one that does not refreshes it.
 13. **Conflicting declarations.** `AUTO_INCREMENT` with `DEFAULT`, and a generated column with `DEFAULT`, fail at `CREATE TABLE`, through the harness client with raw SQL, since the parser may reject them first.
@@ -328,7 +331,7 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
    - Docs: README checklist, `docs/dialects-poc.md`.
 2. **Column facts.**
    - Files: `src/semantic/columns.ts`.
-   - Tests: `tests/semantic-columns.test.ts`, built from SQL through `toDatabaseSchema`. It covers nullability (NOT NULL, primary key, `AUTO_INCREMENT` without NOT NULL, `TIMESTAMP`), every default kind, each row of both usable-default tables with a non-fitting counterpart (including `'0'` numerals, charset limits, `enum`/`set` case variants and `fsp` mismatch), the policies table, `ON UPDATE`, and `mysql.column.conflicting-generation` on a hand-written model. Native probes 6 to 13.
+   - Tests: `tests/semantic-columns.test.ts`, built from SQL through `toDatabaseSchema`. It covers nullability (NOT NULL, primary key, `AUTO_INCREMENT` without NOT NULL, which resolves `readNullable` to `known(false)`, `TIMESTAMP`), every default kind, each row of both usable-default tables with a non-fitting counterpart (including `'0'` numerals, charset limits, `enum`/`set` case variants and `fsp` mismatch), the policies table, `ON UPDATE`, and `mysql.column.conflicting-generation` on a hand-written model. Native probes 6 to 13.
    - Docs: README, `docs/dialects-poc.md`.
 3. **Keys, foreign keys, views and the resolver.**
    - Files: `src/semantic/keys.ts`, `src/semantic/schema.ts`, `src/index.ts`.
@@ -360,6 +363,7 @@ If slice 2 does not fit, it returns `rescope`, and the usable-default tables spl
 ## Consequences
 
 - **No change to core, the mapper or the generators.** MySQL satisfies the existing vocabulary: unsigned ranges and decimal bounds as exact strings, `boolean` as `advisory`, `AUTO_INCREMENT` as `by-default` with `generates-value`, and `time` as `opaque`. The semantic vocabulary does not change.
+- **`AUTO_INCREMENT` without NOT NULL.** `toDatabaseSchema` still adds no `NotNull` to such a column, so the model differs from the catalog there. The resolver derives the fact instead. Changing the model, the canonical form or the migrations is outside ADR 0011 and needs an amendment to ADR 0009 or 0010.
 - **Facts assume the asserted server settings.** An application session with another `sql_mode` can store values the facts exclude, such as zero dates or clipped numbers. The codegen documentation states the assumption.
 - **Follow-up candidates, outside DIA-10:**
   - an allowed-values text refinement for `enum`/`set`, whose consumer is the mapper's literal atoms;
