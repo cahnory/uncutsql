@@ -14,11 +14,11 @@ This ADR covers parsing, formatting, the model and native verification of schema
 - **Native harness precedent.** PostgreSQL resolves `UNCUTSQL_POSTGRES=off`, `UNCUTSQL_POSTGRES_URL` and the embedded default in `resolveServerConfig` (`libs/postgresql/tests/native/server.ts:29-49`), fails with a remedy when the server cannot start (`:59-71`) and registers native tests with `{ skip: server.skip }` (`libs/postgresql/tests/native.test.ts:36`).
 - **Boundaries.** `scripts/check-codegen-boundaries.ts:8-20` lists each package's project dependencies. Conformance is a test-only edge (`:52-55`, `:97-99`), and dialect `src/` files may not import a driver (`:100-107`).
 - **Development platform.** macOS (Darwin 25.6) on arm64. `which mysqld mysql docker podman colima` finds none of them. The repository has no CI workflow, so `pnpm check` is the only gate (ADR 0003 Context).
-- **What this session could verify.** Only the npm registry was reachable: `mysql-memory-server` 1.18.0 (2026-10-23, MIT, dependencies `semver`, `unzipper` and `signal-exit`, no install script) and `mysql2` 3.26.0 were confirmed with `pnpm view`. The MySQL release notes and manual pages were not reachable, so the patch release of Decision 1 is confirmed by DIA-10-7 before its first native run.
+- **What this session could verify.** Only the npm registry was reachable: `mysql-memory-server` 1.18.0 (2026-10-23, MIT, dependencies `semver`, `unzipper` and `signal-exit`, no install script) and `mysql2` 3.26.0 were confirmed with `pnpm view`. The MySQL release notes and manual pages were not reachable, so the patch release of Decision 1 is confirmed by DIA-10-7 before its first native run. DIA-10-7 later confirmed the patch and measured the wrapper (see Decision 7).
 
 ## Decision 1 — Pinned engine
 
-**MySQL 8.4.7, of the 8.4 LTS line.**
+**MySQL 8.4.13.1, of the 8.4 LTS line.**
 
 - 8.4 is the first LTS release line. Its patch releases only fix bugs, and it stays supported for years, so the pin moves within the line without changing this design. Innovation releases (9.x) are supported only until the next one, which makes them a poor pin for a test oracle.
 - **Assumed server settings**, all 8.4 defaults (`server-system-variables.html`, `sql-mode.html`). The harness asserts them (Decision 7), and the driver ADR decides how they are checked at run time:
@@ -27,14 +27,14 @@ This ADR covers parsing, formatting, the model and native verification of schema
   - `default_storage_engine = InnoDB`.
   - `lower_case_table_names` is not assumed. It is 0 on Linux and 2 on macOS by default (Decision 3).
 - **One version, no version contract.** ADR 0007 Decision 3 holds: the dialect supports exactly one line. A second line would change at least parsing. MySQL 8.4 parses and ignores inline column `REFERENCES` (`create-table-foreign-keys.html`), which this subset therefore rejects (Decision 4). A line that enforces it would need a different rule. Supporting two lines is a separate task that designs the version contract with both as consumers.
-- **Patch confirmation.** DIA-10-7 reads the 8.4 release notes. If a later 8.4 patch is current, it moves the pin and `pinnedVersion` together before the first native run. No decision here depends on the patch number.
+- **Patch confirmation.** DIA-10-7 reads the 8.4 release notes. If a later 8.4 patch is current, it moves the pin and `pinnedVersion` together before the first native run. No decision here depends on the patch number. DIA-10-7 confirmed 8.4.13.1 as current on 2026-11-30, and `VERSION()` must equal '8.4.13.1'.
 
 ## Decision 2 — Package layout and published entry points
 
 New package `libs/mysql`, published as `@uncutsql/mysql`. Its manifest mirrors `libs/postgresql/package.json`:
 
 - `dependencies`: `@uncutsql/codec` and `@uncutsql/core` (`workspace:*`) and `effect` at `4.1.4` (`libs/postgresql/package.json:43-47`).
-- `devDependencies`: `@uncutsql/conformance` (`workspace:*`) and `tsdown`. The native slice adds `mysql-memory-server` `1.18.0` and `mysql2` `3.26.0`, both pinned exactly (Decision 7).
+- `devDependencies`: `@uncutsql/conformance` (`workspace:*`) and `tsdown`. The native slice adds `mysql2` `3.24.6`, pinned exactly (Decision 7).
 - `scripts`: `build`, `check`, `check:test` and `check:types`, identical to PostgreSQL's (`:37-42`).
 - `exports`: `"."` → `./src/index.ts` and `"./tokens"` → `./src/tokens.ts`, mapped to `dist` in `publishConfig.exports` (`:19-36`), plus `"./package.json"`. There are also two unpublished development exports: `"./native-testing"` → `./tests/native/server.ts`, for the future driver, and `"./conformance"` → `./tests/conformance/corpus.ts` (`:16-17`).
 - `tsdown.config.ts` has the entries `src/index.ts` and `src/tokens.ts`.
@@ -315,20 +315,43 @@ So `CHARSET utf8mb4`, `CHARACTER SET = utf8mb4` and `DEFAULT CHARSET=utf8mb4 COL
 
 | Option                                                                                       | Provisioning                                                                                                                                                                      | Lifecycle control                                             | On the development Mac (arm64, no Docker)                                  |
 | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **`mysql-memory-server` 1.18.0** (downloaded binary)                                         | Downloads the official MySQL build for the platform on first use and caches it outside the repository. No install script, so no `allowBuilds` entry (`pnpm-workspace.yaml:5-14`). | Starts and stops one `mysqld` per call, with a version option | Expected to work. Verified by DIA-10-7 (below).                            |
+| **`mysql-memory-server` 1.18.0** (downloaded binary)                                         | Downloads the official MySQL build for the platform on first use and caches it outside the repository. No install script, so no `allowBuilds` entry (`pnpm-workspace.yaml:5-14`). | Starts and stops one `mysqld` per call, with a version option | Runs, but selects 8.4.13, not the pin (revision note).                     |
 | External server through `UNCUTSQL_MYSQL_URL` (container, Homebrew `mysql@8.4`, a CI service) | Outside the repository                                                                                                                                                            | None. The server is shared and must be dedicated to tests.    | Needs an install the machine does not have                                 |
 | Own downloader with a pinned SHA-256                                                         | A test helper fetches and checks the exact archive                                                                                                                                | Full                                                          | Possible, but more code: tar.xz extraction on Linux needs the system `tar` |
 | Container by default (Docker, testcontainers)                                                | Container runtime                                                                                                                                                                 | Full                                                          | No runtime is installed (Context)                                          |
 
 **Decision.**
 
-- `mysql-memory-server` is the default, pinned exactly, with its version option set to the pinned server version.
+- The default is an own downloader in test code, `libs/mysql/tests/native/download.ts`, with a pinned SHA-256 per platform. `mysql-memory-server` is not used.
 - `UNCUTSQL_MYSQL_URL` selects an external server.
-- The own downloader is the fallback if DIA-10-7 finds the wrapper unfit. A container default is not adopted.
+- A container default is not adopted.
 
-Unlike `embedded-postgres` (ADR 0003 Decision 6), the server binary is not installed by `pnpm install` and not pinned by `pnpm-lock.yaml`. The first native run downloads it. The wrapper, its version option and the version assertion together pin the server.
+**Revised by DIA-10-7-a, 2026-11-30.** DIA-10-7 measured `mysql-memory-server` 1.18.0 on the development platform. It cannot select the pinned patch 8.4.13.1 (Decision 1), so the default is the downloader below. The alternatives table is kept as the comparison. Measured wrapper results:
 
-**DIA-10-7 verifies, before relying on the wrapper:**
+- It runs on macOS 26 arm64 and selects 8.4.13 exactly.
+- It downloads 165 MB over HTTPS from `cdn.mysql.com` and caches it in `os.tmpdir()/mysqlmsn/binaries` (637 MB extracted).
+- Startup takes 21.6 s on the first run and 7.4 s once cached.
+- The server binds 127.0.0.1 with a socket in a temporary directory, but the X plugin listens on `*` unless `xEnabled` is `"OFF"`.
+- The settings match Decision 1, and `lower_case_table_names` is 2.
+- Check 2 fails for 8.4.13.1.
+
+**Downloader.**
+
+- A table keyed by `${process.platform}-${process.arch}` maps each platform to the official "Compressed TAR Archive" file name under `https://cdn.mysql.com/Downloads/MySQL-8.4/` and its SHA-256.
+- `darwin-arm64` is required. Other platforms are added only if the implementer computes their SHA-256 from the official archive. An unpinned platform fails with the remedy (`UNCUTSQL_MYSQL_URL` or `UNCUTSQL_MYSQL=off`).
+- The SHA-256 is computed by the implementer from the official download and cross-checked against the MD5 that MySQL publishes for that file.
+- The archive is downloaded over HTTPS only to a temporary file and verified before extraction. A mismatch deletes the file and fails.
+- Extraction uses the system `tar` (xz support is needed for Linux `.tar.xz`) into a staging directory, renamed atomically into the cache.
+- The cache is outside the repository: `join(os.tmpdir(), "uncutsql-mysql", "<version>-<platform>")`. A cached, extracted tree is reused without a network call.
+- The server is initialized with `mysqld --no-defaults --initialize-insecure` in a fresh `mkdtemp` directory.
+- It starts with `--no-defaults`, `--skip-networking` (socket in that temp directory only), `--mysqlx=OFF`, plus explicit datadir, socket, pid-file, tmpdir and log-error paths in that directory.
+- Readiness is the first successful connection, with a bounded timeout.
+- Stop with SHUTDOWN or SIGTERM, wait for the process to exit, then remove the directory.
+- Clients connect over `socketPath` as root with no password.
+
+Unlike `embedded-postgres` (ADR 0003 Decision 6), the server binary is not installed by `pnpm install` and not pinned by `pnpm-lock.yaml`. The first native run downloads it. The downloader, its pinned checksum and the version assertion together pin the server.
+
+**Wrapper checks (DIA-10-7; results in the revision note):**
 
 1. It runs on the development platform: macOS 26 on arm64.
 2. It selects the exact pinned version.
@@ -336,7 +359,7 @@ Unlike `embedded-postgres` (ADR 0003 Decision 6), the server binary is not insta
 4. The server listens only on loopback or a socket in a temporary directory.
 5. The default `sql_mode` and the other asserted settings hold.
 
-If any item fails, DIA-10-7 returns `rescope`, and this decision is revised to the pinned-checksum downloader, or to `UNCUTSQL_MYSQL_URL` as the documented default.
+Check 2 failed, so the downloader replaced the wrapper as the default.
 
 **Environment rules** (as ADR 0003 Decision 6 and ADR 0008 Decision 3), implemented in `tests/native/server.ts` with the shape of `libs/postgresql/tests/native/server.ts:13-71`:
 
@@ -345,11 +368,11 @@ If any item fails, DIA-10-7 returns `rescope`, and this decision is revised to t
 - Any other value of `UNCUTSQL_MYSQL`, a malformed URL, a failed download or a server that cannot start **fails** the run with the underlying error and the remedy: network access for the first download, `UNCUTSQL_MYSQL_URL`, or `UNCUTSQL_MYSQL=off`. Native tests never skip on their own.
 - **One server per process.** All native checks live in `tests/native.test.ts`, because `node --test` runs each file in its own process.
 - **Fresh databases per check.** Each check creates a database `uncutsql_<n>` and connects with it as the default database, so it receives the unqualified objects. Afterwards the check drops it, along with every database the fixture created, found by comparing `SHOW DATABASES` before and after. Fixtures that run `CREATE DATABASE` therefore need a server dedicated to tests, which the URL rule states.
-- **Client:** `mysql2`, from tests only, with `multipleStatements` to execute fixtures.
+- **Client:** `mysql2` `3.24.6`, pinned exactly, the newest release that passes the workspace `minimumReleaseAge` policy, with no release-age exclusion in `pnpm-workspace.yaml`. It is used from tests only, with `multipleStatements` to execute fixtures. Every connection passes `flags: ["-IGNORE_SPACE"]`, because `mysql2` otherwise adds `IGNORE_SPACE` to the session `sql_mode` and breaks Decision 1's settings.
 
 **What the native tests verify** (`tests/native.test.ts`):
 
-1. **Version and settings.** The first test asserts `VERSION() = '8.4.7'` (`pinnedVersion`) and the settings of Decision 1. It records `@@lower_case_table_names` in its output. A different server, including another MySQL-family server, fails here.
+1. **Version and settings.** The first test asserts `VERSION() = '8.4.13.1'` (`pinnedVersion`) and the settings of Decision 1. It records `@@lower_case_table_names` in its output. A different server, including another MySQL-family server, fails here.
 2. **Word lists.** `INFORMATION_SCHEMA.KEYWORDS` equals `lexer/keywords.ts`.
 3. **Collation table.** `INFORMATION_SCHEMA.COLLATIONS` and `CHARACTER_SETS`, restricted to the subset's charsets, equal `model/charsets.ts`.
 4. **Acceptance oracle.** As in PostgreSQL:
@@ -420,8 +443,9 @@ Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `li
    - Tests: `tests/create-database.test.ts`, `tests/create-table.test.ts` (the three default forms, inline `REFERENCES` rejected, generated columns) and `tests/conformance.test.ts` with `grammarConformance`, isolation and independence. `tests/types.typecheck.ts` covers the published AST types.
    - Docs: README.
 6. **DIA-10-7 — Native harness.**
-   - Files: `package.json` (`mysql-memory-server`, `mysql2`, the `./native-testing` export), `pnpm-lock.yaml`, `tests/native/server.ts`, `tests/native/catalog.ts`, `tests/native.test.ts`.
-   - First, confirm the current 8.4 patch (Decision 1) and the five verification items (Decision 7).
+   - Files: `package.json` (`mysql2`, the `./native-testing` export), `pnpm-lock.yaml`, `tests/native/download.ts`, `tests/native/server.ts`, `tests/native/catalog.ts`, `tests/native.test.ts`.
+   - Split (DIA-10-7-a): DIA-10-7-b takes the downloader, server, configuration tests and item 1; DIA-10-7-c takes the catalog, items 2–5 and the docs.
+   - The patch is confirmed (Decision 1): `VERSION()` must equal `8.4.13.1`.
    - Tests: native items 1–5 for the slice 5 corpus, and the configuration paths: default, `off` with its reason, URL, malformed values, and a failing start with its remedy.
    - Docs: README "Testing" (environment variables, first-run download). `docs/dialects-poc.md` records the startup time, the download size and the `lower_case_table_names` seen on macOS.
    - If an item fails, return `rescope` (Decision 7).
@@ -447,6 +471,7 @@ Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `li
 
 ## Rejected alternatives
 
+- **`mysql-memory-server` as the default harness.** Its fixed version list ends at 8.4.13, so it rejects the current patch 8.4.13.1 (Decision 1). Pinning 8.4.13 through it would contradict Decision 1.
 - **Reusing SQLite or PostgreSQL lexer code, or a SQL-family lexer package.** No candidate matches exactly (Decision 3). A parameterized merge would be a modified copy with flags (invariant 2, ADR 0008).
 - **Folding names in the AST, as PostgreSQL does.** MySQL never folds in the parser, and folding would rename tables where `lower_case_table_names = 0`.
 - **Case-insensitive identity keys for tables and databases** (the semantics of settings 1 and 2). They would merge distinct tables on Linux. The subset instead rejects documents whose meaning depends on the setting.
