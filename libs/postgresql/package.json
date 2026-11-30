@@ -11,7 +11,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/tokens.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./native-testing": "./tests/native/server.ts"
   },
   "publishConfig": {
     "exports": {

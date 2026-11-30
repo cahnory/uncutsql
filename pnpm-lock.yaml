@@ -366,6 +366,28 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/postgresql-driver:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../postgresql
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/sqlite:
     dependencies:
       '@uncutsql/codec':

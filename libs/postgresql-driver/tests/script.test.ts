@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { scriptBody, splitScript } from "@uncutsql/postgresql-driver";
+
+const split = (sql: string) => Effect.runSync(splitScript(sql)).map(({ sql }) => sql);
+const body = (sql: string) => Effect.runSync(scriptBody(sql));
+const failure = (sql: string): string => {
+  const error = Effect.runSync(Effect.flip(scriptBody(sql)));
+  assert.equal(error._tag, "PostgresExecutionError");
+  return error.message;
+};
+const wrap = (...statements: string[]) => ["BEGIN;", ...statements, "COMMIT;"].join("\n");
+
+test("splitting keeps semicolons inside strings, identifiers and comments", () => {
+  assert.deepEqual(
+    split(
+      `SELECT 'a;b', 'it''s;' ; SELECT "x;""y" FROM t -- c;\n; /* a; /* nested; */ still; */ SELECT 1`,
+    ),
+    [`SELECT 'a;b', 'it''s;'`, `SELECT "x;""y" FROM t`, "SELECT 1"],
+  );
+});
+
+test("splitting recognizes E'' strings with backslash escapes", () => {
+  assert.deepEqual(split(`SELECT E'a\\';b' ; SELECT e'\\\\'; SELECT 'a\\'; SELECT 2`), [
+    `SELECT E'a\\';b'`,
+    `SELECT e'\\\\'`,
+    `SELECT 'a\\'`,
+    "SELECT 2",
+  ]);
+  // A word ending in e is not an escape-string prefix.
+  assert.deepEqual(split(`SELECT note'x;y'`), [`SELECT note'x;y'`]);
+});
+
+test("splitting recognizes dollar-quoted strings with and without tags", () => {
+  assert.deepEqual(
+    split("SELECT $$a;'b$$; SELECT $tag$ $$; $other$ $tag$; SELECT $1; SELECT a$b; SELECT 3"),
+    ["SELECT $$a;'b$$", "SELECT $tag$ $$; $other$ $tag$", "SELECT $1", "SELECT a$b", "SELECT 3"],
+  );
+});
+
+test("splitting numbers statements and skips empty ones", () => {
+  assert.deepEqual(Effect.runSync(splitScript(";; BEGIN ;; COMMIT")), [
+    { number: 1, sql: "BEGIN" },
+    { number: 2, sql: "COMMIT" },
+  ]);
+  assert.deepEqual(Effect.runSync(splitScript("  -- only a comment\n")), []);
+});
+
+test("unterminated tokens are errors", () => {
+  for (const [sql, reason] of [
+    ["BEGIN; SELECT 'a; COMMIT;", "unterminated string literal"],
+    ["BEGIN; SELECT E'a\\'; COMMIT;", "unterminated string literal"],
+    ['BEGIN; SELECT "a; COMMIT;', "unterminated quoted identifier"],
+    ["BEGIN; SELECT $x$ a $$; COMMIT;", "unterminated dollar-quoted string"],
+    ["BEGIN; /* a /* b */ COMMIT;", "unterminated block comment"],
+  ] as const) {
+    assert.match(failure(sql), new RegExp(`Invalid migration script: ${reason}`), sql);
+    assert.match(Effect.runSync(Effect.flip(splitScript(sql))).message, new RegExp(reason));
+  }
+});
+
+test("the body is the statements between BEGIN and COMMIT, with trivia around them", () => {
+  assert.deepEqual(
+    body(
+      "-- WARNING: Dropping table public.audit removes all its data.\nbegin;\nCREATE SCHEMA app;\n/* x */ DROP TABLE public.audit;\ncommit;\n-- end\n",
+    ),
+    [
+      { number: 2, sql: "CREATE SCHEMA app" },
+      { number: 3, sql: "DROP TABLE public.audit" },
+    ],
+  );
+  assert.deepEqual(body("BEGIN;\nCOMMIT"), []);
+});
+
+test("the envelope is exactly BEGIN first and COMMIT last", () => {
+  for (const sql of [
+    "",
+    "CREATE SCHEMA app;",
+    "CREATE SCHEMA app; BEGIN; COMMIT;",
+    "BEGIN TRANSACTION; COMMIT;",
+    "BEGIN ISOLATION LEVEL SERIALIZABLE; COMMIT;",
+    "START TRANSACTION; COMMIT;",
+  ]) {
+    assert.match(failure(sql), /must start with exactly BEGIN/, sql);
+  }
+  for (const sql of [
+    "BEGIN;",
+    "BEGIN; CREATE SCHEMA app;",
+    "BEGIN; COMMIT; CREATE SCHEMA app;",
+    "BEGIN; COMMIT AND CHAIN;",
+    "BEGIN; END;",
+    "BEGIN; ROLLBACK;",
+  ]) {
+    assert.match(failure(sql), /must end with exactly COMMIT/, sql);
+  }
+});
+
+test("the allowlist accepts the forms of Decision 3 and the guard forms of Decision 4", () => {
+  const statements = [
+    "CREATE SCHEMA app",
+    "CREATE TABLE app.account (id bigint CONSTRAINT account_id_not_null NOT NULL GENERATED ALWAYS AS IDENTITY, CONSTRAINT account_pkey PRIMARY KEY (id))",
+    "CREATE INDEX account_name_idx ON app.account (name)",
+    "CREATE UNIQUE INDEX account_mail_key ON app.account (mail)",
+    "CREATE VIEW app.names AS SELECT name FROM app.account",
+    "DROP SCHEMA app",
+    "DROP TABLE app.account",
+    "DROP INDEX app.account_name_idx",
+    "DROP VIEW app.names",
+    "ALTER TABLE app.account ADD CONSTRAINT account_owner_fkey FOREIGN KEY (owner) REFERENCES app.person (id)",
+    "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
+    'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP',
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit contains data', 1 FROM public.audit LIMIT 1`,
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit.note contains data', 1 FROM public.audit WHERE note IS NOT NULL LIMIT 1`,
+    'DROP TABLE pg_temp."__uncutsql_drop_guard"',
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
+test("the allowlist refuses every other statement", () => {
+  for (const statement of [
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "START TRANSACTION",
+    "SAVEPOINT a",
+    "RELEASE SAVEPOINT a",
+    "SET search_path = app",
+    "SET LOCAL lock_timeout = 0",
+    "RESET ALL",
+    "DO $$ BEGIN END $$",
+    "COPY app.account FROM STDIN",
+    "CALL app.proc()",
+    "GRANT ALL ON app.account TO PUBLIC",
+    "CREATE INDEX CONCURRENTLY i ON app.account (name)",
+    "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
+    "DROP INDEX CONCURRENTLY app.i",
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$",
+    "CREATE TEMPORARY TABLE scratch (a int)",
+    "CREATE TEMP TABLE scratch (a int)",
+    "CREATE UNLOGGED TABLE app.t (a int)",
+    "CREATE OR REPLACE VIEW app.v AS SELECT 1",
+    "CREATE SEQUENCE app.s",
+    "CREATE DATABASE other",
+    "ALTER SCHEMA app RENAME TO b",
+    "ALTER SEQUENCE app.s RESTART",
+    "INSERT INTO app.account (id) VALUES (1)",
+    "DELETE FROM app.account",
+    "UPDATE app.account SET name = 'x'",
+    "SELECT 1",
+    "VACUUM app.account",
+    "LOCK app.account",
+    '"CREATE" TABLE app.t (a int)',
+  ]) {
+    assert.match(
+      failure(wrap(`${statement};`)),
+      /statement 2 is not allowed in a migration/,
+      statement,
+    );
+  }
+});
+
+test("reserved names are refused outside the exact guard forms", () => {
+  for (const statement of [
+    "CREATE TABLE public.__uncutsql_migrations (id int)",
+    'DROP TABLE public."__uncutsql_migrations"',
+    "ALTER TABLE __UNCUTSQL_MIGRATIONS ADD COLUMN x int",
+    'LOCK TABLE pg_temp."__uncutsql_drop_guard" IN ACCESS EXCLUSIVE MODE',
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'x', 1 FROM "__uncutsql_migrations"`,
+  ]) {
+    assert.match(failure(wrap(`${statement};`)), /history table __uncutsql_migrations|reserved/i);
+  }
+  for (const statement of [
+    "CREATE TABLE app.__uncutsql_other (a int)",
+    'CREATE TEMPORARY TABLE "__uncutsql_other" (a int)',
+    "CREATE TEMPORARY TABLE __uncutsql_drop_guard (a int)",
+    "INSERT INTO \"__uncutsql_drop_guard\" (reason, violation) VALUES ('x', 1)",
+    "INSERT INTO public.\"__uncutsql_drop_guard\" (reason, violation) VALUES ('x', 1)",
+    'DROP TABLE "__uncutsql_drop_guard"',
+    'DROP TABLE pg_temp."__uncutsql_drop_guard", app.t',
+    'ALTER TABLE pg_temp."__uncutsql_drop_guard" ADD COLUMN x int',
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'x', 1 FROM pg_temp."__uncutsql_drop_guard"`,
+    'CREATE VIEW app.v AS SELECT 1 AS "__Uncutsql_x"',
+  ]) {
+    assert.match(
+      failure(wrap(`${statement};`)),
+      /statement 2 uses the reserved identifier/,
+      statement,
+    );
+  }
+  // Strings and comments are not identifiers.
+  assert.equal(
+    body(wrap("CREATE VIEW app.v AS SELECT '__uncutsql_migrations' AS a; -- __uncutsql_x")).length,
+    1,
+  );
+});
+
+test("every expected migration fixture of the dialect passes the protocol", () => {
+  const root = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
+  const cases = readdirSync(root, { withFileTypes: true }).filter(
+    (entry) => entry.isDirectory() && entry.name !== "unsupported",
+  );
+  assert.ok(cases.length > 0);
+  for (const entry of cases) {
+    const sql = readFileSync(new URL(`${entry.name}/expected.sql`, root), "utf8");
+    assert.ok(body(sql).length > 0, entry.name);
+  }
+});

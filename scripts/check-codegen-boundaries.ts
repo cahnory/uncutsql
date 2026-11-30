@@ -11,6 +11,7 @@ const boundaries = {
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   postgresql: ["codec", "core"],
+  "postgresql-driver": ["core", "postgresql"],
   sqlite: ["codec", "core"],
   typescript: ["core"],
 } as const;

@@ -79,6 +79,8 @@ export interface Cluster {
   readonly directory?: string;
   readonly startupMs: number;
   readonly stop: () => Promise<void>;
+  /** A `postgresql://` URI of one database: the cluster socket, or the external server. */
+  readonly url: (database: string) => string;
 }
 
 /** The constructor of the `embedded-postgres` server, loaded only when the embedded server runs. */
@@ -135,6 +137,11 @@ export const startEmbedded = async (load: EmbeddedLoader = loadEmbedded): Promis
       await running.stop();
       await remove();
     },
+    url: (database) => {
+      const params = new URLSearchParams({ host: directory, port: String(socketPort) });
+      params.set("user", "postgres");
+      return `postgresql:///${encodeURIComponent(database)}?${params}`;
+    },
   };
 };
 
@@ -142,15 +149,17 @@ export const startEmbedded = async (load: EmbeddedLoader = loadEmbedded): Promis
 export const externalCluster = (url: string): Cluster => {
   const base = new URL(url);
   const adminDatabase = decodeURIComponent(base.pathname.slice(1)) || "postgres";
+  const databaseUrl = (database: string) => {
+    const target = new URL(base);
+    target.pathname = `/${encodeURIComponent(database)}`;
+    return target.href;
+  };
   return {
     adminDatabase,
-    connection: (database) => {
-      const target = new URL(base);
-      target.pathname = `/${encodeURIComponent(database)}`;
-      return { connectionString: target.href };
-    },
+    connection: (database) => ({ connectionString: databaseUrl(database) }),
     startupMs: 0,
     stop: async () => {},
+    url: databaseUrl,
   };
 };
 

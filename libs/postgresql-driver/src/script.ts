@@ -1,0 +1,272 @@
+// The script protocol of ADR 0004 Decision 3: split, envelope, allowlist and reserved names. This
+// targets trusted, checksummed, generated migrations; it is not a sandbox for arbitrary SQL.
+import { Effect } from "effect";
+
+import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
+
+import { describeCause, PostgresExecutionError } from "./error.ts";
+
+type Token =
+  /** An unquoted key word or identifier, folded to lower case. */
+  | { readonly end: number; readonly kind: "word"; readonly start: number; readonly value: string }
+  /** A double-quoted identifier, unescaped. */
+  | {
+      readonly end: number;
+      readonly kind: "quoted";
+      readonly start: number;
+      readonly value: string;
+    }
+  /** A string or dollar-quoted constant. */
+  | { readonly end: number; readonly kind: "string"; readonly start: number }
+  /** A number, an operator character or a punctuation mark. */
+  | {
+      readonly end: number;
+      readonly kind: "symbol";
+      readonly start: number;
+      readonly value: string;
+    };
+
+interface Statement {
+  readonly number: number;
+  readonly sql: string;
+  readonly tokens: readonly Token[];
+}
+
+/** One statement of a migration script, numbered from 1 over the whole script. */
+export interface ScriptStatement {
+  readonly number: number;
+  readonly sql: string;
+}
+
+class ScriptError extends Error {}
+
+const word = /[A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*/y;
+const number = /[0-9][A-Za-z0-9_.]*/y;
+const dollarTag = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
+
+const match = (pattern: RegExp, source: string, offset: number): string | undefined => {
+  pattern.lastIndex = offset;
+  return pattern.exec(source)?.[0];
+};
+
+/** The offset after the quoted token opened at `start`; a doubled quote is an escaped quote. */
+const quotedEnd = (source: string, start: number, quote: string, backslash: boolean): number => {
+  let offset = start + 1;
+  while (offset < source.length) {
+    const char = source[offset];
+    if (backslash && char === "\\") {
+      offset += 2;
+    } else if (char === quote) {
+      if (source[offset + 1] !== quote) {
+        return offset + 1;
+      }
+      offset += 2;
+    } else {
+      offset++;
+    }
+  }
+  throw new ScriptError(
+    `unterminated ${quote === '"' ? "quoted identifier" : "string literal"} at offset ${start}`,
+  );
+};
+
+/** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
+const split = (source: string): readonly Statement[] => {
+  const statements: Statement[] = [];
+  let tokens: Token[] = [];
+  const flush = () => {
+    if (tokens.length > 0) {
+      statements.push({
+        number: statements.length + 1,
+        sql: source.slice(tokens[0]!.start, tokens.at(-1)!.end),
+        tokens,
+      });
+    }
+    tokens = [];
+  };
+  let offset = 0;
+  while ((offset = skipPostgresTrivia(source, offset)) < source.length) {
+    const start = offset;
+    const char = source[start]!;
+    if (source.startsWith("/*", start)) {
+      throw new ScriptError(`unterminated block comment at offset ${start}`);
+    }
+    if (char === ";") {
+      flush();
+      offset++;
+      continue;
+    }
+    const name = match(word, source, start);
+    if (name !== undefined) {
+      if ((name === "E" || name === "e") && source[start + 1] === "'") {
+        offset = quotedEnd(source, start + 1, "'", true);
+        tokens.push({ end: offset, kind: "string", start });
+      } else {
+        offset = start + name.length;
+        tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
+      }
+    } else if (char === "'") {
+      offset = quotedEnd(source, start, "'", false);
+      tokens.push({ end: offset, kind: "string", start });
+    } else if (char === '"') {
+      offset = quotedEnd(source, start, '"', false);
+      tokens.push({
+        end: offset,
+        kind: "quoted",
+        start,
+        value: source.slice(start + 1, offset - 1).replaceAll('""', '"'),
+      });
+    } else if (char === "$" && match(dollarTag, source, start) !== undefined) {
+      const tag = match(dollarTag, source, start)!;
+      const close = source.indexOf(tag, start + tag.length);
+      if (close < 0) {
+        throw new ScriptError(`unterminated dollar-quoted string at offset ${start}`);
+      }
+      offset = close + tag.length;
+      tokens.push({ end: offset, kind: "string", start });
+    } else {
+      const digits = match(number, source, start);
+      offset = start + (digits?.length ?? 1);
+      tokens.push({ end: offset, kind: "symbol", start, value: source.slice(start, offset) });
+    }
+  }
+  flush();
+  return statements;
+};
+
+const guardTable = "__uncutsql_drop_guard";
+const historyTable = "__uncutsql_migrations";
+const reservedPrefix = "__uncutsql_";
+
+const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
+  const token = tokens[index];
+  return token?.kind === "word" ? token.value : undefined;
+};
+
+const isGuardName = (token: Token | undefined) =>
+  token?.kind === "quoted" && token.value === guardTable;
+
+const isTempGuard = (tokens: readonly Token[], index: number) =>
+  wordAt(tokens, index) === "pg_temp" &&
+  tokens[index + 1]?.kind === "symbol" &&
+  (tokens[index + 1] as { value: string }).value === "." &&
+  isGuardName(tokens[index + 2]);
+
+/**
+ * The offset of the guard table's name when the statement is one of Decision 4's drop-guard forms:
+ * `CREATE TEMPORARY TABLE "__uncutsql_drop_guard" …`, `INSERT INTO pg_temp."__uncutsql_drop_guard"
+ * …` or exactly `DROP TABLE pg_temp."__uncutsql_drop_guard"`.
+ */
+const guardIndex = (tokens: readonly Token[]): number | undefined => {
+  const [first, second, third] = [0, 1, 2].map((index) => wordAt(tokens, index));
+  if (first === "create" && second === "temporary" && third === "table" && isGuardName(tokens[3])) {
+    return 3;
+  }
+  if (first === "insert" && second === "into" && isTempGuard(tokens, 2)) {
+    return 4;
+  }
+  if (first === "drop" && second === "table" && isTempGuard(tokens, 2) && tokens.length === 5) {
+    return 4;
+  }
+  return undefined;
+};
+
+/** Whether the leading key words are allowed (Decision 3, step 3). */
+const allowed = (tokens: readonly Token[]): boolean => {
+  const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
+  switch (first) {
+    case "create":
+      return (
+        second === "schema" ||
+        second === "table" ||
+        second === "view" ||
+        (second === "index" && third !== "concurrently") ||
+        (second === "unique" && third === "index" && fourth !== "concurrently")
+      );
+    case "drop":
+      return (
+        second === "schema" ||
+        second === "table" ||
+        second === "view" ||
+        (second === "index" && third !== "concurrently")
+      );
+    case "alter":
+    case "lock":
+      return second === "table";
+    default:
+      return false;
+  }
+};
+
+const excerpt = (sql: string): string => {
+  const line = sql.replace(/\s+/g, " ");
+  return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+};
+
+const checkStatement = (statement: Statement): void => {
+  const { tokens } = statement;
+  const guard = guardIndex(tokens);
+  tokens.forEach((token, index) => {
+    if (token.kind !== "word" && token.kind !== "quoted") {
+      return;
+    }
+    const name = token.value.toLowerCase();
+    if (name === historyTable) {
+      throw new ScriptError(
+        `statement ${statement.number} cannot access the applied-history table ${historyTable}: ${excerpt(statement.sql)}`,
+      );
+    }
+    if (name.startsWith(reservedPrefix) && index !== guard) {
+      throw new ScriptError(
+        `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+      );
+    }
+  });
+  if (guard === undefined && !allowed(tokens)) {
+    throw new ScriptError(
+      `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+    );
+  }
+};
+
+const isExactly = (statement: Statement | undefined, keyword: string) =>
+  statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
+
+const body = (source: string): readonly ScriptStatement[] => {
+  const statements = split(source);
+  if (!isExactly(statements[0], "begin")) {
+    throw new ScriptError("the script must start with exactly BEGIN");
+  }
+  if (statements.length < 2 || !isExactly(statements.at(-1), "commit")) {
+    throw new ScriptError("the script must end with exactly COMMIT");
+  }
+  const inner = statements.slice(1, -1);
+  inner.forEach(checkStatement);
+  return inner.map(({ number, sql }) => ({ number, sql }));
+};
+
+const scriptError = (cause: unknown) =>
+  new PostgresExecutionError({ message: `Invalid migration script: ${describeCause(cause)}` });
+
+/**
+ * Splits a script into its statements with a scanner built on `skipPostgresTrivia` (nested block
+ * comments) that recognizes `'…'`, `E'…'`, `"…"` and dollar-quoted strings. An unterminated
+ * token is an error.
+ */
+export const splitScript = (
+  source: string,
+): Effect.Effect<readonly ScriptStatement[], PostgresExecutionError> =>
+  Effect.try({
+    catch: scriptError,
+    try: () => split(source).map(({ number, sql }) => ({ number, sql })),
+  });
+
+/**
+ * Checks a migration script before anything executes (Decision 3, steps 1 to 4) and returns its
+ * body: the statements between the `BEGIN` and `COMMIT` envelope, which is recognized and never
+ * executed because the driver owns the transaction.
+ */
+export const scriptBody = (
+  source: string,
+): Effect.Effect<readonly ScriptStatement[], PostgresExecutionError> =>
+  Effect.try({ catch: scriptError, try: () => body(source) });
