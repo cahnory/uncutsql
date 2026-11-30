@@ -1,6 +1,11 @@
 {
   "name": "@uncutsql/typescript",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "libs/typescript"
+  },
   "files": [
     "dist"
   ],

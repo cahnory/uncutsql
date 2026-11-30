@@ -3,6 +3,11 @@
   "displayName": "UncutSQL",
   "version": "0.1.0",
   "description": "Schema diagnostics, Outline and foreign key navigation for UncutSQL, from the project's configured dialect.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "apps/vscode"
+  },
   "publisher": "uncutsql",
   "files": [
     "dist"

@@ -2,6 +2,11 @@
   "name": "uncutsql",
   "version": "0.1.0",
   "description": "SQLite configuration preset and package guide for UncutSQL.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "npm/uncutsql"
+  },
   "files": [
     "sqlite-config.json"
   ],

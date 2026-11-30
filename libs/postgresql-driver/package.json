@@ -1,6 +1,11 @@
 {
   "name": "@uncutsql/postgresql-driver",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "libs/postgresql-driver"
+  },
   "files": [
     "dist"
   ],
