@@ -7,8 +7,11 @@ Bidirectional MySQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 dependency. The `dialect` record is not exported yet: it is added with the lowering ADR, because the
 CLI would otherwise load a dialect that cannot produce a migration.
 
-The package is under construction. So far it provides the trivia codec, with the lexical layer
-of [ADR 0009, Decision 3](../../docs/adr-0009-mysql-schema-subset.md) to follow.
+The package is under construction. So far it provides the trivia codec and the lexical layer of
+[ADR 0009, Decision 3](../../docs/adr-0009-mysql-schema-subset.md) in `@uncutsql/mysql/tokens`.
+Names keep their source spelling and are written bare only when plain ASCII and not a MySQL 8.4
+keyword. The keyword list is checked against the server's `INFORMATION_SCHEMA.KEYWORDS` from
+DIA-10-7 on.
 
 ## Progress at a glance
 
@@ -18,7 +21,10 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
 - [x] 1. DIA-10-2, package scaffold and trivia: whitespace, `#` and `--` line comments and
       non-nesting `/* */` block comments. `/*!…*/` version comments and `/*+…*/` optimizer hints
       are committed errors.
-- [ ] 2. DIA-10-3, lexical layer: identifiers, keywords, strings, numbers and operators.
+- [x] 2. DIA-10-3, lexical layer: bare and backtick names, MySQL 8.4 keywords, `'…'` strings with
+      the default `sql_mode` escapes, numbers and the subset's operators. `"…"`, introducers,
+      hexadecimal and bit literals, variables, adjacent strings, digit- and `$`-leading names,
+      non-BMP names and the operators outside the subset are committed errors.
 - [ ] 3. DIA-10-4, type names and the charset table.
 - [ ] 4. DIA-10-5, expressions and the first assembly.
 - [ ] 5. DIA-10-6, CREATE DATABASE, CREATE TABLE and the schema document, with grammar conformance.

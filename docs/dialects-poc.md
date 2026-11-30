@@ -685,3 +685,27 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | Project      | Instantiations | Types | Check time |
 | ------------ | -------------: | ----: | ---------: |
 | `libs/mysql` |          6,586 | 4,292 |     0.13 s |
+
+### DIA-10-3: lexical layer
+
+**Files.** `src/lexer/{keywords,lexicon,identifier,strings,numbers,operators}.ts` and `src/codecs/lexical.ts` implement ADR 0009 Decision 3. All codecs have `R = never`. No code is copied from SQLite or PostgreSQL.
+
+**`./tokens` API.** `lexeme`, `keyword`, `punctuation` (`( ) , . ;`), `operator`, `stringValue`, `numberValue`, `identifier` (bare unless reserved, or backticked), `quotedName` (backticks only), `qualifiedName` (`name(.name)*` as a string array; any word after `.`), `mysqlNames(lexicon)` (the three name codecs of a lexicon, built from a private copy), `callee(name)` (a function name with `(` directly after it, written `name(`), `reservedKeywords`, `nonReservedKeywords`, `mysqlLexicon`, `copyLexicon`, `freezeLexicon` and the `MysqlLexicon` and `MysqlNames` types. The root entry point is unchanged.
+
+**Decisions.**
+
+- The token guard of `lexeme` rejects `"`, `@`, `$`, a non-BMP character, `N'`, `X'`, `B'`, `_word'` and the rejected operators at any token start, so each is a committed error in every position.
+- A digit-leading word in a name position runs the number scanner: a valid number fails uncommitted, so alternatives can read it as a number; `1abc`, `1e` and `0x1F` give the number scanner's committed error.
+- `0x` and `0b` get their own message only in lower case, as MySQL reads them; `0X1` is a digit-leading name.
+- `_utf8mb4 'x'` with a space before the string is not detected as an introducer: the name is read and the next rule fails on the string.
+- `callee` reports trivia between the name and `(` as a committed error at the end of the name.
+- No grammar position needs a per-position exclusion set yet; `mysqlNames` excludes the reserved set from `identifier` and nothing from `memberIdentifier`. DIA-10-5 adds sets where its rules become ambiguous.
+- The keyword arrays were written from the MySQL 8.4 manual without access to a server or the page in this session: 8.4's additions (`QUALIFY` and `TABLESAMPLE` reserved; `AUTO`, `BERNOULLI`, `GTIDS`, `LOG`, `MANUAL`, `PARALLEL`, `PARSE_TREE`, `S3`) are included, and 8.4's removed `MASTER_*` options are excluded, including `MASTER_BIND` and `MASTER_SSL_VERIFY_SERVER_CERT`. DIA-10-7's native test against `INFORMATION_SCHEMA.KEYWORDS` is the check.
+
+**Tests.** `tests/lexical.test.ts`, 31 tests; the package has 64, all passing.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations | Types | Check time |
+| ------------ | -------------: | ----: | ---------: |
+| `libs/mysql` |          8,647 | 5,632 |     0.16 s |
