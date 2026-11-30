@@ -11,7 +11,9 @@ import pg from "pg";
 
 import { document } from "@uncutsql/codec";
 
+import { typeNames } from "../src/codecs/type-name.ts";
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
@@ -335,7 +337,40 @@ native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary
 });
 
 // ---------------------------------------------------------------------------
-// 6. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
+// 6. Cast table (ADR 0004 Decision 7, item 4): `casts.ts` equals `pg_cast` (contexts `i` and `a`)
+// restricted to the closed type list.
+
+native(
+  "casts.ts equals pg_cast's implicit and assignment casts over the closed type list",
+  async () => {
+    const names = typeNames.filter((name) => name !== "float");
+    const rows = await server.withDatabase(
+      async (client) =>
+        (
+          await client.query<{ context: string; source: string; target: string }>(
+            `SELECT format_type(castsource, NULL) AS source, format_type(casttarget, NULL) AS target,
+            castcontext AS context
+          FROM pg_cast
+          WHERE castcontext IN ('i', 'a')
+            AND format_type(castsource, NULL) = ANY($1) AND format_type(casttarget, NULL) = ANY($1)`,
+            [names],
+          )
+        ).rows,
+    );
+    const key = ([source, target]: readonly [string, string, string]) => `${source}→${target}`;
+    const byKey = (
+      left: readonly [string, string, string],
+      right: readonly [string, string, string],
+    ) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0);
+    assert.deepEqual(
+      rows.map((row) => [row.source, row.target, row.context] as const).toSorted(byKey),
+      casts.map((item) => [...item] as const).toSorted(byKey),
+    );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// 7. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
 migrationTests(
   native,

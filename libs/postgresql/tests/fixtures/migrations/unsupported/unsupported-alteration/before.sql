@@ -1,1 +1,1 @@
-CREATE TABLE t (a integer);
+CREATE TABLE t (a integer, b integer);

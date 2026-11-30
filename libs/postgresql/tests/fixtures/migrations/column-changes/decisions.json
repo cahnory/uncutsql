@@ -1,0 +1,4 @@
+{
+  "public.account.nickname": { "action": "rename", "target": "handle" },
+  "public.account.legacy": { "action": "drop" }
+}

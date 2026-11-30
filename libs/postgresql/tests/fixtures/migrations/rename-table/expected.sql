@@ -1,0 +1,11 @@
+BEGIN;
+DROP VIEW public.item_names;
+ALTER TABLE public.item RENAME TO product;
+ALTER TABLE public.product RENAME CONSTRAINT item_pkey TO product_pkey;
+ALTER TABLE public.product RENAME CONSTRAINT item_name_key TO product_name_key;
+ALTER TABLE public.product RENAME CONSTRAINT item_name_check TO product_name_check;
+ALTER TABLE public.product RENAME CONSTRAINT item_parent_fkey TO product_parent_fkey;
+ALTER TABLE public.product RENAME CONSTRAINT item_id_not_null TO product_id_not_null;
+ALTER TABLE public.product RENAME CONSTRAINT item_name_not_null TO product_name_not_null;
+CREATE VIEW public.item_names AS SELECT name FROM public.product;
+COMMIT;

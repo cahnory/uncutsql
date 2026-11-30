@@ -1,2 +1,1 @@
-CREATE TABLE t (a integer NOT NULL, b text);
-CREATE INDEX t_a ON t (a);
+CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b integer UNIQUE);

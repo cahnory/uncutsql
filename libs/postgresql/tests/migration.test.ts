@@ -20,7 +20,9 @@ import {
   typeName,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
+import { castable, lossless } from "../src/migration/casts.ts";
 import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.url);
 
@@ -77,14 +79,18 @@ test("every diagnostic of this slice has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
   assert.deepEqual([...codes].toSorted(), [
     "DerivedNameCollision",
+    "GeneratedDependency",
     "PredefinedNamespace",
     "ReservedName",
     "RetainedForeignKey",
     "UnsupportedAlteration",
+    "UnsupportedColumnOrder",
+    "UnsupportedColumnPosition",
     "UnsupportedNamespace",
     "UnsupportedNamespaceChange",
     "UnsupportedTableOption",
     "UnsupportedTrigger",
+    "UnsupportedTypeChange",
     "ViewCycle",
     "ViewReferencesMissingRelation",
   ]);
@@ -256,6 +262,158 @@ test("a replaced view is dropped and created, with the views that read it", () =
     "CREATE VIEW public.w AS SELECT a FROM public.v;",
   ]);
   assert.doesNotMatch(sql, /CREATE OR REPLACE/);
+});
+
+// ---------------------------------------------------------------------------
+// Surviving tables: renames (phase 8) and column work (phase 9).
+
+const resolvedCase = (beforeSql: string, afterSql: string, resolutions: Resolutions) => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  const plan = Effect.runSync(
+    lowerMigration(upMigration(before, after, resolutions), before, after),
+  );
+  return { plan, sql: Effect.runSync(encodeMigration(plan)) };
+};
+
+test("phase 8 renames tables, then columns, then derived constraint names", () => {
+  const { sql } = resolvedCase(
+    `CREATE TABLE a (id integer PRIMARY KEY, x text UNIQUE CHECK (x <> ''));
+     CREATE TABLE b (y integer NOT NULL, CONSTRAINT own CHECK (y > 0))`,
+    `CREATE TABLE c (id integer PRIMARY KEY, x text UNIQUE CHECK (x <> ''));
+     CREATE TABLE b (z integer NOT NULL, CONSTRAINT own CHECK (z > 0))`,
+    {
+      "public.a": { action: "rename", target: "c" },
+      "public.b.y": { action: "rename", target: "z" },
+    },
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.a RENAME TO c;",
+    "ALTER TABLE public.b RENAME COLUMN y TO z;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_pkey TO c_pkey;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_x_key TO c_x_key;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_x_check TO c_x_check;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_id_not_null TO c_id_not_null;",
+    "ALTER TABLE public.b RENAME CONSTRAINT b_y_not_null TO b_z_not_null;",
+  ]);
+});
+
+test("phase 9 per table: drop, add in position order, then type, collation, NOT NULL, default", () => {
+  const { plan, sql } = resolvedCase(
+    `CREATE TABLE t (a integer, b text, c text, d integer DEFAULT 1, gone integer);
+     CREATE TABLE u (k integer PRIMARY KEY)`,
+    `CREATE TABLE t (a bigint, b text COLLATE "C", c text NOT NULL, d integer, e integer NOT NULL,
+       f integer CONSTRAINT f_key UNIQUE REFERENCES u);
+     CREATE TABLE u (k integer PRIMARY KEY, l integer)`,
+    { "public.t.gone": { action: "drop" } },
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.t DROP COLUMN gone;",
+    "ALTER TABLE public.t ADD COLUMN e INTEGER CONSTRAINT t_e_not_null NOT NULL;",
+    "ALTER TABLE public.t ADD COLUMN f INTEGER CONSTRAINT f_key UNIQUE;",
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT;",
+    'ALTER TABLE public.t ALTER COLUMN b TYPE TEXT COLLATE "C";',
+    "ALTER TABLE public.t ALTER COLUMN c SET NOT NULL;",
+    "ALTER TABLE public.t ALTER COLUMN d DROP DEFAULT;",
+    "ALTER TABLE public.u ADD COLUMN l INTEGER;",
+    "ALTER TABLE public.t ADD CONSTRAINT t_f_fkey FOREIGN KEY (f) REFERENCES public.u (k);",
+  ]);
+  assert.deepEqual(
+    plan.warnings.map((item) => [item.code, item.column]),
+    [
+      ["ColumnDataLoss", "gone"],
+      ["RowsMayFail", "e"],
+      ["RowsMayFail", "c"],
+    ],
+  );
+});
+
+test("phases 3 to 6 drop the views, indexes and constraints that use a dropped column", () => {
+  const { sql } = resolvedCase(
+    `CREATE TABLE p (id integer PRIMARY KEY);
+     CREATE TABLE t (a integer, b integer CHECK (b > 0) REFERENCES p, UNIQUE (a, b));
+     CREATE INDEX t_b ON t (b); CREATE VIEW v AS SELECT b FROM t`,
+    "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (a integer)",
+    { "public.t.b": { action: "drop" }, "public.v": { action: "drop" } },
+  );
+  assertOrder(sql, [
+    "DROP VIEW public.v",
+    "DROP INDEX public.t_b",
+    "ALTER TABLE public.t DROP CONSTRAINT t_b_fkey",
+    "ALTER TABLE public.t DROP CONSTRAINT t_a_b_key",
+    "ALTER TABLE public.t DROP COLUMN b",
+  ]);
+  assertOrder(sql, [
+    "ALTER TABLE public.t DROP CONSTRAINT t_b_check",
+    "ALTER TABLE public.t DROP COLUMN b",
+  ]);
+});
+
+test("retyping a key drops its foreign keys in phase 5 and adds them back in phase 11", () => {
+  const sql = sqlOf(
+    `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (p integer REFERENCES p);
+     CREATE VIEW v AS SELECT id FROM p`,
+    `CREATE TABLE p (id bigint PRIMARY KEY); CREATE TABLE c (p integer REFERENCES p);
+     CREATE VIEW v AS SELECT id FROM p`,
+  );
+  assert.deepEqual(statements(sql), [
+    "DROP VIEW public.v;",
+    "ALTER TABLE public.c DROP CONSTRAINT c_p_fkey;",
+    "ALTER TABLE public.p ALTER COLUMN id TYPE BIGINT;",
+    "ALTER TABLE public.c ADD CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES public.p (id);",
+    "CREATE VIEW public.v AS SELECT id FROM public.p;",
+  ]);
+});
+
+test("narrowing type changes warn, and a collation removal writes COLLATE default", () => {
+  const before = 'CREATE TABLE t (a bigint, b varchar(10), c numeric(10, 2), d text COLLATE "C")';
+  const after = "CREATE TABLE t (a integer, b varchar(20), c numeric(12, 2), d text)";
+  const plan = planOf(before, after);
+  assert.deepEqual(
+    plan.warnings.map((item) => [item.code, item.column]),
+    [["TypeConversion", "a"]],
+  );
+  assert.match(
+    Effect.runSync(encodeMigration(plan)),
+    /ALTER COLUMN d TYPE TEXT COLLATE "default";/,
+  );
+});
+
+test("an index equal modulo column renames is kept", () => {
+  const { sql } = resolvedCase(
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t (a) WHERE a > 0",
+    "CREATE TABLE t (b integer); CREATE INDEX i ON t (b) WHERE b > 0",
+    { "public.t.a": { action: "rename", target: "b" } },
+  );
+  assert.deepEqual(statements(sql), ["ALTER TABLE public.t RENAME COLUMN a TO b;"]);
+});
+
+test("names of DEFAULT and NULL only change nothing", () => {
+  assert.equal(
+    sqlOf(
+      "CREATE TABLE t (a integer CONSTRAINT d DEFAULT 1 CONSTRAINT n NULL)",
+      "CREATE TABLE t (a integer CONSTRAINT e DEFAULT 1 CONSTRAINT m NULL)",
+    ),
+    "",
+  );
+});
+
+test("the cast table allows assignment casts and array element casts only", () => {
+  assert.ok(castable({ name: "integer" }, { name: "bigint" }));
+  assert.ok(castable({ name: "bigint" }, { name: "integer" }));
+  assert.ok(castable({ dimensions: 1, name: "integer" }, { dimensions: 1, name: "numeric" }));
+  assert.ok(castable({ modifiers: [5], name: "character varying" }, { name: "character varying" }));
+  assert.ok(!castable({ name: "text" }, { name: "integer" }));
+  assert.ok(!castable({ name: "integer" }, { dimensions: 1, name: "integer" }));
+  assert.ok(lossless({ name: "integer" }, { name: "bigint" }));
+  assert.ok(!lossless({ name: "bigint" }, { name: "integer" }));
+  assert.ok(!lossless({ name: "text" }, { modifiers: [5], name: "character varying" }));
+  assert.ok(
+    !lossless(
+      { name: "timestamp without time zone" },
+      { modifiers: [0], name: "timestamp without time zone" },
+    ),
+  );
 });
 
 // ---------------------------------------------------------------------------

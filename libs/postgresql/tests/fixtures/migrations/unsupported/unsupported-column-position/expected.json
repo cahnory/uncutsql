@@ -1,0 +1,7 @@
+[
+  {
+    "code": "UnsupportedColumnPosition",
+    "column": "b",
+    "table": { "name": "t", "schema": "public" }
+  }
+]

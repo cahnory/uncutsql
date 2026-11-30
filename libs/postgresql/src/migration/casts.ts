@@ -1,0 +1,153 @@
+import type { DataType, DataTypeName } from "../model/data-type.ts";
+
+/*
+ * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast` between the types of
+ * the closed type list (ADR 0003 Decision 3), by `format_type` name. Self-casts are the length
+ * coercions of types with modifiers. Automatic I/O conversion casts, which `pg_cast` does not
+ * list, are left out. A native test asserts that this table equals `pg_cast` (ADR 0004
+ * Decision 7, item 4). `ALTER COLUMN TYPE` without `USING` applies these casts (Decision 1).
+ */
+
+export type CastContext = "a" | "i";
+
+/** `[source, target, context]`, sorted by source then target. */
+export const casts: readonly (readonly [DataTypeName, DataTypeName, CastContext])[] = [
+  ["bigint", "double precision", "i"],
+  ["bigint", "integer", "a"],
+  ["bigint", "numeric", "i"],
+  ["bigint", "real", "i"],
+  ["bigint", "smallint", "a"],
+  ["boolean", "character", "a"],
+  ["boolean", "character varying", "a"],
+  ["boolean", "text", "a"],
+  ["character", "character", "i"],
+  ["character", "character varying", "i"],
+  ["character", "text", "i"],
+  ["character varying", "character", "i"],
+  ["character varying", "character varying", "i"],
+  ["character varying", "text", "i"],
+  ["date", "timestamp with time zone", "i"],
+  ["date", "timestamp without time zone", "i"],
+  ["double precision", "bigint", "a"],
+  ["double precision", "integer", "a"],
+  ["double precision", "numeric", "a"],
+  ["double precision", "real", "a"],
+  ["double precision", "smallint", "a"],
+  ["integer", "bigint", "i"],
+  ["integer", "double precision", "i"],
+  ["integer", "numeric", "i"],
+  ["integer", "real", "i"],
+  ["integer", "smallint", "a"],
+  ["interval", "interval", "i"],
+  ["interval", "time without time zone", "a"],
+  ["json", "jsonb", "a"],
+  ["jsonb", "json", "a"],
+  ["numeric", "bigint", "a"],
+  ["numeric", "double precision", "i"],
+  ["numeric", "integer", "a"],
+  ["numeric", "numeric", "i"],
+  ["numeric", "real", "i"],
+  ["numeric", "smallint", "a"],
+  ["real", "bigint", "a"],
+  ["real", "double precision", "i"],
+  ["real", "integer", "a"],
+  ["real", "numeric", "a"],
+  ["real", "smallint", "a"],
+  ["smallint", "bigint", "i"],
+  ["smallint", "double precision", "i"],
+  ["smallint", "integer", "i"],
+  ["smallint", "numeric", "i"],
+  ["smallint", "real", "i"],
+  ["text", "character", "i"],
+  ["text", "character varying", "i"],
+  ["time with time zone", "time with time zone", "i"],
+  ["time with time zone", "time without time zone", "a"],
+  ["time without time zone", "interval", "i"],
+  ["time without time zone", "time with time zone", "i"],
+  ["time without time zone", "time without time zone", "i"],
+  ["timestamp with time zone", "date", "a"],
+  ["timestamp with time zone", "time with time zone", "a"],
+  ["timestamp with time zone", "time without time zone", "a"],
+  ["timestamp with time zone", "timestamp with time zone", "i"],
+  ["timestamp with time zone", "timestamp without time zone", "a"],
+  ["timestamp without time zone", "date", "a"],
+  ["timestamp without time zone", "time without time zone", "a"],
+  ["timestamp without time zone", "timestamp with time zone", "i"],
+  ["timestamp without time zone", "timestamp without time zone", "i"],
+];
+
+const castKeys = new Set(casts.map(([source, target]) => `${source}→${target}`));
+
+/** Whether PostgreSQL 18 has an implicit or assignment cast from `source` to `target`. */
+export const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
+  castKeys.has(`${source}→${target}`);
+
+/**
+ * Whether `ALTER COLUMN TYPE` without `USING` can retype `before` to `after`: the same array
+ * dimension count, and either the same base name (only modifiers change) or an implicit or
+ * assignment cast between the base types, which arrays apply per element.
+ */
+export const castable = (before: DataType, after: DataType): boolean =>
+  (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
+  (before.name === after.name || hasAssignmentCast(before.name, after.name));
+
+/** Types whose every value the target type holds exactly, by base name. */
+const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
+  bigint: ["numeric"],
+  "character varying": ["text"],
+  date: ["timestamp without time zone"],
+  integer: ["bigint", "numeric", "double precision"],
+  jsonb: ["json"],
+  real: ["double precision"],
+  smallint: ["integer", "bigint", "numeric", "real", "double precision"],
+  text: ["character varying"],
+};
+
+/** The length of a character type, `undefined` when unbounded. */
+const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
+
+/** The fractional-second precision of a time type, 6 when absent. */
+const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
+
+/**
+ * Whether a castable change keeps every value exactly. Anything not known to be lossless is
+ * narrowing and gets a `TypeConversion` warning (conservative).
+ */
+export const lossless = (before: DataType, after: DataType): boolean => {
+  if (before.name === after.name) {
+    switch (before.name) {
+      case "character varying":
+      case "character": {
+        const target = lengthOf(after);
+        const source = lengthOf(before);
+        return target === undefined || (source !== undefined && target >= source);
+      }
+      case "numeric": {
+        if (after.modifiers === undefined) {
+          return true;
+        }
+        if (before.modifiers === undefined) {
+          return false;
+        }
+        const [precision, scale] = before.modifiers as readonly [number, number];
+        const [targetPrecision, targetScale] = after.modifiers as readonly [number, number];
+        return targetScale >= scale && targetPrecision - targetScale >= precision - scale;
+      }
+      case "time without time zone":
+      case "time with time zone":
+      case "timestamp without time zone":
+      case "timestamp with time zone":
+      case "interval":
+        return precisionOf(after) >= precisionOf(before);
+      default:
+        return true;
+    }
+  }
+  if (!(wideningTargets[before.name] ?? []).includes(after.name)) {
+    return false;
+  }
+  if (after.name === "numeric") {
+    return after.modifiers === undefined;
+  }
+  return after.name !== "character varying" || lengthOf(after) === undefined;
+};
