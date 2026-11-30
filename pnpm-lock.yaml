@@ -218,6 +218,9 @@ importers:
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
+      '@uncutsql/mysql':
+        specifier: workspace:*
+        version: link:../../libs/mysql
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql

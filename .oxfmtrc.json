@@ -1,6 +1,7 @@
 {
   "ignorePatterns": [
     "**/dist/**",
+    "apps/demo/examples/codegen-mysql/generated/**",
     "apps/demo/examples/codegen-postgresql/generated/**",
     "pnpm-lock.yaml"
   ],

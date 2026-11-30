@@ -1092,3 +1092,24 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         68,993 | 45,067 |     0.97 s |
+
+### DIA-10-23: codegen demo and closure
+
+**Files.** `apps/demo/examples/codegen-mysql/` (config, the Decision 6 schema in `schema/accounts.uncut.sql` and `schema/orders.uncut.sql`, checked-in `generated/database.ts` and `generated/models.ts`, type-only `queries.ts` and `effect-sql.ts`), `apps/demo/tests/codegen-mysql.test.ts`, `apps/demo/package.json` (`@uncutsql/mysql` dev dependency) and `pnpm-lock.yaml`, the `## MySQL` section of `docs/codegen.md`.
+
+**Outputs.** They match the Decision 6 outline with no resolver deviation. Canonical ids are `["column",null,null,null,"accounts","id"]` and `["column",null,null,null,"orders","id"]`. `Accounts.id` and `Orders.id` are `Schema.optionalKey` of their brand on insert, `display_name` is `Schema.optionalKey(Schema.Never)` on insert and update, `active` is `Schema.Number`, and `total` is `Schema.String`. Codegen warns `mysql.view.unsupported` for `` `order_totals` `` and omits it. `queries.ts` uses no `RETURNING`, which MySQL lacks.
+
+**Proofs of invariant 9.** The DIA-10-13 commit is `62758ac` (ADR 0011).
+
+1. `git diff --stat 62758ac..HEAD -- libs/core/src/semantic.ts libs/typescript libs/generator-kysely libs/generator-effect` is empty, as is the working-tree diff of those paths.
+2. `node scripts/check-codegen-boundaries.ts` exits 0 with no output.
+3. `rg -il 'mysql|mariadb|auto_increment|tinyint|mediumint|unsigned|utf8mb' libs/typescript/src libs/generator-kysely/src libs/generator-effect/src` finds nothing.
+4. `git diff --stat 62758ac..HEAD -- apps/demo/examples/codegen/generated apps/demo/examples/codegen-postgresql/generated` is empty, and `tests/codegen.test.ts`, `tests/codegen-postgresql.test.ts` and `tests/codegen-mysql.test.ts` in `apps/demo` pass, each running `codegen --check`.
+
+**Commands.** `pnpm --filter @uncutsql/demo exec node --test tests/codegen-mysql.test.ts tests/codegen-postgresql.test.ts tests/codegen.test.ts`.
+
+**Type cost.** Command as in DIA-10-2. No `libs/mysql` source changed.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         68,993 | 45,067 |     0.91 s |

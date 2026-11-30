@@ -128,6 +128,9 @@ Decision 8.
 - [x] 4. DIA-10-22, dialect wiring: the `dialect` record carries `resolveSemanticSchema` as a required
       member, and the CLI reaches it by path in a test
       ([record](../../docs/dialects-poc.md#dia-10-22-dialect-wiring)).
+- [x] 5. DIA-10-23, demo and closure: `apps/demo/examples/codegen-mysql` generates Kysely types
+      and Effect SQL models with the unchanged mapper and generators, and the four invariant-9
+      proofs hold ([record](../../docs/dialects-poc.md#dia-10-23-codegen-demo-and-closure)).
 
 ## Dialect record
 

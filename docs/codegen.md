@@ -117,6 +117,25 @@ Set `"dialect": "@uncutsql/postgresql"` to generate from a PostgreSQL schema. Th
 
 node-postgres returns `bigint` (`int8`) as a string, so use `integer` keys with the default `number` profile, or add a column override. `json`, arrays and `interval` also need column overrides. Generated table keys are unqualified, so they are correct only when each table resolves through the connection's `search_path`. Tables outside `public` produce a `postgresql.relation.search-path` warning. The [PostgreSQL example](../apps/demo/examples/codegen-postgresql/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables and a view.
 
+## MySQL
+
+Set `"dialect": "@uncutsql/mysql"` to generate from a MySQL 8.4 schema. The mapper and generators are the same. For `mysql2` defaults, which read `TINYINT(1)` as a number and `DECIMAL` as a string, add these `types.byKind` entries to the mapper's `options`:
+
+```json
+{
+  "types": {
+    "byKind": {
+      "boolean": { "value": "number" },
+      "date": { "value": "Date" },
+      "decimal": { "value": "string" },
+      "timestamp": { "value": "Date" }
+    }
+  }
+}
+```
+
+Use `"boolean"` instead if your driver casts `TINYINT(1)` to booleans. The facts assume the server defaults that the migration driver asserts: `sql_mode` `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` and `explicit_defaults_for_timestamp = ON`. Connect your application with the same settings, otherwise it can store zero dates or clipped numbers. `mysql2` returns `bigint` and `bigint unsigned` as imprecise numbers unless `supportBigNumbers` is set. Set it and match its representation with `"runtime": "bigint"` or a column override. `time` and `json` also need column overrides. A `TIMESTAMP` column ends in 2038, so its `CURRENT_TIMESTAMP` default stops working then. Generated table keys are unqualified, so a relation qualified with a database produces a `mysql.relation.default-database` warning: connect with that database as the default, or keep relations used by generated code unqualified. The [MySQL example](../apps/demo/examples/codegen-mysql/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables and a view.
+
 ## Diagnostics and CI
 
 Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.
