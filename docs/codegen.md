@@ -98,6 +98,25 @@ Each selected mapper profile runs once, even when several generators use it. Map
 
 Mapper settings take precedence in this order, from lowest to highest: built-in defaults, runtime profile, profile-wide options, qualified column overrides. For example, set the mapper's `options` to `{ "branding": false }` for plain keys. A scoped brand override can supply a stable key across schema renames. Explicit type overrides can select different representations for reads, inserts and updates. The mapper preserves DB nullability, required inputs, computed-column write restrictions and permissions. A nullable FK admits null separately from its non-null brand. Kysely treats a nullable insert as omittable, so the generator reports an error if the mapped contract requires a nullable field on every insert. See the [mapper options and runtime assumptions](../libs/typescript/README.md) and [Kysely operation encodings](../libs/generator-kysely/README.md).
 
+## PostgreSQL
+
+Set `"dialect": "@uncutsql/postgresql"` to generate from a PostgreSQL schema. The mapper and generators are the same. Match the mapper profile to your driver's representations. For node-postgres defaults, add these `types.byKind` entries to the mapper's `options`:
+
+```json
+{
+  "types": {
+    "byKind": {
+      "boolean": { "value": "boolean" },
+      "date": { "value": "Date" },
+      "decimal": { "value": "string" },
+      "timestamp": { "value": "Date" }
+    }
+  }
+}
+```
+
+node-postgres returns `bigint` (`int8`) as a string, so use `integer` keys with the default `number` profile, or add a column override. `json`, arrays and `interval` also need column overrides. Generated table keys are unqualified, so they are correct only when each table resolves through the connection's `search_path`. Tables outside `public` produce a `postgresql.relation.search-path` warning. The [PostgreSQL example](../apps/demo/examples/codegen-postgresql/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables and a view.
+
 ## Diagnostics and CI
 
 Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.

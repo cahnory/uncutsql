@@ -6,7 +6,7 @@
     "builtin": true,
     "node": true
   },
-  "ignorePatterns": ["**/dist/**"],
+  "ignorePatterns": ["**/dist/**", "apps/demo/examples/codegen-postgresql/generated/**"],
   "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.mjs"],
   "plugins": ["import", "oxc", "typescript", "unicorn"],
   "rules": {
