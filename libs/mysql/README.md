@@ -107,6 +107,10 @@ Decision 10.
       `ConstraintRecreated`, and `IncompatibleForeignKey`. Drop guards are the first
       statements. `UnsupportedAlteration` is gone, and the package exports `dialect`
       ([record](../../docs/dialects-poc.md#dia-10-18-constraints-drop-guards-and-the-dialect-record)).
+- [x] 5. DIA-10-30, closure (ADR 0010 slice 10): the four greps are empty (core has no `mysql`,
+      `charset` or `collation` token; `libs/mysql/src` imports no client; `libs/mysql` has no
+      `mariadb`; the CLI names no MySQL package), and the native suites pass
+      ([record](../../docs/dialects-poc.md#dia-10-30-closure)).
 
 Semantic resolution follows the slices of [ADR 0011](../../docs/adr-0011-mysql-semantic-resolution.md)
 Decision 8.

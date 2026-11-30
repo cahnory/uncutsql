@@ -1179,6 +1179,35 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | ----------- | -------------: | -----: | ---------: |
 | `apps/demo` |        168,310 | 74,456 |     2.13 s |
 
+### DIA-10-30: closure
+
+**Files.** Documentation only: `ROADMAP.dialects.md`, `docs/architecture.md`, `libs/mysql/README.md`, `docs/dialects-poc.md`. No source, test or package file changed. Core and the CLI are unchanged apart from the `supportsDropGuards` doc comment (DIA-10-18).
+
+**Greps (ADR 0010 slice 10).** All four are empty:
+
+- `rg -i "mysql|charset|collation" libs/core/src`
+- `rg -n "mysql2" libs/mysql/src`
+- `rg -i "mariadb" libs/mysql`
+- `rg -n "@uncutsql/mysql|@uncutsql/mysql-driver|mysql2" libs/cli/package.json`
+
+**Native timings.** Run with `UNCUTSQL_MYSQL` unset (the embedded MySQL 8.4.13.1 server), from the repository root:
+
+| Suite                                      | Tests | Wall time |
+| ------------------------------------------ | ----: | --------: |
+| `libs/mysql` `tests/native.test.ts`        |   175 |    11.6 s |
+| `libs/mysql-driver` `tests/native.test.ts` |    73 |    15.5 s |
+| `apps/demo` `tests/mysql.test.ts`          |     2 |    10.0 s |
+
+Each runs as `pnpm --dir <package> exec node --test --test-reporter=../../scripts/test-reporter.ts <file>` (`apps/demo` uses `../../scripts/…` likewise).
+
+**Commands.** `npx tsc --noEmit -p libs/mysql/tsconfig.json --extendedDiagnostics` (type cost below).
+
+**Type cost.**
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         69,330 | 45,497 |     0.96 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types

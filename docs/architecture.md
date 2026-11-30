@@ -491,11 +491,15 @@ service as the default when no dialect is configured. The contract, the loading 
 PostgreSQL service are recorded in
 [ADR 0006](adr-0006-language-service-dialect-selection.md).
 
-The MySQL schema subset (`libs/mysql`, DIA-10) follows
-[ADR 0009](adr-0009-mysql-schema-subset.md): MySQL 8.4 syntax with its own lexer, databases as
-namespaces of the shared model, charsets and collations in the existing schema value fields, and
-no dialect record until lowering exists. Lowering, implicit DDL commits, the driver and semantic
-resolution are left to follow-up ADRs.
+The MySQL 8.4 subset (`libs/mysql`) follows [ADR 0009](adr-0009-mysql-schema-subset.md): its own
+lexer, databases as namespaces of the shared model, and charsets and collations in the existing
+model fields. Its `dialect` record follows [ADR 0010](adr-0010-mysql-migrations-and-driver.md): it
+lowers procedures with explicit derived constraint and supporting-index names, one `ALTER TABLE`
+per table, `CHECK`-based drop guards, and no transaction envelope. Semantic resolution into the
+unchanged vocabulary is recorded in [ADR 0011](adr-0011-mysql-semantic-resolution.md). Execution
+with per-statement progress and resumption is in `@uncutsql/mysql-driver` (see Migration
+execution). `libs/mysql` imports no driver; core gained only the `supportsDropGuards` doc comment;
+there is no `languageService` yet.
 
 ## Consumer-owned wiring
 
