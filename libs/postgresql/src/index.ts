@@ -31,6 +31,7 @@ export type {
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export { dialect } from "./dialect.ts";
+export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { canonicalDatabaseSchema } from "./migration/canonical.ts";
 export { encodeMigration } from "./migration/encode.ts";
 export { lowerMigration } from "./migration/lower.ts";

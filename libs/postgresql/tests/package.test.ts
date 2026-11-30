@@ -44,6 +44,13 @@ test("the root entry point imports through its package name", async () => {
   assert.equal(typeof root.skipPostgresTrivia, "function");
 });
 
+test("the root entry point exports resolveSemanticSchema", async () => {
+  const root = await import("@uncutsql/postgresql");
+  const { resolveSemanticSchema } = await import("../src/semantic/schema.ts");
+  assert.equal(typeof root.resolveSemanticSchema, "function");
+  assert.equal(root.resolveSemanticSchema, resolveSemanticSchema);
+});
+
 test("the dialect record has the members of ADR 0004 Decision 6", async () => {
   const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
     await import("@uncutsql/postgresql");
