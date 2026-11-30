@@ -1046,3 +1046,19 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         67,028 | 42,735 |     0.97 s |
+
+### DIA-10-20: column facts
+
+**Files.** `libs/mysql/src/semantic/columns.ts` (`resolveTableColumns`, `nonNullKeywordDefaults`, `nonNullFunctionDefaults`), `tests/semantic-columns.test.ts`, `tests/native.test.ts` (section 10, probes 6 to 13) and `tests/native/semantic.ts`. The resolver is not exported yet.
+
+**Rules.** ADR 0011 Decision 2 as amended: `AUTO_INCREMENT` gives `readNullable` `known(false)` and update `explicitNull` `rejected`, whatever the declaration. The fact is derived by the resolver; `toDatabaseSchema` and the model are unchanged.
+
+**Native.** On MySQL 8.4.13.1 probes 6 to 13 pass; `semantic-columns.test.ts` and `native.test.ts` run 190 tests with none failing. Probe 6 records where each non-fitting counterpart fails: at `CREATE TABLE`, except `tinyint DEFAULT (300)`, which fails at insert. Probe 10 first contradicted the original Decision 2: an `AUTO_INCREMENT` column declared without NOT NULL (or with `NULL`) has `IS_NULLABLE` `NO`, and updating it to NULL fails. ADR 0011 was amended accordingly.
+
+**Commands.** `pnpm --filter @uncutsql/mysql check:types`; `pnpm --filter @uncutsql/mysql exec node --test tests/semantic-columns.test.ts tests/native.test.ts`.
+
+**Type cost.** Command as in DIA-10-2: `tsc --noEmit -p libs/mysql/tsconfig.json --extendedDiagnostics`.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         68,285 | 44,165 |     0.94 s |

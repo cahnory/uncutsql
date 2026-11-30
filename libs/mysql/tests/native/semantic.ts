@@ -93,3 +93,88 @@ export const yearFits: readonly (readonly [string | number, string])[] = [
 ];
 export const yearRefusals: readonly string[] = ["1900"];
 export const zeroDateTypes: readonly string[] = ["date", "datetime", "timestamp"];
+
+// Native probes 6 to 13: the column facts of `src/semantic/columns.ts`.
+
+/** What omitting a column stores, or the statement that failed. */
+export type Omission =
+  | { readonly stored: string | null }
+  | { readonly failed: "create" | "insert" };
+
+/**
+ * Creates `probe (id int, v <definition>)`, inserts a row without `v`, reads `v` back as text and
+ * drops the table. A refusal is recorded as the failing statement.
+ */
+export const omit = async (client: Connection, definition: string): Promise<Omission> => {
+  try {
+    await client.query(`CREATE TABLE probe (id int, v ${definition})`);
+  } catch {
+    return { failed: "create" };
+  }
+  try {
+    await client.query("INSERT INTO probe (id) VALUES (1)");
+    const [rows] = await client.query<RowDataPacket[]>(
+      "SELECT CAST(v AS CHAR) AS value FROM probe",
+    );
+    const value = rows[0]?.["value"];
+    return { stored: value === null ? null : String(value) };
+  } catch {
+    return { failed: "insert" };
+  } finally {
+    await client.query("DROP TABLE probe");
+  }
+};
+
+/** Probe 6: one fitting default per row of the literal table, with the stored text. */
+export const usableLiterals: readonly (readonly [string, string])[] = [
+  ["tinyint NOT NULL DEFAULT -128", "-128"],
+  ["tinyint unsigned NOT NULL DEFAULT 255", "255"],
+  ["bigint unsigned NOT NULL DEFAULT 18446744073709551615", "18446744073709551615"],
+  ["int NOT NULL DEFAULT '0'", "0"],
+  ["int NOT NULL DEFAULT TRUE", "1"],
+  ["int NOT NULL DEFAULT (-5)", "-5"],
+  ["boolean NOT NULL DEFAULT 5", "5"],
+  ["decimal(5, 2) NOT NULL DEFAULT 999.99", "999.99"],
+  ["decimal(5, 2) NOT NULL DEFAULT '-999.99'", "-999.99"],
+  ["float NOT NULL DEFAULT 1.5", "1.5"],
+  ["double NOT NULL DEFAULT -2.5", "-2.5"],
+  ["year NOT NULL DEFAULT 2155", "2155"],
+  ["varchar(3) NOT NULL DEFAULT 'abc'", "abc"],
+  ["char(3) CHARACTER SET ascii NOT NULL DEFAULT 'abc'", "abc"],
+  ["varchar(1) CHARACTER SET utf8mb3 NOT NULL DEFAULT 'é'", "é"],
+  ["varchar(1) CHARACTER SET utf8mb4 NOT NULL DEFAULT '😀'", "😀"],
+  ["tinytext CHARACTER SET utf8mb4 NOT NULL DEFAULT ('😀')", "😀"],
+  ["text NOT NULL DEFAULT ('abc')", "abc"],
+  ["varbinary(3) NOT NULL DEFAULT 'abc'", "abc"],
+  ["binary(3) NOT NULL DEFAULT 'abc'", "abc"],
+  ["blob NOT NULL DEFAULT ('ab')", "ab"],
+  ["enum('a', 'b') NOT NULL DEFAULT 'b'", "b"],
+  ["set('a', 'b') NOT NULL DEFAULT 'a,b'", "a,b"],
+  ["set('a', 'b') NOT NULL DEFAULT ''", ""],
+  ["date NOT NULL DEFAULT '2024-02-29'", "2024-02-29"],
+  ["datetime(3) NOT NULL DEFAULT '9999-12-31 23:59:59.123'", "9999-12-31 23:59:59.123"],
+  ["timestamp NOT NULL DEFAULT '1970-01-02 00:00:00'", "1970-01-02 00:00:00"],
+  ["timestamp NOT NULL DEFAULT '2038-01-18 23:59:59'", "2038-01-18 23:59:59"],
+  ["time NOT NULL DEFAULT '-838:59:59'", "-838:59:59"],
+];
+
+/** Probe 6: the non-fitting counterparts, with the statement that refuses them. */
+export const unusableLiterals: readonly (readonly [string, "create" | "insert"])[] = [
+  ["tinyint NOT NULL DEFAULT 300", "create"],
+  ["tinyint NOT NULL DEFAULT (300)", "insert"],
+  ["varchar(3) NOT NULL DEFAULT 'abcd'", "create"],
+  ["enum('a') NOT NULL DEFAULT 'b'", "create"],
+  ["varchar(3) CHARACTER SET ascii NOT NULL DEFAULT 'é'", "create"],
+  ["date NOT NULL DEFAULT '2023-02-29'", "create"],
+];
+
+/** The column type each expression-default list applies to, in probe 7. */
+export const expressionDefaultTypes: Readonly<Record<string, string>> = {
+  char: "char(36)",
+  date: "date",
+  datetime: "datetime",
+  json: "json",
+  time: "time",
+  timestamp: "timestamp",
+  varchar: "varchar(36)",
+};

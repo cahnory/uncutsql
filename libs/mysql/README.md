@@ -116,6 +116,10 @@ Decision 8.
       `time` as `opaque` with `mysql.type.opaque`, invalid types with `mysql.type.invalid`), and
       native probes 1 to 5 pass. The resolver is not exported yet
       ([record](../../docs/dialects-poc.md#dia-10-19-semantic-column-types)).
+- [x] 2. DIA-10-20, column facts: `resolveTableColumns` gives nullability (`AUTO_INCREMENT`
+      implies NOT NULL), default kinds, usable defaults under the insert-time rule, write
+      policies, computed storage and `mysql.column.conflicting-generation`, and native probes 6
+      to 13 pass ([record](../../docs/dialects-poc.md#dia-10-20-column-facts)).
 
 ## Dialect record
 

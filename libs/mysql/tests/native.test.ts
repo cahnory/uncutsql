@@ -23,6 +23,11 @@ import {
   collationCharsets,
   defaultCollations,
 } from "../src/model/charsets.ts";
+import {
+  nonNullFunctionDefaults,
+  nonNullKeywordDefaults,
+  resolveTableColumns,
+} from "../src/semantic/columns.ts";
 import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
@@ -40,12 +45,16 @@ import {
   columnType,
   decimalFits,
   decimalRefusals,
+  expressionDefaultTypes,
   integerBounds,
   integerTypes,
+  omit,
   realRefusals,
   stepBeyond,
   store,
   timeFits,
+  unusableLiterals,
+  usableLiterals,
   yearFits,
   yearRefusals,
   zeroDateTypes,
@@ -949,3 +958,168 @@ native("semantic probe 5: TIME and YEAR bounds, and zero dates fail", async () =
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// 10. Semantic probes 6 to 13 (ADR 0011, Decision 7): the facts of `src/semantic/columns.ts`.
+
+/** The resolved omission of column `v` in the table `omit` creates. */
+const resolvedOmission = (definition: string) =>
+  resolveTableColumns(modelOf(`CREATE TABLE probe (id int, v ${definition})`).tables[0]!, [])
+    .columns[1]!.insert.omission;
+
+/** The rows of `probe`, ordered by `x`. */
+const probeRow = async (client: Connection, columns: string) => {
+  const [rows] = await client.query<RowDataPacket[]>(`SELECT ${columns} FROM probe ORDER BY x`);
+  return rows;
+};
+
+native("semantic probe 6: fitting literal defaults are stored, and counterparts fail", async () => {
+  await server.withDatabase(async (client) => {
+    for (const [definition, expected] of usableLiterals) {
+      assert.deepEqual(
+        resolvedOmission(definition),
+        { status: "known", value: "allowed" },
+        definition,
+      );
+      assert.deepEqual(await omit(client, definition), { stored: expected }, definition);
+    }
+    for (const [definition, failed] of unusableLiterals) {
+      assert.equal(resolvedOmission(definition).status, "conditional", definition);
+      assert.deepEqual(await omit(client, definition), { failed }, definition);
+    }
+  });
+});
+
+native(
+  "semantic probe 7: now needs the column's precision, and listed functions store a value",
+  async () => {
+    await server.withDatabase(async (client) => {
+      assert.deepEqual(await omit(client, "datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP"), {
+        failed: "create",
+      });
+      const definitions = [
+        "datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)",
+        "timestamp NOT NULL DEFAULT NOW()",
+        ...Object.entries(nonNullKeywordDefaults).flatMap(([name, functions]) =>
+          functions.map((item) => `${expressionDefaultTypes[name]} NOT NULL DEFAULT (${item})`),
+        ),
+        ...Object.entries(nonNullFunctionDefaults).flatMap(([name, functions]) =>
+          functions.map((item) => `${expressionDefaultTypes[name]} NOT NULL DEFAULT (${item}())`),
+        ),
+      ];
+      for (const definition of definitions) {
+        assert.deepEqual(
+          resolvedOmission(definition),
+          { status: "known", value: "allowed" },
+          definition,
+        );
+        const outcome = await omit(client, definition);
+        assert.ok("stored" in outcome && outcome.stored !== null, definition);
+      }
+    });
+  },
+);
+
+native(
+  "semantic probe 8: omission without a default fails on NOT NULL, stores NULL otherwise",
+  async () => {
+    await server.withDatabase(async (client) => {
+      assert.deepEqual(await omit(client, "int NOT NULL"), { failed: "insert" });
+      assert.deepEqual(await omit(client, "int"), { stored: null });
+      assert.deepEqual(await omit(client, "timestamp"), { stored: null });
+    });
+  },
+);
+
+native(
+  "semantic probes 9 and 10: AUTO_INCREMENT generates on omission and NULL; NULL updates fail",
+  async () => {
+    await server.withDatabase(async (client) => {
+      // Every AUTO_INCREMENT column is stored NOT NULL, even declared without NOT NULL or with
+      // NULL, which the resolver derives (ADR 0011 Decision 2 item 1).
+      for (const definition of [
+        "v int AUTO_INCREMENT PRIMARY KEY",
+        "v int AUTO_INCREMENT UNIQUE",
+        "v int NULL AUTO_INCREMENT, UNIQUE (v)",
+      ]) {
+        const create = `CREATE TABLE probe (${definition}, x int)`;
+        const resolved = resolveTableColumns(modelOf(create).tables[0]!, []).columns[0]!;
+        assert.deepEqual(resolved.readNullable, { status: "known", value: false }, definition);
+        assert.deepEqual(
+          resolved.update.explicitNull,
+          { status: "known", value: "rejected" },
+          definition,
+        );
+        await client.query(create);
+        const [nullable] = await client.query<RowDataPacket[]>(
+          `SELECT IS_NULLABLE AS value FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'probe' AND COLUMN_NAME = 'v'`,
+        );
+        assert.equal(nullable[0]?.["value"], "NO", definition);
+        const key = definition;
+        await client.query("INSERT INTO probe (x) VALUES (1)");
+        await client.query("INSERT INTO probe (v, x) VALUES (NULL, 2)");
+        await client.query("INSERT INTO probe (v, x) VALUES (10, 3)");
+        await client.query("UPDATE probe SET v = 20 WHERE x = 3");
+        assert.deepEqual(
+          (await probeRow(client, "CAST(v AS CHAR) AS v")).map((row) => row["v"]),
+          ["1", "2", "20"],
+          key,
+        );
+        // Probe 10.
+        await assert.rejects(client.query("UPDATE probe SET v = NULL WHERE x = 1"), Error, key);
+        await client.query("DROP TABLE probe");
+      }
+    });
+  },
+);
+
+native("semantic probe 11: generated columns refuse values, NULL and updates", async () => {
+  await server.withDatabase(async (client) => {
+    for (const storage of ["VIRTUAL", "STORED"]) {
+      await client.query(`CREATE TABLE probe (x int, v int AS (x + 1) ${storage})`);
+      await assert.rejects(client.query("INSERT INTO probe (x, v) VALUES (1, 5)"), Error, storage);
+      await assert.rejects(
+        client.query("INSERT INTO probe (x, v) VALUES (1, NULL)"),
+        Error,
+        storage,
+      );
+      await client.query("INSERT INTO probe (x) VALUES (1)");
+      await assert.rejects(client.query("UPDATE probe SET v = 3"), Error, storage);
+      await client.query("DROP TABLE probe");
+    }
+  });
+});
+
+native(
+  "semantic probe 12: ON UPDATE keeps an explicit value and refreshes an unset column",
+  async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(
+        `CREATE TABLE probe (x int, v datetime(6) NOT NULL
+          DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6))`,
+      );
+      await client.query("INSERT INTO probe (x) VALUES (1)");
+      await client.query("UPDATE probe SET x = 2, v = '2000-01-01 00:00:00'");
+      const value = async () => String((await probeRow(client, "CAST(v AS CHAR) AS v"))[0]?.["v"]);
+      assert.equal(await value(), "2000-01-01 00:00:00.000000");
+      await client.query("UPDATE probe SET x = 3");
+      assert.notEqual(await value(), "2000-01-01 00:00:00.000000");
+    });
+  },
+);
+
+native(
+  "semantic probe 13: AUTO_INCREMENT or a generated column with DEFAULT fails at CREATE TABLE",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const definition of [
+        "v int AUTO_INCREMENT DEFAULT 1 PRIMARY KEY",
+        "x int, v int GENERATED ALWAYS AS (x) VIRTUAL DEFAULT 1",
+        "x int, v int DEFAULT 1 GENERATED ALWAYS AS (x) STORED",
+      ]) {
+        await assert.rejects(client.query(`CREATE TABLE probe (${definition})`), Error, definition);
+      }
+    });
+  },
+);
