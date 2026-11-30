@@ -51,16 +51,17 @@ schema. Anything outside that subset is rejected with a file, line and column, n
 |                                              | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS |
 | -------------------------------------------- | -------------- | ------------- | ------------- |
 | Tables, indexes, views                       | ✓              | ✓             | ✓             |
-| Triggers                                     | ✓              | –             | –             |
+| Triggers                                     | ✓              | no            | no            |
 | Schemas / databases as namespaces            | `main`, `temp` | ✓             | ✓             |
 | Check, format, diff                          | ✓              | ✓             | ✓             |
 | Generate, apply and roll back migrations     | ✓              | ✓             | ✓             |
-| Adopt an existing database, extract, compact | ✓              | –             | –             |
+| Adopt an existing database, extract, compact | ✓              | not yet       | not yet       |
 | Kysely and Effect SQL code generation        | ✓              | ✓             | ✓             |
-| VS Code language support                     | ✓              | ✓             | –             |
+| VS Code language support                     | ✓              | ✓             | not yet       |
 | Published on npm                             | ✓              | not yet       | not yet       |
 
-Each dialect's README lists exactly what it accepts:
+"not yet" marks work that is coming. "no" marks SQL outside the dialect's supported subset: a
+schema that declares it is rejected. Each dialect's README lists exactly what it accepts:
 [SQLite](libs/sqlite/README.md), [PostgreSQL](libs/postgresql/README.md),
 [MySQL](libs/mysql/README.md).
 
