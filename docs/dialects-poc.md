@@ -1163,6 +1163,22 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | ------------------- | -------------: | -----: | ---------: |
 | `libs/mysql-driver` |         67,019 | 36,543 |     1.02 s |
 
+### DIA-10-29: CLI and end-to-end
+
+**Files.** `libs/cli/src/official-plugins.json` (MySQL dialect and driver, third entry), `libs/cli/tests/plugins.test.ts` (init offers them; the CLI package has no `@uncutsql/mysql`, `@uncutsql/mysql-driver` or `mysql2` dependency), `apps/demo/package.json` (`@uncutsql/mysql-driver` dev dependency), `apps/demo/tests/mysql.test.ts`, `apps/demo/tests/coexistence.test.ts`. No CLI code, core, SQLite or PostgreSQL change.
+
+**End-to-end.** `mysql.test.ts` runs the PostgreSQL sequence through the CLI binary with the MySQL dialect and driver: generate, apply, an alteration, apply, a no-op apply, drift refused with "last applied snapshot", apply, down and up. A fourth migration adds a table and a `UNIQUE` key over seeded duplicates; `apply` exits 1 with "Migration 4 stopped at statement k of n (…): Duplicate entry 'x' …" and history `[1, 2, 3]`; after the data is fixed, `apply` prints "Applied 000004.sql." `adopt`, `compact` and `extract` print their "Driver does not support" messages. `UNCUTSQL_MYSQL=off` skips the native test; a second test checks that `@uncutsql/cli/package.json` names no MySQL package.
+
+**Coexistence.** MySQL joins the interleaved byte-identical checks in both orders, and `mysql.grammar` is checked independent of the PostgreSQL and SQLite grammars on `createTable` (the MySQL grammar has no `columnConstraint` field).
+
+**Commands.** `node --test tests/mysql.test.ts tests/coexistence.test.ts` from `apps/demo` (10 tests), `node --test tests/plugins.test.ts` from `libs/cli` (18 tests).
+
+**Type cost.** `npx tsc --noEmit -p apps/demo/tsconfig.json --extendedDiagnostics`. `libs/mysql` and `libs/mysql-driver` are unchanged.
+
+| Project     | Instantiations |  Types | Check time |
+| ----------- | -------------: | -----: | ---------: |
+| `apps/demo` |        168,310 | 74,456 |     2.13 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types

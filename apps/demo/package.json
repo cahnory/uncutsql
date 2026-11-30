@@ -31,6 +31,7 @@
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
     "@uncutsql/mysql": "workspace:*",
+    "@uncutsql/mysql-driver": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite-driver": "workspace:*",

@@ -6,5 +6,9 @@
   {
     "dialect": "@uncutsql/postgresql",
     "drivers": ["@uncutsql/postgresql-driver"]
+  },
+  {
+    "dialect": "@uncutsql/mysql",
+    "drivers": ["@uncutsql/mysql-driver"]
   }
 ]

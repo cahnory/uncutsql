@@ -188,7 +188,14 @@ test("package boundaries keep the CLI independent and the dialect driver-free", 
   const cli = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(cli.dependencies["@uncutsql/sqlite"], undefined);
   assert.equal(cli.dependencies["@uncutsql/sqlite-driver"], undefined);
-  for (const name of ["@uncutsql/postgresql", "@uncutsql/postgresql-driver", "pg"]) {
+  for (const name of [
+    "@uncutsql/postgresql",
+    "@uncutsql/postgresql-driver",
+    "pg",
+    "@uncutsql/mysql",
+    "@uncutsql/mysql-driver",
+    "mysql2",
+  ]) {
     assert.equal(cli.dependencies[name], undefined);
     assert.equal(cli.devDependencies?.[name], undefined);
   }
@@ -306,6 +313,8 @@ test("init offers official plugins by number and accepts custom modules independ
     ["./dialect.mjs", "1", "./dialect.mjs", "@uncutsql/sqlite-driver"],
     ["./dialect.mjs", "2", "./dialect.mjs", "@uncutsql/postgresql-driver"],
     ["2", "1", "@uncutsql/postgresql", "@uncutsql/postgresql-driver"],
+    ["3", "1", "@uncutsql/mysql", "@uncutsql/mysql-driver"],
+    ["./dialect.mjs", "3", "./dialect.mjs", "@uncutsql/mysql-driver"],
     ["", "", undefined, undefined],
   ] as const) {
     const f = fixture();
@@ -314,9 +323,13 @@ test("init offers official plugins by number and accepts custom modules independ
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stderr, /1\) @uncutsql\/sqlite\n/);
       assert.match(result.stderr, /2\) @uncutsql\/postgresql\n/);
+      assert.match(result.stderr, /3\) @uncutsql\/mysql\n/);
       if (dialect === "@uncutsql/postgresql") {
         assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
+      } else if (dialect === "@uncutsql/mysql") {
+        assert.match(result.stderr, /1\) @uncutsql\/mysql-driver\n/);
+        assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver|postgresql-driver/);
       } else {
         assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
       }

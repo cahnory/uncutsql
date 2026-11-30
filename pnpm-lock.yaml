@@ -221,6 +221,9 @@ importers:
       '@uncutsql/mysql':
         specifier: workspace:*
         version: link:../../libs/mysql
+      '@uncutsql/mysql-driver':
+        specifier: workspace:*
+        version: link:../../libs/mysql-driver
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql

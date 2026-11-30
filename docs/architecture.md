@@ -572,6 +572,17 @@ the last file, and inserts the history row before `COMMIT`. A failing statement 
 whole migration; earlier files stay committed. Down runs the same way. `adopt`, `compact` and
 `extract` are not available.
 
+The separate @uncutsql/mysql-driver package executes MySQL migrations without a migration
+transaction, because MySQL commits implicitly around each DDL statement. Under a `GET_LOCK` named
+lock, it runs the body statements one at a time and records each completed statement in
+`__uncutsql_progress`; the history row is inserted only after the last statement and the desired
+model's verification. A failed or interrupted file therefore stays partly applied, and the error
+names the statement and what is committed. The next run in the same direction resumes at the
+recorded statement when the live catalog equals the expected partial state, and refuses changed
+files, unrelated drift and the opposite direction. A failed drop guard removes the earlier guards
+and records nothing. The CLI sees only the core executor contract, as for the other drivers; the
+strategy is recorded in [ADR 0010](adr-0010-mysql-migrations-and-driver.md).
+
 The separate @uncutsql/sqlite-driver package implements execution with Node's
 DatabaseSync. The regular syntax/model entry point does not import node:sqlite.
 This first executor supports persistent main databases only and reserves
