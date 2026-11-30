@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, SourceNode } from "@uncutsql/codec";
 
 import { createSchema, createTable, grammar, schema } from "../src/index.ts";
 import type { ColumnConstraint, CreateTable, Statement, TableConstraint } from "../src/index.ts";
@@ -459,5 +459,118 @@ test("the schema document splits statements on semicolons and dispatches by keyw
       ["CreateSchema", 0, 16],
       ["CreateTable", 17, 34],
     ],
+  );
+});
+
+type Shape = readonly [string, number, number, ...Shape[]];
+const shape = (node: SourceNode): Shape => [
+  node.kind,
+  node.start,
+  node.end,
+  ...node.children.map(shape),
+];
+const tableNodes = (source: string): readonly Shape[] =>
+  run(tables.decodeWithSourceMap(source)).sourceMap.map(shape);
+
+test("CREATE TABLE emits QualifiedName, ReferencesClause and ReferencedColumns nodes", () => {
+  // The table name, qualified or not.
+  assert.deepEqual(tableNodes("CREATE TABLE s.t ()"), [
+    [
+      "CreateTable",
+      0,
+      19,
+      ["QualifiedName", 13, 16, ["Identifier", 13, 14], ["Identifier", 15, 16]],
+    ],
+  ]);
+  assert.deepEqual(tableNodes("CREATE TABLE t ()"), [
+    ["CreateTable", 0, 17, ["QualifiedName", 13, 14, ["Identifier", 13, 14]]],
+  ]);
+  // Column REFERENCES: the clause runs from the target to its last action, trivia inside kept,
+  // deferrability outside.
+  const column =
+    "CREATE TABLE t (a int REFERENCES  s.u /*c*/ ( id ) ON DELETE CASCADE NOT DEFERRABLE)";
+  assert.deepEqual(tableNodes(column), [
+    [
+      "CreateTable",
+      0,
+      84,
+      ["QualifiedName", 13, 14, ["Identifier", 13, 14]],
+      [
+        "ColumnDefinition",
+        16,
+        83,
+        ["Identifier", 16, 17],
+        ["TypeName", 17, 21],
+        [
+          "ColumnConstraint",
+          21,
+          83,
+          [
+            "ReferencesClause",
+            34,
+            68,
+            ["QualifiedName", 34, 37, ["Identifier", 34, 35], ["Identifier", 36, 37]],
+            ["ReferencedColumns", 44, 50, ["Identifier", 46, 48]],
+          ],
+        ],
+      ],
+    ],
+  ]);
+  assert.deepEqual(tableNodes("CREATE TABLE t (a int REFERENCES u)"), [
+    [
+      "CreateTable",
+      0,
+      35,
+      ["QualifiedName", 13, 14, ["Identifier", 13, 14]],
+      [
+        "ColumnDefinition",
+        16,
+        34,
+        ["Identifier", 16, 17],
+        ["TypeName", 17, 21],
+        [
+          "ColumnConstraint",
+          21,
+          34,
+          ["ReferencesClause", 33, 34, ["QualifiedName", 33, 34, ["Identifier", 33, 34]]],
+        ],
+      ],
+    ],
+  ]);
+  // Table FOREIGN KEY: the key columns stay outside the clause.
+  const foreignKeys =
+    "CREATE TABLE t (FOREIGN KEY (a) REFERENCES app.u (x, y) MATCH FULL, FOREIGN KEY (a) REFERENCES u)";
+  assert.deepEqual(tableNodes(foreignKeys), [
+    [
+      "CreateTable",
+      0,
+      97,
+      ["QualifiedName", 13, 14, ["Identifier", 13, 14]],
+      [
+        "TableConstraint",
+        16,
+        66,
+        ["Identifier", 29, 30],
+        [
+          "ReferencesClause",
+          43,
+          66,
+          ["QualifiedName", 43, 48, ["Identifier", 43, 46], ["Identifier", 47, 48]],
+          ["ReferencedColumns", 49, 55, ["Identifier", 50, 51], ["Identifier", 53, 54]],
+        ],
+      ],
+      [
+        "TableConstraint",
+        67,
+        96,
+        ["Identifier", 81, 82],
+        ["ReferencesClause", 95, 96, ["QualifiedName", 95, 96, ["Identifier", 95, 96]]],
+      ],
+    ],
+  ]);
+  // The nodes change no AST value.
+  assert.deepEqual(
+    run(tables.decodeWithSourceMap(foreignKeys)).value,
+    run(tables.decode(foreignKeys)),
   );
 });

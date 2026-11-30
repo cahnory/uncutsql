@@ -171,3 +171,23 @@ test("the schema document dispatches CREATE VIEW by key word and _tag", () => {
   assert.equal(grammar.statements.VIEW.codec, grammar.createView);
   assert.deepEqual(grammar.statements.VIEW.tags, { CreateView: true });
 });
+
+test("CREATE VIEW wraps its name in a QualifiedName node", () => {
+  const nameOf = (source: string) =>
+    run(views.decodeWithSourceMap(source)).sourceMap[0]?.children[0];
+  assert.deepEqual(nameOf("CREATE VIEW s.v AS SELECT 1"), {
+    children: [
+      { children: [], end: 13, kind: "Identifier", start: 12 },
+      { children: [], end: 15, kind: "Identifier", start: 14 },
+    ],
+    end: 15,
+    kind: "QualifiedName",
+    start: 12,
+  });
+  assert.deepEqual(nameOf("CREATE VIEW v (a) AS SELECT 1"), {
+    children: [{ children: [], end: 13, kind: "Identifier", start: 12 }],
+    end: 13,
+    kind: "QualifiedName",
+    start: 12,
+  });
+});

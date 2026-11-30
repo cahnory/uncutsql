@@ -180,3 +180,25 @@ test("encoding refuses malformed index values", () => {
     assert.ok(Result.isFailure(result), JSON.stringify(value));
   }
 });
+
+test("CREATE INDEX wraps its ON target in a QualifiedName node", () => {
+  const targetOf = (source: string) =>
+    run(indexes.decodeWithSourceMap(source)).sourceMap[0]?.children.find(
+      (node) => node.kind === "QualifiedName",
+    );
+  assert.deepEqual(targetOf("CREATE INDEX i ON s.t (a)"), {
+    children: [
+      { children: [], end: 19, kind: "Identifier", start: 18 },
+      { children: [], end: 21, kind: "Identifier", start: 20 },
+    ],
+    end: 21,
+    kind: "QualifiedName",
+    start: 18,
+  });
+  assert.deepEqual(targetOf("CREATE INDEX i ON  t (a)"), {
+    children: [{ children: [], end: 20, kind: "Identifier", start: 19 }],
+    end: 20,
+    kind: "QualifiedName",
+    start: 19,
+  });
+});

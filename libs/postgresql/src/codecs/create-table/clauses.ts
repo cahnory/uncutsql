@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
+import { trivia } from "../../lexer/trivia.ts";
 import { attempt, encodeError, expect, rejectAt } from "../expression/members.ts";
 import { keyword, numberValue, operator, punctuation } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
@@ -104,20 +105,40 @@ export interface QualifiedName {
   readonly schema?: string;
 }
 
-/** Reads `[schema.]name`: `ColId`, then `ColLabel` after the dot, as PostgreSQL's `qualified_name`. */
+/**
+ * Replaces the nodes read since index `from` by one `kind` node around them, from `start` to the
+ * reader. Leading trivia is never part of a read, so the reader ends at the last token.
+ */
+const wrapNodes = (state: Reader, from: number, kind: string, start: number): void => {
+  const children = state.nodes.splice(from);
+  state.nodes.push({ children, end: state.cursor.offset, kind, start });
+};
+
+/** The offset of the next token: the reader's position after leading trivia. */
+const tokenStart = (state: Reader): Effect.Effect<number, ParseError> =>
+  Effect.map(trivia.decode(state.cursor), ({ next }) => next.offset);
+
+/**
+ * Reads `[schema.]name`: `ColId`, then `ColLabel` after the dot, as PostgreSQL's `qualified_name`.
+ * Emits one `QualifiedName` node whose children are the one or two `Identifier` nodes.
+ */
 export const decodeQualifiedName = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<QualifiedName, ParseError> =>
   Effect.gen(function* () {
+    const from = state.nodes.length;
+    const start = yield* tokenStart(state);
     const first = yield* need(state, names.columnId);
     if ((yield* take(state, dot)) === undefined) {
+      wrapNodes(state, from, "QualifiedName", start);
       return { name: first };
     }
     const second = yield* need(state, names.columnLabel);
     if (yield* peek(state, dot)) {
       return yield* rejectAt(state.cursor, unsupported("a three-part name"));
     }
+    wrapNodes(state, from, "QualifiedName", start);
     return { name: second, schema: first };
   });
 
@@ -281,6 +302,9 @@ const decodeAction = (state: Reader): Effect.Effect<ReferentialAction, ParseErro
 /**
  * Reads `REFERENCES [schema.]table`, then `columns` (the referenced columns, read by the caller's
  * codec), then `[MATCH FULL | SIMPLE]` and the actions in either order, each at most once.
+ * Emits a `ReferencesClause` node from the target to the end of the clause, whose children are
+ * the `QualifiedName` node, a `ReferencedColumns` node around the referenced columns when
+ * present, and the remaining clause nodes.
  */
 export const decodeReferences = <Columns>(
   names: PostgresNames,
@@ -288,8 +312,26 @@ export const decodeReferences = <Columns>(
   columns: Codec<Columns>,
 ): Effect.Effect<ReferenceClause & { readonly columns?: Columns }, ParseError> =>
   Effect.gen(function* () {
+    const from = state.nodes.length;
+    const start = yield* tokenStart(state);
+    const value = yield* decodeReferenceParts(names, state, columns);
+    wrapNodes(state, from, "ReferencesClause", start);
+    return value;
+  });
+
+const decodeReferenceParts = <Columns>(
+  names: PostgresNames,
+  state: Reader,
+  columns: Codec<Columns>,
+): Effect.Effect<ReferenceClause & { readonly columns?: Columns }, ParseError> =>
+  Effect.gen(function* () {
     const target = yield* decodeQualifiedName(names, state);
+    const columnsFrom = state.nodes.length;
+    const columnsStart = yield* tokenStart(state);
     const referenced = yield* take(state, columns);
+    if (referenced !== undefined) {
+      wrapNodes(state, columnsFrom, "ReferencedColumns", columnsStart);
+    }
     let matchType: "FULL" | "SIMPLE" | undefined;
     if ((yield* take(state, match)) !== undefined) {
       if (yield* peek(state, partial)) {
