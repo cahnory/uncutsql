@@ -2,6 +2,8 @@
 
 **Accepted (DIA-10-1, 2026-11-30).** This ADR records the design decisions that the MySQL schema subset needs before implementation starts. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `d7b2d49` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0007](adr-0007-engine-version-capability-contracts.md) and [0008](adr-0008-shared-components-and-conformance-suite.md). Paths are relative to the repository root. MySQL behavior refers to the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/); pages are cited by their file name under that URL (for example `comments.html`).
 
+**Revised (DIA-10-14-a, 2026-11-30).** In Decision 4, "Keys in the model" previously derived unnamed `UNIQUE` names without regard to foreign keys. The server also gives names to the generated keys of foreign keys, so `FOREIGN KEY (a, b) …, UNIQUE (a)` names the `UNIQUE` `a_2`, not `a` (ADR 0010 fact 5). Derived names now follow the server's order, generated keys included. The generated keys stay unmodeled. `toDatabaseSchema` reports the colliding names that the server refuses.
+
 This ADR covers parsing, formatting, the model and native verification of schema documents. Migration lowering, implicit-commit handling, the driver and semantic resolution are follow-up ADRs (Consequences).
 
 ## Context
@@ -177,10 +179,14 @@ A schema document is a sequence of statements separated by `;`, with an optional
 
 **Keys in the model.** Every key except `PRIMARY KEY` and `FOREIGN KEY` is an index in MySQL. So every form maps to one `DatabaseIndex`, keyed by its folded name: `UNIQUE` as a column attribute, `UNIQUE …` and `INDEX`/`KEY` in the table, and `CREATE [UNIQUE] INDEX`. Equal declarations therefore give equal models, whichever form they use.
 
-- An unnamed `UNIQUE` gets MySQL's derived name: the first key part's column, then `_2`, `_3`, … until the name is free in the table (`create-table.html`). The native fidelity checks compare index names, which verifies the derivation.
+- An unnamed `UNIQUE` gets MySQL's derived name: the first key part's column, then `_2`, `_3`, … until no earlier key of the statement holds the name (`create-table.html`). The native fidelity checks compare index names, which verifies the derivation.
+  - The earlier keys include the generated keys of foreign keys that survive the `CREATE TABLE`, in source order (ADR 0010 fact 5). `FOREIGN KEY (a, b) …, UNIQUE (a)` therefore names the `UNIQUE` `a_2`, and the reverse order names it `a`.
+  - A declared name that an earlier key holds gives `DuplicateIndex`, and `primary` gives `ReservedIndexName`. This covers foreign-key constraint names and `index_name`s that name a surviving generated key. It also covers a `CREATE INDEX` name, checked after the generated keys that the new index covers are dropped.
+  - A table whose server names depend on statement form gives `FormDependentIndexName` (ADR 0010, "Supporting foreign-key indexes are explicit").
+  - The computation lives in the model layer, in `libs/mysql/src/model/indexes.ts`: the coverage test, the candidate walk used by `toDatabaseSchema`, and `supportIndexes`. `src/migration/names.ts` reuses it, and the model never imports migration code.
 - `PRIMARY KEY`, `FOREIGN KEY` and `CHECK` are constraints with `kind` and semantic `properties`, as in PostgreSQL. An undeclared constraint name is absent from the model: MySQL derives names such as `t_chk_1` and `t_ibfk_1`, and those are not schema facts.
 - Named `CHECK` and `FOREIGN KEY` constraints share one name space per database. `toDatabaseSchema` reports duplicates.
-- The index that InnoDB creates implicitly for a foreign key is not modeled. The driver ADR accounts for it in introspection.
+- The index that InnoDB creates implicitly for a foreign key is not modeled. The derived `UNIQUE` names and the diagnostics above still account for it. ADR 0010 writes it explicitly as a supporting index, and the driver accounts for it in introspection.
 
 **Types** (`data-types.html`, `numeric-type-syntax.html`, `date-and-time-type-syntax.html`, `string-type-syntax.html`). A closed list. `dataType` is `{ name, … }` with the canonical lower-case name, plus only the parameters listed:
 

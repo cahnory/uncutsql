@@ -2,6 +2,8 @@
 
 **Accepted (DIA-10-12, 2026-11-30).** This ADR records the design decisions that MySQL migrations need before implementation starts: lowering, statement ordering, implicit DDL commits, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/mysql-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `32a3fbc`, on ADRs [0004](adr-0004-postgresql-migrations-and-driver.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md) and [0009](adr-0009-mysql-schema-subset.md), and on native probes. Paths are relative to the repository root. MySQL pages are cited by their file name under the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/), as in ADR 0009.
 
+**Revised (DIA-10-14-a, 2026-11-30).** DIA-10-14's native probes contradicted the supporting-index rule of the first version. InnoDB drops a foreign key's generated key when any key of the statement covers it, including a later key. It names the surviving keys in source order, together with unnamed `UNIQUE` keys, and it refuses a declared name that an earlier index holds instead of suffixing it. Fact 5 now records the probed rule. "Supporting foreign-key indexes are explicit", Decision 8 and slice 1 copy that rule, and ADR 0009 Decision 4 is revised with it. Two consequences for `toDatabaseSchema`: derived `UNIQUE` names account for foreign-key keys, and it reports `DuplicateIndex` and `ReservedIndexName` for foreign-key key names and the new `FormDependentIndexName`.
+
 ## Context
 
 - **The contract.** `Dialect` (`libs/core/src/dialect.ts:9-45`) gives the dialect `lowerMigration(migration, before, after)` (`:23-27`) and `encodeMigration(plan)` (`:21`). `emptyDatabaseSchema` is optional (`:19-20`). `supportsDropGuards` promises a check that "runs in the migration's transaction, before any drop" and "aborts the whole migration" (`:34-40`). `planDownMigration` swaps procedures and guards every added table and column (`libs/core/src/migration.ts:76-140`, guards at `:85` and `:119`). `TableAlteration` lists column, order, constraint, option and index changes (`libs/core/src/diff.ts:32-64`). Core diffs an absent `namespaces` as empty (`diff.ts:326-329`).
@@ -34,9 +36,35 @@
    - Unnamed foreign keys are `<table>_ibfk_<n>` by the same rule.
    - A derived name longer than 64 characters fails with `ER_TOO_LONG_IDENT`.
    - `CHECK` names collide database-wide (`ER_CHECK_CONSTRAINT_DUP_NAME`).
-5. **Foreign-key indexes.**
-   - Without a usable index, InnoDB creates one named after the constraint name, else the `FOREIGN KEY index_name`, else the first column. A taken name gets `_2`.
-   - A constraint name wins over `index_name`.
+5. **Foreign-key indexes.** The first four items were probed again by DIA-10-14-a on 2026-11-30, with 80 `CREATE TABLE` and `CREATE INDEX` cases on the same server. In these items, a key part is **usable** when it is a plain column with no length and without `DESC`, and a key **covers** a column list when its first parts are usable and equal to that list in order, compared case-insensitively.
+   - **Survival.** In `CREATE TABLE`, each foreign key adds a generated key on its columns. The server drops a generated key that another key of the statement covers, wherever it appears: the primary key, a `UNIQUE` or plain key, a generated key with more columns, or a later generated key with the same columns. Examples:
+     - `CONSTRAINT fa FOREIGN KEY ia (a)` then `FOREIGN KEY ib (a)` gives only `ib (a)`. In the reverse order it gives `fa (a)`, and three unnamed foreign keys on `(a)` give one key `a`.
+     - `FOREIGN KEY (d)` and `FOREIGN KEY (d, e)` give one key `d (d, e)`, in either order.
+     - `FOREIGN KEY (a)` followed by `UNIQUE KEY u (a, b)` gives only `u`. `PRIMARY KEY (a, b)` covers it too, and so do `KEY x (a, b DESC)` and `KEY x (a, t(4))`.
+     - `KEY x (a DESC)`, `KEY x (t(4))` (for `FOREIGN KEY (t)`), `KEY x (b, a)` and `KEY x ((a + 1))` do not cover, so the generated key `a (a)` stays.
+   - **Naming.** The server names the keys after the drops, in source order: table keys, column `UNIQUE` attributes at their column, and the surviving generated keys. A dropped key takes no name.
+     - A generated key takes its constraint name, else its `index_name`, else the first column as the column definition spells it (`Aa` for `FOREIGN KEY (aA)` on column `Aa`).
+     - An unnamed key appends `_2`, `_3`, … while an earlier key holds the name, as an unnamed `UNIQUE` does. Later keys are ignored.
+     - `FOREIGN KEY (a, b)`, `UNIQUE (a)` gives `a (a, b)` and `a_2 (a)`. In the reverse order, or with a column `UNIQUE` on `a`, it gives `a (a)` and `a_2 (a, b)`.
+     - A survivor is named at its own position: `FOREIGN KEY (d)`, `UNIQUE (d DESC)`, `FOREIGN KEY (d, e)` gives `d (d DESC)` and `d_2 (d, e)`.
+     - `FOREIGN KEY (d)`, `KEY d (b)`, `FOREIGN KEY (d, e)` gives `d (b)` and `d_2 (d, e)`.
+   - **Collisions.** The server refuses a declared name that an earlier key holds, whether that name was declared or derived. Declared names here are index names, and the constraint name or `index_name` of a surviving generated key. The comparison is case-insensitive, and the error is `ER_DUP_KEYNAME`. Refused examples:
+     - `KEY a (b)` with `CONSTRAINT a FOREIGN KEY (a)` or with `FOREIGN KEY a (a)`, in either order;
+     - `UNIQUE (b), CONSTRAINT b FOREIGN KEY (a)`;
+     - `FOREIGN KEY (a), KEY a (b)`, and `FOREIGN KEY (a, b), UNIQUE (a), KEY a_2 (c)`;
+     - `FOREIGN KEY ix (a), FOREIGN KEY ix (b)`.
+
+     `primary`, as a surviving key's constraint name or `index_name`, fails with `ER_WRONG_NAME_FOR_INDEX`. Accepted examples:
+     - `CONSTRAINT b FOREIGN KEY (a), UNIQUE (b)` gives `b (a)` and `b_2 (b)`.
+     - A dropped key's names never collide. `KEY x (b), KEY y (a), CONSTRAINT x FOREIGN KEY (a)` succeeds, and so do `FOREIGN KEY fx (a)` twice and `primary` as the name of a covered foreign key.
+
+   - **`CREATE INDEX` after the table.** The statement first drops every generated key that the new index covers. Then it checks the new name against the remaining keys:
+     - `FOREIGN KEY (a)` followed by `CREATE INDEX a ON c (a, b)` succeeds and leaves only `a (a, b)`;
+     - `CREATE INDEX a ON c (b)` fails with `ER_DUP_KEYNAME`, and so does `CREATE INDEX a ON c (a)` after `FOREIGN KEY (a, b)`.
+
+     The names of existing keys do not change: `FOREIGN KEY (a, b), UNIQUE (a)` followed by `CREATE INDEX x ON c (a, b, c)` leaves `a_2 (a)` and `x`.
+
+   - **Form dependence.** During `CREATE TABLE`, a generated key that a later `CREATE INDEX` drops still holds its name. `FOREIGN KEY (a, b), FOREIGN KEY (a, c)` followed by `CREATE INDEX x ON c (a, b, d)` gives `a_2 (a, c)`. The same table with `KEY x (a, b, d)` declared inside gives `a (a, c)`. The two schemas have equal models.
    - An implicit index is silently dropped when a usable index is added later.
    - Dropping a foreign key keeps its index.
    - `DROP INDEX` of an index a foreign key needs fails. Dropping it and adding a replacement in one `ALTER TABLE` succeeds.
@@ -159,11 +187,39 @@ Lowering never lets the server choose a name. MySQL derives names from creation 
 - **The naming invariant.** For every unnamed `CHECK` and foreign key, the live name equals its positional derived name in the current model.
   - The numbering shifts when an unnamed constraint is inserted before others or removed. MySQL cannot rename a constraint, so lowering drops and re-adds each surviving constraint whose derived name changes, matched by definition modulo renames, under its new name. Each one gets a `ConstraintRecreated` warning, because its rows are revalidated.
   - `RENAME TABLE` rewrites names that start with `<old>_chk_` or `<old>_ibfk_` (fact 6). Lowering applies that rule to compute the post-rename live name of every constraint, then recreates each one whose post-rename name differs from its `after` name. Derived names follow a rename on their own. A declared `<old>_chk_x` is restored only if the `after` model keeps that spelling.
-- **Supporting foreign-key indexes are explicit.** An implicit index's existence and name depend on history (fact 5), so lowering never leaves one implicit.
-  - `names.ts` computes `supportIndexes(table)`, in foreign-key order. A foreign key whose columns do not start, as plain full-length columns in order, an index of the model or an earlier supporting index gets `KEY <name> (<columns>)`.
-  - The name follows InnoDB's rule: the declared constraint name, else the declared `index`, else the first column, with `_2`, `_3`, … while the name is taken in the table.
-  - Lowering writes these indexes like model indexes. The physical index set of a table is `indexes ∪ supportIndexes`, and its diff drops a supporting index that a foreign key no longer needs. A migrated database therefore matches a fresh one built from the formatted schema, index for index.
-- **Indexes and the primary key.** Index names are already resolved in the model, including derived `UNIQUE` names (`indexes.ts:27-44`). Lowering writes every index in table form (`UNIQUE KEY name (…)`, `KEY name (…)`), whatever form the schema used (column `UNIQUE`, table `UNIQUE`, or `CREATE [UNIQUE] INDEX`). The primary key is always `PRIMARY`.
+- **Supporting foreign-key indexes are explicit.** The existence and name of an implicit index depend on history, source order and statement form (fact 5), so lowering never leaves one implicit. Lowering writes exactly the generated keys of a fresh database built from `format(parse(schema))`, under the server's names. "Covers" and "usable" are defined in fact 5.
+  - **Where the computation lives.** The model layer (`libs/mysql/src/model/indexes.ts`) holds the coverage test, the derived-name helper and `supportIndexes`. `src/migration/names.ts` imports and re-exports `supportIndexes`, and the model never imports migration code.
+  - **`toDatabaseSchema` follows the server, per table and in source order.** It works from the AST, where the order of foreign keys and keys is known.
+    1. _Candidates._ Each `FOREIGN KEY` gives a candidate with its columns, named by its constraint name, else its `index_name`, else nothing.
+    2. _Survival._ A candidate is dropped when the primary key or a table key covers its columns. It is also dropped when another candidate has more columns starting with its own, or when a later candidate has the same columns.
+    3. _Naming._ Table keys, column `UNIQUE` attributes (at their column) and surviving candidates are walked in source order, with `taken = {primary}`. The checks fold names.
+       - A declared name equal to `primary` gives `ReservedIndexName`, and one already in `taken` gives `DuplicateIndex`. Declared names are index names and the names of candidates.
+       - An unnamed key or candidate takes the first free name among `base`, `base_2`, `base_3`, …, where `base` is the first key part's column as the column definition spells it, or `functional_index`.
+       - Every name joins `taken`. The derived `UNIQUE` names of the model are the names given here (ADR 0009 Decision 4).
+    4. _`CREATE INDEX`, in document order._ The statement first drops the table's live candidates that the new index covers. Then it checks its name against the model's indexes and the remaining candidates, with `ReservedIndexName` and `DuplicateIndex` as in step 3.
+    5. _Form check._ At the end, the live candidates must equal `supportIndexes(table)` of the final model, as sets of name and columns. When they differ, the table is reported as `FormDependentIndexName` (fact 5, form dependence).
+       - The message names the foreign key, the server's name and the model's name.
+       - The remedy is to declare the covering index inside `CREATE TABLE` or to name the foreign key.
+
+    The candidates exist only during this pass, and the model does not record them.
+
+  - **`supportIndexes(table)` is pure on the model.**
+    1. _Candidates._ The `ForeignKey` constraints, in model order, with folded columns.
+    2. _Survival._ As in step 2 above, with "the primary key or a model index" in place of "the primary key or a table key".
+    3. _Naming._ Survivors are named in foreign-key order, with `taken` = `primary`, every model index name and the names of earlier survivors. A declared constraint name, else `index`, is used as is, because `toDatabaseSchema` has already rejected collisions. Otherwise the name is derived as in step 3, from the column definition's spelling.
+    4. _Result._ Each survivor gives `KEY <name> (<columns>)`: non-unique, ascending, and without lengths.
+
+    These names equal the server's for every model without `FormDependentIndexName`:
+    - Survival is the same, because covering by a table key in `CREATE TABLE` and by a later `CREATE INDEX` both drop the candidate.
+    - A model index can never hold a survivor's name, because the server would refuse it (step 3 or 4).
+    - The names an unnamed survivor skipped belong to earlier keys, which are model indexes or earlier survivors.
+    - The only names the server reserves that the model lacks are those of candidates dropped by a `CREATE INDEX`, and step 5 reports those cases.
+
+  - **Diffs.** Lowering writes these indexes like model indexes. The physical index set of a table is `indexes ∪ supportIndexes`. Its diff adds a supporting index that a foreign key starts to need and drops one that no foreign key needs. A migrated database therefore matches a fresh one built from the formatted schema, index for index.
+  - **Rejected.**
+    - Suffixing a refused name with `_2` would migrate a schema that no fresh database can be built from (fact 5, collisions). That error would surface only later, at a fresh build.
+    - Modeling the generated keys would make equal declarations give different models (ADR 0009 Decision 4).
+- **Indexes and the primary key.** Index names are already resolved in the model. That includes derived `UNIQUE` names, which account for foreign-key keys (step 3 above). Lowering writes every index in table form (`UNIQUE KEY name (…)`, `KEY name (…)`), whatever form the schema used (column `UNIQUE`, table `UNIQUE`, or `CREATE [UNIQUE] INDEX`). The primary key is always `PRIMARY`.
 
 ### Physical constraint set
 
@@ -550,11 +606,21 @@ The harness keeps resolving `mysql2` from `libs/mysql`, keeps one server per pro
 - `names.test.ts` and `canonical.test.ts`:
   - positional names and renumbering recreation;
   - the post-rename name rule (fact 6);
-  - supporting indexes with `_2` suffixes;
+  - supporting indexes:
+    - survival under a covering key before or after the foreign key, a longer or later equal foreign key, a covering `CREATE INDEX`, and `DESC`, prefix and expression parts;
+    - naming order with unnamed `UNIQUE` keys in both orders, and `_2` suffixes;
+  - in `database.test.ts`:
+    - derived `UNIQUE` names after foreign-key keys (`FOREIGN KEY (a, b), UNIQUE (a)` gives `a_2`);
+    - `DuplicateIndex` for a foreign key's name that collides with a key name, and none when that foreign key is covered;
+    - `ReservedIndexName` for `primary`;
+    - `FormDependentIndexName` for the form-dependence case of fact 5.
   - charset completion with `defaults`;
   - the canonical form is stable under JSON restoration.
 - `native.test.ts` (one server per process), with the cases in `tests/native/migrations.ts`:
-  1. **Derived names.** For every valid fixture, the `CHECK`, foreign-key and supporting-index names MySQL assigns in a fresh database from `format(parse(fixture))` equal `names.ts`'s.
+  1. **Derived names.** For every valid fixture, the `CHECK`, foreign-key and supporting-index names MySQL assigns in a fresh database from `format(parse(fixture))` equal `names.ts`'s. Three more cases come from DIA-10-14's divergences:
+     - **Survival.** `fa`+`ib` on `(a)`, `FOREIGN KEY (d)` with `(d, e)` in both orders, and a `CREATE INDEX` that covers a foreign key. The server's names equal `names.ts`'s.
+     - **Naming order.** `FOREIGN KEY (a, b)` with `UNIQUE (a)` in both orders. The model's index names and `supportIndexes` equal the catalog's.
+     - **Refusals.** Each schema for which `toDatabaseSchema` reports `DuplicateIndex` or `ReservedIndexName` on a foreign key fails natively, with `ER_DUP_KEYNAME` or `ER_WRONG_NAME_FOR_INDEX`. Each `FormDependentIndexName` schema builds a database whose names differ from `supportIndexes`.
   2. **Corpus migrations.** Empty → fixture → empty. The statements execute one at a time through the harness client, and the catalog snapshot of the migrated database equals the fresh one.
   3. **Pair cases.** Each case lives in `tests/fixtures/migrations/<case>/`, with `before.sql`, `after.sql`, optional `decisions.json`, `seed.sql` and `check.sql`, and a golden `expected.sql`.
      - The up script turns the seeded before database into the fresh after snapshot, and `check.sql` confirms data survived.
@@ -614,8 +680,12 @@ Each slice fits one session and ends with `pnpm check` green. It updates:
 Paths are relative to the repository root. No slice changes `libs/sqlite`, `libs/postgresql` or their drivers. Core changes in slice 4 only, and only as a doc comment.
 
 1. **Derived names, supporting indexes and the canonical form.**
-   - Files: `libs/mysql/src/migration/names.ts` (positional `CHECK` and foreign-key names, the post-rename rule and `supportIndexes`), `libs/mysql/src/migration/canonical.ts` (physical constraint set and `canonicalDatabaseSchema(model, defaults)`), `libs/mysql/src/index.ts`, `libs/mysql/tests/native.test.ts`.
-   - Tests: `libs/mysql/tests/names.test.ts`, `libs/mysql/tests/canonical.test.ts`, and native item 1 of Decision 8.
+   - Files:
+     - `libs/mysql/src/model/indexes.ts`, `tables.ts` and `src/database.ts`: the model fix. `toDatabaseSchema` follows the server's candidate rule, which gives derived `UNIQUE` names that account for foreign-key keys. It also reports `DuplicateIndex`, `ReservedIndexName` and `FormDependentIndexName` for foreign-key keys and `CREATE INDEX`. `supportIndexes` and the coverage test live in `indexes.ts`.
+     - `libs/mysql/src/migration/names.ts`: positional `CHECK` and foreign-key names, the post-rename rule, and a re-export of `supportIndexes`.
+     - `libs/mysql/src/migration/canonical.ts`: the physical constraint set and `canonicalDatabaseSchema(model, defaults)`.
+     - `libs/mysql/src/index.ts`, `libs/mysql/tests/native.test.ts` and `tests/native/migrations.ts`.
+   - Tests: `libs/mysql/tests/names.test.ts`, `libs/mysql/tests/canonical.test.ts`, the `database.test.ts` cases of Decision 8, and native item 1 of Decision 8 with its three divergence cases.
    - Docs: README checklist, `docs/dialects-poc.md`.
 2. **Plan, encoder and whole-object lowering.**
    - Files: `libs/mysql/src/migration/plan.ts`, `lower.ts` and `encode.ts`. `libs/mysql/src/grammar.ts` publishes the column-definition, table-element and alter codecs the encoder needs.
