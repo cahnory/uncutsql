@@ -1,0 +1,79 @@
+// Compile-only checks, run by `tsc` (pnpm check:types); not a test file.
+import type { Codec } from "@uncutsql/codec";
+
+import type { grammar } from "../src/index.ts";
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  CreateDatabase,
+  createDatabase,
+  CreateTable,
+  createTable,
+  DatabaseOption,
+  DefaultAttribute,
+  Expression,
+  ExpressionDefault,
+  KeyPart,
+  LiteralDefault,
+  MysqlColumnAttributeMembers,
+  MysqlStatementMembers,
+  MysqlTableElementMembers,
+  MysqlTableOptionMembers,
+  NowDefault,
+  schema,
+  Statement,
+  StatementMember,
+  TableConstraint,
+  TableElement,
+  TableOption,
+  TypeName,
+} from "../src/index.ts";
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const assertType = <T extends true>(): T => true as T;
+
+// The published statement codecs have the documented AST types.
+assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
+assertType<Equal<typeof createDatabase, Codec<CreateDatabase>>>();
+assertType<Equal<typeof createTable, Codec<CreateTable>>>();
+assertType<Equal<Statement, CreateDatabase | CreateTable>>();
+
+// The grammar's fields.
+assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();
+assertType<Equal<typeof grammar.columnDefinition, Codec<ColumnDefinition>>>();
+assertType<Equal<typeof grammar.tableElement, Codec<TableElement>>>();
+assertType<Equal<typeof grammar.tableOption, Codec<TableOption>>>();
+assertType<Equal<typeof grammar.typeName, Codec<TypeName>>>();
+assertType<Equal<typeof grammar.columnAttributes, MysqlColumnAttributeMembers>>();
+assertType<Equal<typeof grammar.tableElements, MysqlTableElementMembers>>();
+assertType<Equal<typeof grammar.tableOptions, MysqlTableOptionMembers>>();
+assertType<Equal<typeof grammar.statements, MysqlStatementMembers>>();
+assertType<Equal<MysqlStatementMembers["TABLE"], StatementMember<CreateTable>>>();
+
+// The three DEFAULT forms are distinct shapes under one tag.
+assertType<Equal<DefaultAttribute, ExpressionDefault | LiteralDefault | NowDefault>>();
+assertType<Equal<NowDefault["now"], number>>();
+assertType<Equal<ExpressionDefault["expression"], Expression>>();
+const literalIsNotExpression: ExpressionDefault = {
+  _tag: "Default",
+  // @ts-expect-error: a literal default is not an expression default.
+  literal: { _tag: "NullLiteral" },
+};
+void literalIsNotExpression;
+
+// Table constraints and indexes, key parts and options.
+assertType<
+  Equal<TableConstraint["_tag"], "Check" | "ForeignKey" | "Index" | "PrimaryKey" | "Unique">
+>();
+assertType<Equal<TableOption["_tag"], "CharacterSet" | "Collate" | "Engine">>();
+assertType<Equal<DatabaseOption["_tag"], "CharacterSet" | "Collate">>();
+const functional: KeyPart = { expression: { _tag: "NullLiteral" }, order: "DESC" };
+const prefix: KeyPart = { column: "a", length: 10 };
+void [functional, prefix];
+// @ts-expect-error: INDEX names are required.
+const unnamed: TableConstraint = { _tag: "Index", keyParts: [{ column: "a" }] };
+void unnamed;
+// @ts-expect-error: the referenced columns are required.
+const noReferenced: TableConstraint = { _tag: "ForeignKey", columns: ["a"], referencedTable: "p" };
+void noReferenced;

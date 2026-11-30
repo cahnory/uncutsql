@@ -758,3 +758,26 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         30,788 | 17,970 |     0.42 s |
+
+### DIA-10-6: CREATE DATABASE, CREATE TABLE and the schema document
+
+**Files.** `src/codecs/create-database.ts`, `src/codecs/create-table/` (`clauses.ts`, `types.ts`, `column-attributes.ts`, `table-elements.ts`, `table-options.ts`, `create-table.ts`) and `src/codecs/schema.ts` implement ADR 0009 Decision 4's CREATE DATABASE, CREATE TABLE, column definition, table constraint and index forms. The assembly adds `columnAttribute(s)`, `columnDefinition`, `tableElement(s)`, `tableOption(s)`, `createDatabase`, `createTable`, `statement(s)` and `schema`; the three member records are built once and frozen. The root entry point adds `createDatabase`, `createTable`, `schema` and the AST types. `charsetName` is now exported from `type-name.ts` for the option values.
+
+**Decisions.**
+
+- AST: `CONSTRAINT symbol` is `constraint`; `name` is the index name (`UNIQUE`, `INDEX`, `FOREIGN KEY`). A bare `CONSTRAINT` names nothing and is dropped. `CreateDatabase.keyword` keeps `DATABASE`/`SCHEMA`; the statement record's `DATABASE` member lists both as `keywords`.
+- `DEFAULT` has three shapes under one tag: `{ literal }` (a signed number keeps its text without `+`), `{ now }` and `{ expression }`. `now` and `ON UPDATE` hold only the precision: `CURRENT_TIMESTAMP`, `LOCALTIME`, `LOCALTIMESTAMP` with optional `([fsp])` and `NOW([fsp])` are written `CURRENT_TIMESTAMP[(fsp)]`. Typed-literal defaults (`DATE '…'`), which MySQL accepts, are named errors.
+- A generated column's `AS (…)` must directly follow the type, as `field_def` in MySQL's grammar requires; elsewhere it is a committed error.
+- Canonical output: `UNIQUE [KEY]` → `UNIQUE`, `KEY` → `PRIMARY KEY` (column); `UNIQUE [INDEX|KEY]` → `UNIQUE KEY`, `KEY name` → `INDEX name` (table); options as `ENGINE = InnoDB`, `CHARACTER SET = cs`, `COLLATE = coll`, space-separated; elements one per line. Option names and engine are lower-cased; `ASC` is kept when written.
+- Named errors beyond Decision 4's list: an index name after `PRIMARY KEY`, `COLLATE` after other column attributes (MySQL accepts it anywhere), and the table options `AVG_ROW_LENGTH`, `CHECKSUM`, `CONNECTION`, `DELAY_KEY_WRITE`, `MAX_ROWS`, `MIN_ROWS`, `PACK_KEYS`, `PASSWORD`, `STORAGE`. `SET DEFAULT` is a named error and its fixture is in `rejected/invalid`, as InnoDB rejects the table.
+- `CREATE INDEX` and `CREATE VIEW` still fail with the statement dispatcher's "other statements are not supported"; DIA-10-9 and DIA-10-10 add members.
+
+**Fixtures.** `tests/fixtures/schema/`: 10 valid, 10 `rejected/invalid` and 19 `rejected/out-of-scope` files, written for native MySQL 8.4 and not yet run against a server (DIA-10-7 is the check). Every rejected file fails; out-of-scope ones fail with a message naming the form.
+
+**Tests.** `tests/conformance.test.ts` (grammar conformance over 30 rules, isolation snapshot, `assertIndependent` over three instances), `tests/create-table.test.ts` (14), `tests/create-database.test.ts` (5) and `tests/types.typecheck.ts`. There is no `./conformance` export or `modelConformance` yet: both need the model (DIA-10-8). The package has 178 tests, all passing.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         38,981 | 22,860 |     0.52 s |

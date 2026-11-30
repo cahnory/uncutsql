@@ -330,7 +330,7 @@ const decodeSign = (cursor: Cursor, name: TypeNameKey): Effect.Effect<Read<boole
   });
 
 /** A charset or collation name: a word, a backticked name or a string. */
-const charsetName = (cursor: Cursor): Effect.Effect<Read<string>, ParseError> =>
+export const charsetName = (cursor: Cursor): Effect.Effect<Read<string>, ParseError> =>
   Effect.gen(function* () {
     const bare =
       (yield* attempt(word, cursor)) ??

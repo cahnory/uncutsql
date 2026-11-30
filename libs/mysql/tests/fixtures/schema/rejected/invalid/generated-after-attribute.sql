@@ -1,0 +1,1 @@
+CREATE TABLE t (a INT, b INT NOT NULL AS (a + 1));

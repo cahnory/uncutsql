@@ -16,7 +16,24 @@ test("mysqlGrammar returns a frozen record, distinct on every call", () => {
   const second = mysqlGrammar();
   assert.ok(Object.isFrozen(first));
   assert.ok(Object.isFrozen(first.lexicon));
-  assert.deepEqual(Object.keys(first).sort(), ["castType", "expression", "lexicon", "typeName"]);
+  assert.deepEqual(Object.keys(first).sort(), [
+    "castType",
+    "columnAttribute",
+    "columnAttributes",
+    "columnDefinition",
+    "createDatabase",
+    "createTable",
+    "expression",
+    "lexicon",
+    "schema",
+    "statement",
+    "statements",
+    "tableElement",
+    "tableElements",
+    "tableOption",
+    "tableOptions",
+    "typeName",
+  ]);
   assert.notEqual(first, second);
   assert.notEqual(first.expression, second.expression);
   assert.notEqual(first.castType, second.castType);

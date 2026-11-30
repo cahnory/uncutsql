@@ -1,0 +1,1 @@
+CREATE TABLE t (a INT NOT NULL COMMENT 'amount');

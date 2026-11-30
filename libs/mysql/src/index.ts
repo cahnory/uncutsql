@@ -1,6 +1,47 @@
 export { skipMysqlTrivia, trivia } from "./tokens.ts";
-export { expression, grammar } from "./grammar.ts";
+export { createDatabase, createTable, expression, grammar, schema } from "./grammar.ts";
 export type { MysqlGrammar } from "./grammar.ts";
+export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
+export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
+export type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+export type { MysqlTableElementMembers } from "./codecs/create-table/table-elements.ts";
+export type { MysqlTableOptionMembers } from "./codecs/create-table/table-options.ts";
+export type {
+  AutoIncrementAttribute,
+  CharacterSetOption,
+  CheckAttribute,
+  CheckElement,
+  CollateOption,
+  ColumnAttribute,
+  ColumnDefinition,
+  ColumnKeyPart,
+  CreateTable,
+  DefaultAttribute,
+  DefaultLiteral,
+  EngineOption,
+  ExpressionDefault,
+  ExpressionKeyPart,
+  ForeignKeyElement,
+  GeneratedAttribute,
+  IndexElement,
+  KeyOrder,
+  KeyPart,
+  LiteralDefault,
+  NotNullAttribute,
+  NowDefault,
+  NullAttribute,
+  OnUpdateAttribute,
+  PrimaryKeyAttribute,
+  PrimaryKeyElement,
+  ReferentialAction,
+  SignedNumericLiteral,
+  TableConstraint,
+  TableElement,
+  TableOption,
+  UniqueAttribute,
+  UniqueElement,
+} from "./codecs/create-table/types.ts";
+export type { TypeName, TypeNameKey } from "./codecs/type-name.ts";
 export type { CastType, CastTypeName } from "./codecs/expression/cast-type.ts";
 export type { BinaryOperator, LogicalOperator } from "./codecs/expression/precedence.ts";
 export type {

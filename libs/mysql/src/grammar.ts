@@ -1,6 +1,29 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createDatabaseRule } from "./codecs/create-database.ts";
+import type { CreateDatabase } from "./codecs/create-database.ts";
+import {
+  columnAttributeRule,
+  columnDefinitionRule,
+  mysqlColumnAttributeMembers,
+} from "./codecs/create-table/column-attributes.ts";
+import type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+import { createTableRule } from "./codecs/create-table/create-table.ts";
+import {
+  mysqlTableElementMembers,
+  tableElementRule,
+} from "./codecs/create-table/table-elements.ts";
+import type { MysqlTableElementMembers } from "./codecs/create-table/table-elements.ts";
+import { mysqlTableOptionMembers, tableOptionRule } from "./codecs/create-table/table-options.ts";
+import type { MysqlTableOptionMembers } from "./codecs/create-table/table-options.ts";
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  CreateTable,
+  TableElement,
+  TableOption,
+} from "./codecs/create-table/types.ts";
 import { castTypeRule, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -8,6 +31,8 @@ import type { ExpressionFamily } from "./codecs/expression/expression-family.ts"
 import { mysqlExpressionMembers, rejectedSubqueries } from "./codecs/expression/mysql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { mysqlNames } from "./codecs/lexical.ts";
+import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
+import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, mysqlLexicon } from "./lexer/lexicon.ts";
@@ -17,10 +42,34 @@ import type { MysqlLexicon } from "./lexer/lexicon.ts";
 export interface MysqlGrammar {
   /** The cast types of `CAST(expr AS type)`. */
   readonly castType: Codec<CastType>;
+  /** One column attribute, with `CONSTRAINT [symbol]` before CHECK. */
+  readonly columnAttribute: Codec<ColumnAttribute>;
+  /** The column attribute forms, by `_tag`. A frozen record. */
+  readonly columnAttributes: MysqlColumnAttributeMembers;
+  /** `name type [attribute …]`. */
+  readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `CREATE {DATABASE | SCHEMA} [IF NOT EXISTS] name [option …]`. */
+  readonly createDatabase: Codec<CreateDatabase>;
+  /** `CREATE TABLE [IF NOT EXISTS] [db.]name ( element [, …] ) [option [[,] …]]`. */
+  readonly createTable: Codec<CreateTable>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's keywords. */
   readonly lexicon: MysqlLexicon;
+  /** A schema document: statements separated by `;`, with empty statements allowed. */
+  readonly schema: Codec<readonly Statement[]>;
+  /** One statement without terminator, dispatched on the keyword after `CREATE`. */
+  readonly statement: Codec<Statement>;
+  /** The statement kinds. A frozen record. */
+  readonly statements: MysqlStatementMembers;
+  /** A column definition, or a table constraint or index with its `CONSTRAINT [symbol]`. */
+  readonly tableElement: Codec<TableElement>;
+  /** The table constraint and index forms, by `_tag`. A frozen record. */
+  readonly tableElements: MysqlTableElementMembers;
+  /** One table option. */
+  readonly tableOption: Codec<TableOption>;
+  /** The table option forms, by `_tag`. A frozen record. */
+  readonly tableOptions: MysqlTableOptionMembers;
   /** A column type. */
   readonly typeName: Codec<TypeName>;
 }
@@ -61,10 +110,39 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     expression,
     members: (context) => Object.freeze(rules.expressionMembers(context, lexical, subqueries)),
   });
+  // Statements: each member record is built once, a plain frozen record inside the assembly.
+  const elementLexical = { expression, names };
+  const columnAttributes = Object.freeze(mysqlColumnAttributeMembers(elementLexical));
+  const columnAttribute = columnAttributeRule(columnAttributes, names);
+  const columnDefinition = columnDefinitionRule({ columnAttribute, names, typeName: type });
+  const tableElements = Object.freeze(mysqlTableElementMembers(elementLexical));
+  const tableElement = tableElementRule(tableElements, columnDefinition, names);
+  const tableOptions = Object.freeze(mysqlTableOptionMembers());
+  const tableOption = tableOptionRule(tableOptions);
+  const createDatabase = createDatabaseRule({
+    characterSet: tableOptions.CharacterSet,
+    collate: tableOptions.Collate,
+    names,
+  });
+  const createTable = createTableRule({ names, tableElement, tableOption });
+  const statements = Object.freeze(mysqlStatementMembers({ createDatabase, createTable }));
+  const statement = statementRule(statements);
   return Object.freeze({
     castType,
+    columnAttribute,
+    columnAttributes,
+    columnDefinition,
+    createDatabase,
+    createTable,
     expression,
     lexicon: freezeLexicon(lexicon),
+    schema: schemaRule(statement),
+    statement,
+    statements,
+    tableElement,
+    tableElements,
+    tableOption,
+    tableOptions,
     typeName: type,
   });
 };
@@ -81,3 +159,12 @@ export const grammar: MysqlGrammar = mysqlGrammar();
 
 /** The MySQL expression of the default grammar. */
 export const expression: Codec<Expression> = grammar.expression;
+
+/** A schema document of the default grammar. */
+export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `CREATE DATABASE` of the default grammar. */
+export const createDatabase: Codec<CreateDatabase> = grammar.createDatabase;
+
+/** `CREATE TABLE` of the default grammar. */
+export const createTable: Codec<CreateTable> = grammar.createTable;

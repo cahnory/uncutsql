@@ -37,7 +37,13 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       `BINARY` operator, JSON operators, window functions, variables and parameters are named
       committed errors. Where MySQL's grammar groups level-11/12 operators differently from its
       table (`a = b IN (1)`, `a BETWEEN 1 AND 2 = b`, `a LIKE b + c`), parentheses are required.
-- [ ] 5. DIA-10-6, CREATE DATABASE, CREATE TABLE and the schema document, with grammar conformance.
+- [x] 5. DIA-10-6, CREATE DATABASE, CREATE TABLE and the schema document, with grammar
+      conformance: column attributes (the three `DEFAULT` forms, `ON UPDATE`, `AUTO_INCREMENT`,
+      `CHECK`, keys, generated columns), `PRIMARY KEY`, `UNIQUE`, named `INDEX`/`KEY`,
+      `FOREIGN KEY` and `CHECK` elements with prefix and functional key parts, and the `ENGINE`
+      (InnoDB only), charset and collation options. The root entry point exports
+      `createDatabase`, `createTable` and `schema`. Inline `REFERENCES`, unnamed indexes and every
+      other out-of-scope form of ADR 0009 Decision 4 are named committed errors.
 - [ ] 6. DIA-10-7, native harness against a pinned MySQL 8.4 server.
 - [ ] 7. DIA-10-8, model: databases, tables, constraints and charsets.
 - [ ] 8. DIA-10-9, indexes.
