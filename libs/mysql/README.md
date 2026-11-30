@@ -30,7 +30,13 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       `utf8mb4`/`utf8mb3`/`latin1`/`ascii` collation table with canonicalization. Deprecated and
       out-of-scope types and attributes are named committed errors; `CHARACTER SET binary`,
       unknown charsets, mismatched collations and a charset on a non-string type are diagnostics.
-- [ ] 4. DIA-10-5, expressions and the first assembly.
+- [x] 4. DIA-10-5, expressions and the first assembly: the expression subset over the manual's
+      precedence levels, `CAST` with its own cast-type list, and `mysqlGrammar()`. The root entry
+      point exports `grammar`, `expression` and the AST types. Subqueries, row constructors,
+      `INTERVAL`, the special-syntax functions, `MATCH`, `REGEXP`, `SOUNDS LIKE`, `MEMBER OF`, the
+      `BINARY` operator, JSON operators, window functions, variables and parameters are named
+      committed errors. Where MySQL's grammar groups level-11/12 operators differently from its
+      table (`a = b IN (1)`, `a BETWEEN 1 AND 2 = b`, `a LIKE b + c`), parentheses are required.
 - [ ] 5. DIA-10-6, CREATE DATABASE, CREATE TABLE and the schema document, with grammar conformance.
 - [ ] 6. DIA-10-7, native harness against a pinned MySQL 8.4 server.
 - [ ] 7. DIA-10-8, model: databases, tables, constraints and charsets.

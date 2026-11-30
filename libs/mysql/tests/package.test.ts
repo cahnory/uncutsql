@@ -47,9 +47,14 @@ test("the root entry point imports through its package name and exports the triv
   assert.equal(typeof root.skipMysqlTrivia, "function");
 });
 
-test("the root entry point has no dialect record", async () => {
+test("the root entry point exports the grammar and no dialect record", async () => {
   const root = await import("@uncutsql/mysql");
-  assert.deepEqual(Object.keys(root).sort(), ["skipMysqlTrivia", "trivia"]);
+  assert.deepEqual(Object.keys(root).sort(), [
+    "expression",
+    "grammar",
+    "skipMysqlTrivia",
+    "trivia",
+  ]);
   assert.equal("dialect" in root, false);
 });
 

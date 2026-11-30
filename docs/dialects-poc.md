@@ -733,3 +733,28 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         23,292 | 13,137 |     0.45 s |
+
+### DIA-10-5: expressions and the first assembly
+
+**Files.** `src/codecs/expression/` holds the precedence table (`precedence.ts`), the member machinery (`members.ts`, `expression-family.ts`), the AST (`types.ts`), the cast types (`cast-type.ts`) and the members (`mysql-members.ts`). `src/grammar.ts` assembles `mysqlGrammar()`. The root entry point exports `grammar`, `expression` and the AST types; `mysqlGrammar` stays internal, and there is no `dialect` export.
+
+**Machinery.** Same shape as PostgreSQL's (ADR 0003 Decision 4), reimplemented: a frozen member record keyed by node tag, one codec per level through `memoizeByPrecedence`, and an encoder that parenthesizes a node whose level is looser than its position. Levels are the manual's numbers (1 tightest, 16 loosest, primaries 0), including the out-of-scope levels 1, 3, 5, 8, 9 and 10. There is no restricted mode: MySQL's `DEFAULT (expr)` is parenthesized. The assembly copies the lexicon, builds names, type name and cast type once, ties the expression with `lazy` once and freezes the member records. It returns `{ castType, expression, lexicon, typeName }`, frozen.
+
+**Decisions.**
+
+- MySQL's grammar (`sql_yacc.yy`) is stricter than its precedence table at levels 11–12: `IN`, `LIKE` and `BETWEEN` take a `bit_expr` on their left, comparisons take a predicate on their right, and `IS TRUE|FALSE|UNKNOWN` applies to a whole `expr`. Each infix step therefore declares the loosest left operand it accepts; a looser one is a committed "parentheses" error, never a regrouping. So `a = b IN (1)`, `a = b BETWEEN 1 AND 2`, `a IN (1) IN (2)`, `a BETWEEN 1 AND 2 = b`, `a BETWEEN 1 AND 2 IS NULL` and `a IS TRUE = 1` need parentheses, while `a = b = c`, `a = b IS NULL` and `a IN (1) = b` read left to right as MySQL does.
+- The encoder writes both operands of level-11 operators and the operands of `IS`, `IN`, `LIKE` and `BETWEEN` at level 10, so `a = b = c` is written `(a = b) = c`. `LIKE` patterns and escapes are `simple_expr`s: read and written at level 4, so `a LIKE b + c` is an error and `a LIKE (b + c)` keeps its parentheses.
+- `CASE` carries level 12 as the task and the table say, so the encoder writes `(CASE … END) + 1`; decoding reads it as a primary anywhere.
+- Prefix `NOT`, `-` and `+` are read in any operand position (`a = NOT b`), which MySQL rejects for `NOT`; the encoder parenthesizes them, so output stays valid.
+- Synonyms are normalized: `!=` → `<>`, `MOD` → `%`, `SIGNED INTEGER` → `SIGNED`, `NAME()` → `NAME` for keyword functions. `CURRENT_TIME`, `CURRENT_TIMESTAMP`, `LOCALTIME`, `LOCALTIMESTAMP`, `UTC_TIME` and `UTC_TIMESTAMP` also take `(fsp)`.
+- Function names keep their spelling and are written bare when they are plain words, since a backticked built-in name is a stored-function call. A backticked keyword before `(` (`` `date`(x) ``) is therefore a committed error. Reserved words start a call only for `CHAR`, `DATABASE`, `IF`, `INSERT`, `LEFT`, `MOD`, `REPEAT`, `REPLACE`, `RIGHT` and `SCHEMA`. `*` is read only in `COUNT(*)`. `CAST(` and every call require `(` directly after the name (`callee`).
+- Rejections: `EXISTS` and query starts (`SELECT`, `WITH`, `VALUES`, `TABLE`) come from the subquery record (`rejectedSubqueries`), which also covers `(SELECT …)` and `IN (SELECT …)`. `INTERVAL`, `BINARY`, `CONVERT`, `MATCH`, and `EXTRACT(`, `POSITION(`, `ROW(` and the reserved window functions are rejected at a primary position; `FROM`/`USING` after call arguments (`TRIM`, `SUBSTRING`, `CHAR`) and `OVER` after a call are rejected by the call; `REGEXP`/`RLIKE`, `SOUNDS LIKE` and `MEMBER OF` by continuations; JSON operators and variables by the lexer guard. `CONVERT(…, type)` is rejected with `CONVERT … USING`.
+- Collation names after `COLLATE` are words, backticked names or strings, folded to lower case.
+
+**Tests.** `tests/expression.test.ts` (14 tests) and `tests/grammar.test.ts` (3, including the instrumented round trip of PostgreSQL's grammar test: one call per factory at assembly, no factory call and no operand request while reading or writing); `tests/package.test.ts` now expects the new root exports. The package has 95 tests, all passing.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         30,788 | 17,970 |     0.42 s |

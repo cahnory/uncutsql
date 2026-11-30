@@ -222,7 +222,7 @@ const word: Codec<string> = lexeme(
 );
 
 /** An unsigned integer. Other numbers are committed errors. */
-const integer: Codec<number> = make<number>({
+export const integer: Codec<number> = make<number>({
   decode: (cursor) =>
     Effect.flatMap(numberValue.decode(cursor), (result) => {
       const value = Number(result.value);
