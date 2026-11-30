@@ -114,4 +114,67 @@ export const migrationTests = (
       },
     );
   }
+
+  // 3. Drop guards (ADR 0004 Decision 4) and one-way changes that no pair case can reverse.
+  const guardBefore = modelOf(
+    `CREATE TABLE audit (id integer, note text); CREATE TABLE keep (a integer, "my note" text)`,
+  );
+  const guardAfter = modelOf("CREATE TABLE keep (a integer)");
+  const guardedSql = () =>
+    Effect.runSync(
+      script(
+        upMigration(guardBefore, guardAfter, {
+          "public.audit": { action: "drop_if_empty" },
+          "public.keep.my note": { action: "drop_if_empty" },
+        }),
+        guardBefore,
+        guardAfter,
+      ),
+    );
+  const guardSetup = `CREATE TABLE audit (id integer, note text);
+    CREATE TABLE keep (a integer, "my note" text); INSERT INTO keep (a) VALUES (1)`;
+
+  native("drop guards let a migration drop an empty table and column", async () => {
+    const fresh = await snapshotOf("CREATE TABLE keep (a integer)");
+    await server.withDatabase(async (client) => {
+      await execute(client, guardSetup);
+      await execute(client, guardedSql());
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      assert.equal((await client.query("SELECT a FROM keep")).rows.length, 1);
+    });
+  });
+
+  for (const [data, reason] of [
+    ["INSERT INTO audit (id) VALUES (1)", "drop_if_empty: public.audit contains data"],
+    [`UPDATE keep SET "my note" = 'x'`, "drop_if_empty: public.keep.my note contains data"],
+  ] as const) {
+    native(`a drop guard aborts on data with "${reason}" in DETAIL`, async () => {
+      const original = await snapshotOf(guardSetup);
+      await server.withDatabase(async (client) => {
+        await execute(client, guardSetup);
+        await execute(client, data);
+        await assert.rejects(client.query(guardedSql()), (error: Error & { detail?: string }) => {
+          assert.match(error.message, /__uncutsql_drop_guard/);
+          assert.ok(error.detail?.includes(reason), error.detail);
+          return true;
+        });
+        await client.query("ROLLBACK");
+        assert.deepEqual(await catalogSnapshot(client), original);
+      });
+    });
+  }
+
+  native("dropping a stored generation keeps the computed values", async () => {
+    const beforeSql = "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED)";
+    const afterSql = "CREATE TABLE t (a integer, b integer DEFAULT 0)";
+    const before = modelOf(beforeSql);
+    const after = modelOf(afterSql);
+    const fresh = await snapshotOf(afterSql);
+    await server.withDatabase(async (client) => {
+      await execute(client, `${beforeSql}; INSERT INTO t (a) VALUES (3)`);
+      await execute(client, Effect.runSync(script(upMigration(before, after), before, after)));
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      assert.deepEqual((await client.query("SELECT a, b FROM t")).rows, [{ a: 3, b: 6 }]);
+    });
+  });
 };

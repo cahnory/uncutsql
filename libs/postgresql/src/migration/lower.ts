@@ -17,21 +17,33 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { fromDatabaseSchema } from "../database.ts";
-import { collateKind, tableConstraintSyntax } from "../model/constraints.ts";
+import {
+  collateKind,
+  columnConstraintSyntax,
+  tableConstraintSyntax,
+} from "../model/constraints.ts";
 import { fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { indexSyntax } from "../model/indexes.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { viewSyntax } from "../model/views.ts";
-import { applyRenames, physicalConstraints, sameIndexDefinition } from "./canonical.ts";
+import {
+  applyRenames,
+  identitySequence,
+  physicalConstraints,
+  sameDefinition,
+  sameIndexDefinition,
+} from "./canonical.ts";
 import { castable, lossless } from "./casts.ts";
 import {
   checkName,
   derivedNameCollisions,
   expressionColumns,
+  implicitSequenceCollisions,
   notNullName,
   primaryKeyColumns,
   primaryKeyName,
@@ -41,6 +53,7 @@ import {
 } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
+  Generation,
   MigrationDiagnostic,
   MigrationOperation,
   MigrationPlan,
@@ -48,12 +61,10 @@ import type {
 } from "./plan.ts";
 
 /*
- * Lowering of ADR 0004 Decisions 1 and 2, slices DIA-05-3 and DIA-05-4: namespaces, whole tables
- * (with their indexes and deferred foreign keys), table renames, column additions, removals,
- * renames, type, collation, NOT NULL and default changes, index changes of surviving tables and
- * views. Constraint-set, identity and generation changes fail with the temporary
- * `UnsupportedAlteration` until DIA-05-5. Drop guards (`LockTable`, `CheckEmpty`) are lowered by
- * DIA-05-5.
+ * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
+ * indexes and deferred foreign keys), table renames, column additions, removals, renames, type,
+ * collation, NOT NULL, default, identity and generation changes, the physical constraint set
+ * compared modulo renames, index changes of surviving tables and views.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -365,6 +376,55 @@ const constraintColumns = (item: Constraint): readonly string[] =>
 const typeLabel = (type: DataType): string =>
   `${type.name}${type.modifiers === undefined ? "" : `(${type.modifiers.join(", ")})`}${"[]".repeat(type.dimensions ?? 0)}`;
 
+/**
+ * The `SET GENERATED` and `SET` sequence options that turn one identity into another, comparing
+ * the resolved sequences so that options spelled as their defaults change nothing. A minimum or
+ * maximum the after model omits is reset with `NO MINVALUE`/`NO MAXVALUE`.
+ */
+const identityChange = (
+  before: Constraint,
+  after: Constraint,
+  beforeType: SchemaValue,
+  afterType: SchemaValue,
+): { readonly generation?: Generation; readonly options: readonly SequenceOption[] } => {
+  const generation = after.properties["generation"] as Generation;
+  const old = identitySequence(before.properties, beforeType);
+  const next = identitySequence(after.properties, afterType);
+  const options: SequenceOption[] = [];
+  if (old !== undefined && next !== undefined) {
+    if (old.increment !== next.increment) {
+      options.push({ _tag: "Increment", value: String(next.increment) });
+    }
+    if (old.minValue !== next.minValue) {
+      options.push(
+        after.properties["minValue"] === undefined
+          ? { _tag: "NoMinValue" }
+          : { _tag: "MinValue", value: String(next.minValue) },
+      );
+    }
+    if (old.maxValue !== next.maxValue) {
+      options.push(
+        after.properties["maxValue"] === undefined
+          ? { _tag: "NoMaxValue" }
+          : { _tag: "MaxValue", value: String(next.maxValue) },
+      );
+    }
+    if (old.start !== next.start) {
+      options.push({ _tag: "Start", value: String(next.start) });
+    }
+    if (old.cache !== next.cache) {
+      options.push({ _tag: "Cache", value: String(next.cache) });
+    }
+    if (old.cycle !== next.cycle) {
+      options.push({ _tag: "Cycle", cycle: next.cycle });
+    }
+  }
+  return {
+    ...(before.properties["generation"] === generation ? {} : { generation }),
+    options,
+  };
+};
+
 /** A surviving table: its before, renamed-before and after models, and its alterations. */
 interface SurvivingTable {
   readonly after: DatabaseTable;
@@ -505,7 +565,15 @@ export const lowerMigration = (
     const touched = new Set<string>(created);
     /** After key → after names of the columns `ALTER COLUMN TYPE` rewrites. */
     const retyped = new Map<string, Set<string>>();
+    /** Non-foreign-key constraints added to existing tables (phase 11, first). */
+    const constraintAdds: MigrationOperation[] = [];
+    /** Primary and unique keys dropped from surviving tables, by after table and column set. */
+    const droppedUniqueKeys = new Set<string>();
+    const keyOf = (table: string, columns: readonly string[]) =>
+      JSON.stringify([table, columns.toSorted()]);
     const keptForeignKeys: {
+      /** The name after derived-name renames, which keys its `RenameConstraint`. */
+      readonly current: string;
       readonly item: Constraint;
       readonly name: string;
       readonly old: TableIdentity;
@@ -618,6 +686,10 @@ export const lowerMigration = (
       const types: MigrationOperation[] = [];
       const nulls: MigrationOperation[] = [];
       const defaults: MigrationOperation[] = [];
+      /** `DROP IDENTITY` (then its `DROP NOT NULL`) and `DROP EXPRESSION`, before defaults. */
+      const removals: MigrationOperation[] = [];
+      /** `ADD`/`SET` identity and `SET EXPRESSION`, after NOT NULL and defaults. */
+      const additions: MigrationOperation[] = [];
       /** Renames of NOT NULL constraints, after the other constraints as `tableConstraintNames`. */
       const notNullRenames: typeof constraintRenames = [];
       /** Warnings of column alterations, after those of removed and added columns. */
@@ -679,16 +751,73 @@ export const lowerMigration = (
             });
           }
         }
-        for (const kind of ["Identity", "Generated"]) {
+        // Identity: added after SET NOT NULL, removed before DROP NOT NULL, or changed in place.
+        const beforeIdentity = findKind(pair.renamed, "Identity");
+        const afterIdentity = findKind(pair.after, "Identity");
+        const identityRemoved = beforeIdentity !== undefined && afterIdentity === undefined;
+        if (beforeIdentity === undefined && afterIdentity !== undefined) {
+          const { name: _name, ...properties } = afterIdentity.properties;
+          const syntax = (yield* columnConstraintSyntax({
+            kind: "Identity",
+            properties,
+          })) as IdentityColumnConstraint;
+          additions.push(
+            on(newId, {
+              _tag: "AddIdentity",
+              column: name,
+              generation: syntax.generation,
+              options: syntax.options ?? [],
+            }),
+          );
+          alterationWarnings.push({
+            code: "RowsMayFail",
+            column: name,
+            message: `Adding an identity to ${label(newId)}.${name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
+            table: newId,
+          });
+        } else if (identityRemoved) {
+          removals.push(on(newId, { _tag: "DropIdentity", column: name }));
+        } else if (
+          beforeIdentity !== undefined &&
+          afterIdentity !== undefined &&
+          !schemaValueEqual(unnamed(beforeIdentity), unnamed(afterIdentity))
+        ) {
+          const change = identityChange(
+            beforeIdentity,
+            afterIdentity,
+            pair.renamed.dataType,
+            pair.after.dataType,
+          );
+          if (change.generation !== undefined || change.options.length) {
+            additions.push(on(newId, { _tag: "SetIdentity", column: name, ...change }));
+          }
+        }
+        // Generation: only the expression of a column, or the end of a stored generation, changes.
+        const beforeGenerated = findKind(pair.renamed, "Generated");
+        const afterGenerated = findKind(pair.after, "Generated");
+        if (!schemaValueEqual(unnamed(beforeGenerated), unnamed(afterGenerated))) {
           if (
-            !schemaValueEqual(
-              unnamed(findKind(pair.renamed, kind)),
-              unnamed(findKind(pair.after, kind)),
-            )
+            beforeGenerated !== undefined &&
+            afterGenerated !== undefined &&
+            beforeGenerated.properties["storage"] === afterGenerated.properties["storage"]
           ) {
+            additions.push(
+              on(newId, {
+                _tag: "SetExpression",
+                column: name,
+                expression: afterGenerated.properties["expression"] as unknown as Expression,
+              }),
+            );
+          } else if (
+            beforeGenerated !== undefined &&
+            afterGenerated === undefined &&
+            beforeGenerated.properties["storage"] === "STORED"
+          ) {
+            removals.push(on(newId, { _tag: "DropExpression", column: name }));
+          } else {
             report(
-              "UnsupportedAlteration",
-              `Column ${name} of ${label(newId)} changes its ${kind === "Identity" ? "identity" : "generation"}, which PostgreSQL lowering does not support yet; keep the column definition unchanged`,
+              "UnsupportedGeneratedChange",
+              `Column ${name} of ${label(newId)} ${afterGenerated === undefined ? "stops being a virtual generated column" : beforeGenerated === undefined ? "becomes generated" : "switches between STORED and VIRTUAL"}: PostgreSQL cannot convert an existing column; add a new generated column at the end of the table`,
               name,
             );
           }
@@ -711,7 +840,9 @@ export const lowerMigration = (
             table: newId,
           });
         } else if (wasNotNull && !isNotNull) {
-          nulls.push(on(newId, { _tag: "DropNotNull", column: name }));
+          (identityRemoved ? removals : nulls).push(
+            on(newId, { _tag: "DropNotNull", column: name }),
+          );
         } else if (wasNotNull) {
           const current = resolvedNotNull(beforeNames, pair.before.name);
           if (current !== undefined && targetNotNull !== undefined && current !== targetNotNull) {
@@ -741,8 +872,9 @@ export const lowerMigration = (
       }
 
       // The physical constraint set, modulo renames: constraints that use a removed column are
-      // dropped first, and those of added columns come with them. Any other difference is a
-      // constraint-set change.
+      // dropped first, and those of added columns come with them. Of the others, an equal
+      // definition with the same name is kept, one with another name is renamed, and the rest are
+      // dropped (phases 5 and 6) or added (phase 11).
       const beforeSet = yield* physicalConstraints(renamed, renamedBefore);
       const afterSet = yield* physicalConstraints(afterTable, after);
       const inline = added.length
@@ -758,17 +890,38 @@ export const lowerMigration = (
           stringList(item.properties["referencedColumns"]).some((column) =>
             removedNames.has(column),
           ));
-      const droppedConstraints = beforeSet.filter(uses);
       const kept = beforeSet.filter((item) => !uses(item));
       const desired = afterSet.filter((item) => !inline.some((entry) => same(entry, item)));
-      if (
-        kept.length !== desired.length ||
-        !desired.every((item) => kept.some((entry) => same(entry, item)))
-      ) {
-        report(
-          "UnsupportedAlteration",
-          `Table ${label(newId)} changes its UNIQUE, PRIMARY KEY, CHECK or FOREIGN KEY constraints, which PostgreSQL lowering does not support yet; keep the constraints unchanged`,
-        );
+      const nameOf = (item: Constraint): string => String(item.properties["name"]);
+      /** Desired constraint → the kept constraint it continues. */
+      const matched = new Map<Constraint, Constraint>();
+      const unmatched = new Set(kept);
+      for (const sameName of [true, false]) {
+        for (const item of desired) {
+          if (matched.has(item)) {
+            continue;
+          }
+          const entry = [...unmatched].find(
+            (candidate) =>
+              (!sameName || nameOf(candidate) === nameOf(item)) && sameDefinition(candidate, item),
+          );
+          if (entry !== undefined) {
+            matched.set(item, entry);
+            unmatched.delete(entry);
+          }
+        }
+      }
+      const droppedConstraints = [...beforeSet.filter(uses), ...unmatched];
+      const addedConstraints = desired.filter((item) => !matched.has(item));
+      /** Kept name (after derived-name renames) → desired name. */
+      const renameTo = new Map([...matched].map(([item, entry]) => [nameOf(entry), nameOf(item)]));
+      for (const item of droppedConstraints) {
+        if (item.kind === "PrimaryKey" || item.kind === "Unique") {
+          droppedUniqueKeys.add(keyOf(newKey, stringList(item.properties["columns"])));
+        }
+      }
+      if (addedConstraints.length || [...renameTo].some(([from, to]) => from !== to)) {
+        touched.add(newKey);
       }
       const originals = new Map(
         renamedNames.flatMap((item, index) =>
@@ -789,21 +942,37 @@ export const lowerMigration = (
       );
       for (const [index, item] of renamedNames.entries()) {
         const current = beforeNames[index]!.name;
-        if (item.kind !== "NotNull" && current !== item.name && !droppedNames.has(item.name)) {
+        const target = renameTo.get(item.name) ?? item.name;
+        if (item.kind !== "NotNull" && current !== target && !droppedNames.has(item.name)) {
           constraintRenames.push({
             key: JSON.stringify([newKey, item.name]),
-            operation: on(newId, { _tag: "RenameConstraint", name: current, target: item.name }),
+            operation: on(newId, { _tag: "RenameConstraint", name: current, target }),
           });
         }
       }
       constraintRenames.push(...notNullRenames);
-      for (const item of inline.filter((entry) => entry.kind === "ForeignKey")) {
+      for (const item of addedConstraints.filter((entry) => entry.kind !== "ForeignKey")) {
+        constraintAdds.push(
+          on(newId, { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) }),
+        );
+      }
+      for (const item of [...inline, ...addedConstraints].filter(
+        (entry) => entry.kind === "ForeignKey",
+      )) {
         foreignKeyAdds.push(
           on(newId, { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) }),
         );
       }
-      for (const item of desired.filter((entry) => entry.kind === "ForeignKey")) {
-        keptForeignKeys.push({ item, name: originalName(item), old: oldId, table: newId });
+      for (const [item, entry] of matched) {
+        if (item.kind === "ForeignKey") {
+          keptForeignKeys.push({
+            current: nameOf(entry),
+            item,
+            name: originalName(entry),
+            old: oldId,
+            table: newId,
+          });
+        }
       }
 
       // Phases 4 and 12: removed and changed indexes, unless equal modulo renames, and indexes
@@ -878,24 +1047,27 @@ export const lowerMigration = (
           }
         }
       }
-      columnWork.push(...types, ...nulls, ...defaults);
+      // A default cannot be set on an identity or generated column, nor an identity added to a
+      // column with a default, so removals precede defaults and additions follow them.
+      columnWork.push(...types, ...nulls, ...removals, ...defaults, ...additions);
       warnings.push(...alterationWarnings);
     }
 
-    // Phases 5 and 11: foreign keys that use a retyped column on either side are dropped and
-    // added again, and are not renamed in between.
+    // Phases 5 and 11: foreign keys that use a retyped column on either side, or reference a
+    // dropped or changed key, are dropped and added again, and are not renamed in between.
     const redropped = new Set<string>();
-    for (const { item, name, old, table } of keptForeignKeys) {
+    for (const { current, item, name, old, table } of keptForeignKeys) {
       const own = retyped.get(resolvedTableKey(table));
-      const target = retyped.get(
-        resolvedTableKey({
-          name: String(item.properties["table"]),
-          schema: String(item.properties["schema"]),
-        }),
-      );
+      const targetKey = resolvedTableKey({
+        name: String(item.properties["table"]),
+        schema: String(item.properties["schema"]),
+      });
+      const target = retyped.get(targetKey);
+      const referenced = stringList(item.properties["referencedColumns"]);
       if (
         constraintColumns(item).some((column) => own?.has(column)) ||
-        stringList(item.properties["referencedColumns"]).some((column) => target?.has(column))
+        referenced.some((column) => target?.has(column)) ||
+        droppedUniqueKeys.has(keyOf(targetKey, referenced))
       ) {
         foreignKeyDrops.push({
           _tag: "AlterTable",
@@ -907,7 +1079,7 @@ export const lowerMigration = (
           action: { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) },
           table,
         });
-        redropped.add(JSON.stringify([resolvedTableKey(table), String(item.properties["name"])]));
+        redropped.add(JSON.stringify([resolvedTableKey(table), current]));
       }
     }
     const constraintRenameOps = constraintRenames
@@ -971,6 +1143,14 @@ export const lowerMigration = (
           table: collision.table,
         });
       }
+    }
+    for (const collision of implicitSequenceCollisions(after)) {
+      diagnostics.push({
+        code: "ImplicitSequenceNameCollision",
+        column: collision.column!,
+        message: `The identity column ${collision.column} of ${label(collision.table)} has the derived sequence name ${collision.name}, which another relation of schema ${schemaOf(collision.table)} uses; rename the relation`,
+        table: collision.table,
+      });
     }
     if (diagnostics.length) {
       return yield* fail(diagnostics);
@@ -1040,6 +1220,29 @@ export const lowerMigration = (
 
     const operations: MigrationOperation[] = [];
 
+    // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
+    const beforeKeys = new Set(before.tables.map((table) => resolvedTableKey(table.identity)));
+    const guards = (migration.dropGuards ?? []).map((guard) => {
+      const key = resolvedTableKey(guard.table);
+      // A column guard of a renamed table may name it after the rename.
+      const procedure =
+        guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
+      return {
+        ...(guard.column === undefined ? {} : { column: guard.column }),
+        table: qualified(procedure === undefined ? guard.table : procedure.before.identity),
+      };
+    });
+    const locked = new Set<string>();
+    for (const guard of guards) {
+      const key = resolvedTableKey(guard.table);
+      if (!locked.has(key)) {
+        locked.add(key);
+        operations.push({ _tag: "LockTable", table: guard.table });
+      }
+    }
+    for (const guard of guards) {
+      operations.push({ _tag: "CheckEmpty", ...guard });
+    }
     // Phase 2: create namespaces.
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
@@ -1077,7 +1280,9 @@ export const lowerMigration = (
         definition: yield* tableSyntax(namedTable(table), declared),
       });
     }
-    // Phase 11: every foreign key of the created tables, once all referenced keys exist.
+    // Phase 11: the other constraints of existing tables, then every foreign key of the created
+    // tables, once all referenced keys exist.
+    operations.push(...constraintAdds);
     for (const table of createdTables) {
       const constraints = yield* physicalConstraints(table, after);
       for (const item of constraints.filter((entry) => entry.kind === "ForeignKey")) {
@@ -1088,7 +1293,8 @@ export const lowerMigration = (
         });
       }
     }
-    // Phase 11, continued: foreign keys of added columns and those dropped for a retype.
+    // Phase 11, continued: foreign keys of added columns, added or changed ones, and those
+    // dropped for a retype or a key change.
     operations.push(...foreignKeyAdds);
     // Phase 12: indexes, then views with their dependencies first.
     for (const table of createdTables) {

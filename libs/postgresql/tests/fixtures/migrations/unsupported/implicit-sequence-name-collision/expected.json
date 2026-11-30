@@ -1,0 +1,7 @@
+[
+  {
+    "code": "ImplicitSequenceNameCollision",
+    "column": "a",
+    "table": { "name": "t", "schema": "public" }
+  }
+]

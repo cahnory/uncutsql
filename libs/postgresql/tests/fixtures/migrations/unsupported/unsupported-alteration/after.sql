@@ -1,1 +1,0 @@
-CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b integer UNIQUE);

@@ -1,0 +1,17 @@
+[
+  {
+    "code": "UnsupportedGeneratedChange",
+    "column": "b",
+    "table": { "name": "t", "schema": "public" }
+  },
+  {
+    "code": "UnsupportedGeneratedChange",
+    "column": "c",
+    "table": { "name": "t", "schema": "public" }
+  },
+  {
+    "code": "UnsupportedGeneratedChange",
+    "column": "d",
+    "table": { "name": "t", "schema": "public" }
+  }
+]

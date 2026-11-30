@@ -1,0 +1,2 @@
+CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY);
+CREATE TABLE t_a_seq (x integer);

@@ -84,7 +84,7 @@ export type AlterTableAction =
   | { readonly _tag: "DropConstraint"; readonly name: string }
   | { readonly _tag: "RenameConstraint"; readonly name: string; readonly target: string };
 
-/** The diagnostic codes of ADR 0004 Decision 1, plus the temporary `UnsupportedAlteration`. */
+/** The diagnostic codes of ADR 0004 Decision 1. */
 export type MigrationDiagnosticCode =
   | "DerivedNameCollision"
   | "GeneratedDependency"
@@ -93,7 +93,6 @@ export type MigrationDiagnosticCode =
   | "ReservedName"
   | "RetainedForeignKey"
   | "UnresolvedReference"
-  | "UnsupportedAlteration"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedGeneratedChange"

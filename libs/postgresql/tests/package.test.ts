@@ -44,6 +44,32 @@ test("the root entry point imports through its package name", async () => {
   assert.equal(typeof root.skipPostgresTrivia, "function");
 });
 
+test("the dialect record has the members of ADR 0004 Decision 6", async () => {
+  const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
+    await import("@uncutsql/postgresql");
+  assert.deepEqual(Object.keys(dialect).toSorted(), [
+    "combineSchemas",
+    "encodeMigration",
+    "format",
+    "lowerMigration",
+    "name",
+    "parse",
+    "supportsDropGuards",
+    "toDatabaseSchema",
+  ]);
+  assert.equal(dialect.name, "postgresql");
+  assert.equal(dialect.supportsDropGuards, true);
+  assert.equal(dialect.resolveSemanticSchema, undefined);
+  assert.equal(dialect.encodeMigration, encodeMigration);
+  assert.equal(dialect.lowerMigration, lowerMigration);
+  assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
+  assert.deepEqual(dialect.combineSchemas?.([[1], [2, 3]] as never), [1, 2, 3]);
+  // The schema document skips comments and whitespace around statements.
+  const { Effect } = await import("effect");
+  const statements = Effect.runSync(dialect.parse("-- accounts\n CREATE TABLE t (a integer);\n"));
+  assert.equal(Effect.runSync(dialect.format(statements)), "CREATE TABLE t (\n  a INTEGER\n);");
+});
+
 test("the tokens entry point imports through its subpath", async () => {
   const tokens = await import("@uncutsql/postgresql/tokens");
   assert.equal(typeof tokens.trivia, "object");

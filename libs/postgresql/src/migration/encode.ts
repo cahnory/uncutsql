@@ -140,13 +140,31 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "DropView":
         return `DROP VIEW ${yield* qualified(operation.view)}`;
       case "LockTable":
-      case "CheckEmpty":
-        // Drop guards are lowered and encoded by DIA-05-5 (ADR 0004 Decision 4).
-        return yield* Effect.fail(
-          new EncodeError({ message: `${operation._tag} is not supported by this encoder yet` }),
-        );
+        return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
+      case "CheckEmpty": {
+        const table = operation.table;
+        const source = `${table.schema ?? defaultNamespace}.${table.name}${operation.column === undefined ? "" : `.${operation.column}`}`;
+        const reason = yield* grammar.expression.encode({
+          _tag: "StringLiteral",
+          value: `drop_if_empty: ${source} contains data`,
+        });
+        const where =
+          operation.column === undefined
+            ? ""
+            : ` WHERE ${yield* name(operation.column)} IS NOT NULL`;
+        return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason}, 1 FROM ${yield* qualified(table)}${where} LIMIT 1`;
+      }
     }
   });
+
+/**
+ * The drop-guard table of Decision 4, spelled exactly as the driver allows it: a failing check
+ * reports its row, and so its reason, in the error's `DETAIL`.
+ */
+const guardTable = 'pg_temp."__uncutsql_drop_guard"';
+const createGuard =
+  'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP';
+const dropGuard = `DROP TABLE ${guardTable}`;
 
 /**
  * Writes a plan as a script: `""` for an empty plan, otherwise its `-- WARNING:` lines, `BEGIN;`,
@@ -157,7 +175,19 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     if (!plan.operations.length) {
       return "";
     }
-    const statements = yield* Effect.forEach(plan.operations, encodeOperation);
+    // Consecutive `CheckEmpty` operations share one guard table, created before the first and
+    // dropped after the last.
+    const statements: string[] = [];
+    for (const [index, operation] of plan.operations.entries()) {
+      const guard = operation._tag === "CheckEmpty";
+      if (guard && plan.operations[index - 1]?._tag !== "CheckEmpty") {
+        statements.push(createGuard);
+      }
+      statements.push(yield* encodeOperation(operation));
+      if (guard && plan.operations[index + 1]?._tag !== "CheckEmpty") {
+        statements.push(dropGuard);
+      }
+    }
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );

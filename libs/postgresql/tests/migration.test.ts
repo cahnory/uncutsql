@@ -1,6 +1,7 @@
-// Lowering and encoding of ADR 0004 (Decisions 1 to 3), slice DIA-05-3: one `unsupported/<case>`
-// fixture per diagnostic, the order of each phase, the empty plan and warnings. Native execution
-// of the same code lives in `tests/native/migrations.ts`.
+// Lowering and encoding of ADR 0004 (Decisions 1 to 4): one `unsupported/<case>` fixture per
+// diagnostic code, the order of each phase, the constraint set modulo renames, identity,
+// generation, drop guards, the empty plan and warnings. Native execution of the same code lives
+// in `tests/native/migrations.ts`.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -75,25 +76,30 @@ const expectedOf = (name: string) =>
     readonly code: MigrationDiagnosticCode;
   }[];
 
-test("every diagnostic of this slice has an unsupported fixture", () => {
+/** Every code of ADR 0004 Decision 1; the record type fails to compile if one is missing. */
+const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
+  DerivedNameCollision: true,
+  GeneratedDependency: true,
+  ImplicitSequenceNameCollision: true,
+  PredefinedNamespace: true,
+  ReservedName: true,
+  RetainedForeignKey: true,
+  UnresolvedReference: true,
+  UnsupportedColumnOrder: true,
+  UnsupportedColumnPosition: true,
+  UnsupportedGeneratedChange: true,
+  UnsupportedNamespace: true,
+  UnsupportedNamespaceChange: true,
+  UnsupportedTableOption: true,
+  UnsupportedTrigger: true,
+  UnsupportedTypeChange: true,
+  ViewCycle: true,
+  ViewReferencesMissingRelation: true,
+};
+
+test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
-  assert.deepEqual([...codes].toSorted(), [
-    "DerivedNameCollision",
-    "GeneratedDependency",
-    "PredefinedNamespace",
-    "ReservedName",
-    "RetainedForeignKey",
-    "UnsupportedAlteration",
-    "UnsupportedColumnOrder",
-    "UnsupportedColumnPosition",
-    "UnsupportedNamespace",
-    "UnsupportedNamespaceChange",
-    "UnsupportedTableOption",
-    "UnsupportedTrigger",
-    "UnsupportedTypeChange",
-    "ViewCycle",
-    "ViewReferencesMissingRelation",
-  ]);
+  assert.deepEqual([...codes].toSorted(), Object.keys(diagnosticCodes).toSorted());
 });
 
 for (const name of cases) {
@@ -414,6 +420,203 @@ test("the cast table allows assignment casts and array element casts only", () =
       { modifiers: [0], name: "timestamp without time zone" },
     ),
   );
+});
+
+// ---------------------------------------------------------------------------
+// Physical constraint set (Decision 1, "Definitions are compared modulo renames").
+
+test("constraints: equal definitions are kept or renamed, others dropped and added", () => {
+  assert.equal(
+    sqlOf(
+      "CREATE TABLE t (a integer CHECK (a > 0), b text, UNIQUE (b))",
+      "CREATE TABLE t (a integer, b text UNIQUE, CHECK (a > 0))",
+    ),
+    "",
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `CREATE TABLE t (a integer CONSTRAINT positive CHECK (a > 0), b text UNIQUE,
+           c integer CHECK (c > 0))`,
+        `CREATE TABLE t (a integer CHECK (a > 0), b text CONSTRAINT b_unique UNIQUE,
+           c integer CHECK (c >= 0))`,
+      ),
+    ),
+    [
+      "ALTER TABLE public.t DROP CONSTRAINT t_c_check;",
+      "ALTER TABLE public.t RENAME CONSTRAINT positive TO t_a_check;",
+      "ALTER TABLE public.t RENAME CONSTRAINT t_b_key TO b_unique;",
+      "ALTER TABLE public.t ADD CONSTRAINT t_c_check CHECK (c >= 0);",
+    ],
+  );
+});
+
+test("constraints: a table rename and an explicit rename give one RenameConstraint", () => {
+  const { sql } = resolvedCase(
+    "CREATE TABLE a (id integer PRIMARY KEY, x text UNIQUE)",
+    "CREATE TABLE c (id integer PRIMARY KEY, x text CONSTRAINT x_unique UNIQUE)",
+    { "public.a": { action: "rename", target: "c" } },
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.a RENAME TO c;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_pkey TO c_pkey;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_x_key TO x_unique;",
+    "ALTER TABLE public.c RENAME CONSTRAINT a_id_not_null TO c_id_not_null;",
+  ]);
+});
+
+test("phases 5, 6, 8, 9 and 11: constraint drops, renames, NOT NULL, then adds and foreign keys", () => {
+  const sql = sqlOf(
+    `CREATE TABLE p (id integer PRIMARY KEY, code text CONSTRAINT p_code UNIQUE);
+     CREATE TABLE c (id integer CONSTRAINT c_pk PRIMARY KEY, p integer REFERENCES p,
+       code text REFERENCES p (code), n integer, CONSTRAINT own CHECK (n > 0))`,
+    `CREATE TABLE p (id integer PRIMARY KEY, code text UNIQUE NULLS NOT DISTINCT);
+     CREATE TABLE c (id integer, p integer REFERENCES p ON DELETE SET NULL,
+       code text REFERENCES p (code), n integer, CONSTRAINT renamed CHECK (n > 0),
+       PRIMARY KEY (id, n))`,
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.c DROP CONSTRAINT c_p_fkey;",
+    "ALTER TABLE public.c DROP CONSTRAINT c_code_fkey;",
+    "ALTER TABLE public.p DROP CONSTRAINT p_code;",
+    "ALTER TABLE public.c DROP CONSTRAINT c_pk;",
+    "ALTER TABLE public.c RENAME CONSTRAINT own TO renamed;",
+    "ALTER TABLE public.c ALTER COLUMN n SET NOT NULL;",
+    "ALTER TABLE public.p ADD CONSTRAINT p_code_key UNIQUE NULLS NOT DISTINCT (code);",
+    "ALTER TABLE public.c ADD CONSTRAINT c_pkey PRIMARY KEY (id, n);",
+    "ALTER TABLE public.c ADD CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES public.p (id) ON DELETE SET NULL;",
+    "ALTER TABLE public.c ADD CONSTRAINT c_code_fkey FOREIGN KEY (code) REFERENCES public.p (code);",
+  ]);
+});
+
+// ---------------------------------------------------------------------------
+// Identity and generation (phase 9).
+
+test("identity: SET NOT NULL before ADD IDENTITY, with a warning about the sequence", () => {
+  const plan = planOf(
+    "CREATE TABLE t (a integer DEFAULT 1)",
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY (START 5))",
+  );
+  assert.deepEqual(statements(Effect.runSync(encodeMigration(plan))), [
+    "ALTER TABLE public.t ALTER COLUMN a SET NOT NULL;",
+    "ALTER TABLE public.t ALTER COLUMN a DROP DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY (START WITH 5);",
+  ]);
+  assert.deepEqual(
+    plan.warnings.map((item) => [item.code, item.column]),
+    [
+      ["RowsMayFail", "a"],
+      ["RowsMayFail", "a"],
+    ],
+  );
+  assert.match(plan.warnings[0]!.message, /does not move its sequence/);
+  assert.match(plan.warnings[1]!.message, /fails if a row holds NULL/);
+});
+
+test("identity: DROP IDENTITY before DROP NOT NULL and before SET DEFAULT", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b integer GENERATED ALWAYS AS IDENTITY)",
+        "CREATE TABLE t (a integer DEFAULT 0, b integer NOT NULL)",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ALTER COLUMN a DROP IDENTITY;",
+      "ALTER TABLE public.t ALTER COLUMN a DROP NOT NULL;",
+      "ALTER TABLE public.t ALTER COLUMN b DROP IDENTITY;",
+      "ALTER TABLE public.t ALTER COLUMN a SET DEFAULT 0;",
+    ],
+  );
+});
+
+test("identity: changed generation and options are set, defaults spelled out change nothing", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY (START 10 MINVALUE 5 CYCLE))",
+        "CREATE TABLE t (a integer GENERATED BY DEFAULT AS IDENTITY (INCREMENT -1 MAXVALUE 100 CACHE 4))",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ALTER COLUMN a SET GENERATED BY DEFAULT SET INCREMENT BY -1 SET NO MINVALUE SET MAXVALUE 100 SET START WITH 100 SET CACHE 4 SET NO CYCLE;",
+    ],
+  );
+  assert.equal(
+    sqlOf(
+      "CREATE TABLE t (a bigint GENERATED ALWAYS AS IDENTITY)",
+      "CREATE TABLE t (a bigint GENERATED ALWAYS AS IDENTITY (START 1 INCREMENT 1 MINVALUE 1 CACHE 1 NO CYCLE))",
+    ),
+    "",
+  );
+});
+
+test("generation: SET EXPRESSION, and DROP EXPRESSION for a stored column", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a + 1) STORED,
+           c integer GENERATED ALWAYS AS (a + 2) VIRTUAL, d integer GENERATED ALWAYS AS (a) STORED)`,
+        `CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED,
+           c integer GENERATED ALWAYS AS (a * 3) VIRTUAL, d integer DEFAULT 0)`,
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ALTER COLUMN d DROP EXPRESSION;",
+      "ALTER TABLE public.t ALTER COLUMN d SET DEFAULT 0;",
+      "ALTER TABLE public.t ALTER COLUMN b SET EXPRESSION AS (a * 2);",
+      "ALTER TABLE public.t ALTER COLUMN c SET EXPRESSION AS (a * 3);",
+    ],
+  );
+});
+
+test("names of DEFAULT, NULL, GENERATED and identity only change nothing", () => {
+  assert.equal(
+    sqlOf(
+      `CREATE TABLE t (a integer CONSTRAINT i GENERATED ALWAYS AS IDENTITY,
+         b integer CONSTRAINT g GENERATED ALWAYS AS (a) STORED)`,
+      `CREATE TABLE t (a integer CONSTRAINT j GENERATED ALWAYS AS IDENTITY,
+         b integer CONSTRAINT h GENERATED ALWAYS AS (a) STORED)`,
+    ),
+    "",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Drop guards (Decision 4, phase 1).
+
+test("phase 1: drop guards lock every table, then check each in one guard table", () => {
+  const { sql } = resolvedCase(
+    `CREATE SCHEMA app; CREATE TABLE app.audit (a integer);
+     CREATE TABLE app.keep (a integer, "my note" text); CREATE VIEW app.v AS SELECT a FROM app.keep`,
+    "CREATE SCHEMA app; CREATE TABLE app.keep (a integer); CREATE VIEW app.v AS SELECT a FROM app.keep",
+    {
+      "app.audit": { action: "drop_if_empty" },
+      "app.keep.my note": { action: "drop_if_empty" },
+    },
+  );
+  assert.deepEqual(statements(sql), [
+    "LOCK TABLE app.audit IN ACCESS EXCLUSIVE MODE;",
+    "LOCK TABLE app.keep IN ACCESS EXCLUSIVE MODE;",
+    'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP;',
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: app.audit contains data', 1 FROM app.audit LIMIT 1;`,
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: app.keep.my note contains data', 1 FROM app.keep WHERE "my note" IS NOT NULL LIMIT 1;`,
+    'DROP TABLE pg_temp."__uncutsql_drop_guard";',
+    "DROP VIEW app.v;",
+    "DROP TABLE app.audit;",
+    'ALTER TABLE app.keep DROP COLUMN "my note";',
+    "CREATE VIEW app.v AS SELECT a FROM app.keep;",
+  ]);
+});
+
+test("the guard reason is a string literal", () => {
+  const sql = Effect.runSync(
+    encodeMigration({
+      operations: [{ _tag: "CheckEmpty", table: { name: "it's", schema: "public" } }],
+      warnings: [],
+    }),
+  );
+  assert.match(sql, /SELECT 'drop_if_empty: public\.it''s contains data', 1 FROM public\."it's"/);
 });
 
 // ---------------------------------------------------------------------------

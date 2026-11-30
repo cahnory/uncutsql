@@ -438,6 +438,44 @@ const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaVal
   return result;
 };
 
+/** The resolved sequence of an identity column: every option, with the type's defaults applied. */
+export interface IdentitySequence {
+  readonly cache: bigint;
+  readonly cycle: boolean;
+  readonly increment: bigint;
+  readonly maxValue: bigint;
+  readonly minValue: bigint;
+  readonly start: bigint;
+}
+
+/**
+ * The sequence an identity's properties give for the column type, as PostgreSQL resolves omitted
+ * options, or `undefined` when the type is not an integer type or a value is not an integer.
+ */
+export const identitySequence = (
+  properties: Readonly<Properties>,
+  dataType: SchemaValue,
+): IdentitySequence | undefined => {
+  const limits = isRecord(dataType) ? integerLimits[String(dataType["name"])] : undefined;
+  const increment = properties["increment"] === undefined ? 1n : bigint(properties["increment"]);
+  const cache = properties["cache"] === undefined ? 1n : bigint(properties["cache"]);
+  if (limits === undefined || increment === undefined || increment === 0n || cache === undefined) {
+    return undefined;
+  }
+  const ascending = increment > 0n;
+  const read = (key: string, fallback: bigint) =>
+    properties[key] === undefined ? fallback : bigint(properties[key]);
+  const minValue = read("minValue", ascending ? 1n : limits[0]);
+  const maxValue = read("maxValue", ascending ? limits[1] : -1n);
+  if (minValue === undefined || maxValue === undefined) {
+    return undefined;
+  }
+  const start = read("start", ascending ? minValue : maxValue);
+  return start === undefined
+    ? undefined
+    : { cache, cycle: properties["cycle"] === true, increment, maxValue, minValue, start };
+};
+
 const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
   const constraints = column.constraints ?? [];
   const find = (kind: string) => constraints.find((item) => item.kind === kind);
