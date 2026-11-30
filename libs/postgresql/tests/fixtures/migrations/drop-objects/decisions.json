@@ -1,0 +1,5 @@
+{
+  "audit.entry": { "action": "drop" },
+  "audit.tag": { "action": "drop" },
+  "public.archive": { "action": "drop" }
+}

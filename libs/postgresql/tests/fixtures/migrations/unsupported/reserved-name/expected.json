@@ -1,0 +1,7 @@
+[
+  { "code": "ReservedName", "table": { "name": "__uncutsql_app" } },
+  { "code": "ReservedName", "table": { "name": "__uncutsql_audit", "schema": "public" } },
+  { "code": "ReservedName", "table": { "name": "__uncutsql_audit", "schema": "public" } },
+  { "code": "ReservedName", "table": { "name": "t", "schema": "public" } },
+  { "code": "ReservedName", "table": { "name": "__uncutsql_view", "schema": "public" } }
+]

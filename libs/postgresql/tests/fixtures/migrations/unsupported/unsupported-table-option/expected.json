@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedTableOption", "table": { "name": "t", "schema": "public" } },
+  { "code": "UnsupportedTableOption", "table": { "name": "u", "schema": "public" } }
+]

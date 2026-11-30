@@ -1,7 +1,7 @@
-import { Data, Effect } from "effect";
+import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import { schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -27,22 +27,11 @@ import {
   resolvedTableKey,
   uniqueName,
 } from "./names.ts";
+import { MigrationPlanError } from "./plan.ts";
+import type { MigrationDiagnostic } from "./plan.ts";
 
-/** A reason lowering or canonicalization refuses a model, naming the object and the remedy. */
-export interface MigrationDiagnostic {
-  readonly code: string;
-  readonly column?: string;
-  readonly message: string;
-  readonly table: TableIdentity;
-}
-
-export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
-  readonly diagnostics: readonly MigrationDiagnostic[];
-}> {
-  override get message(): string {
-    return this.diagnostics.map((item) => `${tableKey(item.table)}: ${item.message}`).join("\n");
-  }
-}
+export { MigrationPlanError } from "./plan.ts";
+export type { MigrationDiagnostic } from "./plan.ts";
 
 type Properties = { [key: string]: SchemaValue };
 

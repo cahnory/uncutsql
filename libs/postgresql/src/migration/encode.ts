@@ -1,0 +1,170 @@
+import { Effect } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import type { TableIdentity } from "@uncutsql/core";
+
+import type { SequenceOption } from "../codecs/create-table/types.ts";
+import { grammar } from "../grammar.ts";
+import { defaultNamespace } from "../model/identity.ts";
+import type { AlterTableAction, MigrationOperation, MigrationPlan } from "./plan.ts";
+
+/*
+ * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
+ * per operation. Names, types and expressions are written by the dialect's own encoders, so the
+ * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, SET or DO statements, function
+ * bodies or dollar quotes.
+ */
+
+const { columnId } = grammar.names;
+
+const name = (value: string) => columnId.encode(value);
+
+/** `schema.name`, with the bare-or-quoted identifier encoding. */
+const qualified = (identity: TableIdentity) =>
+  Effect.gen(function* () {
+    return `${yield* name(identity.schema ?? defaultNamespace)}.${yield* name(identity.name)}`;
+  });
+
+/** One `SET` sequence option of `ALTER COLUMN … SET …` (identity changes). */
+const setOption = (option: SequenceOption): string => {
+  switch (option._tag) {
+    case "Start":
+      return `SET START WITH ${option.value}`;
+    case "Increment":
+      return `SET INCREMENT BY ${option.value}`;
+    case "MinValue":
+      return `SET MINVALUE ${option.value}`;
+    case "NoMinValue":
+      return "SET NO MINVALUE";
+    case "MaxValue":
+      return `SET MAXVALUE ${option.value}`;
+    case "NoMaxValue":
+      return "SET NO MAXVALUE";
+    case "Cache":
+      return `SET CACHE ${option.value}`;
+    case "Cycle":
+      return option.cycle ? "SET CYCLE" : "SET NO CYCLE";
+  }
+};
+
+/** The text after `ALTER TABLE s.t` of one action. */
+const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (action._tag === "AddColumn") {
+      return `ADD COLUMN ${yield* grammar.columnDefinition.encode(action.column)}`;
+    }
+    if (action._tag === "AddConstraint") {
+      return `ADD ${yield* grammar.tableConstraint.encode(action.constraint)}`;
+    }
+    if (action._tag === "DropConstraint") {
+      return `DROP CONSTRAINT ${yield* name(action.name)}`;
+    }
+    if (action._tag === "RenameConstraint") {
+      return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+    }
+    const column = yield* name(action.column);
+    switch (action._tag) {
+      case "DropColumn":
+        return `DROP COLUMN ${column}`;
+      case "RenameColumn":
+        return `RENAME COLUMN ${column} TO ${yield* name(action.target)}`;
+      case "DropDefault":
+        return `ALTER COLUMN ${column} DROP DEFAULT`;
+      case "SetNotNull":
+        return `ALTER COLUMN ${column} SET NOT NULL`;
+      case "DropNotNull":
+        return `ALTER COLUMN ${column} DROP NOT NULL`;
+      case "DropIdentity":
+        return `ALTER COLUMN ${column} DROP IDENTITY`;
+      case "DropExpression":
+        return `ALTER COLUMN ${column} DROP EXPRESSION`;
+      case "AlterColumnType": {
+        const collation =
+          action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
+        return `ALTER COLUMN ${column} TYPE ${yield* grammar.typeName.encode(action.type)}${collation}`;
+      }
+      case "SetDefault":
+        return `ALTER COLUMN ${column} SET DEFAULT ${yield* grammar.expression.encode(action.expression)}`;
+      case "SetExpression":
+        return `ALTER COLUMN ${column} SET EXPRESSION AS (${yield* grammar.expression.encode(action.expression)})`;
+      case "AddIdentity": {
+        const identity = yield* grammar.columnConstraint.encode({
+          _tag: "Identity",
+          generation: action.generation,
+          ...(action.options.length ? { options: action.options } : {}),
+        });
+        return `ALTER COLUMN ${column} ADD ${identity}`;
+      }
+      case "SetIdentity": {
+        const parts = [
+          ...(action.generation === undefined ? [] : [`SET GENERATED ${action.generation}`]),
+          ...action.options.map(setOption),
+        ];
+        if (!parts.length) {
+          return yield* Effect.fail(
+            new EncodeError({ message: `SetIdentity on column ${action.column} changes nothing` }),
+          );
+        }
+        return `ALTER COLUMN ${column} ${parts.join(" ")}`;
+      }
+    }
+  });
+
+const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    switch (operation._tag) {
+      case "CreateSchema":
+        return yield* grammar.createSchema.encode({
+          _tag: "CreateSchema",
+          ifNotExists: false,
+          name: operation.name,
+        });
+      case "DropSchema":
+        return `DROP SCHEMA ${yield* name(operation.name)}`;
+      case "CreateTable":
+        return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
+      case "DropTables": {
+        const tables = yield* Effect.forEach(operation.tables, qualified);
+        return `DROP TABLE ${tables.join(", ")}`;
+      }
+      case "RenameTable":
+        return `ALTER TABLE ${yield* qualified(operation.table)} RENAME TO ${yield* name(operation.target)}`;
+      case "AlterTable":
+        return `ALTER TABLE ${yield* qualified(operation.table)} ${yield* encodeAction(operation.action)}`;
+      case "CreateIndex":
+        return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });
+      case "DropIndex":
+        return `DROP INDEX ${yield* qualified(operation.index)}`;
+      case "CreateView":
+        return yield* grammar.createView.encode(operation.definition);
+      case "DropView":
+        return `DROP VIEW ${yield* qualified(operation.view)}`;
+      case "LockTable":
+      case "CheckEmpty":
+        // Drop guards are lowered and encoded by DIA-05-5 (ADR 0004 Decision 4).
+        return yield* Effect.fail(
+          new EncodeError({ message: `${operation._tag} is not supported by this encoder yet` }),
+        );
+    }
+  });
+
+/**
+ * Writes a plan as a script: `""` for an empty plan, otherwise its `-- WARNING:` lines, `BEGIN;`,
+ * one statement per operation and `COMMIT;`. Every name is schema-qualified.
+ */
+export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (!plan.operations.length) {
+      return "";
+    }
+    const statements = yield* Effect.forEach(plan.operations, encodeOperation);
+    const warnings = plan.warnings.map(
+      (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
+    );
+    return [
+      ...warnings,
+      "BEGIN;",
+      ...statements.map((statement) => `${statement};`),
+      "COMMIT;",
+    ].join("\n");
+  });

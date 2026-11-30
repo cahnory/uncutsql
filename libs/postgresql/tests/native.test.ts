@@ -15,6 +15,7 @@ import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
+import { migrationTests } from "./native/migrations.ts";
 import {
   externalCluster,
   nativeServer,
@@ -332,3 +333,12 @@ native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary
     "${"ü".repeat(31)}" text NOT NULL,
     UNIQUE (${column}, ${other}), CHECK (${column} < ${other}))`);
 });
+
+// ---------------------------------------------------------------------------
+// 6. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
+
+migrationTests(
+  native,
+  server,
+  valid.map((file) => ({ file, text: source(file) })),
+);

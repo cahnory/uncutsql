@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  columnDefinition,
   createIndex,
   createSchema,
   createTable,
@@ -9,6 +10,8 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  tableConstraint,
+  typeName,
 } from "./grammar.ts";
 export type {
   AllColumns,
@@ -27,8 +30,19 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
-export { canonicalDatabaseSchema, MigrationPlanError } from "./migration/canonical.ts";
-export type { MigrationDiagnostic } from "./migration/canonical.ts";
+export { canonicalDatabaseSchema } from "./migration/canonical.ts";
+export { encodeMigration } from "./migration/encode.ts";
+export { lowerMigration } from "./migration/lower.ts";
+export { MigrationPlanError } from "./migration/plan.ts";
+export type {
+  AlterTableAction,
+  Generation,
+  MigrationDiagnostic,
+  MigrationDiagnosticCode,
+  MigrationOperation,
+  MigrationPlan,
+  MigrationWarning,
+} from "./migration/plan.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
 export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";

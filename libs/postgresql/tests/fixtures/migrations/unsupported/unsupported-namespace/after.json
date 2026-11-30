@@ -1,0 +1,4 @@
+{
+  "sql": "CREATE TABLE t (a integer); CREATE SCHEMA app;",
+  "merge": { "namespaces": [{}, { "options": { "tablespace": "fast" } }] }
+}

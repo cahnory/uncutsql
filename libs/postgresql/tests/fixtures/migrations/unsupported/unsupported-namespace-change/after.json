@@ -1,0 +1,4 @@
+{
+  "sql": "CREATE TABLE t (a integer);",
+  "merge": { "namespaces": [{ "options": { "postgresql:predefined": false } }] }
+}

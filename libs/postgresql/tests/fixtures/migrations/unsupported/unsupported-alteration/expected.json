@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedAlteration", "column": "a", "table": { "name": "t", "schema": "public" } },
+  { "code": "UnsupportedAlteration", "column": "b", "table": { "name": "t", "schema": "public" } }
+]

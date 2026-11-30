@@ -1,0 +1,8 @@
+[
+  {
+    "code": "RetainedForeignKey",
+    "column": "parent",
+    "table": { "name": "child", "schema": "public" }
+  },
+  { "code": "RetainedForeignKey", "table": { "name": "child", "schema": "public" } }
+]

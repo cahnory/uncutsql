@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a integer);",
+  "merge": {
+    "triggers": [
+      {
+        "definition": { "timing": "BEFORE", "event": "INSERT" },
+        "identity": { "name": "audit", "schema": "public" },
+        "name": "audit",
+        "target": { "name": "t", "schema": "public" }
+      }
+    ]
+  }
+}

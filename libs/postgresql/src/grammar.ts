@@ -37,7 +37,7 @@ import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
-import { typeName } from "./codecs/type-name.ts";
+import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
 import type { PostgresLexicon } from "./lexer/lexicon.ts";
@@ -96,7 +96,7 @@ export interface PostgresqlGrammarRules {
   readonly expressionMembers: typeof postgresqlExpressionMembers;
   readonly postgresNames: typeof postgresNames;
   readonly query: typeof queryRule;
-  readonly typeName: typeof typeName;
+  readonly typeName: typeof typeNameRule;
 }
 
 export const postgresqlGrammarRules: PostgresqlGrammarRules = Object.freeze({
@@ -104,7 +104,7 @@ export const postgresqlGrammarRules: PostgresqlGrammarRules = Object.freeze({
   expressionMembers: postgresqlExpressionMembers,
   postgresNames,
   query: queryRule,
-  typeName,
+  typeName: typeNameRule,
 });
 
 /**
@@ -192,3 +192,12 @@ export const createTable: Codec<CreateTable> = grammar.createTable;
 
 /** `CREATE VIEW` of the default grammar. */
 export const createView: Codec<CreateView> = grammar.createView;
+
+/** A column definition of the default grammar, as `CREATE TABLE` writes it. */
+export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
+
+/** A table constraint of the default grammar, as `CREATE TABLE` writes it. */
+export const tableConstraint: Codec<TableConstraint> = grammar.tableConstraint;
+
+/** A type name of the default grammar, as `CREATE TABLE` writes it. */
+export const typeName: Codec<TypeName> = grammar.typeName;
