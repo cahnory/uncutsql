@@ -1,0 +1,159 @@
+import { Result } from "effect";
+
+import type {
+  SemanticColumnType,
+  SemanticDiagnostic,
+  SemanticFact,
+  SemanticValueDomain,
+} from "@uncutsql/core";
+
+import { fromDataType, toDataType } from "../model/data-type.ts";
+import type { DataType, DataTypeName } from "../model/data-type.ts";
+
+/** A diagnostic without its subject. The caller attaches the column subject. */
+export type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
+
+export interface ColumnTypeResolution {
+  readonly diagnostics: readonly ColumnTypeDiagnostic[];
+  readonly type: SemanticColumnType;
+}
+
+type DomainOf = (type: DataType) => SemanticValueDomain;
+
+const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
+const unknown = { status: "unknown" } as const;
+
+const fixed =
+  (domain: SemanticValueDomain): DomainOf =>
+  () =>
+    domain;
+
+const smallint = {
+  kind: "integer",
+  maximum: "32767",
+  minimum: "-32768",
+  precision: { digits: 16, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const integer = {
+  kind: "integer",
+  maximum: "2147483647",
+  minimum: "-2147483648",
+  precision: { digits: 32, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const bigint = {
+  kind: "integer",
+  maximum: "9223372036854775807",
+  minimum: "-9223372036854775808",
+  precision: { digits: 64, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const real = {
+  kind: "real",
+  precision: { digits: 24, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const doublePrecision = {
+  kind: "real",
+  precision: { digits: 53, radix: 2 },
+} as const satisfies SemanticValueDomain;
+const text = { kind: "text" } as const satisfies SemanticValueDomain;
+const boolean = { kind: "boolean" } as const satisfies SemanticValueDomain;
+const binary = { kind: "binary" } as const satisfies SemanticValueDomain;
+const date = { kind: "date" } as const satisfies SemanticValueDomain;
+const time = { kind: "time" } as const satisfies SemanticValueDomain;
+const timestamp = { kind: "timestamp" } as const satisfies SemanticValueDomain;
+const json = { kind: "json" } as const satisfies SemanticValueDomain;
+const opaque = { kind: "opaque" } as const satisfies SemanticValueDomain;
+
+/**
+ * The semantic domain of each base type name (ADR 0005, Decision 1). Modifiers that do not
+ * change the domain are dropped. Array types are handled before this table is consulted.
+ */
+export const columnTypeDomains = {
+  bigint: fixed(bigint),
+  boolean: fixed(boolean),
+  bytea: fixed(binary),
+  character: fixed(text),
+  "character varying": fixed(text),
+  date: fixed(date),
+  "double precision": fixed(doublePrecision),
+  integer: fixed(integer),
+  interval: fixed(opaque),
+  json: fixed(json),
+  jsonb: fixed(json),
+  numeric: ({ modifiers }) =>
+    modifiers === undefined
+      ? { kind: "decimal" }
+      : {
+          kind: "decimal",
+          precision: { digits: modifiers[0] ?? 0, radix: 10, scale: modifiers[1] ?? 0 },
+        },
+  real: fixed(real),
+  smallint: fixed(smallint),
+  text: fixed(text),
+  "timestamp without time zone": fixed(timestamp),
+  "timestamp with time zone": fixed(timestamp),
+  "time without time zone": fixed(time),
+  "time with time zone": fixed(time),
+  uuid: fixed(text),
+} satisfies Record<DataTypeName, DomainOf>;
+
+/** `format_type`-style spelling of a model value, such as `integer[]` or `interval(3)`. */
+const formatDataType = (type: DataType): string =>
+  `${type.name}${type.modifiers === undefined ? "" : `(${type.modifiers.join(",")})`}${"[]".repeat(type.dimensions ?? 0)}`;
+
+const domainOf = (type: DataType): SemanticValueDomain =>
+  type.dimensions === undefined ? columnTypeDomains[type.name](type) : opaque;
+
+/** The canonical model value of a JSON-restored `dataType`, or the reason it is refused. */
+const canonicalDataType = (
+  value: unknown,
+): Result.Result<DataType, { readonly message: string }> => {
+  if (value === null) {
+    return Result.fail({ message: "the column data type is missing" });
+  }
+  const type = fromDataType(value);
+  if (Result.isFailure(type)) {
+    return Result.fail(type.failure);
+  }
+  const model = toDataType(type.success);
+  return Result.isFailure(model) ? Result.fail(model.failure) : Result.succeed(model.success);
+};
+
+/**
+ * Resolves a PostgreSQL column's `dataType` (the model value, possibly JSON-restored) to its
+ * semantic type. PostgreSQL types are strict, so a known domain is always enforced. Opaque
+ * types and invalid values produce a diagnostic for the caller to attach to the column.
+ */
+export const resolveColumnType = (dataType: unknown): ColumnTypeResolution => {
+  const model = canonicalDataType(dataType);
+  if (Result.isFailure(model)) {
+    return {
+      diagnostics: [
+        {
+          code: "postgresql.type.invalid",
+          message: `Column type is invalid: ${model.failure.message}. Correct the column type declaration.`,
+          severity: "error",
+        },
+      ],
+      type: { declared: unknown, enforcement: unknown, possibleValues: unknown },
+    };
+  }
+  const type = model.success;
+  const domain = domainOf(type);
+  return {
+    diagnostics:
+      domain.kind === "opaque"
+        ? [
+            {
+              code: "postgresql.type.opaque",
+              message: `Column type ${formatDataType(type)} has no semantic domain. Configure a qualified column type override in the mapper profile.`,
+              severity: "warning",
+            },
+          ]
+        : [],
+    type: {
+      declared: known(domain),
+      enforcement: known("enforced"),
+      possibleValues: known([domain]),
+    },
+  };
+};

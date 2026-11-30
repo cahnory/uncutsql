@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import type { SemanticFact, SemanticValueDomain } from "@uncutsql/core";
+
+import { typeName, typeNames } from "../src/codecs/type-name.ts";
+import type { TypeName } from "../src/codecs/type-name.ts";
+import { toDataType } from "../src/model/data-type.ts";
+import type { DataType, DataTypeName } from "../src/model/data-type.ts";
+import { resolveColumnType } from "../src/semantic/column-type.ts";
+import type { ColumnTypeResolution } from "../src/semantic/column-type.ts";
+
+const codec = typeName();
+
+const decode = (source: string): TypeName => {
+  const result = Effect.runSync(Effect.result(codec.decode({ offset: 0, source })));
+  assert.ok(Result.isSuccess(result), source);
+  assert.equal(result.success.next.offset, source.length, `${source} should be read whole`);
+  return result.success.value;
+};
+
+/** The model value of a type written as SQL, as `toDatabaseSchema` produces it. */
+const model = (source: string): DataType => {
+  const result = toDataType(decode(source));
+  assert.ok(Result.isSuccess(result), source);
+  return result.success;
+};
+
+/** The model value after a JSON round trip, the form a restored schema carries. */
+const restored = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
+const unknown = { status: "unknown" };
+
+const integer16 = {
+  kind: "integer",
+  maximum: "32767",
+  minimum: "-32768",
+  precision: { digits: 16, radix: 2 },
+} as const;
+const integer32 = {
+  kind: "integer",
+  maximum: "2147483647",
+  minimum: "-2147483648",
+  precision: { digits: 32, radix: 2 },
+} as const;
+const integer64 = {
+  kind: "integer",
+  maximum: "9223372036854775807",
+  minimum: "-9223372036854775808",
+  precision: { digits: 64, radix: 2 },
+} as const;
+const real24 = { kind: "real", precision: { digits: 24, radix: 2 } } as const;
+const real53 = { kind: "real", precision: { digits: 53, radix: 2 } } as const;
+const text = { kind: "text" } as const;
+const timeDomain = { kind: "time" } as const;
+const timestampDomain = { kind: "timestamp" } as const;
+const json = { kind: "json" } as const;
+
+const expectedResolution = (domain: SemanticValueDomain): ColumnTypeResolution => ({
+  diagnostics: [],
+  type: {
+    declared: known(domain),
+    enforcement: known("enforced"),
+    possibleValues: known([domain]),
+  },
+});
+
+/** Every name with its ADR 0005 domain, bare and with the modifiers that change it. */
+const cases: readonly (readonly [string, SemanticValueDomain])[] = [
+  ["smallint", integer16],
+  ["integer", integer32],
+  ["bigint", integer64],
+  ["numeric", { kind: "decimal" }],
+  ["numeric(10)", { kind: "decimal", precision: { digits: 10, radix: 10, scale: 0 } }],
+  ["numeric(10,2)", { kind: "decimal", precision: { digits: 10, radix: 10, scale: 2 } }],
+  ["real", real24],
+  ["double precision", real53],
+  ["text", text],
+  ["character varying", text],
+  ["character varying(20)", text],
+  ["character", text],
+  ["character(3)", text],
+  ["uuid", text],
+  ["boolean", { kind: "boolean" }],
+  ["bytea", { kind: "binary" }],
+  ["date", { kind: "date" }],
+  ["time without time zone", timeDomain],
+  ["time(3) without time zone", timeDomain],
+  ["time with time zone", timeDomain],
+  ["time(6) with time zone", timeDomain],
+  ["timestamp without time zone", timestampDomain],
+  ["timestamp(2) without time zone", timestampDomain],
+  ["timestamp with time zone", timestampDomain],
+  ["timestamp(0) with time zone", timestampDomain],
+  ["json", json],
+  ["jsonb", json],
+];
+
+test("every DataTypeName resolves to its ADR 0005 domain, bare and with modifiers", () => {
+  for (const [source, domain] of cases) {
+    assert.deepEqual(
+      resolveColumnType(restored(model(source))),
+      expectedResolution(domain),
+      source,
+    );
+    assert.deepEqual(resolveColumnType(model(source)), expectedResolution(domain), source);
+  }
+});
+
+const intervalSources = ["interval", "interval(3)"] as const;
+
+test("the table covers every DataTypeName except float", () => {
+  const covered = new Set([
+    ...cases.map(([source]) => model(source).name),
+    ...intervalSources.map((source) => model(source).name),
+  ]);
+  const names: readonly DataTypeName[] = typeNames.filter(
+    (name): name is DataTypeName => name !== "float",
+  );
+  assert.deepEqual(
+    names.filter((name) => !covered.has(name)),
+    [],
+  );
+});
+
+test("float(p) resolves through the normalized model value", () => {
+  assert.deepEqual(resolveColumnType(model("float")), expectedResolution(real53));
+  for (const source of ["float(1)", "float(24)"]) {
+    assert.deepEqual(resolveColumnType(model(source)), expectedResolution(real24), source);
+  }
+  for (const source of ["float(25)", "float(53)"]) {
+    assert.deepEqual(resolveColumnType(model(source)), expectedResolution(real53), source);
+  }
+});
+
+test("interval is opaque with a warning that names the formatted type", () => {
+  for (const source of intervalSources) {
+    const formatted = source;
+    const resolution = resolveColumnType(restored(model(source)));
+    assert.deepEqual(resolution.type, {
+      declared: known({ kind: "opaque" }),
+      enforcement: known("enforced"),
+      possibleValues: known([{ kind: "opaque" }]),
+    });
+    assert.deepEqual(resolution.diagnostics, [
+      {
+        code: "postgresql.type.opaque",
+        message: `Column type ${formatted} has no semantic domain. Configure a qualified column type override in the mapper profile.`,
+        severity: "warning",
+      },
+    ]);
+  }
+});
+
+test("one- and two-dimensional arrays are opaque, whatever the element type", () => {
+  for (const [source, formatted] of [
+    ["integer[]", "integer[]"],
+    ["integer[3]", "integer[]"],
+    ["integer[][]", "integer[][]"],
+    ["text[]", "text[]"],
+    ["numeric(10,2)[]", "numeric(10,2)[]"],
+    ["json[][]", "json[][]"],
+  ] as const) {
+    const resolution = resolveColumnType(restored(model(source)));
+    assert.deepEqual(resolution.type.declared, known({ kind: "opaque" }), source);
+    assert.deepEqual(
+      resolution.diagnostics.map(({ code, severity }) => [code, severity]),
+      [["postgresql.type.opaque", "warning"]],
+      source,
+    );
+    assert.ok(
+      resolution.diagnostics[0]?.message.includes(`Column type ${formatted} has`),
+      `${source}: ${resolution.diagnostics[0]?.message}`,
+    );
+  }
+});
+
+const invalid: readonly unknown[] = [
+  null,
+  undefined,
+  "integer",
+  {},
+  { name: "nope" },
+  { name: "float" },
+  { extra: true, name: "integer" },
+  { modifiers: [1], name: "integer" },
+  { modifiers: [], name: "numeric" },
+  { modifiers: [1001, 0], name: "numeric" },
+  { dimensions: 0, name: "integer" },
+  { modifiers: [7], name: "timestamp with time zone" },
+];
+
+test("invalid and null data types resolve to unknown facts with an error", () => {
+  for (const value of invalid) {
+    const resolution = resolveColumnType(value);
+    assert.deepEqual(
+      resolution.type,
+      {
+        declared: unknown,
+        enforcement: unknown,
+        possibleValues: unknown,
+      },
+      String(JSON.stringify(value)),
+    );
+    assert.deepEqual(
+      resolution.diagnostics.map(({ code, severity }) => [code, severity]),
+      [["postgresql.type.invalid", "error"]],
+      String(JSON.stringify(value)),
+    );
+  }
+  assert.equal(
+    resolveColumnType(null).diagnostics[0]?.message,
+    "Column type is invalid: the column data type is missing. Correct the column type declaration.",
+  );
+});

@@ -41,10 +41,16 @@ import type {
   TableElement,
   TableReference,
 } from "../src/index.ts";
+import type { DataTypeName } from "../src/model/data-type.ts";
+import type { columnTypeDomains } from "../src/semantic/column-type.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(): T => true as T;
+
+// The semantic mapping has exactly one domain entry per DataTypeName: a new name fails to compile
+// until it is mapped, and an entry for an unknown name fails the table's `satisfies` clause.
+assertType<Equal<keyof typeof columnTypeDomains, DataTypeName>>();
 
 // The published expression codecs have the documented AST type.
 assertType<Equal<typeof expression, Codec<Expression>>>();
