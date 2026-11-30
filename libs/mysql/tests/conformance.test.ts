@@ -1,6 +1,6 @@
 // Conformance checks of ADR 0009 Decision 8 for the MySQL grammar: every rule has accepted and
 // rejected inputs, round-trip symmetry, formatting stability, JSON restoration of the AST, and
-// independence of grammar instances. The model chain joins with DIA-10-8.
+// independence of grammar instances, and the model chain with a test-local dialect record.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -9,8 +9,15 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import {
+  assertIndependent,
+  captureIsolation,
+  grammarConformance,
+  modelConformance,
+} from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
+import type { Dialect } from "@uncutsql/core";
+import { schemas } from "@uncutsql/mysql/conformance";
 
 import { castTypeNames } from "../src/codecs/expression/cast-type.ts";
 import {
@@ -21,7 +28,8 @@ import {
 import { keywordFunctions, typedLiteralTypes } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import { mysqlGrammar } from "../src/grammar.ts";
-import { grammar, schema } from "../src/index.ts";
+import { fromDatabaseSchema, grammar, schema, toDatabaseSchema } from "../src/index.ts";
+import type { Statement } from "../src/index.ts";
 import { mysqlLexicon, nonReservedKeywords, reservedKeywords, trivia } from "../src/tokens.ts";
 
 // ---------------------------------------------------------------------------
@@ -408,4 +416,35 @@ test("two grammar instances are independent, frozen and leave shared state untou
   }
   isolation.assertUnchanged();
   assert.ok(isolation.corpus.size >= 30, `corpus size ${isolation.corpus.size}`);
+});
+
+// ---------------------------------------------------------------------------
+// Model conformance with a test-local dialect record (Decision 8). Lowering does not exist yet,
+// so the record is not exported and its migration functions fail; the suite never calls them.
+
+const schemaDocument = document(schema, trivia);
+const notLowered = () => Effect.fail(new Error("MySQL lowering is not implemented"));
+
+const dialect: Dialect<readonly Statement[], never, Error> = {
+  encodeMigration: notLowered,
+  format: schemaDocument.encode,
+  lowerMigration: notLowered,
+  name: "mysql",
+  parse: schemaDocument.decode,
+  toDatabaseSchema,
+};
+
+modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
+
+test("the schema corpus is every valid fixture", () => {
+  assert.deepEqual(
+    schemas.map((fixture) => fixture.file),
+    valid.map((file) => `tests/fixtures/schema/${file}`),
+  );
+});
+
+test("the ./conformance export is development-only", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
+  assert.equal(manifest.publishConfig.exports["./conformance"], undefined);
 });

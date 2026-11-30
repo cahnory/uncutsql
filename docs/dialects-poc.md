@@ -813,3 +813,26 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         45,150 | 26,632 |     0.65 s |
+
+### DIA-10-8: model, databases, tables, constraints and charsets
+
+**Files.** `libs/mysql/src/database.ts` (`toDatabaseSchema`, `fromDatabaseSchema`), `src/model/identity.ts`, `names.ts`, `namespaces.ts`, `tables.ts`, `constraints.ts`, and the option-level resolution in `src/model/charsets.ts`. `tests/conformance/corpus.ts` is exported in development as `@uncutsql/mysql/conformance`. Tests: `tests/database.test.ts`, `modelConformance` in `tests/conformance.test.ts` with a test-local, unexported dialect record, and native item 6 in `tests/native.test.ts`.
+
+**Model shape.**
+
+- Namespace: `{ identity: { name }, name, options }`; options are `mysql:charset` and `mysql:collation`, both or neither. Tables in the connection's database have no `schema`.
+- Column constraints, in a fixed order whatever the attribute order: `Generated { expression, storage }`, `NotNull`, `Default { literal | now | expression }`, `OnUpdate { now }`, `AutoIncrement`, `Check { name?, expression }`. Explicit `NULL` is the default and not modeled.
+- Table constraints: `PrimaryKey { parts }` (column `PRIMARY KEY` and the element give one model; its `CONSTRAINT` name is dropped, since MySQL always names it `PRIMARY`), then `ForeignKey { name?, index?, columns, database?, referencedColumns, table, onDelete?, onUpdate? }` and `Check` in source order. A foreign key's `database` is its qualifier or else the child table's database, as MySQL resolves it. Referential actions keep their spelling, since `REFERENTIAL_CONSTRAINTS` reports `NO ACTION` and `RESTRICT` apart.
+- Key parts: `{ column, length?, order? }` or `{ expression, order? }`; `ASC` is omitted, column names folded.
+
+**Indexes modeled in this slice.** Native item 6 compares `STATISTICS`, so the model must carry the fixtures' `UNIQUE` and `INDEX`/`KEY` elements to restore an equal catalog. They map to `DatabaseIndex` keyed by folded name. An unnamed `UNIQUE` takes the `CONSTRAINT` symbol, or else the first key part's column (`functional_index` for an expression), then `_2`, `_3`, … until free in the table. DIA-10-9 keeps `CREATE INDEX` and the native checks of that derivation beyond the current fixtures.
+
+**Diagnostics.** `UndeclaredNamespace`, `SystemDatabase`, `DuplicateNamespace`, `IgnoredIfNotExists`, `RelationNameCollision`, `CaseCollision` (databases, or tables of one database), `CaseMismatch` (qualifiers and foreign-key targets), `InvalidCharset`, `InvalidDataType`, `MultiplePrimaryKeys`, `NullablePrimaryKey`, `UnknownColumn`, `MultipleAutoIncrement`, `AutoIncrementNotKey`, `DuplicateAttribute`, `ConflictingAttribute`, `DuplicateConstraintName`; `DuplicateColumn` and `DuplicateIndex` come from core's `validateDatabase` over folded keys.
+
+**Native item 6.** For each valid fixture, `fromDatabaseSchema(JSON round trip of toDatabaseSchema(ast))` is formatted and executed; its catalog snapshot equals the original's, and every resolved column pair equals `COLUMNS.CHARACTER_SET_NAME`/`COLLATION_NAME`. An extra check covers inheritance from a declared `latin1` database, table `COLLATE` only, a column `CHARACTER SET` only, `utf8` and enum/set (8 resolved columns). All 12 pass against 8.4.13.1.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         48,345 | 29,008 |     0.99 s |

@@ -14,8 +14,9 @@ import { Effect, Result } from "effect";
 import type { RowDataPacket } from "mysql2/promise";
 
 import { document } from "@uncutsql/codec";
+import type { DatabaseSchema } from "@uncutsql/core";
 
-import { schema, trivia } from "../src/index.ts";
+import { fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
 import {
   canonicalCharset,
   canonicalCollation,
@@ -24,6 +25,7 @@ import {
 } from "../src/model/charsets.ts";
 import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
+import type { CatalogSnapshot } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
 import {
   externalCluster,
@@ -306,6 +308,72 @@ for (const file of valid) {
     assert.deepEqual(await snapshot(format(original)), before);
   });
 }
+
+// ---------------------------------------------------------------------------
+// 6. Model fidelity.
+
+const modelOf = (text: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(schemaDocument.decode(text), (ast) => toDatabaseSchema(ast)));
+
+/** The text of `fromDatabaseSchema` over the JSON round trip of a document's model. */
+const restored = (text: string): string =>
+  Effect.runSync(
+    Effect.flatMap(
+      fromDatabaseSchema(JSON.parse(JSON.stringify(modelOf(text))) as DatabaseSchema),
+      (statements) => schemaDocument.encode(statements),
+    ),
+  );
+
+/** Every resolved column charset and collation of `model` equals the server's; returns their count. */
+const assertResolvedCharsets = (model: DatabaseSchema, catalog: CatalogSnapshot): number => {
+  let count = 0;
+  for (const table of model.tables) {
+    for (const column of table.columns) {
+      const type = column.dataType as { readonly charset?: string; readonly collation?: string };
+      if (type.charset === undefined) {
+        continue;
+      }
+      const row = catalog.columns.find(
+        (item) =>
+          item["schema"] === (table.identity.schema ?? defaultDatabase) &&
+          item["table"] === table.name &&
+          item["name"] === column.name,
+      );
+      assert.ok(row !== undefined, `${table.name}.${column.name} is in the catalog`);
+      assert.deepEqual(
+        [row["charset"], row["collation"]],
+        [type.charset, type.collation],
+        `${table.name}.${column.name}`,
+      );
+      count++;
+    }
+  }
+  return count;
+};
+
+for (const file of valid) {
+  native(`${file} and its JSON-restored model give equal catalogs and charsets`, async () => {
+    const original = source(file);
+    const before = await snapshot(original);
+    assert.deepEqual(await snapshot(restored(original)), before);
+    assertResolvedCharsets(modelOf(original), before);
+  });
+}
+
+native(
+  "resolved charsets inherit column ← table ← declared database as the server does",
+  async () => {
+    const text = `CREATE DATABASE uncutsql_charsets_d CHARACTER SET latin1;
+    CREATE TABLE uncutsql_charsets_d.a (x VARCHAR(5), y TEXT COLLATE latin1_bin,
+      z CHAR(2) CHARACTER SET utf8mb4, w INT);
+    CREATE TABLE uncutsql_charsets_d.b (x VARCHAR(5)) COLLATE ascii_bin;
+    CREATE TABLE c (x ENUM('a') CHARACTER SET utf8, y SET('b'), z MEDIUMTEXT) CHARSET utf8mb4;
+    CREATE TABLE d (x VARCHAR(3) COLLATE utf8mb4_bin) DEFAULT CHARSET = latin1`;
+    const before = await snapshot(text);
+    assert.equal(assertResolvedCharsets(modelOf(text), before), 8);
+    assert.deepEqual(await snapshot(restored(text)), before);
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Configuration: the environment switches and the errors of a missing server.

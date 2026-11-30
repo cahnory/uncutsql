@@ -47,10 +47,25 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
 - [x] 6. DIA-10-7, native harness against a pinned MySQL 8.4.13.1: version and settings check,
       keyword and collation tables against `INFORMATION_SCHEMA`, acceptance oracle over the
       fixtures and formatting fidelity by catalog snapshot (`tests/native.test.ts`).
-- [ ] 7. DIA-10-8, model: databases, tables, constraints and charsets.
+- [x] 7. DIA-10-8, model: `toDatabaseSchema` and `fromDatabaseSchema`. Databases are namespaces
+      and the `schema` of their objects; unqualified objects have none. Column, index and
+      constraint keys fold ASCII letters. Case-only collisions and case-only reference
+      mismatches, undeclared and system databases, nullable primary keys, misplaced or repeated
+      `AUTO_INCREMENT` and duplicate `CHECK`/`FOREIGN KEY` names are diagnostics. Charset pairs
+      are canonical and inherited column ← table ← declared database. `UNIQUE` and `INDEX`/`KEY`
+      elements are indexes, with MySQL's derived name for an unnamed `UNIQUE`. Model conformance
+      and native model fidelity pass.
 - [ ] 8. DIA-10-9, indexes.
 - [ ] 9. DIA-10-10, views.
 - [ ] 10. DIA-10-11, closure of the schema subset.
+
+## Known limits
+
+- MySQL compares column names with its accent-insensitive system collation. Two non-ASCII column
+  names that collide only under that collation (`é` and `e`) are rejected by the server, not by
+  `toDatabaseSchema`, which folds ASCII letters only.
+- Charsets are resolved from the document only. A table or column with no charset declared at or
+  above it has no charset in the model, meaning the target database's defaults.
 
 ## Testing
 

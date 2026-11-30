@@ -57,9 +57,11 @@ test("the root entry point exports the grammar and no dialect record", async () 
     "createDatabase",
     "createTable",
     "expression",
+    "fromDatabaseSchema",
     "grammar",
     "schema",
     "skipMysqlTrivia",
+    "toDatabaseSchema",
     "trivia",
   ]);
   assert.equal("dialect" in root, false);
@@ -71,9 +73,10 @@ test("the tokens entry point imports through its subpath", async () => {
   assert.equal(tokens.skipMysqlTrivia("  x", 0), 2);
 });
 
-test("the native harness is exported from the workspace only, not from the published package", () => {
+test("the native harness and the corpus are exported from the workspace only, not from the published package", () => {
   assert.deepEqual(Object.keys(manifest.exports).sort(), [
     ".",
+    "./conformance",
     "./native-testing",
     "./package.json",
     "./tokens",

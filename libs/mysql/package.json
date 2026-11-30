@@ -12,6 +12,7 @@
     ".": "./src/index.ts",
     "./tokens": "./src/tokens.ts",
     "./package.json": "./package.json",
+    "./conformance": "./tests/conformance/corpus.ts",
     "./native-testing": "./tests/native/server.ts"
   },
   "publishConfig": {

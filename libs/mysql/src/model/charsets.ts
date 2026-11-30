@@ -203,3 +203,63 @@ export const resolveCharsetPair = (declared: {
 /** The diagnostic for `CHARACTER SET` or `COLLATE` on a type that has no charset. */
 export const noCharsetMessage = (typeName: string): string =>
   `${typeName} has no charset: CHARACTER SET and COLLATE apply to char, varchar, the text types, enum and set`;
+
+// Resolution across levels (Decision 5): a database's and a table's options, and inheritance.
+
+/** A `CHARACTER SET` or `COLLATE` option of a database or a table. */
+export type CharsetOption =
+  | { readonly _tag: "CharacterSet"; readonly charset: string }
+  | { readonly _tag: "Collate"; readonly collation: string };
+
+/**
+ * The canonical pair of a database's or table's options: the declared charset and collation,
+ * resolved as `resolveCharsetPair` does, or `undefined` when neither is declared. Repeating an
+ * option with another value is a diagnostic, as MySQL reports conflicting declarations.
+ */
+export const optionsCharsetPair = (
+  options: readonly { readonly _tag: string }[],
+): Result.Result<CharsetPair | undefined, CharsetError> => {
+  let charset: string | undefined;
+  let collation: string | undefined;
+  for (const option of options as readonly CharsetOption[]) {
+    if (option._tag === "CharacterSet") {
+      if (charset !== undefined && canonicalCharset(charset) !== canonicalCharset(option.charset)) {
+        return fail(`conflicting CHARACTER SET declarations '${charset}' and '${option.charset}'`);
+      }
+      charset = option.charset;
+    } else if (option._tag === "Collate") {
+      if (
+        collation !== undefined &&
+        canonicalCollation(collation) !== canonicalCollation(option.collation)
+      ) {
+        return fail(`conflicting COLLATE declarations '${collation}' and '${option.collation}'`);
+      }
+      collation = option.collation;
+    }
+  }
+  return resolveCharsetPair({ charset, collation });
+};
+
+/**
+ * Whether a model value is a canonical, supported pair: a known charset in its canonical
+ * spelling and one of its collations.
+ */
+export const isCanonicalPair = (charset: unknown, collation: unknown): boolean =>
+  typeof charset === "string" &&
+  typeof collation === "string" &&
+  Object.hasOwn(defaultCollations, charset) &&
+  Object.hasOwn(collationCharsets, collation) &&
+  collationCharsets[collation] === charset;
+
+/**
+ * A column data type with the inherited pair filled in: a charset type without its own charset
+ * takes the table's resolved pair. Other types, and types with their own pair, are unchanged.
+ */
+export const inheritCharset = <T extends { readonly name: string }>(
+  dataType: T,
+  isCharsetType: boolean,
+  inherited: CharsetPair | undefined,
+): T =>
+  !isCharsetType || inherited === undefined || Object.hasOwn(dataType, "charset")
+    ? dataType
+    : { ...dataType, charset: inherited.charset, collation: inherited.collation };

@@ -1,0 +1,330 @@
+import { Effect, Result } from "effect";
+
+import { document, EncodeError } from "@uncutsql/codec";
+import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import type {
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+  DiffDiagnostic,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import type { CreateDatabase } from "./codecs/create-database.ts";
+import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { Statement } from "./codecs/schema.ts";
+import { schema } from "./grammar.ts";
+import { trivia } from "./lexer/trivia.ts";
+import { optionsCharsetPair } from "./model/charsets.ts";
+import type { CharsetPair } from "./model/charsets.ts";
+import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
+import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
+import { namespaceStatement } from "./model/namespaces.ts";
+import { tableModel, tableSyntax } from "./model/tables.ts";
+
+type Side = DiffDiagnostic["side"];
+
+/** The comparison key of a relation under the case rules: its database and folded name. */
+const relationCaseKey = (identity: TableIdentity): string =>
+  JSON.stringify([identity.schema ?? null, caseKey(identity.name)]);
+
+/** The named constraints (`CHECK`, `FOREIGN KEY`) of a table, column checks included. */
+const constraintNamesOf = (table: DatabaseTable): readonly string[] =>
+  [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].flatMap(
+    (item) =>
+      (item.kind === "Check" || item.kind === "ForeignKey") &&
+      typeof item.properties["name"] === "string"
+        ? [item.properties["name"]]
+        : [],
+  );
+
+/**
+ * Maps a MySQL schema document to the shared model (ADR 0009 Decisions 3, 5 and 6). A database
+ * is a namespace and the `schema` of its objects; an unqualified object has no `schema`, and
+ * `namespaces` holds one entry per `CREATE DATABASE`, possibly none. Charset pairs are resolved
+ * once, column ← table ← declared database; the server's and the connection database's defaults
+ * are not.
+ *
+ * Statements are read in order, as MySQL executes them: a qualifier must name a database that an
+ * earlier `CREATE DATABASE` declares, and `IF NOT EXISTS` on an existing object adds nothing.
+ * Names that differ only by case, and references whose spelling differs from the declaration
+ * only by case, are reported, since their meaning depends on `lower_case_table_names`. It fails
+ * with a `SchemaDiffError` listing every diagnostic.
+ */
+export const toDatabaseSchema = (
+  statements: readonly Statement[],
+  side: Side = "after",
+): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  Effect.suspend(() => {
+    const diagnostics: DiffDiagnostic[] = [];
+    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+      diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
+    };
+    const namespaces = new Map<
+      string,
+      { readonly model: DatabaseNamespace; readonly pair: CharsetPair | undefined }
+    >();
+    const namespaceCase = new Map<string, string>();
+    const relations = new Map<string, DatabaseTable>();
+    const relationCase = new Map<string, string>();
+    const constraintNames = new Set<string>();
+
+    /** Checks a qualifier against the declared databases; `false` when it names none. */
+    const database = (owner: TableIdentity, name: string, what: string): boolean => {
+      if (namespaces.has(name)) {
+        return true;
+      }
+      const declared = namespaceCase.get(caseKey(name));
+      if (declared !== undefined) {
+        report(
+          owner,
+          "CaseMismatch",
+          `${what} refers to database ${name}, declared as ${declared}: the spellings differ only by case`,
+        );
+      } else {
+        report(
+          owner,
+          "UndeclaredNamespace",
+          `${what} is in database ${name}, which no earlier CREATE DATABASE declares`,
+        );
+      }
+      return false;
+    };
+
+    const createDatabase = (statement: CreateDatabase) => {
+      const identity = { name: statement.name };
+      if (isSystemDatabase(statement.name)) {
+        report(
+          identity,
+          "SystemDatabase",
+          `Database ${statement.name} is a system database (${systemDatabases.join(", ")}) and cannot be declared`,
+        );
+      }
+      const resolved = optionsCharsetPair(statement.options);
+      if (Result.isFailure(resolved)) {
+        report(
+          identity,
+          "InvalidCharset",
+          `Database ${statement.name}: ${resolved.failure.message}`,
+        );
+      }
+      const pair = Result.isSuccess(resolved) ? resolved.success : undefined;
+      const model = namespaceModel(statement.name, pair);
+      const existing = namespaces.get(statement.name);
+      if (existing !== undefined) {
+        if (
+          !statement.ifNotExists ||
+          !schemaValueEqual(
+            existing.model as unknown as SchemaValue,
+            model as unknown as SchemaValue,
+          )
+        ) {
+          report(
+            identity,
+            statement.ifNotExists ? "IgnoredIfNotExists" : "DuplicateNamespace",
+            statement.ifNotExists
+              ? `CREATE DATABASE IF NOT EXISTS ${statement.name} differs from the existing database and would be skipped`
+              : `Database ${statement.name} is created twice`,
+          );
+        }
+        return;
+      }
+      const other = namespaceCase.get(caseKey(statement.name));
+      if (other !== undefined) {
+        report(
+          identity,
+          "CaseCollision",
+          `Databases ${other} and ${statement.name} differ only by case: their meaning depends on lower_case_table_names`,
+        );
+      } else {
+        namespaceCase.set(caseKey(statement.name), statement.name);
+      }
+      namespaces.set(statement.name, { model, pair });
+    };
+
+    const createTable = (statement: CreateTable) => {
+      const identity = relationIdentity(statement.database, statement.name);
+      const label = relationLabel(identity);
+      const local = (code: string, message: string, column?: string) =>
+        report(identity, code, message, column);
+      if (statement.database !== undefined) {
+        database(identity, statement.database, `Table ${label}`);
+      }
+      const inherited =
+        statement.database === undefined ? undefined : namespaces.get(statement.database)?.pair;
+      const table = tableModel(statement, identity, inherited, local);
+      // Foreign-key targets: declared databases, and the declared spelling of known tables.
+      for (const item of table.constraints) {
+        if (item.kind !== "ForeignKey") {
+          continue;
+        }
+        const target = relationIdentity(
+          item.properties["database"] as string | undefined,
+          item.properties["table"] as string,
+        );
+        // The table's own database is checked above.
+        if (
+          target.schema !== undefined &&
+          target.schema !== identity.schema &&
+          !database(identity, target.schema, `A foreign key of ${label}`)
+        ) {
+          continue;
+        }
+        const key = tableKey(target);
+        if (relations.has(key) || key === tableKey(identity)) {
+          continue;
+        }
+        const declared =
+          relationCaseKey(target) === relationCaseKey(identity)
+            ? identity.name
+            : relationCase.get(relationCaseKey(target));
+        if (declared !== undefined) {
+          local(
+            "CaseMismatch",
+            `A foreign key of ${label} refers to table ${relationLabel(target)}, declared as ${declared}: the spellings differ only by case`,
+          );
+        }
+      }
+      // Named CHECK and FOREIGN KEY constraints share one name space per database.
+      const names = constraintNamesOf(table).map((name) => ({
+        key: JSON.stringify([identity.schema ?? null, foldKey(name)]),
+        name,
+      }));
+      const ownNames = new Set<string>();
+      for (const { key, name } of names) {
+        if (constraintNames.has(key) || ownNames.has(key)) {
+          local(
+            "DuplicateConstraintName",
+            `Constraint name ${name} of ${label} is already used in its database by a CHECK or FOREIGN KEY`,
+          );
+        }
+        ownNames.add(key);
+      }
+      const key = tableKey(identity);
+      const existing = relations.get(key);
+      if (existing === undefined) {
+        const other = relationCase.get(relationCaseKey(identity));
+        if (other !== undefined) {
+          local(
+            "CaseCollision",
+            `Tables ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+          );
+        } else {
+          relationCase.set(relationCaseKey(identity), statement.name);
+        }
+        relations.set(key, table);
+        for (const item of ownNames) {
+          constraintNames.add(item);
+        }
+      } else if (
+        !statement.ifNotExists ||
+        !schemaValueEqual(existing as unknown as SchemaValue, table as unknown as SchemaValue)
+      ) {
+        // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+        local(
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE TABLE IF NOT EXISTS ${label} differs from the existing table and would be skipped`
+            : `Table ${label} is declared twice in its database`,
+        );
+      }
+    };
+
+    for (const statement of statements) {
+      switch (statement._tag) {
+        case "CreateDatabase":
+          createDatabase(statement);
+          break;
+        case "CreateTable":
+          createTable(statement);
+          break;
+      }
+    }
+    const result: DatabaseSchema = {
+      namespaces: [...namespaces.values()].map((item) => item.model),
+      tables: [...relations.values()],
+    };
+    // Undeclared namespaces are reported above, in statement order.
+    diagnostics.push(
+      ...validateDatabase(result, side).filter((item) => item.code !== "UndeclaredNamespace"),
+    );
+    return diagnostics.length
+      ? Effect.fail(new SchemaDiffError({ diagnostics }))
+      : Effect.succeed(result);
+  });
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/** Whether two models are equal, tables and namespaces in order. An empty index list is none. */
+const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
+  const comparable = (table: DatabaseTable) => {
+    const { indexes, ...rest } = table;
+    return (indexes?.length ? table : rest) as unknown as SchemaValue;
+  };
+  return (
+    schemaValueEqual(
+      (model.namespaces ?? []) as unknown as SchemaValue,
+      (restored.namespaces ?? []) as unknown as SchemaValue,
+    ) && schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable))
+  );
+};
+
+const schemaDocument = document(schema, trivia);
+
+/**
+ * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
+ * every namespace, then every table, each with both `CHARACTER SET` and `COLLATE` wherever the
+ * model has them. Values the subset cannot write (catalogs, unknown options, non-canonical or
+ * unsupported charsets, constraint kinds, key parts, undeclared databases, views, triggers) fail
+ * with `EncodeError`, as does any model that does not read back as itself; an invalid model
+ * fails with the `SchemaDiffError` of `validateDatabase`.
+ */
+export const fromDatabaseSchema = (
+  model: DatabaseSchema,
+): Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError> =>
+  Effect.gen(function* () {
+    if (!Array.isArray(model.namespaces)) {
+      return yield* refuse("A MySQL database model declares its namespaces");
+    }
+    if (!Array.isArray(model.tables)) {
+      return yield* refuse("Database model contains malformed tables");
+    }
+    if (model.triggers?.length) {
+      return yield* refuse(
+        "Database model contains triggers, which the MySQL model does not support",
+      );
+    }
+    if (model.views?.length) {
+      return yield* refuse(
+        "Database model contains views, which the MySQL model does not support yet",
+      );
+    }
+    const databases = yield* Effect.forEach(model.namespaces, namespaceStatement);
+    const declared = new Set(databases.map((item) => item.name));
+    const tables = yield* Effect.forEach(model.tables, (table) => tableSyntax(table, declared));
+    const diagnostics = validateDatabase(model, "after");
+    if (diagnostics.length) {
+      return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
+    }
+    const statements: readonly Statement[] = [...databases, ...tables];
+    // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
+    // input, so no value is dropped or normalized silently.
+    const text = yield* schemaDocument
+      .encode(statements)
+      .pipe(
+        Effect.catchDefect(() =>
+          refuse("Invalid MySQL constraint, expression or name in database model"),
+        ),
+      );
+    const decoded = yield* schemaDocument
+      .decode(text)
+      .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
+    const restored = yield* toDatabaseSchema(decoded).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
+    );
+    if (!sameModel(model, restored)) {
+      return yield* refuse("Database model contains values that MySQL does not represent as given");
+    }
+    return decoded;
+  });
