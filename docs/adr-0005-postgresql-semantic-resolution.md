@@ -55,8 +55,15 @@ For each column:
 1. **Nullability.** `readNullable` is `known(false)` when the column has a `NotNull` constraint, is an identity column, or belongs to the primary key (a column `PrimaryKey` or a table `PrimaryKey` that lists it). PostgreSQL adds an implied NOT NULL in the last two cases. A `Null` constraint has no effect. `UNIQUE` implies nothing. Otherwise `readNullable` is `known(true)`. A generated column follows the same rule.
 2. **Default kind.** `none` without a `Default` constraint, `null` when its expression is a `NullLiteral` or a `CastExpression` of a `NullLiteral`, otherwise `expression`. An identity or generated column has default `none`, as a SQLite rowid alias has (`semantic-columns.ts:195`). A `Default` whose `expression` is not a record with a `_tag` gives `unknown`.
 3. **Usable defaults.** A default is usable, meaning omission provably stores a permitted non-NULL value, when its expression is:
-   - a `BooleanLiteral` or a `StringLiteral`/`TypedLiteral`, bare or in a `CastExpression` whose target type equals the column's `dataType`. PostgreSQL converts an untyped literal with the column type's input function, length check included, when it accepts the `CREATE TABLE`, so a schema that executes has a valid default.
-   - a `NumericLiteral`, optionally under unary `-` or `+`, whose value lies within the bounds of an `integer` column domain, or any numeric literal for a `decimal` or `real` column. Integer narrowing happens at insert time, so an out-of-range literal is not usable.
+   - a literal that PostgreSQL converts to the column type when it accepts the `CREATE TABLE`, so a schema that executes has a valid default. Type modifiers (lengths, precisions) are applied at insert time, so:
+     - a bare `StringLiteral` is usable for an unmodified column, or for a `character` or `character varying` column without array dimensions when its code-point length is at most the first modifier;
+     - a bare `BooleanLiteral` is usable only for a `boolean` column;
+     - a `CastExpression` whose target equals the column's `dataType`, with a `BooleanLiteral`, `StringLiteral` or `TypedLiteral` operand, is usable when the column has no modifiers, or when it is a character type without array dimensions, because an explicit cast to a character type truncates;
+     - a `TypedLiteral` whose type equals the column's `dataType` is usable under the same modifier condition as a cast.
+
+     The native probes of DIA-06-3 established this rule.
+
+   - a `NumericLiteral`, optionally under unary `-` or `+`, whose value lies within the bounds of an `integer` column domain, or, for a `decimal` or `real` column, fits its precision or range. Integer narrowing and numeric precision checks happen at insert time, so an out-of-range literal is not usable.
    - a `SqlValueFunction` (`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`, `LOCALTIME`, `LOCALTIMESTAMP`), or an unqualified `FunctionCall` without arguments to `now`, `clock_timestamp`, `statement_timestamp`, `transaction_timestamp` or `gen_random_uuid`. These never return NULL. The function name list is a closed constant in the column module.
      Any other expression is not usable. The native tests of DIA-06-3 confirm the "accepted at CREATE TABLE" and "narrowed at insert" claims.
 4. **Write policies.** The policies reuse SQLite's shape (`semantic-columns.ts:106-153`) and cover the cases PostgreSQL adds:
