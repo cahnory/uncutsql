@@ -4,13 +4,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Result } from "effect";
 
 import { resolveConfig, UsageError } from "../src/config.ts";
-import { loadDialect, loadDriver, PluginError } from "../src/plugins.ts";
+import { loadDialect, loadDriver, loadLanguageService, PluginError } from "../src/plugins.ts";
 import { runCommands } from "../src/router.ts";
 
 const fixture = () => {
@@ -494,5 +494,70 @@ test("adopt and compact reject invalid migration numbers before config discovery
       assert.ok(Result.isFailure(result));
       assert.ok(result.failure instanceof UsageError, result.failure.message);
     }
+  }
+});
+
+test("loadLanguageService resolves every specifier form and reads only the languageService export", async () => {
+  const f = fixture();
+  try {
+    const service = (name: string) =>
+      `export const languageService = { name: ${JSON.stringify(name)}, analyze: () => ({ declarations: [], diagnostics: [], references: [], symbols: [] }) };`;
+    const dir = join(f.cwd, "node_modules", "fixture-language");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        exports: { import: "./index.mjs" },
+        name: "fixture-language",
+        type: "module",
+      }),
+    );
+    writeFileSync(join(dir, "index.mjs"), service("bare"));
+    f.put("relative.mjs", service("relative"));
+    f.put("absolute.mjs", service("absolute"));
+    f.put("file-url.mjs", service("file-url"));
+    f.put("no-export.mjs", "export default { languageService: { analyze() { return null; } } };");
+    f.put("not-record.mjs", "export const languageService = 42;");
+    f.put("no-analyze.mjs", "export const languageService = { parse() {} };");
+    f.put("dialect-only.mjs", "export const dialect = { name: 'fixture' };");
+    f.put(
+      "dialect-and-service.mjs",
+      `${service("both")}\nexport const dialect = { name: 'fixture' };`,
+    );
+    const load = (specifier: string) =>
+      Effect.runPromise(Effect.result(loadLanguageService({ directory: f.cwd, specifier })));
+    const nameOf = async (specifier: string) => {
+      const result = await load(specifier);
+      assert.ok(Result.isSuccess(result), specifier);
+      return (result.success as unknown as { name: string }).name;
+    };
+
+    assert.equal(await nameOf("fixture-language"), "bare");
+    assert.equal(await nameOf("./relative.mjs"), "relative");
+    assert.equal(await nameOf(join(f.cwd, "absolute.mjs")), "absolute");
+    assert.equal(await nameOf(pathToFileURL(join(f.cwd, "file-url.mjs")).href), "file-url");
+    assert.equal(await nameOf("./dialect-and-service.mjs"), "both");
+
+    const none = await Effect.runPromise(
+      loadLanguageService({ directory: f.cwd, specifier: "./no-export.mjs" }),
+    );
+    assert.equal(none, undefined);
+    const noService = await Effect.runPromise(
+      loadLanguageService({ directory: f.cwd, specifier: "./dialect-only.mjs" }),
+    );
+    assert.equal(noService, undefined);
+
+    for (const specifier of [
+      "./not-record.mjs",
+      "./no-analyze.mjs",
+      "./missing.mjs",
+      "not-installed-language-package",
+    ]) {
+      const result = await load(specifier);
+      assert.ok(Result.isFailure(result), specifier);
+      assert.ok(result.failure instanceof PluginError, specifier);
+    }
+  } finally {
+    f.close();
   }
 });

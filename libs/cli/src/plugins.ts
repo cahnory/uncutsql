@@ -5,7 +5,7 @@ import { Data, Effect } from "effect";
 import { resolve as resolveModule } from "import-meta-resolve";
 
 import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
-import type { Dialect, MigrationExecutor } from "@uncutsql/core";
+import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core";
 
 import type { PluginSelection } from "./config.ts";
 
@@ -19,23 +19,28 @@ const exportNames = {
   mapper: "mapper",
 } as const;
 
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+// Resolves a plugin specifier exactly as every loader does: file: URLs, paths
+// relative or absolute to the selection directory, and bare packages.
+const moduleUrl = ({ directory, specifier }: PluginSelection): string =>
+  specifier.startsWith("file:")
+    ? specifier
+    : isAbsolute(specifier) || specifier.startsWith(".")
+      ? pathToFileURL(resolve(directory, specifier)).href
+      : resolveModule(specifier, pathToFileURL(resolve(directory, "package.json")).href);
+
 const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
   Effect.tryPromise({
     catch: (cause) =>
       new PluginError({
-        message: `Cannot load ${kind}${selection ? ` ${JSON.stringify(selection.specifier)}` : ""}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        message: `Cannot load ${kind}${selection ? ` ${JSON.stringify(selection.specifier)}` : ""}: ${errorMessage(cause)}`,
       }),
     try: async () => {
       if (selection === undefined) {
         throw new Error(`Select a ${kind} with --${kind} or configuration`);
       }
-      const { directory, specifier } = selection;
-      const url = specifier.startsWith("file:")
-        ? specifier
-        : isAbsolute(specifier) || specifier.startsWith(".")
-          ? pathToFileURL(resolve(directory, specifier)).href
-          : resolveModule(specifier, pathToFileURL(resolve(directory, "package.json")).href);
-      const module: unknown = await import(url);
+      const module: unknown = await import(moduleUrl(selection));
       const exportName = exportNames[kind];
       const exported = record(module) ? (module[exportName] ?? module.default) : undefined;
       if (kind === "mapper" || kind === "generator") {
@@ -75,3 +80,26 @@ export const loadMapper = (selection: PluginSelection) =>
   Effect.flatMap(load(selection, "mapper"), decodeMapperPlugin);
 export const loadGenerator = (selection: PluginSelection) =>
   Effect.flatMap(load(selection, "generator"), decodeGeneratorPlugin);
+
+// Reads only the named languageService export. The dialect record is not
+// validated, so a package may provide language support before its dialect.
+export const loadLanguageService = (
+  selection: PluginSelection,
+): Effect.Effect<LanguageService | undefined, PluginError> =>
+  Effect.tryPromise({
+    catch: (cause) =>
+      new PluginError({
+        message: `Cannot load language service ${JSON.stringify(selection.specifier)}: ${errorMessage(cause)}`,
+      }),
+    try: async () => {
+      const module: unknown = await import(moduleUrl(selection));
+      const service = record(module) ? module.languageService : undefined;
+      if (service === undefined) {
+        return undefined;
+      }
+      if (!record(service) || typeof service.analyze !== "function") {
+        throw new Error("Module must export languageService with an analyze() function");
+      }
+      return service as unknown as LanguageService;
+    },
+  });

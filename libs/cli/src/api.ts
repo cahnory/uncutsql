@@ -11,6 +11,7 @@ export type { UncutConfig } from "./config.ts";
 export { resolveConfig } from "./config.ts";
 export { schemaFiles } from "./schema-files.ts";
 export { generateCode } from "./codegen.ts";
+export { loadLanguageService } from "./plugins.ts";
 export type {
   CodegenOptions,
   CodegenWorkflowDiagnostic,
