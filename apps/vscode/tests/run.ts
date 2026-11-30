@@ -1,14 +1,70 @@
 import { spawnSync } from "node:child_process";
-import { access, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { build } from "tsdown";
+
+// Bundles a dialect package into a self-contained ESM stand-in under
+// node_modules, so bare specifiers resolve from the temporary workspace
+// without relying on type stripping in the extension host. The entry is a
+// build input, not an import: apps/vscode gains no dialect dependency.
+async function standIn(root: string, name: string, entry: string) {
+  const outDir = join(root, "node_modules", name);
+  await build({
+    config: false,
+    deps: { alwaysBundle: [/.*/], onlyBundle: false },
+    dts: false,
+    entry: { index: resolve(entry) },
+    format: ["esm"],
+    logLevel: "warn",
+    outDir,
+    outExtensions: () => ({ js: ".js" }),
+    platform: "node",
+  });
+  await writeFile(
+    join(outDir, "package.json"),
+    JSON.stringify({ exports: { ".": "./index.js" }, name, type: "module" }),
+  );
+}
+
 const directory = await mkdtemp(join(tmpdir(), "uncutsql-vscode-"));
+const folder = async (name: string, files: Record<string, string>) => {
+  const path = join(directory, name);
+  await mkdir(path, { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    await writeFile(join(path, file), text);
+  }
+};
 try {
-  const workspace = join(directory, "multipart");
-  await cp("../demo/examples/multipart", workspace, { recursive: true });
+  await standIn(directory, "@uncutsql/sqlite", "../../libs/sqlite/src/index.ts");
+  const sqlite = join(directory, "sqlite");
+  await cp("../demo/examples/multipart", sqlite, { recursive: true });
+  const config = JSON.parse(await readFile(join(sqlite, "uncutsql.config.json"), "utf8"));
+  if (config.dialect !== "@uncutsql/sqlite") {
+    throw new Error("The multipart demo must select @uncutsql/sqlite");
+  }
   // A same-named declaration outside config.schema must never become an F12 target.
-  await writeFile(join(workspace, "decoy.uncut.sql"), "CREATE TABLE users (id INT);");
+  await folder("sqlite", { "decoy.uncut.sql": "CREATE TABLE users (id INT);" });
+  const table = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n";
+  await folder("loose", { "users.uncut.sql": table });
+  await folder("relative", {
+    "dialect.mjs": 'export { languageService } from "@uncutsql/sqlite";\n',
+    "uncutsql.config.json": JSON.stringify({ dialect: "./dialect.mjs" }),
+    "users.uncut.sql": table,
+  });
+  await folder("no-service", {
+    "dialect.mjs": "export default {};\n",
+    "uncutsql.config.json": JSON.stringify({ dialect: "./dialect.mjs" }),
+    "users.uncut.sql": table,
+  });
+  const workspace = join(directory, "uncutsql.code-workspace");
+  await writeFile(
+    workspace,
+    JSON.stringify({
+      folders: ["sqlite", "loose", "relative", "no-service"].map((path) => ({ path })),
+    }),
+  );
   const result = spawnSync(
     process.env.VSCODE_CLI ?? "code",
     [
@@ -32,8 +88,12 @@ try {
   if (result.status !== 0) {
     throw new Error("VS Code exited with status " + result.status);
   }
-  await access(join(workspace, "host-tests-passed"));
-  console.log("VS Code verified foreign key navigation, Outline and diagnostics.");
+  const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
+  console.log(
+    "VS Code verified navigation, Outline and diagnostics in the sqlite, loose, relative" +
+      " and no-service folders.",
+  );
+  console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {
   await rm(directory, { force: true, recursive: true });
 }

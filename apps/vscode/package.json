@@ -2,7 +2,7 @@
   "name": "uncutsql-vscode",
   "displayName": "UncutSQL",
   "version": "0.1.0",
-  "description": "SQLite schema diagnostics, Outline and foreign key navigation for UncutSQL.",
+  "description": "Schema diagnostics, Outline and foreign key navigation for UncutSQL, from the project's configured dialect.",
   "publisher": "uncutsql",
   "files": [
     "dist"

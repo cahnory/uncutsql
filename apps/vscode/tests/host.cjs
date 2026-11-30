@@ -1,8 +1,80 @@
 const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
 const vscode = require("vscode");
 
+const folder = (name) => {
+  const found = vscode.workspace.workspaceFolders.find((folder) => folder.name === name);
+  assert.ok(found, `Missing workspace folder ${name}`);
+  return found.uri;
+};
+
+async function waitFor(read, expected, message) {
+  for (let i = 0; i < 100; i++) {
+    const value = await read();
+    if (expected(value)) {
+      return value;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(message);
+}
+
+const uncutDiagnostics = (uri) =>
+  vscode.languages.getDiagnostics(uri).filter((d) => d.source === "UncutSQL");
+
+async function symbols(uri) {
+  await vscode.workspace.openTextDocument(uri);
+  return vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", uri);
+}
+
+async function hasOutline(name) {
+  const outline = await waitFor(
+    () => symbols(vscode.Uri.joinPath(folder(name), "users.uncut.sql")),
+    (outline) => outline?.length > 0,
+    `Timed out waiting for the Outline in ${name}`,
+  );
+  assert.equal(outline[0].name, "users");
+  assert.deepEqual(
+    outline[0].children.map((column) => column.name),
+    ["id", "name"],
+  );
+}
+
+async function inactive() {
+  const users = vscode.Uri.joinPath(folder("no-service"), "users.uncut.sql");
+  const doc = await vscode.workspace.openTextDocument(users);
+  const outline = await symbols(users);
+  assert.ok(!outline || outline.length === 0, "no-service must have no Outline");
+  const broken = new vscode.WorkspaceEdit();
+  broken.insert(users, doc.positionAt(doc.getText().length), "CREATE TABLE");
+  assert.ok(await vscode.workspace.applyEdit(broken));
+  // Give the refresh time to run; it must never fall back to SQLite.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.deepEqual(uncutDiagnostics(users), []);
+  assert.ok(!(await symbols(users))?.length, "no-service must have no Outline");
+}
+
 exports.run = async () => {
-  const root = vscode.workspace.workspaceFolders[0].uri;
+  // Measured before any SQL document activates the extension, so this is the
+  // cold one-time cost the extension pays when it loads the configured module.
+  const workspaceRoot = vscode.Uri.joinPath(vscode.workspace.workspaceFile, "..");
+  const standIn = vscode.Uri.joinPath(workspaceRoot, "node_modules/@uncutsql/sqlite/index.js");
+  const started = performance.now();
+  const loaded = await import(pathToFileURL(standIn.fsPath).href);
+  const loadMs = performance.now() - started;
+  assert.equal(typeof loaded.languageService.analyze, "function");
+  await sqliteFolder();
+  await hasOutline("loose");
+  await hasOutline("relative");
+  await inactive();
+  await vscode.workspace.fs.writeFile(
+    vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
+    new TextEncoder().encode(JSON.stringify({ loadMs })),
+  );
+};
+
+async function sqliteFolder() {
+  const root = folder("sqlite");
   const file = (path) => vscode.Uri.joinPath(root, path);
   const users = file("schema/users.uncut.sql");
   const posts = await vscode.workspace.openTextDocument(file("schema/blog/posts.uncut.sql"));
@@ -48,23 +120,16 @@ exports.run = async () => {
   const broken = new vscode.WorkspaceEdit();
   broken.insert(users, eof, "CREATE TABLE");
   assert.ok(await vscode.workspace.applyEdit(broken));
-  async function waitForDiagnostics(count) {
-    for (let i = 0; i < 100; i++) {
-      const diagnostics = vscode.languages
-        .getDiagnostics(users)
-        .filter((d) => d.source === "UncutSQL");
-      if (diagnostics.length === count) {
-        return diagnostics;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.fail("Timed out waiting for diagnostics");
-  }
+  const waitForDiagnostics = (count) =>
+    waitFor(
+      () => uncutDiagnostics(users),
+      (diagnostics) => diagnostics.length === count,
+      "Timed out waiting for diagnostics",
+    );
   const [error] = await waitForDiagnostics(1);
   assert.ok(error.range.start.isEqual(target.positionAt(target.getText().length)));
   const repair = new vscode.WorkspaceEdit();
   repair.delete(users, new vscode.Range(eof, target.positionAt(target.getText().length)));
   assert.ok(await vscode.workspace.applyEdit(repair));
   await waitForDiagnostics(0);
-  await vscode.workspace.fs.writeFile(file("host-tests-passed"), new Uint8Array());
-};
+}

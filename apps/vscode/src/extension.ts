@@ -4,44 +4,99 @@ import { dirname, isAbsolute, relative, sep } from "node:path";
 import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { resolveConfig, schemaFiles } from "@uncutsql/cli";
+import { loadLanguageService, resolveConfig, schemaFiles } from "@uncutsql/cli";
 import { definitions, referenceAt } from "@uncutsql/core";
-import type { SchemaAnalysis, SchemaSymbol, SchemaSymbolKind, SourceSpan } from "@uncutsql/core";
-import { languageService } from "@uncutsql/sqlite/language-service";
+import type {
+  LanguageService,
+  SchemaAnalysis,
+  SchemaSymbol,
+  SchemaSymbolKind,
+  SourceSpan,
+} from "@uncutsql/core";
+// The bundled default for files without a configured dialect. No code compares
+// a configured specifier with it: a configured dialect is always loaded.
+import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
 
-const analyzeSchema = languageService.analyze;
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
 const range = (doc: vscode.TextDocument, span: SourceSpan) =>
   new vscode.Range(doc.positionAt(span.start), doc.positionAt(span.end));
 
-async function schemaPath(doc: vscode.TextDocument) {
+interface Project {
+  readonly path: string;
+  readonly service: LanguageService;
+}
+
+// Services loaded from project configuration, keyed by config directory and
+// specifier. Node's module cache is never evicted, so an edited relative
+// dialect module needs an extension host restart.
+const services = new Map<string, Promise<LanguageService | undefined>>();
+const warned = new Set<string>();
+
+function warnOnce(key: string, message: string) {
+  if (!warned.has(key)) {
+    warned.add(key);
+    void vscode.window.showWarningMessage(message);
+  }
+}
+
+function serviceFor(selection: { readonly directory: string; readonly specifier: string }) {
+  const key = selection.directory + "\0" + selection.specifier;
+  let service = services.get(key);
+  if (!service) {
+    service = Effect.runPromise(
+      loadLanguageService(selection).pipe(
+        Effect.tap((loaded) =>
+          Effect.sync(() => {
+            if (!loaded) {
+              warnOnce(key, `${selection.specifier} provides no UncutSQL language service`);
+            }
+          }),
+        ),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            warnOnce(key, error.message);
+            return undefined;
+          }),
+        ),
+      ),
+    );
+    services.set(key, service);
+  }
+  return service;
+}
+
+async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined> {
   const path = doc.uri.fsPath;
   const fallback = path.endsWith(".uncut.sql") ? path : undefined;
   const root = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
+  const loose = fallback ? { path: fallback, service: defaultService } : undefined;
   if (!root) {
-    return fallback;
+    return loose;
   }
   for (let directory = dirname(path); ; directory = dirname(directory)) {
     const config = await Effect.runPromise(resolveConfig({}, directory));
     if (config.configured) {
-      if (config.dialect && config.dialect.specifier !== "@uncutsql/sqlite") {
-        return undefined;
-      }
+      let schema: string | undefined;
       if (!config.schema) {
-        return fallback;
+        schema = fallback;
+      } else if (path === config.schema) {
+        schema = path;
+      } else {
+        const child = relative(config.schema, path);
+        if (!fallback || child.startsWith(".." + sep) || child === ".." || isAbsolute(child)) {
+          return undefined;
+        }
+        schema = (await stat(config.schema)).isDirectory() ? config.schema : undefined;
       }
-      if (path === config.schema) {
-        return path;
-      }
-      const child = relative(config.schema, path);
-      if (!fallback || child.startsWith(".." + sep) || child === ".." || isAbsolute(child)) {
+      if (!schema) {
         return undefined;
       }
-      return (await stat(config.schema)).isDirectory() ? config.schema : undefined;
+      const service = config.dialect ? await serviceFor(config.dialect) : defaultService;
+      return service && { path: schema, service };
     }
     if (directory === root || directory === dirname(directory)) {
-      return fallback;
+      return loose;
     }
   }
 }
@@ -69,14 +124,17 @@ function outline(doc: vscode.TextDocument, symbol: SchemaSymbol): vscode.Documen
 
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
-  const cache = new WeakMap<vscode.TextDocument, { parsed: SchemaAnalysis; version: number }>();
-  function analysis(doc: vscode.TextDocument) {
+  const cache = new WeakMap<
+    vscode.TextDocument,
+    { parsed: SchemaAnalysis; service: LanguageService; version: number }
+  >();
+  function analysis(doc: vscode.TextDocument, service: LanguageService) {
     const previous = cache.get(doc);
-    if (previous?.version === doc.version) {
+    if (previous?.version === doc.version && previous.service === service) {
       return previous.parsed;
     }
-    const parsed = analyzeSchema(doc.getText());
-    cache.set(doc, { parsed, version: doc.version });
+    const parsed = service.analyze(doc.getText());
+    cache.set(doc, { parsed, service, version: doc.version });
     return parsed;
   }
   const pending = new WeakMap<vscode.TextDocument, object>();
@@ -87,14 +145,14 @@ export function activate(context: vscode.ExtensionContext) {
     const request = {};
     pending.set(doc, request);
     try {
-      const path = await schemaPath(doc);
+      const project = await projectFor(doc);
       if (pending.get(doc) !== request || doc.isClosed) {
         return;
       }
       diagnostics.set(
         doc.uri,
-        path
-          ? analysis(doc).diagnostics.map((error) => {
+        project
+          ? analysis(doc, project.service).diagnostics.map((error) => {
               const diagnostic = new vscode.Diagnostic(
                 range(doc, error),
                 error.message,
@@ -113,15 +171,19 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
   const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
+  const reload = () => {
+    services.clear();
+    refreshAll();
+  };
   const configs = vscode.workspace.createFileSystemWatcher(
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
   );
   context.subscriptions.push(
     diagnostics,
     configs,
-    configs.onDidCreate(refreshAll),
-    configs.onDidChange(refreshAll),
-    configs.onDidDelete(refreshAll),
+    configs.onDidCreate(reload),
+    configs.onDidChange(reload),
+    configs.onDidDelete(reload),
     vscode.workspace.onDidChangeWorkspaceFolders(refreshAll),
     vscode.workspace.onDidOpenTextDocument(refresh),
     vscode.workspace.onDidChangeTextDocument((event) => refresh(event.document)),
@@ -131,19 +193,21 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.languages.registerDocumentSymbolProvider(selector, {
       async provideDocumentSymbols(doc) {
-        if (await schemaPath(doc)) {
-          return analysis(doc).symbols.map((symbol) => outline(doc, symbol));
+        const project = await projectFor(doc);
+        if (project) {
+          return analysis(doc, project.service).symbols.map((symbol) => outline(doc, symbol));
         }
         return undefined;
       },
     }),
     vscode.languages.registerDefinitionProvider(selector, {
       async provideDefinition(doc, position, token) {
-        const path = await schemaPath(doc);
-        if (!path) {
+        const project = await projectFor(doc);
+        if (!project) {
           return;
         }
-        const reference = referenceAt(analysis(doc), doc.offsetAt(position));
+        const { path, service } = project;
+        const reference = referenceAt(analysis(doc, service), doc.offsetAt(position));
         if (!reference) {
           return;
         }
@@ -155,13 +219,13 @@ export function activate(context: vscode.ExtensionContext) {
           const uri = vscode.Uri.file(file);
           const target = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
           if (target) {
-            for (const span of definitions(reference, analysis(target))) {
+            for (const span of definitions(reference, analysis(target, service))) {
               locations.push(new vscode.Location(uri, range(target, span)));
             }
             continue;
           }
           const diskText = await readFile(file, "utf8");
-          const parsed = analyzeSchema(diskText);
+          const parsed = service.analyze(diskText);
           const positionAt = (offset: number) => {
             const lines = diskText.slice(0, offset).split(/\r\n|\r|\n/);
             return new vscode.Position(lines.length - 1, lines.at(-1)!.length);
