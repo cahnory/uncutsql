@@ -27,7 +27,7 @@ import {
   setUpSession,
   verifyServerVersion,
 } from "./connection.ts";
-import type { MysqlSession, MysqlTarget } from "./connection.ts";
+import type { MysqlConnection, MysqlSession, MysqlTarget } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
 import {
   acquireLock,
@@ -42,9 +42,12 @@ import {
   updateProgress,
 } from "./history.ts";
 import type { HistoryState, LiveState } from "./history.ts";
+import { StatementHook } from "./hook.ts";
 import { inspectDatabase } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
-import { checkScript, excerpt } from "./script.ts";
+import { differsMessage, resumption } from "./progress.ts";
+import { checkScript, excerpt, statementTargets } from "./script.ts";
+import type { ScriptStatement } from "./script.ts";
 
 export {
   checkNameCase,
@@ -111,10 +114,46 @@ const stateOf = (inspection: Inspection): LiveState => ({
   snapshot: inspection.live.schema,
 });
 
+/** `statements 1–3`, `statement 1` or `no statement`. */
+const committedRange = (done: number): string =>
+  done === 0 ? "no statement" : done === 1 ? "statement 1" : `statements 1–${done}`;
+
+/** Decision 3's message for statement `statement` failing with `cause`. */
+const statementMessage = (
+  down: boolean,
+  id: number,
+  statement: ScriptStatement,
+  total: number,
+  cause: unknown,
+): string => {
+  const done = statement.number - 1;
+  const committed =
+    done === 0
+      ? "No statement is committed"
+      : `${done === 1 ? "Statement 1 is" : `Statements 1–${done} are`} committed, because MySQL commits each DDL statement`;
+  return `${down ? "The rollback of migration" : "Migration"} ${id} stopped at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeCause(cause).replace(/\.$/, "")}. ${committed}. Fix the cause, then run ${down ? "down" : "apply"} again to resume at statement ${statement.number}.`;
+};
+
+/** Ends the connection for the test hook; the next statements fail as on a lost connection. */
+const endConnection = (session: MysqlConnection) =>
+  Effect.promise(() => session.close().catch(() => undefined));
+
+/** The message with the run's earlier committed migrations appended. */
+const withCommitted = (message: string, appliedIds: readonly number[]): string => {
+  if (!appliedIds.length) {
+    return message;
+  }
+  const ids =
+    appliedIds.length === 1
+      ? `Migration ${appliedIds[0]} was`
+      : `Migrations ${appliedIds.join(", ")} were`;
+  return `${message.endsWith(".") ? message : `${message}.`} ${ids} committed before this failure.`;
+};
+
 /** One driver connection on `target`, set up and version-checked, closed afterwards. */
 const withConnection = <A, E, R>(
   target: string,
-  use: (session: MysqlSession, parsed: MysqlTarget, version: string) => Effect.Effect<A, E, R>,
+  use: (session: MysqlConnection, parsed: MysqlTarget, version: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MysqlExecutionError, R> =>
   Effect.gen(function* () {
     const parsed = yield* parseTarget(target);
@@ -164,6 +203,7 @@ const runMigrations = <V extends Error, RV>(
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
     const { lastId } = run;
+    const hook = yield* StatementHook;
     const appliedIds: number[] = [];
     let currentId: number | undefined;
 
@@ -222,19 +262,39 @@ const runMigrations = <V extends Error, RV>(
                 }
                 const progress = yield* readProgress(session);
                 if (progress !== undefined) {
-                  return yield* fail(
-                    `Migration ${progress.id} has an unfinished ${progress.direction} run (statement ${progress.statementsDone} of ${progress.statementsTotal} done); resumption is not implemented`,
-                  );
+                  const { id: partial, statementsDone: done, statementsTotal: total } = progress;
+                  if (progress.direction === "down") {
+                    const stopped = `The rollback of migration ${partial} stopped at statement ${Math.min(done + 1, total)} of ${total}`;
+                    return yield* fail(
+                      down
+                        ? `${stopped}; resuming a rollback is not implemented yet`
+                        : `${stopped}; run down again to complete it`,
+                    );
+                  }
+                  const span = `${committedRange(done)} of ${total}`;
+                  if (down) {
+                    return yield* fail(
+                      `Migration ${partial} is partly applied (${span}); run apply to complete it before rolling back`,
+                    );
+                  }
+                  if (partial !== history.lastId + 1) {
+                    return yield* fail(
+                      `Migration ${partial} is partly applied (${span}), but the applied history ends at migration ${history.lastId}; restore the database from a backup`,
+                    );
+                  }
                 }
                 const databases = [
                   ...new Set([
                     ...databaseNames(desired),
                     ...databaseNames(history.tip.snapshot),
                     ...databaseNames(history.previous.snapshot),
+                    ...databaseNames(progress?.state.snapshot ?? { tables: [] }),
                   ]),
                 ];
                 const actual = yield* inspect(session, databases);
-                if (history.lastId === 0) {
+                if (progress !== undefined) {
+                  // Resumption: the live state is compared with the progress row, not the tip.
+                } else if (history.lastId === 0) {
                   const { schema } = actual.live;
                   if (schema.tables.length > 0 || (schema.views?.length ?? 0) > 0) {
                     return yield* fail(
@@ -252,8 +312,23 @@ const runMigrations = <V extends Error, RV>(
                     );
                   }
                 }
-                yield* verifyApplied(actual, history.tip, "the last applied migration");
+                if (progress === undefined) {
+                  yield* verifyApplied(actual, history.tip, "the last applied migration");
+                }
                 const next = nextMigration(run, migrations, history.lastId);
+                if (progress !== undefined) {
+                  const span = `${committedRange(progress.statementsDone)} of ${progress.statementsTotal}`;
+                  if (next?.id !== progress.id) {
+                    return yield* fail(
+                      `Migration ${progress.id} is partly applied (${span}); supply its file to apply to complete it`,
+                    );
+                  }
+                  if (next.sha256 !== progress.sha256) {
+                    return yield* fail(
+                      `Migration ${progress.id} was partly applied from a different file; restore the file with checksum ${progress.sha256}`,
+                    );
+                  }
+                }
                 if (!next) {
                   if (!down) {
                     yield* verifyDesired(actual.live);
@@ -277,13 +352,39 @@ const runMigrations = <V extends Error, RV>(
                 }
                 const id = next.id;
                 const total = statements.length;
-                yield* startProgress(session, next, direction, total, stateOf(actual));
+                let from = 0;
+                if (progress === undefined) {
+                  yield* startProgress(session, next, direction, total, stateOf(actual));
+                } else {
+                  const done = progress.statementsDone;
+                  if (total !== progress.statementsTotal) {
+                    return yield* fail("Unrecognized migration-progress row");
+                  }
+                  const following = statements[done];
+                  const decision = resumption(
+                    progress.state,
+                    stateOf(actual),
+                    following && statementTargets(following.sql, parsed.database),
+                  );
+                  if (decision.kind === "differs") {
+                    return yield* fail(differsMessage(id, done, total, decision.entries));
+                  }
+                  from = done;
+                  if (decision.kind === "statement") {
+                    // Statement `done + 1` took effect; only its progress update was lost.
+                    from = done + 1;
+                    yield* updateProgress(session, id, from, stateOf(actual));
+                  }
+                }
                 let state = actual;
-                for (const statement of statements) {
+                for (const statement of statements.slice(from)) {
+                  if (hook({ migrationId: id, point: "before", statement: statement.number })) {
+                    yield* endConnection(session);
+                  }
                   yield* Effect.tryPromise({
                     catch: (cause) =>
                       new MysqlExecutionError({
-                        message: `Migration ${id} stopped at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeCause(cause)}`,
+                        message: statementMessage(down, id, statement, total, cause),
                         migrationId: id,
                         statementCount: total,
                         statementNumber: statement.number,
@@ -294,6 +395,9 @@ const runMigrations = <V extends Error, RV>(
                       Effect.ignore(recordProgressError(session, id, error.message)),
                     ),
                   );
+                  if (hook({ migrationId: id, point: "after", statement: statement.number })) {
+                    yield* endConnection(session);
+                  }
                   state = yield* inspect(session, databases);
                   yield* updateProgress(session, id, statement.number, stateOf(state));
                 }
@@ -330,10 +434,7 @@ const runMigrations = <V extends Error, RV>(
       Effect.mapError((error) => {
         const details = error instanceof MysqlExecutionError ? error : undefined;
         return new MysqlExecutionError({
-          message: redact(
-            `${error.message}${appliedIds.length ? `; migrations ${appliedIds.join(", ")} were committed before this failure` : ""}`,
-            target,
-          ),
+          message: redact(withCommitted(error.message, appliedIds), target),
           ...(currentId === undefined ? {} : { migrationId: currentId }),
           appliedIds: [...appliedIds],
           ...(details?.statementNumber === undefined

@@ -96,8 +96,12 @@ export interface History {
 
 /** The progress row of an unfinished migration. */
 export interface Progress {
-  readonly direction: string;
+  readonly direction: "down" | "up";
   readonly id: number;
+  readonly lastError: string | undefined;
+  readonly sha256: string;
+  /** The recorded state after `statementsDone`. */
+  readonly state: LiveState;
   readonly statementsDone: number;
   readonly statementsTotal: number;
 }
@@ -277,8 +281,9 @@ export const readProgress = (
     }
     const rows = yield* query(
       session,
-      `SELECT id, direction, statements_done, statements_total FROM \`${progressTable}\`
-        ORDER BY id`,
+      `SELECT id, sha256, direction, statements_done, statements_total, database_json,
+          catalog_json, last_error
+        FROM \`${progressTable}\` ORDER BY id`,
       "Read migration progress",
     );
     const [row] = rows;
@@ -288,11 +293,29 @@ export const readProgress = (
     if (rows.length > 1) {
       return yield* fail("The migration-progress table holds more than one row");
     }
+    const [id, done, total] = [row["id"], row["statements_done"], row["statements_total"]];
+    const direction = text(row["direction"]);
+    if (
+      typeof id !== "number" ||
+      typeof done !== "number" ||
+      typeof total !== "number" ||
+      id < 1 ||
+      done < 0 ||
+      done > total ||
+      (direction !== "up" && direction !== "down") ||
+      !/^[0-9a-f]{64}$/.test(text(row["sha256"]))
+    ) {
+      return yield* fail("Unrecognized migration-progress row");
+    }
+    const { fingerprint, snapshot } = yield* decodeState(row);
     return {
-      direction: text(row["direction"]),
-      id: Number(row["id"]),
-      statementsDone: Number(row["statements_done"]),
-      statementsTotal: Number(row["statements_total"]),
+      direction,
+      id,
+      lastError: row["last_error"] === null ? undefined : text(row["last_error"]),
+      sha256: text(row["sha256"]),
+      state: { fingerprint, snapshot },
+      statementsDone: done,
+      statementsTotal: total,
     };
   });
 

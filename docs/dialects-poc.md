@@ -1099,7 +1099,7 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 
 **Decisions within the ADR.**
 
-- Each loop iteration reads the history, rechecks the tip with `continuesRun`, then refuses a progress row ("Migration n has an unfinished up run (statement c of t done); resumption is not implemented"), as Decision 3 orders them.
+- Each loop iteration reads the history, rechecks the tip with `continuesRun`, then refuses a progress row ("Migration n has an unfinished up run (statement c of t done); resumption is not implemented"), as Decision 3 orders them. DIA-10-27 replaced the refusal with resumption.
 - On a run without history, tables or views in the connection's database give the "Refusing to apply to a nonempty database…" message, and a declared database that exists or equals the connection's database gives "uncutsql creates the databases it declares; d already exists".
 - Both tables are created (`IF NOT EXISTS`, then validated) just before the first file executes. Validation checks `TABLE_TYPE`, and per column the name, `COLUMN_TYPE`, nullability, no default, `EXTRA` or generation, `PRI` on `id` only and `utf8mb4_bin` text. `readHistory` validates the progress table too.
 - A statement error records `last_error` in the progress row and fails with "Migration n stopped at statement k of t (excerpt): cause", `statementNumber` and `statementCount`; a verification failure after the last statement records it too. The full Decision 3 message comes with resumption.
@@ -1119,6 +1119,28 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | ------------------- | -------------: | -----: | ---------: |
 | `libs/mysql`        |         69,330 | 45,497 |     0.93 s |
 | `libs/mysql-driver` |         63,639 | 34,336 |     0.81 s |
+
+### DIA-10-27: partial failure and resumption
+
+**Files.** `libs/mysql-driver/src/progress.ts` and `src/hook.ts` (new), `src/index.ts`, `src/history.ts`, `src/script.ts`, `tests/progress.test.ts` (new), `tests/native.test.ts`, `README.md`. Core types are unchanged.
+
+**Decisions within the ADR.**
+
+- `resumption(recorded, live, targets)` compares tables, views and databases by owner with key-order-independent JSON, plus `fingerprintDifferences`. A table outside the targets is covered when it differs only in `ForeignKey` constraints that reference a target. Without a next statement (`statements_done = statements_total`), only `equal` or `differs` result.
+- `statementTargets` (`src/script.ts`, internal) also counts the table of `CREATE TABLE` and the `RENAME TO` target of an `ALTER TABLE`, which Decision 3's list omits; a lost update after either is otherwise case 3.
+- The test hook is a `Context.Reference` (`StatementHook` in `src/hook.ts`), provided by tests with `Effect.provideService`; returning true closes the connection before or after statement `k`. It adds nothing to `R` and is not exported from the package entry.
+- Order under the lock: history and `continuesRun`, then the progress row's direction and `id = tip + 1`, then inspection, then the file's presence and checksum, then the progress rule. A resumed run skips the tip verification and the empty-database check.
+- Messages outside the ADR's wording: "Migration n is partly applied (…), but the applied history ends at migration m; restore the database from a backup", "…; supply its file to apply to complete it", and for a down row on a `down` run "…; resuming a rollback is not implemented yet" (part 2). The suffix of earlier committed files is now a sentence ("Migration 2 was committed before this failure.") for every failure.
+
+**Native.** Partial-failure tests 1–5 pass; test 3 covers both hook points on statement 1 (`CREATE TABLE`) and statement 2 (`ALTER TABLE`). The DIA-10-26 failing-statement test now resumes instead of expecting the refusal.
+
+**Commands.** `pnpm --filter @uncutsql/mysql-driver check` (94 tests).
+
+**Type cost.** Command as in DIA-10-2. `libs/mysql` is unchanged.
+
+| Project             | Instantiations |  Types | Check time |
+| ------------------- | -------------: | -----: | ---------: |
+| `libs/mysql-driver` |         66,194 | 36,146 |     0.83 s |
 
 ## DIA-10: MySQL semantic resolution
 

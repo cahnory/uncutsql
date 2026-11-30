@@ -5,7 +5,9 @@ import { Effect } from "effect";
 
 import { skipMysqlTrivia } from "@uncutsql/mysql/tokens";
 
+import { defaultDatabase } from "./catalog.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
+import type { StatementTargets } from "./progress.ts";
 
 type Token =
   /** An unquoted key word or identifier, folded to lower case. */
@@ -302,6 +304,78 @@ const checkStatement = (statement: Statement): ScriptStatement => {
     number: statement.number,
     sql: statement.sql,
   };
+};
+
+/**
+ * The objects one checked statement names (Decision 3, "Resumption", case 2): the table of a
+ * `CREATE` or `ALTER TABLE` (and its `RENAME TO` target), both sides of `RENAME TABLE`, the tables
+ * of `DROP TABLE`, the view of `CREATE`/`DROP VIEW`, or the database of a database statement.
+ * Relations are `<database>.<name>`, with `database` (the connection's) written `<default>`.
+ */
+export const statementTargets = (sql: string, database: string): StatementTargets => {
+  const tokens = split(sql)[0]?.tokens ?? [];
+  const relations: string[] = [];
+  const databases: string[] = [];
+  const text = (token: Extract<Token, { kind: "quoted" | "word" }>) =>
+    token.kind === "quoted" ? token.value : sql.slice(token.start, token.end);
+  const relative = (name: string) => (name === database ? defaultDatabase : name);
+  /** Reads `[db.]name` at `index`, returns the index after it. */
+  const relation = (index: number): number | undefined => {
+    const first = tokens[index];
+    if (!isName(first)) {
+      return undefined;
+    }
+    const second = tokens[index + 2];
+    if (symbolAt(tokens, index + 1) === "." && isName(second)) {
+      relations.push(`${relative(text(first))}.${text(second)}`);
+      return index + 3;
+    }
+    relations.push(`${defaultDatabase}.${text(first)}`);
+    return index + 1;
+  };
+  /** Skips `IF [NOT] EXISTS` at `index`. */
+  const skipIf = (index: number): number => {
+    if (wordAt(tokens, index) !== "if") {
+      return index;
+    }
+    return wordAt(tokens, index + 1) === "not" ? index + 3 : index + 2;
+  };
+  /** Reads `name [TO name] {, …}` from `index`. */
+  const list = (index: number, pairs: boolean) => {
+    let next: number | undefined = index;
+    while (next !== undefined) {
+      next = relation(next);
+      if (next !== undefined && pairs && wordAt(tokens, next) === "to") {
+        next = relation(next + 1);
+      }
+      next = next !== undefined && symbolAt(tokens, next) === "," ? next + 1 : undefined;
+    }
+  };
+  const [first, second] = [wordAt(tokens, 0), wordAt(tokens, 1)];
+  if (second === "database") {
+    const name = tokens[skipIf(2)];
+    databases.push(isName(name) ? relative(text(name)) : defaultDatabase);
+  } else if (first === "rename") {
+    list(2, true);
+  } else if (first === "drop") {
+    list(skipIf(2), false);
+  } else if (first === "create") {
+    relation(skipIf(2));
+  } else if (first === "alter") {
+    relation(2);
+    let depth = 0;
+    tokens.forEach((token, index) => {
+      if (token.kind === "symbol") {
+        depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
+      } else if (depth === 0 && token.kind === "word" && token.value === "rename") {
+        const at = ["to", "as"].includes(wordAt(tokens, index + 1) ?? "") ? index + 2 : index + 1;
+        if (!["column", "index", "key"].includes(wordAt(tokens, at) ?? "")) {
+          relation(at);
+        }
+      }
+    });
+  }
+  return { databases, relations: [...new Set(relations)] };
 };
 
 const scriptError = (cause: unknown) =>

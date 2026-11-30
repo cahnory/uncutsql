@@ -35,9 +35,33 @@ Under the lock, each file:
 
 Both tables are created in the connection's database before the first file runs. Without history,
 the connection's database must hold no table or view, and no declared database may exist. A
-failing statement stops the run with "Migration n stopped at statement k of t (…)"; earlier files
-stay committed and are listed. `checkpoint` reads only the history table, without the lock; a
-missing table is `{ id: 0, sha256: null }`.
+`checkpoint` reads only the history table, without the lock; a missing table is
+`{ id: 0, sha256: null }`.
+
+## Partial failure and resumption
+
+MySQL commits each DDL statement, so a file can stop part way. Its progress row keeps
+`statements_done`, the state after it and `last_error`; the file is not in the history, and
+`checkpoint` still returns the previous file. There is no command to discard a partial migration:
+complete it forward, or restore from a backup.
+
+| Message                                                                                                                                                                                                                                                        | Remedy                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| "Migration 3 stopped at statement 4 of 9 (excerpt): server message. Statements 1–3 are committed, because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at statement 4. Migrations 1, 2 were committed before this failure." | Fix the cause (data, privileges), then run `apply` with the same files. |
+| "Migration 3 is partly applied (statements 1–3 of 9); run apply to complete it before rolling back"                                                                                                                                                            | Run `apply`, then `down`.                                               |
+| "Migration 3 was partly applied from a different file; restore the file with checksum …"                                                                                                                                                                       | Restore that file content, then run `apply`.                            |
+| "Migration 3 stopped after statement 4 of 9, and the database differs from the recorded state beyond statement 5: entries. Restore those objects, then run apply again."                                                                                       | Undo the listed changes (made outside the run), then run `apply`.       |
+| "Migration 3 is partly applied (…); supply its file to apply to complete it"                                                                                                                                                                                   | Pass the file to `apply`.                                               |
+
+The last message of a run also lists the files it committed before the failure. A run that ends
+between a statement and its progress update (crash, Ctrl-C, lost connection) needs nothing: the
+next `apply` compares the live state with the recorded one (`src/progress.ts`). If they are equal,
+it reruns the next statement. If they differ only in the relations that statement names (and in
+foreign keys that reference them), it records the statement and continues after it. Otherwise it
+refuses with the "differs" message. Drift on exactly those relations during the stop is read as the
+statement; the final verification against the desired model still reports any structural
+difference. Resuming a partial rollback is not implemented yet: such a row fails with "The
+rollback of migration n stopped at statement k of t; …".
 
 ## Live introspection
 
