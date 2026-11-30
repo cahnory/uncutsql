@@ -709,3 +709,27 @@ Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
 | Project      | Instantiations | Types | Check time |
 | ------------ | -------------: | ----: | ---------: |
 | `libs/mysql` |          8,647 | 5,632 |     0.16 s |
+
+### DIA-10-4: type names and charsets
+
+**Files.** `src/codecs/type-name.ts` (`typeName()`, the AST `TypeName`), `src/model/data-type.ts` (`toDataType`, `fromDataType`, `DataType`) and `src/model/charsets.ts` implement ADR 0009 Decision 4 (Types) and the static part of Decision 5. Nothing is exported from the package entry points yet; DIA-10-5 assembles the grammar.
+
+**AST and model.** The AST holds the canonical name and only the declared parameters (`precision`, `scale`, `length`, `fsp`, `values`, `unsigned`, and lower-cased `charset`/`collation`), so the formatter writes one spelling: `INT UNSIGNED`, `DECIMAL(8, 2)`, `VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`, `ENUM('a', 'b')`; `SIGNED` is dropped. `toDataType` fills the defaults and checks ranges; `fromDataType` writes every parameter except `fsp` 0.
+
+**Decisions.**
+
+- `float(p)` is resolved in the codec: `FLOAT` for p 0–24, `DOUBLE` for 25–53, a committed error above 53.
+- `SIGNED` is accepted on `decimal`, `float` and `double` too, as MySQL does; it has no meaning there.
+- `CHARACTER SET`/`CHARSET` and `COLLATE` are parsed after every type; on a type without a charset they are a `toDataType` diagnostic. Charset and collation names may be words, backticked names or strings.
+- Range diagnostics in the model: `decimal` precision 1–65 and scale 0–30 ≤ precision, `fsp` 0–6, `char`/`binary` ≤ 255, `varchar`/`varbinary` ≤ 65,535 (the charset- and row-size-dependent limits are left to the server), `enum` 1–65,535 values and `set` 1–64.
+- Besides the forms the ADR lists, `INT1`–`INT8`, `MIDDLEINT`, `FLOAT4`, `FLOAT8`, `VARCHARACTER` and the `BYTE` attribute are named committed errors. A repeated `SIGNED`/`UNSIGNED` is one too.
+- `resolveCharsetPair` canonicalizes names (lower case, `utf8` → `utf8mb3`, `utf8_…` → `utf8mb3_…`), implies the charset from a collation and the default collation from a charset, and reports `binary`, unknown names and mismatches. Inheritance is DIA-10-8.
+- The collation table was written from the MySQL 8.4 manual without a server: 2 `ascii`, 8 `latin1`, 28 `utf8mb3` and 89 `utf8mb4` collations. DIA-10-7's native test against `INFORMATION_SCHEMA.COLLATIONS` is the check.
+
+**Tests.** `tests/type-name.test.ts` (9 tests) and `tests/charsets.test.ts` (5); the package has 78, all passing.
+
+**Type cost.** Same command as DIA-10-2. The increase comes from the `Effect.gen` decoders of the type name.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         23,292 | 13,137 |     0.45 s |

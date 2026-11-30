@@ -25,7 +25,11 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       the default `sql_mode` escapes, numbers and the subset's operators. `"…"`, introducers,
       hexadecimal and bit literals, variables, adjacent strings, digit- and `$`-leading names,
       non-BMP names and the operators outside the subset are committed errors.
-- [ ] 3. DIA-10-4, type names and the charset table.
+- [x] 3. DIA-10-4, type names and the charset table: the closed type list with its accepted
+      spellings, one canonical spelling, model values with defaults and ranges, and the
+      `utf8mb4`/`utf8mb3`/`latin1`/`ascii` collation table with canonicalization. Deprecated and
+      out-of-scope types and attributes are named committed errors; `CHARACTER SET binary`,
+      unknown charsets, mismatched collations and a charset on a non-string type are diagnostics.
 - [ ] 4. DIA-10-5, expressions and the first assembly.
 - [ ] 5. DIA-10-6, CREATE DATABASE, CREATE TABLE and the schema document, with grammar conformance.
 - [ ] 6. DIA-10-7, native harness against a pinned MySQL 8.4 server.
