@@ -49,6 +49,7 @@ test("the dialect record has the members of ADR 0004 Decision 6", async () => {
     await import("@uncutsql/postgresql");
   assert.deepEqual(Object.keys(dialect).toSorted(), [
     "combineSchemas",
+    "emptyDatabaseSchema",
     "encodeMigration",
     "format",
     "lowerMigration",
@@ -64,8 +65,11 @@ test("the dialect record has the members of ADR 0004 Decision 6", async () => {
   assert.equal(dialect.lowerMigration, lowerMigration);
   assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
   assert.deepEqual(dialect.combineSchemas?.([[1], [2, 3]] as never), [1, 2, 3]);
-  // The schema document skips comments and whitespace around statements.
   const { Effect } = await import("effect");
+  // The empty baseline is the model of an empty schema document, so migration 1 creates nothing for `public`.
+  const emptyAst = Effect.runSync(dialect.parse(""));
+  assert.deepEqual(dialect.emptyDatabaseSchema, Effect.runSync(dialect.toDatabaseSchema(emptyAst)));
+  // The schema document skips comments and whitespace around statements.
   const statements = Effect.runSync(dialect.parse("-- accounts\n CREATE TABLE t (a integer);\n"));
   assert.equal(Effect.runSync(dialect.format(statements)), "CREATE TABLE t (\n  a INTEGER\n);");
 });

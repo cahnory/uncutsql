@@ -8,6 +8,7 @@ import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
+import { defaultNamespace, namespaceModel } from "./model/identity.ts";
 import { trivia } from "./tokens.ts";
 
 /** The schema document with trivia: comments and whitespace between statements round-trip. */
@@ -23,6 +24,8 @@ export const dialect: Dialect<
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
 > = {
   combineSchemas: (parts) => parts.flat(),
+  // An empty PostgreSQL database holds only its predefined namespace.
+  emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
   encodeMigration,
   format: schemaDocument.encode,
   lowerMigration,

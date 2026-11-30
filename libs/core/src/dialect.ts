@@ -16,6 +16,8 @@ export interface Dialect<
 > {
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
+  /** The model of an empty database, used as the migration baseline before the first migration. Defaults to `{ tables: [] }`. */
+  readonly emptyDatabaseSchema?: DatabaseSchema;
   readonly encodeMigration: (plan: PhysicalPlan) => Effect.Effect<string, E, R>;
   readonly format: (ast: Ast) => Effect.Effect<string, E, R>;
   readonly lowerMigration: (

@@ -129,7 +129,13 @@ export const checkMigrationFiles = (directory: string, lock: SchemaLock) =>
     Effect.flatMap((files) => validateMigrationFiles(directory, files, lock)),
   );
 
-export const readBaseline = (directory: string, dialect: string) =>
+/** The dialect fields that the baseline needs; `emptyDatabaseSchema` is optional. */
+export interface BaselineDialect {
+  readonly emptyDatabaseSchema?: unknown;
+  readonly name: string;
+}
+
+export const readBaseline = (directory: string, dialect: BaselineDialect) =>
   Effect.gen(function* () {
     const path = join(directory, lockName);
     const source = yield* io(path, () => readOptional(path));
@@ -142,9 +148,20 @@ export const readBaseline = (directory: string, dialect: string) =>
           }),
         );
       }
-      return { database: { tables: [] }, lastMigrationId: 0, lastMigrationSha256: undefined };
+      const database =
+        dialect.emptyDatabaseSchema === undefined
+          ? { tables: [] }
+          : yield* decodeDatabaseSchema(dialect.emptyDatabaseSchema).pipe(
+              Effect.mapError(
+                (error) =>
+                  new GenerationError({
+                    message: `Dialect "${dialect.name}" has an invalid emptyDatabaseSchema: ${error.message}`,
+                  }),
+              ),
+            );
+      return { database, lastMigrationId: 0, lastMigrationSha256: undefined };
     }
-    const lock = yield* decodeLock(source, dialect).pipe(
+    const lock = yield* decodeLock(source, dialect.name).pipe(
       Effect.mapError((error) => new GenerationError({ message: `${path}: ${error.message}` })),
     );
     yield* validateMigrationFiles(directory, files, lock);
@@ -236,7 +253,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R>(
       directory,
       true,
       Effect.gen(function* () {
-        const baseline = yield* readBaseline(directory, dialect.name);
+        const baseline = yield* readBaseline(directory, dialect);
         const diff = yield* diffDatabases(baseline.database, after);
         if (!diff.changes.length && decisions === undefined) {
           return {} satisfies GenerationResult;
@@ -333,7 +350,7 @@ export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
       directory,
       true,
       Effect.gen(function* () {
-        const baseline = yield* readBaseline(directory, dialect.name);
+        const baseline = yield* readBaseline(directory, dialect);
         return yield* prepareMigrationDecisions(baseline.database, after);
       }),
     );
@@ -347,7 +364,7 @@ export const compareGeneratedSchema = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const after = yield* dialect.toDatabaseSchema(ast, "after");
-    const baseline = yield* readBaseline(directory, dialect.name);
+    const baseline = yield* readBaseline(directory, dialect);
     const diff = yield* diffDatabases(baseline.database, after);
     return { after, before: baseline.database, diff };
   });
