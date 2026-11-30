@@ -14,7 +14,7 @@ import { Effect, Result } from "effect";
 import type { RowDataPacket } from "mysql2/promise";
 
 import { document } from "@uncutsql/codec";
-import type { DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import { fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
 import {
@@ -27,6 +27,7 @@ import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
+import { catalogNames, derivedNames, namingCases, refusalCases } from "./native/migrations.ts";
 import {
   externalCluster,
   nativeServer,
@@ -437,6 +438,57 @@ native("model index names are the server's, derived UNIQUE names included", asyn
   );
   assert.deepEqual(new Set(modelIndexes(model)), catalogIndexes(await snapshot(text)));
 });
+
+// ---------------------------------------------------------------------------
+// 7. Migrations (ADR 0010 Decision 8), item 1: derived names.
+
+for (const file of valid) {
+  native(`${file}: server-assigned CHECK, foreign-key and index names are names.ts's`, async () => {
+    const text = format(source(file));
+    assert.deepEqual(
+      catalogNames(await snapshot(text), modelOf(text)),
+      derivedNames(modelOf(text)),
+    );
+  });
+}
+
+for (const { name, sql } of namingCases) {
+  native(`derived names: ${name}`, async () => {
+    const text = format(sql);
+    const expected = derivedNames(modelOf(text));
+    assert.ok(expected.length > 0);
+    assert.deepEqual(catalogNames(await snapshot(text), modelOf(text)), expected);
+  });
+}
+
+const diagnosticCodes = (text: string): readonly string[] => {
+  const result = Effect.runSync(
+    Effect.result(Effect.flatMap(schemaDocument.decode(text), (ast) => toDatabaseSchema(ast))),
+  );
+  assert.ok(Result.isFailure(result), "the model rejects the schema");
+  return (result.failure as SchemaDiffError).diagnostics.map((item) => item.code);
+};
+
+for (const { code, equivalent, error, sql } of refusalCases) {
+  native(
+    `derived names: ${code} matches the server (${sql.split("\n").at(-1)!.trim()})`,
+    async () => {
+      assert.deepEqual(diagnosticCodes(sql), [code]);
+      if (error !== undefined) {
+        await assert.rejects(snapshot(sql), (thrown: { code?: unknown }) => {
+          assert.equal(thrown.code, error);
+          return true;
+        });
+        return;
+      }
+      // The server's names follow the statement form: the same model built from `equivalent`
+      // gets supportIndexes, and `sql` gets other names.
+      const model = modelOf(equivalent!);
+      assert.deepEqual(catalogNames(await snapshot(equivalent!), model), derivedNames(model));
+      assert.notDeepEqual(catalogNames(await snapshot(sql), model), derivedNames(model));
+    },
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Configuration: the environment switches and the errors of a missing server.

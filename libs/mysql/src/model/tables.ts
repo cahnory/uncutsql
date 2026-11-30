@@ -1,7 +1,13 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { Constraint, DatabaseColumn, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseTable,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
 
 import type {
   ColumnAttribute,
@@ -29,7 +35,7 @@ import {
 import { fromDataType, toDataType } from "./data-type.ts";
 import { charsetOption, charsetOptions, collationOption, relationLabel } from "./identity.ts";
 import { tableIndexes } from "./indexes.ts";
-import type { DeclaredKey } from "./indexes.ts";
+import type { DeclaredKey, GeneratedKey, LiveKey } from "./indexes.ts";
 import { foldKey } from "./names.ts";
 
 export type Report = (code: string, message: string, column?: string) => void;
@@ -38,16 +44,17 @@ export type Report = (code: string, message: string, column?: string) => void;
 const singleAttributes = new Set(["AutoIncrement", "Default", "Generated", "OnUpdate"]);
 
 /**
- * The model of a `CREATE TABLE`, with the diagnostics of its columns, keys and charsets. The
- * table's charset pair is its own options' or else `inherited`, its database's; a string column
- * without its own pair takes the table's.
+ * The model of a `CREATE TABLE`, with the diagnostics of its columns, keys and charsets, and the
+ * foreign keys' generated keys the server holds after it (`live`). The table's charset pair is
+ * its own options' or else `inherited`, its database's; a string column without its own pair
+ * takes the table's.
  */
 export const tableModel = (
   statement: CreateTable,
   identity: TableIdentity,
   inherited: CharsetPair | undefined,
   report: Report,
-): DatabaseTable => {
+): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `Table ${relationLabel(identity)}`;
   const own = optionsCharsetPair(statement.options);
   if (Result.isFailure(own)) {
@@ -59,8 +66,8 @@ export const tableModel = (
   const autoIncrement: string[] = [];
   let primaryKey: Constraint | undefined;
   const constraints: Constraint[] = [];
-  // Unnamed UNIQUE keys get their name once every declared name is known.
-  const keys: DeclaredKey[] = [];
+  // Keys and foreign keys' generated keys in source order, named once the table is read.
+  const keys: (DeclaredKey | GeneratedKey)[] = [];
   const setPrimaryKey = (parts: readonly KeyPart[]) => {
     if (primaryKey !== undefined) {
       report("MultiplePrimaryKeys", `${label} declares more than one PRIMARY KEY`);
@@ -142,17 +149,27 @@ export const tableModel = (
       case "Index":
         keys.push({ name: element.name, parts: element.keyParts, unique: false });
         break;
-      case "ForeignKey":
-        constraints.push(foreignKeyModel(element, identity.schema));
+      case "ForeignKey": {
+        const model = foreignKeyModel(element, identity.schema);
+        constraints.push(model);
+        // Its generated key takes part in naming at this position.
+        const name = element.constraint ?? element.name;
+        keys.push({
+          columns: model.properties["columns"] as readonly string[],
+          foreignKey: element.constraint ?? `(${element.columns.join(", ")})`,
+          ...(name === undefined ? {} : { name }),
+        });
         break;
+      }
       case "Check":
         constraints.push(checkModel(element));
         break;
     }
   }
   const spellings = new Map(columns.map((column) => [column.key, column.name]));
-  const indexes = tableIndexes(
+  const { indexes, live } = tableIndexes(
     keys,
+    primaryKey?.properties["parts"] as readonly SchemaValue[] | undefined,
     `table ${relationLabel(identity)}`,
     report,
     (column) => spellings.get(foldKey(column)) ?? column,
@@ -227,12 +244,15 @@ export const tableModel = (
     }
   }
   return {
-    columns: finalColumns,
-    constraints: [...(primaryKey === undefined ? [] : [primaryKey]), ...constraints],
-    identity,
-    ...(indexes.length ? { indexes } : {}),
-    name: identity.name,
-    options: charsetOptions(pair),
+    live,
+    table: {
+      columns: finalColumns,
+      constraints: [...(primaryKey === undefined ? [] : [primaryKey]), ...constraints],
+      identity,
+      ...(indexes.length ? { indexes } : {}),
+      name: identity.name,
+      options: charsetOptions(pair),
+    },
   };
 };
 

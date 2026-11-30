@@ -311,6 +311,96 @@ test("unnamed UNIQUE keys take the first column, then _2, _3, … until the name
   ]);
 });
 
+test("derived UNIQUE names account for the generated keys of foreign keys (ADR 0010 fact 5)", () => {
+  const names = (text: string) => table(text, 1).indexes!.map((index) => index.name);
+  const parent = "CREATE TABLE p (id INT PRIMARY KEY, k INT, UNIQUE KEY pk2 (id, k));";
+  const fk = "FOREIGN KEY (a, b) REFERENCES p (id, k)";
+  assert.deepEqual(names(`${parent} CREATE TABLE c (a INT, b INT, ${fk}, UNIQUE (a))`), ["a_2"]);
+  assert.deepEqual(names(`${parent} CREATE TABLE c (a INT, b INT, UNIQUE (a), ${fk})`), ["a"]);
+  assert.deepEqual(names(`${parent} CREATE TABLE c (a INT UNIQUE, b INT, ${fk})`), ["a"]);
+  // A covered generated key takes no name; a survivor is named at its own position.
+  assert.deepEqual(
+    names(
+      `${parent} CREATE TABLE c (d INT, e INT, FOREIGN KEY (d) REFERENCES p (id), UNIQUE (d DESC),
+        FOREIGN KEY (d, e) REFERENCES p (id, k), UNIQUE (e))`,
+    ),
+    ["d", "e"],
+  );
+  assert.deepEqual(
+    names(`${parent} CREATE TABLE c (a INT, FOREIGN KEY (a) REFERENCES p (id), UNIQUE (a))`),
+    ["a"],
+  );
+});
+
+test("foreign-key index names that collide, or are PRIMARY, are reported", () => {
+  const parent = "CREATE TABLE p (id INT PRIMARY KEY);";
+  const child = (body: string) => codes(`${parent} CREATE TABLE c (a INT, b INT, ${body})`);
+  assert.deepEqual(child("KEY a (b), CONSTRAINT a FOREIGN KEY (a) REFERENCES p (id)"), [
+    "DuplicateIndex",
+  ]);
+  assert.deepEqual(child("FOREIGN KEY a (a) REFERENCES p (id), KEY a (b)"), ["DuplicateIndex"]);
+  assert.deepEqual(child("UNIQUE (b), CONSTRAINT b FOREIGN KEY (a) REFERENCES p (id)"), [
+    "DuplicateIndex",
+  ]);
+  assert.deepEqual(child("FOREIGN KEY (a) REFERENCES p (id), KEY a (b)"), ["DuplicateIndex"]);
+  assert.deepEqual(
+    child("FOREIGN KEY ix (a) REFERENCES p (id), FOREIGN KEY ix (b) REFERENCES p (id)"),
+    ["DuplicateIndex"],
+  );
+  assert.deepEqual(child("FOREIGN KEY `primary` (a) REFERENCES p (id)"), ["ReservedIndexName"]);
+  // A covered foreign key's names never collide.
+  const accepted = (body: string) =>
+    model(`${parent} CREATE TABLE c (a INT, b INT, ${body})`).tables[1]!.indexes ?? [];
+  accepted("KEY x (b), KEY y (a), CONSTRAINT x FOREIGN KEY (a) REFERENCES p (id)");
+  accepted("FOREIGN KEY fx (a) REFERENCES p (id), FOREIGN KEY fx (a) REFERENCES p (id)");
+  accepted("KEY y (a), FOREIGN KEY `PRIMARY` (a) REFERENCES p (id)");
+  // A declared name after a derived one.
+  assert.deepEqual(
+    codes(`CREATE TABLE p (id INT PRIMARY KEY, k INT, UNIQUE KEY pk2 (id, k));
+      CREATE TABLE c (a INT, b INT, c INT, FOREIGN KEY (a, b) REFERENCES p (id, k), UNIQUE (a),
+        KEY a_2 (c))`),
+    ["DuplicateIndex"],
+  );
+  assert.deepEqual(
+    accepted("CONSTRAINT b FOREIGN KEY (a) REFERENCES p (id), UNIQUE (b)").map(
+      (index) => index.name,
+    ),
+    ["b_2"],
+  );
+});
+
+test("CREATE INDEX drops the generated keys it covers, then checks its name", () => {
+  const parent = "CREATE TABLE p (id INT PRIMARY KEY, k INT, UNIQUE KEY pk2 (id, k));";
+  assert.deepEqual(
+    model(
+      `${parent} CREATE TABLE c (a INT, b INT, FOREIGN KEY (a) REFERENCES p (id));
+      CREATE INDEX a ON c (a, b)`,
+    ).tables[1]!.indexes!.map((index) => index.name),
+    ["a"],
+  );
+  assert.deepEqual(
+    codes(
+      `${parent} CREATE TABLE c (a INT, b INT, FOREIGN KEY (a) REFERENCES p (id));
+      CREATE INDEX a ON c (b)`,
+    ),
+    ["DuplicateIndex"],
+  );
+  assert.deepEqual(
+    codes(
+      `${parent} CREATE TABLE c (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p (id, k));
+      CREATE INDEX a ON c (a)`,
+    ),
+    ["DuplicateIndex"],
+  );
+  // The server keeps a_2 (a, c), while the model, equal to KEY x declared inside, gives a.
+  const formDependent = `${parent} CREATE TABLE c (a INT, b INT, c INT, d INT,
+    FOREIGN KEY (a, b) REFERENCES p (id, k), FOREIGN KEY (a, c) REFERENCES p (id, k))`;
+  assert.deepEqual(codes(`${formDependent}; CREATE INDEX x ON c (a, b, d)`), [
+    "FormDependentIndexName",
+  ]);
+  model(formDependent.replace("d INT,", "d INT, KEY x (a, b, d),"));
+});
+
 test("CREATE INDEX: its table's database, case mismatches, unknown tables and columns", () => {
   const value = model(`CREATE DATABASE app;
     CREATE TABLE app.Items (id INT);

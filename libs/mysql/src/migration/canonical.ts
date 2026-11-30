@@ -1,0 +1,268 @@
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseIndex,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseView,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import { charsetTypes } from "../codecs/type-name.ts";
+import type { TypeNameKey } from "../codecs/type-name.ts";
+import { inheritCharset, isCanonicalPair } from "../model/charsets.ts";
+import type { CharsetPair } from "../model/charsets.ts";
+import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
+import { constraintNames, primaryKeyName, supportIndexes } from "./names.ts";
+
+/*
+ * The physical constraint set and the canonical model of ADR 0010 (Decision 1, "Physical
+ * constraint set", and Decision 7, "Live introspection", item 1).
+ */
+
+type Properties = { [key: string]: SchemaValue };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const byCodePoint = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+/** Sorts unqualified relations (the connection's database) first, then by database and name. */
+const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
+  (left.schema === undefined ? 0 : 1) - (right.schema === undefined ? 0 : 1) ||
+  byCodePoint(left.schema ?? "", right.schema ?? "") ||
+  byCodePoint(left.name, right.name);
+
+const byName = <T extends { readonly name: string }>(left: T, right: T): number =>
+  byCodePoint(left.name, right.name);
+
+// ---------------------------------------------------------------------------
+// Physical constraint set.
+
+/** The physical constraints and indexes of a table, with resolved names. */
+export interface PhysicalTable {
+  /** `PrimaryKey` (named `PRIMARY`), `ForeignKey` and `Check`, sorted by name. */
+  readonly constraints: readonly Constraint[];
+  /** The model indexes and the supporting indexes, sorted by name. */
+  readonly indexes: readonly DatabaseIndex[];
+}
+
+/** The referential actions MySQL reports for an omitted one. */
+const noAction = "NO ACTION";
+
+/**
+ * The physical set of a table: its primary key as `PRIMARY`, its `CHECK`s (column checks
+ * included) and foreign keys with their declared or positional names, and `indexes ∪
+ * supportIndexes`. A foreign key's absent referential actions are `NO ACTION`, and its `index`
+ * name is dropped: the supporting index carries it.
+ */
+export const physicalTable = (table: DatabaseTable): PhysicalTable => {
+  const constraints: Constraint[] = table.constraints
+    .filter((item) => item.kind === "PrimaryKey")
+    .map((item) => ({
+      kind: "PrimaryKey",
+      properties: { ...item.properties, name: primaryKeyName },
+    }));
+  for (const { constraint, kind, name } of constraintNames(table)) {
+    if (kind === "Check") {
+      constraints.push({
+        kind,
+        properties: { expression: constraint.properties["expression"]!, name },
+      });
+    } else {
+      const { index: _index, name: _name, ...properties } = constraint.properties;
+      constraints.push({
+        kind,
+        properties: {
+          ...properties,
+          name,
+          onDelete: properties["onDelete"] ?? noAction,
+          onUpdate: properties["onUpdate"] ?? noAction,
+        },
+      });
+    }
+  }
+  return {
+    constraints: constraints.toSorted((left, right) =>
+      byCodePoint(String(left.properties["name"]), String(right.properties["name"])),
+    ),
+    indexes: [...(table.indexes ?? []), ...supportIndexes(table)].toSorted(byName),
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Canonical model.
+
+/** The server's charset defaults that complete a model's charset resolution. */
+export interface CharsetDefaults {
+  /** The connection database's defaults: an unqualified table declared without options. */
+  readonly connection: CharsetPair;
+  /** `@@character_set_server` and `@@collation_server`: a database declared without options. */
+  readonly server: CharsetPair;
+}
+
+/** The canonical pair of a model's options, or `undefined`. */
+const pairOf = (options: unknown): CharsetPair | undefined => {
+  if (!isRecord(options)) {
+    return undefined;
+  }
+  const charset = options[charsetOption];
+  const collation = options[collationOption];
+  return isCanonicalPair(charset, collation)
+    ? { charset: charset as string, collation: collation as string }
+    : undefined;
+};
+
+/** A default's form: `{ literal: null }`, `{ now: fsp }` or `{ expression: null }`. */
+const defaultForm = (properties: Readonly<Properties>): Properties =>
+  properties["now"] !== undefined
+    ? { now: properties["now"] }
+    : properties["literal"] !== undefined
+      ? { literal: null }
+      : { expression: null };
+
+const canonicalColumn = (
+  column: DatabaseColumn,
+  pair: CharsetPair,
+  keyColumns: ReadonlySet<string>,
+): DatabaseColumn => {
+  const find = (kind: string) => column.constraints.find((item) => item.kind === kind);
+  const generated = find("Generated");
+  const notNull = find("NotNull") !== undefined || keyColumns.has(column.key);
+  const fallback = find("Default");
+  const onUpdate = find("OnUpdate");
+  const constraints: Constraint[] = [
+    ...(generated === undefined
+      ? []
+      : [
+          {
+            kind: "Generated",
+            properties: { storage: generated.properties["storage"]! },
+          },
+        ]),
+    ...(notNull ? [{ kind: "NotNull", properties: {} }] : []),
+    ...(fallback === undefined
+      ? []
+      : [{ kind: "Default", properties: defaultForm(fallback.properties) }]),
+    ...(onUpdate === undefined
+      ? []
+      : [
+          {
+            kind: "OnUpdate",
+            properties: { now: onUpdate.properties["now"]! },
+          },
+        ]),
+    ...(find("AutoIncrement") === undefined ? [] : [{ kind: "AutoIncrement", properties: {} }]),
+  ];
+  const dataType = column.dataType;
+  return {
+    constraints,
+    dataType:
+      isRecord(dataType) && typeof dataType["name"] === "string"
+        ? (inheritCharset(
+            dataType as { readonly name: string },
+            charsetTypes.has(dataType["name"] as TypeNameKey),
+            pair,
+          ) as SchemaValue)
+        : dataType,
+    key: column.key,
+    name: column.name,
+  };
+};
+
+/** An index with each expression term reduced to `{ expression: null }` and its order. */
+const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
+  ...index,
+  terms: index.terms.map((term) =>
+    isRecord(term) && term["expression"] !== undefined
+      ? {
+          expression: null,
+          ...(term["order"] === undefined ? {} : { order: term["order"] }),
+        }
+      : term,
+  ),
+});
+
+const canonicalTable = (table: DatabaseTable, pair: CharsetPair): DatabaseTable => {
+  const physical = physicalTable(table);
+  const keyColumns = new Set(
+    table.constraints
+      .filter((item) => item.kind === "PrimaryKey")
+      .flatMap((item) =>
+        Array.isArray(item.properties["parts"])
+          ? item.properties["parts"].flatMap((part) =>
+              isRecord(part) && typeof part["column"] === "string" ? [part["column"]] : [],
+            )
+          : [],
+      ),
+  );
+  const indexes = physical.indexes.map(canonicalIndex);
+  return {
+    columns: table.columns.map((column) => canonicalColumn(column, pair, keyColumns)),
+    constraints: physical.constraints.map((item) =>
+      item.kind === "Check"
+        ? { kind: "Check", properties: { name: item.properties["name"]! } }
+        : item,
+    ),
+    identity: table.identity,
+    ...(indexes.length ? { indexes } : {}),
+    name: table.name,
+    options: charsetOptions(pair),
+  };
+};
+
+const canonicalView = (view: DatabaseView): DatabaseView => ({
+  identity: view.identity,
+  name: view.name,
+  query: null,
+});
+
+/**
+ * The canonical form of a MySQL model (a result of `toDatabaseSchema`), which keeps only the
+ * facts the catalog states unambiguously, for comparison with a live database:
+ *
+ * - charsets completed: a database without options takes `defaults.server`, an unqualified table
+ *   without options `defaults.connection`, a qualified one its database's pair, and every charset
+ *   column without its own pair its table's;
+ * - namespaces sorted by name; tables sorted by database (unqualified first) and name, columns
+ *   in order;
+ * - per column, in model order: `Generated` (storage only), `NotNull` (explicit or implied by the
+ *   primary key), `Default` (`{ literal: null }`, `{ now }` or `{ expression: null }`),
+ *   `OnUpdate` and `AutoIncrement`; column checks move to the table;
+ * - the physical constraint set of `physicalTable`, with each `Check` reduced to its name;
+ * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`;
+ * - views reduced to their identity and name, with `query: null`.
+ *
+ * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,
+ * defaults, expression terms, named primary keys and views.
+ */
+export const canonicalDatabaseSchema = (
+  model: DatabaseSchema,
+  defaults: CharsetDefaults,
+): DatabaseSchema => {
+  const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
+    .map((namespace) => ({
+      ...namespace,
+      options: charsetOptions(pairOf(namespace.options) ?? defaults.server),
+    }))
+    .toSorted(byName);
+  const databases = new Map(
+    namespaces.map((namespace) => [namespace.name, pairOf(namespace.options)!]),
+  );
+  const tables = model.tables
+    .map((table) => {
+      const schema = table.identity.schema;
+      const pair =
+        pairOf(table.options) ??
+        (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
+      return canonicalTable(table, pair);
+    })
+    .toSorted((left, right) => byIdentity(left.identity, right.identity));
+  const views = (model.views ?? [])
+    .map(canonicalView)
+    .toSorted((left, right) => byIdentity(left.identity, right.identity));
+  return { namespaces, tables, ...(views.length ? { views } : {}) };
+};

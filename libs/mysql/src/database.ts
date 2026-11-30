@@ -22,7 +22,8 @@ import { trivia } from "./lexer/trivia.ts";
 import { optionsCharsetPair } from "./model/charsets.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
-import { withIndex } from "./model/indexes.ts";
+import { checkFormDependence, withIndex } from "./model/indexes.ts";
+import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
@@ -76,6 +77,8 @@ export const toDatabaseSchema = (
     const views = new Map<string, DatabaseView>();
     const relationCase = new Map<string, string>();
     const constraintNames = new Set<string>();
+    // The foreign keys' generated keys the server holds, per table (ADR 0010 fact 5).
+    const generated = new Map<string, readonly LiveKey[]>();
 
     /** Checks a qualifier against the declared databases; `false` when it names none. */
     const database = (owner: TableIdentity, name: string, what: string): boolean => {
@@ -160,7 +163,7 @@ export const toDatabaseSchema = (
       }
       const inherited =
         statement.database === undefined ? undefined : namespaces.get(statement.database)?.pair;
-      const table = tableModel(statement, identity, inherited, local);
+      const { live, table } = tableModel(statement, identity, inherited, local);
       // Foreign-key targets: declared databases, and the declared spelling of known tables.
       for (const item of table.constraints) {
         if (item.kind !== "ForeignKey") {
@@ -223,6 +226,7 @@ export const toDatabaseSchema = (
           relationCase.set(relationCaseKey(identity), statement.name);
         }
         relations.set(key, table);
+        generated.set(key, live);
         for (const item of ownNames) {
           constraintNames.add(item);
         }
@@ -252,7 +256,9 @@ export const toDatabaseSchema = (
       const key = tableKey(identity);
       const table = relations.get(key);
       if (table !== undefined) {
-        relations.set(key, withIndex(table, statement, local));
+        const next = withIndex(table, generated.get(key) ?? [], statement, local);
+        relations.set(key, next.table);
+        generated.set(key, next.live);
         return;
       }
       if (views.has(key)) {
@@ -330,6 +336,11 @@ export const toDatabaseSchema = (
           createView(statement);
           break;
       }
+    }
+    for (const [key, table] of relations) {
+      checkFormDependence(table, generated.get(key) ?? [], (code, message) =>
+        report(table.identity, code, message),
+      );
     }
     const result: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),

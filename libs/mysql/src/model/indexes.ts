@@ -1,8 +1,8 @@
-import type { DatabaseIndex, DatabaseTable } from "@uncutsql/core";
+import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { KeyPart } from "../codecs/create-table/types.ts";
-import { indexModel, keyPartColumns } from "./constraints.ts";
+import { indexModel, keyPartColumns, keyPartModel } from "./constraints.ts";
 import { relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
 import type { Report } from "./tables.ts";
@@ -11,6 +11,10 @@ import type { Report } from "./tables.ts";
  * Indexes of ADR 0009 Decision 4. Every key but PRIMARY KEY and FOREIGN KEY is one
  * `DatabaseIndex` keyed by its folded name: column-attribute `UNIQUE`, table-level `UNIQUE …`
  * and `INDEX`/`KEY`, and `CREATE [UNIQUE] INDEX`. Equal declarations give equal models.
+ *
+ * InnoDB also generates a key for each foreign key that no other key covers (ADR 0010 fact 5).
+ * Those keys are not modeled, but they take part in naming: `toDatabaseSchema` walks them as the
+ * server does, and `supportIndexes` gives them from the model alone.
  */
 
 /** A key of a `CREATE TABLE` that becomes an index; an unnamed one is a `UNIQUE`. */
@@ -20,22 +24,80 @@ export interface DeclaredKey {
   readonly unique: boolean;
 }
 
+/** The generated key of a `FOREIGN KEY` of a `CREATE TABLE`, a candidate until survival. */
+export interface GeneratedKey {
+  /** The folded columns. */
+  readonly columns: readonly string[];
+  /** How messages name the foreign key. */
+  readonly foreignKey: string;
+  /** The constraint name, else the `index_name`. */
+  readonly name?: string;
+}
+
+/** A generated key that the server holds, with its name. */
+export interface LiveKey {
+  readonly columns: readonly string[];
+  readonly foreignKey: string;
+  readonly name: string;
+}
+
 /** MySQL rejects `PRIMARY` as the name of any other index. */
 const primary = "primary";
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /**
- * The name MySQL derives for an unnamed `UNIQUE`: its first key part's column as the column
- * definition spells it, or `functional_index` for an expression, then `_2`, `_3`, … until the
- * name is free in the table.
+ * The leading usable terms of a key part list, folded: plain columns with no length and without
+ * `DESC`, since InnoDB uses neither a prefix nor a `DESC` column for a foreign key.
  */
-const derivedName = (
-  parts: readonly KeyPart[],
-  taken: ReadonlySet<string>,
-  spelling: (column: string) => string,
-): string => {
-  const first = parts[0];
-  const base =
-    first === undefined || !("column" in first) ? "functional_index" : spelling(first.column);
+const usableColumns = (terms: readonly SchemaValue[]): readonly string[] => {
+  const columns: string[] = [];
+  for (const term of terms) {
+    if (
+      !isRecord(term) ||
+      typeof term["column"] !== "string" ||
+      term["length"] !== undefined ||
+      term["order"] !== undefined
+    ) {
+      break;
+    }
+    columns.push(foldKey(term["column"]));
+  }
+  return columns;
+};
+
+/** Whether `columns` are the first entries of `prefix`, in order. */
+const startsWith = (prefix: readonly string[], columns: readonly string[]): boolean =>
+  columns.length > 0 &&
+  columns.length <= prefix.length &&
+  columns.every((column, i) => prefix[i] === column);
+
+/** Whether a key with these model terms covers the folded columns (ADR 0010 fact 5). */
+export const covers = (terms: readonly SchemaValue[], columns: readonly string[]): boolean =>
+  startsWith(usableColumns(terms), columns);
+
+/**
+ * The candidates the server keeps, in order: none covered by one of `keys`, by a candidate with
+ * more columns, or by a later candidate with the same columns.
+ */
+const surviving = <T extends { readonly columns: readonly string[] }>(
+  candidates: readonly T[],
+  keys: readonly (readonly SchemaValue[])[],
+): readonly T[] =>
+  candidates.filter(
+    (item, i) =>
+      item.columns.length > 0 &&
+      !keys.some((terms) => covers(terms, item.columns)) &&
+      !candidates.some((other, j) =>
+        other.columns.length === item.columns.length
+          ? j > i && startsWith(other.columns, item.columns)
+          : other.columns.length > item.columns.length && startsWith(other.columns, item.columns),
+      ),
+  );
+
+/** `base`, else `base_2`, `base_3`, … : the first name that is free in `taken` (folded). */
+const freeName = (base: string, taken: ReadonlySet<string>): string => {
   let name = base;
   for (let suffix = 2; taken.has(foldKey(name)); suffix++) {
     name = `${base}_${suffix}`;
@@ -43,16 +105,26 @@ const derivedName = (
   return name;
 };
 
-/** Reports a declared index name that is `PRIMARY` or already used; `true` when usable. */
+/** The base of a derived key name: the first key part's column, or `functional_index`. */
+const derivedBase = (parts: readonly KeyPart[], spelling: (column: string) => string): string => {
+  const first = parts[0];
+  return first === undefined || !("column" in first) ? "functional_index" : spelling(first.column);
+};
+
+/**
+ * Reports a declared index name that is `PRIMARY` or already used; `true` when usable. `subject`
+ * names the declaration in messages.
+ */
 const checkName = (
   name: string,
   used: ReadonlySet<string>,
   label: string,
   report: Report,
+  subject = `Index ${name}`,
 ): boolean => {
   const key = foldKey(name);
   if (key === primary) {
-    report("ReservedIndexName", `Index ${name} of ${label}: PRIMARY names only the primary key`);
+    report("ReservedIndexName", `${subject} of ${label}: PRIMARY names only the primary key`);
     return false;
   }
   if (used.has(key)) {
@@ -62,44 +134,89 @@ const checkName = (
   return true;
 };
 
+const isGenerated = (key: DeclaredKey | GeneratedKey): key is GeneratedKey => "foreignKey" in key;
+
+/** The indexes of a `CREATE TABLE` and the generated keys the server holds after it. */
+export interface TableKeys {
+  readonly indexes: readonly DatabaseIndex[];
+  readonly live: readonly LiveKey[];
+}
+
 /**
- * The indexes of a `CREATE TABLE`'s keys, named in declaration order as MySQL does: an unnamed
- * `UNIQUE` takes the derived name that no earlier key uses, and a declared name that an earlier
- * key uses, derived or not, is reported. `spelling` gives a key part column's declared name.
+ * The indexes of a `CREATE TABLE`'s keys, named as MySQL does (ADR 0010, "Supporting foreign-key
+ * indexes are explicit", steps 1 to 3). `keys` are in source order, with each foreign key's
+ * generated key at its position. Generated keys covered by the primary key (`primaryTerms`), a
+ * table key or another generated key are dropped. The others take part in naming: an unnamed key
+ * takes the first free derived name, and a declared name that an earlier key holds, or
+ * `PRIMARY`, is reported. `spelling` gives a column's declared name.
  */
 export const tableIndexes = (
-  keys: readonly DeclaredKey[],
+  keys: readonly (DeclaredKey | GeneratedKey)[],
+  primaryTerms: readonly SchemaValue[] | undefined,
   label: string,
   report: Report,
   spelling: (column: string) => string,
-): readonly DatabaseIndex[] => {
+): TableKeys => {
+  const terms = new Map(
+    keys.flatMap((key) => (isGenerated(key) ? [] : [[key, key.parts.map(keyPartModel)] as const])),
+  );
+  const survivors = new Set(
+    surviving(keys.filter(isGenerated), [
+      ...(primaryTerms === undefined ? [] : [primaryTerms]),
+      ...terms.values(),
+    ]),
+  );
   const taken = new Set([primary]);
-  return keys.flatMap((item) => {
-    if (item.name !== undefined && !checkName(item.name, taken, label, report)) {
-      return [];
+  const indexes: DatabaseIndex[] = [];
+  const live: LiveKey[] = [];
+  for (const key of keys) {
+    if (isGenerated(key)) {
+      if (!survivors.has(key)) {
+        continue;
+      }
+      // A refused declared name stays live, as `supportIndexes` keeps it, so the form check
+      // does not report it again.
+      if (key.name !== undefined) {
+        checkName(key.name, taken, label, report, `Foreign key ${key.foreignKey}`);
+      }
+      const name = key.name ?? freeName(spelling(key.columns[0]!), taken);
+      taken.add(foldKey(name));
+      live.push({ columns: key.columns, foreignKey: key.foreignKey, name });
+      continue;
     }
-    const name = item.name ?? derivedName(item.parts, taken, spelling);
+    if (key.name !== undefined && !checkName(key.name, taken, label, report)) {
+      continue;
+    }
+    const name = key.name ?? freeName(derivedBase(key.parts, spelling), taken);
     taken.add(foldKey(name));
-    return [indexModel(name, item.unique, item.parts)];
-  });
+    indexes.push(indexModel(name, key.unique, key.parts));
+  }
+  return { indexes, live };
 };
 
 /**
  * The table model with the index of a `CREATE INDEX` appended, which is what the server reports
- * for the equal table-level declaration. A reserved or used name and an unknown column are
- * reported.
+ * for the equal table-level declaration, and the generated keys left: the statement drops those
+ * the new index covers, then checks its name against the indexes and the remaining keys. A
+ * reserved or used name and an unknown column are reported.
  */
 export const withIndex = (
   table: DatabaseTable,
+  live: readonly LiveKey[],
   statement: CreateIndex,
   report: Report,
-): DatabaseTable => {
+): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `table ${relationLabel(table.identity)}`;
   const existing = table.indexes ?? [];
-  if (!checkName(statement.name, new Set(existing.map((index) => index.key)), label, report)) {
-    return table;
-  }
   const index = indexModel(statement.name, statement.unique, statement.keyParts);
+  const remaining = live.filter((key) => !covers(index.terms, key.columns));
+  const used = new Set([
+    ...existing.map((item) => item.key),
+    ...remaining.map((key) => foldKey(key.name)),
+  ]);
+  if (!checkName(statement.name, used, label, report)) {
+    return { live, table };
+  }
   const columns = new Set(table.columns.map((column) => column.key));
   for (const name of keyPartColumns(index.terms)) {
     if (!columns.has(name)) {
@@ -109,5 +226,96 @@ export const withIndex = (
       );
     }
   }
-  return { ...table, indexes: [...existing, index] };
+  return { live: remaining, table: { ...table, indexes: [...existing, index] } };
+};
+
+const stringList = (value: SchemaValue | undefined): readonly string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+/**
+ * The indexes InnoDB needs for the foreign keys of a table, from the model alone (ADR 0010,
+ * "`supportIndexes(table)` is pure on the model"). A foreign key survives unless the primary
+ * key, a model index, a foreign key with more columns or a later one with the same columns
+ * covers it. Survivors are named in foreign-key order: the constraint name, else the `index`
+ * name, else the first column as the column definition spells it, with `_2`, `_3`, … while the
+ * primary key, a model index or an earlier survivor holds the name. Each is a non-unique
+ * ascending `KEY` on the foreign key's columns.
+ */
+export const supportIndexes = (table: DatabaseTable): readonly DatabaseIndex[] => {
+  const candidates = table.constraints.flatMap((item) => {
+    if (item.kind !== "ForeignKey") {
+      return [];
+    }
+    const declared = [item.properties["name"], item.properties["index"]].find(
+      (value): value is string => typeof value === "string",
+    );
+    return [
+      {
+        columns: stringList(item.properties["columns"]).map(foldKey),
+        ...(declared === undefined ? {} : { name: declared }),
+      },
+    ];
+  });
+  const covering = [
+    ...table.constraints.flatMap((item) =>
+      item.kind === "PrimaryKey" && Array.isArray(item.properties["parts"])
+        ? [item.properties["parts"]]
+        : [],
+    ),
+    ...(table.indexes ?? []).map((index) => index.terms),
+  ];
+  const spellings = new Map(table.columns.map((column) => [column.key, column.name]));
+  const taken = new Set([primary, ...(table.indexes ?? []).map((index) => foldKey(index.name))]);
+  return surviving(candidates, covering).map((item) => {
+    const name = item.name ?? freeName(spellings.get(item.columns[0]!) ?? item.columns[0]!, taken);
+    taken.add(foldKey(name));
+    return {
+      key: foldKey(name),
+      name,
+      terms: item.columns.map((column) => ({ column })),
+      unique: false,
+      where: null,
+    };
+  });
+};
+
+/**
+ * Reports a table whose generated keys, as the server holds them after its `CREATE TABLE` and
+ * `CREATE INDEX` statements, differ from `supportIndexes` of its model: the server's names then
+ * depend on the statement form (ADR 0010 fact 5).
+ */
+export const checkFormDependence = (
+  table: DatabaseTable,
+  live: readonly LiveKey[],
+  report: Report,
+): void => {
+  const expected = supportIndexes(table).map((index) => ({
+    columns: keyPartColumns(index.terms),
+    name: index.name,
+  }));
+  const id = (key: { readonly columns: readonly string[]; readonly name: string }) =>
+    JSON.stringify([foldKey(key.name), key.columns]);
+  const expectedIds = new Set(expected.map(id));
+  const liveIds = new Set(live.map(id));
+  if (expectedIds.size === liveIds.size && [...liveIds].every((item) => expectedIds.has(item))) {
+    return;
+  }
+  const label = `table ${relationLabel(table.identity)}`;
+  const remedy = "declare the covering index inside CREATE TABLE or name the foreign key";
+  const differing = live.filter((key) => !expectedIds.has(id(key)));
+  for (const key of differing) {
+    const model = expected.find(
+      (item) => JSON.stringify(item.columns) === JSON.stringify(key.columns),
+    );
+    report(
+      "FormDependentIndexName",
+      `The generated index of foreign key ${key.foreignKey} of ${label} is named ${key.name} by the server and ${model?.name ?? "absent"} by the model: ${remedy}`,
+    );
+  }
+  if (differing.length === 0) {
+    report(
+      "FormDependentIndexName",
+      `The generated indexes of the foreign keys of ${label} depend on the statement form: ${remedy}`,
+    );
+  }
 };

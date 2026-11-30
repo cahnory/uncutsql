@@ -11,6 +11,21 @@ export {
 } from "./grammar.ts";
 export type { MysqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { canonicalDatabaseSchema, physicalTable } from "./migration/canonical.ts";
+export type { CharsetDefaults, PhysicalTable } from "./migration/canonical.ts";
+export {
+  checkName,
+  constraintNames,
+  derivedNameCollisions,
+  foreignKeyName,
+  longDerivedNames,
+  maxNameLength,
+  primaryKeyName,
+  renamedConstraintName,
+  supportIndexes,
+} from "./migration/names.ts";
+export type { DerivedNameIssue, NamedConstraint } from "./migration/names.ts";
+export type { CharsetPair } from "./model/charsets.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
 export type { CreateIndex } from "./codecs/create-index.ts";
 export type { CreateView } from "./codecs/create-view.ts";

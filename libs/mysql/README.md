@@ -73,6 +73,21 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       core, package and client greps of ADR 0009 are empty. Lowering with implicit commits, the
       driver, semantic resolution and the language service need follow-up ADRs.
 
+Migrations follow the slices of [ADR 0010](../../docs/adr-0010-mysql-migrations-and-driver.md)
+Decision 10.
+
+- [x] 1. DIA-10-14, derived names, supporting indexes and the canonical form: `constraintNames`
+      (`<table>_chk_<n>`, `<table>_ibfk_<n>`), `renamedConstraintName`, `supportIndexes`,
+      `longDerivedNames`, `derivedNameCollisions`, `physicalTable` and
+      `canonicalDatabaseSchema(model, defaults)`. Derived `UNIQUE` names account for foreign
+      keys' generated keys, and `toDatabaseSchema` reports `DuplicateIndex`,
+      `ReservedIndexName` and `FormDependentIndexName` for them. The server assigns the same
+      names for every valid fixture and refuses the reported schemas
+      ([record](../../docs/dialects-poc.md#dia-10-14-derived-names-supporting-indexes-and-the-canonical-form)).
+- [ ] 2. Plan, encoder and whole-object lowering.
+- [ ] 3. Columns, renames, charsets and indexes.
+- [ ] 4. Constraints, drop guards and the `dialect` export.
+
 ## Known limits
 
 - MySQL compares column names with its accent-insensitive system collation. Two non-ASCII column

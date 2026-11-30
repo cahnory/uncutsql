@@ -54,16 +54,27 @@ test("the root entry point imports through its package name and exports the triv
 test("the root entry point exports the grammar and no dialect record", async () => {
   const root = await import("@uncutsql/mysql");
   assert.deepEqual(Object.keys(root).sort(), [
+    "canonicalDatabaseSchema",
+    "checkName",
+    "constraintNames",
     "createDatabase",
     "createIndex",
     "createTable",
     "createView",
+    "derivedNameCollisions",
     "expression",
+    "foreignKeyName",
     "fromDatabaseSchema",
     "grammar",
+    "longDerivedNames",
+    "maxNameLength",
+    "physicalTable",
+    "primaryKeyName",
     "query",
+    "renamedConstraintName",
     "schema",
     "skipMysqlTrivia",
+    "supportIndexes",
     "toDatabaseSchema",
     "trivia",
   ]);

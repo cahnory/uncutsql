@@ -894,3 +894,45 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 | `libs/mysql/src`: imports of `mysql2`, `mysql-memory-server` or other clients | no matches; every import is `@uncutsql/*`, `effect` or relative |
 
 **Follow-up.** Lowering with implicit DDL commits, the driver, semantic resolution and the language service each need a follow-up ADR. DIA-10 stays in progress until they are decided.
+
+## DIA-10: MySQL migrations and driver
+
+Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
+
+### DIA-10-14: derived names, supporting indexes and the canonical form
+
+**Files.** `libs/mysql/src/migration/names.ts`, `src/migration/canonical.ts` and their exports in `src/index.ts` (no `dialect` export). The foreign-key key computation lives in `src/model/indexes.ts`, used by `tables.ts` and `src/database.ts`; `names.ts` re-exports `supportIndexes`. Tests: `tests/names.test.ts` (8), `tests/canonical.test.ts` (7), 3 new tests in `tests/database.test.ts`, and 26 native checks in `tests/native.test.ts` with their cases in `tests/native/migrations.ts`.
+
+**API.**
+
+- `constraintNames(table)`: the `CHECK`s and foreign keys in model order (column checks, then table constraints), each with its declared or positional name (`<table>_chk_<n>`, `<table>_ibfk_<n>`) and a `derived` flag.
+- `renamedConstraintName(name, from, to)`: the post-`RENAME TABLE` rule for the `<from>_chk_` and `<from>_ibfk_` prefixes. The prefix match is case-sensitive.
+- `supportIndexes(table)`: the rule of ADR 0010. A foreign key survives unless the primary key, a model index, a foreign key with more columns or a later one with the same columns covers it. Survivors are named in foreign-key order after every model index. A `DESC` or prefix-length term is not usable.
+- `longDerivedNames(model)` and `derivedNameCollisions(model)`: derived names over 64 characters, and derived names equal (ASCII-folded) to another `CHECK` or foreign-key name of the same database.
+- `physicalTable(table)`: `PrimaryKey` named `PRIMARY`, `ForeignKey` with resolved names and `NO ACTION` for absent actions (its `index` property is dropped), `Check` with its expression, and `indexes ∪ supportIndexes`, both sorted by name.
+- `canonicalDatabaseSchema(model, defaults)` is a plain function, not an Effect. It does not validate its input, which is a result of `toDatabaseSchema`. Unqualified tables and views sort first. Column constraints keep model order: `Generated` (storage), `NotNull`, `Default` (`{ literal: null }`, `{ now }` or `{ expression: null }`), `OnUpdate`, `AutoIncrement`. Expression index terms keep their `order`.
+- `fromDatabaseSchema` refuses canonical models through their reduced forms, as PostgreSQL's does: checks without expressions, default forms, named primary keys, `{ expression: null }` terms and `query: null`. A canonical model that has none of these is still a valid model, and it is accepted.
+
+**Model.** `toDatabaseSchema` walks each `CREATE TABLE`'s keys and foreign keys' generated keys in source order, as ADR 0010 "Supporting foreign-key indexes are explicit" steps 1–5 specify. Derived `UNIQUE` names therefore skip the names of surviving generated keys (`FOREIGN KEY (a, b), UNIQUE (a)` gives `a_2`). A foreign key's constraint name or `index_name` that an earlier key holds gives `DuplicateIndex`, and `primary` gives `ReservedIndexName`. `CREATE INDEX` drops the generated keys it covers before checking its name, and a table whose server names would depend on statement form gives `FormDependentIndexName`.
+
+**Native.** On MySQL 8.4.13.1, all 26 checks pass:
+
+- for every valid fixture (13), the `CHECK`, foreign-key and implicit-index names of a fresh database built from `format(parse(fixture))` equal `names.ts`'s;
+- 7 naming cases: mixed named and unnamed checks; constraint name over index name; `_2` suffixes; primary-key, `DESC` and prefix coverage; and the resolved divergences below;
+- 6 refusal cases: each `DuplicateIndex` and `ReservedIndexName` schema fails with `ER_DUP_KEYNAME` or `ER_WRONG_NAME_FOR_INDEX`, and the `FormDependentIndexName` schema builds names other than `supportIndexes`, which the equal `CREATE TABLE`-only schema gets.
+
+**Divergences, resolved.** The divergences DIA-10-14 found against the first rule now follow the server, after the ADR 0010 and ADR 0009 revisions of DIA-10-14-a:
+
+| Schema (child table)                                       | Model and `supportIndexes`, as the server   |
+| ---------------------------------------------------------- | ------------------------------------------- |
+| `CONSTRAINT fa FOREIGN KEY ia (a) …, FOREIGN KEY ib (a) …` | `ib (a)`                                    |
+| `FOREIGN KEY (d) …, FOREIGN KEY (d, e) …` (either order)   | `d (d, e)`                                  |
+| `INDEX a (b), CONSTRAINT a FOREIGN KEY (a) …`              | `DuplicateIndex` (server: `ER_DUP_KEYNAME`) |
+| `FOREIGN KEY (a, b) …, UNIQUE (a)`                         | `UNIQUE` `a_2`, supporting index `a (a, b)` |
+| `INDEX x (a DESC), FOREIGN KEY (a) …`                      | `a (a)`: `DESC` is not usable, `ASC` is     |
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         58,198 | 37,265 |     0.81 s |
