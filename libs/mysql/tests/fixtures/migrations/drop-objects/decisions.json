@@ -1,0 +1,5 @@
+{
+  "audit": { "action": "drop" },
+  "old.parent": { "action": "drop" },
+  "old.child": { "action": "drop" }
+}

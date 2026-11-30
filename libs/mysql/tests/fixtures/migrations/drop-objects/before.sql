@@ -1,0 +1,10 @@
+CREATE TABLE kept (id INT PRIMARY KEY, label VARCHAR(20));
+CREATE DATABASE old;
+CREATE TABLE old.parent (id INT PRIMARY KEY);
+CREATE TABLE old.child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES parent (id));
+CREATE VIEW old.children AS SELECT id FROM old.child;
+CREATE TABLE audit (id INT PRIMARY KEY, kept_id INT, CHECK (id > 0), FOREIGN KEY (kept_id) REFERENCES kept (id));
+CREATE VIEW kept_labels AS SELECT label FROM kept;
+CREATE VIEW audit_ids AS SELECT id FROM audit;
+CREATE VIEW audit_count AS SELECT COUNT(*) AS n FROM audit_ids;
+CREATE VIEW replaced AS SELECT id FROM kept;

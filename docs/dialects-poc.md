@@ -936,3 +936,27 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         58,198 | 37,265 |     0.81 s |
+
+### DIA-10-15: plan, encoder and whole-object lowering
+
+**Files.** `libs/mysql/src/migration/plan.ts`, `lower.ts` and `encode.ts`, exported from `src/index.ts` with the plan, diagnostic and warning types (no `dialect` export). `src/grammar.ts` adds `identifier` to the grammar record (with its corpus entry in `tests/conformance.test.ts`) and publishes `columnDefinition`, `columnAttribute` and `tableElement`. Tests: `tests/migration.test.ts` (30), 12 `unsupported/<case>` fixtures and 2 pair cases under `tests/fixtures/migrations/`, and 16 native checks in `tests/native.test.ts`. The workflow helpers (case models, decisions, scripts) live in `tests/native/migrations.ts`.
+
+**Lowering.**
+
+- Phases exercised: 2 (`CREATE DATABASE`, `ALTER DATABASE`), 3 (affected views, one `DROP VIEW`, dependents first, closed over readers of dropped tables and of dropped or replaced views), 4 (foreign keys that close a cycle among dropped tables), 5 (one `DROP TABLE`, children first, one `TableDataLoss` each), 8 (`CREATE TABLE` in foreign-key order, referenced tables first), 9 (foreign keys that close a cycle among new tables), 10 (views, dependencies first) and 11 (`DROP DATABASE`).
+- `CREATE TABLE` comes from `tableSyntax`, then: column `CHECK`s become table-level, every `CHECK` and foreign key gets its `constraintNames` name, each `supportIndexes` entry is a plain `INDEX`, and a foreign key's own index name is dropped because the index carries it.
+- Diagnostics: `UnsupportedNamespace`, `UnresolvedCharset` (`AlterNamespace` without a pair), `UnsupportedTableOption`, `UnsupportedTrigger`, `ReservedName`, `RetainedForeignKey`, `ViewReferencesMissingRelation` and `ViewCycle` come first; then `fromDatabaseSchema` on both models; then `DerivedNameTooLong` and `DerivedNameCollision` over the whole `after` model. `AlterTable`, `RenameTable` and drop guards give the temporary `UnsupportedAlteration`.
+
+**Encoding.** Every statement is one line. `CREATE TABLE` is written element by element with `tableElement` and `tableOption` on one line, since the `createTable` codec lays elements out one per line for `format`. A non-unique index is written `INDEX name (…)`, the `Index` member's spelling of `KEY`. `RENAME TABLE` qualifies the target with the source's database. A statement that would span lines fails with `EncodeError`. The encoder also writes guards and every `AlterAction`, for the later slices.
+
+**Native.** On MySQL 8.4.13.1, all 16 checks pass:
+
+- for every valid fixture (13), empty → fixture → empty, one statement at a time: the migrated catalog snapshot equals the fresh one, and the emptied one equals an empty database's;
+- a foreign-key cycle created through phase 9 and dropped through phase 4, with the server's names equal to `names.ts`'s;
+- the pair cases `create-objects` and `drop-objects`: the golden up script turns the seeded `before` database into the fresh `after` snapshot, and `check.sql` confirms the rows survived. Down scripts wait for drop guards (slice 4), since core guards every table a down migration drops.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         61,854 | 39,531 |     0.91 s |

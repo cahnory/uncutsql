@@ -1,0 +1,615 @@
+import { Effect } from "effect";
+
+import type { EncodeError } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseMigration,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseView,
+  MigrationProcedure,
+  SchemaDiffError,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import type {
+  CheckElement,
+  ColumnDefinition,
+  CreateTable,
+  ForeignKeyElement,
+  TableElement,
+} from "../codecs/create-table/types.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import { fromDatabaseSchema } from "../database.ts";
+import { indexSyntax } from "../model/constraints.ts";
+import {
+  charsetOption,
+  collationOption,
+  relationIdentity,
+  relationLabel,
+} from "../model/identity.ts";
+import { isSystemDatabase, systemDatabases } from "../model/names.ts";
+import { namespaceStatement } from "../model/namespaces.ts";
+import { optionsPair, tableSyntax } from "../model/tables.ts";
+import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
+import {
+  constraintNames,
+  derivedNameCollisions,
+  longDerivedNames,
+  maxNameLength,
+  supportIndexes,
+} from "./names.ts";
+import { MigrationPlanError } from "./plan.ts";
+import type {
+  MigrationDiagnostic,
+  MigrationPlan,
+  MigrationWarning,
+  PlannedStatement,
+} from "./plan.ts";
+
+/*
+ * Lowering of ADR 0010 Decisions 1 and 2, slice 2: databases, whole tables and views. Table
+ * alterations, renames and drop guards fail with the temporary `UnsupportedAlteration`.
+ */
+
+/** Names reserved for the history tables and the guards (Decisions 4 and 5). */
+const reservedPrefix = "__uncutsql_";
+
+const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The option keys of a model value other than the charset keys. */
+const unknownOptions = (options: unknown): readonly string[] =>
+  isRecord(options) ? Object.keys(options).filter((key) => !charsetKeys.has(key)) : [];
+
+/** The relation a foreign key references, qualified as the model resolves it. */
+const foreignKeyTarget = (item: Constraint): TableIdentity =>
+  relationIdentity(
+    typeof item.properties["database"] === "string" ? item.properties["database"] : undefined,
+    String(item.properties["table"]),
+  );
+
+const foreignKeysOf = (table: DatabaseTable): readonly Constraint[] =>
+  table.constraints.filter((item) => item.kind === "ForeignKey");
+
+/** The relations a view reads; a malformed query reads nothing and is refused by its encoder. */
+const viewReads = (view: DatabaseView): readonly TableIdentity[] => {
+  try {
+    return queryRelations(view.query as never);
+  } catch {
+    return [];
+  }
+};
+
+const databaseOf = (name: string): TableIdentity => ({ name });
+
+/** The diagnostics of a namespace the subset cannot hold. */
+const namespaceDiagnostics = (namespace: DatabaseNamespace): readonly MigrationDiagnostic[] => {
+  const name = isRecord(namespace) ? String(namespace.name) : "?";
+  const reasons = [
+    ...(isRecord(namespace.identity) && namespace.identity.catalog !== undefined
+      ? ["has a catalog"]
+      : []),
+    ...unknownOptions(namespace.options).map((key) => `has option ${key}`),
+    ...(isSystemDatabase(name) ? [`is a system database (${systemDatabases.join(", ")})`] : []),
+  ];
+  return reasons.map((reason) => ({
+    code: "UnsupportedNamespace",
+    message: `Database ${name} ${reason}, which a MySQL migration cannot hold; remove it`,
+    table: databaseOf(name),
+  }));
+};
+
+const unsupportedAlteration = (table: TableIdentity, what: string): MigrationDiagnostic => ({
+  code: "UnsupportedAlteration",
+  message: `Table ${relationLabel(table)} ${what}, which MySQL lowering does not support yet (ADR 0010 slices 3 and 4); keep the table unchanged`,
+  table,
+});
+
+/** The diagnostics of one procedure that this slice cannot lower. */
+const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
+  switch (procedure._tag) {
+    case "CreateNamespace":
+    case "DropNamespace":
+      return namespaceDiagnostics(procedure.namespace);
+    case "AlterNamespace": {
+      const unsupported = namespaceDiagnostics(procedure.after);
+      if (unsupported.length) {
+        return unsupported;
+      }
+      const options = procedure.after.options ?? {};
+      return options[charsetOption] === undefined || options[collationOption] === undefined
+        ? [
+            {
+              code: "UnresolvedCharset",
+              message: `Database ${procedure.after.name} loses its CHARACTER SET and COLLATE, and the server's default is not known statically; declare CHARACTER SET and COLLATE explicitly`,
+              table: databaseOf(procedure.after.name),
+            },
+          ]
+        : [];
+    }
+    case "CreateTrigger":
+    case "DropTrigger":
+    case "ReplaceTrigger": {
+      const trigger = "trigger" in procedure ? procedure.trigger : procedure.after;
+      return [
+        {
+          code: "UnsupportedTrigger",
+          message: `Trigger ${relationLabel(trigger.identity)} cannot be migrated: triggers are outside the MySQL subset; remove the trigger`,
+          table: trigger.identity,
+        },
+      ];
+    }
+    case "CreateTable":
+      return unknownOptions(procedure.table.options).map((key) => ({
+        code: "UnsupportedTableOption",
+        message: `Table ${relationLabel(procedure.table.identity)} has option ${key}, which MySQL lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
+        table: procedure.table.identity,
+      }));
+    case "AlterTable":
+      return [unsupportedAlteration(procedure.after.identity, "changes")];
+    case "RenameTable":
+      return [
+        unsupportedAlteration(procedure.before.identity, `is renamed to ${procedure.after.name}`),
+      ];
+    default:
+      return [];
+  }
+};
+
+/** The `ReservedName` diagnostics of a model. */
+const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
+  const diagnostics: MigrationDiagnostic[] = [];
+  const check = (table: TableIdentity, kind: string, name: string, column?: string) => {
+    if (name.startsWith(reservedPrefix)) {
+      diagnostics.push({
+        code: "ReservedName",
+        ...(column === undefined ? {} : { column }),
+        message: `${kind} ${name} starts with ${reservedPrefix}, which uncutsql reserves for its history tables and guards; rename the object`,
+        table,
+      });
+    }
+  };
+  for (const namespace of model.namespaces ?? []) {
+    check(databaseOf(namespace.name), "Database", namespace.name);
+  }
+  for (const table of model.tables) {
+    check(table.identity, "Table", table.name);
+    for (const column of table.columns) {
+      check(table.identity, "Column", column.name, column.key);
+    }
+    for (const index of table.indexes ?? []) {
+      check(table.identity, "Index", index.name);
+    }
+    for (const item of foreignKeysOf(table)) {
+      if (typeof item.properties["index"] === "string") {
+        check(table.identity, "Index", item.properties["index"]);
+      }
+    }
+    for (const item of constraintNames(table)) {
+      if (!item.derived) {
+        check(table.identity, "Constraint", item.name);
+      }
+    }
+  }
+  for (const view of model.views ?? []) {
+    check(view.identity, "View", view.name);
+  }
+  return diagnostics;
+};
+
+/** `ViewReferencesMissingRelation` and `ViewCycle` over the views of the `after` model. */
+const viewDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
+  const diagnostics: MigrationDiagnostic[] = [];
+  const views = new Map((model.views ?? []).map((view) => [tableKey(view.identity), view]));
+  const relations = new Set([
+    ...model.tables.map((table) => tableKey(table.identity)),
+    ...views.keys(),
+  ]);
+  for (const view of views.values()) {
+    for (const target of viewReads(view)) {
+      if (!relations.has(tableKey(target))) {
+        diagnostics.push({
+          code: "ViewReferencesMissingRelation",
+          message: `View ${relationLabel(view.identity)} reads ${relationLabel(target)}, which the desired schema does not have; update the view query`,
+          table: view.identity,
+        });
+      }
+    }
+  }
+  const state = new Map<string, "done" | "visiting">();
+  const visit = (key: string, path: readonly string[]): void => {
+    const current = state.get(key);
+    if (current === "done") {
+      return;
+    }
+    if (current === "visiting") {
+      const cycle = [...path.slice(path.indexOf(key)), key].map((item) =>
+        relationLabel(views.get(item)!.identity),
+      );
+      diagnostics.push({
+        code: "ViewCycle",
+        message: `Views read each other in a cycle (${cycle.join(" → ")}); break the cycle`,
+        table: views.get(key)!.identity,
+      });
+      return;
+    }
+    state.set(key, "visiting");
+    for (const target of viewReads(views.get(key)!)) {
+      const next = tableKey(target);
+      if (views.has(next)) {
+        visit(next, [...path, key]);
+      }
+    }
+    state.set(key, "done");
+  };
+  for (const key of views.keys()) {
+    visit(key, []);
+  }
+  return diagnostics;
+};
+
+/**
+ * Orders tables along their foreign keys: referenced tables first, in model order otherwise. The
+ * edges that close a cycle (self-references excepted) are returned apart, as `[table, foreign
+ * key]`.
+ */
+const foreignKeyOrder = (
+  tables: readonly DatabaseTable[],
+): {
+  readonly cyclic: readonly (readonly [DatabaseTable, Constraint])[];
+  readonly ordered: readonly DatabaseTable[];
+} => {
+  const byKey = new Map(tables.map((table) => [tableKey(table.identity), table]));
+  const state = new Map<string, "done" | "visiting">();
+  const ordered: DatabaseTable[] = [];
+  const cyclic: (readonly [DatabaseTable, Constraint])[] = [];
+  const visit = (key: string): void => {
+    state.set(key, "visiting");
+    const table = byKey.get(key)!;
+    for (const item of foreignKeysOf(table)) {
+      const target = tableKey(foreignKeyTarget(item));
+      if (target === key || !byKey.has(target)) {
+        continue;
+      }
+      const seen = state.get(target);
+      if (seen === "visiting") {
+        cyclic.push([table, item]);
+      } else if (seen === undefined) {
+        visit(target);
+      }
+    }
+    state.set(key, "done");
+    ordered.push(table);
+  };
+  for (const key of byKey.keys()) {
+    if (!state.has(key)) {
+      visit(key);
+    }
+  }
+  return { cyclic, ordered };
+};
+
+/**
+ * The `CREATE TABLE` of a new table: every `CHECK` table-level and every `CHECK` and foreign key
+ * named explicitly, the supporting indexes as plain keys, and no foreign key of `deferred`, which
+ * phase 9 adds. The indexes carry the names, so a foreign key's index name is not written.
+ */
+const createTableSyntax = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+  deferred: ReadonlySet<Constraint>,
+): Effect.Effect<CreateTable, EncodeError> =>
+  Effect.gen(function* () {
+    const base = yield* tableSyntax(table, declared);
+    const label = relationLabel(table.identity);
+    const elements = base.elements as readonly TableElement[];
+    const names = constraintNames(table);
+    const nameOf = new Map(names.map((item) => [item.constraint, item.name]));
+    const columns = elements.flatMap((element): ColumnDefinition[] =>
+      element._tag === "ColumnDefinition"
+        ? [
+            {
+              ...element,
+              attributes: element.attributes.filter((attribute) => attribute._tag !== "Check"),
+            },
+          ]
+        : [],
+    );
+    const columnChecks = names.flatMap((item): CheckElement[] =>
+      item.column === undefined
+        ? []
+        : [
+            {
+              _tag: "Check",
+              constraint: item.name,
+              expression: item.constraint.properties["expression"] as unknown as Expression,
+            },
+          ],
+    );
+    // Non-key constraints of the syntax are the table's, in model order.
+    const others = table.constraints.filter((item) => item.kind !== "PrimaryKey");
+    const otherElements = elements.filter(
+      (element) => element._tag === "Check" || element._tag === "ForeignKey",
+    );
+    const constraints = others.flatMap((item, index): TableElement[] => {
+      const element = otherElements[index]!;
+      if (element._tag === "ForeignKey") {
+        if (deferred.has(item)) {
+          return [];
+        }
+        const { name: _index, ...rest } = element;
+        return [{ ...rest, constraint: nameOf.get(item)! }];
+      }
+      return element._tag === "Check" ? [{ ...element, constraint: nameOf.get(item)! }] : [];
+    });
+    const support = yield* Effect.forEach(supportIndexes(table), (index) =>
+      indexSyntax(label, index),
+    );
+    return {
+      ...base,
+      elements: [
+        ...columns,
+        ...elements.filter(
+          (element) =>
+            element._tag === "PrimaryKey" || element._tag === "Unique" || element._tag === "Index",
+        ),
+        ...support,
+        ...columnChecks,
+        ...constraints,
+      ],
+    };
+  });
+
+/** A foreign key of a table as a named `ADD FOREIGN KEY` element. */
+const foreignKeySyntax = (
+  table: DatabaseTable,
+  item: Constraint,
+  declared: ReadonlySet<string>,
+): Effect.Effect<ForeignKeyElement, EncodeError> =>
+  Effect.gen(function* () {
+    const syntax = yield* createTableSyntax(table, declared, new Set());
+    const position = foreignKeysOf(table).indexOf(item);
+    const element = syntax.elements.filter((entry) => entry._tag === "ForeignKey")[position]!;
+    return element as ForeignKeyElement;
+  });
+
+/**
+ * Lowers caller-approved logical procedures to a physical plan in the execution order of
+ * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
+ * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
+ */
+export const lowerMigration = (
+  migration: DatabaseMigration,
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
+  Effect.gen(function* () {
+    const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
+      Effect.fail(new MigrationPlanError({ diagnostics }));
+    const procedures = migration.procedures;
+    const droppedTables = procedures.flatMap((procedure) =>
+      procedure._tag === "DropTable" ? [procedure.table] : [],
+    );
+    const droppedKeys = new Set(droppedTables.map((table) => tableKey(table.identity)));
+
+    const early: MigrationDiagnostic[] = [
+      ...procedures.flatMap(procedureDiagnostics),
+      ...(migration.dropGuards ?? []).map((guard) =>
+        unsupportedAlteration(
+          guard.table,
+          `has a drop_if_empty guard${guard.column === undefined ? "" : ` on column ${guard.column}`}`,
+        ),
+      ),
+      ...reservedNames(after),
+    ];
+    // A surviving foreign key cannot reference a dropped table.
+    for (const table of after.tables) {
+      for (const item of foreignKeysOf(table)) {
+        const target = foreignKeyTarget(item);
+        if (droppedKeys.has(tableKey(target))) {
+          early.push({
+            code: "RetainedForeignKey",
+            message: `A foreign key of ${relationLabel(table.identity)} still references ${relationLabel(target)}, which is dropped; update REFERENCES in the desired schema, then refresh decisions with --merge-decisions`,
+            table: table.identity,
+          });
+        }
+      }
+    }
+    early.push(...viewDiagnostics(after));
+    if (early.length) {
+      return yield* fail(early);
+    }
+    // Lowering refuses exactly what materialization refuses.
+    yield* fromDatabaseSchema(before);
+    yield* fromDatabaseSchema(after);
+    const derived: MigrationDiagnostic[] = [
+      ...longDerivedNames(after).map((issue): MigrationDiagnostic => ({
+        code: "DerivedNameTooLong",
+        message: `The derived ${issue.kind === "Check" ? "CHECK" : "foreign-key"} name ${issue.name} of ${relationLabel(issue.table)} exceeds ${maxNameLength} characters; name the constraint with CONSTRAINT name`,
+        table: issue.table,
+      })),
+      ...derivedNameCollisions(after).map((issue): MigrationDiagnostic => ({
+        code: "DerivedNameCollision",
+        message: `The derived ${issue.kind === "Check" ? "CHECK" : "foreign-key"} name ${issue.name} of ${relationLabel(issue.table)} is another constraint's name in its database; name the constraint with CONSTRAINT name`,
+        table: issue.table,
+      })),
+    ];
+    if (derived.length) {
+      return yield* fail(derived);
+    }
+
+    const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
+    const statements: PlannedStatement[] = [];
+    const warnings: MigrationWarning[] = [];
+
+    // Phase 2: create and alter databases.
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateNamespace") {
+        statements.push({
+          _tag: "CreateDatabase",
+          definition: yield* namespaceStatement(procedure.namespace),
+        });
+      } else if (procedure._tag === "AlterNamespace") {
+        const pair = yield* optionsPair(
+          `Database ${procedure.after.name}`,
+          procedure.after.options,
+        );
+        statements.push({ _tag: "AlterDatabase", name: procedure.after.name, ...pair! });
+      }
+    }
+
+    // Phase 3: affected views, dependents first, in one statement.
+    const beforeViews = new Map(
+      (before.views ?? []).map((view) => [tableKey(view.identity), view]),
+    );
+    const afterViews = new Map((after.views ?? []).map((view) => [tableKey(view.identity), view]));
+    const affected = new Set<string>();
+    for (const procedure of procedures) {
+      if (procedure._tag === "DropView") {
+        affected.add(tableKey(procedure.view.identity));
+      } else if (procedure._tag === "ReplaceView") {
+        affected.add(tableKey(procedure.before.identity));
+      }
+    }
+    const readers = new Map<string, string[]>();
+    for (const [key, view] of beforeViews) {
+      for (const target of viewReads(view)) {
+        const targetKey = tableKey(target);
+        readers.set(targetKey, [...(readers.get(targetKey) ?? []), key]);
+        if (droppedKeys.has(targetKey)) {
+          affected.add(key);
+        }
+      }
+    }
+    // A Set visits the members added while iterating it.
+    for (const key of affected) {
+      const pending = [key];
+      while (pending.length) {
+        for (const reader of readers.get(pending.pop()!) ?? []) {
+          if (!affected.has(reader)) {
+            affected.add(reader);
+            pending.push(reader);
+          }
+        }
+      }
+    }
+    const viewDrops: TableIdentity[] = [];
+    {
+      const done = new Set<string>();
+      const visit = (key: string): void => {
+        if (done.has(key)) {
+          return;
+        }
+        done.add(key);
+        for (const reader of readers.get(key) ?? []) {
+          visit(reader);
+        }
+        viewDrops.push(beforeViews.get(key)!.identity);
+      };
+      for (const key of beforeViews.keys()) {
+        if (affected.has(key)) {
+          visit(key);
+        }
+      }
+    }
+    if (viewDrops.length) {
+      statements.push({ _tag: "DropViews", views: viewDrops });
+    }
+
+    // Phases 4 and 5: foreign keys that connect dropped tables in a cycle, then the tables,
+    // children first.
+    const drops = foreignKeyOrder(droppedTables);
+    const cycleDrops = new Map<string, { names: string[]; table: TableIdentity }>();
+    for (const [table, item] of drops.cyclic) {
+      const name = constraintNames(table).find((entry) => entry.constraint === item)!.name;
+      const key = tableKey(table.identity);
+      const entry = cycleDrops.get(key) ?? { names: [], table: table.identity };
+      entry.names.push(name);
+      cycleDrops.set(key, entry);
+    }
+    for (const { names, table } of cycleDrops.values()) {
+      statements.push({
+        _tag: "AlterTable",
+        actions: names.map((name) => ({ _tag: "DropForeignKey", name })),
+        table,
+      });
+    }
+    if (droppedTables.length) {
+      const tables = drops.ordered.toReversed().map((table) => table.identity);
+      statements.push({ _tag: "DropTables", tables });
+      for (const table of tables) {
+        warnings.push({
+          code: "TableDataLoss",
+          message: `Dropping table ${relationLabel(table)} removes all its data.`,
+          table,
+        });
+      }
+    }
+
+    // Phase 8: create tables, referenced tables first. Foreign keys to tables that exist by
+    // then are inline; those that close a cycle among new tables wait for phase 9.
+    const createdKeys = new Set(
+      procedures.flatMap((procedure) =>
+        procedure._tag === "CreateTable" ? [tableKey(procedure.table.identity)] : [],
+      ),
+    );
+    const creates = foreignKeyOrder(
+      after.tables.filter((table) => createdKeys.has(tableKey(table.identity))),
+    );
+    const deferred = new Set(creates.cyclic.map(([, item]) => item));
+    for (const table of creates.ordered) {
+      statements.push({
+        _tag: "CreateTable",
+        definition: yield* createTableSyntax(table, declared, deferred),
+      });
+    }
+
+    // Phase 9: the deferred foreign keys, one statement per table.
+    for (const table of creates.ordered) {
+      const items = foreignKeysOf(table).filter((item) => deferred.has(item));
+      if (items.length) {
+        statements.push({
+          _tag: "AlterTable",
+          actions: yield* Effect.forEach(items, (item) =>
+            Effect.map(foreignKeySyntax(table, item, declared), (element) => ({
+              _tag: "AddForeignKey" as const,
+              element,
+            })),
+          ),
+          table: table.identity,
+        });
+      }
+    }
+
+    // Phase 10: create views, dependencies first: new, replaced, and dropped in phase 3 but
+    // still desired.
+    const viewCreates = new Set([...affected].filter((key) => afterViews.has(key)));
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateView") {
+        viewCreates.add(tableKey(procedure.view.identity));
+      } else if (procedure._tag === "ReplaceView") {
+        viewCreates.add(tableKey(procedure.after.identity));
+      }
+    }
+    const views = yield* viewsInDependencyOrder(
+      yield* Effect.forEach([...afterViews.values()], (view) => viewSyntax(view, declared)),
+    );
+    for (const definition of views) {
+      if (viewCreates.has(tableKey(relationIdentity(definition.database, definition.name)))) {
+        statements.push({ _tag: "CreateView", definition });
+      }
+    }
+
+    // Phase 11: drop databases after every object they contained.
+    for (const procedure of procedures) {
+      if (procedure._tag === "DropNamespace") {
+        statements.push({ _tag: "DropDatabase", name: procedure.namespace.name });
+      }
+    }
+    return { statements, warnings };
+  });

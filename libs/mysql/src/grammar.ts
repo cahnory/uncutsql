@@ -65,6 +65,8 @@ export interface MysqlGrammar {
   readonly createView: Codec<CreateView>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
+  /** A database, table, column, index or constraint name: bare unless reserved, or backticked. */
+  readonly identifier: Codec<string>;
   /** A frozen copy of the grammar's keywords. */
   readonly lexicon: MysqlLexicon;
   /**
@@ -161,6 +163,7 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     createTable,
     createView,
     expression,
+    identifier: names.identifier,
     lexicon: freezeLexicon(lexicon),
     query,
     schema: schemaRule(statement),
@@ -204,3 +207,12 @@ export const createView: Codec<CreateView> = grammar.createView;
 
 /** The query of the default grammar. */
 export const query: Codec<Query> = grammar.query;
+
+/** A column definition of the default grammar (`ADD COLUMN`, `MODIFY COLUMN`). */
+export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
+
+/** A column attribute of the default grammar (`ALTER COLUMN … SET DEFAULT`). */
+export const columnAttribute: Codec<ColumnAttribute> = grammar.columnAttribute;
+
+/** A table element of the default grammar (`ADD` of keys and constraints). */
+export const tableElement: Codec<TableElement> = grammar.tableElement;

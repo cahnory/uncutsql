@@ -1,0 +1,1 @@
+CREATE TABLE existing (id INT PRIMARY KEY, label VARCHAR(20));

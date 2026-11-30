@@ -26,6 +26,7 @@ test("mysqlGrammar returns a frozen record, distinct on every call", () => {
     "createTable",
     "createView",
     "expression",
+    "identifier",
     "lexicon",
     "query",
     "schema",

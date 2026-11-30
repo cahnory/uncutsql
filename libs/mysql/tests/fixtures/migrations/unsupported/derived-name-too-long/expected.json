@@ -1,0 +1,6 @@
+[
+  {
+    "code": "DerivedNameTooLong",
+    "table": { "name": "a_table_name_of_sixty_characters_xxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+  }
+]

@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedNamespace", "table": { "name": "sys" } },
+  { "code": "UnsupportedNamespace", "table": { "name": "app" } }
+]

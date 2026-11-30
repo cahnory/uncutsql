@@ -263,6 +263,10 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
     rejected: ["a AND", "(SELECT 1)", "1 +"],
   },
+  identifier: {
+    accepted: ["account", "`select`", "`Mixed Case`", "`a``b`", "__uncutsql_guard_1"],
+    rejected: ["select", '"account"', "`unterminated", "1a b"],
+  },
   query: {
     accepted: [
       "SELECT a FROM t",

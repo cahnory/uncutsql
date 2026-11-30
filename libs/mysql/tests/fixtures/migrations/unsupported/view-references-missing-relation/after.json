@@ -1,0 +1,4 @@
+{
+  "sql": "CREATE TABLE u (x INT); CREATE VIEW v AS SELECT x FROM u",
+  "merge": { "views": [{ "query": { "body": { "from": { "table": "t" } } } }] }
+}

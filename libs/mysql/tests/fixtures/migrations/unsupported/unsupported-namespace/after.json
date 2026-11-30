@@ -1,0 +1,9 @@
+{
+  "sql": "",
+  "merge": {
+    "namespaces": [
+      { "identity": { "name": "sys" }, "name": "sys", "options": {} },
+      { "identity": { "name": "app" }, "name": "app", "options": { "mysql:engine": "InnoDB" } }
+    ]
+  }
+}

@@ -1,10 +1,131 @@
 // Native migration cases of ADR 0010 Decision 8. Item 1: the CHECK, foreign-key and
-// supporting-index names MySQL assigns equal `src/migration/names.ts`'s.
-import type { DatabaseSchema } from "@uncutsql/core";
+// supporting-index names MySQL assigns equal `src/migration/names.ts`'s. Items 2 and 3 use the
+// workflow helpers below, shared with `migration.test.ts`: models, decisions, logical
+// procedures, lowering and encoding, wired as the CLI does.
+import { existsSync, readFileSync } from "node:fs";
 
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import {
+  diffDatabases,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type { DatabaseMigration, DatabaseSchema, MigrationDecision } from "@uncutsql/core";
+
+import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "../../src/index.ts";
 import { constraintNames, supportIndexes } from "../../src/migration/names.ts";
+import { trivia } from "../../src/tokens.ts";
 import { defaultDatabase } from "./catalog.ts";
 import type { CatalogSnapshot } from "./catalog.ts";
+
+const schemaDocument = document(schema, trivia);
+
+/** The model of a schema document. */
+export const modelOf = (sql: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(schemaDocument.decode(sql), (items) => toDatabaseSchema(items)));
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+/** `patch` merged into `value`: records by key, arrays by index, anything else replaced. */
+const merge = (value: Json, patch: Json): Json => {
+  if (Array.isArray(value) && Array.isArray(patch)) {
+    return patch.map((item, index) => (index < value.length ? merge(value[index]!, item) : item));
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof patch === "object" &&
+    patch !== null &&
+    !Array.isArray(patch)
+  ) {
+    const result: { [key: string]: Json } = { ...(value as { readonly [key: string]: Json }) };
+    for (const [key, item] of Object.entries(patch)) {
+      result[key] = key in result ? merge(result[key]!, item) : item;
+    }
+    return result;
+  }
+  return patch;
+};
+
+/**
+ * A model from a case directory: `<side>.sql`, or `<side>.json` holding `{ "sql": …, "merge": … }`,
+ * a document's model with a patch merged in, for values no MySQL document can express.
+ */
+export const caseModel = (directory: URL, side: "after" | "before"): DatabaseSchema => {
+  const sql = new URL(`${side}.sql`, directory);
+  if (existsSync(sql)) {
+    return modelOf(readFileSync(sql, "utf8"));
+  }
+  const json = JSON.parse(readFileSync(new URL(`${side}.json`, directory), "utf8")) as {
+    readonly merge?: Json;
+    readonly sql: string;
+  };
+  return merge(modelOf(json.sql) as unknown as Json, json.merge ?? {}) as unknown as DatabaseSchema;
+};
+
+/** The resolutions of a case's `decisions.json`, keyed by `[database.]table[.column]`. */
+export type Resolutions = { readonly [key: string]: MigrationDecision["resolution"] };
+
+export const caseResolutions = (directory: URL): Resolutions | undefined => {
+  const file = new URL("decisions.json", directory);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Resolutions) : undefined;
+};
+
+const decisionKey = (decision: MigrationDecision): string =>
+  [decision.table.schema, decision.table.name, decision.column]
+    .filter((part) => part !== undefined)
+    .join(".");
+
+/**
+ * The up migration between two models, as the CLI plans it: removals need resolutions, and
+ * without any the plain diff is used (for corpus migrations, which never ask).
+ */
+export const upMigration = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  resolutions?: Resolutions,
+): DatabaseMigration =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      if (resolutions === undefined) {
+        return planDatabaseMigration(yield* diffDatabases(before, after));
+      }
+      const pending = yield* prepareMigrationDecisions(before, after);
+      const supplied = {
+        ...pending,
+        decisions: pending.decisions.map((decision) => ({
+          ...decision,
+          resolution: resolutions[decisionKey(decision)] ?? decision.resolution,
+        })),
+      };
+      const { diff } = yield* resolveMigrationDecisions(before, after, supplied);
+      return planDatabaseMigration(diff);
+    }),
+  );
+
+/** The script of the up migration between two models. */
+export const migrationScript = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  resolutions?: Resolutions,
+): string =>
+  Effect.runSync(
+    Effect.flatMap(
+      lowerMigration(upMigration(before, after, resolutions), before, after),
+      encodeMigration,
+    ),
+  );
+
+/** The statements of a script, without its comment lines. */
+export const scriptStatements = (text: string): readonly string[] =>
+  text
+    .split("\n")
+    .filter((line) => line !== "" && !line.startsWith("--"))
+    .map((line) => line.slice(0, -1));
 
 /**
  * Schemas beyond the fixtures that exercise the naming rules: unnamed checks among named ones,

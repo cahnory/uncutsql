@@ -84,9 +84,25 @@ Decision 10.
       `ReservedIndexName` and `FormDependentIndexName` for them. The server assigns the same
       names for every valid fixture and refuses the reported schemas
       ([record](../../docs/dialects-poc.md#dia-10-14-derived-names-supporting-indexes-and-the-canonical-form)).
-- [ ] 2. Plan, encoder and whole-object lowering.
+- [x] 2. DIA-10-15, plan, encoder and whole-object lowering: `lowerMigration` creates, alters and
+      drops databases, creates and drops whole tables (explicit names, supporting indexes,
+      foreign-key order) and views, and `encodeMigration` writes the script below. Table
+      alterations, renames and drop guards fail with the temporary `UnsupportedAlteration`
+      ([record](../../docs/dialects-poc.md#dia-10-15-plan-encoder-and-whole-object-lowering)).
 - [ ] 3. Columns, renames, charsets and indexes.
 - [ ] 4. Constraints, drop guards and the `dialect` export.
+
+## Migration script format
+
+An empty plan is `""`. Otherwise the script is:
+
+1. the line `-- MySQL commits each statement: a failed apply keeps the statements before it and
+   resumes at the failed one.`;
+2. one `-- WARNING: …` line per warning;
+3. one statement per line, each ending with `;`.
+
+Names are bare or in backticks, never in `"`. The script has no transaction control, `SET`,
+`USE`, `LOCK TABLES`, `DELIMITER`, version comment or optimizer hint.
 
 ## Known limits
 

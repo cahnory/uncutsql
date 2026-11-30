@@ -1,0 +1,2 @@
+CREATE TABLE parent (id INT PRIMARY KEY);
+CREATE TABLE child (p INT, FOREIGN KEY (p) REFERENCES parent (id));

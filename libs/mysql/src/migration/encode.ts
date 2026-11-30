@@ -1,0 +1,178 @@
+import { Effect } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import type { TableIdentity } from "@uncutsql/core";
+
+import { grammar } from "../grammar.ts";
+import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
+
+/*
+ * The script of ADR 0010 Decision 3: a fixed first comment line, `-- WARNING:` lines, then one
+ * statement per line. Every name, type, expression and option is written by the dialect's own
+ * codecs, so names are bare or in backticks, and the script never holds transaction control,
+ * `SET`, `USE`, `LOCK`, `DELIMITER`, version comments or hints.
+ */
+
+/** The first line of every nonempty script. */
+export const scriptHeader =
+  "-- MySQL commits each statement: a failed apply keeps the statements before it and resumes at the failed one.";
+
+const name = (value: string) => grammar.identifier.encode(value);
+
+/** `[database.]name`. */
+const relation = (identity: TableIdentity) =>
+  Effect.gen(function* () {
+    const table = yield* name(identity.name);
+    return identity.schema === undefined ? table : `${yield* name(identity.schema)}.${table}`;
+  });
+
+/** `CHARACTER SET = x COLLATE = y`. */
+const charsetPair = (charset: string, collation: string) =>
+  Effect.gen(function* () {
+    const options = grammar.tableOptions;
+    return `${yield* options.CharacterSet.encode({ _tag: "CharacterSet", charset })} ${yield* options.Collate.encode({ _tag: "Collate", collation })}`;
+  });
+
+const fail = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/** The text of one `ALTER TABLE` action. */
+const encodeAction = (action: AlterAction): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    switch (action._tag) {
+      case "DropForeignKey":
+        return `DROP FOREIGN KEY ${yield* name(action.name)}`;
+      case "DropCheck":
+        return `DROP CHECK ${yield* name(action.name)}`;
+      case "DropIndex":
+        return `DROP INDEX ${yield* name(action.name)}`;
+      case "DropPrimaryKey":
+        return "DROP PRIMARY KEY";
+      case "DropColumn":
+        return `DROP COLUMN ${yield* name(action.column)}`;
+      case "RenameColumn":
+        return `RENAME COLUMN ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+      case "RenameIndex":
+        return `RENAME INDEX ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+      case "AddColumn":
+      case "ModifyColumn": {
+        const position =
+          action.position === undefined
+            ? ""
+            : "first" in action.position
+              ? " FIRST"
+              : ` AFTER ${yield* name(action.position.after)}`;
+        const verb = action._tag === "AddColumn" ? "ADD" : "MODIFY";
+        return `${verb} COLUMN ${yield* grammar.columnDefinition.encode(action.column)}${position}`;
+      }
+      case "SetDefault":
+        if (action.value._tag !== "Default") {
+          return yield* fail(`SetDefault on column ${action.column} needs a DEFAULT attribute`);
+        }
+        return `ALTER COLUMN ${yield* name(action.column)} SET ${yield* grammar.columnAttribute.encode(action.value)}`;
+      case "DropDefault":
+        return `ALTER COLUMN ${yield* name(action.column)} DROP DEFAULT`;
+      case "AddPrimaryKey":
+        return `ADD ${yield* grammar.tableElement.encode({ _tag: "PrimaryKey", keyParts: action.keyParts })}`;
+      case "AddIndex":
+        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
+      case "AddCheck":
+      case "AddForeignKey":
+        if (action.element.constraint === undefined) {
+          return yield* fail(`${action._tag} needs a constraint name`);
+        }
+        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
+      case "DefaultCharset":
+        return `DEFAULT ${yield* charsetPair(action.charset, action.collation)}`;
+    }
+  });
+
+const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    switch (statement._tag) {
+      case "Guard": {
+        const check = yield* grammar.tableElement.encode({
+          _tag: "Check",
+          constraint: statement.name,
+          expression:
+            statement.column === undefined
+              ? { _tag: "BooleanLiteral", value: false }
+              : {
+                  _tag: "IsExpression",
+                  expression: { _tag: "ColumnReference", column: statement.column },
+                  negated: false,
+                  test: "NULL",
+                },
+        });
+        return `ALTER TABLE ${yield* relation(statement.table)} ADD ${check}`;
+      }
+      case "CreateDatabase":
+        return yield* grammar.createDatabase.encode({
+          ...statement.definition,
+          ifNotExists: false,
+        });
+      case "AlterDatabase":
+        return `ALTER DATABASE ${yield* name(statement.name)} ${yield* charsetPair(statement.charset, statement.collation)}`;
+      case "DropDatabase":
+        return `DROP DATABASE ${yield* name(statement.name)}`;
+      case "DropViews":
+        return `DROP VIEW ${(yield* Effect.forEach(statement.views, relation)).join(", ")}`;
+      case "DropTables":
+        return `DROP TABLE ${(yield* Effect.forEach(statement.tables, relation)).join(", ")}`;
+      case "RenameTables": {
+        // The target keeps the source's database: an unqualified target would move the table.
+        const pairs = yield* Effect.forEach(statement.pairs, ([table, target]) =>
+          Effect.gen(function* () {
+            const to = yield* relation({ ...table, name: target });
+            return `${yield* relation(table)} TO ${to}`;
+          }),
+        );
+        return `RENAME TABLE ${pairs.join(", ")}`;
+      }
+      case "CreateTable": {
+        // The elements on one line: `format` lays the same codecs out one element per line.
+        const definition = statement.definition;
+        if (!definition.elements.length) {
+          return yield* fail(`CREATE TABLE ${definition.name} has no element`);
+        }
+        const target = yield* relation(
+          definition.database === undefined
+            ? { name: definition.name }
+            : { name: definition.name, schema: definition.database },
+        );
+        const elements = yield* Effect.forEach(definition.elements, grammar.tableElement.encode);
+        const options = yield* Effect.forEach(definition.options, grammar.tableOption.encode);
+        return `CREATE TABLE ${target} (${elements.join(", ")})${options.map((option) => ` ${option}`).join("")}`;
+      }
+      case "AlterTable": {
+        if (!statement.actions.length) {
+          return yield* fail(`ALTER TABLE ${statement.table.name} has no action`);
+        }
+        const actions = yield* Effect.forEach(statement.actions, encodeAction);
+        return `ALTER TABLE ${yield* relation(statement.table)} ${actions.join(", ")}`;
+      }
+      case "CreateView":
+        return yield* grammar.createView.encode(statement.definition);
+    }
+  });
+
+/**
+ * Writes a plan as a script: `""` for an empty plan, otherwise the fixed first comment line, its
+ * `-- WARNING:` lines, then one statement per line, each ending with `;`.
+ */
+export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (!plan.statements.length) {
+      return "";
+    }
+    const statements = yield* Effect.forEach(plan.statements, encodeStatement);
+    const multiline = statements.find((statement) => /[\r\n]/.test(statement));
+    if (multiline !== undefined) {
+      return yield* fail(`A migration statement spans several lines: ${multiline}`);
+    }
+    const warnings = plan.warnings.map(
+      (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
+    );
+    return [scriptHeader, ...warnings, ...statements.map((statement) => `${statement};`)].join(
+      "\n",
+    );
+  });

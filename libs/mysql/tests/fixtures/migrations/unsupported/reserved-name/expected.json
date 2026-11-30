@@ -1,0 +1,6 @@
+[
+  { "code": "ReservedName", "table": { "name": "__uncutsql_t" } },
+  { "code": "ReservedName", "column": "__uncutsql_c", "table": { "name": "__uncutsql_t" } },
+  { "code": "ReservedName", "table": { "name": "__uncutsql_t" } },
+  { "code": "ReservedName", "table": { "name": "__uncutsql_t" } }
+]

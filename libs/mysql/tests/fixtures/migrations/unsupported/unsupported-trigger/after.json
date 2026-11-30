@@ -1,0 +1,8 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "triggers": [
+      { "definition": null, "identity": { "name": "tr" }, "name": "tr", "target": { "name": "t" } }
+    ]
+  }
+}

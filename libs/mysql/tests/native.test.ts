@@ -11,7 +11,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { Effect, Result } from "effect";
-import type { RowDataPacket } from "mysql2/promise";
+import type { Connection, RowDataPacket } from "mysql2/promise";
 
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
@@ -27,7 +27,15 @@ import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
-import { catalogNames, derivedNames, namingCases, refusalCases } from "./native/migrations.ts";
+import {
+  caseModel,
+  catalogNames,
+  derivedNames,
+  migrationScript,
+  namingCases,
+  refusalCases,
+  scriptStatements,
+} from "./native/migrations.ts";
 import {
   externalCluster,
   nativeServer,
@@ -486,6 +494,104 @@ for (const { code, equivalent, error, sql } of refusalCases) {
       const model = modelOf(equivalent!);
       assert.deepEqual(catalogNames(await snapshot(equivalent!), model), derivedNames(model));
       assert.notDeepEqual(catalogNames(await snapshot(sql), model), derivedNames(model));
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 8. Migrations, items 2 and 3: corpus migrations and pair cases. Statements run one at a time.
+
+/** Runs each statement of a script on its own, as the driver will. */
+const execute = async (client: Connection, script: string) => {
+  for (const statement of scriptStatements(script)) {
+    await client.query(statement);
+  }
+};
+
+/** The databases a model declares. */
+const databasesOf = (...models: readonly DatabaseSchema[]): readonly string[] => [
+  ...new Set(models.flatMap((model) => (model.namespaces ?? []).map((item) => item.name))),
+];
+
+const emptySnapshot = () => server.withDatabase((client) => catalogSnapshot(client, []));
+
+for (const file of valid) {
+  native(`${file}: empty → fixture → empty migrates to the fresh catalogs`, async () => {
+    const model = modelOf(source(file));
+    const empty = modelOf("");
+    const fresh = await snapshot(source(file));
+    const databases = databasesOf(model);
+    const [migrated, emptied] = await server.withDatabase(async (client) => {
+      await execute(client, migrationScript(empty, model));
+      const up = await catalogSnapshot(client, databases);
+      await execute(client, migrationScript(model, empty));
+      return [up, await catalogSnapshot(client, databases)] as const;
+    });
+    assert.deepEqual(migrated, fresh);
+    assert.deepEqual(emptied, await emptySnapshot());
+  });
+}
+
+native("foreign-key cycles are created through phase 9 and dropped through phase 4", async () => {
+  // No schema document can declare a cycle, so the up migration builds it.
+  const model =
+    modelOf(`CREATE TABLE x (id INT PRIMARY KEY, y INT, FOREIGN KEY (y) REFERENCES y (id));
+    CREATE TABLE y (id INT PRIMARY KEY, x INT, CONSTRAINT yx FOREIGN KEY (x) REFERENCES x (id));
+    CREATE TABLE z (id INT PRIMARY KEY, up INT, FOREIGN KEY (up) REFERENCES z (id))`);
+  const empty = modelOf("");
+  const up = migrationScript(empty, model);
+  const down = migrationScript(model, empty);
+  assert.match(up, /^ALTER TABLE y ADD CONSTRAINT yx FOREIGN KEY/m);
+  assert.match(down, /^ALTER TABLE \w+ DROP FOREIGN KEY/m);
+  const [names, emptied] = await server.withDatabase(async (client) => {
+    await execute(client, up);
+    const names = catalogNames(await catalogSnapshot(client, []), model);
+    await execute(client, down);
+    return [names, await catalogSnapshot(client, [])] as const;
+  });
+  assert.deepEqual(names, derivedNames(model));
+  assert.deepEqual(emptied, await emptySnapshot());
+});
+
+const migrationCases = new URL("./fixtures/migrations/", import.meta.url);
+const pairCases = globSync("*/expected.sql", { cwd: migrationCases })
+  .map((file) => file.slice(0, -"/expected.sql".length))
+  .toSorted();
+
+for (const name of pairCases) {
+  native(
+    `pair case ${name}: the up script turns the seeded before into the fresh after`,
+    async () => {
+      const directory = new URL(`${name}/`, migrationCases);
+      const read = (file: string) => {
+        const url = new URL(file, directory);
+        return existsSync(url) ? readFileSync(url, "utf8") : undefined;
+      };
+      const before = caseModel(directory, "before");
+      const after = caseModel(directory, "after");
+      const script = readFileSync(new URL("expected.sql", directory), "utf8");
+      const fresh = await snapshot(read("after.sql")!);
+      const { checks, migrated } = await server.withDatabase(async (client) => {
+        await client.query(read("before.sql")!);
+        const seed = read("seed.sql");
+        if (seed !== undefined) {
+          await client.query(seed);
+        }
+        await execute(client, script);
+        const migrated = await catalogSnapshot(client, databasesOf(before, after));
+        const check = read("check.sql");
+        const [results] = check === undefined ? [[]] : await client.query<RowDataPacket[][]>(check);
+        return { checks: results, migrated };
+      });
+      assert.deepEqual(migrated, fresh);
+      const rows = (Array.isArray(checks[0]) ? checks : [checks]) as RowDataPacket[][];
+      assert.ok(rows.length > 0);
+      for (const result of rows) {
+        assert.deepEqual(
+          result.map((row) => Number(row["ok"])),
+          [1],
+        );
+      }
     },
   );
 }

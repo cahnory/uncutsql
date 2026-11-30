@@ -1,5 +1,7 @@
 export { skipMysqlTrivia, trivia } from "./tokens.ts";
 export {
+  columnAttribute,
+  columnDefinition,
   createDatabase,
   createIndex,
   createTable,
@@ -8,9 +10,22 @@ export {
   grammar,
   query,
   schema,
+  tableElement,
 } from "./grammar.ts";
 export type { MysqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { lowerMigration } from "./migration/lower.ts";
+export { encodeMigration } from "./migration/encode.ts";
+export { MigrationPlanError } from "./migration/plan.ts";
+export type {
+  AlterAction,
+  ColumnPosition,
+  MigrationDiagnostic,
+  MigrationDiagnosticCode,
+  MigrationPlan,
+  MigrationWarning,
+  PlannedStatement,
+} from "./migration/plan.ts";
 export { canonicalDatabaseSchema, physicalTable } from "./migration/canonical.ts";
 export type { CharsetDefaults, PhysicalTable } from "./migration/canonical.ts";
 export {
