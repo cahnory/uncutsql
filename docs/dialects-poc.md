@@ -632,3 +632,22 @@ SQLite's test names are byte-identical before and after. PostgreSQL gains the JS
 | PostgreSQL       |           71 |          95 |
 
 **Type cost.** No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.
+
+### DIA-08-5: native migrations through the executors
+
+**Suite.** `@uncutsql/conformance` adds `NativeTargets`, `MigrationUnderTest<Ast, Plan, E>` (the executor is `MigrationExecutor<E>`, no requirement) and `migrationConformance(name, subject)`, as ADR 0008 Decision 3 check 4 specifies. Verification goes through the executor: each `apply` receives a verifier that fails on a non-empty `diffDatabases`, and the check asserts the executor called it with stage `desired`. Two choices the ADR left open:
+
+- **Rollback down SQL.** File 2 drops every object, so `planDownMigration` returns "unavailable". Its `down.sql` is file 1's script instead (the same baseline → schema transition).
+- **Rollback verification.** Both drivers verify a rollback against the snapshot recorded by file 1, never against `desired`. After the rollback, the check asserts checkpoint `{ id: 1, sha256 }`, then applies file 1 alone. That no-op verifies the live model against the schema's model.
+
+Self-tests (`libs/conformance/tests/migration.test.ts`) use a synthetic dialect whose script is the JSON of the target model, and an in-memory executor built on core's run validation. They cover: the full suite passes; a wrong `dialect` string fails; a missing `rollback` gives one skipped test per schema, with its reason; an empty `skip` throws; a `skip` reason skips every native test but not the dialect test; an executor that never verifies `desired` fails; a teardown that leaves a table fails.
+
+**Callers.** `libs/sqlite-driver/tests/conformance.test.ts` uses one temporary directory per check, with `skip: false`. `libs/postgresql-driver/tests/native.test.ts` derives `targets` from `nativeServer()`, after the version test. Both drivers get the devDependency, and the boundary script gains `sqlite-driver` and the `postgresql-driver` → `conformance` edge.
+
+| Run                     | Schemas | Result                                               |
+| ----------------------- | ------: | ---------------------------------------------------- |
+| SQLite                  |       9 | all pass                                             |
+| PostgreSQL (embedded)   |      11 | all pass; `native.test.ts` 67 → 79 tests             |
+| `UNCUTSQL_POSTGRES=off` |      11 | the dialect test passes; 11 skipped with `offReason` |
+
+No divergence was found, so no follow-up is needed. No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.

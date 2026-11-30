@@ -10,6 +10,8 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationConformance } from "@uncutsql/conformance";
+import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
   planDatabaseMigration,
@@ -27,8 +29,10 @@ import {
   canonicalDatabaseSchema,
   dialect,
   encodeMigration,
+  fromDatabaseSchema,
   lowerMigration,
 } from "@uncutsql/postgresql";
+import { schemas as conformanceSchemas } from "@uncutsql/postgresql/conformance";
 import { nativeServer, pinnedVersionNum } from "@uncutsql/postgresql/native-testing";
 
 import { catalogFingerprint } from "../src/catalog.ts";
@@ -63,6 +67,24 @@ native(
     assert.equal(version, pinnedVersionNum);
   },
 );
+
+// ---------------------------------------------------------------------------
+// Native migration conformance (ADR 0008 Decision 3, check 4): each fresh target is a database
+// of this file's server, so the skip reason and server selection are the version test's.
+
+const targets: NativeTargets = {
+  skip: server.skip,
+  withTarget: (body) =>
+    server.withDatabase(async (client) => body((await server.cluster()).url(client.database!))),
+};
+
+migrationConformance("PostgreSQL", {
+  dialect,
+  executor,
+  fromDatabaseSchema,
+  schemas: conformanceSchemas,
+  targets,
+});
 
 native("a url() target connects, passes the version check and sets up a transaction", async () => {
   const cluster = await server.cluster();

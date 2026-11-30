@@ -13,8 +13,9 @@ const boundaries = {
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
   postgresql: ["codec", "conformance", "core"],
-  "postgresql-driver": ["core", "postgresql"],
+  "postgresql-driver": ["conformance", "core", "postgresql"],
   sqlite: ["codec", "conformance", "core"],
+  "sqlite-driver": ["conformance", "core", "sqlite"],
   typescript: ["core"],
 } as const;
 const conformancePackage = "@uncutsql/conformance";

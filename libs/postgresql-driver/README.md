@@ -89,6 +89,16 @@ executed: the driver owns the transaction. Body statements must start with an al
 generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint and execution, 67 tests) runs in about 11 s
-wall time on the embedded PostgreSQL 18.7 cluster, startup included. `UNCUTSQL_POSTGRES=off` skips
-it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external server.
+(`tests/native.test.ts`: introspection, fingerprint, execution and conformance, 79 tests) runs in
+about 14 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
+`UNCUTSQL_POSTGRES=off` skips it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external
+server; any other value, a malformed URL or an embedded server that cannot start fails the run.
+
+### Conformance
+
+After its version test, the native file runs `migrationConformance` from the private
+`@uncutsql/conformance` suite (a test-only devDependency) on every schema of
+`@uncutsql/postgresql/conformance`. Each schema gets a fresh database of the same server: it
+migrates up from the empty baseline, tears down with every removal answered `drop`, re-applies as a
+no-op and rolls back the teardown. The environment variables above apply: under
+`UNCUTSQL_POSTGRES=off` every conformance check is skipped with the same reason.

@@ -14,7 +14,12 @@ test("dependencies are core, the dialect, effect and the exact pg pin of ADR 000
     effect: "4.1.4",
     pg: "8.23.1",
   });
-  assert.deepEqual(Object.keys(manifest.devDependencies).toSorted(), ["@types/pg", "tsdown"]);
+  // The conformance suite is a test-only edge (ADR 0008 Decision 3).
+  assert.deepEqual(Object.keys(manifest.devDependencies).toSorted(), [
+    "@types/pg",
+    "@uncutsql/conformance",
+    "tsdown",
+  ]);
   assert.equal(manifest.devDependencies["@types/pg"], "8.23.1");
   // The dialect's native tests pin the same client.
   assert.equal(dialect.devDependencies.pg, manifest.dependencies.pg);
