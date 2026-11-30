@@ -878,3 +878,19 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         53,077 | 32,557 |     0.78 s |
+
+### DIA-10-11: closure of the schema subset
+
+**Scope.** Documentation and checks only: no code changed, so the type cost is that of DIA-10-10. [ADR 0009](adr-0009-mysql-schema-subset.md) Decision 10 is complete; `ROADMAP.dialects.md` keeps DIA-10 in progress.
+
+**Native suite.** `tests/native.test.ts` on the cached MySQL 8.4.13.1 server: 100 pass, 0 fail, 0 skipped. Wall time 8.6 s (test duration 8.5 s), with the archive already in the cache (the first run downloads about 165 MB).
+
+**Greps** (case-insensitive, run at the start of this slice):
+
+| Check                                                                         | Result                                                          |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `libs/core/src`: `mysql`, `charset` or `collation`                            | no matches                                                      |
+| `libs/mysql`: `mariadb`                                                       | no matches                                                      |
+| `libs/mysql/src`: imports of `mysql2`, `mysql-memory-server` or other clients | no matches; every import is `@uncutsql/*`, `effect` or relative |
+
+**Follow-up.** Lowering with implicit DDL commits, the driver, semantic resolution and the language service each need a follow-up ADR. DIA-10 stays in progress until they are decided.

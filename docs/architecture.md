@@ -491,6 +491,12 @@ service as the default when no dialect is configured. The contract, the loading 
 PostgreSQL service are recorded in
 [ADR 0006](adr-0006-language-service-dialect-selection.md).
 
+The MySQL schema subset (`libs/mysql`, DIA-10) follows
+[ADR 0009](adr-0009-mysql-schema-subset.md): MySQL 8.4 syntax with its own lexer, databases as
+namespaces of the shared model, charsets and collations in the existing schema value fields, and
+no dialect record until lowering exists. Lowering, implicit DDL commits, the driver and semantic
+resolution are left to follow-up ADRs.
+
 ## Consumer-owned wiring
 
 Core defines the Dialect capability interface with independent AST and physical

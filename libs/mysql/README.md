@@ -7,7 +7,7 @@ Bidirectional MySQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 dependency. The `dialect` record is not exported yet: it is added with the lowering ADR, because the
 CLI would otherwise load a dialect that cannot produce a migration.
 
-The package is under construction. So far it provides the trivia codec and the lexical layer of
+The schema subset of ADR 0009 is complete. The package provides the trivia codec and the lexical layer of
 [ADR 0009, Decision 3](../../docs/adr-0009-mysql-schema-subset.md) in `@uncutsql/mysql/tokens`.
 Names keep their source spelling and are written bare only when plain ASCII and not a MySQL 8.4
 keyword. The keyword list is checked against the server's `INFORMATION_SCHEMA.KEYWORDS` from
@@ -69,7 +69,9 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       unaliased result expression (MySQL names it after its source text) and a join after a
       `JOIN` without `ON`/`USING` (MySQL nests it). Views share the table name space, may read
       any declared database, and `fromDatabaseSchema` writes them in dependency order.
-- [ ] 10. DIA-10-11, closure of the schema subset.
+- [x] 10. DIA-10-11, closure of the schema subset: the native suite passes (100 checks), and the
+      core, package and client greps of ADR 0009 are empty. Lowering with implicit commits, the
+      driver, semantic resolution and the language service need follow-up ADRs.
 
 ## Known limits
 
