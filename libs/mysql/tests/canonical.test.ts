@@ -177,6 +177,25 @@ test("columns keep their type, NotNull, default form, OnUpdate, AutoIncrement an
   );
 });
 
+test("an explicit DEFAULT NULL has no Default; other default forms are kept", () => {
+  const [nullable] = canonicalOf("CREATE TABLE t (c DATETIME DEFAULT NULL)").tables;
+  const [omitted] = canonicalOf("CREATE TABLE t (c DATETIME)").tables;
+  assert.deepEqual(nullable!.columns, omitted!.columns);
+  assert.deepEqual(nullable!.columns[0]!.constraints, []);
+  const [table] = canonicalOf(`CREATE TABLE t (a INT DEFAULT 0, b VARCHAR(3) DEFAULT 'x',
+    c DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3), d INT DEFAULT (a + 1), e INT DEFAULT NULL)`).tables;
+  assert.deepEqual(
+    table!.columns.map((column) => column.constraints),
+    [
+      [{ kind: "Default", properties: { literal: null } }],
+      [{ kind: "Default", properties: { literal: null } }],
+      [{ kind: "Default", properties: { now: 3 } }],
+      [{ kind: "Default", properties: { expression: null } }],
+      [],
+    ],
+  );
+});
+
 test("constraints are the physical set with resolved names, NO ACTION and reduced checks", () => {
   const sql = `CREATE TABLE p (id INT PRIMARY KEY, k INT, UNIQUE KEY pk2 (id, k));
     CREATE TABLE t (a INT CHECK (a > 0), b INT, CONSTRAINT z CHECK (b > 0),

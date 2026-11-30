@@ -124,6 +124,12 @@ const defaultForm = (properties: Readonly<Properties>): Properties =>
       ? { literal: null }
       : { expression: null };
 
+/** Whether a `Default` constraint is the literal `NULL`, which the server stores as no default. */
+const isNullDefault = (properties: Readonly<Properties>): boolean => {
+  const literal = properties["literal"];
+  return isRecord(literal) && literal["_tag"] === "NullLiteral";
+};
+
 const canonicalColumn = (
   column: DatabaseColumn,
   pair: CharsetPair,
@@ -132,7 +138,9 @@ const canonicalColumn = (
   const find = (kind: string) => column.constraints.find((item) => item.kind === kind);
   const generated = find("Generated");
   const notNull = find("NotNull") !== undefined || keyColumns.has(column.key);
-  const fallback = find("Default");
+  const declared = find("Default");
+  const fallback =
+    declared !== undefined && isNullDefault(declared.properties) ? undefined : declared;
   const onUpdate = find("OnUpdate");
   const constraints: Constraint[] = [
     ...(generated === undefined
@@ -231,7 +239,9 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  *   in order;
  * - per column, in model order: `Generated` (storage only), `NotNull` (explicit or implied by the
  *   primary key), `Default` (`{ literal: null }`, `{ now }` or `{ expression: null }`),
- *   `OnUpdate` and `AutoIncrement`; column checks move to the table;
+ *   `OnUpdate` and `AutoIncrement`; column checks move to the table. An explicit `DEFAULT NULL`
+ *   has no `Default`: the server stores it as no default (`COLUMN_DEFAULT` NULL, empty `EXTRA`);
+ *   `NOT NULL DEFAULT NULL` is rejected by the server, so it never exists live;
  * - the physical constraint set of `physicalTable`, with each `Check` reduced to its name;
  * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`;
  * - views reduced to their identity and name, with `query: null`.

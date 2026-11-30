@@ -530,7 +530,7 @@ As for PostgreSQL (ADR 0004 Decision 5), the server's deparsed text is outside t
 1. **Canonical model.** The dialect exports `canonicalDatabaseSchema(model, defaults)` (`libs/mysql/src/migration/canonical.ts`). It is pure, and `defaults` is `{ server: CharsetPair, connection: CharsetPair }`.
    - **Charsets.** It completes the charset resolution that ADR 0009 Decision 5 stops at: databases without options take `server`, unqualified tables without options take `connection`, and columns take their table's pair. A declared default and an omitted one then compare equal, because they are the same server state.
    - **Ordering.** Namespaces and tables are sorted, and columns keep their order.
-   - **Columns.** Each column keeps its data type, then `NotNull` (explicit or implied by the primary key), the form of its `Default` (`literal`, `now` with fsp, or `expression`), `OnUpdate`, `AutoIncrement` and the storage of `Generated`.
+   - **Columns.** Each column keeps its data type, then `NotNull` (explicit or implied by the primary key), the form of its `Default` (`literal`, `now` with fsp, or `expression`), `OnUpdate`, `AutoIncrement` and the storage of `Generated`. An explicit `DEFAULT NULL` has no `Default`, because the server stores it like an omitted default (`COLUMN_DEFAULT` NULL, empty `EXTRA`; observed in DIA-10-25).
    - **Constraints.** The physical constraint set of Decision 1 with resolved names. Absent referential actions become `NO ACTION` (fact 11), and each `Check` is reduced to its name.
    - **Indexes.** `indexes ∪ supportIndexes`, sorted by name. An expression term is reduced to `{ expression: null }`.
    - **Views.** Each view is reduced to its identity, with `query: null`.
