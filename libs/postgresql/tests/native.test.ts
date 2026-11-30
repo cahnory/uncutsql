@@ -12,6 +12,7 @@ import pg from "pg";
 import { document } from "@uncutsql/codec";
 
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import { tableConstraintNames } from "../src/migration/names.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import {
@@ -265,3 +266,69 @@ for (const file of valid) {
     assert.deepEqual(await snapshot(fromModel(original)), await snapshot(original));
   });
 }
+
+// ---------------------------------------------------------------------------
+// 5. Derived names (ADR 0004 Decision 7, item 3): in a fresh database, PostgreSQL names every
+// constraint as `names.ts` derives it, including implied NOT NULL and truncated multibyte names.
+
+const contypes = {
+  Check: "c",
+  ForeignKey: "f",
+  NotNull: "n",
+  PrimaryKey: "p",
+  Unique: "u",
+} as const;
+
+const constraintRows = (text: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(text);
+    return (
+      await client.query<{ name: string; schema: string; table: string; type: string }>(
+        `SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type
+        FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`,
+      )
+    ).rows.map((row) => ({ ...row }));
+  });
+
+const sortRows = <A extends { name: string; schema: string; table: string }>(rows: readonly A[]) =>
+  rows.toSorted((left, right) =>
+    JSON.stringify([left.schema, left.table, left.name]) <
+    JSON.stringify([right.schema, right.table, right.name])
+      ? -1
+      : 1,
+  );
+
+const derivedRows = (text: string) =>
+  Effect.runSync(toDatabaseSchema(Effect.runSync(schemaDocument.decode(text)))).tables.flatMap(
+    (table) =>
+      tableConstraintNames(table).map((item) => ({
+        name: item.name,
+        schema: table.identity.schema!,
+        table: table.name,
+        type: contypes[item.kind],
+      })),
+  );
+
+const assertDerivedNames = async (text: string) => {
+  assert.deepEqual(sortRows(await constraintRows(text)), sortRows(derivedRows(text)));
+};
+
+for (const file of valid) {
+  native(`${file}: PostgreSQL assigns the derived constraint names`, async () => {
+    await assertDerivedNames(source(file));
+  });
+}
+
+native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary", async () => {
+  const table = `"${"日".repeat(20)}"`;
+  const column = `"${"é".repeat(25)}"`;
+  const other = `"${"x".repeat(40)}"`;
+  await assertDerivedNames(`CREATE TABLE ${table} (
+    ${column} integer PRIMARY KEY CHECK (${column} > 0) REFERENCES ${table},
+    ${other} bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    "${"ü".repeat(31)}" text NOT NULL,
+    UNIQUE (${column}, ${other}), CHECK (${column} < ${other}))`);
+});

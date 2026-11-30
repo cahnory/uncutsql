@@ -27,6 +27,8 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { canonicalDatabaseSchema, MigrationPlanError } from "./migration/canonical.ts";
+export type { MigrationDiagnostic } from "./migration/canonical.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
 export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";

@@ -9,7 +9,10 @@ const userSchema = (column: string) =>
 
 const queries = {
   columns: `
-    SELECT n.nspname AS schema, c.relname AS relation, a.attnum AS position, a.attname AS name,
+    SELECT n.nspname AS schema, c.relname AS relation,
+      -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
+      row_number() OVER (PARTITION BY a.attrelid ORDER BY a.attnum)::integer AS position,
+      a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       CASE WHEN a.attcollation = 0 THEN NULL

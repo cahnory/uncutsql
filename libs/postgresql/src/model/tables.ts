@@ -1,0 +1,116 @@
+import { Effect, Result } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
+
+import type {
+  ColumnConstraint,
+  ColumnDefinition,
+  CreateTable,
+  TableConstraint,
+} from "../codecs/create-table/types.ts";
+import type { Statement } from "../codecs/schema.ts";
+import { collateKind, columnConstraintSyntax, tableConstraintSyntax } from "./constraints.ts";
+import { fromDataType } from "./data-type.ts";
+import { indexSyntax } from "./indexes.ts";
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The column definition of a column model, with its `COLLATE` clause and constraints. */
+export const columnSyntax = (
+  column: DatabaseColumn,
+): Effect.Effect<ColumnDefinition, EncodeError> =>
+  Effect.gen(function* () {
+    if (!isRecord(column) || column.key !== column.name || typeof column.name !== "string") {
+      return yield* refuse("Database model contains a column key that differs from its name");
+    }
+    const type = fromDataType(column.dataType);
+    if (Result.isFailure(type)) {
+      return yield* refuse(`Column ${column.name}: ${type.failure.message}`);
+    }
+    const constraints = Array.isArray(column.constraints) ? column.constraints : [];
+    const collations = constraints.filter((item) => item?.kind === collateKind);
+    const collation = collations[0]?.properties["collation"];
+    if (
+      collations.length > 1 ||
+      (collations.length === 1 &&
+        (typeof collation !== "string" || Object.keys(collations[0]!.properties).length !== 1))
+    ) {
+      return yield* refuse(`Column ${column.name} has an unsupported Collate constraint`);
+    }
+    const others: ColumnConstraint[] = yield* Effect.forEach(
+      constraints.filter((item) => item?.kind !== collateKind),
+      columnConstraintSyntax,
+    );
+    return {
+      _tag: "ColumnDefinition" as const,
+      ...(typeof collation === "string" ? { collation } : {}),
+      constraints: others,
+      name: column.name,
+      type: type.success,
+    };
+  });
+
+/**
+ * The `CREATE TABLE` statement of a table model, with a qualified name. A catalog, an undeclared
+ * namespace, options or values the subset cannot write fail with `EncodeError`.
+ */
+export const tableSyntax = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+): Effect.Effect<CreateTable, EncodeError> =>
+  Effect.gen(function* () {
+    const identity = isRecord(table.identity) ? table.identity : undefined;
+    if (
+      identity === undefined ||
+      identity.catalog !== undefined ||
+      typeof identity.schema !== "string" ||
+      identity.name !== table.name ||
+      typeof table.name !== "string"
+    ) {
+      return yield* refuse(
+        "Database model contains a table identity unsupported by PostgreSQL: no catalog, a schema and a name equal to the table name",
+      );
+    }
+    if (!declared.has(identity.schema)) {
+      return yield* refuse(
+        `Table ${identity.schema}.${identity.name} is in an undeclared namespace ${identity.schema}`,
+      );
+    }
+    if (!isRecord(table.options) || Object.keys(table.options).length) {
+      return yield* refuse(
+        `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
+      );
+    }
+    const columns = yield* Effect.forEach(table.columns ?? [], columnSyntax);
+    const constraints: TableConstraint[] = yield* Effect.forEach(
+      table.constraints ?? [],
+      tableConstraintSyntax,
+    );
+    return {
+      _tag: "CreateTable" as const,
+      elements: [...columns, ...constraints],
+      ifNotExists: false,
+      name: table.name,
+      schema: identity.schema,
+    };
+  });
+
+/** The statements of a table: `CREATE TABLE`, then each of its indexes in order. */
+export const tableStatements = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+): Effect.Effect<readonly Statement[], EncodeError> =>
+  Effect.gen(function* () {
+    const created = yield* tableSyntax(table, declared);
+    if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
+      return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
+    }
+    const items = yield* Effect.forEach(table.indexes ?? [], (index) =>
+      indexSyntax(index, created.schema!, created.name),
+    );
+    return [created, ...items];
+  });

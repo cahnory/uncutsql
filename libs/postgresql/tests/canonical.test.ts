@@ -1,0 +1,325 @@
+// The canonical model and the physical constraint set of ADR 0004 (Decisions 1 and 5): placement,
+// order and `Null` erasure, implied NOT NULL, identity defaults, comparison modulo renames and
+// stability under JSON restoration.
+import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
+import type { DatabaseSchema } from "@uncutsql/core";
+
+import {
+  canonicalDatabaseSchema,
+  fromDatabaseSchema,
+  MigrationPlanError,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
+import {
+  applyRenames,
+  physicalConstraints,
+  renameExpression,
+  sameDefinition,
+  sameIndexDefinition,
+} from "../src/migration/canonical.ts";
+import { trivia } from "../src/tokens.ts";
+
+const schemaDocument = document(schema, trivia);
+
+const convert = (sql: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(schemaDocument.decode(sql), (items) => toDatabaseSchema(items)));
+
+const canonical = (model: DatabaseSchema): DatabaseSchema =>
+  Effect.runSync(canonicalDatabaseSchema(model));
+
+const canonicalOf = (sql: string): DatabaseSchema => canonical(convert(sql));
+
+const publicNamespace = {
+  identity: { name: "public" },
+  name: "public",
+  options: { "postgresql:predefined": true },
+};
+
+test("placement, declaration order and Null markers are erased", () => {
+  assert.deepEqual(
+    canonicalOf(`CREATE TABLE p (id integer PRIMARY KEY);
+      CREATE TABLE t (a integer PRIMARY KEY, b text NULL UNIQUE CHECK (b <> ''),
+        c integer REFERENCES p, d integer NULL)`),
+    canonicalOf(`CREATE TABLE t (a integer, b text, c integer, d integer,
+        FOREIGN KEY (c) REFERENCES p (id), CHECK (b <> ''), PRIMARY KEY (a), UNIQUE (b));
+      CREATE TABLE p (id integer, PRIMARY KEY (id))`),
+  );
+  assert.notDeepEqual(
+    canonicalOf("CREATE TABLE t (a integer, b integer)"),
+    canonicalOf("CREATE TABLE t (b integer, a integer)"),
+  );
+});
+
+test("the canonical shape keeps only the facts the catalog states", () => {
+  assert.deepEqual(
+    canonicalOf(`CREATE SCHEMA z; CREATE SCHEMA a;
+      CREATE TABLE z.t (
+        a integer PRIMARY KEY,
+        b text COLLATE "C" DEFAULT 'x' CONSTRAINT b_check CHECK (b <> ''),
+        c text COLLATE "default",
+        d integer GENERATED ALWAYS AS (a * 2) STORED,
+        e integer REFERENCES z.t ON DELETE CASCADE DEFERRABLE);
+      CREATE INDEX y ON z.t (b DESC NULLS LAST, lower(c) COLLATE "C") WHERE a > 0;
+      CREATE UNIQUE INDEX x ON z.t (a);
+      CREATE VIEW a.v (n) AS SELECT a FROM z.t`),
+    {
+      namespaces: [
+        { identity: { name: "a" }, name: "a", options: {} },
+        publicNamespace,
+        { identity: { name: "z" }, name: "z", options: {} },
+      ],
+      tables: [
+        {
+          columns: [
+            {
+              constraints: [{ kind: "NotNull", properties: {} }],
+              dataType: { name: "integer" },
+              key: "a",
+              name: "a",
+            },
+            {
+              constraints: [
+                { kind: "Collate", properties: { collation: "C" } },
+                { kind: "Default", properties: {} },
+              ],
+              dataType: { name: "text" },
+              key: "b",
+              name: "b",
+            },
+            { constraints: [], dataType: { name: "text" }, key: "c", name: "c" },
+            {
+              constraints: [{ kind: "Generated", properties: { storage: "STORED" } }],
+              dataType: { name: "integer" },
+              key: "d",
+              name: "d",
+            },
+            { constraints: [], dataType: { name: "integer" }, key: "e", name: "e" },
+          ],
+          constraints: [
+            { kind: "Check", properties: { name: "b_check" } },
+            {
+              kind: "ForeignKey",
+              properties: {
+                columns: ["e"],
+                deferrable: true,
+                name: "t_e_fkey",
+                onDelete: "CASCADE",
+                referencedColumns: ["a"],
+                schema: "z",
+                table: "t",
+              },
+            },
+            { kind: "PrimaryKey", properties: { columns: ["a"], name: "t_pkey" } },
+          ],
+          identity: { name: "t", schema: "z" },
+          indexes: [
+            { key: "x", name: "x", terms: [{ column: "a" }], unique: true, where: null },
+            {
+              key: "y",
+              name: "y",
+              terms: [
+                { column: "b", nulls: "LAST", order: "DESC" },
+                { collation: "C", expression: null },
+              ],
+              unique: false,
+              where: true,
+            },
+          ],
+          name: "t",
+          options: {},
+        },
+      ],
+      views: [{ identity: { name: "v", schema: "a" }, name: "v", query: null }],
+    },
+  );
+});
+
+test("NOT NULL implied by a primary key or an identity column is explicit", () => {
+  const [table] = canonicalOf(`CREATE TABLE t (a integer, b bigint GENERATED ALWAYS AS IDENTITY,
+    c integer NOT NULL, d integer NULL, PRIMARY KEY (a))`).tables;
+  assert.deepEqual(
+    table!.columns.map((column) => column.constraints.map((item) => item.kind)),
+    [["NotNull"], ["NotNull", "Identity"], ["NotNull"], []],
+  );
+});
+
+test("identity options equal to the type's defaults are removed", () => {
+  const [table] = canonicalOf(`CREATE TABLE t (
+    a integer CONSTRAINT named GENERATED BY DEFAULT AS IDENTITY
+      (START 1 INCREMENT 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1 NO CYCLE),
+    b smallint GENERATED ALWAYS AS IDENTITY (INCREMENT -1 MINVALUE -32768 MAXVALUE -1 START -1),
+    c bigint GENERATED ALWAYS AS IDENTITY (START 5 MAXVALUE 100 CACHE 20 CYCLE),
+    d integer GENERATED ALWAYS AS IDENTITY (MINVALUE 10),
+    e bigint GENERATED ALWAYS AS IDENTITY (INCREMENT -2 MAXVALUE -5 START -5))`).tables;
+  assert.deepEqual(
+    table!.columns.map((column) => column.constraints.find((item) => item.kind === "Identity")),
+    [
+      { kind: "Identity", properties: { generation: "BY DEFAULT" } },
+      { kind: "Identity", properties: { generation: "ALWAYS", increment: "-1" } },
+      {
+        kind: "Identity",
+        properties: { cache: "20", cycle: true, generation: "ALWAYS", maxValue: "100", start: "5" },
+      },
+      // The default start follows the declared minimum.
+      { kind: "Identity", properties: { generation: "ALWAYS", minValue: "10" } },
+      { kind: "Identity", properties: { generation: "ALWAYS", increment: "-2", maxValue: "-5" } },
+    ],
+  );
+});
+
+test("a foreign key without a resolvable primary key fails with MigrationPlanError", () => {
+  const result = Effect.runSync(
+    Effect.result(
+      canonicalDatabaseSchema(
+        convert("CREATE TABLE p (id integer); CREATE TABLE c (p integer REFERENCES p)"),
+      ),
+    ),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => [item.code, item.column]),
+    [["UnresolvedReference", "p"]],
+  );
+  assert.match(result.failure.message, /has no primary key/);
+});
+
+test("values the subset cannot write fail with EncodeError", () => {
+  const model = convert("CREATE TABLE t (a integer)");
+  for (const invalid of [
+    {
+      ...model,
+      triggers: [{ definition: null, identity: { name: "x" }, name: "x", target: { name: "t" } }],
+    },
+    { ...model, tables: [{ ...model.tables[0]!, options: { unknown: true } }] },
+    { ...model, namespaces: [] },
+  ] as DatabaseSchema[]) {
+    const result = Effect.runSync(Effect.result(canonicalDatabaseSchema(invalid)));
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure._tag, "EncodeError");
+  }
+});
+
+test("lossy canonical models are refused by fromDatabaseSchema", () => {
+  for (const sql of [
+    "CREATE TABLE t (a integer CHECK (a > 0))",
+    "CREATE TABLE t (a integer DEFAULT 1)",
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t (a)",
+    "CREATE VIEW v AS SELECT 1",
+  ]) {
+    const result = Effect.runSync(Effect.result(fromDatabaseSchema(canonicalOf(sql))));
+    assert.ok(Result.isFailure(result), sql);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Comparison modulo renames.
+
+const before = convert(`CREATE TABLE p (k integer PRIMARY KEY);
+  CREATE TABLE t (a integer PRIMARY KEY, b integer CHECK (b > 0) CHECK (t.b > a),
+    c integer UNIQUE REFERENCES t (a), d integer REFERENCES p, CONSTRAINT kept UNIQUE (b, c));
+  CREATE INDEX i ON t (b, (lower(c::text))) WHERE public.t.b > 0`);
+const after = convert(`CREATE TABLE q (key integer PRIMARY KEY);
+  CREATE TABLE u (id integer PRIMARY KEY, x integer CHECK (x > 0) CHECK (u.x > id),
+    c integer UNIQUE REFERENCES u (id), d integer REFERENCES q, CONSTRAINT kept UNIQUE (x, c));
+  CREATE INDEX i ON u (x, (lower(c::text))) WHERE public.u.x > 0`);
+const renames = {
+  columns: new Map([
+    [tableKey({ name: "p", schema: "public" }), new Map([["k", "key"]])],
+    [
+      tableKey({ name: "t", schema: "public" }),
+      new Map([
+        ["a", "id"],
+        ["b", "x"],
+      ]),
+    ],
+  ]),
+  tables: new Map([
+    [tableKey({ name: "p", schema: "public" }), "q"],
+    [tableKey({ name: "t", schema: "public" }), "u"],
+  ]),
+};
+
+const physical = (model: DatabaseSchema, index: number) =>
+  Effect.runSync(physicalConstraints(model.tables[index]!, model));
+
+test("renames rewrite columns, referenced tables and expressions, and rederive names", () => {
+  const renamed = applyRenames(before, renames);
+  assert.deepEqual(physical(renamed, 1), physical(after, 1));
+  assert.deepEqual(
+    physical(renamed, 1).map((item) => item.properties["name"]),
+    ["kept", "u_c_fkey", "u_c_key", "u_check", "u_d_fkey", "u_pkey", "u_x_check"],
+  );
+  assert.deepEqual(renamed.tables[1]!.indexes, after.tables[1]!.indexes);
+  assert.deepEqual(canonical(renamed), canonical(after));
+});
+
+test("definitions compare without names, and differ without the renames", () => {
+  const original = physical(before, 1);
+  const renamed = physical(applyRenames(before, renames), 1);
+  const target = physical(after, 1);
+  assert.ok(renamed.every((item, position) => sameDefinition(item, target[position]!)));
+  const kept = (items: typeof original) =>
+    items.find((item) => item.properties["name"] === "kept")!;
+  assert.ok(!sameDefinition(kept(original), kept(target)));
+  assert.ok(
+    sameDefinition(
+      { kind: "Check", properties: { expression: 1, name: "a" } },
+      { kind: "Check", properties: { expression: 1, name: "b" } },
+    ),
+  );
+  assert.ok(
+    !sameDefinition(
+      { kind: "Check", properties: { expression: 1, name: "a" } },
+      { kind: "Check", properties: { expression: 2, name: "a" } },
+    ),
+  );
+  const index = before.tables[1]!.indexes![0]!;
+  const target_ = after.tables[1]!.indexes![0]!;
+  assert.ok(!sameIndexDefinition(index, target_));
+  assert.ok(sameIndexDefinition(applyRenames(before, renames).tables[1]!.indexes![0]!, target_));
+  assert.ok(sameIndexDefinition(index, { ...index, key: "j", name: "j" }));
+});
+
+test("renameExpression leaves references to other tables unchanged", () => {
+  const expression = {
+    _tag: "BinaryExpression",
+    left: { _tag: "ColumnReference", column: "a", table: "other" },
+    operator: "=",
+    right: { _tag: "ColumnReference", column: "a", schema: "s", table: "t" },
+  };
+  assert.deepEqual(
+    renameExpression(expression, { name: "t", schema: "public" }, renames),
+    expression,
+  );
+  assert.deepEqual(
+    renameExpression(
+      { _tag: "ColumnReference", column: "a", schema: "public", table: "t" },
+      { name: "t", schema: "public" },
+      renames,
+    ),
+    { _tag: "ColumnReference", column: "id", schema: "public", table: "u" },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// JSON restoration stability (ADR 0004 Decision 7, native item 5, checked without a server).
+
+const fixtures = new URL("./fixtures/schema/valid/", import.meta.url);
+
+for (const file of globSync("*.sql", { cwd: fixtures }).toSorted()) {
+  test(`the canonical form of valid/${file} is stable under JSON restoration`, () => {
+    const model = convert(readFileSync(new URL(file, fixtures), "utf8"));
+    const result = canonical(model);
+    assert.deepEqual(canonical(JSON.parse(JSON.stringify(model))), result);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+  });
+}

@@ -1,0 +1,601 @@
+import { Data, Effect } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseIndex,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseView,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import { collateKind } from "../model/constraints.ts";
+import { defaultNamespace } from "../model/identity.ts";
+import { namespaceStatement } from "../model/namespaces.ts";
+import { tableStatements } from "../model/tables.ts";
+import { viewSyntax } from "../model/views.ts";
+import {
+  checkName,
+  foreignKeyName,
+  primaryKeyColumns,
+  primaryKeyName,
+  resolvedTableKey,
+  uniqueName,
+} from "./names.ts";
+
+/** A reason lowering or canonicalization refuses a model, naming the object and the remedy. */
+export interface MigrationDiagnostic {
+  readonly code: string;
+  readonly column?: string;
+  readonly message: string;
+  readonly table: TableIdentity;
+}
+
+export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
+  readonly diagnostics: readonly MigrationDiagnostic[];
+}> {
+  override get message(): string {
+    return this.diagnostics.map((item) => `${tableKey(item.table)}: ${item.message}`).join("\n");
+  }
+}
+
+type Properties = { [key: string]: SchemaValue };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const stringList = (value: unknown): readonly string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+const pick = (properties: Readonly<Properties>, keys: readonly string[]): Properties =>
+  Object.fromEntries(
+    keys.flatMap((key) => (properties[key] === undefined ? [] : [[key, properties[key]]])),
+  );
+
+const deferrabilityKeys = ["deferrable", "initially"];
+const actionKeys = ["match", "onDelete", "onUpdate"];
+
+const byCodePoint = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
+  byCodePoint(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
+  byCodePoint(left.name, right.name);
+
+const constraintName = (item: Constraint): string => String(item.properties["name"]);
+
+// ---------------------------------------------------------------------------
+// Physical constraint set (ADR 0004 Decision 1, "Definitions are compared modulo renames").
+
+/**
+ * The physical constraints of a table: the `Check`, `Unique`, `PrimaryKey` and `ForeignKey`
+ * entries of its column and table constraints, as table constraints with resolved names, sorted
+ * by name. A column `REFERENCES` becomes a one-column `ForeignKey`, and omitted referenced columns
+ * resolve to the target's primary key in `model`. Placement, declaration order, `Null` markers
+ * and default spellings are dropped. NOT NULL stays a column property.
+ */
+export const physicalConstraints = (
+  table: DatabaseTable,
+  model: DatabaseSchema,
+): Effect.Effect<readonly Constraint[], MigrationPlanError> => {
+  const diagnostics: MigrationDiagnostic[] = [];
+  const constraints = physicalSet(table, tablesByKey(model), diagnostics);
+  return diagnostics.length
+    ? Effect.fail(new MigrationPlanError({ diagnostics }))
+    : Effect.succeed(constraints);
+};
+
+const tablesByKey = (model: DatabaseSchema): ReadonlyMap<string, DatabaseTable> =>
+  new Map(model.tables.map((table) => [resolvedTableKey(table.identity), table]));
+
+const physicalSet = (
+  table: DatabaseTable,
+  tables: ReadonlyMap<string, DatabaseTable>,
+  diagnostics: MigrationDiagnostic[],
+): readonly Constraint[] => {
+  const name = table.name;
+  const identity = { name, schema: table.identity.schema ?? defaultNamespace };
+  const own = (item: Constraint, derive: () => string): Properties => ({
+    name: typeof item.properties["name"] === "string" ? item.properties["name"] : derive(),
+  });
+  const foreignKey = (
+    item: Constraint,
+    columns: readonly string[],
+    referenced: readonly string[] | undefined,
+    column?: string,
+  ): Constraint => {
+    const properties = item.properties;
+    const target = { name: String(properties["table"]), schema: String(properties["schema"]) };
+    let referencedColumns = referenced;
+    if (referencedColumns === undefined) {
+      const owner = tables.get(resolvedTableKey(target));
+      referencedColumns = owner === undefined ? undefined : primaryKeyColumns(owner);
+      if (referencedColumns === undefined) {
+        diagnostics.push({
+          code: "UnresolvedReference",
+          ...(column === undefined ? {} : { column }),
+          message: `A foreign key of ${identity.schema}.${name} references ${target.schema}.${target.name}, which ${owner === undefined ? "the model does not declare" : "has no primary key"}; list the referenced columns or declare the primary key`,
+          table: identity,
+        });
+        referencedColumns = [];
+      }
+    }
+    return {
+      kind: "ForeignKey",
+      properties: {
+        ...own(item, () => foreignKeyName(name, columns)),
+        columns: [...columns],
+        referencedColumns: [...referencedColumns],
+        schema: target.schema,
+        table: target.name,
+        ...pick(properties, [...actionKeys, ...deferrabilityKeys]),
+      },
+    };
+  };
+  const set: Constraint[] = [];
+  for (const column of table.columns ?? []) {
+    for (const item of column.constraints ?? []) {
+      const properties = item.properties;
+      switch (item.kind) {
+        case "Check":
+          set.push({
+            kind: "Check",
+            properties: {
+              ...own(item, () => checkName(name, properties["expression"])),
+              expression: properties["expression"]!,
+            },
+          });
+          break;
+        case "PrimaryKey":
+          set.push({
+            kind: "PrimaryKey",
+            properties: {
+              ...own(item, () => primaryKeyName(name)),
+              columns: [column.name],
+              ...pick(properties, deferrabilityKeys),
+            },
+          });
+          break;
+        case "Unique":
+          set.push({
+            kind: "Unique",
+            properties: {
+              ...own(item, () => uniqueName(name, [column.name])),
+              columns: [column.name],
+              ...pick(properties, ["nulls", ...deferrabilityKeys]),
+            },
+          });
+          break;
+        case "References":
+          set.push(
+            foreignKey(
+              item,
+              [column.name],
+              typeof properties["column"] === "string" ? [properties["column"]] : undefined,
+              column.name,
+            ),
+          );
+          break;
+      }
+    }
+  }
+  for (const item of table.constraints ?? []) {
+    const properties = item.properties;
+    const columns = stringList(properties["columns"]);
+    switch (item.kind) {
+      case "Check":
+        set.push({
+          kind: "Check",
+          properties: {
+            ...own(item, () => checkName(name, properties["expression"])),
+            expression: properties["expression"]!,
+          },
+        });
+        break;
+      case "PrimaryKey":
+        set.push({
+          kind: "PrimaryKey",
+          properties: {
+            ...own(item, () => primaryKeyName(name)),
+            columns: [...columns],
+            ...pick(properties, deferrabilityKeys),
+          },
+        });
+        break;
+      case "Unique":
+        set.push({
+          kind: "Unique",
+          properties: {
+            ...own(item, () => uniqueName(name, columns)),
+            columns: [...columns],
+            ...pick(properties, ["nulls", ...deferrabilityKeys]),
+          },
+        });
+        break;
+      case "ForeignKey":
+        set.push(
+          foreignKey(
+            item,
+            columns,
+            properties["referencedColumns"] === undefined
+              ? undefined
+              : stringList(properties["referencedColumns"]),
+          ),
+        );
+        break;
+    }
+  }
+  return set.toSorted((left, right) => byCodePoint(constraintName(left), constraintName(right)));
+};
+
+// ---------------------------------------------------------------------------
+// Comparison modulo renames.
+
+/** The table and column renames of a migration, keyed by the before table. */
+export interface Renames {
+  /** `tableKey` of the before identity (with its schema) → before column name → after name. */
+  readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** `tableKey` of the before identity (with its schema) → after name, in the same schema. */
+  readonly tables?: ReadonlyMap<string, string>;
+}
+
+const noColumns: ReadonlyMap<string, string> = new Map();
+
+/**
+ * An expression of table `table` with its column references renamed: unqualified references and
+ * references qualified by the table's name (and schema, if any) take the new column name, and
+ * the qualifier takes the new table name.
+ */
+export const renameExpression = (
+  expression: SchemaValue,
+  table: TableIdentity,
+  renames: Renames,
+): SchemaValue => {
+  const key = resolvedTableKey(table);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  const target = renames.tables?.get(key);
+  const schema = table.schema ?? defaultNamespace;
+  const visit = (node: SchemaValue): SchemaValue => {
+    if (Array.isArray(node)) {
+      return node.map(visit);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    const record = node as { readonly [key: string]: SchemaValue };
+    if (record["_tag"] === "ColumnReference" && typeof record["column"] === "string") {
+      const qualifier = record["table"];
+      const own =
+        qualifier === undefined ||
+        (qualifier === table.name &&
+          (record["schema"] === undefined || record["schema"] === schema));
+      if (!own) {
+        return record;
+      }
+      return {
+        ...record,
+        column: columns.get(record["column"]) ?? record["column"],
+        ...(qualifier === undefined || target === undefined ? {} : { table: target }),
+      };
+    }
+    return Object.fromEntries(Object.entries(record).map(([name, item]) => [name, visit(item)]));
+  };
+  return visit(expression);
+};
+
+const renameColumns = (
+  columns: SchemaValue | undefined,
+  renamed: ReadonlyMap<string, string>,
+): SchemaValue[] => stringList(columns).map((column) => renamed.get(column) ?? column);
+
+/** A constraint of table `table` with its columns, expressions and referenced table renamed. */
+const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renames): Constraint => {
+  const columns = renames.columns?.get(resolvedTableKey(table)) ?? noColumns;
+  const properties: Properties = { ...item.properties };
+  for (const key of ["expression"]) {
+    if (properties[key] !== undefined) {
+      properties[key] = renameExpression(properties[key], table, renames);
+    }
+  }
+  if (properties["columns"] !== undefined) {
+    properties["columns"] = renameColumns(properties["columns"], columns);
+  }
+  if (typeof properties["table"] === "string" && typeof properties["schema"] === "string") {
+    const target = resolvedTableKey({ name: properties["table"], schema: properties["schema"] });
+    const targetColumns = renames.columns?.get(target) ?? noColumns;
+    properties["table"] = renames.tables?.get(target) ?? properties["table"];
+    if (typeof properties["column"] === "string") {
+      properties["column"] = targetColumns.get(properties["column"]) ?? properties["column"];
+    }
+    if (properties["referencedColumns"] !== undefined) {
+      properties["referencedColumns"] = renameColumns(
+        properties["referencedColumns"],
+        targetColumns,
+      );
+    }
+  }
+  return { kind: item.kind, properties };
+};
+
+const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({
+  ...index,
+  terms: index.terms.map((term) =>
+    isRecord(term) && term["expression"] !== undefined
+      ? {
+          ...(term as { readonly [key: string]: SchemaValue }),
+          expression: renameExpression(
+            (term as { readonly [key: string]: SchemaValue })["expression"]!,
+            table,
+            renames,
+          ),
+        }
+      : term,
+  ),
+  where: index.where === null ? null : renameExpression(index.where, table, renames),
+});
+
+/**
+ * A model with the renames of a migration applied to its tables: table names, column names,
+ * constraint and index columns, referenced tables and columns, and the column references of
+ * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
+ * names are kept, so the physical set of the result holds the derived names after the renames.
+ * View queries are left unchanged.
+ */
+export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
+  ...model,
+  tables: model.tables.map((table): DatabaseTable => {
+    const key = resolvedTableKey(table.identity);
+    const columns = renames.columns?.get(key) ?? noColumns;
+    const name = renames.tables?.get(key) ?? table.name;
+    return {
+      ...table,
+      columns: table.columns.map((column): DatabaseColumn => ({
+        ...column,
+        constraints: column.constraints.map((item) =>
+          renameConstraint(item, table.identity, renames),
+        ),
+        key: columns.get(column.key) ?? column.key,
+        name: columns.get(column.name) ?? column.name,
+      })),
+      constraints: table.constraints.map((item) => renameConstraint(item, table.identity, renames)),
+      identity: { ...table.identity, name },
+      ...(table.indexes === undefined
+        ? {}
+        : { indexes: table.indexes.map((index) => renameIndex(index, table.identity, renames)) }),
+      name,
+    };
+  }),
+});
+
+const withoutName = (item: Constraint): SchemaValue => {
+  const { name: _name, ...properties } = item.properties;
+  return { kind: item.kind, properties };
+};
+
+/** Whether two physical constraints have the same definition, whatever their names. */
+export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
+  schemaValueEqual(withoutName(left), withoutName(right));
+
+/** Whether two indexes have the same definition, whatever their names. */
+export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
+  schemaValueEqual(
+    { terms: left.terms, unique: left.unique, where: left.where },
+    { terms: right.terms, unique: right.unique, where: right.where },
+  );
+
+// ---------------------------------------------------------------------------
+// Canonical model (ADR 0004 Decision 5, "Live introspection", item 1).
+
+const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
+  bigint: [-(2n ** 63n), 2n ** 63n - 1n],
+  integer: [-(2n ** 31n), 2n ** 31n - 1n],
+  smallint: [-(2n ** 15n), 2n ** 15n - 1n],
+};
+
+const bigint = (value: SchemaValue | undefined): bigint | undefined => {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  try {
+    return BigInt(value);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The identity properties without its name and without the sequence values that equal the
+ * defaults for the column type: increment 1, cache 1, minimum 1 and maximum the type's largest
+ * value when ascending, minimum the type's smallest value and maximum -1 when descending, and
+ * start at the minimum (ascending) or maximum (descending).
+ */
+const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaValue): Properties => {
+  const result: Properties = pick(properties, [
+    "generation",
+    "start",
+    "increment",
+    "minValue",
+    "maxValue",
+    "cache",
+    "cycle",
+  ]);
+  const limits = isRecord(dataType) ? integerLimits[String(dataType["name"])] : undefined;
+  const increment = properties["increment"] === undefined ? 1n : bigint(properties["increment"]);
+  if (limits === undefined || increment === undefined || increment === 0n) {
+    return result;
+  }
+  const ascending = increment > 0n;
+  const minDefault = ascending ? 1n : limits[0];
+  const maxDefault = ascending ? limits[1] : -1n;
+  const min = bigint(properties["minValue"]) ?? minDefault;
+  const max = bigint(properties["maxValue"]) ?? maxDefault;
+  const defaults: Readonly<Record<string, bigint>> = {
+    cache: 1n,
+    increment: 1n,
+    maxValue: maxDefault,
+    minValue: minDefault,
+    start: ascending ? min : max,
+  };
+  for (const [key, value] of Object.entries(defaults)) {
+    if (bigint(result[key]) === value) {
+      delete result[key];
+    }
+  }
+  return result;
+};
+
+const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
+  const constraints = column.constraints ?? [];
+  const find = (kind: string) => constraints.find((item) => item.kind === kind);
+  const collation = find(collateKind)?.properties["collation"];
+  const identity = find("Identity");
+  const generated = find("Generated");
+  const notNull =
+    find("NotNull") !== undefined || identity !== undefined || keyColumns.has(column.name);
+  const canonical: Constraint[] = [
+    ...(collation === undefined || collation === "default"
+      ? []
+      : [{ kind: collateKind, properties: { collation } }]),
+    ...(notNull ? [{ kind: "NotNull", properties: {} }] : []),
+    ...(find("Default") === undefined ? [] : [{ kind: "Default", properties: {} }]),
+    ...(identity === undefined
+      ? []
+      : [
+          {
+            kind: "Identity",
+            properties: canonicalIdentity(identity.properties, column.dataType),
+          },
+        ]),
+    ...(generated === undefined
+      ? []
+      : [{ kind: "Generated", properties: pick(generated.properties, ["storage"]) }]),
+  ];
+  return { constraints: canonical, dataType: column.dataType, key: column.name, name: column.name };
+};
+
+const canonicalTerm = (term: SchemaValue): SchemaValue => {
+  const record = isRecord(term) ? (term as { readonly [key: string]: SchemaValue }) : {};
+  const expression = record["expression"];
+  const column =
+    isRecord(expression) &&
+    expression["_tag"] === "ColumnReference" &&
+    typeof expression["column"] === "string"
+      ? expression["column"]
+      : undefined;
+  return {
+    ...(column === undefined ? { expression: null } : { column }),
+    ...pick(record, ["order", "nulls", "collation"]),
+  };
+};
+
+const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
+  key: index.name,
+  name: index.name,
+  terms: index.terms.map(canonicalTerm),
+  unique: index.unique,
+  where: index.where === null ? null : true,
+});
+
+const canonicalTable = (
+  table: DatabaseTable,
+  tables: ReadonlyMap<string, DatabaseTable>,
+  diagnostics: MigrationDiagnostic[],
+): DatabaseTable => {
+  const identity = { name: table.name, schema: table.identity.schema ?? defaultNamespace };
+  const keyColumns = new Set(primaryKeyColumns(table) ?? []);
+  const indexes = (table.indexes ?? [])
+    .map(canonicalIndex)
+    .toSorted((left, right) => byCodePoint(left.name, right.name));
+  return {
+    columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
+    constraints: physicalSet(table, tables, diagnostics).map((item) =>
+      item.kind === "Check"
+        ? { kind: "Check", properties: { name: item.properties["name"]! } }
+        : item,
+    ),
+    identity,
+    ...(indexes.length ? { indexes } : {}),
+    name: table.name,
+    options: {},
+  };
+};
+
+const canonicalView = (view: DatabaseView): DatabaseView => ({
+  identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
+  name: view.name,
+  query: null,
+});
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/**
+ * The canonical form of a PostgreSQL model, which keeps only the facts the catalog states
+ * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
+ *
+ * - namespaces as declared, sorted by name;
+ * - tables sorted by identity, with columns in order and their data types;
+ * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
+ *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
+ *   without the type's defaults) and `Generated` (storage only);
+ * - the physical constraint set as table constraints sorted by resolved name, with `Check`
+ *   reduced to its name;
+ * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
+ *   order, nulls and collation, and `where` reduced to `true` or `null`;
+ * - views reduced to their identity and name, with `query: null`.
+ *
+ * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
+ * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
+ * `MigrationPlanError`. Canonical models are for comparison only.
+ */
+export const canonicalDatabaseSchema = (
+  model: DatabaseSchema,
+): Effect.Effect<DatabaseSchema, EncodeError | MigrationPlanError> =>
+  Effect.gen(function* () {
+    if (!Array.isArray(model.namespaces)) {
+      return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    if (model.triggers?.length) {
+      return yield* refuse(
+        "Database model contains triggers, which the PostgreSQL model does not support",
+      );
+    }
+    if (!Array.isArray(model.tables)) {
+      return yield* refuse("Database model contains malformed tables");
+    }
+    if (model.views !== undefined && !Array.isArray(model.views)) {
+      return yield* refuse("Database model contains malformed views");
+    }
+    const declared = new Set(model.namespaces.map((namespace) => namespace.name));
+    if (!declared.has(defaultNamespace)) {
+      return yield* refuse(
+        `A PostgreSQL database model declares the predefined ${defaultNamespace} namespace`,
+      );
+    }
+    yield* Effect.forEach(model.namespaces, namespaceStatement);
+    yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
+    yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
+    const tables = tablesByKey(model);
+    const diagnostics: MigrationDiagnostic[] = [];
+    const canonicalTables = model.tables
+      .map((table) => canonicalTable(table, tables, diagnostics))
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    if (diagnostics.length) {
+      return yield* Effect.fail(new MigrationPlanError({ diagnostics }));
+    }
+    const views = (model.views ?? [])
+      .map(canonicalView)
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
+      byCodePoint(left.name, right.name),
+    );
+    return {
+      namespaces,
+      tables: canonicalTables,
+      ...(views.length ? { views } : {}),
+    };
+  });

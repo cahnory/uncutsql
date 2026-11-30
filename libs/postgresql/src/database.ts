@@ -17,12 +17,7 @@ import type {
 
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
-import type {
-  ColumnConstraint,
-  ColumnDefinition,
-  CreateTable,
-  TableConstraint,
-} from "./codecs/create-table/types.ts";
+import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { schema } from "./grammar.ts";
@@ -30,23 +25,22 @@ import { trivia } from "./lexer/trivia.ts";
 import {
   collateKind,
   columnConstraintModel,
-  columnConstraintSyntax,
   constraintNames,
   tableConstraintModel,
-  tableConstraintSyntax,
 } from "./model/constraints.ts";
-import { fromDataType, toDataType } from "./model/data-type.ts";
+import { toDataType } from "./model/data-type.ts";
 import {
   defaultNamespace,
   maxNameBytes,
   namespaceModel,
   nameTooLong,
   predefinedNamespaces,
-  predefinedOption,
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel, indexSyntax } from "./model/indexes.ts";
+import { indexModel } from "./model/indexes.ts";
+import { namespaceStatement } from "./model/namespaces.ts";
+import { tableStatements } from "./model/tables.ts";
 import { viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -300,127 +294,6 @@ export const toDatabaseSchema = (
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const namespaceStatement = (
-  namespace: DatabaseNamespace,
-): Effect.Effect<readonly CreateSchema[], EncodeError> => {
-  const options = isRecord(namespace.options) ? Object.entries(namespace.options) : undefined;
-  if (
-    !isRecord(namespace.identity) ||
-    namespace.identity.catalog !== undefined ||
-    namespace.identity.name !== namespace.name ||
-    typeof namespace.name !== "string" ||
-    options === undefined ||
-    options.some(([key, value]) => key !== predefinedOption || value !== true)
-  ) {
-    return refuse(
-      "Database model contains a namespace with a catalog, option or identity unsupported by PostgreSQL",
-    );
-  }
-  const predefined = options.length > 0;
-  if (predefined !== predefinedNamespaces.includes(namespace.name)) {
-    return refuse(
-      predefined
-        ? `Namespace ${namespace.name} is marked predefined, but only ${predefinedNamespaces.join(", ")} exists in every database`
-        : `Namespace ${namespace.name} exists in every database and must be marked ${predefinedOption}`,
-    );
-  }
-  return Effect.succeed(
-    predefined ? [] : [{ _tag: "CreateSchema", ifNotExists: false, name: namespace.name }],
-  );
-};
-
-const columnSyntax = (column: DatabaseColumn): Effect.Effect<ColumnDefinition, EncodeError> =>
-  Effect.gen(function* () {
-    if (!isRecord(column) || column.key !== column.name || typeof column.name !== "string") {
-      return yield* refuse("Database model contains a column key that differs from its name");
-    }
-    const type = fromDataType(column.dataType);
-    if (Result.isFailure(type)) {
-      return yield* refuse(`Column ${column.name}: ${type.failure.message}`);
-    }
-    const constraints = Array.isArray(column.constraints) ? column.constraints : [];
-    const collations = constraints.filter((item) => item?.kind === collateKind);
-    const collation = collations[0]?.properties["collation"];
-    if (
-      collations.length > 1 ||
-      (collations.length === 1 &&
-        (typeof collation !== "string" || Object.keys(collations[0]!.properties).length !== 1))
-    ) {
-      return yield* refuse(`Column ${column.name} has an unsupported Collate constraint`);
-    }
-    const others: ColumnConstraint[] = yield* Effect.forEach(
-      constraints.filter((item) => item?.kind !== collateKind),
-      columnConstraintSyntax,
-    );
-    return {
-      _tag: "ColumnDefinition" as const,
-      ...(typeof collation === "string" ? { collation } : {}),
-      constraints: others,
-      name: column.name,
-      type: type.success,
-    };
-  });
-
-const tableSyntax = (
-  table: DatabaseTable,
-  declared: ReadonlySet<string>,
-): Effect.Effect<CreateTable, EncodeError> =>
-  Effect.gen(function* () {
-    const identity = isRecord(table.identity) ? table.identity : undefined;
-    if (
-      identity === undefined ||
-      identity.catalog !== undefined ||
-      typeof identity.schema !== "string" ||
-      identity.name !== table.name ||
-      typeof table.name !== "string"
-    ) {
-      return yield* refuse(
-        "Database model contains a table identity unsupported by PostgreSQL: no catalog, a schema and a name equal to the table name",
-      );
-    }
-    if (!declared.has(identity.schema)) {
-      return yield* refuse(
-        `Table ${identity.schema}.${identity.name} is in an undeclared namespace ${identity.schema}`,
-      );
-    }
-    if (!isRecord(table.options) || Object.keys(table.options).length) {
-      return yield* refuse(
-        `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
-      );
-    }
-    const columns = yield* Effect.forEach(table.columns ?? [], columnSyntax);
-    const constraints: TableConstraint[] = yield* Effect.forEach(
-      table.constraints ?? [],
-      tableConstraintSyntax,
-    );
-    return {
-      _tag: "CreateTable" as const,
-      elements: [...columns, ...constraints],
-      ifNotExists: false,
-      name: table.name,
-      schema: identity.schema,
-    };
-  });
-
-/** The statements of a table: `CREATE TABLE`, then each of its indexes in order. */
-const tableStatements = (
-  table: DatabaseTable,
-  declared: ReadonlySet<string>,
-): Effect.Effect<readonly Statement[], EncodeError> =>
-  Effect.gen(function* () {
-    const created = yield* tableSyntax(table, declared);
-    if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
-      return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
-    }
-    const items = yield* Effect.forEach(table.indexes ?? [], (index) =>
-      indexSyntax(index, created.schema!, created.name),
-    );
-    return [created, ...items];
-  });
 
 /**
  * Whether two models are equal, with namespaces compared as a set and tables in order. An empty
