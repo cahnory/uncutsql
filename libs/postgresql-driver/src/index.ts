@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
 
+import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   ExecutionResult,
@@ -206,33 +207,11 @@ const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const baseline = migrations[0]?.baselineCheckpoint !== undefined ? migrations[0] : undefined;
-    const checkpointId = start?.id ?? 0;
-    const firstUpId = baseline?.id ?? checkpointId + 1;
-    const offset = down ? Math.max(0, checkpointId - 1) : firstUpId - 1;
-    const lastId = offset + migrations.length;
-    if (
-      (baseline &&
-        (down ||
-          (start?.id ?? 0) !== 0 ||
-          !Number.isSafeInteger(baseline.id) ||
-          baseline.id < 2 ||
-          !/^[a-f0-9]{64}$/.test(baseline.baselineCheckpoint!))) ||
-      (down &&
-        start &&
-        (migrations.length !== (start.id ? 1 : 0) ||
-          (start.id > 0 && migrations[0]?.sha256 !== start.sha256))) ||
-      migrations.some(
-        (migration, index) =>
-          (index > 0 && migration.baselineCheckpoint !== undefined) ||
-          migration.id !== offset + index + 1 ||
-          !migration.sql.trim() ||
-          migration.sql.includes("\0") ||
-          digest(migration.sql) !== migration.sha256,
-      )
-    ) {
+    const run = migrationRun(direction, migrations, start, digest);
+    if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
+    const { lastId } = run;
     // Lazily canonicalized: only verification against `desired` needs it.
     let canonicalDesired: DatabaseSchema | undefined;
     const verifyDesired = (actual: DatabaseSchema) =>
@@ -272,17 +251,11 @@ const runMigrations = <V extends Error, RV>(
                   `SELECT pg_advisory_xact_lock(${lockKey})`,
                 );
                 const history = yield* readHistory(session, down, true);
-                const applied = migrations[history.lastId - offset - 1];
-                const expected =
-                  start && history.lastId === start.id
-                    ? start.sha256
-                    : history.lastId === 0
-                      ? null
-                      : (applied?.baselineCheckpoint ?? applied?.sha256);
                 if (
-                  expected !== history.sha256 ||
-                  history.lastId < (start?.id ?? 0) ||
-                  (down && start && history.lastId !== start.id)
+                  !continuesRun(run, migrations, start, {
+                    id: history.lastId,
+                    sha256: history.sha256,
+                  })
                 ) {
                   return yield* fail(
                     "Database checkpoint is not a matching prefix of the supplied migrations",
@@ -301,10 +274,7 @@ const runMigrations = <V extends Error, RV>(
                   history.tip,
                   "the last applied migration",
                 );
-                const next =
-                  baseline && history.lastId === 0
-                    ? baseline
-                    : migrations[history.lastId - offset - (down ? 1 : 0)];
+                const next = nextMigration(run, migrations, history.lastId);
                 if (!next) {
                   if (!down) {
                     yield* verifyDesired(actual.model);

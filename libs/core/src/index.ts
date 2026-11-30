@@ -7,8 +7,10 @@ export type {
   ExecutionResult,
   MigrationCheckpoint,
   MigrationExecutor,
+  MigrationRun,
   MigrationSource,
 } from "./executor.ts";
+export { continuesRun, migrationRun, nextMigration } from "./executor.ts";
 
 export * from "./decisions.ts";
 export * from "./language-service.ts";

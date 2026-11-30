@@ -55,3 +55,88 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
   /** Undo only the most recently applied migration. */
   readonly rollback?: MigrationExecutor<E, R>["apply"];
 }
+
+/** The positions a run of migration files covers. */
+export interface MigrationRun {
+  /** A root baseline: the first file, when it carries `baselineCheckpoint`. */
+  readonly baseline?: MigrationSource;
+  readonly direction: "up" | "down";
+  readonly lastId: number;
+  /** The ID before the first file. */
+  readonly offset: number;
+}
+
+const checksumPattern = /^[a-f0-9]{64}$/;
+
+/** The run, or `undefined` when IDs, baseline, checkpoint, SQL or checksums are invalid. */
+export const migrationRun = (
+  direction: "up" | "down",
+  migrations: readonly MigrationSource[],
+  checkpoint: MigrationCheckpoint | undefined,
+  sha256: (sql: string) => string,
+): MigrationRun | undefined => {
+  const down = direction === "down";
+  const baseline = migrations[0]?.baselineCheckpoint !== undefined ? migrations[0] : undefined;
+  const checkpointId = checkpoint?.id ?? 0;
+  const firstUpId = baseline?.id ?? checkpointId + 1;
+  const offset = down ? Math.max(0, checkpointId - 1) : firstUpId - 1;
+  const invalid =
+    (baseline !== undefined &&
+      (down ||
+        checkpointId !== 0 ||
+        !Number.isSafeInteger(baseline.id) ||
+        baseline.id < 2 ||
+        !checksumPattern.test(baseline.baselineCheckpoint!))) ||
+    (down &&
+      checkpoint !== undefined &&
+      (migrations.length !== (checkpoint.id ? 1 : 0) ||
+        (checkpoint.id > 0 && migrations[0]?.sha256 !== checkpoint.sha256))) ||
+    migrations.some(
+      (migration, index) =>
+        (index > 0 && migration.baselineCheckpoint !== undefined) ||
+        migration.id !== offset + index + 1 ||
+        !migration.sql.trim() ||
+        migration.sql.includes("\0") ||
+        sha256(migration.sql) !== migration.sha256,
+    );
+  if (invalid) {
+    return undefined;
+  }
+  return {
+    ...(baseline ? { baseline } : {}),
+    direction,
+    lastId: offset + migrations.length,
+    offset,
+  };
+};
+
+/** Whether the history tip read under the write transaction is a matching prefix of the run. */
+export const continuesRun = (
+  run: MigrationRun,
+  migrations: readonly MigrationSource[],
+  checkpoint: MigrationCheckpoint | undefined,
+  tip: MigrationCheckpoint,
+): boolean => {
+  const applied = migrations[tip.id - run.offset - 1];
+  const expected =
+    checkpoint && tip.id === checkpoint.id
+      ? checkpoint.sha256
+      : tip.id === 0
+        ? null
+        : (applied?.baselineCheckpoint ?? applied?.sha256);
+  return !(
+    expected !== tip.sha256 ||
+    tip.id < (checkpoint?.id ?? 0) ||
+    (run.direction === "down" && checkpoint !== undefined && tip.id !== checkpoint.id)
+  );
+};
+
+/** The file to execute after the tip, or `undefined` when the run is complete. */
+export const nextMigration = (
+  run: MigrationRun,
+  migrations: readonly MigrationSource[],
+  tipId: number,
+): MigrationSource | undefined =>
+  run.baseline && tipId === 0
+    ? run.baseline
+    : migrations[tipId - run.offset - (run.direction === "down" ? 1 : 0)];

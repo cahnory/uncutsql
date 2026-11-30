@@ -9,6 +9,11 @@ pnpm --filter @uncutsql/codec check
 pnpm --filter @uncutsql/codec build
 ```
 
+`memoizeByPrecedence(build)` returns a function that builds one codec per
+precedence and then reuses it, for precedence-climbing grammars. Each call creates
+its own memo: create it inside the factory that assembles the grammar, never at
+module level, so every assembly owns its codecs.
+
 ## Roadmap
 
 No codec changes are currently scheduled for the view or trigger milestones.

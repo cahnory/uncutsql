@@ -3,4 +3,5 @@ export type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } fro
 export * from "./combinators.ts";
 export { document } from "./document.ts";
 export type { Parsed } from "./document.ts";
+export { memoizeByPrecedence } from "./memo.ts";
 export { observe } from "./observe.ts";

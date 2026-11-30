@@ -1,6 +1,13 @@
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, mergeErrors, optional, parseError } from "@uncutsql/codec";
+import {
+  EncodeError,
+  make,
+  memoizeByPrecedence,
+  mergeErrors,
+  optional,
+  parseError,
+} from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../operators/trivia.ts";
@@ -15,7 +22,6 @@ import type {
   InfixExpressionMembers,
   TaggedExpressionMembers,
 } from "./members.ts";
-import { memoizeByPrecedence } from "./operators.ts";
 import type { ExpressionAt, ExpressionNode } from "./types.ts";
 
 export interface ExpressionRules<Self extends ExpressionNode> {

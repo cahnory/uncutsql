@@ -578,3 +578,23 @@ The parse and synthetic speed-ups since DIA-01 date from DIA-02 (expression and 
 The exports re-exported unchanged from the gate's `index.ts` also changed where their modules changed. The README already recorded `TriggerAction`/`CreateTrigger` (DIA-03-4), `SqliteGrammarRules` (DIA-03-6), the expression family (DIA-03-7), the constraints and CREATE TABLE factories (DIA-03-8), the query and INDEX/VIEW/TRIGGER factories and `SqliteStatementSources` (DIA-03-9), and `statementBodyRule` (DIA-03-11-b). One entry was missing and is added: `SqliteGrammar` has a third type parameter, `TableMembers` (defaulted), and new required `tableConstraints` (DIA-03-2) and `statements` (DIA-03-11-b) fields, which hand-built grammar values must provide. The type parameters added by DIA-03-1 (`Self` on the statement types, `SqliteSchemaStatements` and `SqliteStatementSources`) and DIA-03-2 (`TableMembers` on `SqliteGrammarOverrides`, `DerivedSqliteGrammarOverrides` and `SqliteTableDefinition`) all have defaults that reproduce the gate types, so they need no entry.
 
 **Outcome: DIA-03 is closed.** Every threshold passes, the regressions (assembly median, three small format medians) are explained, and every breaking change of the published entry points is in the README.
+
+## DIA-08: shared components and conformance suite
+
+Slices of [ADR 0008](adr-0008-shared-components-and-conformance-suite.md) Decision 5.
+
+### DIA-08-2: precedence memo and migration-run validation
+
+**Precedence memo.** `memoizeByPrecedence` is defined once in `libs/codec/src/memo.ts` and exported from `@uncutsql/codec`. The copies in `libs/sqlite/src/codecs/expression/operators.ts` and `libs/postgresql/src/codecs/expression/precedence.ts` are deleted; `binary-expression.ts`, `expression-rule.ts` (SQLite) and `expression-family.ts` (PostgreSQL) import it from codec. Neither dialect exported it publicly, so nothing breaks.
+
+**Migration-run validation.** `libs/core/src/executor.ts` adds `MigrationRun`, `migrationRun`, `continuesRun` and `nextMigration` with the ADR 0008 Decision 2 signatures. Their bodies are the checks both drivers' `runMigrations` duplicated (IDs, baseline and checksums; the history tip under the write transaction; the next file). Both drivers call them and keep their error types, messages, reserved-name checks and database access. Each passes its `node:crypto` SHA-256 function, so core has no Node import.
+
+**Tests.** `libs/codec/tests/memo.test.ts` (one build per precedence; separate memos are distinct) and `libs/core/tests/executor.test.ts` (a baseline after a checkpoint, down without its checkpoint, a gap in IDs, empty or NUL SQL, a checksum mismatch, a tip behind the checkpoint, next-file selection up and down). Driver tests pass unchanged, PostgreSQL natively (92 tests, none skipped).
+
+**Type cost.** Command as in DIA-03-12: `npx tsc --noEmit -p libs/sqlite/tsconfig.json --extendedDiagnostics`.
+
+| Project       | DIA-03-12 | Before this slice (HEAD `1c80167`) |  After | Δ vs before |
+| ------------- | --------: | ---------------------------------: | -----: | ----------: |
+| `libs/sqlite` |    93,661 |                             94,153 | 94,153 |           0 |
+
+Types are 47,246 before and after; check time 0.97–1.00 s. The +492 since DIA-03-12 predates this slice: it comes from the commits that touched `libs/sqlite` afterwards (namespaces in the schema model, the core language-service contract). The "before" figure was measured in the same session by temporarily restoring the local SQLite memo. `libs/postgresql` (`-p libs/postgresql/tsconfig.json`) measures 54,086 instantiations and 37,866 types after the slice; DIA-03 recorded no PostgreSQL figure.

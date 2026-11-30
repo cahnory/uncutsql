@@ -48,6 +48,21 @@ core comparison in the application. An executor owns connections, physical
 transactions and applied-history recording. It is selected independently from the
 syntax dialect; core itself has no database driver or filesystem dependency.
 
+Executors share the dialect-neutral checks of a migration run:
+
+- `migrationRun(direction, migrations, checkpoint, sha256)` returns the
+  `MigrationRun` (direction, the ID before the first file, the last ID and any
+  root baseline), or `undefined` when IDs are not consecutive from the checkpoint,
+  a baseline is misplaced or malformed, a rollback does not match its checkpoint,
+  SQL is empty or contains NUL, or a checksum differs. The executor passes its own
+  SHA-256 function.
+- `continuesRun(run, migrations, checkpoint, tip)` tells whether the history tip
+  read under the write transaction is a matching prefix of the run.
+- `nextMigration(run, migrations, tipId)` returns the file to execute next, or
+  `undefined` when the run is complete.
+
+Error messages and everything that touches the database stay in the executor.
+
 ## Semantic schema resolution
 
 A dialect may implement `resolveSemanticSchema(schema)` to derive a

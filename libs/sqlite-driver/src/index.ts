@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { Data, Effect } from "effect";
 
-import { decodeDatabaseSchema } from "@uncutsql/core";
+import { continuesRun, decodeDatabaseSchema, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   ExecutionResult,
@@ -243,35 +243,13 @@ const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const baseline = migrations[0]?.baselineCheckpoint !== undefined ? migrations[0] : undefined;
-    const checkpointId = start?.id ?? 0;
-    const firstUpId = baseline?.id ?? checkpointId + 1;
-    const offset = down ? Math.max(0, checkpointId - 1) : firstUpId - 1;
-    const lastId = offset + migrations.length;
-    if (
-      (baseline &&
-        (down ||
-          (start?.id ?? 0) !== 0 ||
-          !Number.isSafeInteger(baseline.id) ||
-          baseline.id < 2 ||
-          !/^[a-f0-9]{64}$/.test(baseline.baselineCheckpoint!))) ||
-      (down &&
-        start &&
-        (migrations.length !== (start.id ? 1 : 0) ||
-          (start.id > 0 && migrations[0]?.sha256 !== start.sha256))) ||
-      migrations.some(
-        (migration, index) =>
-          (index > 0 && migration.baselineCheckpoint !== undefined) ||
-          migration.id !== offset + index + 1 ||
-          !migration.sql.trim() ||
-          migration.sql.includes("\0") ||
-          digest(migration.sql) !== migration.sha256,
-      )
-    ) {
+    const run = migrationRun(direction, migrations, start, digest);
+    if (!run) {
       return yield* Effect.fail(
         new SqliteExecutionError({ message: "Invalid migration IDs, SQL or checksums" }),
       );
     }
+    const { lastId } = run;
     const appliedIds: number[] = [];
     let currentId: number | undefined;
     return yield* Effect.acquireUseRelease(
@@ -297,17 +275,11 @@ const runMigrations = <V extends Error, RV>(
               () =>
                 Effect.gen(function* () {
                   const history = yield* readHistory(database, down);
-                  const applied = migrations[history.lastId - offset - 1];
-                  const expected =
-                    start && history.lastId === start.id
-                      ? start.sha256
-                      : history.lastId === 0
-                        ? null
-                        : (applied?.baselineCheckpoint ?? applied?.sha256);
                   if (
-                    expected !== history.sha256 ||
-                    history.lastId < (start?.id ?? 0) ||
-                    (down && start && history.lastId !== start.id)
+                    !continuesRun(run, migrations, start, {
+                      id: history.lastId,
+                      sha256: history.sha256,
+                    })
                   ) {
                     return yield* Effect.fail(
                       new SqliteExecutionError({
@@ -326,10 +298,7 @@ const runMigrations = <V extends Error, RV>(
                     );
                   }
                   yield* verifySchema(actual, history.snapshot, "applied");
-                  const next =
-                    baseline && history.lastId === 0
-                      ? baseline
-                      : migrations[history.lastId - offset - (down ? 1 : 0)];
+                  const next = nextMigration(run, migrations, history.lastId);
                   if (!next) {
                     if (!down) {
                       yield* verifySchema(actual, desired, "desired");

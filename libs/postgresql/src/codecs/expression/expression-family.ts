@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, mergeErrors, parseError } from "@uncutsql/codec";
+import { EncodeError, make, memoizeByPrecedence, mergeErrors, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
@@ -13,7 +13,7 @@ import type {
   InfixContinuation,
   TaggedExpressionMembers,
 } from "./members.ts";
-import { memoizeByPrecedence, nonAssociative } from "./precedence.ts";
+import { nonAssociative } from "./precedence.ts";
 import type { ExpressionNode } from "./types.ts";
 
 export interface ExpressionRules<Self extends ExpressionNode> {

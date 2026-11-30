@@ -1,5 +1,3 @@
-import type { Codec } from "@uncutsql/codec";
-
 /**
  * PostgreSQL's operator precedence (`gram.y`, and the table in the documentation, section 4.1.6),
  * as one table that drives both parsing and printing. A larger number binds tighter. `subscript`
@@ -66,22 +64,3 @@ export const nonAssociative: ReadonlySet<number> = new Set([
 /** The precedence an infix node's left operand is written at. */
 export const leftOperand = (binding: number): number =>
   nonAssociative.has(binding) ? binding + 1 : binding;
-
-/**
- * Builds one codec per precedence and reuses it. The memo belongs to the caller, so each
- * expression instance keeps its own codecs.
- */
-export const memoizeByPrecedence = <A>(
-  build: (minimum: number) => Codec<A>,
-): ((minimum: number) => Codec<A>) => {
-  const memo = new Map<number, Codec<A>>();
-  return (minimum) => {
-    const known = memo.get(minimum);
-    if (known !== undefined) {
-      return known;
-    }
-    const codec = build(minimum);
-    memo.set(minimum, codec);
-    return codec;
-  };
-};

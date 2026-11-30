@@ -1,9 +1,9 @@
 import { Effect } from "effect";
 
-import { commit, read } from "@uncutsql/codec";
+import { commit, memoizeByPrecedence, read } from "@uncutsql/codec";
 
 import type { InfixForm } from "./members.ts";
-import { binaryOperator, binaryPrecedence, memoizeByPrecedence } from "./operators.ts";
+import { binaryOperator, binaryPrecedence } from "./operators.ts";
 import type { BinaryOperator } from "./operators.ts";
 import type { BinaryExpression, ExpressionAt } from "./types.ts";
 
