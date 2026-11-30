@@ -51,7 +51,7 @@ test("the root entry point imports through its package name and exports the triv
   assert.equal(typeof root.skipMysqlTrivia, "function");
 });
 
-test("the root entry point exports the grammar and no dialect record", async () => {
+test("the root entry point exports the grammar and the dialect record", async () => {
   const root = await import("@uncutsql/mysql");
   assert.deepEqual(Object.keys(root).sort(), [
     "MigrationPlanError",
@@ -65,6 +65,7 @@ test("the root entry point exports the grammar and no dialect record", async () 
     "createTable",
     "createView",
     "derivedNameCollisions",
+    "dialect",
     "encodeMigration",
     "expression",
     "foreignKeyName",
@@ -84,7 +85,24 @@ test("the root entry point exports the grammar and no dialect record", async () 
     "toDatabaseSchema",
     "trivia",
   ]);
-  assert.equal("dialect" in root, false);
+  // ADR 0010 Decision 6: no emptyDatabaseSchema and no resolveSemanticSchema.
+  const { dialect } = root;
+  assert.deepEqual(Object.keys(dialect).sort(), [
+    "combineSchemas",
+    "encodeMigration",
+    "format",
+    "lowerMigration",
+    "name",
+    "parse",
+    "supportsDropGuards",
+    "toDatabaseSchema",
+  ]);
+  assert.equal(dialect.name, "mysql");
+  assert.equal(dialect.supportsDropGuards, true);
+  assert.equal(dialect.lowerMigration, root.lowerMigration);
+  assert.equal(dialect.encodeMigration, root.encodeMigration);
+  assert.equal(dialect.toDatabaseSchema, root.toDatabaseSchema);
+  assert.deepEqual(dialect.combineSchemas!([[1], [2, 3]] as never), [1, 2, 3]);
 });
 
 test("the tokens entry point imports through its subpath", async () => {

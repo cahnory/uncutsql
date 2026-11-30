@@ -4,8 +4,8 @@ Bidirectional MySQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 
 **Scope.** The schema subset of MySQL 8.4 LTS, as decided in
 [ADR 0009](../../docs/adr-0009-mysql-schema-subset.md). This package has no database-driver
-dependency. The `dialect` record is not exported yet: it is added with the lowering ADR, because the
-CLI would otherwise load a dialect that cannot produce a migration.
+dependency. It exports the `dialect` record of
+[ADR 0010](../../docs/adr-0010-mysql-migrations-and-driver.md) (see [Dialect record](#dialect-record)).
 
 The schema subset of ADR 0009 is complete. The package provides the trivia codec and the lexical layer of
 [ADR 0009, Decision 3](../../docs/adr-0009-mysql-schema-subset.md) in `@uncutsql/mysql/tokens`.
@@ -101,8 +101,19 @@ Decision 10.
       A lost pair gives `UnresolvedCharset`, another table option `UnsupportedTableOption`, and
       a narrowing charset `TypeConversion`
       ([record](../../docs/dialects-poc.md#dia-10-17-charset-and-collation-changes)).
-- [ ] 4. Constraints (`CHECK`, foreign key and primary key changes, still
-      `UnsupportedAlteration`), drop guards and the `dialect` export.
+- [x] 4. DIA-10-18, constraints, drop guards and the `dialect` export: primary-key, `CHECK` and
+      foreign-key changes follow the physical constraint set, with foreign keys dropped in
+      phase 4 and added in phase 9, renumbered and renamed names recreated with
+      `ConstraintRecreated`, and `IncompatibleForeignKey`. Drop guards are the first
+      statements. `UnsupportedAlteration` is gone, and the package exports `dialect`
+      ([record](../../docs/dialects-poc.md#dia-10-18-constraints-drop-guards-and-the-dialect-record)).
+
+## Dialect record
+
+`dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
+document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
+`encodeMigration` and `supportsDropGuards: true`. It has no `emptyDatabaseSchema`, so the CLI's
+default empty baseline applies, and no `resolveSemanticSchema`.
 
 ## Migration script format
 
@@ -110,8 +121,26 @@ An empty plan is `""`. Otherwise the script is:
 
 1. the line `-- MySQL commits each statement: a failed apply keeps the statements before it and
    resumes at the failed one.`;
-2. one `-- WARNING: …` line per warning;
+2. one `-- WARNING: …` line per warning (`TableDataLoss`, `ColumnDataLoss`, `TypeConversion`,
+   `RowsMayFail`, `AutoIncrementValues`, `ConstraintRecreated`);
 3. one statement per line, each ending with `;`.
+
+Statements come in the phase order of ADR 0010 Decision 2, in these forms:
+
+- drop guards, first: `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` for a
+  table, `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (col IS NULL)` for a column,
+  with `n` counted from 1 per script. A guard fails with `Check constraint '…' is violated` on a
+  row or a non-NULL value, before any other statement; the drop that follows removes it;
+- `CREATE DATABASE`, `ALTER DATABASE name CHARACTER SET = x COLLATE = y`, `DROP DATABASE`;
+- `DROP VIEW a, b` and `CREATE VIEW`;
+- `DROP TABLE a, b` (children first) and `RENAME TABLE a TO b, …`;
+- `CREATE TABLE` with every `CHECK` and foreign key named and every supporting index explicit;
+- `ALTER TABLE t …`, one per table and phase: `DROP FOREIGN KEY` (phase 4), `ADD CONSTRAINT …
+  FOREIGN KEY` (phase 9), and otherwise `DROP CHECK`, `DROP INDEX`, `RENAME INDEX`,
+  `DROP PRIMARY KEY`, `DROP COLUMN`, `RENAME COLUMN`, `ADD COLUMN`, `MODIFY COLUMN`,
+  `CHANGE COLUMN`, `ALTER COLUMN … SET DEFAULT` / `DROP DEFAULT`, `ADD PRIMARY KEY`,
+  `ADD [UNIQUE] KEY`, `ADD CONSTRAINT … CHECK` and `DEFAULT CHARACTER SET = x COLLATE = y`, in
+  that order.
 
 Names are bare or in backticks, never in `"`. The script has no transaction control, `SET`,
 `USE`, `LOCK TABLES`, `DELIMITER`, version comment or optimizer hint.

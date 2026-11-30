@@ -1,0 +1,1 @@
+[{ "code": "IncompatibleForeignKey", "column": "p_id", "table": { "name": "c" } }]

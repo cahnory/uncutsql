@@ -16,7 +16,6 @@ import {
   modelConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import type { Dialect } from "@uncutsql/core";
 import { schemas } from "@uncutsql/mysql/conformance";
 
 import { castTypeNames } from "../src/codecs/expression/cast-type.ts";
@@ -28,8 +27,7 @@ import {
 import { keywordFunctions, typedLiteralTypes } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import { mysqlGrammar } from "../src/grammar.ts";
-import { fromDatabaseSchema, grammar, schema, toDatabaseSchema } from "../src/index.ts";
-import type { Statement } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, grammar, schema } from "../src/index.ts";
 import { mysqlLexicon, nonReservedKeywords, reservedKeywords, trivia } from "../src/tokens.ts";
 
 // ---------------------------------------------------------------------------
@@ -514,20 +512,7 @@ test("two grammar instances are independent, frozen and leave shared state untou
 });
 
 // ---------------------------------------------------------------------------
-// Model conformance with a test-local dialect record (Decision 8). Lowering does not exist yet,
-// so the record is not exported and its migration functions fail; the suite never calls them.
-
-const schemaDocument = document(schema, trivia);
-const notLowered = () => Effect.fail(new Error("MySQL lowering is not implemented"));
-
-const dialect: Dialect<readonly Statement[], never, Error> = {
-  encodeMigration: notLowered,
-  format: schemaDocument.encode,
-  lowerMigration: notLowered,
-  name: "mysql",
-  parse: schemaDocument.decode,
-  toDatabaseSchema,
-};
+// Model conformance with the exported dialect record (ADR 0010 Decision 6).
 
 modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
 

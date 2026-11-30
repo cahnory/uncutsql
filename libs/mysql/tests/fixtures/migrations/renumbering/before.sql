@@ -1,0 +1,9 @@
+CREATE TABLE p (id INT PRIMARY KEY);
+CREATE TABLE t (
+  a INT CHECK (a > 0),
+  b INT CHECK (b > 0),
+  x INT,
+  y INT,
+  FOREIGN KEY (x) REFERENCES p (id),
+  FOREIGN KEY (y) REFERENCES p (id)
+);

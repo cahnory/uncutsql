@@ -1,7 +1,6 @@
-// Lowering and encoding of ADR 0010 slice 2 (Decisions 1 to 3): one `unsupported/<case>` fixture
-// per diagnostic code of the slice, the order of the phases it exercises, the empty plan, the
-// script format and the golden scripts of the pair cases. Their native execution lives in
-// `native.test.ts`.
+// Lowering and encoding of ADR 0010 (Decisions 1 to 4): one `unsupported/<case>` fixture per
+// diagnostic code, the order of the phases, drop guards, the empty plan, the script format and
+// the golden scripts of the pair cases. Their native execution lives in `native.test.ts`.
 import assert from "node:assert/strict";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -62,7 +61,7 @@ const assertOrder = (text: string, prefixes: readonly string[]) => {
 };
 
 // ---------------------------------------------------------------------------
-// Unsupported changes: one fixture per diagnostic code of the slice.
+// Unsupported changes: one fixture per diagnostic code.
 
 const cases = globSync("*/expected.json", { cwd: unsupported })
   .map((file) => file.slice(0, -"/expected.json".length))
@@ -73,15 +72,14 @@ const expectedOf = (name: string) =>
     readonly code: MigrationDiagnosticCode;
   }[];
 
-/** The codes lowering reports so far; the others come with constraint alterations. */
-const sliceCodes: readonly MigrationDiagnosticCode[] = [
+const allCodes: readonly MigrationDiagnosticCode[] = [
   "DanglingColumnReference",
   "DerivedNameCollision",
   "DerivedNameTooLong",
+  "IncompatibleForeignKey",
   "ReservedName",
   "RetainedForeignKey",
   "UnresolvedCharset",
-  "UnsupportedAlteration",
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",
   "UnsupportedTableOption",
@@ -90,9 +88,9 @@ const sliceCodes: readonly MigrationDiagnosticCode[] = [
   "ViewReferencesMissingRelation",
 ];
 
-test("every diagnostic code of the slice has an unsupported fixture", () => {
+test("every diagnostic code has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
-  assert.deepEqual([...codes].toSorted(), [...sliceCodes].toSorted());
+  assert.deepEqual([...codes].toSorted(), [...allCodes].toSorted());
 });
 
 for (const name of cases) {
@@ -118,17 +116,27 @@ for (const name of cases) {
   });
 }
 
-test("drop guards are refused until slice 4 lowers them", () => {
-  const before = modelOf("CREATE TABLE t (a INT)");
-  const after = modelOf("");
-  const migration = upMigration(before, after, { t: { action: "drop_if_empty" } });
-  assert.ok(migration.dropGuards?.length);
-  const result = lower(migration, before, after);
-  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
-  assert.deepEqual(
-    result.failure.diagnostics.map((item) => item.code),
-    ["UnsupportedAlteration"],
+test("drop guards are the first statements, numbered per script", () => {
+  const text = migrationScript(
+    modelOf(`CREATE TABLE audit (a INT); CREATE TABLE person (id INT, note TEXT, x INT);
+      CREATE TABLE log (a INT)`),
+    modelOf("CREATE DATABASE app; CREATE TABLE person (id INT)"),
+    {
+      audit: { action: "drop_if_empty" },
+      log: { action: "drop" },
+      "person.note": { action: "drop_if_empty" },
+      "person.x": { action: "drop" },
+    },
   );
+  const statements = scriptStatements(text);
+  assert.deepEqual(statements.slice(0, 3), [
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+    "ALTER TABLE person ADD CONSTRAINT __uncutsql_guard_2 CHECK (note IS NULL)",
+    "CREATE DATABASE app",
+  ]);
+  // The guards vanish with the drops: no cleanup statement.
+  assert.equal(statements.filter((line) => line.includes("__uncutsql_guard_")).length, 2);
+  assert.ok(statements.includes("ALTER TABLE person DROP COLUMN note, DROP COLUMN x"), text);
 });
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {
@@ -421,18 +429,25 @@ const pairCases = globSync("*/expected.sql", { cwd: migrations })
   .map((file) => file.slice(0, -"/expected.sql".length))
   .toSorted();
 
-test("the pair cases cover whole objects, table renames and every column, index and charset alteration", () => {
+test("the pair cases cover whole objects, table renames and every column, index, charset and constraint alteration", () => {
   assert.deepEqual(pairCases, [
     "add-column",
     "change-column",
+    "check-changes",
+    "column-checks",
     "column-collation",
     "create-objects",
     "database-charset",
     "drop-column",
     "drop-objects",
+    "foreign-key-types",
+    "foreign-keys",
     "index-changes",
+    "primary-key",
     "rename-column",
+    "rename-derived",
     "rename-table",
+    "renumbering",
     "reorder-columns",
     "table-charset",
   ]);
@@ -701,7 +716,7 @@ test("DanglingColumnReference covers CHECKs, generated columns and key parts", (
   }
 });
 
-test("table renames keep foreign keys that follow the server's renames, and refuse renamed constraint names", () => {
+test("table renames keep foreign keys that follow the server's renames, and recreate rewritten names", () => {
   assert.deepEqual(
     scriptStatements(
       migrationScript(
@@ -715,12 +730,18 @@ test("table renames keep foreign keys that follow the server's renames, and refu
     ["RENAME TABLE p TO q"],
   );
   assert.deepEqual(
-    codesOf(
-      "CREATE TABLE p (id INT, CONSTRAINT p_chk_named CHECK (id < 9))",
-      "CREATE TABLE q (id INT, CONSTRAINT p_chk_named CHECK (id < 9))",
+    migrationScript(
+      modelOf("CREATE TABLE p (id INT, CONSTRAINT p_chk_named CHECK (id < 9))"),
+      modelOf("CREATE TABLE q (id INT, CONSTRAINT p_chk_named CHECK (id < 9))"),
       { p: { action: "rename", target: "q" } },
-    ),
-    ["UnsupportedAlteration"],
+    )
+      .split("\n")
+      .slice(1),
+    [
+      "-- WARNING: CHECK q_chk_named of q is recreated as p_chk_named, since MySQL cannot rename a constraint; its rows are checked again.",
+      "RENAME TABLE p TO q;",
+      "ALTER TABLE q DROP CHECK q_chk_named, ADD CONSTRAINT p_chk_named CHECK (id < 9);",
+    ],
   );
 });
 
@@ -770,18 +791,101 @@ test("an altered table with an option other than the charset keys is refused", (
   );
 });
 
-test("constraint and foreign-key type changes are still refused", () => {
-  for (const [beforeSql, afterSql] of [
+// ---------------------------------------------------------------------------
+// Constraints (slice 4).
+
+test("renumbered CHECKs and foreign keys are recreated with ConstraintRecreated", () => {
+  const text = sqlOf(
+    `CREATE TABLE p (id INT PRIMARY KEY);
+     CREATE TABLE t (a INT CHECK (a > 0), b INT CHECK (b > 0), x INT, y INT,
+       FOREIGN KEY (x) REFERENCES p (id), FOREIGN KEY (y) REFERENCES p (id))`,
+    `CREATE TABLE p (id INT PRIMARY KEY);
+     CREATE TABLE t (a INT, b INT CHECK (b > 0), x INT, y INT, FOREIGN KEY (y) REFERENCES p (id))`,
+  );
+  assert.deepEqual(
+    text.split("\n").filter((line) => line.startsWith("-- WARNING:")),
     [
-      "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a))",
-      "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a, b))",
+      "-- WARNING: CHECK t_chk_2 of t is recreated as t_chk_1, since MySQL cannot rename a constraint; its rows are checked again.",
+      "-- WARNING: Foreign key t_ibfk_2 of t is recreated as t_ibfk_1, since MySQL cannot rename a constraint; its rows are checked again.",
     ],
-    ["CREATE TABLE t (a INT, CHECK (a > 0))", "CREATE TABLE t (a INT)"],
+  );
+  // Phase 4 drops both foreign keys, phase 7 the checks and the unneeded index, phase 9 adds.
+  assertOrder(text, [
+    "ALTER TABLE t DROP FOREIGN KEY t_ibfk_1, DROP FOREIGN KEY t_ibfk_2",
+    "ALTER TABLE t DROP CHECK t_chk_1, DROP CHECK t_chk_2, DROP INDEX x",
+    "ALTER TABLE t ADD CONSTRAINT t_ibfk_1 FOREIGN KEY (y)",
+  ]);
+  // Removing the last unnamed CHECK shifts nothing.
+  assert.deepEqual(
+    scriptStatements(
+      sqlOf(
+        "CREATE TABLE t (a INT CHECK (a > 0), b INT CHECK (b > 0))",
+        "CREATE TABLE t (a INT CHECK (a > 0), b INT)",
+      ),
+    ),
+    ["ALTER TABLE t DROP CHECK t_chk_2"],
+  );
+});
+
+test("a CHECK that reads a renamed column is dropped and added around the rename", () => {
+  assert.deepEqual(
+    scriptStatements(
+      migrationScript(
+        modelOf("CREATE TABLE t (a INT, b INT, CHECK (a > 0), CONSTRAINT kb CHECK (b > 0))"),
+        modelOf("CREATE TABLE t (c INT, b INT, CHECK (c > 0), CONSTRAINT kb CHECK (b > 0))"),
+        { "t.a": { action: "rename", target: "c" } },
+      ),
+    ),
     [
-      "CREATE TABLE p (id INT PRIMARY KEY); CREATE TABLE c (p_id INT, FOREIGN KEY (p_id) REFERENCES p (id))",
-      "CREATE TABLE p (id INT PRIMARY KEY); CREATE TABLE c (p_id BIGINT, FOREIGN KEY (p_id) REFERENCES p (id))",
+      "ALTER TABLE t DROP CHECK t_chk_1, RENAME COLUMN a TO c, ADD CONSTRAINT t_chk_1 CHECK (c > 0)",
     ],
+  );
+});
+
+test("foreign keys on retyped columns or referencing a dropped key go through phases 4 and 9", () => {
+  const retyped = sqlOf(
+    "CREATE TABLE p (id INT PRIMARY KEY); CREATE TABLE c (p_id INT, FOREIGN KEY (p_id) REFERENCES p (id))",
+    "CREATE TABLE p (id BIGINT PRIMARY KEY); CREATE TABLE c (p_id BIGINT, FOREIGN KEY (p_id) REFERENCES p (id))",
+  );
+  assert.deepEqual(scriptStatements(retyped), [
+    "ALTER TABLE c DROP FOREIGN KEY c_ibfk_1",
+    "ALTER TABLE p MODIFY COLUMN id BIGINT NOT NULL",
+    // The supporting index is rebuilt explicitly, so phase 9 keeps its name.
+    "ALTER TABLE c DROP INDEX p_id, MODIFY COLUMN p_id BIGINT, ADD INDEX p_id (p_id)",
+    "ALTER TABLE c ADD CONSTRAINT c_ibfk_1 FOREIGN KEY (p_id) REFERENCES p (id)",
+  ]);
+  // The child is unaltered: phase 7 only rebuilds its supporting index.
+  const key = sqlOf(
+    "CREATE TABLE p (id INT, k INT NOT NULL, UNIQUE KEY k (k)); CREATE TABLE c (k INT, FOREIGN KEY (k) REFERENCES p (k))",
+    "CREATE TABLE p (id INT, k INT NOT NULL, UNIQUE KEY k (k, id), UNIQUE KEY k1 (k)); CREATE TABLE c (k INT, FOREIGN KEY (k) REFERENCES p (k))",
+  );
+  assert.deepEqual(scriptStatements(key), [
+    "ALTER TABLE c DROP FOREIGN KEY c_ibfk_1",
+    "ALTER TABLE p DROP INDEX k, ADD UNIQUE KEY k (k, id), ADD UNIQUE KEY k1 (k)",
+    "ALTER TABLE c DROP INDEX k, ADD INDEX k (k)",
+    "ALTER TABLE c ADD CONSTRAINT c_ibfk_1 FOREIGN KEY (k) REFERENCES p (k)",
+  ]);
+});
+
+test("IncompatibleForeignKey compares integer and decimal size and sign, and string charsets", () => {
+  const pair = (parent: string, child: string) =>
+    `CREATE TABLE p (id ${parent} PRIMARY KEY); CREATE TABLE c (p_id ${child}, FOREIGN KEY (p_id) REFERENCES p (id))`;
+  for (const [parent, child] of [
+    ["INT", "INT UNSIGNED"],
+    ["INT", "BIGINT"],
+    ["DECIMAL(5, 2)", "DECIMAL(6, 2)"],
+    ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5) CHARACTER SET ascii"],
+    ["VARCHAR(5) COLLATE utf8mb4_bin", "VARCHAR(5) COLLATE utf8mb4_0900_ai_ci"],
   ] as const) {
-    assert.ok(codesOf(beforeSql, afterSql).includes("UnsupportedAlteration"), afterSql);
+    assert.deepEqual(codesOf(pair("INT", "INT"), pair(parent, child)), ["IncompatibleForeignKey"]);
   }
+  // String lengths may differ.
+  assert.deepEqual(
+    scriptStatements(sqlOf(pair("VARCHAR(5)", "VARCHAR(5)"), pair("VARCHAR(5)", "VARCHAR(9)"))),
+    [
+      "ALTER TABLE c DROP FOREIGN KEY c_ibfk_1",
+      "ALTER TABLE c DROP INDEX p_id, MODIFY COLUMN p_id VARCHAR(9), ADD INDEX p_id (p_id)",
+      "ALTER TABLE c ADD CONSTRAINT c_ibfk_1 FOREIGN KEY (p_id) REFERENCES p (id)",
+    ],
+  );
 });

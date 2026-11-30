@@ -92,10 +92,7 @@ export type AlterAction =
 
 export type ColumnPosition = { readonly first: true } | { readonly after: string };
 
-/**
- * The diagnostic codes of ADR 0010 Decision 1. `UnsupportedAlteration` is temporary: it refuses
- * the table alterations and drop guards that later slices lower.
- */
+/** The diagnostic codes of ADR 0010 Decision 1. */
 export type MigrationDiagnosticCode =
   | "DanglingColumnReference"
   | "DerivedNameCollision"
@@ -104,7 +101,6 @@ export type MigrationDiagnosticCode =
   | "ReservedName"
   | "RetainedForeignKey"
   | "UnresolvedCharset"
-  | "UnsupportedAlteration"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedTableOption"

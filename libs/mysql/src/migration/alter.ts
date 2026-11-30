@@ -6,17 +6,21 @@ import type {
   Constraint,
   DatabaseColumn,
   DatabaseIndex,
-  DatabaseSchema,
   DatabaseTable,
   SchemaValue,
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
 
-import type { ColumnAttribute, ColumnDefinition } from "../codecs/create-table/types.ts";
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  PrimaryKeyElement,
+} from "../codecs/create-table/types.ts";
+import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { indexSyntax } from "../model/constraints.ts";
+import { indexSyntax, tableConstraintSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
   collationOption,
@@ -36,9 +40,9 @@ import type {
 } from "./plan.ts";
 
 /*
- * Table alterations of ADR 0010 Decision 1, slice 3: renames, columns, indexes and charsets.
- * Constraint diffs (CHECK, foreign key, primary key, renamed constraint names) still fail with
- * `UnsupportedAlteration`.
+ * Table alterations of ADR 0010 Decision 1: renames, columns, indexes, charsets and the physical
+ * constraint set (primary key, CHECKs and foreign keys). Foreign keys are dropped and added in
+ * phases 4 and 9 by `lower.ts`; everything else is one phase-7 statement per table.
  */
 
 type Properties = { readonly [key: string]: SchemaValue };
@@ -256,85 +260,260 @@ export const renamesOf = (tables: readonly AlteredTable[]): Renames => ({
   ),
 });
 
-const unsupportedAlteration = (
-  table: TableIdentity,
-  what: string,
-  column?: string,
-): MigrationDiagnostic => ({
-  code: "UnsupportedAlteration",
-  ...(column === undefined ? {} : { column }),
-  message: `Table ${relationLabel(table)} ${what}, which MySQL lowering does not support yet (ADR 0010 slices 3 and 4); keep it unchanged`,
-  table,
-});
+// ---------------------------------------------------------------------------
+// The physical constraint set (ADR 0010 Decision 1).
 
-/**
- * The physical constraints of `before` as the server holds them after the migration's renames:
- * renamed columns in keys, renamed referenced tables and columns, and `CHECK` and foreign-key
- * names rewritten by `RENAME TABLE` (ADR 0010 fact 6).
- */
-const renamedConstraints = (table: AlteredTable, renames: Renames): readonly Constraint[] => {
-  const own = renames.columns.get(tableKey(table.after.identity)) ?? new Map<string, string>();
-  const column = (key: SchemaValue) => own.get(String(key)) ?? key;
-  return physicalTable(table.before)
-    .constraints.map((item): Constraint => {
-      const properties = item.properties;
-      const name = renamedConstraintName(
-        String(properties["name"]),
-        table.before.name,
-        table.after.name,
-      );
-      if (item.kind === "PrimaryKey") {
-        const parts = Array.isArray(properties["parts"]) ? properties["parts"] : [];
-        return {
-          kind: item.kind,
-          properties: {
-            ...properties,
-            parts: parts.map((part) =>
-              isRecord(part) && typeof part["column"] === "string"
-                ? ({ ...part, column: column(part["column"]) } as Properties)
-                : part,
-            ),
-          },
-        };
-      }
-      if (item.kind !== "ForeignKey") {
-        return { kind: item.kind, properties: { ...properties, name } };
-      }
-      const target = tableKey(foreignKeyTarget(item));
-      const referenced = renames.columns.get(
-        tableKey({
-          ...foreignKeyTarget(item),
-          name: renames.tables.get(target) ?? String(properties["table"]),
-        }),
-      );
-      const names = (value: SchemaValue, map?: ReadonlyMap<string, string>) =>
-        Array.isArray(value) ? value.map((key) => map?.get(String(key)) ?? key) : value;
-      return {
-        kind: item.kind,
-        properties: {
-          ...properties,
-          columns: names(properties["columns"]!, own),
-          name,
-          referencedColumns: names(properties["referencedColumns"]!, referenced),
-          table: renames.tables.get(target) ?? properties["table"]!,
-        },
-      };
-    })
-    .toSorted((left, right) =>
-      String(left.properties["name"]) < String(right.properties["name"]) ? -1 : 1,
-    );
+/** A physical constraint of a `before` table as the server holds it after the renames. */
+export interface LiveConstraint {
+  /** The renamed constraint, with its post-`RENAME TABLE` name. */
+  readonly constraint: Constraint;
+  /** The post-rename name, which phase-7 statements use. */
+  readonly name: string;
+  /** The `before` name, which phase-4 statements use. */
+  readonly original: string;
+  /** The `before` physical constraint. */
+  readonly source: Constraint;
+}
+
+export const constraintName = (item: Constraint): string => String(item.properties["name"]);
+
+/** An expression with its column references renamed through `columns` (folded key → name). */
+const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>): SchemaValue => {
+  if (Array.isArray(value)) {
+    return value.map((item) => renameColumns(item, columns));
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const entries = Object.entries(value).map(([key, item]) => [
+    key,
+    renameColumns(item as SchemaValue, columns),
+  ]);
+  const result = Object.fromEntries(entries) as Properties;
+  return result["_tag"] === "ColumnReference" &&
+    typeof result["column"] === "string" &&
+    columns.has(foldKey(result["column"]))
+    ? { ...result, column: columns.get(foldKey(result["column"]))! }
+    : result;
 };
 
 /**
- * The diagnostics of an altered or renamed table: `UnsupportedAlteration` for the parts later
- * slices lower, `UnsupportedTableOption`, `UnresolvedCharset`, `UnsupportedGeneratedChange` and
- * `DanglingColumnReference`.
+ * The physical constraints of `before` as the server holds them after the migration's renames
+ * (`after` is the same table in the `after` model): renamed columns in keys and `CHECK`
+ * expressions, renamed referenced tables and columns, and `CHECK` and foreign-key names
+ * rewritten by `RENAME TABLE` (ADR 0010 fact 6).
  */
-export const alterationDiagnostics = (
-  table: AlteredTable,
+export const liveConstraints = (
+  before: DatabaseTable,
+  after: DatabaseTable,
   renames: Renames,
-  after: DatabaseSchema,
-): readonly MigrationDiagnostic[] => {
+): readonly LiveConstraint[] => {
+  const own = renames.columns.get(tableKey(after.identity)) ?? new Map<string, string>();
+  const column = (key: SchemaValue) => own.get(String(key)) ?? key;
+  const afterNames = new Map(after.columns.map((item) => [item.key, item.name]));
+  const expressionNames = new Map(
+    [...own].map(([from, to]) => [from, afterNames.get(to) ?? to] as const),
+  );
+  return physicalTable(before).constraints.map((item): LiveConstraint => {
+    const properties = item.properties;
+    const original = constraintName(item);
+    const name = renamedConstraintName(original, before.name, after.name);
+    const live = (constraint: Constraint): LiveConstraint => ({
+      constraint,
+      name,
+      original,
+      source: item,
+    });
+    if (item.kind === "PrimaryKey") {
+      const parts = Array.isArray(properties["parts"]) ? properties["parts"] : [];
+      return live({
+        kind: item.kind,
+        properties: {
+          ...properties,
+          parts: parts.map((part) =>
+            isRecord(part) && typeof part["column"] === "string"
+              ? ({ ...part, column: column(part["column"]) } as Properties)
+              : part,
+          ),
+        },
+      });
+    }
+    if (item.kind !== "ForeignKey") {
+      return live({
+        kind: item.kind,
+        properties: {
+          ...properties,
+          expression: renameColumns(properties["expression"]!, expressionNames),
+          name,
+        },
+      });
+    }
+    const target = tableKey(foreignKeyTarget(item));
+    const referenced = renames.columns.get(
+      tableKey({
+        ...foreignKeyTarget(item),
+        name: renames.tables.get(target) ?? String(properties["table"]),
+      }),
+    );
+    const names = (value: SchemaValue, map?: ReadonlyMap<string, string>) =>
+      Array.isArray(value) ? value.map((key) => map?.get(String(key)) ?? key) : value;
+    return live({
+      kind: item.kind,
+      properties: {
+        ...properties,
+        columns: names(properties["columns"]!, own),
+        name,
+        referencedColumns: names(properties["referencedColumns"]!, referenced),
+        table: renames.tables.get(target) ?? properties["table"]!,
+      },
+    });
+  });
+};
+
+/** Whether two physical constraints have the same kind and definition, names aside. */
+const sameDefinition = (left: Constraint, right: Constraint): boolean => {
+  const { name: _left, ...from } = left.properties;
+  const { name: _right, ...to } = right.properties;
+  return left.kind === right.kind && schemaValueEqual(from, to);
+};
+
+/** The constraint changes of one table: what to drop, what to add, and what is recreated. */
+export interface ConstraintDiff {
+  /** `after` physical constraints to add. */
+  readonly adds: readonly Constraint[];
+  readonly drops: readonly LiveConstraint[];
+  /** Constraints added under a new name with a dropped one's definition (`ConstraintRecreated`). */
+  readonly recreated: readonly { readonly from: LiveConstraint; readonly to: Constraint }[];
+}
+
+/**
+ * The physical constraint diff of an altered or renamed table. Entries are matched by name
+ * (ASCII letters folded) after the renames, and compared by definition after rewriting column
+ * references. An equal pair is kept, except a `CHECK` that reads a renamed column, which MySQL
+ * cannot rename under it (fact 6); any other matched pair, and every unmatched entry, is dropped
+ * or added. An added `CHECK` or foreign key with a dropped one's definition under another name is
+ * a recreation: renumbered derived names, and names `RENAME TABLE` rewrote that `after` spells
+ * otherwise (the naming invariant).
+ */
+export const constraintDiff = (table: AlteredTable, renames: Renames): ConstraintDiff => {
+  const live = liveConstraints(table.before, table.after, renames);
+  const desired = physicalTable(table.after).constraints;
+  const renamed = new Set(
+    table.changes.flatMap((change) => (change._tag === "ColumnRenamed" ? [change.before.key] : [])),
+  );
+  const readsRenamed = (entry: LiveConstraint) =>
+    entry.source.kind === "Check" &&
+    [...expressionColumns(entry.source.properties["expression"])].some((key) => renamed.has(key));
+  const liveNames = new Map(live.map((entry) => [foldKey(entry.name), entry]));
+  const desiredNames = new Map(desired.map((item) => [foldKey(constraintName(item)), item]));
+  const drops = live.filter((entry) => {
+    const target = desiredNames.get(foldKey(entry.name));
+    return target === undefined || !sameDefinition(entry.constraint, target) || readsRenamed(entry);
+  });
+  const adds = desired.filter((item) => {
+    const source = liveNames.get(foldKey(constraintName(item)));
+    return source === undefined || !sameDefinition(source.constraint, item) || readsRenamed(source);
+  });
+  const recreated = adds.flatMap((to) => {
+    const from = drops.find(
+      (entry) =>
+        foldKey(entry.name) !== foldKey(constraintName(to)) && sameDefinition(entry.constraint, to),
+    );
+    return from === undefined ? [] : [{ from, to }];
+  });
+  return { adds, drops, recreated };
+};
+
+/** The leading column keys of an index's terms, up to its first expression term. */
+const leadingColumns = (terms: readonly SchemaValue[]): readonly string[] => {
+  const columns: string[] = [];
+  for (const term of terms) {
+    if (!isRecord(term) || typeof term["column"] !== "string") {
+      break;
+    }
+    columns.push(term["column"]);
+  }
+  return columns;
+};
+
+/** The index diff of an altered table through the physical sets, with `before` columns renamed. */
+const indexDiff = (
+  table: AlteredTable,
+): {
+  readonly adds: readonly DatabaseIndex[];
+  readonly drops: readonly DatabaseIndex[];
+  readonly renamed: readonly (readonly [DatabaseIndex, DatabaseIndex])[];
+} => {
+  const renamedTo = columnRenames(table);
+  const renameTerm = (term: SchemaValue): SchemaValue =>
+    isRecord(term) && typeof term["column"] === "string"
+      ? ({ ...term, column: renamedTo.get(term["column"]) ?? term["column"] } as Properties)
+      : term;
+  const live = physicalTable(table.before).indexes.map((index) => ({
+    ...index,
+    terms: index.terms.map(renameTerm),
+  }));
+  const desired = physicalTable(table.after).indexes;
+  const same = (left: DatabaseIndex, right: DatabaseIndex) =>
+    left.unique === right.unique && schemaValueEqual(left.terms, right.terms);
+  const liveNames = new Map(live.map((index) => [foldKey(index.name), index]));
+  const desiredNames = new Map(desired.map((index) => [foldKey(index.name), index]));
+  const changed = live.filter((index) => {
+    const target = desiredNames.get(foldKey(index.name));
+    return target === undefined || !same(index, target);
+  });
+  const adds = desired.filter((index) => {
+    const source = liveNames.get(foldKey(index.name));
+    return source === undefined || !same(source, index);
+  });
+  const drops: DatabaseIndex[] = [];
+  const renamed: (readonly [DatabaseIndex, DatabaseIndex])[] = [];
+  for (const index of changed) {
+    const target = desiredNames.has(foldKey(index.name))
+      ? undefined
+      : adds.find((item) => !liveNames.has(foldKey(item.name)) && same(index, item));
+    if (target === undefined) {
+      drops.push(index);
+    } else {
+      adds.splice(adds.indexOf(target), 1);
+      renamed.push([index, target]);
+    }
+  }
+  return { adds, drops, renamed };
+};
+
+/** `before` column key → `after` column key of the table's renamed columns. */
+const columnRenames = (table: AlteredTable): ReadonlyMap<string, string> =>
+  new Map(
+    table.changes.flatMap((change) =>
+      change._tag === "ColumnRenamed" ? [[change.before.key, change.after.key] as const] : [],
+    ),
+  );
+
+/**
+ * The keys phase 7 drops from an altered table (dropped or changed indexes, supporting ones
+ * included, and a dropped or changed primary key), as their leading column keys after the
+ * renames. A foreign key that references one of them is dropped in phase 4 and re-added in
+ * phase 9.
+ */
+export const keysDroppedBy = (
+  table: AlteredTable,
+  migrationRenames: Renames,
+): readonly (readonly string[])[] => [
+  ...indexDiff(table).drops.map((index) => leadingColumns(index.terms)),
+  ...constraintDiff(table, migrationRenames)
+    .drops.filter((entry) => entry.constraint.kind === "PrimaryKey")
+    .map((entry) => {
+      const parts = entry.constraint.properties["parts"];
+      return leadingColumns(Array.isArray(parts) ? parts : []);
+    }),
+];
+
+/**
+ * The diagnostics of an altered or renamed table: `UnsupportedTableOption`, `UnresolvedCharset`,
+ * `UnsupportedGeneratedChange` and `DanglingColumnReference`.
+ */
+export const alterationDiagnostics = (table: AlteredTable): readonly MigrationDiagnostic[] => {
   const identity = table.after.identity;
   const label = relationLabel(identity);
   const diagnostics: MigrationDiagnostic[] = [];
@@ -357,41 +536,6 @@ export const alterationDiagnostics = (
       });
     }
   }
-  const live = renamedConstraints(table, renames);
-  if (
-    !schemaValueEqual(
-      live as unknown as SchemaValue,
-      physicalTable(table.after).constraints as unknown as SchemaValue,
-    )
-  ) {
-    diagnostics.push(
-      unsupportedAlteration(
-        identity,
-        "changes its CHECK, foreign-key or primary-key constraints or their names",
-      ),
-    );
-  }
-  // Foreign-key columns on either side: retyping them needs phases 4 and 9.
-  const keyColumns = new Set(
-    after.tables.flatMap((other) =>
-      other.constraints.flatMap((item) => {
-        if (item.kind !== "ForeignKey") {
-          return [];
-        }
-        const own =
-          tableKey(other.identity) === tableKey(identity) &&
-          Array.isArray(item.properties["columns"])
-            ? item.properties["columns"]
-            : [];
-        const referenced =
-          tableKey(foreignKeyTarget(item)) === tableKey(identity) &&
-          Array.isArray(item.properties["referencedColumns"])
-            ? item.properties["referencedColumns"]
-            : [];
-        return [...own, ...referenced].map(String);
-      }),
-    ),
-  );
   for (const change of table.changes) {
     if (change._tag !== "ColumnChanged" && change._tag !== "ColumnRenamed") {
       continue;
@@ -404,15 +548,6 @@ export const alterationDiagnostics = (
         message: `Column ${column.name} of ${label} loses its CHARACTER SET and COLLATE, and the table's default is not known statically; declare CHARACTER SET and COLLATE explicitly`,
         table: identity,
       });
-    }
-    if (!schemaValueEqual(before.dataType, column.dataType) && keyColumns.has(column.key)) {
-      diagnostics.push(
-        unsupportedAlteration(
-          identity,
-          `changes the type of foreign-key column ${column.name}`,
-          column.key,
-        ),
-      );
     }
     const from = storageOf(before);
     const to = storageOf(column);
@@ -488,13 +623,17 @@ export const alterationDiagnostics = (
  *   a renamed column changes with it, so it is modified in the same statement;
  * - indexes follow the physical sets (supporting indexes included), with `before` columns
  *   renamed: an equal definition under a new name is a `RenameIndex`, a changed one is dropped
- *   and added;
+ *   and added; an unchanged index named in `rebuilt` (folded) is dropped and added as well;
+ * - the primary key and `CHECK`s follow `constraintDiff`: dropped and added in this statement,
+ *   with `ConstraintRecreated` for every recreation (foreign keys included);
  * - a changed table charset pair is a `DefaultCharset`, last in the statement. Columns that
  *   inherit it arrive as changed columns, so their `MODIFY` writes the new pair explicitly;
  *   `CONVERT TO CHARACTER SET` is never written (ADR 0010 fact 9).
  */
 export const alterActions = (
   table: AlteredTable,
+  migrationRenames: Renames,
+  rebuilt: ReadonlySet<string> = new Set(),
 ): Effect.Effect<
   { readonly actions: readonly AlterAction[]; readonly warnings: readonly MigrationWarning[] },
   EncodeError
@@ -631,40 +770,65 @@ export const alterActions = (
     }
 
     // Indexes, through the physical sets.
-    const renameTerm = (term: SchemaValue): SchemaValue =>
-      isRecord(term) && typeof term["column"] === "string"
-        ? ({ ...term, column: renamedTo.get(term["column"]) ?? term["column"] } as Properties)
-        : term;
-    const live = physicalTable(before).indexes.map((index) => ({
-      ...index,
-      terms: index.terms.map(renameTerm),
-    }));
-    const desired = physicalTable(after).indexes;
-    const same = (left: DatabaseIndex, right: DatabaseIndex) =>
-      left.unique === right.unique && schemaValueEqual(left.terms, right.terms);
-    const liveNames = new Map(live.map((index) => [foldKey(index.name), index]));
-    const desiredNames = new Map(desired.map((index) => [foldKey(index.name), index]));
-    const drops = live.filter((index) => {
-      const target = desiredNames.get(foldKey(index.name));
-      return target === undefined || !same(index, target);
-    });
-    const adds = desired.filter((index) => {
-      const source = liveNames.get(foldKey(index.name));
-      return source === undefined || !same(source, index);
-    });
-    for (const index of drops) {
-      const target = desiredNames.has(foldKey(index.name))
-        ? undefined
-        : adds.find((item) => !liveNames.has(foldKey(item.name)) && same(index, item));
-      if (target === undefined) {
-        actions.push({ _tag: "DropIndex", name: index.name });
-      } else {
-        adds.splice(adds.indexOf(target), 1);
-        actions.push({ _tag: "RenameIndex", name: index.name, target: target.name });
+    const indexes = indexDiff(table);
+    for (const index of indexes.drops) {
+      actions.push({ _tag: "DropIndex", name: index.name });
+    }
+    for (const [from, to] of indexes.renamed) {
+      actions.push({ _tag: "RenameIndex", name: from.name, target: to.name });
+    }
+    for (const index of indexes.adds) {
+      actions.push({ _tag: "AddIndex", element: yield* indexSyntax(label, index) });
+    }
+    // Unchanged supporting indexes of the foreign keys phase 9 adds are rebuilt as explicit
+    // indexes: one the server generated for a foreign key would be renamed after the new
+    // constraint when phase 9 adds it.
+    const touched = new Set(
+      [...indexes.drops, ...indexes.adds, ...indexes.renamed.flat()].map((index) =>
+        foldKey(index.name),
+      ),
+    );
+    for (const index of physicalTable(after).indexes) {
+      const name = foldKey(index.name);
+      if (rebuilt.has(name) && !touched.has(name)) {
+        actions.push(
+          { _tag: "DropIndex", name: index.name },
+          { _tag: "AddIndex", element: yield* indexSyntax(label, index) },
+        );
       }
     }
-    for (const index of adds) {
-      actions.push({ _tag: "AddIndex", element: yield* indexSyntax(label, index) });
+
+    // The primary key and CHECKs; foreign keys belong to phases 4 and 9.
+    const constraints = constraintDiff(table, migrationRenames);
+    for (const entry of constraints.drops) {
+      if (entry.constraint.kind === "PrimaryKey") {
+        actions.push({ _tag: "DropPrimaryKey" });
+      } else if (entry.constraint.kind === "Check") {
+        actions.push({ _tag: "DropCheck", name: entry.name });
+      }
+    }
+    for (const item of constraints.adds) {
+      if (item.kind === "PrimaryKey") {
+        const source = after.constraints.find((entry) => entry.kind === "PrimaryKey")!;
+        const element = (yield* tableConstraintSyntax(label, source)) as PrimaryKeyElement;
+        actions.push({ _tag: "AddPrimaryKey", keyParts: element.keyParts });
+      } else if (item.kind === "Check") {
+        actions.push({
+          _tag: "AddCheck",
+          element: {
+            _tag: "Check",
+            constraint: constraintName(item),
+            expression: item.properties["expression"] as unknown as Expression,
+          },
+        });
+      }
+    }
+    for (const { from, to } of constraints.recreated) {
+      warnings.push({
+        code: "ConstraintRecreated",
+        message: `${to.kind === "Check" ? "CHECK" : "Foreign key"} ${from.name} of ${label} is recreated as ${constraintName(to)}, since MySQL cannot rename a constraint; its rows are checked again.`,
+        table: identity,
+      });
     }
 
     // The default charset, never `CONVERT TO`: the inheriting columns are modified above.

@@ -553,6 +553,66 @@ native("foreign-key cycles are created through phase 9 and dropped through phase
   assert.deepEqual(emptied, await emptySnapshot());
 });
 
+// Drop guards (ADR 0010 Decision 4): the check passes on an empty table or an all-NULL column
+// and the drop proceeds; otherwise it fails before any other statement.
+
+native("drop guards: an empty table and an all-NULL column let the drops proceed", async () => {
+  const before = modelOf("CREATE TABLE audit (a INT); CREATE TABLE account (id INT, note TEXT)");
+  const after = modelOf("CREATE TABLE account (id INT)");
+  const script = migrationScript(before, after, {
+    "account.note": { action: "drop_if_empty" },
+    audit: { action: "drop_if_empty" },
+  });
+  assert.match(script, /^ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK \(FALSE\);$/m);
+  const migrated = await server.withDatabase(async (client) => {
+    await client.query(
+      format("CREATE TABLE audit (a INT); CREATE TABLE account (id INT, note TEXT)"),
+    );
+    await client.query("INSERT INTO account (id, note) VALUES (1, NULL)");
+    await execute(client, script);
+    return catalogSnapshot(client, []);
+  });
+  // The guards vanished with the drops.
+  assert.deepEqual(migrated, await snapshot("CREATE TABLE account (id INT)"));
+});
+
+for (const [label, seed] of [
+  ["a nonempty table", "INSERT INTO audit (a) VALUES (1)"],
+  ["a non-NULL column", "INSERT INTO account (id, note) VALUES (1, 'kept')"],
+] as const) {
+  native(`drop guards: ${label} fails the guard with nothing dropped`, async () => {
+    const sql = "CREATE TABLE audit (a INT); CREATE TABLE account (id INT, note TEXT)";
+    const before = modelOf(sql);
+    const after = modelOf("CREATE TABLE account (id INT)");
+    const script = migrationScript(before, after, {
+      "account.note": { action: "drop_if_empty" },
+      audit: { action: "drop_if_empty" },
+    });
+    const [initial, failed] = await server.withDatabase(async (client) => {
+      await client.query(format(sql));
+      await client.query(seed);
+      const initial = await catalogSnapshot(client, []);
+      const failure = await execute(client, script).then(
+        () => undefined,
+        (error: Error) => error,
+      );
+      assert.match(
+        String(failure?.message),
+        /^Check constraint '__uncutsql_guard_\d' is violated\.$/,
+      );
+      // Drop the guards already added, as the driver does, then compare.
+      for (const statement of scriptStatements(script).filter((line) =>
+        line.includes("__uncutsql_guard_"),
+      )) {
+        const [, table, name] = /^ALTER TABLE (\S+) ADD CONSTRAINT (\S+)/.exec(statement)!;
+        await client.query(`ALTER TABLE ${table} DROP CHECK ${name}`).catch(() => undefined);
+      }
+      return [initial, await catalogSnapshot(client, [])] as const;
+    });
+    assert.deepEqual(failed, initial);
+  });
+}
+
 const migrationCases = new URL("./fixtures/migrations/", import.meta.url);
 const pairCases = globSync("*/expected.sql", { cwd: migrationCases })
   .map((file) => file.slice(0, -"/expected.sql".length))
@@ -571,6 +631,8 @@ for (const name of pairCases) {
       const after = caseModel(directory, "after");
       const script = readFileSync(new URL("expected.sql", directory), "utf8");
       const down = read("down.sql") ?? read("reverse.sql");
+      // A down script whose first drop guard must fail on the migrated rows.
+      const refused = read("down-refused.txt")?.trim();
       const fresh = await snapshot(read("after.sql")!);
       const databases = databasesOf(before, after);
       const { checks, migrated, restored } = await server.withDatabase(async (client) => {
@@ -583,6 +645,12 @@ for (const name of pairCases) {
         const migrated = await catalogSnapshot(client, databases);
         const check = read("check.sql");
         const [results] = check === undefined ? [[]] : await client.query<RowDataPacket[][]>(check);
+        if (refused !== undefined) {
+          await assert.rejects(execute(client, down!), { message: refused });
+          // The guard failed first: nothing was applied.
+          assert.deepEqual(await catalogSnapshot(client, databases), migrated);
+          return { checks: results, migrated, restored: undefined };
+        }
         if (down !== undefined) {
           await execute(client, down);
         }

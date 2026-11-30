@@ -130,7 +130,7 @@ export const migrationScript = (
 /**
  * The script of the down migration of the up migration between two models, or `undefined` when
  * there is none: core refuses to reverse it (a removal or a type change), or lowering refuses it
- * with `MigrationPlanError` (the drop guards of added columns and tables).
+ * with `MigrationPlanError`.
  */
 export const downScript = (
   before: DatabaseSchema,

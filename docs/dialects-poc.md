@@ -1004,3 +1004,27 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         63,625 | 40,692 |     1.11 s |
+
+### DIA-10-18: constraints, drop guards and the dialect record
+
+**Files.** `libs/mysql/src/migration/alter.ts` (`liveConstraints`, `constraintDiff`, `keysDroppedBy`, primary-key and `CHECK` actions, supporting-index rebuilds), `lower.ts` (phase 1 guards, phases 4 and 9 for every foreign key, `IncompatibleForeignKey`), `plan.ts` (`UnsupportedAlteration` removed), new `src/dialect.ts`, exported from `src/index.ts`; `libs/core/src/dialect.ts` (the `supportsDropGuards` comment only). Tests: `migration.test.ts`, `conformance.test.ts` (the exported record), `package.test.ts` (the record's members), `native.test.ts` (guards, `down-refused.txt`), 7 new pair cases (`primary-key`, `check-changes`, `column-checks`, `foreign-keys`, `foreign-key-types`, `renumbering`, `rename-derived`), and `unsupported/incompatible-foreign-key` replacing `unsupported-alteration` and `unsupported-rename`.
+
+**Lowering.**
+
+- Per altered or renamed table, the `before` physical constraints are mapped through the renames: key and foreign-key columns, referenced tables and columns, `CHECK` column references (to the `after` spelling), and names starting with `<old>_chk_` or `<old>_ibfk_`. They are matched to the `after` set by folded name. An equal pair is kept, except a `CHECK` that reads a renamed column, which MySQL refuses to rename under it. Any other pair, and every unmatched entry, is dropped or added. An added `CHECK` or foreign key with a dropped one's definition under another name gets `ConstraintRecreated`: renumbered derived names, and names `RENAME TABLE` rewrote that `after` spells otherwise.
+- The primary key and `CHECK`s are dropped and added in the phase-7 statement. Dropping a key column out of the primary key arrives as a `ColumnChanged` (the model's implied `NOT NULL`), so the column becomes nullable in the same statement.
+- Phase 4 drops, under their `before` names and table, the foreign keys of surviving tables that are removed, changed or recreated, that use a column whose `dataType` changes on either side, or that reference columns leading a key phase 7 drops (an index or the primary key). It also drops the foreign keys of dropped tables in a cycle. Phase 9 adds the changed, recreated and temporarily dropped ones after the new tables' deferred ones, one statement per table.
+- Supporting indexes follow `indexes ∪ supportIndexes`: one a foreign key no longer needs is dropped in phase 7.
+- **Supporting-index rebuild.** The server keeps an implicitly generated foreign-key index when the foreign key is dropped. It replaces that index with one named after the constraint when phase 9 adds the foreign key back, as a probe on 8.4.13.1 showed (`p_id` → `c_ibfk_1`). An explicitly created index is reused. Phase 7 therefore drops and re-adds, in one statement, every unchanged supporting index of a foreign key phase 9 adds to a surviving table. This holds whatever form created the live index.
+- `IncompatibleForeignKey` covers every `after` foreign key. It is reported when one side is an integer or decimal and the types differ in name, sign, precision or scale, or when both are strings with resolved charsets that differ in charset or collation. String lengths may differ.
+- Guards: each `DropGuard` is a leading `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` (table) or `CHECK (col IS NULL)` (column), numbered from 1 per script. They need no cleanup.
+
+**Down.** A down migration of an added column or table now lowers with guards. `add-column/down.sql` exists, and its `down-refused.txt` makes the native check expect the first guard to fail on the migrated rows (`created` holds its implicit 0) with nothing applied. `create-objects/down.sql` runs, because its new tables are empty.
+
+**Native.** On MySQL 8.4.13.1 all 19 pair checks pass, including `down.sql` or `reverse.sql` for each of the 7 new cases. Guards on an empty table and an all-NULL column let the drops proceed with no guard left. On a nonempty table and on a non-NULL column they fail with `Check constraint '__uncutsql_guard_<n>' is violated.` and the catalog stays unchanged once the added guards are dropped. Dropping and adding a `CHECK` under one name in one `ALTER TABLE` succeeds.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         66,357 | 41,968 |     1.38 s |

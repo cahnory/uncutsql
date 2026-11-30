@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { tableKey } from "@uncutsql/core";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -22,6 +22,8 @@ import type {
   TableElement,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { charsetTypes } from "../codecs/type-name.ts";
+import type { TypeNameKey } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
 import { indexSyntax } from "../model/constraints.ts";
 import {
@@ -30,7 +32,7 @@ import {
   relationIdentity,
   relationLabel,
 } from "../model/identity.ts";
-import { isSystemDatabase, systemDatabases } from "../model/names.ts";
+import { foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
@@ -38,7 +40,11 @@ import {
   alterActions,
   alterationDiagnostics,
   alterStatement,
+  constraintDiff,
+  constraintName,
   foreignKeyTarget,
+  keysDroppedBy,
+  liveConstraints,
   renamesOf,
 } from "./alter.ts";
 import type { AlteredTable } from "./alter.ts";
@@ -58,13 +64,89 @@ import type {
 } from "./plan.ts";
 
 /*
- * Lowering of ADR 0010 Decisions 1 and 2, slices 2 and 3: databases, whole tables, views, table
- * renames and the column, index and charset alterations of `alter.ts`. Constraint changes and
- * drop guards fail with the temporary `UnsupportedAlteration`.
+ * Lowering of ADR 0010 Decisions 1, 2 and 4: drop guards, databases, whole tables, views, table
+ * renames, the table alterations of `alter.ts`, and foreign keys dropped in phase 4 and added in
+ * phase 9.
  */
 
 /** Names reserved for the history tables and the guards (Decisions 4 and 5). */
 const reservedPrefix = "__uncutsql_";
+
+/** The name of the `n`th drop guard of a script (Decision 4). */
+const guardName = (n: number): string => `${reservedPrefix}guard_${n}`;
+
+const integerNames: ReadonlySet<string> = new Set([
+  "tinyint",
+  "smallint",
+  "mediumint",
+  "int",
+  "bigint",
+]);
+
+/**
+ * Whether two column types cannot be joined by a foreign key: integers or decimals that differ in
+ * size or sign, or strings whose resolved charset or collation differ
+ * (`create-table-foreign-keys.html`). Types whose charset inherits a default are not compared.
+ */
+const incompatibleTypes = (left: unknown, right: unknown): boolean => {
+  if (!isRecord(left) || !isRecord(right)) {
+    return false;
+  }
+  const name = (value: Readonly<Record<string, unknown>>) => String(value["name"]);
+  const numeric = (value: Readonly<Record<string, unknown>>) =>
+    integerNames.has(name(value)) || name(value) === "decimal";
+  if (numeric(left) || numeric(right)) {
+    return (
+      name(left) !== name(right) ||
+      left["unsigned"] !== right["unsigned"] ||
+      left["precision"] !== right["precision"] ||
+      left["scale"] !== right["scale"]
+    );
+  }
+  const string = (value: Readonly<Record<string, unknown>>) =>
+    charsetTypes.has(name(value) as TypeNameKey) && value["charset"] !== undefined;
+  return (
+    string(left) &&
+    string(right) &&
+    (left["charset"] !== right["charset"] || left["collation"] !== right["collation"])
+  );
+};
+
+/** `IncompatibleForeignKey` for every foreign key of the `after` model. */
+const foreignKeyDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
+  const tables = new Map(model.tables.map((table) => [tableKey(table.identity), table]));
+  return model.tables.flatMap((table) =>
+    constraintNames(table).flatMap(({ constraint, kind, name }) => {
+      const target = tables.get(tableKey(foreignKeyTarget(constraint)));
+      const columns = constraint.properties["columns"];
+      const referenced = constraint.properties["referencedColumns"];
+      if (
+        kind !== "ForeignKey" ||
+        target === undefined ||
+        !Array.isArray(columns) ||
+        !Array.isArray(referenced)
+      ) {
+        return [];
+      }
+      return columns.flatMap((key, index): MigrationDiagnostic[] => {
+        const own = table.columns.find((column) => column.key === key);
+        const other = target.columns.find((column) => column.key === referenced[index]);
+        return own !== undefined &&
+          other !== undefined &&
+          incompatibleTypes(own.dataType, other.dataType)
+          ? [
+              {
+                code: "IncompatibleForeignKey",
+                column: own.key,
+                message: `Foreign key ${name} of ${relationLabel(table.identity)} joins column ${own.name} to ${relationLabel(target.identity)}.${other.name}, whose type differs in size, sign, charset or collation; give both columns compatible types`,
+                table: table.identity,
+              },
+            ]
+          : [];
+      });
+    }),
+  );
+};
 
 const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
 
@@ -105,12 +187,6 @@ const namespaceDiagnostics = (namespace: DatabaseNamespace): readonly MigrationD
     table: databaseOf(name),
   }));
 };
-
-const unsupportedAlteration = (table: TableIdentity, what: string): MigrationDiagnostic => ({
-  code: "UnsupportedAlteration",
-  message: `Table ${relationLabel(table)} ${what}, which MySQL lowering does not support yet (ADR 0010 slices 3 and 4); keep the table unchanged`,
-  table,
-});
 
 /** The diagnostics of one procedure that this slice cannot lower. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
@@ -403,14 +479,9 @@ export const lowerMigration = (
 
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
-      ...[...altered.values()].flatMap((table) => alterationDiagnostics(table, renames, after)),
-      ...(migration.dropGuards ?? []).map((guard) =>
-        unsupportedAlteration(
-          guard.table,
-          `has a drop_if_empty guard${guard.column === undefined ? "" : ` on column ${guard.column}`}`,
-        ),
-      ),
+      ...[...altered.values()].flatMap(alterationDiagnostics),
       ...reservedNames(after),
+      ...foreignKeyDiagnostics(after),
     ];
     // A surviving foreign key cannot reference a dropped table.
     for (const table of after.tables) {
@@ -451,6 +522,17 @@ export const lowerMigration = (
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const statements: PlannedStatement[] = [];
     const warnings: MigrationWarning[] = [];
+
+    // Phase 1: drop guards, numbered per script. The check fails on a row or a non-NULL value
+    // and keeps data out until the drop, which removes it.
+    for (const [index, guard] of (migration.dropGuards ?? []).entries()) {
+      statements.push({
+        _tag: "Guard",
+        ...(guard.column === undefined ? {} : { column: guard.column }),
+        name: guardName(index + 1),
+        table: guard.table,
+      });
+    }
 
     // Phase 2: create and alter databases.
     for (const procedure of procedures) {
@@ -539,24 +621,108 @@ export const lowerMigration = (
       statements.push({ _tag: "DropViews", views: viewDrops });
     }
 
-    // Phases 4 and 5: foreign keys that connect dropped tables in a cycle, then the tables,
-    // children first.
+    // Phase 4: foreign keys dropped, one statement per table in `before` order, under their
+    // `before` names. Those of surviving tables that phase 9 adds back are kept by `after` key
+    // and folded `after` name.
+    const foreignKeyDrops = new Map<string, string[]>();
+    const foreignKeyAdds = new Map<string, Set<string>>();
+    const dropForeignKey = (table: TableIdentity, name: string) => {
+      const key = tableKey(table);
+      foreignKeyDrops.set(key, [...(foreignKeyDrops.get(key) ?? []), name]);
+    };
+    const addForeignKey = (table: TableIdentity, name: string) => {
+      const key = tableKey(table);
+      foreignKeyAdds.set(key, new Set([...(foreignKeyAdds.get(key) ?? []), foldKey(name)]));
+    };
+    // Changed foreign keys: removed, changed or recreated ones (the physical diff), and equal
+    // ones that use a retyped column on either side or reference a key phase 7 drops.
+    const byBefore = new Map(
+      [...altered.values()].map((table) => [tableKey(table.before.identity), table]),
+    );
+    const afterTables = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
+    const retyped = new Map<string, Set<string>>();
+    const keysDropped = new Map<string, readonly (readonly string[])[]>();
+    for (const [key, table] of altered) {
+      retyped.set(
+        key,
+        new Set(
+          table.changes.flatMap((change) =>
+            (change._tag === "ColumnChanged" || change._tag === "ColumnRenamed") &&
+            !schemaValueEqual(change.before.dataType, change.after.dataType)
+              ? [change.after.key]
+              : [],
+          ),
+        ),
+      );
+      keysDropped.set(key, keysDroppedBy(table, renames));
+    }
+    for (const table of before.tables) {
+      const beforeKey = tableKey(table.identity);
+      if (droppedKeys.has(beforeKey)) {
+        continue;
+      }
+      const alteration = byBefore.get(beforeKey);
+      const target = alteration?.after ?? afterTables.get(beforeKey);
+      if (target === undefined) {
+        continue;
+      }
+      const afterKey = tableKey(target.identity);
+      const diff = alteration === undefined ? undefined : constraintDiff(alteration, renames);
+      const changed = new Set<string>();
+      for (const entry of diff?.drops ?? []) {
+        if (entry.constraint.kind === "ForeignKey") {
+          changed.add(foldKey(entry.name));
+          dropForeignKey(table.identity, entry.original);
+        }
+      }
+      for (const item of diff?.adds ?? []) {
+        if (item.kind === "ForeignKey") {
+          addForeignKey(target.identity, constraintName(item));
+        }
+      }
+      for (const entry of liveConstraints(table, target, renames)) {
+        const item = entry.constraint;
+        if (item.kind !== "ForeignKey" || changed.has(foldKey(entry.name))) {
+          continue;
+        }
+        const columns = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+        const referencedKey = tableKey(foreignKeyTarget(item));
+        const own = columns(item.properties["columns"]);
+        const referenced = columns(item.properties["referencedColumns"]);
+        const usesRetyped =
+          own.some((column) => retyped.get(afterKey)?.has(column)) ||
+          referenced.some((column) => retyped.get(referencedKey)?.has(column));
+        const losesKey = (keysDropped.get(referencedKey) ?? []).some(
+          (key) =>
+            key.length >= referenced.length &&
+            referenced.every((column, index) => key[index] === column),
+        );
+        if (usesRetyped || losesKey) {
+          dropForeignKey(table.identity, entry.original);
+          addForeignKey(target.identity, entry.name);
+        }
+      }
+    }
+    // Foreign keys that connect dropped tables in a cycle.
     const drops = foreignKeyOrder(droppedTables);
-    const cycleDrops = new Map<string, { names: string[]; table: TableIdentity }>();
     for (const [table, item] of drops.cyclic) {
-      const name = constraintNames(table).find((entry) => entry.constraint === item)!.name;
-      const key = tableKey(table.identity);
-      const entry = cycleDrops.get(key) ?? { names: [], table: table.identity };
-      entry.names.push(name);
-      cycleDrops.set(key, entry);
+      dropForeignKey(
+        table.identity,
+        constraintNames(table).find((entry) => entry.constraint === item)!.name,
+      );
     }
-    for (const { names, table } of cycleDrops.values()) {
-      statements.push({
-        _tag: "AlterTable",
-        actions: names.map((name) => ({ _tag: "DropForeignKey", name })),
-        table,
-      });
+    for (const table of before.tables) {
+      const names = foreignKeyDrops.get(tableKey(table.identity));
+      if (names !== undefined) {
+        statements.push({
+          _tag: "AlterTable",
+          actions: names.map((name) => ({ _tag: "DropForeignKey", name })),
+          table: table.identity,
+        });
+      }
     }
+
+    // Phase 5: drop tables, children first.
     if (droppedTables.length) {
       const tables = drops.ordered.toReversed().map((table) => table.identity);
       statements.push({ _tag: "DropTables", tables });
@@ -578,11 +744,38 @@ export const lowerMigration = (
       });
     }
 
-    // Phase 7: alter surviving tables, one statement each, in model order.
+    // Phase 7: alter surviving tables, one statement each, in model order. The supporting
+    // indexes of the foreign keys phase 9 adds back are rebuilt explicitly, so the server keeps
+    // their names (an index it generated would take the constraint's name).
+    const beforeTables = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
     for (const table of after.tables) {
-      const alteration = altered.get(tableKey(table.identity));
+      const key = tableKey(table.identity);
+      const added = foreignKeyAdds.get(key) ?? new Set<string>();
+      const keyColumns = constraintNames(table).flatMap(({ constraint, kind, name }) =>
+        kind === "ForeignKey" &&
+        added.has(foldKey(name)) &&
+        Array.isArray(constraint.properties["columns"])
+          ? [constraint.properties["columns"].map(String)]
+          : [],
+      );
+      const rebuilt = new Set(
+        supportIndexes(table)
+          .filter((index) => {
+            const columns = index.terms.map((term) =>
+              isRecord(term) ? String(term["column"]) : "",
+            );
+            return keyColumns.some((own) => own.every((column, at) => columns[at] === column));
+          })
+          .map((index) => foldKey(index.name)),
+      );
+      const source = beforeTables.get(key);
+      const alteration =
+        altered.get(key) ??
+        (rebuilt.size && source !== undefined
+          ? { after: table, before: source, changes: [] }
+          : undefined);
       if (alteration !== undefined) {
-        const result = yield* alterActions(alteration);
+        const result = yield* alterActions(alteration, renames, rebuilt);
         const statement = alterStatement(table.identity, result.actions);
         if (statement !== undefined) {
           statements.push(statement);
@@ -609,9 +802,15 @@ export const lowerMigration = (
       });
     }
 
-    // Phase 9: the deferred foreign keys, one statement per table.
-    for (const table of creates.ordered) {
-      const items = foreignKeysOf(table).filter((item) => deferred.has(item));
+    // Phase 9: foreign keys added, one statement per table: the deferred ones of new tables in
+    // creation order, then those of surviving tables in model order.
+    const surviving = after.tables.filter((table) => !createdKeys.has(tableKey(table.identity)));
+    for (const table of [...creates.ordered, ...surviving]) {
+      const added = foreignKeyAdds.get(tableKey(table.identity)) ?? new Set<string>();
+      const names = new Map(constraintNames(table).map((item) => [item.constraint, item.name]));
+      const items = foreignKeysOf(table).filter(
+        (item) => deferred.has(item) || added.has(foldKey(names.get(item)!)),
+      );
       if (items.length) {
         statements.push({
           _tag: "AlterTable",
