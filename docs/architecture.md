@@ -8,6 +8,7 @@ Decisions that span several packages are recorded as standalone ADRs:
 - [ADR 0002 — Multi-dialect grammar composition](adr-0002-multi-dialect-grammar-composition.md)
 - [ADR 0003 — PostgreSQL schema subset](adr-0003-postgresql-schema-subset.md)
 - [ADR 0004 — PostgreSQL migration lowering, transactional execution and driver package](adr-0004-postgresql-migrations-and-driver.md)
+- [ADR 0005 — PostgreSQL semantic resolution and the PostgreSQL codegen demo](adr-0005-postgresql-semantic-resolution.md)
 
 ## What carries forward
 
