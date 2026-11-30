@@ -13,7 +13,8 @@
     "./tokens": "./src/tokens.ts",
     "./language-service": "./src/language-service.ts",
     "./package.json": "./package.json",
-    "./native-testing": "./tests/native/server.ts"
+    "./native-testing": "./tests/native/server.ts",
+    "./conformance": "./tests/conformance/corpus.ts"
   },
   "publishConfig": {
     "exports": {

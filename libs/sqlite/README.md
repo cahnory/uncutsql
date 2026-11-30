@@ -187,6 +187,12 @@ source-map assertions, compile-only type checks and native SQLite behavior check
 SQLite is used **in tests**, not imported by the dialect's production code.
 Coverage is evidence for the implemented subset, not an exhaustive conformance score.
 
+`tests/conformance.test.ts` runs the shared `@uncutsql/conformance` grammar and model checks.
+The development-only export `@uncutsql/sqlite/conformance` (`tests/conformance/corpus.ts`)
+provides `schemas`: `tests/fixtures/schema/valid/*.sql` and the demo's
+`apps/demo/examples/*.sql`. It is not published (absent from `publishConfig.exports`; `files`
+is `dist`).
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver

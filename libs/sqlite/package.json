@@ -13,7 +13,8 @@
     "./create-table": "./src/create-table.ts",
     "./language-service": "./src/language-service.ts",
     "./tokens": "./src/tokens.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./conformance": "./tests/conformance/corpus.ts"
   },
   "publishConfig": {
     "exports": {

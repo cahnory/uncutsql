@@ -9,14 +9,20 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import {
+  assertIndependent,
+  captureIsolation,
+  grammarConformance,
+  modelConformance,
+} from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { decodeDatabaseSchema, diffDatabases, planDatabaseMigration } from "@uncutsql/core";
+import { schemas } from "@uncutsql/postgresql/conformance";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import {
   binaryPrecedence,
+  dialect,
   fromDatabaseSchema,
   grammar,
   logicalPrecedence,
@@ -393,21 +399,23 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 });
 
 // ---------------------------------------------------------------------------
-// (4) Model chain.
+// (4) Model chain: every valid fixture survives JSON restoration with an empty diff and no
+// procedures.
 
-test("every valid fixture survives the model chain with an empty diff and no procedures", () => {
-  const rule = textRule(schema);
-  for (const file of valid) {
-    const model = run(toDatabaseSchema(run(rule.decode(source(file))) as readonly Statement[]));
-    const decoded = run(decodeDatabaseSchema(JSON.parse(JSON.stringify(model))));
-    const restored = run(
-      Effect.flatMap(fromDatabaseSchema(decoded), (ast) => toDatabaseSchema(ast)),
-    );
-    assert.deepEqual(restored, model, file);
-    const diff = run(diffDatabases(model, restored));
-    assert.deepEqual(diff.changes, [], file);
-    assert.deepEqual(planDatabaseMigration(diff).procedures, [], file);
-  }
+modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
+
+test("the schema corpus is every valid fixture", () => {
+  assert.deepEqual(
+    schemas.map((fixture) => fixture.file),
+    valid.map((file) => `tests/fixtures/schema/${file}`),
+  );
+});
+
+test("the ./conformance export is development-only", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
+  assert.equal(manifest.publishConfig.exports["./conformance"], undefined);
+  assert.deepEqual(manifest.files, ["dist"]);
 });
 
 test("the model chain covers views in public and in a declared namespace", () => {

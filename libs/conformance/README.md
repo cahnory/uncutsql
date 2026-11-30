@@ -34,16 +34,29 @@ pnpm --filter @uncutsql/conformance check
   checks byte-identical output and deeply equal state.
 - `assertIndependent(instances, fields)`: each instance and its record fields are frozen,
   assigning a field throws, and each listed field differs between every pair of instances.
+- `SchemaFixture` (`file`, `text`) and `DialectUnderTest<Ast, Plan>`: a `dialect` record
+  (`Dialect<Ast, Plan, Error>`), its `fromDatabaseSchema` and its `schemas`.
+- `modelConformance(name, subject)`: one test that `schemas` is non-empty with unique files,
+  then per schema: `parse → format → parse` gives an equal AST and stable formatting; and
+  `toDatabaseSchema → JSON → decodeDatabaseSchema → fromDatabaseSchema → toDatabaseSchema`
+  returns an equal model, an empty `diffDatabases` and no planned procedure.
 
 ## Adopting it in a dialect
 
 ```ts
-import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import {
+  assertIndependent,
+  captureIsolation,
+  grammarConformance,
+  modelConformance,
+} from "@uncutsql/conformance";
 
 // At module load, before other grammar instances exist.
 const isolation = captureIsolation({ corpus: formatCorpus, sharedState });
 
 grammarConformance("MyDialect", grammar, corpus, { data: ["lexicon"], trivia });
+// `schemas` comes from the dialect's development-only `./conformance` export.
+modelConformance("MyDialect", { dialect, fromDatabaseSchema, schemas });
 
 test("instances are independent", () => {
   assertIndependent({ default: grammar, other: myGrammar() }, ["schema", "expression"]);

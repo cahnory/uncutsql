@@ -166,6 +166,11 @@ reported 112 passing tests in 14.4 s (`duration_ms`, including cluster startup).
 - `UNCUTSQL_POSTGRES=off` skips the native tests, with that reason shown by the test reporter.
 - Otherwise a missing binary or a failed `initdb` fails the tests with the error and the remedy.
 
+`tests/conformance.test.ts` runs the shared `@uncutsql/conformance` grammar and model checks.
+The development-only export `@uncutsql/postgresql/conformance` (`tests/conformance/corpus.ts`)
+provides `schemas`, the `tests/fixtures/schema/valid/*.sql` files. Like `./native-testing`, it
+is not published (absent from `publishConfig.exports`; `files` is `dist`).
+
 ## Roadmap
 
 See [ROADMAP.dialects.md](../../ROADMAP.dialects.md), section DIA-04, for the status of the

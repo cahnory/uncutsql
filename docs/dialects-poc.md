@@ -617,3 +617,18 @@ SQLite's test names are byte-identical before and after. PostgreSQL gains the JS
 **Boundaries.** `scripts/check-codegen-boundaries.ts` adds `conformance: ["codec", "core"]` and the `conformance` edge of `sqlite` and `postgresql`. It reports any `src/` import of `@uncutsql/conformance` and any non-dev manifest entry for it, and bans `pg`, `embedded-postgres` and `node:sqlite` from every conformance source. Checked against a scratch `libs/` tree with each violation.
 
 **Type cost.** No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.
+
+### DIA-08-4: model checks and corpus exports
+
+**Suite.** `@uncutsql/conformance` adds `SchemaFixture` (`file`, `text`), `DialectUnderTest<Ast, Plan = unknown>` and `modelConformance(name, subject)`. Fixed types: `dialect` is `Dialect<Ast, Plan, Error>` (no requirement, errors extend `Error`) and `fromDatabaseSchema` returns `Effect<Ast, Error>`. `Plan` deviates from the ADR's `Dialect<Ast, unknown, Error>`: `encodeMigration` takes the plan as a parameter, so a record with a concrete plan type is not assignable to `unknown`; it is inferred at the call site. `modelConformance` registers one test that the corpus is non-empty with unique files, then two per fixture: `parse → format → parse` gives an equal AST and stable formatting; the model chain through JSON and `decodeDatabaseSchema` returns an equal model, an empty diff and no procedures. Self-tests (`libs/conformance/tests/model.test.ts`) use a synthetic dialect: a `fromDatabaseSchema` that drops a column fails, a lossy `format` fails, an invalid model fails.
+
+**Corpora.** Each dialect exports `./conformance` → `tests/conformance/corpus.ts` in `exports` only (not in `publishConfig.exports`; `files` stays `dist`), asserted by a test in each conformance file. PostgreSQL's corpus is `tests/fixtures/schema/valid/*.sql` (11 files). SQLite's is the new `tests/fixtures/schema/valid/` (5 files in `main`: tables, indexes, views, triggers, `main`-qualified and quoted names) plus the demo's top-level `apps/demo/examples/*.sql` (4 files); a test checks each object kind appears.
+
+**Adoption.** PostgreSQL's former model-chain test is replaced by the suite call. SQLite's chain now goes through `decodeDatabaseSchema` and the diff; every fixture passes, so no fixture is excluded and no follow-up is needed. `libs/sqlite/tests/database.test.ts`'s JSON restoration test stays as a unit test.
+
+| Conformance file | Tests before | Tests after |
+| ---------------- | -----------: | ----------: |
+| SQLite           |          242 |         263 |
+| PostgreSQL       |           71 |          95 |
+
+**Type cost.** No `libs/codec` or dialect `src/` file changed, so instantiation counts are unchanged.

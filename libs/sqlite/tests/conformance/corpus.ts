@@ -1,0 +1,16 @@
+// The SQLite schema corpus shared by the model, native and coexistence checks (ADR 0008
+// Decision 3). Exported in development only as `@uncutsql/sqlite/conformance`.
+import { globSync, readFileSync } from "node:fs";
+
+import type { SchemaFixture } from "@uncutsql/conformance";
+
+const read = (base: URL, prefix: string): readonly SchemaFixture[] =>
+  globSync("*.sql", { cwd: base })
+    .toSorted()
+    .map((file) => ({ file: `${prefix}${file}`, text: readFileSync(new URL(file, base), "utf8") }));
+
+/** `tests/fixtures/schema/valid/*.sql`, then the demo's top-level `apps/demo/examples/*.sql`. */
+export const schemas: readonly SchemaFixture[] = [
+  ...read(new URL("../fixtures/schema/valid/", import.meta.url), "tests/fixtures/schema/valid/"),
+  ...read(new URL("../../../../apps/demo/examples/", import.meta.url), "apps/demo/examples/"),
+];

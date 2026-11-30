@@ -13,9 +13,11 @@ import {
   captureIsolation,
   coverage,
   grammarConformance,
+  modelConformance,
   rulesOf,
 } from "@uncutsql/conformance";
 import type { Enumeration, RuleCorpus, RuleFixture } from "@uncutsql/conformance";
+import { schemas } from "@uncutsql/sqlite/conformance";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/operators.ts";
@@ -28,7 +30,9 @@ import {
   columnType,
   createIndex,
   createTable,
+  dialect,
   expression,
+  fromDatabaseSchema,
   grammar,
   schema,
   sqlExpression,
@@ -84,6 +88,7 @@ const corpusFormatters: Readonly<Record<string, (source: string) => string>> = {
   "previous/table-or-subquery/valid": (source) => format(sqlQuery, `SELECT * FROM ${source}`),
   "previous/table-reference/valid": (source) => format(document(tableReference, trivia), source),
   "previous/type-name/valid": (source) => format(document(columnType, trivia), source),
+  "schema/valid": (source) => format(schema, source),
 };
 
 /** The SQLite output of every valid fixture and demo schema, by file. */
@@ -532,6 +537,41 @@ const miniCorpus = extend(extend(shared, bareArrayFixtures(false)), {
 
 grammarConformance("SQLite", grammar, sqliteCorpus, enumeration);
 grammarConformance("mini", mini, miniCorpus, enumeration);
+
+// ---------------------------------------------------------------------------
+// Model chain: every schema of the corpus survives JSON restoration through
+// decodeDatabaseSchema with an empty diff and no procedures.
+
+modelConformance("SQLite", { dialect, fromDatabaseSchema, schemas });
+
+test("the schema corpus has the valid schema fixtures and the demo's top-level examples", () => {
+  const files = schemas.map((fixture) => fixture.file);
+  const valid = files.filter((file) => file.startsWith("tests/fixtures/schema/valid/"));
+  assert.ok(valid.length >= 5, "at least five valid schema fixtures");
+  assert.deepEqual(
+    files.filter((file) => file.startsWith("apps/demo/examples/")),
+    globSync("*.sql", { cwd: demo })
+      .toSorted()
+      .map((file) => `apps/demo/examples/${file}`),
+  );
+  // Tables, indexes, views and triggers all appear in the valid fixtures.
+  const models = schemas
+    .filter((fixture) => valid.includes(fixture.file))
+    .map((fixture) =>
+      Effect.runSync(Effect.flatMap(dialect.parse(fixture.text), dialect.toDatabaseSchema)),
+    );
+  assert.ok(models.some((model) => model.tables.length > 0));
+  assert.ok(models.some((model) => model.tables.some((table) => (table.indexes ?? []).length > 0)));
+  assert.ok(models.some((model) => (model.views ?? []).length > 0));
+  assert.ok(models.some((model) => (model.triggers ?? []).length > 0));
+});
+
+test("the ./conformance export is development-only", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
+  assert.equal(manifest.publishConfig.exports["./conformance"], undefined);
+  assert.deepEqual(manifest.files, ["dist"]);
+});
 
 test("the harness reports rules without a fixture and fixtures without a rule", () => {
   // The SQLite corpus lacks the added COMMENT form and describes the removed COLLATE one.
