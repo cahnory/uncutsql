@@ -58,6 +58,20 @@ test("placement, declaration order and Null markers are erased", () => {
   );
 });
 
+test("a top-level COLLATE of an index expression becomes the term's collation", () => {
+  const terms = (text: string) =>
+    canonicalOf(`CREATE TABLE t (a text, b text); ${text}`).tables[0]!.indexes![0]!.terms;
+  assert.deepEqual(terms(`CREATE INDEX i ON t ((a COLLATE "C"), (lower(b) COLLATE "C") DESC)`), [
+    { collation: "C", column: "a" },
+    { collation: "C", expression: null, order: "DESC" },
+  ]);
+  // The term's own collation wins over the expression's.
+  assert.deepEqual(terms(`CREATE INDEX i ON t ((a COLLATE "C") COLLATE "POSIX")`), [
+    { collation: "POSIX", column: "a" },
+  ]);
+  assert.deepEqual(terms(`CREATE INDEX i ON t ((a || b COLLATE "C"))`), [{ expression: null }]);
+});
+
 test("the canonical shape keeps only the facts the catalog states", () => {
   assert.deepEqual(
     canonicalOf(`CREATE SCHEMA z; CREATE SCHEMA a;

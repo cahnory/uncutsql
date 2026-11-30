@@ -1,0 +1,138 @@
+// Catalog fingerprint (ADR 0004, "Live introspection", item 2): the query set of the dialect's
+// native catalog snapshot, as runtime code, extended so that it covers what the canonical model
+// drops (expressions, view definitions, every constraint name including server-named NOT NULL)
+// while equal schemas give equal fingerprints. Object identifiers are never read.
+import { Effect } from "effect";
+
+import type { PostgresSession } from "./connection.ts";
+import { PostgresExecutionError } from "./error.ts";
+import {
+  catalogQuery,
+  historySchema,
+  historyTable,
+  identityOwned,
+  notHistory,
+  userNamespace,
+} from "./inspect.ts";
+
+const queries = {
+  columns: `
+    SELECT n.nspname AS schema, c.relname AS relation,
+      -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
+      row_number() OVER (PARTITION BY a.attrelid ORDER BY a.attnum)::integer AS position,
+      a.attname AS name,
+      format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
+      a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
+      CASE WHEN a.attcollation = 0 THEN NULL
+        ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
+      pg_get_expr(d.adbin, d.adrelid) AS "default"
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_collation co ON co.oid = a.attcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY 1, 2, 3`,
+  constraints: `
+    SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
+      pg_get_constraintdef(con.oid) AS definition
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY 1, 2, 3`,
+  identitySequences: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
+      format_type(s.seqtypid, NULL) AS type, s.seqstart AS start, s.seqincrement AS increment,
+      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_depend dep ON dep.refclassid = 'pg_class'::regclass AND dep.refobjid = a.attrelid
+      AND dep.refobjsubid = a.attnum AND dep.classid = 'pg_class'::regclass AND dep.deptype = 'i'
+    JOIN pg_sequence s ON s.seqrelid = dep.objid
+    WHERE a.attidentity <> '' AND NOT a.attisdropped
+      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY 1, 2, 3`,
+  indexes: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
+      pg_get_indexdef(i.oid) AS definition
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE ${userNamespace("n")} AND ${notHistory("n", "t")}
+    ORDER BY 1, 2, 3`,
+  // Implicit identity sequences are left out: their names follow the table's history.
+  relations: `
+    SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
+      c.relpersistence AS persistence
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+      AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
+      AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
+        WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
+          AND t.relname = '${historyTable}')
+    ORDER BY 1, 2`,
+  schemas: `
+    SELECT n.nspname AS name
+    FROM pg_namespace n
+    WHERE ${userNamespace("n")}
+    ORDER BY 1`,
+  views: `
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('v', 'm') AND ${userNamespace("n")}
+    ORDER BY 1, 2`,
+} as const;
+
+/** The JSON value of one fingerprint entry. */
+export type CatalogValue = string | number | boolean | null;
+
+/** The catalog fingerprint: rows per entry, plain JSON values in a stable order. */
+export type CatalogFingerprint = {
+  readonly [K in keyof typeof queries]: readonly Readonly<Record<string, CatalogValue>>[];
+};
+
+/** An escape string literal, whatever `standard_conforming_strings` is. */
+const literal = (value: string): string =>
+  `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
+const setting = (session: PostgresSession, sql: string) =>
+  Effect.map(catalogQuery(session, "search_path", sql), (rows) => String(rows[0]?.["value"]));
+
+/**
+ * The catalog fingerprint of the database `session` is connected to. It runs inside the caller's
+ * transaction with `search_path` set to `pg_catalog` (`SET LOCAL`), so that deparsed names are
+ * always qualified the same way, and restores the previous value afterward. Outside a
+ * transaction, it fails rather than read with another `search_path`.
+ */
+export const catalogFingerprint = (
+  session: PostgresSession,
+): Effect.Effect<CatalogFingerprint, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const previous = yield* setting(session, "SELECT current_setting('search_path') AS value");
+    yield* setting(session, "SELECT set_config('search_path', 'pg_catalog', true) AS value");
+    const current = yield* setting(session, "SELECT current_setting('search_path') AS value");
+    if (current !== "pg_catalog") {
+      return yield* Effect.fail(
+        new PostgresExecutionError({
+          message: "The catalog fingerprint is read inside a transaction",
+        }),
+      );
+    }
+    const entries: Record<string, readonly Readonly<Record<string, CatalogValue>>[]> = {};
+    for (const [name, sql] of Object.entries(queries)) {
+      const rows = yield* catalogQuery(session, name, sql);
+      entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
+    }
+    yield* setting(
+      session,
+      `SELECT set_config('search_path', ${literal(previous)}, true) AS value`,
+    );
+    return entries as CatalogFingerprint;
+  });

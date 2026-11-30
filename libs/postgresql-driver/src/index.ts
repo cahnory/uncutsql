@@ -11,5 +11,8 @@ export {
   verifyServerVersion,
 } from "./connection.ts";
 export type { PostgresSession, PostgresTarget } from "./connection.ts";
+export { catalogFingerprint } from "./catalog.ts";
+export type { CatalogFingerprint, CatalogValue } from "./catalog.ts";
+export { inspectDatabase } from "./inspect.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";

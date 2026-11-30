@@ -1,0 +1,663 @@
+// Live introspection into the canonical model (ADR 0004, "Live introspection", item 1). The
+// catalogs are read directly into the shape `canonicalDatabaseSchema` gives a declared model, so
+// that the two compare with `verifySchema`. Unsupported live objects fail introspection.
+import { Effect } from "effect";
+
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseIndex,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseView,
+  SchemaValue,
+} from "@uncutsql/core";
+import type { DataType, DataTypeName } from "@uncutsql/postgresql";
+
+import type { PostgresSession } from "./connection.ts";
+import { describeCause, PostgresExecutionError } from "./error.ts";
+
+/** The history table of ADR 0004, excluded from introspection with its constraints and index. */
+export const historySchema = "public";
+export const historyTable = "__uncutsql_migrations";
+
+/** User namespaces: not `pg_*` (system, toast and temporary schemas) nor `information_schema`. */
+export const userNamespace = (alias: string): string =>
+  `${alias}.nspname NOT LIKE 'pg\\_%' AND ${alias}.nspname <> 'information_schema' AND ${alias}.oid <> pg_my_temp_schema()`;
+
+/** Not the history table, for a relation `relation` in namespace `namespace`. */
+export const notHistory = (namespace: string, relation: string): string =>
+  `NOT (${namespace}.nspname = '${historySchema}' AND ${relation}.relname = '${historyTable}')`;
+
+/** Whether the sequence `relation` is owned by an identity column (an internal dependency). */
+export const identityOwned = (relation: string): string => `EXISTS (
+  SELECT 1 FROM pg_depend dep
+  JOIN pg_attribute owner ON owner.attrelid = dep.refobjid AND owner.attnum = dep.refobjsubid
+  WHERE dep.classid = 'pg_class'::regclass AND dep.objid = ${relation}.oid
+    AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'i' AND owner.attidentity <> '')`;
+
+const queries = {
+  columns: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
+      format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
+      a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
+      d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
+      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    LEFT JOIN pg_collation co ON co.oid = a.attcollation
+    LEFT JOIN LATERAL (
+      SELECT seq.* FROM pg_depend dep JOIN pg_sequence seq ON seq.seqrelid = dep.objid
+      WHERE a.attidentity <> '' AND dep.classid = 'pg_class'::regclass
+        AND dep.refclassid = 'pg_class'::regclass AND dep.refobjid = a.attrelid
+        AND dep.refobjsubid = a.attnum AND dep.deptype = 'i'
+      LIMIT 1
+    ) s ON true
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r'
+      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY n.nspname, c.relname, a.attnum`,
+  constraints: `
+    SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
+      con.condeferrable AS deferrable, con.condeferred AS deferred,
+      con.convalidated AS validated, con.conenforced AS enforced, con.conperiod AS period,
+      con.connoinherit AS "noInherit", con.confmatchtype AS match,
+      con.confupdtype AS "onUpdate", con.confdeltype AS "onDelete",
+      con.confdelsetcols IS NOT NULL AS "deleteSetColumns",
+      ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, i)
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+        ORDER BY k.i) AS columns,
+      rn.nspname AS "referencedSchema", rc.relname AS "referencedTable",
+      ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, i)
+        JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+        ORDER BY k.i) AS "referencedColumns",
+      COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct"
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_class rc ON rc.oid = con.confrelid
+    LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+    LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
+    WHERE con.contype <> 'n' AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY n.nspname, c.relname, con.conname`,
+  functions: `
+    SELECT n.nspname AS schema, p.proname AS name, p.prokind AS kind
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE ${userNamespace("n")}
+    ORDER BY n.nspname, p.proname`,
+  indexes: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
+      x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
+      x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
+      pg_get_indexdef(x.indexrelid) AS definition,
+      format('CREATE %sINDEX %I ON %I.%I USING %I (',
+        CASE WHEN x.indisunique THEN 'UNIQUE ' ELSE '' END,
+        i.relname, n.nspname, t.relname, am.amname) AS header,
+      CASE WHEN x.indpred IS NULL THEN NULL ELSE pg_get_expr(x.indpred, x.indrelid) END
+        AS predicate,
+      (SELECT json_agg(json_build_object(
+          'column', a.attname,
+          'option', x.indoption[k.i - 1],
+          'collation', co.collname,
+          'collationSql', quote_ident(co.collname),
+          'text', pg_get_indexdef(x.indexrelid, k.i, false)) ORDER BY k.i)
+        FROM generate_series(1, x.indnkeyatts) k(i)
+        LEFT JOIN pg_attribute a ON x.indkey[k.i - 1] <> 0 AND a.attrelid = x.indrelid
+          AND a.attnum = x.indkey[k.i - 1]
+        LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]) AS terms
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    JOIN pg_am am ON am.oid = i.relam
+    WHERE ${userNamespace("n")} AND ${notHistory("n", "t")}
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
+        AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
+    ORDER BY n.nspname, t.relname, i.relname`,
+  namespaces: `
+    SELECT n.nspname AS name FROM pg_namespace n WHERE ${userNamespace("n")} ORDER BY n.nspname`,
+  policies: `
+    SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
+    FROM pg_policy p
+    JOIN pg_class c ON c.oid = p.polrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userNamespace("n")}
+    ORDER BY n.nspname, c.relname, p.polname`,
+  relations: `
+    SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
+      c.relpersistence AS persistence, c.relispartition AS partition,
+      c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
+      EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid OR h.inhparent = c.oid)
+        AS inherits,
+      c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    ORDER BY n.nspname, c.relname`,
+  rules: `
+    SELECT n.nspname AS schema, c.relname AS "table", r.rulename AS name
+    FROM pg_rewrite r
+    JOIN pg_class c ON c.oid = r.ev_class
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE r.rulename <> '_RETURN' AND ${userNamespace("n")}
+    ORDER BY n.nspname, c.relname, r.rulename`,
+  triggers: `
+    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND ${userNamespace("n")}
+    ORDER BY n.nspname, c.relname, t.tgname`,
+  // Composite types are relations (kind `c`); array types are reported through their element.
+  types: `
+    SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typtype <> 'c' AND ${userNamespace("n")}
+      AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
+    UNION ALL
+    SELECT n.nspname, co.collname, 'collation'
+    FROM pg_collation co
+    JOIN pg_namespace n ON n.oid = co.collnamespace
+    WHERE ${userNamespace("n")}
+    ORDER BY 1, 2`,
+} as const;
+
+type Row = Readonly<Record<string, unknown>>;
+type Rows = { readonly [K in keyof typeof queries]: readonly Row[] };
+
+/** Runs one catalog query of `label`, failing with {@link PostgresExecutionError}. */
+export const catalogQuery = (
+  session: PostgresSession,
+  label: string,
+  sql: string,
+): Effect.Effect<readonly Row[], PostgresExecutionError> =>
+  Effect.tryPromise({
+    catch: (cause) =>
+      new PostgresExecutionError({
+        message: `Cannot read the database catalog (${label}): ${describeCause(cause)}`,
+      }),
+    try: async () => (await session.query(sql)).rows,
+  });
+
+const readRows = (session: PostgresSession): Effect.Effect<Rows, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const rows: Record<string, readonly Row[]> = {};
+    for (const [name, sql] of Object.entries(queries)) {
+      rows[name] = yield* catalogQuery(session, name, sql);
+    }
+    return rows as Rows;
+  });
+
+/** Unsupported live object: "Unsupported live schema object <kind> <schema.name>". */
+class Unsupported {
+  readonly kind: string;
+  readonly name: string;
+  constructor(kind: string, name: string) {
+    this.kind = kind;
+    this.name = name;
+  }
+}
+
+const unsupported = (kind: string, ...names: readonly unknown[]): never => {
+  throw new Unsupported(kind, names.map(String).join("."));
+};
+
+const text = (value: unknown): string => String(value);
+
+const byCodePoint = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+// ---------------------------------------------------------------------------
+// Types.
+
+/** The closed type list of ADR 0003 Decision 3, as `format_type` writes it. */
+const typeNames: Readonly<Record<DataTypeName, true>> = {
+  bigint: true,
+  boolean: true,
+  bytea: true,
+  character: true,
+  "character varying": true,
+  date: true,
+  "double precision": true,
+  integer: true,
+  interval: true,
+  json: true,
+  jsonb: true,
+  numeric: true,
+  real: true,
+  smallint: true,
+  text: true,
+  "timestamp without time zone": true,
+  "timestamp with time zone": true,
+  "time without time zone": true,
+  "time with time zone": true,
+  uuid: true,
+};
+
+const formattedType =
+  /^([a-z]+(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
+
+/**
+ * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the
+ * closed type list. `format_type` writes one `[]` whatever the dimension count.
+ */
+export const parseFormatType = (formatted: string, dimensions: number): DataType | undefined => {
+  const array = formatted.endsWith("[]");
+  const match = formattedType.exec(array ? formatted.slice(0, -2) : formatted);
+  if (match === null) {
+    return undefined;
+  }
+  const name = `${match[1]}${match[4] ?? ""}`;
+  if (!Object.hasOwn(typeNames, name)) {
+    return undefined;
+  }
+  const modifiers = [match[2], match[3]].filter((item) => item !== undefined).map(Number);
+  const count = array ? Math.max(dimensions, 1) : 0;
+  return {
+    name: name as DataTypeName,
+    ...(modifiers.length ? { modifiers } : {}),
+    ...(count > 0 ? { dimensions: count } : {}),
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Columns.
+
+const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
+  bigint: [-(2n ** 63n), 2n ** 63n - 1n],
+  integer: [-(2n ** 31n), 2n ** 31n - 1n],
+  smallint: [-(2n ** 15n), 2n ** 15n - 1n],
+};
+
+/** The identity properties of the canonical model: sequence values that equal the defaults of the column type are left out. */
+const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> => {
+  const properties: Record<string, SchemaValue> = {
+    generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT",
+  };
+  const values = {
+    cache: BigInt(text(row["cache"])),
+    increment: BigInt(text(row["increment"])),
+    maxValue: BigInt(text(row["maxValue"])),
+    minValue: BigInt(text(row["minValue"])),
+    start: BigInt(text(row["start"])),
+  };
+  const limits = integerLimits[type.name];
+  const ascending = values.increment > 0n;
+  const defaults: Readonly<Record<string, bigint>> | undefined =
+    limits === undefined
+      ? undefined
+      : {
+          cache: 1n,
+          increment: 1n,
+          maxValue: ascending ? limits[1] : -1n,
+          minValue: ascending ? 1n : limits[0],
+          start: ascending ? values.minValue : values.maxValue,
+        };
+  for (const [key, value] of Object.entries(values)) {
+    if (defaults?.[key] !== value) {
+      properties[key] = value.toString();
+    }
+  }
+  if (row["cycle"] === true) {
+    properties["cycle"] = true;
+  }
+  return properties;
+};
+
+const columnModel = (row: Row): DatabaseColumn => {
+  const name = text(row["name"]);
+  const type = parseFormatType(text(row["type"]), Number(row["dimensions"]));
+  if (type === undefined) {
+    unsupported(`column type ${text(row["type"])}`, row["schema"], row["table"], name);
+  }
+  const dataType = type!;
+  const constraints: Constraint[] = [];
+  if (row["collation"] !== null && row["collation"] !== "default") {
+    constraints.push({ kind: "Collate", properties: { collation: text(row["collation"]) } });
+  }
+  if (row["notNull"] === true) {
+    constraints.push({ kind: "NotNull", properties: {} });
+  }
+  if (row["hasDefault"] === true && row["generated"] === "") {
+    constraints.push({ kind: "Default", properties: {} });
+  }
+  if (row["identity"] !== "") {
+    if (row["start"] === null) {
+      unsupported("identity column without its sequence", row["schema"], row["table"], name);
+    }
+    constraints.push({ kind: "Identity", properties: identityProperties(row, dataType) });
+  }
+  if (row["generated"] !== "") {
+    constraints.push({
+      kind: "Generated",
+      properties: { storage: row["generated"] === "s" ? "STORED" : "VIRTUAL" },
+    });
+  }
+  return { constraints, dataType: dataType as unknown as SchemaValue, key: name, name };
+};
+
+// ---------------------------------------------------------------------------
+// Constraints.
+
+const actions: Readonly<Record<string, string | undefined>> = {
+  a: undefined,
+  c: "CASCADE",
+  d: "SET DEFAULT",
+  n: "SET NULL",
+  r: "RESTRICT",
+};
+
+const deferrability = (row: Row): Record<string, SchemaValue> => ({
+  ...(row["deferrable"] === true ? { deferrable: true } : {}),
+  ...(row["deferred"] === true ? { initially: "DEFERRED" } : {}),
+});
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
+
+const constraintModel = (row: Row): Constraint => {
+  const name = text(row["name"]);
+  const label = [row["schema"], row["table"], name] as const;
+  if (
+    row["validated"] !== true ||
+    row["enforced"] !== true ||
+    row["period"] === true ||
+    (row["noInherit"] === true && row["type"] === "c")
+  ) {
+    unsupported("constraint", ...label);
+  }
+  switch (row["type"]) {
+    case "c":
+      return { kind: "Check", properties: { name } };
+    case "p":
+      return {
+        kind: "PrimaryKey",
+        properties: { columns: strings(row["columns"]), name, ...deferrability(row) },
+      };
+    case "u":
+      return {
+        kind: "Unique",
+        properties: {
+          columns: strings(row["columns"]),
+          name,
+          ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
+          ...deferrability(row),
+        },
+      };
+    case "f": {
+      const onDelete = actions[text(row["onDelete"])];
+      const onUpdate = actions[text(row["onUpdate"])];
+      if (
+        !["s", "f"].includes(text(row["match"])) ||
+        row["deleteSetColumns"] === true ||
+        !Object.hasOwn(actions, text(row["onDelete"])) ||
+        !Object.hasOwn(actions, text(row["onUpdate"]))
+      ) {
+        unsupported("constraint", ...label);
+      }
+      return {
+        kind: "ForeignKey",
+        properties: {
+          columns: strings(row["columns"]),
+          name,
+          referencedColumns: strings(row["referencedColumns"]),
+          schema: text(row["referencedSchema"]),
+          table: text(row["referencedTable"]),
+          ...(row["match"] === "f" ? { match: "FULL" } : {}),
+          ...(onDelete === undefined ? {} : { onDelete }),
+          ...(onUpdate === undefined ? {} : { onUpdate }),
+          ...deferrability(row),
+        },
+      };
+    }
+    default:
+      return unsupported("constraint", ...label);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Indexes.
+
+interface TermRow {
+  readonly collation: string | null;
+  /** The collation name as `pg_get_indexdef` writes it (`quote_ident`). */
+  readonly collationSql: string | null;
+  readonly column: string | null;
+  readonly option: number;
+  readonly text: string;
+}
+
+/**
+ * The canonical model of an index. The explicit collation of each term, which only the
+ * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), and the
+ * absence of an operator class, `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read
+ * by matching `pg_get_indexdef` against the text of each term.
+ */
+const indexModel = (row: Row): DatabaseIndex => {
+  const name = text(row["name"]);
+  const refuse = () => unsupported("index", row["schema"], name);
+  const definition = text(row["definition"]);
+  const header = text(row["header"]);
+  if (
+    row["method"] !== "btree" ||
+    row["keyCount"] !== row["count"] ||
+    row["nullsNotDistinct"] === true ||
+    !definition.startsWith(header)
+  ) {
+    refuse();
+  }
+  const rows = (row["terms"] ?? []) as readonly TermRow[];
+  let position = header.length;
+  const take = (part: string): boolean => {
+    if (definition.startsWith(part, position)) {
+      position += part.length;
+      return true;
+    }
+    return false;
+  };
+  const terms = rows.map((term, index): SchemaValue => {
+    if (index > 0 && !take(", ")) {
+      refuse();
+    }
+    if (!take(term.text) && !take(`(${term.text})`)) {
+      refuse();
+    }
+    const explicit =
+      term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
+    const descending = (term.option & 1) !== 0;
+    const nullsFirst = (term.option & 2) !== 0;
+    const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
+    // Anything else here is an operator class.
+    if (descending && !take(" DESC")) {
+      refuse();
+    }
+    if (nulls !== undefined && !take(` NULLS ${nulls}`)) {
+      refuse();
+    }
+    return {
+      ...(term.column === null ? { expression: null } : { column: term.column }),
+      ...(descending ? { order: "DESC" } : {}),
+      ...(nulls === undefined ? {} : { nulls }),
+      ...(explicit === undefined ? {} : { collation: explicit }),
+    };
+  });
+  const predicate = row["predicate"];
+  if (
+    !take(")") ||
+    definition.slice(position) !== (predicate === null ? "" : ` WHERE ${text(predicate)}`)
+  ) {
+    refuse();
+  }
+  return {
+    key: name,
+    name,
+    terms,
+    unique: row["unique"] === true,
+    where: predicate === null ? null : true,
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Unsupported objects.
+
+const relationKinds: Readonly<Record<string, string>> = {
+  c: "composite type",
+  f: "foreign table",
+  I: "partitioned index",
+  m: "materialized view",
+  p: "partitioned table",
+  S: "sequence",
+  t: "TOAST table",
+};
+
+const functionKinds: Readonly<Record<string, string>> = {
+  a: "aggregate",
+  p: "procedure",
+  w: "window function",
+};
+
+const refuseUnsupported = (rows: Rows): void => {
+  for (const row of rows.relations) {
+    const kind = text(row["kind"]);
+    if (kind === "S" && row["identitySequence"] === true) {
+      continue;
+    }
+    if (!["r", "v", "i"].includes(kind)) {
+      unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
+    }
+    if (row["persistence"] !== "p") {
+      unsupported(
+        row["persistence"] === "u" ? "unlogged table" : "temporary table",
+        row["schema"],
+        row["name"],
+      );
+    }
+    if (row["partition"] === true) {
+      unsupported("partition", row["schema"], row["name"]);
+    }
+    if (row["inherits"] === true) {
+      unsupported("inheritance", row["schema"], row["name"]);
+    }
+  }
+  for (const [kind, list] of [
+    ["trigger", rows.triggers],
+    ["rule", rows.rules],
+    ["policy", rows.policies],
+  ] as const) {
+    const [row] = list;
+    if (row !== undefined) {
+      unsupported(kind, row["schema"], row["table"], row["name"]);
+    }
+  }
+  const secured = rows.relations.find((row) => row["rowSecurity"] === true);
+  if (secured !== undefined) {
+    unsupported("row-level security", secured["schema"], secured["name"]);
+  }
+  const [routine] = rows.functions;
+  if (routine !== undefined) {
+    unsupported(
+      functionKinds[text(routine["kind"])] ?? "function",
+      routine["schema"],
+      routine["name"],
+    );
+  }
+  const [type] = rows.types;
+  if (type !== undefined) {
+    const kind = text(type["kind"]);
+    unsupported(
+      kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
+      type["schema"],
+      type["name"],
+    );
+  }
+};
+
+// ---------------------------------------------------------------------------
+// The canonical model.
+
+const tableKey = (row: Row, name = "table"): string =>
+  JSON.stringify([text(row["schema"]), text(row[name])]);
+
+const groupBy = <A>(rows: readonly Row[], map: (row: Row) => A): Map<string, A[]> => {
+  const groups = new Map<string, A[]>();
+  for (const row of rows) {
+    const key = tableKey(row);
+    groups.set(key, [...(groups.get(key) ?? []), map(row)]);
+  }
+  return groups;
+};
+
+const namespaceModel = (name: string): DatabaseNamespace => ({
+  identity: { name },
+  name,
+  options: name === "public" ? { "postgresql:predefined": true } : {},
+});
+
+const buildModel = (rows: Rows): DatabaseSchema => {
+  refuseUnsupported(rows);
+  const columns = groupBy(rows.columns, columnModel);
+  const constraints = groupBy(rows.constraints, constraintModel);
+  const indexes = groupBy(rows.indexes, indexModel);
+  const byIdentity = (left: Row, right: Row) =>
+    byCodePoint(text(left["schema"]), text(right["schema"])) ||
+    byCodePoint(text(left["name"]), text(right["name"]));
+  const relations = rows.relations.toSorted(byIdentity);
+  const tables = relations
+    .filter((row) => row["kind"] === "r")
+    .map((row): DatabaseTable => {
+      const key = tableKey(row, "name");
+      const name = text(row["name"]);
+      const tableIndexes = (indexes.get(key) ?? []).toSorted((left, right) =>
+        byCodePoint(left.name, right.name),
+      );
+      return {
+        columns: columns.get(key) ?? [],
+        constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
+          byCodePoint(text(left.properties["name"]), text(right.properties["name"])),
+        ),
+        identity: { name, schema: text(row["schema"]) },
+        ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
+        name,
+        options: {},
+      };
+    });
+  const views = relations
+    .filter((row) => row["kind"] === "v")
+    .map((row): DatabaseView => ({
+      identity: { name: text(row["name"]), schema: text(row["schema"]) },
+      name: text(row["name"]),
+      query: null,
+    }));
+  const namespaces = rows.namespaces
+    .map((row) => text(row["name"]))
+    .toSorted(byCodePoint)
+    .map(namespaceModel);
+  return { namespaces, tables, ...(views.length ? { views } : {}) };
+};
+
+/**
+ * The canonical model of the database `session` is connected to, in the shape of
+ * `canonicalDatabaseSchema` (ADR 0004 Decision 8): user namespaces, ordinary tables with their
+ * columns, physical constraints and indexes, and views, without the history table and the
+ * session's temporary schema. Objects outside the model fail with "Unsupported live schema
+ * object <kind> <schema.name>"; ownership, grants and comments are ignored.
+ */
+export const inspectDatabase = (
+  session: PostgresSession,
+): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
+  Effect.flatMap(readRows(session), (rows) =>
+    Effect.try({
+      catch: (cause) =>
+        cause instanceof Unsupported
+          ? new PostgresExecutionError({
+              message: `Unsupported live schema object ${cause.kind} ${cause.name}`,
+            })
+          : new PostgresExecutionError({
+              message: `Cannot read the database catalog: ${describeCause(cause)}`,
+            }),
+      try: () => buildModel(rows),
+    }),
+  );

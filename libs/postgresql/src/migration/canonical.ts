@@ -505,9 +505,22 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
   return { constraints: canonical, dataType: column.dataType, key: column.name, name: column.name };
 };
 
+/**
+ * PostgreSQL strips a top-level unqualified `COLLATE` from an index expression and keeps it as
+ * the term's collation, unless the term has its own: `(a COLLATE "C")` indexes column `a`.
+ */
 const canonicalTerm = (term: SchemaValue): SchemaValue => {
-  const record = isRecord(term) ? (term as { readonly [key: string]: SchemaValue }) : {};
-  const expression = record["expression"];
+  let record = isRecord(term) ? (term as { readonly [key: string]: SchemaValue }) : {};
+  let expression = record["expression"];
+  while (
+    isRecord(expression) &&
+    expression["_tag"] === "CollateExpression" &&
+    expression["schema"] === undefined &&
+    typeof expression["collation"] === "string"
+  ) {
+    record = { collation: expression["collation"], ...record };
+    expression = (expression as { readonly [key: string]: SchemaValue })["expression"];
+  }
   const column =
     isRecord(expression) &&
     expression["_tag"] === "ColumnReference" &&
