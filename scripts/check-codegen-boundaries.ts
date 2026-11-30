@@ -12,6 +12,7 @@ const boundaries = {
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
+  mysql: ["codec", "conformance", "core"],
   postgresql: ["codec", "conformance", "core"],
   "postgresql-driver": ["conformance", "core", "postgresql"],
   sqlite: ["codec", "conformance", "core"],
@@ -97,11 +98,14 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
         errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
       }
-      // PostgreSQL dialect sources and every conformance source stay driver-free; only the
-      // dialect's native test harness may use a PostgreSQL client.
+      // PostgreSQL and MySQL dialect sources and every conformance source stay driver-free; only
+      // a dialect's native test harness may use a database client.
       if (
-        ((owner === "postgresql" && source.startsWith("src" + sep)) || owner === "conformance") &&
-        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|node:sqlite)(\/|$)/.test(item.fileName)
+        ((["postgresql", "mysql"].includes(owner) && source.startsWith("src" + sep)) ||
+          owner === "conformance") &&
+        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite)(\/|$)/.test(
+          item.fileName,
+        )
       ) {
         errors.push(`${path}: ${owner} sources must not import a driver: ${item.fileName}`);
       }

@@ -667,3 +667,21 @@ Self-tests (`libs/conformance/tests/coexistence.test.ts`) use two synthetic dial
 **Checks.** `libs/conformance/src` names no dialect and imports no driver, `pg`, `embedded-postgres` or `node:sqlite`, and no `src/` directory imports `@uncutsql/conformance` (both by `rg`). No `libs/codec` or dialect `src/` file changed.
 
 **Closure.** Both dialects pass the grammar, model and coexistence checks, and both drivers the native checks. The two extractions each have two consumers: `memoizeByPrecedence` (both dialects) and core's run validation (both drivers).
+
+## DIA-10: MySQL schema subset
+
+Slices of [ADR 0009](adr-0009-mysql-schema-subset.md).
+
+### DIA-10-2: package scaffold and trivia
+
+**Package.** `libs/mysql` mirrors `libs/postgresql`'s manifest, tsconfig and tsdown config with the dependencies of ADR 0009 Decision 2 and no native-testing or conformance export. Its exports are `.` and `./tokens`; `index.ts` has no `dialect` record. `pnpm install` added the importer to `pnpm-lock.yaml`.
+
+**Trivia.** `skipMysqlTrivia` and `trivia` implement ADR 0009 Decision 3. A `--` starts a comment only before whitespace, a control character or the end of input. `/*!` and `/*+` stop the skip and are committed errors with their own messages, and so is an unterminated `/*`. The lexical layer reuses no SQLite or PostgreSQL code.
+
+**Boundaries.** `scripts/check-codegen-boundaries.ts` gains the `mysql` edges, extends the driver ban to `libs/mysql/src` and bans `mysql`, `mysql2` and `mysql-memory-server` in the client pattern. No file under `libs/core`, `libs/codec`, `libs/sqlite` or `libs/postgresql` changed.
+
+**Type cost.** Command: `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` from `libs/mysql`.
+
+| Project      | Instantiations | Types | Check time |
+| ------------ | -------------: | ----: | ---------: |
+| `libs/mysql` |          6,586 | 4,292 |     0.13 s |
