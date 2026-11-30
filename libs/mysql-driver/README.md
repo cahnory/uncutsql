@@ -6,10 +6,33 @@ driver.
 
 ## Scope
 
-This version holds the connection and script layers only. The entry point exports
+This version holds the connection, script and introspection layers. The entry point exports
 `MysqlExecutionError`, `parseTarget`, `redactTarget`, `redactMessage`, the session and version
-checks, `checkNameCase`, `splitScript` and `checkScript`. `executor`, `applyMigrations` and
-`rollbackMigration` come in a later slice, so the CLI cannot use the driver yet.
+checks, `checkNameCase`, `splitScript`, `checkScript`, `inspectDatabase`, `parseColumnType`,
+`historyTables`, `catalogFingerprint` and `fingerprintDifferences`. `executor`,
+`applyMigrations` and `rollbackMigration` come in a later slice, so the CLI cannot use the driver
+yet.
+
+## Live introspection
+
+`inspectDatabase(session, databases)` reads the connection's database and the named databases
+(those of the desired model and the history and progress snapshots) into the shape of
+`canonicalDatabaseSchema(model, defaults)` from `@uncutsql/mysql`. It also returns the `defaults`
+(`@@character_set_server`/`@@collation_server` and the connection database's `SCHEMATA` row).
+Other databases and the tables `__uncutsql_migrations` and `__uncutsql_progress` are ignored.
+
+It fails with "Unsupported live schema object <kind> <db.name>" for tables with another engine
+than InnoDB, partitioned tables, triggers, procedures, functions, events, `FULLTEXT` and `SPATIAL`
+indexes, invisible columns and indexes, `NOT ENFORCED` checks and a `COLUMN_TYPE` outside ADR
+0009's closed list (`tinyint(1)` reads as `boolean`; display widths and `zerofill` are refused).
+
+`catalogFingerprint(session, databases)` maps entries such as `check <default>.t.t_chk_1`,
+`generated …`, `default …` (`COLUMN_DEFAULT` with `EXTRA`), `expression <db>.t.index#part` and
+`view …` to the server's text, with the connection's database renamed `<default>`. It omits the
+history tables and view `DEFINER`/`SECURITY_TYPE`. `fingerprintDifferences` lists the entries that
+differ.
+
+Both expect a session set up by the driver (string literals use backslash escapes).
 
 ## Targets
 

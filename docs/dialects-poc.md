@@ -1053,6 +1053,44 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | `libs/mysql`        |         68,966 | 45,081 |     0.95 s |
 | `libs/mysql-driver` |         15,928 |  9,880 |     0.24 s |
 
+### DIA-10-25: live introspection and fingerprint
+
+**Files.** `libs/mysql-driver/src/inspect.ts`, `src/catalog.ts`, `src/index.ts`, `tests/native.test.ts`, `tests/package.test.ts`, `README.md`.
+
+**Decisions within the ADR.**
+
+- `inspectDatabase` reads `CHECK` names from `TABLE_CONSTRAINTS` and view identities from `TABLES`; `CHECK_CONSTRAINTS` and `VIEWS` are read by `catalogFingerprint` only. Triggers, routines and events are one `UNION ALL` statement; `FOREIGN KEY`s join `KEY_COLUMN_USAGE` with `REFERENTIAL_CONSTRAINTS`.
+- `STATISTICS` is checked before `COLUMNS`, so a `SPATIAL` index is reported as such and not through its `point` column.
+- The history tables are excluded in the connection's database only, where they live.
+- A `Default` is `now` when `COLUMN_DEFAULT` is `CURRENT_TIMESTAMP[(n)]` on `datetime`/`timestamp`, `expression` when `EXTRA` has `DEFAULT_GENERATED`, `literal` otherwise; a `NULL` `COLUMN_DEFAULT` is no default.
+
+**Explicit `DEFAULT NULL`.** The catalog reports `seen_at DATETIME DEFAULT NULL` (`columns.sql`) as `COLUMN_DEFAULT` NULL with empty `EXTRA`, like a nullable column without `DEFAULT`. DIA-10-25-a made `canonicalDatabaseSchema` drop it, so no fixture case is `todo`.
+
+**Native.** On MySQL 8.4.13: 13 of 13 valid fixtures equal; a type case covering every closed-list type and `ENUM('it''s', 'b\\c', 'x,y', ')')` equal; 13 refusal cases (MyISAM, partitioned, trigger, procedure, function, event, `FULLTEXT`, `SPATIAL`, invisible column and index, `NOT ENFORCED`, `bit(1)`, `int(11) unsigned zerofill`); an unrelated MyISAM database ignored unless named; history tables absent from the model and the fingerprint; fingerprints equal across two reads and two connection databases, with no connection database name.
+
+**Inspection time** on `views.sql` (the largest fixture: 2 databases, 2 tables, 5 views), median of 20 runs per statement, embedded server, darwin-arm64:
+
+| Statement                                                          | `inspectDatabase` | `catalogFingerprint` |
+| ------------------------------------------------------------------ | ----------------: | -------------------: |
+| `DATABASE()` and defaults                                          |           0.07 ms |              0.06 ms |
+| `TRIGGERS ∪ ROUTINES ∪ EVENTS`                                     |           0.55 ms |                      |
+| `SCHEMATA`                                                         |           0.14 ms |                      |
+| `TABLES`                                                           |           0.55 ms |                      |
+| `COLUMNS`                                                          |           0.62 ms |              0.52 ms |
+| `STATISTICS`                                                       |           0.45 ms |              0.41 ms |
+| `TABLE_CONSTRAINTS` (with `CHECK_CONSTRAINTS` for the fingerprint) |           0.39 ms |              0.30 ms |
+| `KEY_COLUMN_USAGE ⋈ REFERENTIAL_CONSTRAINTS`                       |           0.39 ms |                      |
+| `VIEWS`                                                            |                   |              0.29 ms |
+
+**Commands.** `pnpm --filter @uncutsql/mysql-driver check`; the timings are the diagnostics of the native test "per-statement inspection time".
+
+**Type cost.** Command as in DIA-10-2. `libs/mysql` includes DIA-10-25-a's `DEFAULT NULL` change. The driver count grows because its native test now imports the dialect's sources.
+
+| Project             | Instantiations |  Types | Check time |
+| ------------------- | -------------: | -----: | ---------: |
+| `libs/mysql`        |         69,313 | 45,474 |     0.96 s |
+| `libs/mysql-driver` |         59,631 | 32,676 |     0.81 s |
+
 ## DIA-10: MySQL semantic resolution
 
 ### DIA-10-19: semantic column types

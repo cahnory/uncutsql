@@ -56,10 +56,15 @@ test("the entry point exports the error, the connection checks and the script pr
   const driver = await import("@uncutsql/mysql-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "MysqlExecutionError",
+    "catalogFingerprint",
     "checkNameCase",
     "checkScript",
     "checkServerVersion",
+    "fingerprintDifferences",
+    "historyTables",
+    "inspectDatabase",
     "lowerCaseNamesMessage",
+    "parseColumnType",
     "parseTarget",
     "passwordVariable",
     "redactMessage",
