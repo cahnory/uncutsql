@@ -95,7 +95,12 @@ Decision 10.
       recreated. `AlterAction` gains `ChangeColumn` for a renamed column that also changes or
       moves. `UnsupportedGeneratedChange` and `DanglingColumnReference` are reported
       ([record](../../docs/dialects-poc.md#dia-10-16-table-renames-column-changes-and-index-changes)).
-- [ ] 3b. Charsets and table options; until then they fail with `UnsupportedAlteration`.
+- [x] 3b. DIA-10-17, charsets: a charset or collation change is a `MODIFY COLUMN` naming both,
+      a changed table pair a `DEFAULT CHARACTER SET … COLLATE …` last in the statement, with
+      the inheriting columns modified explicitly; `CONVERT TO CHARACTER SET` is never written.
+      A lost pair gives `UnresolvedCharset`, another table option `UnsupportedTableOption`, and
+      a narrowing charset `TypeConversion`
+      ([record](../../docs/dialects-poc.md#dia-10-17-charset-and-collation-changes)).
 - [ ] 4. Constraints (`CHECK`, foreign key and primary key changes, still
       `UnsupportedAlteration`), drop guards and the `dialect` export.
 

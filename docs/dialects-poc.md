@@ -982,3 +982,25 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         63,724 | 40,749 |     0.92 s |
+
+### DIA-10-17: charset and collation changes
+
+**Files.** `libs/mysql/src/migration/alter.ts` (diagnostics, `DefaultCharset`, charset-aware `widens`); comment-only changes in `lower.ts`. `encode.ts` already wrote `DefaultCharset` as `DEFAULT CHARACTER SET = x COLLATE = y`. Tests: `tests/migration.test.ts` (58), the `unresolved-charset` fixture renamed `unresolved-charset-database` plus new `unresolved-charset-column` and `unresolved-charset-table`, and 3 new pair cases (`table-charset`, `column-collation`, `database-charset`).
+
+**Lowering.**
+
+- A column charset or collation change is a `ModifyColumn`: `columnSyntax` writes both `CHARACTER SET` and `COLLATE` from the resolved model.
+- `TableOptionsChanged` with a changed or added pair is a `DefaultCharset`, last in the phase-7 statement. Inheriting columns arrive as `ColumnChanged` and are modified explicitly; a column that declares its own charset does not change. `CONVERT TO CHARACTER SET` is never written.
+- `AlterNamespace` was already lowered in slice 2 (`ALTER DATABASE`, `UnresolvedCharset` on a removed pair); the tables and columns of the database follow through `AlterTable`.
+- Diagnostics: `UnresolvedCharset` for a string column whose resolved pair disappears and for a table whose pair is removed; `UnsupportedTableOption` for any other key of an altered table's options. `UnsupportedAlteration` remains only for constraint changes and retyped foreign-key columns (DIA-10-18).
+- Warnings: a charset change is a `TypeConversion` unless every character fits (from `ascii`, or to `utf8mb4`); a collation-only change is not.
+
+**Down.** Core's `planDownMigration` refuses to reverse a `dataType` change, so charset cases have no `down.sql`. Each has a golden `reverse.sql`, the lowering of the reversed pair (`after` → `before`); `migration.test.ts` checks it and that no down plan exists, and the native pair check runs it in place of `down.sql`.
+
+**Native.** On MySQL 8.4.13.1 the 12 pair checks pass. For the 3 charset cases, the up script gives the fresh `after` snapshot, `check.sql` confirms the seeded non-ASCII values (and case-insensitive comparison after the collation change), and `reverse.sql` restores the fresh `before` snapshot.
+
+**Type cost.** Same command as DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         63,625 | 40,692 |     1.11 s |

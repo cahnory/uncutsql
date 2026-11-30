@@ -560,7 +560,7 @@ const pairCases = globSync("*/expected.sql", { cwd: migrationCases })
 
 for (const name of pairCases) {
   native(
-    `pair case ${name}: the up script turns the seeded before into the fresh after, and down.sql back`,
+    `pair case ${name}: the up script turns the seeded before into the fresh after, and down.sql (or reverse.sql) back`,
     async () => {
       const directory = new URL(`${name}/`, migrationCases);
       const read = (file: string) => {
@@ -570,7 +570,7 @@ for (const name of pairCases) {
       const before = caseModel(directory, "before");
       const after = caseModel(directory, "after");
       const script = readFileSync(new URL("expected.sql", directory), "utf8");
-      const down = read("down.sql");
+      const down = read("down.sql") ?? read("reverse.sql");
       const fresh = await snapshot(read("after.sql")!);
       const databases = databasesOf(before, after);
       const { checks, migrated, restored } = await server.withDatabase(async (client) => {

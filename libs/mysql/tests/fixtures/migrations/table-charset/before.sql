@@ -1,0 +1,7 @@
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  a VARCHAR(10),
+  b TEXT NOT NULL,
+  c VARCHAR(10) CHARACTER SET ascii,
+  KEY a_idx (a)
+) CHARACTER SET latin1;

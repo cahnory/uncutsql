@@ -59,7 +59,7 @@ import type {
 
 /*
  * Lowering of ADR 0010 Decisions 1 and 2, slices 2 and 3: databases, whole tables, views, table
- * renames and the column and index alterations of `alter.ts`. Charset and constraint changes and
+ * renames and the column, index and charset alterations of `alter.ts`. Constraint changes and
  * drop guards fail with the temporary `UnsupportedAlteration`.
  */
 

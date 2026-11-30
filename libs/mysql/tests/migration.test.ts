@@ -421,17 +421,20 @@ const pairCases = globSync("*/expected.sql", { cwd: migrations })
   .map((file) => file.slice(0, -"/expected.sql".length))
   .toSorted();
 
-test("the pair cases cover whole objects, table renames and every column and index alteration", () => {
+test("the pair cases cover whole objects, table renames and every column, index and charset alteration", () => {
   assert.deepEqual(pairCases, [
     "add-column",
     "change-column",
+    "column-collation",
     "create-objects",
+    "database-charset",
     "drop-column",
     "drop-objects",
     "index-changes",
     "rename-column",
     "rename-table",
     "reorder-columns",
+    "table-charset",
   ]);
 });
 
@@ -451,6 +454,13 @@ for (const name of pairCases) {
       down === undefined ? undefined : `${down}\n`,
       existsSync(golden) ? readFileSync(golden, "utf8") : undefined,
     );
+    // Type and charset changes have no down plan (core refuses them); `reverse.sql` is the
+    // script of the reversed pair, which the native test runs instead.
+    const reverse = new URL("reverse.sql", directory);
+    if (existsSync(reverse)) {
+      assert.equal(down, undefined);
+      assert.equal(`${migrationScript(after, before)}\n`, readFileSync(reverse, "utf8"));
+    }
   });
 }
 
@@ -714,13 +724,54 @@ test("table renames keep foreign keys that follow the server's renames, and refu
   );
 });
 
-test("charset, table option, constraint and foreign-key type changes are still refused", () => {
-  for (const [beforeSql, afterSql] of [
+test("charset changes write both names explicitly and never CONVERT TO", () => {
+  assert.deepEqual(
+    scriptStatements(
+      sqlOf(
+        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET latin1, b INT)",
+        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET ascii, b INT)",
+      ),
+    ),
+    ["ALTER TABLE t MODIFY COLUMN a VARCHAR(5) CHARACTER SET ascii COLLATE ascii_general_ci"],
+  );
+  const table = sqlOf(
+    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET latin1",
+    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET ascii",
+  );
+  assert.deepEqual(scriptStatements(table), [
+    "ALTER TABLE t MODIFY COLUMN b TEXT CHARACTER SET ascii COLLATE ascii_general_ci, DEFAULT CHARACTER SET = ascii COLLATE = ascii_general_ci",
+  ]);
+  assert.ok(!/CONVERT TO/i.test(table), table);
+  // latin1 does not fit ascii.
+  assert.deepEqual(
+    table.split("\n").filter((line) => line.startsWith("-- WARNING:")),
     [
-      "CREATE TABLE t (a VARCHAR(5) CHARACTER SET latin1)",
-      "CREATE TABLE t (a VARCHAR(5) CHARACTER SET ascii)",
+      "-- WARNING: Changing the type of column b of t converts its values; the statement fails if a value does not fit.",
     ],
-    ["CREATE TABLE t (a INT) CHARACTER SET latin1", "CREATE TABLE t (a INT) CHARACTER SET ascii"],
+  );
+  // A table gaining a pair it had not resolved before only sets its default.
+  assert.deepEqual(
+    scriptStatements(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT) COLLATE latin1_bin")),
+    ["ALTER TABLE t DEFAULT CHARACTER SET = latin1 COLLATE = latin1_bin"],
+  );
+});
+
+test("an altered table with an option other than the charset keys is refused", () => {
+  const before = modelOf("CREATE TABLE t (a INT)");
+  const after: DatabaseSchema = {
+    ...before,
+    tables: [{ ...before.tables[0]!, options: { "mysql:engine": "InnoDB" } }],
+  };
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => item.code),
+    ["UnsupportedTableOption"],
+  );
+});
+
+test("constraint and foreign-key type changes are still refused", () => {
+  for (const [beforeSql, afterSql] of [
     [
       "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a))",
       "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a, b))",

@@ -14,10 +14,17 @@ import type {
 } from "@uncutsql/core";
 
 import type { ColumnAttribute, ColumnDefinition } from "../codecs/create-table/types.ts";
+import { charsetTypes } from "../codecs/type-name.ts";
+import type { TypeNameKey } from "../codecs/type-name.ts";
 import { indexSyntax } from "../model/constraints.ts";
-import { relationIdentity, relationLabel } from "../model/identity.ts";
+import {
+  charsetOption,
+  collationOption,
+  relationIdentity,
+  relationLabel,
+} from "../model/identity.ts";
 import { foldKey } from "../model/names.ts";
-import { columnSyntax } from "../model/tables.ts";
+import { columnSyntax, optionsPair } from "../model/tables.ts";
 import { physicalTable } from "./canonical.ts";
 import { renamedConstraintName } from "./names.ts";
 import type {
@@ -29,9 +36,9 @@ import type {
 } from "./plan.ts";
 
 /*
- * Table alterations of ADR 0010 Decision 1, slice 3 part 1: renames, columns and indexes. The
- * charset part (`TableOptionsChanged`, column charsets) and constraint diffs (CHECK, foreign key,
- * primary key, renamed constraint names) still fail with `UnsupportedAlteration`.
+ * Table alterations of ADR 0010 Decision 1, slice 3: renames, columns, indexes and charsets.
+ * Constraint diffs (CHECK, foreign key, primary key, renamed constraint names) still fail with
+ * `UnsupportedAlteration`.
  */
 
 type Properties = { readonly [key: string]: SchemaValue };
@@ -118,10 +125,17 @@ const storageOf = (column: DatabaseColumn): string | undefined => {
   return typeof storage === "string" ? storage : undefined;
 };
 
-const charsetOf = (column: DatabaseColumn): readonly unknown[] =>
-  isRecord(column.dataType)
-    ? [column.dataType["charset"], column.dataType["collation"]]
-    : [undefined, undefined];
+/** Whether a column has a resolved charset, or `undefined` when its type has none. */
+const resolvedCharset = (column: DatabaseColumn): boolean | undefined =>
+  isRecord(column.dataType) && charsetTypes.has(column.dataType["name"] as TypeNameKey)
+    ? column.dataType["charset"] !== undefined
+    : undefined;
+
+const hasPair = (options: unknown): boolean =>
+  isRecord(options) &&
+  (options[charsetOption] !== undefined || options[collationOption] !== undefined);
+
+const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
 
 /** A column definition without its checks, which the physical constraint set holds. */
 const definitionOf = (column: DatabaseColumn): Effect.Effect<ColumnDefinition, EncodeError> =>
@@ -148,13 +162,20 @@ const ranks: readonly (readonly string[])[] = [
 /**
  * Whether every value of `before` fits `after` unchanged: a larger integer, text or blob type of
  * the same sign, a longer string, a wider decimal, a finer time, or enum and set members
- * appended. Anything else is a `TypeConversion`.
+ * appended, in a charset that holds every character of the previous one. Anything else is a
+ * `TypeConversion`.
  */
 export const widens = (before: SchemaValue, after: SchemaValue): boolean => {
   if (schemaValueEqual(before, after)) {
     return true;
   }
   if (!isRecord(before) || !isRecord(after)) {
+    return false;
+  }
+  // Every subset charset fits utf8mb4, and ascii fits every one.
+  const from = before["charset"];
+  const to = after["charset"];
+  if (from !== undefined && from !== to && from !== "ascii" && to !== "utf8mb4") {
     return false;
   }
   const number = (value: Readonly<Record<string, unknown>>, key: string) => Number(value[key]);
@@ -306,7 +327,8 @@ const renamedConstraints = (table: AlteredTable, renames: Renames): readonly Con
 
 /**
  * The diagnostics of an altered or renamed table: `UnsupportedAlteration` for the parts later
- * slices lower, `UnsupportedGeneratedChange` and `DanglingColumnReference`.
+ * slices lower, `UnsupportedTableOption`, `UnresolvedCharset`, `UnsupportedGeneratedChange` and
+ * `DanglingColumnReference`.
  */
 export const alterationDiagnostics = (
   table: AlteredTable,
@@ -316,8 +338,24 @@ export const alterationDiagnostics = (
   const identity = table.after.identity;
   const label = relationLabel(identity);
   const diagnostics: MigrationDiagnostic[] = [];
-  if (table.changes.some((change) => change._tag === "TableOptionsChanged")) {
-    diagnostics.push(unsupportedAlteration(identity, "changes its table options"));
+  for (const change of table.changes) {
+    if (change._tag !== "TableOptionsChanged") {
+      continue;
+    }
+    for (const key of Object.keys(change.after ?? {}).filter((item) => !charsetKeys.has(item))) {
+      diagnostics.push({
+        code: "UnsupportedTableOption",
+        message: `Table ${label} has option ${key}, which MySQL lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
+        table: identity,
+      });
+    }
+    if (hasPair(change.before) && !hasPair(change.after)) {
+      diagnostics.push({
+        code: "UnresolvedCharset",
+        message: `Table ${label} loses its CHARACTER SET and COLLATE, and its database's default is not known statically; declare CHARACTER SET and COLLATE explicitly`,
+        table: identity,
+      });
+    }
   }
   const live = renamedConstraints(table, renames);
   if (
@@ -359,20 +397,13 @@ export const alterationDiagnostics = (
       continue;
     }
     const { after: column, before } = change;
-    const [fromCharset] = charsetOf(before);
-    const [toCharset] = charsetOf(column);
-    if (
-      fromCharset !== undefined &&
-      toCharset !== undefined &&
-      !schemaValueEqual(charsetOf(before) as SchemaValue, charsetOf(column) as SchemaValue)
-    ) {
-      diagnostics.push(
-        unsupportedAlteration(
-          identity,
-          `changes the CHARACTER SET or COLLATE of column ${column.name}`,
-          column.key,
-        ),
-      );
+    if (resolvedCharset(before) === true && resolvedCharset(column) === false) {
+      diagnostics.push({
+        code: "UnresolvedCharset",
+        column: column.key,
+        message: `Column ${column.name} of ${label} loses its CHARACTER SET and COLLATE, and the table's default is not known statically; declare CHARACTER SET and COLLATE explicitly`,
+        table: identity,
+      });
     }
     if (!schemaValueEqual(before.dataType, column.dataType) && keyColumns.has(column.key)) {
       diagnostics.push(
@@ -457,7 +488,10 @@ export const alterationDiagnostics = (
  *   a renamed column changes with it, so it is modified in the same statement;
  * - indexes follow the physical sets (supporting indexes included), with `before` columns
  *   renamed: an equal definition under a new name is a `RenameIndex`, a changed one is dropped
- *   and added.
+ *   and added;
+ * - a changed table charset pair is a `DefaultCharset`, last in the statement. Columns that
+ *   inherit it arrive as changed columns, so their `MODIFY` writes the new pair explicitly;
+ *   `CONVERT TO CHARACTER SET` is never written (ADR 0010 fact 9).
  */
 export const alterActions = (
   table: AlteredTable,
@@ -631,6 +665,20 @@ export const alterActions = (
     }
     for (const index of adds) {
       actions.push({ _tag: "AddIndex", element: yield* indexSyntax(label, index) });
+    }
+
+    // The default charset, never `CONVERT TO`: the inheriting columns are modified above.
+    for (const change of changes) {
+      if (change._tag === "TableOptionsChanged") {
+        const pair = yield* optionsPair(`Table ${label}`, change.after);
+        const previous = yield* optionsPair(`Table ${label}`, change.before);
+        if (
+          pair !== undefined &&
+          (pair.charset !== previous?.charset || pair.collation !== previous.collation)
+        ) {
+          actions.push({ _tag: "DefaultCharset", ...pair });
+        }
+      }
     }
     return { actions, warnings };
   });
