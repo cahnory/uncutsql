@@ -1292,3 +1292,59 @@ Each runs as `pnpm --dir <package> exec node --test --test-reporter=../../script
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         68,993 | 45,067 |     0.91 s |
+
+## DIA-11: MariaDB
+
+### DIA-11-2: native harness and package scaffold
+
+**Files.** `libs/mysql/tests/native/download.ts` and `server.ts` (the distribution record), `libs/mariadb/` (package files, empty `src/index.ts`, `tests/native/server.ts`, `tests/native.test.ts`), `libs/mysql-driver/tests/connection.test.ts` (a neutral foreign version string), `scripts/check-codegen-boundaries.ts` and `pnpm-lock.yaml`.
+
+**Harness.** `download.ts` exports `Distribution` (display name, version, `VERSION()`, per-platform archives with base URL, SHA-256 and an optional `build` step, cache name, server binary, init and start commands, env variable names, URL scheme, remedy) and `downloader(distribution)`. `server.ts` exports `nativeTesting(distribution)`. The bare exports of both files are bound to the `mysql` record, which keeps every previous path, command, variable and message; the MySQL suites pass unchanged. The socket, pid and log files are named after the server binary (`mysqld.*`, `mariadbd.*`).
+
+**Prerequisites measured on darwin-arm64** (macOS 26.6.2, 10 cores):
+
+- Xcode with Apple clang 21.0.0, and CMake 3.26.4. The build needs CMake 3.15 or later for multi-target `--build`.
+- No bison: the source tarball ships `sql/yy_mariadb.cc` and `yy_oracle.cc`. `/usr/bin/bison` 2.3 is below the required 2.4, so CMake uses the shipped files.
+- No Homebrew, MacPorts or `/usr/local` library. `CMAKE_IGNORE_PREFIX_PATH` excludes those prefixes, and `PKG_CONFIG_EXECUTABLE=/usr/bin/false` stops pkg-config from bringing them back. `bin/mariadbd` links only `CoreServices`, `libc++` and `libSystem`.
+- During the build, CMake downloads the bundled PCRE2 10.49 and fmt sources from GitHub, pinned by MD5 in MariaDB's own CMake files.
+
+**Build shape.** With `WITH_SSL=bundled` (wolfSSL), Connector/C, which CMake always configures, asks for GnuTLS on every non-Windows platform. `CONC_WITH_SSL=OPENSSL` lets configuration pass without OpenSSL, but Connector/C 12.3.4 does not compile without a TLS library. The harness therefore builds only `mariadbd`, `my_print_defaults`, `resolveip` and `GenError`. It then assembles the binary tarball's layout:
+
+- `bin/`;
+- `scripts/mariadb-install-db`;
+- `share/`: `english/errmsg.sys`, `charsets/` and the bootstrap SQL;
+- an empty `lib/plugin/`.
+
+Static plugins are in the server. Client tools and dynamic plugins are absent; the tests use neither. Optional engines and plugins with external dependencies are off (`buildOptions` in `libs/mariadb/tests/native/server.ts`).
+
+**Sizes and times.**
+
+| Measure                                                                        | Value               |
+| ------------------------------------------------------------------------------ | ------------------- |
+| Source tarball (darwin-arm64)                                                  | 231,906,229 bytes   |
+| Binary tarball (linux-x64)                                                     | 456,123,358 bytes   |
+| Cached server tree                                                             | 40 MB               |
+| Build scratch directory (deleted afterwards)                                   | up to 1.8 GB        |
+| Extract / configure / build `mariadbd` (measured by hand)                      | 10 s / 50 s / 107 s |
+| First run: download, build, `mariadb-install-db` and start, from the test file | 200.7 s             |
+| Cached startup (`mariadb-install-db` about 7 s, then start)                    | 8.9 s               |
+
+The cached startup's initialization does not depend on name resolution: `--skip-name-resolve` saves 0.3 s. linux-x64 was not run on this machine.
+
+**Probe P1.** `VERSION()` is `12.3.4-MariaDB`, and `@@version_comment` is `Source distribution` for the darwin build. `lower_case_table_names` is 2 on darwin-arm64 (recorded, not asserted). The Decision 1 defaults hold:
+
+- `sql_mode` is `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, globally and in the session;
+- `character_set_server` is `utf8mb4`, and `collation_server` is `utf8mb4_uca1400_ai_ci`;
+- `character_set_collations` is `utf8mb3=utf8mb3_uca1400_ai_ci,ucs2=ucs2_uca1400_ai_ci,utf8mb4=utf8mb4_uca1400_ai_ci,utf16=utf16_uca1400_ai_ci,utf32=utf32_uca1400_ai_ci`;
+- `default_storage_engine` is `InnoDB`, and `explicit_defaults_for_timestamp` is `ON`.
+
+**Boundaries.** `check-codegen-boundaries.ts` has the `mariadb` edge and `mariadb` as a driver-ban owner. It fails when any file under `libs/mysql/{src,tests}` or `libs/mysql-driver/{src,tests}` contains `mariadb`, case-insensitively. A probe file confirmed the gate.
+
+**Commands.** `pnpm --filter @uncutsql/mysql --filter @uncutsql/mysql-driver --filter @uncutsql/mariadb run check:test`: 568, 98 and 14 tests pass. `node scripts/check-codegen-boundaries.ts` passes.
+
+**Type cost.** Command as in DIA-10-2, from each package.
+
+| Project        | Instantiations |  Types | Check time |
+| -------------- | -------------: | -----: | ---------: |
+| `libs/mysql`   |         69,326 | 45,585 |     0.92 s |
+| `libs/mariadb` |          6,801 |  5,263 |     0.14 s |

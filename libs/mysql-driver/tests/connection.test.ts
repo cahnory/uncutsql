@@ -184,7 +184,7 @@ test("the version check accepts the MySQL 8.4 line only", () => {
   for (const version of ["8.4.13", "8.4.0", "8.4.13-commercial"]) {
     Effect.runSync(checkServerVersion(version));
   }
-  for (const version of ["8.0.40", "9.1.0", "8.40.1", "8.4", "", "11.4.2-MariaDB"]) {
+  for (const version of ["8.0.40", "9.1.0", "8.40.1", "8.4", "", "11.4.2-OtherServer"]) {
     const error = Effect.runSync(Effect.flip(checkServerVersion(version)));
     assert.equal(
       error.message,

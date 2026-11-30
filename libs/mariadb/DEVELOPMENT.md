@@ -1,0 +1,63 @@
+# @uncutsql/mariadb — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
+
+**Scope.** MariaDB 12.3.4 (12.3 LTS), composed over `@uncutsql/mysql` through flavor-free hooks,
+as decided in [ADR 0012](../../docs/adr-0012-mariadb-target.md). This package has no
+database-driver dependency, and `libs/mysql` never names it.
+
+## Progress at a glance
+
+**Checked means implemented within the stated limits.** The checklist follows the slices of
+[ADR 0012, Decision 8](../../docs/adr-0012-mariadb-target.md).
+
+- [x] 1. DIA-11-2, harness and package scaffold: the MySQL harness takes a distribution record,
+      the pinned 12.3.4 server is built or downloaded by checksum, native item 1 (P1) and the
+      configuration paths are tested.
+- [ ] 2. Probes P2–P20.
+- [ ] 3. Per-assembly trivia and tokens in `libs/mysql`.
+- [ ] 4. Grammar hooks in `libs/mysql`.
+- [ ] 5. MariaDB grammar.
+- [ ] 6. Model.
+- [ ] 7. Lowering and the `dialect` record.
+- [ ] 8. Driver hooks in `libs/mysql-driver`.
+- [ ] 9. MariaDB driver: connection, introspection and fingerprint.
+- [ ] 10. MariaDB driver: execution and partial failure.
+- [ ] 11. CLI and end-to-end.
+- [ ] 12. Closure.
+
+## Testing
+
+`tests/native.test.ts` checks against a real MariaDB 12.3.4 server
+([ADR 0012, Decision 2](../../docs/adr-0012-mariadb-target.md)). `tests/native/server.ts` holds the
+MariaDB distribution record and uses the harness of `@uncutsql/mysql/native-testing`. The
+environment selects the server:
+
+- Unset: an embedded server, cached in `$TMPDIR/uncutsql-mariadb/12.3.4-<platform>`
+  (`os.tmpdir()`). Later runs reuse that tree without network access.
+  - **linux-x64**: the first run downloads the official
+    `mariadb-12.3.4-linux-systemd-x86_64.tar.gz` (about 456 MB) from `archive.mariadb.org`,
+    verifies its pinned SHA-256 and extracts it.
+  - **darwin-arm64**: MariaDB publishes no binary. The first run downloads the official
+    `mariadb-12.3.4.tar.gz` source (about 232 MB), verifies its pinned SHA-256 and builds the
+    server with CMake. The build takes about 3 minutes and leaves a 40 MB tree. It needs the Xcode
+    command-line tools and CMake 3.15 or later, but no bison and no Homebrew library. It builds
+    only the server, its two `mariadb-install-db` helpers and the error messages
+    (`buildOptions` and `buildTargets`); the [record](../../docs/dialects-poc.md#dia-11-2-native-harness-and-package-scaffold)
+    explains why.
+
+  Each run initializes a fresh temporary directory with
+  `mariadb-install-db --no-defaults --auth-root-authentication-method=normal`. It starts
+  `mariadbd --no-defaults --skip-networking` on a Unix socket in that directory, and deletes the
+  directory when it stops. Startup from the cache takes about 9 s.
+
+- `UNCUTSQL_MARIADB_URL=mariadb://user[:password]@host[:port]`: an external MariaDB 12.3.4
+  server. It must be dedicated to tests, because fixtures create and drop databases.
+- `UNCUTSQL_MARIADB=off`: the native tests are reported as skipped with
+  `UNCUTSQL_MARIADB=off: native MariaDB tests are disabled (unset it to run them)`.
+
+Any other value, a malformed URL, a failed download or build, or a server that cannot start fails
+the run with the remedy. Native tests never skip on their own. The version check asserts
+`VERSION()` = `12.3.4-MariaDB`. `lower_case_table_names` is recorded, not asserted; it is 2 on
+darwin-arm64. The client is `mysql2`, used from tests only.

@@ -12,6 +12,7 @@ const boundaries = {
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
+  mariadb: ["codec", "conformance", "core", "mysql"],
   mysql: ["codec", "conformance", "core"],
   "mysql-driver": ["conformance", "core", "mysql"],
   postgresql: ["codec", "conformance", "core"],
@@ -99,10 +100,10 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
         errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
       }
-      // PostgreSQL and MySQL dialect sources and every conformance source stay driver-free; only
-      // a dialect's native test harness may use a database client.
+      // PostgreSQL, MySQL and MariaDB dialect sources and every conformance source stay
+      // driver-free; only a dialect's native test harness may use a database client.
       if (
-        ((["postgresql", "mysql"].includes(owner) && source.startsWith("src" + sep)) ||
+        ((["postgresql", "mysql", "mariadb"].includes(owner) && source.startsWith("src" + sep)) ||
           owner === "conformance") &&
         /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite)(\/|$)/.test(
           item.fileName,
@@ -110,6 +111,23 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       ) {
         errors.push(`${path}: ${owner} sources must not import a driver: ${item.fileName}`);
       }
+    }
+  }
+}
+// The MySQL packages never name their derivative (ADR 0012, Decision 5): any file under their src/
+// and tests/, fixtures included, whatever its extension.
+const derivative = /mariadb/i;
+for (const owner of ["mysql", "mysql-driver"]) {
+  const dir = resolve(libs, owner);
+  for (const source of globSync(["src/**/*", "tests/**/*"], { cwd: dir, withFileTypes: true })) {
+    if (!source.isFile()) {
+      continue;
+    }
+    const path = resolve(source.parentPath, source.name);
+    const text = readFileSync(path, "latin1");
+    const line = text.split("\n").findIndex((content) => derivative.test(content));
+    if (line !== -1) {
+      errors.push(`${path}:${line + 1}: ${owner} must not name MariaDB`);
     }
   }
 }
