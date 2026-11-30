@@ -43,16 +43,19 @@ test("the dialect exposes its native test harness in development exports only", 
   assert.ok(!dialect.files.includes("tests"));
 });
 
-test("the entry point exports the error and the slice 5 and 6 pieces, not the executor yet", async () => {
+test("the entry point exports the executor, the error and the slice 5 and 6 pieces", async () => {
   const driver = await import("@uncutsql/postgresql-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "PostgresExecutionError",
+    "applyMigrations",
     "catalogFingerprint",
     "checkServerVersion",
+    "executor",
     "inspectDatabase",
     "parseTarget",
     "redactMessage",
     "redactTarget",
+    "rollbackMigration",
     "scriptBody",
     "setUpTransaction",
     "splitScript",

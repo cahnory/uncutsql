@@ -4,9 +4,25 @@ Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr-0004-postgr
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 
-Current scope (slice 5): target parsing and redaction, per-transaction session settings, the
-server-version check, and the script protocol that splits and checks a generated migration before
-anything runs. The executor, `applyMigrations` and `rollbackMigration` follow in later slices.
+The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "postgresql"`),
+`applyMigrations`, `rollbackMigration` and `PostgresExecutionError`. `adopt`, `compact` and
+`extract` are not exported, so the CLI reports that the driver does not support them. CLI
+selection of the driver follows in DIA-05-9.
+
+## Execution
+
+Each call opens one `pg.Client` (no pool). Each migration runs in its own transaction:
+`BEGIN ISOLATION LEVEL READ COMMITTED`, the session settings below, then
+`pg_advisory_xact_lock(8461810105991786860)` (the bytes of `uncutsql`). Under the lock the driver
+creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint and inspects the
+database. A database without history must be empty (`public` only). Before executing, it checks
+the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
+fingerprint exactly. Body statements run one at a time, and an error names the statement number
+and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
+and inspects again. After the last file it verifies the desired model, then records the history
+row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
+fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
+history table.
 
 ## Targets
 
@@ -39,4 +55,7 @@ executed: the driver owns the transaction. Body statements must start with an al
 `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
 generated migrations; it is not a sandbox.
 
-Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver.
+Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
+(`tests/native.test.ts`: introspection, fingerprint and execution, 67 tests) runs in about 11 s
+wall time on the embedded PostgreSQL 18.7 cluster, startup included. `UNCUTSQL_POSTGRES=off` skips
+it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external server.

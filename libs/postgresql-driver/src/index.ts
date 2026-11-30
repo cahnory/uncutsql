@@ -1,5 +1,35 @@
-// @uncutsql/postgresql-driver (ADR 0004). The executor, `applyMigrations` and
-// `rollbackMigration` arrive with their slices; this entry point exposes no `pg` type.
+// @uncutsql/postgresql-driver (ADR 0004): the migration executor. `apply` and `rollback` follow
+// the SQLite driver's `runMigrations` step for step; `adopt`, `compact` and `extract` are not
+// exported (ADR 0004, "Execution loop and executor operations"). This entry point exposes no `pg`
+// type.
+import { createHash } from "node:crypto";
+
+import { Effect } from "effect";
+
+import type {
+  DatabaseSchema,
+  ExecutionResult,
+  MigrationCheckpoint,
+  MigrationExecutor,
+  MigrationSource,
+} from "@uncutsql/core";
+import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
+
+import { catalogFingerprint } from "./catalog.ts";
+import type { CatalogFingerprint } from "./catalog.ts";
+import {
+  openClient,
+  parseTarget,
+  redactMessage,
+  setUpTransaction,
+  verifyServerVersion,
+} from "./connection.ts";
+import { describeCause, PostgresExecutionError } from "./error.ts";
+import { forgetMigration, query, readHistory, recordMigration } from "./history.ts";
+import type { HistorySession, HistoryState } from "./history.ts";
+import { inspectDatabase } from "./inspect.ts";
+import { excerpt, scriptBody } from "./script.ts";
+
 export { PostgresExecutionError } from "./error.ts";
 export {
   checkServerVersion,
@@ -16,3 +46,342 @@ export type { CatalogFingerprint, CatalogValue } from "./catalog.ts";
 export { inspectDatabase } from "./inspect.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";
+
+/** The advisory lock key: the bytes of `uncutsql`, `0x756E63757473716C`. */
+const lockKey = "8461810105991786860";
+const reservedPrefix = "__uncutsql_";
+
+const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
+
+const fail = (message: string) => Effect.fail(new PostgresExecutionError({ message }));
+
+const reservedNames = (model: DatabaseSchema): boolean =>
+  [
+    ...(model.namespaces ?? []).map((namespace) => namespace.name),
+    ...model.tables.flatMap((table) => [
+      table.name,
+      ...(table.indexes ?? []).map((index) => index.name),
+    ]),
+    ...(model.views ?? []).map((view) => view.name),
+  ].some((name) => name.startsWith(reservedPrefix));
+
+const isNonempty = (model: DatabaseSchema): boolean =>
+  (model.namespaces ?? []).some((namespace) => namespace.name !== "public") ||
+  model.tables.length > 0 ||
+  (model.views?.length ?? 0) > 0;
+
+/** The entries of two fingerprints that differ, in their declared order. */
+const changedEntries = (actual: CatalogFingerprint, expected: CatalogFingerprint) =>
+  (Object.keys(actual) as (keyof CatalogFingerprint)[]).filter(
+    (key) => JSON.stringify(actual[key]) !== JSON.stringify(expected[key]),
+  );
+
+/** Exact fingerprint equality with a recorded state (ADR 0004, "Verification per stage"). */
+const verifyFingerprint = (
+  session: HistorySession,
+  actual: CatalogFingerprint,
+  expected: HistoryState,
+  label: string,
+) =>
+  Effect.gen(function* () {
+    const changed = changedEntries(actual, expected.fingerprint);
+    if (!changed.length) {
+      return;
+    }
+    const [row] = yield* query(
+      session,
+      "Read server_version_num",
+      "SELECT current_setting('server_version_num')::integer AS version",
+    );
+    const current = Number(row?.["version"]);
+    const upgrade =
+      expected.serverVersionNum !== undefined && expected.serverVersionNum !== current
+        ? `. The server changed from server_version_num ${expected.serverVersionNum} to ${current}: a server upgrade can change deparsed catalog text without a schema change`
+        : "";
+    return yield* fail(`Database catalog differs from ${label}: ${changed.join(", ")}${upgrade}`);
+  });
+
+interface DatabaseError {
+  readonly detail?: string;
+  readonly message: string;
+}
+
+/** Executes the checked body of a script one statement at a time. */
+const executeScript = (session: HistorySession, id: number, sql: string) =>
+  Effect.gen(function* () {
+    const statements = yield* scriptBody(sql);
+    for (const statement of statements) {
+      yield* Effect.tryPromise({
+        catch: (cause) => {
+          const detail = (cause as Partial<DatabaseError> | undefined)?.detail;
+          return new PostgresExecutionError({
+            message: `Execute migration ${id}, statement ${statement.number} (${excerpt(statement.sql)}): ${describeCause(cause)}${detail ? `. DETAIL: ${detail}` : ""}`,
+          });
+        },
+        try: () => session.query(statement.sql),
+      });
+    }
+    const [temporary] = yield* query(
+      session,
+      "Inspect temporary schema",
+      "SELECT count(*)::integer AS count FROM pg_class WHERE relnamespace = pg_my_temp_schema()",
+    );
+    if (Number(temporary?.["count"]) > 0) {
+      return yield* fail("Migration left temporary schema objects behind");
+    }
+  });
+
+/** The canonical live model and the catalog fingerprint, read inside the transaction. */
+const inspect = (session: HistorySession) =>
+  Effect.gen(function* () {
+    const model = yield* inspectDatabase(session);
+    const fingerprint = yield* catalogFingerprint(session);
+    return { fingerprint, model };
+  });
+
+/** One `pg.Client` on `target` for the duration of `use`, ended afterward. */
+const withClient = <A, E, R>(
+  target: string,
+  use: (session: HistorySession) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> =>
+  Effect.gen(function* () {
+    const parsed = yield* parseTarget(target);
+    return yield* Effect.acquireUseRelease(
+      Effect.tap(openClient(parsed), (client) =>
+        Effect.sync(() => {
+          // A terminated connection fails the pending query; the event itself is not fatal.
+          client.on("error", () => undefined);
+        }),
+      ),
+      (client) =>
+        Effect.flatMap(verifyServerVersion(client, parsed), () =>
+          use(client as unknown as HistorySession),
+        ),
+      (client) => Effect.promise(() => client.end().catch(() => undefined)),
+    );
+  });
+
+const checkpoint: MigrationExecutor<PostgresExecutionError>["checkpoint"] = (target) =>
+  withClient(target, (session) => {
+    let open = false;
+    return Effect.acquireUseRelease(
+      Effect.map(
+        query(session, "Begin checkpoint read", "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"),
+        () => {
+          open = true;
+        },
+      ),
+      () =>
+        Effect.gen(function* () {
+          const history = yield* readHistory(session, false, false);
+          yield* query(session, "Commit checkpoint read", "COMMIT");
+          open = false;
+          return { id: history.lastId, sha256: history.sha256 };
+        }),
+      () =>
+        open ? Effect.promise(() => session.query("ROLLBACK").catch(() => undefined)) : Effect.void,
+    );
+  }).pipe(
+    Effect.mapError(
+      (error) => new PostgresExecutionError({ message: redactMessage(error.message, target) }),
+    ),
+  );
+
+const runMigrations = <V extends Error, RV>(
+  direction: "up" | "down",
+  target: string,
+  migrations: readonly MigrationSource[],
+  desired: DatabaseSchema,
+  verifySchema: (
+    actual: DatabaseSchema,
+    expected: DatabaseSchema,
+    stage: "applied" | "desired",
+  ) => Effect.Effect<void, V, RV>,
+  start?: MigrationCheckpoint,
+): Effect.Effect<ExecutionResult, PostgresExecutionError | V, RV> =>
+  Effect.gen(function* () {
+    if (reservedNames(desired)) {
+      return yield* fail(
+        `This executor reserves names starting with ${reservedPrefix}, including __uncutsql_migrations`,
+      );
+    }
+    const down = direction === "down";
+    const baseline = migrations[0]?.baselineCheckpoint !== undefined ? migrations[0] : undefined;
+    const checkpointId = start?.id ?? 0;
+    const firstUpId = baseline?.id ?? checkpointId + 1;
+    const offset = down ? Math.max(0, checkpointId - 1) : firstUpId - 1;
+    const lastId = offset + migrations.length;
+    if (
+      (baseline &&
+        (down ||
+          (start?.id ?? 0) !== 0 ||
+          !Number.isSafeInteger(baseline.id) ||
+          baseline.id < 2 ||
+          !/^[a-f0-9]{64}$/.test(baseline.baselineCheckpoint!))) ||
+      (down &&
+        start &&
+        (migrations.length !== (start.id ? 1 : 0) ||
+          (start.id > 0 && migrations[0]?.sha256 !== start.sha256))) ||
+      migrations.some(
+        (migration, index) =>
+          (index > 0 && migration.baselineCheckpoint !== undefined) ||
+          migration.id !== offset + index + 1 ||
+          !migration.sql.trim() ||
+          migration.sql.includes("\0") ||
+          digest(migration.sql) !== migration.sha256,
+      )
+    ) {
+      return yield* fail("Invalid migration IDs, SQL or checksums");
+    }
+    // Lazily canonicalized: only verification against `desired` needs it.
+    let canonicalDesired: DatabaseSchema | undefined;
+    const verifyDesired = (actual: DatabaseSchema) =>
+      Effect.gen(function* () {
+        canonicalDesired ??= yield* canonicalDatabaseSchema(desired).pipe(
+          Effect.mapError(
+            (error) =>
+              new PostgresExecutionError({ message: `Invalid desired model: ${error.message}` }),
+          ),
+        );
+        yield* verifySchema(actual, canonicalDesired, "desired");
+      });
+    const appliedIds: number[] = [];
+    let currentId: number | undefined;
+    return yield* withClient(target, (session) =>
+      Effect.gen(function* () {
+        while (true) {
+          currentId = undefined;
+          let open = false;
+          const commit = (label: string) =>
+            Effect.map(query(session, label, "COMMIT"), () => {
+              open = false;
+            });
+          const result = yield* Effect.acquireUseRelease(
+            Effect.map(
+              query(session, "Begin migration transaction", "BEGIN ISOLATION LEVEL READ COMMITTED"),
+              () => {
+                open = true;
+              },
+            ),
+            () =>
+              Effect.gen(function* () {
+                yield* setUpTransaction(session);
+                yield* query(
+                  session,
+                  "Acquire the migration lock",
+                  `SELECT pg_advisory_xact_lock(${lockKey})`,
+                );
+                const history = yield* readHistory(session, down, true);
+                const applied = migrations[history.lastId - offset - 1];
+                const expected =
+                  start && history.lastId === start.id
+                    ? start.sha256
+                    : history.lastId === 0
+                      ? null
+                      : (applied?.baselineCheckpoint ?? applied?.sha256);
+                if (
+                  expected !== history.sha256 ||
+                  history.lastId < (start?.id ?? 0) ||
+                  (down && start && history.lastId !== start.id)
+                ) {
+                  return yield* fail(
+                    "Database checkpoint is not a matching prefix of the supplied migrations",
+                  );
+                }
+                const actual = yield* inspect(session);
+                if (history.lastId === 0 && isNonempty(actual.model)) {
+                  return yield* fail(
+                    "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for PostgreSQL yet)",
+                  );
+                }
+                yield* verifySchema(actual.model, history.tip.snapshot, "applied");
+                yield* verifyFingerprint(
+                  session,
+                  actual.fingerprint,
+                  history.tip,
+                  "the last applied migration",
+                );
+                const next =
+                  baseline && history.lastId === 0
+                    ? baseline
+                    : migrations[history.lastId - offset - (down ? 1 : 0)];
+                if (!next) {
+                  if (!down) {
+                    yield* verifyDesired(actual.model);
+                  }
+                  yield* commit("Commit history verification");
+                  return { done: true, id: history.lastId };
+                }
+                currentId = next.id;
+                let sql = next.sql;
+                if (down) {
+                  if (!next.down || !("sql" in next.down)) {
+                    return yield* fail(
+                      `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
+                    );
+                  }
+                  sql = next.down.sql;
+                }
+                yield* executeScript(session, next.id, sql);
+                const updated = yield* inspect(session);
+                if (down) {
+                  yield* verifySchema(updated.model, history.previous.snapshot, "applied");
+                  yield* verifyFingerprint(
+                    session,
+                    updated.fingerprint,
+                    history.previous,
+                    `migration ${next.id - 1}`,
+                  );
+                  yield* forgetMigration(session, next.id);
+                  yield* commit("Commit rolled back migration");
+                  return { done: true, id: next.id - 1, rolledBackId: next.id };
+                }
+                if (next.id === lastId) {
+                  yield* verifyDesired(updated.model);
+                }
+                yield* recordMigration(session, next, updated.model, updated.fingerprint);
+                yield* commit("Commit applied migration");
+                appliedIds.push(next.id);
+                return { done: false, id: next.id };
+              }),
+            () =>
+              open
+                ? Effect.promise(() => session.query("ROLLBACK").catch(() => undefined))
+                : Effect.void,
+          );
+          if (result.done) {
+            return {
+              appliedIds,
+              lastAppliedId: result.id,
+              ...(result.rolledBackId === undefined ? {} : { rolledBackId: result.rolledBackId }),
+            };
+          }
+        }
+      }),
+    ).pipe(
+      Effect.mapError(
+        (error) =>
+          new PostgresExecutionError({
+            message: redactMessage(
+              `${error.message}${appliedIds.length ? `; migrations ${appliedIds.join(", ")} were committed before this failure` : ""}`,
+              target,
+            ),
+            ...(currentId === undefined ? {} : { migrationId: currentId }),
+            appliedIds: [...appliedIds],
+          }),
+      ),
+    );
+  });
+
+export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
+  runMigrations("up", ...args);
+
+export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
+  runMigrations("down", ...args);
+
+export const executor: MigrationExecutor<PostgresExecutionError> = {
+  apply: applyMigrations,
+  checkpoint,
+  dialect: "postgresql",
+  rollback: rollbackMigration,
+};

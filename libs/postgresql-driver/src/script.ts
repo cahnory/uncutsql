@@ -198,7 +198,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
   }
 };
 
-const excerpt = (sql: string): string => {
+/** One line of at most 80 characters of a statement, for error messages. */
+export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
