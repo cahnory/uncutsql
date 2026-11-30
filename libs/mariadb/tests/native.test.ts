@@ -10,8 +10,56 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import type { RowDataPacket } from "mysql2/promise";
+import type { Connection, RowDataPacket } from "mysql2/promise";
 
+import {
+  atomicityProbe,
+  castProbe,
+  castTypes,
+  catalogProbe,
+  charsetProbe,
+  checkNameProbe,
+  clientProbe,
+  columnTypeProbe,
+  columnTypes,
+  commentCases,
+  databaseProbe,
+  descCoveredIndexes,
+  embeddedDatabases,
+  expectedAtomicity,
+  expectedCatalog,
+  expectedCharsets,
+  expectedCheckNames,
+  expectedClient,
+  expectedForeignKeyNames,
+  expectedFormDependence,
+  expectedGenerated,
+  expectedInlineReferences,
+  expectedKeywords,
+  expectedLock,
+  expectedRenames,
+  expectedSemantic,
+  expectedSession,
+  foreignKeyAlterations,
+  foreignKeyExamples,
+  foreignKeyNamingCases,
+  foreignKeyProbe,
+  foreignKeyRefusalCases,
+  generatedProbe,
+  inlineReferencesProbe,
+  keywordProbe,
+  lexicalCases,
+  lockProbe,
+  mysqlNames,
+  outcomes,
+  precedenceCases,
+  renameProbe,
+  semanticProbe,
+  sessionProbe,
+  setOperationCases,
+  setOperationProbe,
+  systemDatabases,
+} from "./native/probes.ts";
 import {
   buildFromSource,
   cacheDirectory,
@@ -136,6 +184,97 @@ native("a check's databases are dropped afterward", async () => {
     }
   } finally {
     await client.end();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2. Probes P2–P20 (ADR 0012, Decision 7), each in a fresh database. The expected values are the
+// observations of the "Probe results (DIA-11-3)" amendment, so a server change fails here.
+
+const probe = (
+  name: string,
+  body: (client: Connection) => Promise<unknown>,
+  expected: unknown,
+): void => {
+  native(name, async () => {
+    assert.deepEqual(await server.withDatabase(body), expected);
+  });
+};
+
+const cases = (statements: Readonly<Record<string, string>>) => (client: Connection) =>
+  outcomes(client, Object.keys(statements));
+
+probe("P2: the session settings are accepted and read back", sessionProbe, expectedSession);
+probe("P3: /*M! and /*! execute, /*+ and nesting", cases(commentCases), commentCases);
+probe("P4: the reserved words among INFORMATION_SCHEMA.KEYWORDS", keywordProbe, expectedKeywords);
+probe("P5: strings, double quotes, names and numbers", cases(lexicalCases), lexicalCases);
+probe("P6: COLUMN_TYPE of every type of the closed list", columnTypeProbe, columnTypes);
+probe("P7: the cast types of the subset", castProbe, castTypes);
+probe("P8: operator precedence", cases(precedenceCases), precedenceCases);
+probe("P8: set operators, LIMIT and OFFSET", setOperationProbe, setOperationCases);
+probe(
+  "P9: charsets, collations, aliases and charset-only declarations",
+  charsetProbe,
+  expectedCharsets,
+);
+probe(
+  "P10: inline REFERENCES creates a foreign key",
+  inlineReferencesProbe,
+  expectedInlineReferences,
+);
+probe("P11: generated columns", generatedProbe, expectedGenerated);
+probe(
+  "P12: derived CHECK and foreign-key names, and their scope",
+  checkNameProbe,
+  expectedCheckNames,
+);
+probe("P14: renames", renameProbe, expectedRenames);
+probe("P15: catalog columns, VIEW_DEFINITION and COLUMN_DEFAULT", catalogProbe, expectedCatalog);
+probe("P16: implicit commits and statement atomicity", atomicityProbe, expectedAtomicity);
+probe("P17: GET_LOCK across DDL and the name length", lockProbe, expectedLock);
+probe("P20: ADR 0011's probes 2–14", semanticProbe, expectedSemantic);
+
+native("P13: foreign-key keys and names against ADR 0010 fact 5", async () => {
+  const observed = await server.withDatabase(foreignKeyProbe);
+  assert.deepEqual(
+    observed.naming.map((item) => item.foreignKeys),
+    expectedForeignKeyNames,
+  );
+  // Every index name is the one `@uncutsql/mysql` derives, except the DESC-covered ones.
+  assert.deepEqual(
+    observed.naming.map((item) => item.indexes),
+    foreignKeyNamingCases.map((sql, i) =>
+      mysqlNames(sql).indexes.filter((name) => !descCoveredIndexes[i]!.includes(name)),
+    ),
+  );
+  assert.deepEqual(observed.refusals, foreignKeyRefusalCases);
+  assert.deepEqual(observed.formDependent, expectedFormDependence);
+  assert.deepEqual(observed.examples, foreignKeyExamples);
+  assert.deepEqual(observed.alterations, foreignKeyAlterations);
+});
+
+native("P18: mysql2 authentication, the charset option and -IGNORE_SPACE", async () => {
+  const cluster = await server.cluster();
+  const observed = await server.withDatabase(async (client) => {
+    const [rows] = await client.query<RowDataPacket[]>("SELECT DATABASE() AS name");
+    return clientProbe(cluster.connection(String(rows[0]?.["name"])));
+  });
+  // An external server's account may use another plugin.
+  const { plugin, ...settings } = observed;
+  const { plugin: expectedPlugin, ...expectedSettings } = expectedClient;
+  assert.deepEqual(settings, expectedSettings);
+  if (server.config.kind === "embedded") {
+    assert.equal(plugin, expectedPlugin);
+  }
+});
+
+native("P19: the system databases", async () => {
+  const databases = await server.withDatabase(databaseProbe);
+  for (const name of systemDatabases) {
+    assert.ok(databases.includes(name), name);
+  }
+  if (server.config.kind === "embedded") {
+    assert.deepEqual(databases, embeddedDatabases);
   }
 });
 

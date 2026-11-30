@@ -15,7 +15,9 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 1. DIA-11-2, harness and package scaffold: the MySQL harness takes a distribution record,
       the pinned 12.3.4 server is built or downloaded by checksum, native item 1 (P1) and the
       configuration paths are tested.
-- [ ] 2. Probes P2–P20.
+- [x] 2. DIA-11-3, probes P2–P20: `tests/native/probes.ts` asserts each observation natively, and
+      [ADR 0012's amendment](../../docs/adr-0012-mariadb-target.md#probe-results-dia-11-3-2026-12-01)
+      lists the hooks the later slices need.
 - [ ] 3. Per-assembly trivia and tokens in `libs/mysql`.
 - [ ] 4. Grammar hooks in `libs/mysql`.
 - [ ] 5. MariaDB grammar.
@@ -61,3 +63,11 @@ Any other value, a malformed URL, a failed download or build, or a server that c
 the run with the remedy. Native tests never skip on their own. The version check asserts
 `VERSION()` = `12.3.4-MariaDB`. `lower_case_table_names` is recorded, not asserted; it is 2 on
 darwin-arm64. The client is `mysql2`, used from tests only.
+
+`tests/native/probes.ts` holds probes P2–P20 of ADR 0012, Decision 7. Each probe returns an
+observation as plain data, and `native.test.ts` compares it with the expected constant beside it,
+so a change of server behavior fails the run. On an external server, P18 does not assert the
+account's authentication plugin, and P19 asserts only the four system databases. P13 compares the
+index names with those derived by `@uncutsql/mysql`'s exports (`toDatabaseSchema`, `supportIndexes`).
+P4 checks reserved-ness with `CREATE TEMPORARY TABLE`: it has the same grammar and runs in 0.1 s
+instead of 27 s. The native file takes about 40 s with a cached server.

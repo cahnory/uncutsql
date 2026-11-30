@@ -1348,3 +1348,35 @@ The cached startup's initialization does not depend on name resolution: `--skip-
 | -------------- | -------------: | -----: | ---------: |
 | `libs/mysql`   |         69,326 | 45,585 |     0.92 s |
 | `libs/mariadb` |          6,801 |  5,263 |     0.14 s |
+
+### DIA-11-3: native probes P2–P20
+
+**Files.** `libs/mariadb/tests/native/probes.ts` (one function per probe, with its expected observation) and `libs/mariadb/tests/native.test.ts` (one native check per probe, each in a fresh database). The decisions are in [ADR 0012's amendment](adr-0012-mariadb-target.md#probe-results-dia-11-3-2026-12-01). No `src` file changed.
+
+**Method.** Server: the cached 12.3.4 darwin-arm64 build, with the default `sql_mode` and the session from Decision 1 only where P2 sets it.
+
+- Each case records a single string: the first column of the first row as text, `ok`, or `error <name>`. mysql2 names errors below 1900, where MariaDB and MySQL share the numbers. Above that, the case records `errno N`, because mysql2's MySQL names would mislead (4025 is MariaDB's `ER_CONSTRAINT_FAILED`).
+- P13's SQL is `namingCases` and `refusalCases` of `libs/mysql/tests/native/migrations.ts`, plus the other listed examples of ADR 0010 fact 5, copied as strings. The MySQL names come from `toDatabaseSchema`, `constraintNames` and `supportIndexes`, exported by `@uncutsql/mysql`.
+- P20's SQL is that of `libs/mysql/tests/native/semantic.ts`. Values that depend on the clock or are random are recorded as `a value`.
+
+**Raw observations.** The full values are the `expected…` constants of `probes.ts`. Notable values:
+
+- **P3.** `SELECT 1 /*M!120304 + 1 */` → 2, `/*M!120305` → 1, `/*m! + 1 */` → 1, `/*!50700 + 1 */` → 1, `/*! + 1 */` → 2, `SELECT 1 /* a /* b */ + 1 */` → `ER_PARSE_ERROR`.
+- **P4.** 686 name-like words, 247 reserved.
+  - Reserved only in MariaDB: `CONVERSION CURRENT_PATH CURRENT_ROLE DELETE_DOMAIN_ID DO_DOMAIN_IDS IGNORE_DOMAIN_IDS MASTER_DEMOTE_TO_REPLICA MASTER_DEMOTE_TO_SLAVE OFFSET PAGE_CHECKSUM PARSE_VCOL_EXPR PORTION REF_SYSTEM_ID RETURNING SQL_AFTER_GTIDS SQL_BEFORE_GTIDS STATS_AUTO_RECALC STATS_PERSISTENT STATS_SAMPLE_PAGES VECTOR`.
+  - Reserved only in MySQL 8.4 (`libs/mysql/src/lexer/keywords.ts`): `ACCESSIBLE CUBE CUME_DIST DATABASE DENSE_RANK EMPTY FIRST_VALUE FUNCTION GENERATED GET GROUPING GROUPS IO_AFTER_GTIDS IO_BEFORE_GTIDS JSON_TABLE LAG LAST_VALUE LATERAL LEAD NTH_VALUE NTILE OF OPTIMIZER_COSTS OPTION PERCENT_RANK QUALIFY RANK ROW ROW_NUMBER SCHEMA STORED SYSTEM TABLESAMPLE VIRTUAL WINDOW`.
+- **P6.** `tinyint(4)`, `tinyint(3) unsigned`, `smallint(6)`, `smallint(5) unsigned`, `mediumint(9)`, `mediumint(8) unsigned`, `int(11)`, `int(10) unsigned`, `bigint(20)`, `bigint(20) unsigned`, `boolean` → `tinyint(1)`, `year(4)`, `decimal` → `decimal(10,0)`, `json` → `longtext`.
+- **P9.** `COLLATIONS` rows: ascii 4, latin1 10, utf8mb3 35, utf8mb4 78. Names containing `0900`: 44. Ids: `utf8mb4_0900_ai_ci` 255, `utf8mb4_0900_bin` 309, `utf8mb4_uca1400_ai_ci` 2304 (the default), `utf8mb4_uca1400_nopad_ai_ci` 2308.
+- **P12.** `CREATE TABLE ck (a INT CHECK (a > 0), b INT CHECK (b > 0), CHECK (a < b), CONSTRAINT other CHECK (a <> 5), CHECK (a <> 7))` → `a`, `b`, `CONSTRAINT_1`, `CONSTRAINT_2`, `other`. After dropping `CONSTRAINT_1` of four, `ADD CHECK` takes `CONSTRAINT_1` again. After `CONSTRAINT_9` is declared beside `_1` and `_2`, it takes `CONSTRAINT_3`.
+- **P13.** The foreign keys of the first naming case are `1`–`4`, `fa` and `ie`; MySQL's are `c_ibfk_1`–`c_ibfk_5` and `fa`. Its indexes equal MySQL's minus `c.c`. In table `f4`, unnamed, named, unnamed and unnamed foreign keys get `1`, `named`, `2` and `3`. Then `ADD` gives `4`, and after `DROP FOREIGN KEY 1`, `ADD` gives `5`.
+- **P15.** `VIEW_DEFINITION` of `SELECT a + 1 AS b, 'x' AS s, CAST(a AS CHAR) AS c, _utf8mb4'y' AS y FROM t WHERE a > 0 AND b COLLATE utf8mb4_bin = 'x'` is ``select <db>.`t`.`a` + 1 AS `b`,'x' AS `s`,cast(<db>.`t`.`a` as char charset utf8mb4) AS `c`,'y' AS `y` from <db>.`t` where <db>.`t`.`a` > 0 and <db>.`t`.`b` collate utf8mb4_bin = 'x'``. `COLUMN_DEFAULT`, for example: `DEFAULT (1 + 1)` → `(1 + 1)`, `DECIMAL(5, 2) DEFAULT 1.5` → `1.50`, `BOOLEAN DEFAULT TRUE` → `1`, a generated column → `NULL`.
+- **P20.** `restrict_fk_on_non_standard_key` does not exist. `explicit_defaults_for_timestamp` is `ON`. Integer bounds, `boolean`, `decimal(5, 2)`, `float`, `double`, `TIME` and `YEAR` match MySQL.
+
+**Commands.** `pnpm -C libs/mariadb check:test`: 34 tests pass. With the cached server, the native file takes 40 s, including the 9 s startup. P20 takes 8.5 s, P13 5.5 s, and every other probe under 3 s. P4 takes 0.1 s with `CREATE TEMPORARY TABLE`, which uses the same grammar; with plain tables it took 27 s.
+
+**Type cost.** The test imports of `@uncutsql/mysql` and `@uncutsql/codec` (P13's MySQL names) raise `libs/mariadb`. `libs/mysql` is unchanged.
+
+| Project        | Instantiations |  Types | Check time |
+| -------------- | -------------: | -----: | ---------: |
+| `libs/mysql`   |         69,326 | 45,585 |     0.92 s |
+| `libs/mariadb` |         55,392 | 31,567 |     0.91 s |
