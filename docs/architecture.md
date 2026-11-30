@@ -450,13 +450,20 @@ or derived dialect composes grammar rules: typed factories with explicit
 parameters, one assembly per dialect, and a go/no-go gate for the DIA-02 proof
 of concept.
 
-`@uncutsql/postgresql` parses, formats and models a bounded PostgreSQL 18 schema subset:
-schemas, CREATE TABLE with built-in types, column and table constraints, identity columns,
-CREATE INDEX and views. Its native tests run against PostgreSQL 18.7. Core gained only the
-general namespace object (model, JSON decoding, validation, diff changes and procedures) and
-has no PostgreSQL-specific code. Migrations, the driver and the `dialect` export come in DIA-05.
-The package layout, the exact subset and the implementation slices are recorded in
-[ADR 0003](adr-0003-postgresql-schema-subset.md).
+`@uncutsql/postgresql` is the PostgreSQL dialect. It parses, formats and models a bounded
+PostgreSQL 18 schema subset: schemas, CREATE TABLE with built-in types, column and table
+constraints, identity and generated columns, CREATE INDEX and views. Its `dialect` record lowers
+core migration procedures into PostgreSQL DDL: whole objects with explicit derived constraint
+names and deferred foreign keys, granular ALTER statements with explicit diagnostics for
+unsupported changes, and dependency-ordered phases for constraints, indexes and views inside one
+transaction. Drop guards are encoded as SQL. The dialect exports the public-only empty baseline
+used by the first `generate`, and it imports no driver. Its native tests run against PostgreSQL
+18.7. Core gained only the general namespace object (model, JSON decoding, validation, diff
+changes and procedures) and has no PostgreSQL-specific code. Execution lives in
+`@uncutsql/postgresql-driver` (see Migration execution). The package layout, the exact subset
+and the implementation slices are recorded in [ADR 0003](adr-0003-postgresql-schema-subset.md);
+the migration lowering, the driver and the CLI connection are recorded in
+[ADR 0004](adr-0004-postgresql-migrations-and-driver.md).
 
 ## Consumer-owned wiring
 
@@ -577,7 +584,12 @@ a consistent snapshot and groups schema declarations by owning table or view.
 `libs/cli` is a distributable executable/library package. It depends on core,
 codec, Effect and ESM module resolution, with no concrete dialect or driver
 in either runtime or development dependencies. Its generic workflow tests use
-fixture adapters. SQLite integration tests live in the demo consumer.
+fixture adapters. SQLite and PostgreSQL integration tests live in the demo consumer.
+`libs/cli/src/official-plugins.json` offers `@uncutsql/postgresql` with
+`@uncutsql/postgresql-driver` at init time as plugin selections, not as CLI dependencies.
+The PostgreSQL driver is loaded only at apply, rollback and drift checks, and its end-to-end
+CLI test runs against native PostgreSQL 18.7. The dialect and driver boundary is recorded in
+[ADR 0004](adr-0004-postgresql-migrations-and-driver.md).
 
 Config discovery carries forward the previous package.json/config-file precedence.
 The loader resolves a package, file path or file URL relative to the selecting
