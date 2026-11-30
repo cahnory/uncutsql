@@ -124,15 +124,17 @@ Decision 8.
       gives keys from the primary key and unique column indexes, foreign keys against
       same-order eligible keys across databases with the `mysql.foreign-key.*` errors, views as
       `unsupported` and `mysql.relation.default-database` for qualified relations; native probe
-      14 passes. The `dialect` record does not carry it yet (slice 4)
-      ([record](../../docs/dialects-poc.md#dia-10-21-keys-foreign-keys-views-and-the-semantic-schema)).
+      14 passes ([record](../../docs/dialects-poc.md#dia-10-21-keys-foreign-keys-views-and-the-semantic-schema)).
+- [x] 4. DIA-10-22, dialect wiring: the `dialect` record carries `resolveSemanticSchema` as a required
+      member, and the CLI reaches it by path in a test
+      ([record](../../docs/dialects-poc.md#dia-10-22-dialect-wiring)).
 
 ## Dialect record
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
 document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
-`encodeMigration` and `supportsDropGuards: true`. It has no `emptyDatabaseSchema`, so the CLI's
-default empty baseline applies, and no `resolveSemanticSchema`.
+`encodeMigration`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
+`emptyDatabaseSchema`, so the CLI's default empty baseline applies.
 
 ## Migration script format
 

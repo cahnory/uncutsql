@@ -87,7 +87,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "trivia",
   ]);
   assert.equal(typeof root.resolveSemanticSchema, "function");
-  // ADR 0010 Decision 6: no emptyDatabaseSchema; resolveSemanticSchema joins it in ADR 0011 slice 4.
+  // ADR 0010 Decision 6: no emptyDatabaseSchema. ADR 0011 Decision 5: resolveSemanticSchema is required.
   const { dialect } = root;
   assert.deepEqual(Object.keys(dialect).sort(), [
     "combineSchemas",
@@ -96,9 +96,12 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "lowerMigration",
     "name",
     "parse",
+    "resolveSemanticSchema",
     "supportsDropGuards",
     "toDatabaseSchema",
   ]);
+  assert.equal(typeof dialect.resolveSemanticSchema, "function");
+  assert.equal(dialect.resolveSemanticSchema, root.resolveSemanticSchema);
   assert.equal(dialect.name, "mysql");
   assert.equal(dialect.supportsDropGuards, true);
   assert.equal(dialect.lowerMigration, root.lowerMigration);

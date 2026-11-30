@@ -521,3 +521,32 @@ test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fail
   assert.equal(result.failure.code, "postgresql.foreign-key.missing-target");
   assert.equal(f.calls.length, callsBefore);
 });
+
+test("codegen loads the MySQL dialect by path, reaches the mapper, and fails on a missing foreign-key target", async (t) => {
+  const f = await fixture(t);
+  // The CLI does not depend on @uncutsql/mysql, so the dialect is loaded from its source.
+  const mysql = new URL("../../mysql/src/index.ts", import.meta.url).href;
+  f.put("desired.sql", "CREATE TABLE `child` (`id` int PRIMARY KEY);");
+  f.configure({ dialect: mysql, schema: "./desired.sql" });
+
+  const { outputs } = await Effect.runPromise(f.run());
+  assert.deepEqual(
+    f.calls.filter((call) => call.startsWith("map:")),
+    ["map:primary", "map:secondary"],
+  );
+  assert.deepEqual(
+    outputs.map((output) => output.artifacts[0]?.content.split("\n").at(-1)),
+    ["primary:child", "primary:child", "secondary:child"],
+  );
+
+  f.put(
+    "desired.sql",
+    "CREATE TABLE `child` (`parent_id` int, FOREIGN KEY (`parent_id`) REFERENCES `missing` (`id`));",
+  );
+  const callsBefore = f.calls.length;
+  const result = await Effect.runPromise(Effect.result(f.run()));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof CodegenError);
+  assert.equal(result.failure.code, "mysql.foreign-key.missing-target");
+  assert.equal(f.calls.length, callsBefore);
+});

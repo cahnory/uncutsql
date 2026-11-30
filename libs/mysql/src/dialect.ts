@@ -8,27 +8,30 @@ import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
+import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
 /** The schema document with trivia: comments and whitespace between statements round-trip. */
 const schemaDocument = document(schema, trivia);
 
 /**
- * The MySQL dialect record of ADR 0010 Decision 6. Combined documents keep source order, which
- * `CREATE DATABASE` relies on. It has no `emptyDatabaseSchema` (core's empty baseline holds no
- * namespace, like an empty MySQL model) and no `resolveSemanticSchema`.
+ * The MySQL dialect record of ADR 0010 Decision 6 and ADR 0011 Decision 5. Combined documents keep
+ * source order, which `CREATE DATABASE` relies on. It has no `emptyDatabaseSchema` (core's empty
+ * baseline holds no namespace, like an empty MySQL model). `resolveSemanticSchema` is the ADR 0011
+ * resolver, required as in the PostgreSQL record.
  */
 export const dialect: Dialect<
   readonly Statement[],
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
-> = {
+> & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
   combineSchemas: (parts) => parts.flat(),
   encodeMigration,
   format: schemaDocument.encode,
   lowerMigration,
   name: "mysql",
   parse: schemaDocument.decode,
+  resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
 };

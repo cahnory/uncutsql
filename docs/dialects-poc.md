@@ -1078,3 +1078,17 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 | Project      | Instantiations |  Types | Check time |
 | ------------ | -------------: | -----: | ---------: |
 | `libs/mysql` |         68,938 | 45,047 |     0.95 s |
+
+### DIA-10-22: dialect wiring
+
+**Files.** `libs/mysql/src/dialect.ts` (imports `resolveSemanticSchema`, adds it as a required member), `libs/mysql/tests/package.test.ts` (asserts the member and its identity with the root export), `libs/cli/tests/codegen.test.ts` (a MySQL test mirroring the PostgreSQL one). `libs/cli/package.json` is unchanged: the CLI loads `libs/mysql/src/index.ts` by path. `emptyDatabaseSchema` stays absent.
+
+**Native.** None. No resolver or lowering code changed.
+
+**Commands.** `pnpm --filter @uncutsql/mysql exec node --test tests/package.test.ts`; `pnpm --filter @uncutsql/cli exec node --test --test-name-pattern="loads the" tests/codegen.test.ts`.
+
+**Type cost.** Command as in DIA-10-2.
+
+| Project      | Instantiations |  Types | Check time |
+| ------------ | -------------: | -----: | ---------: |
+| `libs/mysql` |         68,993 | 45,067 |     0.97 s |
