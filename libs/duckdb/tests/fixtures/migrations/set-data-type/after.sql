@@ -1,0 +1,4 @@
+CREATE TABLE t (id INTEGER, n BIGINT, label VARCHAR);
+CREATE TABLE ti (id INTEGER, n BIGINT, label VARCHAR);
+CREATE INDEX ti_id ON ti (id);
+CREATE VIEW labels AS SELECT label FROM t;

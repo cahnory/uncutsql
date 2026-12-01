@@ -57,6 +57,10 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       `UnsupportedAlteration`. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-15-migration-plan-encoder-canonical-form-and-whole-object-lowering).
 - [ ] 13. ADR 0014 slice 3: in-place alterations.
+  - [x] DIA-14-16, part 1: scalar columns, keys, indexes and table renames in place, with index
+        restoration around heavy changes. Record in
+        [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-16-in-place-alterations-for-scalar-columns-keys-indexes-and-table-renames).
+  - [ ] Part 2: struct and other nested type changes, `UnsupportedTypeChange`.
 - [ ] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
 
 The `dialect` record and `@uncutsql/duckdb-driver` are designed in
@@ -269,8 +273,8 @@ checklist yet.
 
 ## Migrations
 
-`src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), encoder
-(`encode.ts`) and canonical model (`canonical.ts`). It reuses the model helpers of `src/model/`
+`src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), in-place
+alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.ts`). It reuses the model helpers of `src/model/`
 (`namespaceStatement`, `tableSyntax`, `indexSyntax`, `viewSyntax`, `queryRelations`,
 `viewsInDependencyOrder`), so lowering refuses what `fromDatabaseSchema` refuses.
 
@@ -286,8 +290,23 @@ checklist yet.
   index or view whose folded name starts with `__uncutsql_`) run first. `RetainedForeignKey`,
   `ForeignKeyCycle`, `ViewReferencesMissingRelation` and `ViewCycle` run on the after model
   before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.
-  `UnsupportedAlteration` is temporary: it refuses `AlterTable` (other than options alone),
-  `RenameTable` and drop guards until slices 3 and 4.
+  `UnsupportedAlteration` is temporary: it refuses a table that needs a rebuild, a nested or
+  `ENUM` type change and drop guards until slices 3 (nested types) and 4. Its message lists every
+  reason of the table.
+- **In-place alterations** (`alter.ts`, slice 3 part 1). Each `AlterTable` or `RenameTable` is
+  decided per table by Decision 1's table. The physical set matches before and after
+  `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
+  to columns, referenced columns and expressions; an unmatched after `Unique`, or `PrimaryKey` on
+  a table without one, is added in place. Column order is compared after renames, since core's
+  `ColumnOrderChanged` ignores renamed columns. Phase 8 writes `DropColumn`, `RenameColumn`,
+  `SetDataType`, `SetDefault`/`DropDefault`, `SetNotNull`/`DropNotNull`, `AddColumn`,
+  `AddPrimaryKey`, `AddUnique`, per table in after-model order, with `ColumnDataLoss`,
+  `TypeConversion` and `RowsMayFail` warnings. Two engine rules go beyond the ADR's light/heavy
+  split (record DIA-14-16): `ADD COLUMN … NOT NULL` is heavy, since an index blocks it, and a table
+  with indexes cannot take `ADD PRIMARY KEY` or `ADD UNIQUE` in place, since an index dropped in
+  the same transaction still blocks them, so it needs a rebuild. A heavy change or a rename also
+  needs a rebuild when a surviving table's foreign key references the table. Tables with column
+  changes or a rename join the phase 3 view closure.
 - **Plan identities** carry declared spellings (`main.audit`, `app."Order"`): DuckDB resolves
   names case-insensitively, and the script reads like the schema.
 - **Canonical model.** `canonicalDatabaseSchema` follows ADR 0014 Decision 7 item 1. A `Check`
@@ -422,10 +441,14 @@ already writes them.
   migrates empty → fixture → empty, statement by statement inside one transaction, and each state
   has the catalog snapshot and live canonical model of a fresh build (`fromDatabaseSchema` of the
   JSON-restored model) or of an empty database. Pair cases in `tests/fixtures/migrations/<case>/`
-  (`create-objects`, `drop-objects`, `replace-view`) compare the up script with the golden
+  (whole objects, and one per in-place row: `add-column`, `drop-column`, `rename-column`,
+  `set-data-type`, `defaults`, `not-null`, `add-keys`, `indexes`, `rename-table`, most with a
+  table that has an index and one that has none) compare the up script with the golden
   `expected.sql` (written when missing; `UNCUTSQL_UPDATE_GOLDEN=1` rewrites it), run it on the
-  seeded before database, compare the state with a fresh after build and run `check.sql`. The
-  test reads the live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
+  seeded before database, compare the state with a fresh after build and run `check.sql`. When
+  core's `planDownMigration` reverses the up and lowering accepts the down (no drop guard or
+  rebuild), the down runs after the up and must give the fresh before state. The test reads the
+  live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

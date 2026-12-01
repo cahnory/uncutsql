@@ -1,0 +1,5 @@
+CREATE SCHEMA app;
+CREATE TABLE app."Renamed" (id INTEGER, a INTEGER, b INTEGER DEFAULT 0);
+CREATE INDEX t_a ON app."Renamed" (a);
+CREATE VIEW app.v AS SELECT a FROM app."Renamed";
+CREATE TABLE u2 (id INTEGER);

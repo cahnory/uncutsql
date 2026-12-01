@@ -1,6 +1,6 @@
-// Lowering and encoding of ADR 0014 (Decisions 1 to 3) for whole objects: one
-// `unsupported/<case>` fixture per diagnostic code, the order of each phase, the empty plan,
-// warnings and the envelope. Native execution of the same code lives in
+// Lowering and encoding of ADR 0014 (Decisions 1 to 3): one `unsupported/<case>` fixture per
+// diagnostic code, the order of each phase, each row of the in-place table, index restoration, the
+// empty plan, warnings and the envelope. Native execution of the same code lives in
 // `tests/native/migrations.ts`.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
@@ -134,8 +134,8 @@ test("values the subset cannot write fail as fromDatabaseSchema refuses them", (
 });
 
 // ---------------------------------------------------------------------------
-// Ordering (Decision 2) for whole objects. Phases 1, 4, 5, 7, 8 and 10 have no statement until
-// alterations, rebuilds and guards exist: lowering refuses them with UnsupportedAlteration.
+// Ordering (Decision 2) for whole objects. Phases 4, 7 and 8 are covered with alterations below;
+// phases 1, 5 and 10 have no statement until rebuilds and guards exist.
 
 test("phase 2 creates schemas before their tables (phase 9)", () => {
   assertOrder(sqlOf("", "CREATE SCHEMA app; CREATE TABLE app.t (a INTEGER)"), [
@@ -247,6 +247,341 @@ test("phases 9, 11 and 12: tables parents first with constraints inline, then in
   assert.match(created, /FOREIGN KEY \(p\) REFERENCES main\.p \(id\)/);
   assert.match(created, /CHECK \(p > 0\)/);
   assert.doesNotMatch(sql, /CONSTRAINT|IF NOT EXISTS/);
+});
+
+// ---------------------------------------------------------------------------
+// In-place alterations (Decision 1): each row stays in place, or would need a rebuild and gives
+// the temporary UnsupportedAlteration.
+
+/** The message of the single UnsupportedAlteration that lowering gives. */
+const refusal = (beforeSql: string, afterSql: string, resolutions?: Resolutions): string => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  const result = lower(upMigration(before, after, resolutions), before, after);
+  assert.ok(Result.isFailure(result), "lowers in place");
+  assert.ok(result.failure instanceof MigrationPlanError, result.failure.message);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => item.code),
+    ["UnsupportedAlteration"],
+  );
+  return result.failure.message;
+};
+
+const inPlace = (beforeSql: string, afterSql: string, resolutions?: Resolutions) =>
+  statements(sqlOf(beforeSql, afterSql, resolutions));
+
+test("phase 8 orders the actions of a table, one per statement, with their warnings", () => {
+  const plan = planOf(
+    "CREATE TABLE t (id INTEGER, gone INTEGER, a INTEGER, n INTEGER, d INTEGER)",
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, a2 INTEGER, n BIGINT, d INTEGER DEFAULT 1, e INTEGER UNIQUE)",
+    { "main.t.a": { action: "rename", target: "a2" }, "main.t.gone": { action: "drop" } },
+  );
+  assert.deepEqual(statements(Effect.runSync(encodeMigration(plan))), [
+    "ALTER TABLE main.t DROP COLUMN gone",
+    "ALTER TABLE main.t RENAME COLUMN a TO a2",
+    "ALTER TABLE main.t ALTER COLUMN n SET DATA TYPE BIGINT",
+    "ALTER TABLE main.t ALTER COLUMN d SET DEFAULT 1",
+    "ALTER TABLE main.t ALTER COLUMN id SET NOT NULL",
+    "ALTER TABLE main.t ADD COLUMN e INTEGER",
+    "ALTER TABLE main.t ADD PRIMARY KEY (id)",
+    "ALTER TABLE main.t ADD UNIQUE (e)",
+  ]);
+  assert.deepEqual(
+    plan.warnings.map((item) => [item.code, item.column]),
+    [
+      ["ColumnDataLoss", "gone"],
+      ["TypeConversion", "n"],
+      ["RowsMayFail", "id"],
+      ["RowsMayFail", "id"],
+      ["RowsMayFail", "e"],
+    ],
+  );
+});
+
+test("ColumnAdded: after every column in place; elsewhere or in a key, check or generation, rebuilt", () => {
+  assert.deepEqual(
+    inPlace("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a INTEGER, b INTEGER NOT NULL)"),
+    ["ALTER TABLE main.t ADD COLUMN b INTEGER NOT NULL"],
+  );
+  assert.deepEqual(
+    planOf(
+      "CREATE TABLE t (a INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER NOT NULL)",
+    ).warnings.map((item) => item.code),
+    ["RowsMayFail"],
+  );
+  assert.match(
+    refusal("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (b INTEGER, a INTEGER)"),
+    /column b is not added after every existing column/,
+  );
+  assert.match(
+    refusal("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a INTEGER, b INTEGER PRIMARY KEY)"),
+    /column b is added in a primary key/,
+  );
+  assert.match(
+    refusal("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a INTEGER, b INTEGER CHECK (b > 0))"),
+    /column b is added in a primary key, foreign key or CHECK/,
+  );
+  assert.match(
+    refusal(
+      "CREATE TABLE t (a INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER GENERATED ALWAYS AS (a + 1))",
+    ),
+    /column b is generated/,
+  );
+});
+
+test("ColumnRemoved: in place unless a key, check or generation involves it or a key follows it", () => {
+  const drop = (column: string) => ({ [`main.t.${column}`]: { action: "drop" as const } });
+  assert.deepEqual(
+    inPlace("CREATE TABLE t (a INTEGER, b INTEGER)", "CREATE TABLE t (a INTEGER)", drop("b")),
+    ["ALTER TABLE main.t DROP COLUMN b"],
+  );
+  for (const before of [
+    "CREATE TABLE t (a INTEGER, b INTEGER UNIQUE)",
+    "CREATE TABLE t (a INTEGER, b INTEGER, CHECK (a < b))",
+    "CREATE TABLE t (a INTEGER, b INTEGER, c INTEGER GENERATED ALWAYS AS (b + 1))",
+  ]) {
+    const after = before.includes("GENERATED")
+      ? "CREATE TABLE t (a INTEGER, c INTEGER GENERATED ALWAYS AS (a + 1))"
+      : "CREATE TABLE t (a INTEGER)";
+    assert.match(refusal(before, after, drop("b")), /column b is removed while/, before);
+  }
+  assert.match(
+    refusal(
+      "CREATE TABLE t (a INTEGER, b INTEGER PRIMARY KEY)",
+      "CREATE TABLE t (b INTEGER PRIMARY KEY)",
+      drop("a"),
+    ),
+    /column a is removed before a key column/,
+  );
+});
+
+test("ColumnRenamed: in place unless it is a foreign-key column", () => {
+  assert.deepEqual(
+    inPlace(
+      "CREATE TABLE t (a INTEGER CHECK (a > 0))",
+      "CREATE TABLE t (b INTEGER CHECK (b > 0))",
+      { "main.t.a": { action: "rename", target: "b" } },
+    ),
+    ["ALTER TABLE main.t RENAME COLUMN a TO b"],
+  );
+  assert.match(
+    refusal(
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (p INTEGER REFERENCES p)",
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (q INTEGER REFERENCES p)",
+      { "main.c.p": { action: "rename", target: "q" } },
+    ),
+    /foreign-key column p is renamed/,
+  );
+});
+
+test("ColumnChanged, data type: in place unless a key, check or generation involves it, or nested", () => {
+  assert.deepEqual(inPlace("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a VARCHAR)"), [
+    "ALTER TABLE main.t ALTER COLUMN a SET DATA TYPE VARCHAR",
+  ]);
+  for (const [before, after] of [
+    ["CREATE TABLE t (a INTEGER UNIQUE)", "CREATE TABLE t (a BIGINT UNIQUE)"],
+    ["CREATE TABLE t (a INTEGER CHECK (a > 0))", "CREATE TABLE t (a BIGINT CHECK (a > 0))"],
+    [
+      "CREATE TABLE t (a INTEGER, g INTEGER GENERATED ALWAYS AS (a + 1))",
+      "CREATE TABLE t (a BIGINT, g INTEGER GENERATED ALWAYS AS (a + 1))",
+    ],
+  ] as const) {
+    assert.match(refusal(before, after), /column a changes type while/, before);
+  }
+  assert.match(
+    refusal(
+      "CREATE TABLE t (s STRUCT(x INTEGER))",
+      "CREATE TABLE t (s STRUCT(x INTEGER, y INTEGER))",
+    ),
+    /column s changes a nested or ENUM type/,
+  );
+});
+
+test("ColumnChanged, default and NOT NULL: in place, but a primary key cannot be dropped", () => {
+  assert.deepEqual(
+    inPlace(
+      "CREATE TABLE t (a INTEGER DEFAULT 1, b INTEGER NOT NULL, c INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER, c INTEGER NOT NULL DEFAULT 2)",
+    ),
+    [
+      "ALTER TABLE main.t ALTER COLUMN a DROP DEFAULT",
+      "ALTER TABLE main.t ALTER COLUMN c SET DEFAULT 2",
+      "ALTER TABLE main.t ALTER COLUMN b DROP NOT NULL",
+      "ALTER TABLE main.t ALTER COLUMN c SET NOT NULL",
+    ],
+  );
+  assert.match(
+    refusal("CREATE TABLE t (a INTEGER PRIMARY KEY)", "CREATE TABLE t (a INTEGER)"),
+    /removes or changes a PrimaryKey constraint/,
+  );
+});
+
+test("the physical set adds keys in place; any other unmatched entry needs a rebuild", () => {
+  assert.deepEqual(
+    inPlace(
+      "CREATE TABLE t (a INTEGER, b INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER UNIQUE)",
+    ),
+    ["ALTER TABLE main.t ADD UNIQUE (b)"],
+  );
+  for (const [before, after, reason] of [
+    ["CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a INTEGER CHECK (a > 0))", "adds a Check"],
+    [
+      "CREATE TABLE t (a INTEGER CHECK (a > 0))",
+      "CREATE TABLE t (a INTEGER CHECK (a > 1))",
+      "removes or changes a Check",
+    ],
+    [
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE t (a INTEGER)",
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE t (a INTEGER REFERENCES p)",
+      "adds a ForeignKey",
+    ],
+    [
+      "CREATE TABLE t (a INTEGER UNIQUE, b INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER)",
+      "removes or changes a Unique",
+    ],
+    [
+      "CREATE TABLE t (a INTEGER PRIMARY KEY, b INTEGER)",
+      "CREATE TABLE t (a INTEGER, b INTEGER PRIMARY KEY)",
+      "removes or changes a PrimaryKey",
+    ],
+    [
+      "CREATE TABLE t (a INTEGER, b INTEGER); CREATE INDEX t_b ON t (b)",
+      "CREATE TABLE t (a INTEGER UNIQUE, b INTEGER); CREATE INDEX t_b ON t (b)",
+      "gets a key while it has an index",
+    ],
+  ] as const) {
+    assert.ok(refusal(before, after).includes(reason), `${after}: ${reason}`);
+  }
+});
+
+test("generation and column order changes need a rebuild", () => {
+  assert.match(
+    refusal(
+      "CREATE TABLE t (a INTEGER, g INTEGER GENERATED ALWAYS AS (a + 1))",
+      "CREATE TABLE t (a INTEGER, g INTEGER GENERATED ALWAYS AS (a + 2))",
+    ),
+    /column g changes its generation/,
+  );
+  assert.match(
+    refusal("CREATE TABLE t (a INTEGER, b INTEGER)", "CREATE TABLE t (b INTEGER, a INTEGER)"),
+    /its column order changes/,
+  );
+});
+
+test("RenameTable: in place unless the table holds a foreign key", () => {
+  assert.deepEqual(
+    inPlace("CREATE TABLE t (a INTEGER)", "CREATE TABLE u (a INTEGER)", {
+      "main.t": { action: "rename", target: "u" },
+    }),
+    ["ALTER TABLE main.t RENAME TO u"],
+  );
+  assert.match(
+    refusal(
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (p INTEGER REFERENCES p)",
+      "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE d (p INTEGER REFERENCES p)",
+      { "main.c": { action: "rename", target: "d" } },
+    ),
+    /renamed while it holds a foreign key/,
+  );
+});
+
+test("a referenced table takes light changes in place; heavy ones need the rebuild closure", () => {
+  const parent = "CREATE TABLE c (p INTEGER REFERENCES p)";
+  assert.deepEqual(
+    inPlace(
+      `CREATE TABLE p (id INTEGER PRIMARY KEY, a INTEGER); ${parent}`,
+      `CREATE TABLE p (id INTEGER PRIMARY KEY, a INTEGER DEFAULT 1, b INTEGER); ${parent}`,
+    ),
+    ["ALTER TABLE main.p ALTER COLUMN a SET DEFAULT 1", "ALTER TABLE main.p ADD COLUMN b INTEGER"],
+  );
+  assert.match(
+    refusal(
+      `CREATE TABLE p (id INTEGER PRIMARY KEY, a INTEGER); ${parent}`,
+      `CREATE TABLE p (id INTEGER PRIMARY KEY, a BIGINT); ${parent}`,
+    ),
+    /a foreign key of c references it/,
+  );
+  // A referencing table dropped in phase 6 no longer blocks.
+  assert.deepEqual(
+    inPlace(
+      `CREATE TABLE p (id INTEGER PRIMARY KEY, a INTEGER); ${parent}`,
+      "CREATE TABLE p (id INTEGER PRIMARY KEY, a BIGINT)",
+      { "main.c": { action: "drop" } },
+    ),
+    ["DROP TABLE main.c", "ALTER TABLE main.p ALTER COLUMN a SET DATA TYPE BIGINT"],
+  );
+});
+
+test("indexes: changes alone touch only those indexes; a heavy change restores every index", () => {
+  const before =
+    "CREATE TABLE t (a INTEGER, b INTEGER); CREATE INDEX t_a ON t (a); CREATE INDEX t_b ON t (b)";
+  assert.deepEqual(
+    inPlace(
+      before,
+      "CREATE TABLE t (a INTEGER, b INTEGER); CREATE UNIQUE INDEX t_a ON t (a); CREATE INDEX t_b ON t (b); CREATE INDEX t_ab ON t (a, b)",
+    ),
+    [
+      "DROP INDEX main.t_a",
+      "CREATE UNIQUE INDEX t_a ON main.t (a)",
+      "CREATE INDEX t_ab ON main.t (a, b)",
+    ],
+  );
+  // Light changes keep the indexes.
+  assert.deepEqual(
+    inPlace(
+      before,
+      "CREATE TABLE t (a INTEGER DEFAULT 1, b INTEGER, c INTEGER); CREATE INDEX t_a ON t (a); CREATE INDEX t_b ON t (b)",
+    ),
+    ["ALTER TABLE main.t ALTER COLUMN a SET DEFAULT 1", "ALTER TABLE main.t ADD COLUMN c INTEGER"],
+  );
+  // A heavy change drops every index in phase 4 and creates it again in phase 11, after views go.
+  const sql = sqlOf(
+    `${before}; CREATE VIEW v AS SELECT a FROM t`,
+    "CREATE TABLE t (a INTEGER, b BIGINT); CREATE INDEX t_a ON t (a); CREATE INDEX t_b ON t (b); CREATE VIEW v AS SELECT a FROM t",
+  );
+  assert.deepEqual(statements(sql), [
+    "DROP VIEW main.v",
+    "DROP INDEX main.t_a",
+    "DROP INDEX main.t_b",
+    "ALTER TABLE main.t ALTER COLUMN b SET DATA TYPE BIGINT",
+    "CREATE INDEX t_a ON main.t (a)",
+    "CREATE INDEX t_b ON main.t (b)",
+    "CREATE VIEW main.v AS SELECT a FROM t",
+  ]);
+  // NOT NULL on a new column is heavy too: an index blocks it.
+  assert.deepEqual(
+    inPlace(
+      "CREATE TABLE t (a INTEGER); CREATE INDEX t_a ON t (a)",
+      "CREATE TABLE t (a INTEGER, b INTEGER NOT NULL DEFAULT 0); CREATE INDEX t_a ON t (a)",
+    ),
+    [
+      "DROP INDEX main.t_a",
+      "ALTER TABLE main.t ADD COLUMN b INTEGER NOT NULL DEFAULT 0",
+      "CREATE INDEX t_a ON main.t (a)",
+    ],
+  );
+});
+
+test("phases 3, 4, 7, 8 and 11 around a table rename", () => {
+  assert.deepEqual(
+    inPlace(
+      "CREATE TABLE t (a INTEGER); CREATE INDEX t_a ON t (a); CREATE VIEW v AS SELECT a FROM t",
+      "CREATE TABLE u (a INTEGER, b INTEGER); CREATE INDEX t_a ON u (a); CREATE VIEW v AS SELECT a FROM u",
+      { "main.t": { action: "rename", target: "u" } },
+    ),
+    [
+      "DROP VIEW main.v",
+      "DROP INDEX main.t_a",
+      "ALTER TABLE main.t RENAME TO u",
+      "ALTER TABLE main.u ADD COLUMN b INTEGER",
+      "CREATE INDEX t_a ON main.u (a)",
+      "CREATE VIEW main.v AS SELECT a FROM u",
+    ],
+  );
 });
 
 // ---------------------------------------------------------------------------

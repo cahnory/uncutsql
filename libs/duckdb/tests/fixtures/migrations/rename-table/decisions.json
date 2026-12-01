@@ -1,0 +1,4 @@
+{
+  "app.t": { "action": "rename", "target": "renamed" },
+  "main.u": { "action": "rename", "target": "u2" }
+}

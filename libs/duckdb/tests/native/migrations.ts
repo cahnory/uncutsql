@@ -8,10 +8,10 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import { document } from "@uncutsql/codec";
-import { tableKey } from "@uncutsql/core";
+import { planDownMigration, tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import {
@@ -339,5 +339,28 @@ export const migrationTests = (
         }
       });
     });
+
+    // A down exists when core can reverse the up and lowering accepts it: drop guards and
+    // rebuilds wait for slice 4.
+    const down = planDownMigration(up);
+    const downSql =
+      typeof down === "string"
+        ? undefined
+        : Effect.runSync(Effect.option(script(down, after, before))).pipe(Option.getOrUndefined);
+    if (downSql !== undefined) {
+      native(`migrations/${name}: down restores the before state`, async () => {
+        const fresh = await built(freshText(before));
+        await engine.withInstance(async (connection) => {
+          await connection.run(read("before.sql")!);
+          const seed = read("seed.sql");
+          if (seed !== undefined) {
+            await connection.run(seed);
+          }
+          await runScript(connection, upSql());
+          await runScript(connection, downSql);
+          assert.deepEqual(await stateOf(connection), fresh);
+        });
+      });
+    }
   }
 };

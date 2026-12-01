@@ -1,0 +1,9 @@
+BEGIN;
+DROP VIEW app.v;
+DROP INDEX app.t_a;
+ALTER TABLE app.t RENAME TO Renamed;
+ALTER TABLE main.u RENAME TO u2;
+ALTER TABLE app.Renamed ADD COLUMN b INTEGER DEFAULT 0;
+CREATE INDEX t_a ON app.Renamed (a);
+CREATE VIEW app.v AS SELECT a FROM app.renamed;
+COMMIT;

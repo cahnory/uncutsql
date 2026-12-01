@@ -1,0 +1,6 @@
+{
+  "main.t.a": { "action": "rename", "target": "a2" },
+  "main.t.b": { "action": "rename", "target": "b2" },
+  "main.ti.a": { "action": "rename", "target": "a2" },
+  "main.ti.b": { "action": "rename", "target": "b2" }
+}

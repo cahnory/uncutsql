@@ -1,0 +1,6 @@
+{
+  "main.t.a": { "action": "drop" },
+  "main.t.c": { "action": "drop" },
+  "main.ti.a": { "action": "drop" },
+  "main.ti.c": { "action": "drop" }
+}

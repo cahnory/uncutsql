@@ -26,6 +26,8 @@ import {
   viewsInDependencyOrder,
   viewSyntax,
 } from "../model/views.ts";
+import { alterTable } from "./alter.ts";
+import type { InPlaceAlteration } from "./alter.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
   MigrationDiagnostic,
@@ -36,10 +38,10 @@ import type {
 } from "./plan.ts";
 
 /*
- * Lowering of ADR 0014 Decisions 1 and 2 for whole objects: schemas, tables with their
- * constraints inline and their indexes, and views with the affected-view closure. Altering or
- * renaming an existing table, and drop guards, give the temporary `UnsupportedAlteration` until
- * in-place alterations and rebuilds exist (Decision 10, slices 3 and 4).
+ * Lowering of ADR 0014 Decisions 1 and 2: schemas, tables with their constraints inline and their
+ * indexes, views with the affected-view closure, and in-place alterations (`alter.ts`). A table
+ * that needs a rebuild, a nested type change and drop guards give the temporary
+ * `UnsupportedAlteration` until slices 3 (nested types) and 4.
  */
 
 /** Names reserved for the history table and the rebuild copies (Decision 1). */
@@ -188,35 +190,16 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           ]
         : [];
     case "AlterTable":
-    case "RenameTable": {
-      const table = identityOf(procedure.after.identity);
-      const options = procedure.changes.some((change) => change._tag === "TableOptionsChanged")
+    case "RenameTable":
+      return procedure.changes.some((change) => change._tag === "TableOptionsChanged")
         ? [
             diagnostic(
               "UnsupportedTableOption",
-              table,
+              identityOf(procedure.after.identity),
               `Table ${procedure.after.name} changes options, which a DuckDB model does not have; remove the option`,
             ),
           ]
         : [];
-      const others = procedure.changes
-        .filter((change) => change._tag !== "TableOptionsChanged")
-        .map((change) => change._tag);
-      const what =
-        procedure._tag === "RenameTable"
-          ? `is renamed from ${procedure.before.name}`
-          : `changes (${[...new Set(others)].join(", ")})`;
-      return procedure._tag === "RenameTable" || others.length
-        ? [
-            ...options,
-            diagnostic(
-              "UnsupportedAlteration",
-              table,
-              `Table ${procedure.after.name} ${what}: altering an existing DuckDB table is not supported yet; drop the table and create it again`,
-            ),
-          ]
-        : options;
-    }
     default:
       return [];
   }
@@ -432,6 +415,48 @@ export const lowerMigration = (
       }
     }
 
+    // Decision 1: in-place alterations, in after-model order.
+    const tableRenames = new Map<string, string>();
+    const columnRenames = new Map<string, Map<string, string>>();
+    const altered: (MigrationProcedure & { readonly _tag: "AlterTable" | "RenameTable" })[] = [];
+    for (const procedure of procedures) {
+      if (procedure._tag === "AlterTable" || procedure._tag === "RenameTable") {
+        const key = tableKey(procedure.before.identity);
+        altered.push(procedure);
+        if (procedure._tag === "RenameTable") {
+          tableRenames.set(key, procedure.after.identity.name);
+        }
+        const renames = new Map<string, string>();
+        for (const change of procedure.changes) {
+          if (change._tag === "ColumnRenamed") {
+            renames.set(change.before.key, change.after.key);
+          }
+        }
+        columnRenames.set(key, renames);
+      }
+    }
+    const afterOrder = [...afterTables.keys()];
+    altered.sort(
+      (left, right) =>
+        afterOrder.indexOf(tableKey(left.after.identity)) -
+        afterOrder.indexOf(tableKey(right.after.identity)),
+    );
+    const outcomes = yield* Effect.forEach(altered, (procedure) =>
+      alterTable(procedure, {
+        afterSchema: (key) => afterNames.get(key) ?? key,
+        beforeSchema: (key) => beforeNames.get(key) ?? key,
+        beforeTables,
+        columnRenames: (key) => columnRenames.get(key) ?? new Map(),
+        dropped,
+        tableRenames,
+      }),
+    );
+    const refused = outcomes.flatMap((item) => (item._tag === "Refused" ? [item.diagnostic] : []));
+    if (refused.length) {
+      return yield* fail(refused);
+    }
+    const alterations = outcomes.filter((item) => item._tag === "InPlace");
+
     const statements: PlannedStatement[] = [];
     const warnings: MigrationWarning[] = [];
 
@@ -445,7 +470,7 @@ export const lowerMigration = (
     }
 
     // Phase 3: drop affected views, dependents first. A view is affected when it is dropped or
-    // replaced, or reads a dropped relation, directly or through views.
+    // replaced, or reads a dropped, renamed or column-altered relation, directly or through views.
     const beforeExists = (key: string) => beforeTables.has(key) || beforeViews.has(key);
     const readers = new Map<string, string[]>();
     for (const [key, view] of beforeViews) {
@@ -457,6 +482,11 @@ export const lowerMigration = (
     }
     const affected = new Set<string>();
     const pending: string[] = [...dropped];
+    altered.forEach((procedure, index) => {
+      if ((outcomes[index] as InPlaceAlteration).altersColumns) {
+        pending.push(tableKey(procedure.before.identity));
+      }
+    });
     for (const procedure of procedures) {
       if (procedure._tag === "DropView" || procedure._tag === "ReplaceView") {
         const key = tableKey(("view" in procedure ? procedure.view : procedure.before).identity);
@@ -483,6 +513,13 @@ export const lowerMigration = (
         _tag: "DropView",
         view: plannedIdentity(beforeNames, view.identity, view.name),
       });
+    }
+
+    // Phase 4: drop removed and changed indexes, and every index of a table with a heavy change.
+    for (const alteration of alterations) {
+      for (const index of alteration.dropIndexes) {
+        statements.push({ _tag: "DropIndex", ...index });
+      }
     }
 
     // Phase 6: drop tables, one per statement, children before parents.
@@ -512,6 +549,21 @@ export const lowerMigration = (
       });
     }
 
+    // Phase 7: rename tables in place.
+    for (const alteration of alterations) {
+      if (alteration.rename !== undefined) {
+        statements.push({ _tag: "RenameTable", ...alteration.rename });
+      }
+    }
+
+    // Phase 8: alter tables in place, per table in model order, one action per statement.
+    for (const alteration of alterations) {
+      for (const action of alteration.actions) {
+        statements.push({ _tag: "AlterTable", action, table: alteration.table });
+      }
+      warnings.push(...alteration.warnings);
+    }
+
     // Phase 9: create tables in foreign-key order, parents first, every constraint inline.
     const createdInOrder = parentsFirst(
       [...afterTables.keys()].filter((key) => created.has(key)),
@@ -525,10 +577,15 @@ export const lowerMigration = (
       statements.push({ _tag: "CreateTable", definition: yield* tableSyntax(table, context) });
     }
 
-    // Phase 11: the indexes of created tables.
+    // Phase 11: the indexes of created tables, then new, changed and restored indexes.
     for (const table of createdInOrder) {
       const schema = afterNames.get(table.identity.schema!)!;
       for (const definition of yield* indexSyntax(table, schema, columnNames(table))) {
+        statements.push({ _tag: "CreateIndex", definition });
+      }
+    }
+    for (const alteration of alterations) {
+      for (const definition of alteration.createIndexes) {
         statements.push({ _tag: "CreateIndex", definition });
       }
     }

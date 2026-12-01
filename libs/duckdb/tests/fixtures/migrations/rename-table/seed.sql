@@ -1,0 +1,2 @@
+INSERT INTO app.t VALUES (1, 10), (2, 20);
+INSERT INTO u VALUES (1), (2);

@@ -2106,3 +2106,19 @@ Slice 2 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decision 10) ad
 **Checks.** `pnpm -C libs/duckdb check:test`: 325 tests, all passing. `tests/native.test.ts` alone: 61 tests, all passing, 5.6 s. `tsc --noEmit`, `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb` (src and tests): 50,879 instantiations, 34,017 types, 0.86 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 4,116 instantiations over DIA-14-14 (46,763).
+
+### DIA-14-16: in-place alterations for scalar columns, keys, indexes and table renames
+
+Slice 3, part 1, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md). `libs/duckdb/src/migration/alter.ts` decides each `AlterTable` and `RenameTable` by Decision 1's in-place table and plans phases 4, 7, 8 and 11. Nothing outside `libs/duckdb` changed, and there is still no `dialect` record.
+
+- **In place.** `AddColumn` (then `AddUnique`), `DropColumn`, `RenameColumn`, `SetDataType` for scalar types, `SetDefault`/`DropDefault`, `SetNotNull`/`DropNotNull`, `AddPrimaryKey` and `AddUnique` from the physical set, index additions, removals and changes, and `RenameTable` of a table without a foreign key. Warnings: `ColumnDataLoss`, `TypeConversion` and `RowsMayFail`.
+- **Still `UnsupportedAlteration`.** Every change that needs a rebuild (generation, column order, an unmatched non-key entry, a renamed foreign-key column, a renamed table that holds a foreign key, a heavy change or rename of a table that a surviving foreign key references) and nested or `ENUM` type changes, which are part 2. One diagnostic per table lists its reasons.
+- **Findings** (DuckDB 2.0.1, probed during this task; ADR 0014 fact 2 needs a revision note):
+  - An index dropped earlier in the same transaction still blocks `ADD PRIMARY KEY` and `ADD UNIQUE` with the dependency error, but not `RENAME COLUMN`, `DROP COLUMN`, `SET`/`DROP NOT NULL`, `SET DATA TYPE` or `RENAME TO`. A table with indexes therefore takes new keys only by a rebuild, and lowering refuses it until slice 4. Outside a transaction, `DROP INDEX` then `ADD UNIQUE` succeeds.
+  - An index also blocks `ADD COLUMN … NOT NULL`, with or without a default, on an empty or nonempty table, so that form is heavy. P20 probed `ADD COLUMN` only without `NOT NULL`.
+  - Core's `ColumnOrderChanged` leaves renamed columns out, so a moved and renamed column is missed. Lowering compares the order itself after renames.
+- **Tests.** `tests/migration.test.ts` has an in-place case and a refused case for each row, the phase 8 action order with warnings, the light and heavy index cases, the rebuild closure of a referenced table, and a rename across phases 3, 4, 7, 8 and 11. The `unsupported-alteration` fixture now combines a column order change with the rename of a table that holds a foreign key. Nine native pair cases (`add-column`, `add-keys`, `defaults`, `drop-column`, `indexes`, `not-null`, `rename-column`, `rename-table`, `set-data-type`) have golden scripts, seeds and checks, and most pair a table that has an index with one that has none. The native harness also runs the down of a case when core reverses the up and lowering accepts the down. That covers `defaults`, `indexes`, `not-null`, `rename-column` and `replace-view`, and each down reaches the fresh before state.
+
+**Checks.** `pnpm -C libs/duckdb check:test`: 360 tests, all passing. `tests/native.test.ts` alone: 84 tests, all passing, 6.0 s. `tsc --noEmit`, `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb` (src and tests): 52,016 instantiations, 35,021 types, 0.90 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 1,137 instantiations over DIA-14-15 (50,879).
