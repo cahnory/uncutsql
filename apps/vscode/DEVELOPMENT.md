@@ -49,4 +49,4 @@ Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with 
 
 ## Roadmap
 
-The [editor quick wins roadmap](../../docs/roadmaps/editor.md) tracks the project index, hover, project diagnostics, foreign key references and safe rename. The editor-independent service in `@uncutsql/sqlite/language-service` can also support a future LSP server.
+The [editor quick wins roadmap](../../docs/roadmaps/editor.md) has shipped the project index, hover, project diagnostics and foreign key references (ED-01 to ED-04) and the release (ED-06). Safe rename (ED-05) is optional and pending; it would extend the SQLite and PostgreSQL language services. The editor-independent service in `@uncutsql/sqlite/language-service` can also support a future LSP server.

@@ -72,11 +72,11 @@ SQLite schema-only generation for Kysely and Effect SQL is complete. The TypeScr
 
 ## VS Code support
 
-The [VS Code extension](../../apps/vscode/DEVELOPMENT.md) reports parser errors, shows declarations and explicit columns in Outline, and resolves foreign key table and column definitions across the configured SQLite schema. The providers use an editor-independent language service.
+The [VS Code extension](../../apps/vscode/DEVELOPMENT.md) reports parser errors, shows declarations and explicit columns in Outline, and resolves foreign key table and column definitions across the configured schema. It also shows hover information for foreign keys and declarations, project diagnostics for unresolved references and duplicate declarations, and find references for foreign keys. The providers use an editor-independent language service.
 
 The extension-host test exercises F12 on both names in `REFERENCES users(id)` in the [multipart demo](../../apps/demo/examples/multipart/schema/blog/posts.uncut.sql). It checks the closed target on disk, then moves the declaration in an unsaved buffer and verifies the new positions. It also checks Outline, syntax diagnostics and recovery after a correction.
 
-The [editor quick wins roadmap](editor.md) adds a project index, hover, project diagnostics, foreign key references and an optional safe rename, without dialect changes. Completion inside views waits for name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
+The [editor quick wins roadmap](editor.md) shipped the project index, hover, project diagnostics and foreign key references, without dialect changes. The optional safe rename is still pending. Completion inside views waits for name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
 
 ## Project roadmaps
 

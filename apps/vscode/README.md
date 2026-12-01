@@ -19,6 +19,8 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not
   listed yet.
 
+Completion and rename are not available yet.
+
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 
 Install **UncutSQL** from the Extensions view, or with
