@@ -587,6 +587,11 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
     ["index where", withTable({ indexes: [{ ...index, where: "id > 0" }] })],
     [
       "unknown index term field",
+      withTable({ indexes: [{ ...index, terms: [{ ...term, x: 1 }] }] }),
+    ],
+    [
+      // The default class of an integer column, which the model never stores.
+      "default operator class",
       withTable({ indexes: [{ ...index, terms: [{ ...term, opclass: "int4_ops" }] }] }),
     ],
     ["ascending order", withTable({ indexes: [{ ...index, terms: [{ ...term, order: "ASC" }] }] })],

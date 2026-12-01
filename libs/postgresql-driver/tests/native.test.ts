@@ -202,7 +202,17 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
       CREATE INDEX h ON t USING hash2 (a)`,
     "index public.h",
   ],
-  [`CREATE TABLE t (a text); CREATE INDEX o ON t (a text_pattern_ops)`, "index public.o"],
+  [
+    // An operator class outside the built-in ones, as an extension or a user would add.
+    `${table} CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
+        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
+      CREATE INDEX o ON t USING hash (a int4_hash2)`,
+    "index public.o",
+  ],
+  [
+    `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
+    "index public.o",
+  ],
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
@@ -642,6 +652,40 @@ native("drift: a non-btree index matches its declaration, a changed method diffe
     ["IndexChanged"],
   );
 });
+
+native(
+  "drift: an explicit default operator class matches none, a changed class differs",
+  async () => {
+    const schema = "CREATE TABLE d (u uuid, v varchar(5), j jsonb)";
+    const text = `${schema}; CREATE INDEX d_u ON d (u uuid_ops, (lower(v)) text_ops);
+    CREATE INDEX d_v ON d (v COLLATE "C" varchar_pattern_ops DESC);
+    CREATE INDEX d_j ON d USING gin (j jsonb_path_ops)`;
+    const { model } = await live(text);
+    assert.deepEqual(model, declared(text));
+    assert.deepEqual(
+      model.tables[0]!.indexes!.map((index) => index.terms),
+      [
+        [{ column: "j", opclass: "jsonb_path_ops" }],
+        [{ column: "u" }, { expression: null }],
+        [{ collation: "C", column: "v", opclass: "varchar_pattern_ops", order: "DESC" }],
+      ],
+    );
+    // The spelling without the default classes gives the same live and declared models.
+    const bare = `${schema}; CREATE INDEX d_u ON d (u, (lower(v)));
+    CREATE INDEX d_v ON d (v COLLATE "C" varchar_pattern_ops DESC);
+    CREATE INDEX d_j ON d USING gin (j jsonb_path_ops)`;
+    assert.deepEqual((await live(bare)).model, model);
+    assert.deepEqual(declared(bare), model);
+    const changed = declared(text.replace("jsonb_path_ops", "jsonb_ops"));
+    const diff = Effect.runSync(diffDatabases(changed, model));
+    assert.deepEqual(
+      diff.changes.flatMap((change) =>
+        change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+      ),
+      ["IndexChanged"],
+    );
+  },
+);
 
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));

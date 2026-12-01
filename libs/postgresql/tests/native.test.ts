@@ -11,12 +11,18 @@ import pg from "pg";
 
 import { document } from "@uncutsql/codec";
 
+import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
-import type { IndexMethod } from "../src/index.ts";
+import type { DataType, IndexMethod } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
+import {
+  ambiguousDefaults,
+  defaultOperatorClass,
+  operatorClasses,
+} from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
@@ -355,6 +361,94 @@ native("the index access methods and their capabilities match pg_am (ADR 0019)",
   );
 });
 
+native("the built-in operator classes match pg_opclass (ADR 0019 Decision 3)", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ default: boolean; input: string; method: IndexMethod; name: string }>(
+          `SELECT am.amname AS method, c.opcname AS name, format_type(c.opcintype, NULL) AS input,
+            c.opcdefault AS "default"
+          FROM pg_opclass c JOIN pg_am am ON am.oid = c.opcmethod
+          JOIN pg_namespace n ON n.oid = c.opcnamespace
+          WHERE am.amtype = 'i' AND n.nspname = 'pg_catalog' ORDER BY 1, 2`,
+        )
+      ).rows,
+  );
+  const live: Record<string, Record<string, readonly [string, boolean]>> = {};
+  for (const row of rows) {
+    (live[row.method] ??= {})[row.name] = [row.input, row.default];
+  }
+  assert.deepEqual(live, operatorClasses);
+});
+
+native(
+  "PostgreSQL picks and omits the default operator classes the model normalizes away",
+  async () => {
+    // Every supported column type, and arrays, under every method.
+    const types = [
+      ...typeNames.filter((name) => name !== "float"),
+      "integer[]",
+      "text[]",
+      "uuid[]",
+    ];
+    const typeOf = (sql: string): DataType =>
+      sql.endsWith("[]")
+        ? { dimensions: 1, name: sql.slice(0, -2) as DataType["name"] }
+        : { name: sql as DataType["name"] };
+    await server.withDatabase(async (client) => {
+      const definition = async (sql: string): Promise<string | undefined> => {
+        await client.query("BEGIN");
+        try {
+          await client.query(sql);
+          return (await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d"))
+            .rows[0]!.d;
+        } catch {
+          return undefined;
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      };
+      const ambiguous: Record<string, string[]> = {};
+      for (const method of indexMethods) {
+        ambiguous[method] = [];
+        for (const type of types) {
+          const table = `CREATE TABLE t (c ${type}); `;
+          // Without a class, PostgreSQL picks the default the model computes, or fails.
+          const picked = await definition(`${table} CREATE INDEX i ON t USING ${method} (c)`);
+          const expected = defaultOperatorClass(method, typeOf(type));
+          assert.equal(picked !== undefined, expected !== undefined, `${method} ${type}`);
+          for (const [name, [, isDefault]] of Object.entries(operatorClasses[method])) {
+            const sql = `${table} CREATE INDEX i ON t USING ${method} (c ${name})`;
+            const written = await definition(sql);
+            if (written === undefined) {
+              continue;
+            }
+            // pg_get_indexdef omits exactly the class the column rule drops.
+            assert.equal(!written.includes(` ${name})`), name === expected, sql);
+            // On an expression, it omits a default class unless the class is ambiguous.
+            const onExpression = await definition(
+              `${table} CREATE INDEX i ON t USING ${method} ((c::${type}) ${name})`,
+            );
+            assert.equal(onExpression?.includes(` ${name})`), written.includes(` ${name})`), sql);
+            if (isDefault && written.includes(` ${name})`)) {
+              ambiguous[method].push(name);
+            }
+          }
+        }
+        ambiguous[method] = [...new Set(ambiguous[method])].toSorted();
+      }
+      assert.deepEqual(ambiguous, ambiguousDefaults);
+      // Qualified by pg_catalog, a class is written unqualified.
+      assert.equal(
+        await definition(
+          'CREATE TABLE t (a text); CREATE INDEX i ON t (a COLLATE "C" pg_catalog.text_pattern_ops DESC)',
+        ),
+        'CREATE INDEX i ON public.t USING btree (a COLLATE "C" text_pattern_ops DESC)',
+      );
+    });
+  },
+);
+
 native("PostgreSQL rejects what the index method capability diagnostics report", async () => {
   await server.withDatabase(async (client) => {
     await client.query("CREATE TABLE t (a integer, b integer, j jsonb)");
@@ -366,6 +460,10 @@ native("PostgreSQL rejects what the index method capability diagnostics report",
     ]) {
       await assert.rejects(client.query(sql), /does not support/, sql);
     }
+    await assert.rejects(
+      client.query("CREATE INDEX i ON t USING gin (a text_pattern_ops)"),
+      /operator class "text_pattern_ops" does not exist for access method "gin"/,
+    );
   });
 });
 

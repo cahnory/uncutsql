@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
   comma,
@@ -27,16 +28,24 @@ import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
 /**
- * One index term: `column`, `(expr)` or a function call, then `[COLLATE collation] [ASC | DESC]
- * [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function call a
- * `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
- * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term.
+ * One index term: `column`, `(expr)` or a function call, then `[COLLATE collation] [opclass]
+ * [ASC | DESC] [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function
+ * call a `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
+ * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term. `opclass` is a
+ * built-in operator class (ADR 0019 Decision 3), qualified only by `pg_catalog`, as written.
  */
 export interface IndexTerm {
   readonly collation?: string;
   readonly expression: Expression;
   readonly nulls?: "FIRST" | "LAST";
+  readonly opclass?: OperatorClassName;
   readonly order?: "ASC" | "DESC";
+}
+
+/** An operator class name, unqualified or qualified by `pg_catalog`. */
+export interface OperatorClassName {
+  readonly name: string;
+  readonly schema?: "pg_catalog";
 }
 
 /**
@@ -186,10 +195,10 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
             return yield* rejectAt(start, termShape);
           }
         }
-        const ordered = yield* peekOrdering(state);
-        if (!ordered && (yield* peek(state, names.columnId))) {
-          return yield* rejectAt(state.cursor, unsupported("an operator class"));
-        }
+        const opclass =
+          !(yield* peekOrdering(state)) && (yield* peek(state, names.columnId))
+            ? yield* decodeOperatorClass(names, state)
+            : undefined;
         const order =
           (yield* take(state, words.asc)) !== undefined
             ? "ASC"
@@ -206,6 +215,7 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
           ...(collation === undefined ? {} : { collation }),
           expression: value,
           ...(nulls === undefined ? {} : { nulls }),
+          ...(opclass === undefined ? {} : { opclass }),
           ...(order === undefined ? {} : { order }),
         } as IndexTerm);
       }),
@@ -224,6 +234,19 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
         ];
         if (term.collation !== undefined) {
           parts.push(`COLLATE ${yield* names.columnId.encode(term.collation)}`);
+        }
+        if (term.opclass !== undefined) {
+          const { name, schema } = term.opclass;
+          if (
+            typeof name !== "string" ||
+            !operatorClassNames.has(name) ||
+            (schema !== undefined && schema !== "pg_catalog")
+          ) {
+            return yield* encodeError(`Unknown operator class ${JSON.stringify(term.opclass)}`);
+          }
+          parts.push(
+            `${schema === undefined ? "" : `${schema}.`}${yield* names.columnId.encode(name)}`,
+          );
         }
         if (term.order !== undefined) {
           if (term.order !== "ASC" && term.order !== "DESC") {
@@ -255,6 +278,34 @@ const decodeCollation = (
       return yield* rejectAt(state.cursor, "an unqualified collation");
     }
     return collation;
+  });
+
+/**
+ * `[pg_catalog.]opclass` after a term. A class outside the built-in table (one from an extension),
+ * a class qualified by another schema (a user-defined one) and class parameters `(…)` are
+ * rejected with their name (ADR 0019 Decision 3).
+ */
+const decodeOperatorClass = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<OperatorClassName, ParseError> =>
+  Effect.gen(function* () {
+    const start = state.cursor;
+    const written = yield* decodeQualifiedName(names, state);
+    const label = `operator class ${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
+    // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
+    if (
+      (written.schema !== undefined && written.schema !== "pg_catalog") ||
+      !operatorClassNames.has(written.name)
+    ) {
+      return yield* rejectAt(start, unsupported(label));
+    }
+    if (yield* peek(state, openParen)) {
+      return yield* rejectAt(state.cursor, unsupported("an operator class with parameters"));
+    }
+    return written.schema === undefined
+      ? { name: written.name }
+      : { name: written.name, schema: "pg_catalog" };
   });
 
 /** Whether an ordering clause (`ASC`, `DESC`, `NULLS FIRST | LAST`) starts at the reader. */

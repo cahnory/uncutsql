@@ -1,0 +1,264 @@
+import type { IndexMethod } from "../codecs/create-index.ts";
+import type { DataType } from "./data-type.ts";
+
+/**
+ * One built-in operator class: its input type (`format_type(opcintype)`) and whether it is the
+ * default for that type and its method (`opcdefault`).
+ */
+export type OperatorClass = readonly [input: string, isDefault: boolean];
+
+/**
+ * The operator classes of the six built-in index access methods (ADR 0019 Decision 3), all in
+ * `pg_catalog`, from `pg_opclass` on PostgreSQL 18.7. The native suite checks this table against
+ * the server. Classes from extensions (`gin_trgm_ops`, `vector_cosine_ops`, …) wait for PGA-05.
+ */
+export const operatorClasses: Readonly<
+  Record<IndexMethod, Readonly<Record<string, OperatorClass>>>
+> = {
+  brin: {
+    bit_minmax_ops: ["bit", true],
+    box_inclusion_ops: ["box", true],
+    bpchar_bloom_ops: ["character", false],
+    bpchar_minmax_ops: ["character", true],
+    bytea_bloom_ops: ["bytea", false],
+    bytea_minmax_ops: ["bytea", true],
+    char_bloom_ops: ['"char"', false],
+    char_minmax_ops: ['"char"', true],
+    date_bloom_ops: ["date", false],
+    date_minmax_multi_ops: ["date", false],
+    date_minmax_ops: ["date", true],
+    float4_bloom_ops: ["real", false],
+    float4_minmax_multi_ops: ["real", false],
+    float4_minmax_ops: ["real", true],
+    float8_bloom_ops: ["double precision", false],
+    float8_minmax_multi_ops: ["double precision", false],
+    float8_minmax_ops: ["double precision", true],
+    inet_bloom_ops: ["inet", false],
+    inet_inclusion_ops: ["inet", true],
+    inet_minmax_multi_ops: ["inet", false],
+    inet_minmax_ops: ["inet", false],
+    int2_bloom_ops: ["smallint", false],
+    int2_minmax_multi_ops: ["smallint", false],
+    int2_minmax_ops: ["smallint", true],
+    int4_bloom_ops: ["integer", false],
+    int4_minmax_multi_ops: ["integer", false],
+    int4_minmax_ops: ["integer", true],
+    int8_bloom_ops: ["bigint", false],
+    int8_minmax_multi_ops: ["bigint", false],
+    int8_minmax_ops: ["bigint", true],
+    interval_bloom_ops: ["interval", false],
+    interval_minmax_multi_ops: ["interval", false],
+    interval_minmax_ops: ["interval", true],
+    macaddr_bloom_ops: ["macaddr", false],
+    macaddr_minmax_multi_ops: ["macaddr", false],
+    macaddr_minmax_ops: ["macaddr", true],
+    macaddr8_bloom_ops: ["macaddr8", false],
+    macaddr8_minmax_multi_ops: ["macaddr8", false],
+    macaddr8_minmax_ops: ["macaddr8", true],
+    name_bloom_ops: ["name", false],
+    name_minmax_ops: ["name", true],
+    numeric_bloom_ops: ["numeric", false],
+    numeric_minmax_multi_ops: ["numeric", false],
+    numeric_minmax_ops: ["numeric", true],
+    oid_bloom_ops: ["oid", false],
+    oid_minmax_multi_ops: ["oid", false],
+    oid_minmax_ops: ["oid", true],
+    pg_lsn_bloom_ops: ["pg_lsn", false],
+    pg_lsn_minmax_multi_ops: ["pg_lsn", false],
+    pg_lsn_minmax_ops: ["pg_lsn", true],
+    range_inclusion_ops: ["anyrange", true],
+    text_bloom_ops: ["text", false],
+    text_minmax_ops: ["text", true],
+    tid_bloom_ops: ["tid", false],
+    tid_minmax_multi_ops: ["tid", false],
+    tid_minmax_ops: ["tid", true],
+    time_bloom_ops: ["time without time zone", false],
+    time_minmax_multi_ops: ["time without time zone", false],
+    time_minmax_ops: ["time without time zone", true],
+    timestamp_bloom_ops: ["timestamp without time zone", false],
+    timestamp_minmax_multi_ops: ["timestamp without time zone", false],
+    timestamp_minmax_ops: ["timestamp without time zone", true],
+    timestamptz_bloom_ops: ["timestamp with time zone", false],
+    timestamptz_minmax_multi_ops: ["timestamp with time zone", false],
+    timestamptz_minmax_ops: ["timestamp with time zone", true],
+    timetz_bloom_ops: ["time with time zone", false],
+    timetz_minmax_multi_ops: ["time with time zone", false],
+    timetz_minmax_ops: ["time with time zone", true],
+    uuid_bloom_ops: ["uuid", false],
+    uuid_minmax_multi_ops: ["uuid", false],
+    uuid_minmax_ops: ["uuid", true],
+    varbit_minmax_ops: ["bit varying", true],
+  },
+  btree: {
+    array_ops: ["anyarray", true],
+    bit_ops: ["bit", true],
+    bool_ops: ["boolean", true],
+    bpchar_ops: ["character", true],
+    bpchar_pattern_ops: ["character", false],
+    bytea_ops: ["bytea", true],
+    char_ops: ['"char"', true],
+    cidr_ops: ["inet", false],
+    date_ops: ["date", true],
+    enum_ops: ["anyenum", true],
+    float4_ops: ["real", true],
+    float8_ops: ["double precision", true],
+    inet_ops: ["inet", true],
+    int2_ops: ["smallint", true],
+    int4_ops: ["integer", true],
+    int8_ops: ["bigint", true],
+    interval_ops: ["interval", true],
+    jsonb_ops: ["jsonb", true],
+    macaddr_ops: ["macaddr", true],
+    macaddr8_ops: ["macaddr8", true],
+    money_ops: ["money", true],
+    multirange_ops: ["anymultirange", true],
+    name_ops: ["name", true],
+    numeric_ops: ["numeric", true],
+    oid_ops: ["oid", true],
+    oidvector_ops: ["oidvector", true],
+    pg_lsn_ops: ["pg_lsn", true],
+    range_ops: ["anyrange", true],
+    record_image_ops: ["record", false],
+    record_ops: ["record", true],
+    text_ops: ["text", true],
+    text_pattern_ops: ["text", false],
+    tid_ops: ["tid", true],
+    time_ops: ["time without time zone", true],
+    timestamp_ops: ["timestamp without time zone", true],
+    timestamptz_ops: ["timestamp with time zone", true],
+    timetz_ops: ["time with time zone", true],
+    tsquery_ops: ["tsquery", true],
+    tsvector_ops: ["tsvector", true],
+    uuid_ops: ["uuid", true],
+    varbit_ops: ["bit varying", true],
+    varchar_ops: ["text", false],
+    varchar_pattern_ops: ["text", false],
+    xid8_ops: ["xid8", true],
+  },
+  gin: {
+    array_ops: ["anyarray", true],
+    jsonb_ops: ["jsonb", true],
+    jsonb_path_ops: ["jsonb", false],
+    tsvector_ops: ["tsvector", true],
+  },
+  gist: {
+    box_ops: ["box", true],
+    circle_ops: ["circle", true],
+    inet_ops: ["inet", false],
+    multirange_ops: ["anymultirange", true],
+    point_ops: ["point", true],
+    poly_ops: ["polygon", true],
+    range_ops: ["anyrange", true],
+    tsquery_ops: ["tsquery", true],
+    tsvector_ops: ["tsvector", true],
+  },
+  hash: {
+    aclitem_ops: ["aclitem", true],
+    array_ops: ["anyarray", true],
+    bool_ops: ["boolean", true],
+    bpchar_ops: ["character", true],
+    bpchar_pattern_ops: ["character", false],
+    bytea_ops: ["bytea", true],
+    char_ops: ['"char"', true],
+    cid_ops: ["cid", true],
+    cidr_ops: ["inet", false],
+    date_ops: ["date", true],
+    enum_ops: ["anyenum", true],
+    float4_ops: ["real", true],
+    float8_ops: ["double precision", true],
+    inet_ops: ["inet", true],
+    int2_ops: ["smallint", true],
+    int4_ops: ["integer", true],
+    int8_ops: ["bigint", true],
+    interval_ops: ["interval", true],
+    jsonb_ops: ["jsonb", true],
+    macaddr_ops: ["macaddr", true],
+    macaddr8_ops: ["macaddr8", true],
+    multirange_ops: ["anymultirange", true],
+    name_ops: ["name", true],
+    numeric_ops: ["numeric", true],
+    oid_ops: ["oid", true],
+    oidvector_ops: ["oidvector", true],
+    pg_lsn_ops: ["pg_lsn", true],
+    range_ops: ["anyrange", true],
+    record_ops: ["record", true],
+    text_ops: ["text", true],
+    text_pattern_ops: ["text", false],
+    tid_ops: ["tid", true],
+    time_ops: ["time without time zone", true],
+    timestamp_ops: ["timestamp without time zone", true],
+    timestamptz_ops: ["timestamp with time zone", true],
+    timetz_ops: ["time with time zone", true],
+    uuid_ops: ["uuid", true],
+    varchar_ops: ["text", false],
+    varchar_pattern_ops: ["text", false],
+    xid_ops: ["xid", true],
+    xid8_ops: ["xid8", true],
+  },
+  spgist: {
+    box_ops: ["box", true],
+    inet_ops: ["inet", true],
+    kd_point_ops: ["point", false],
+    poly_ops: ["polygon", true],
+    quad_point_ops: ["point", true],
+    range_ops: ["anyrange", true],
+    text_ops: ["text", true],
+  },
+};
+
+/** Whether `name` is an operator class of `method`. */
+export const isOperatorClassOf = (method: IndexMethod, name: string): boolean =>
+  Object.hasOwn(operatorClasses[method], name);
+
+/** The names of every built-in operator class, whatever its method. */
+export const operatorClassNames: ReadonlySet<string> = new Set(
+  Object.values(operatorClasses).flatMap((classes) => Object.keys(classes)),
+);
+
+/**
+ * Default classes that PostgreSQL also accepts, and then writes in `pg_get_indexdef`, on another
+ * supported type that is binary coercible to their input: `bpchar_ops` on `text` and
+ * `character varying`, `oid_ops` on `integer`. A written one is kept on an expression term, whose
+ * type the dialect does not infer. The native suite checks this list.
+ */
+export const ambiguousDefaults: Readonly<Record<IndexMethod, readonly string[]>> = {
+  brin: ["bpchar_minmax_ops", "oid_minmax_ops"],
+  btree: ["bpchar_ops", "oid_ops"],
+  gin: [],
+  gist: [],
+  hash: ["bpchar_ops", "oid_ops"],
+  spgist: [],
+};
+
+/**
+ * The class PostgreSQL picks for a column of `type` without a written class, or `undefined` when
+ * the method has none for it. An array uses the `anyarray` class, and `character varying` the
+ * `text` one, to which it is binary coercible.
+ */
+export const defaultOperatorClass = (method: IndexMethod, type: DataType): string | undefined => {
+  const input =
+    type.dimensions !== undefined
+      ? "anyarray"
+      : type.name === "character varying"
+        ? "text"
+        : type.name;
+  return Object.entries(operatorClasses[method]).find(
+    ([, [found, isDefault]]) => isDefault && found === input,
+  )?.[0];
+};
+
+/**
+ * Whether a written class is the one PostgreSQL would pick anyway, so `pg_get_indexdef` omits it
+ * (ADR 0019 Decision 3): for a column term, the default for the column's type; for an expression
+ * term (`type` undefined), a default class outside `ambiguousDefaults`.
+ */
+export const isDefaultOperatorClass = (
+  method: IndexMethod,
+  name: string,
+  type: DataType | undefined,
+): boolean =>
+  type === undefined
+    ? isOperatorClassOf(method, name) &&
+      operatorClasses[method][name]![1] &&
+      !ambiguousDefaults[method].includes(name)
+    : defaultOperatorClass(method, type) === name;

@@ -122,6 +122,33 @@ test("USING keeps the folded built-in method, and btree is written back as writt
   assert.match(failure("CREATE INDEX i ON t USING (a)"), /Expected/);
 });
 
+test("an operator class follows COLLATE and precedes the ordering, qualified as written", () => {
+  assert.deepEqual(
+    roundTrip(
+      `create index i on t using GIN (data JSONB_PATH_OPS)`,
+      "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
+    ).terms,
+    [{ expression: column("data"), opclass: { name: "jsonb_path_ops" } }],
+  );
+  assert.deepEqual(
+    roundTrip(
+      `CREATE INDEX i ON t (a collate "C" pg_catalog.text_pattern_ops desc nulls last, lower(b) "text_ops", (a || b) text_ops)`,
+      `CREATE INDEX i ON t (a COLLATE "C" pg_catalog.text_pattern_ops DESC NULLS LAST, lower(b) text_ops, (a || b) text_ops)`,
+    ).terms.map((term) => term.opclass),
+    [
+      { name: "text_pattern_ops", schema: "pg_catalog" },
+      { name: "text_ops" },
+      { name: "text_ops" },
+    ],
+  );
+  // The term rule does not check the method: toDatabaseSchema reports a mismatch.
+  assert.equal(
+    roundTrip("CREATE INDEX i ON t (a jsonb_path_ops)", "CREATE INDEX i ON t (a jsonb_path_ops)")
+      .terms[0]!.opclass?.name,
+    "jsonb_path_ops",
+  );
+});
+
 test("a partial index reads the full expression after WHERE", () => {
   const value = roundTrip(
     "create index i on t (a) where a > 0 and b is not null or c in (1, 2)",
@@ -138,8 +165,11 @@ test("out-of-scope forms are committed errors naming the form", () => {
   unsupported("CREATE INDEX i ON t USING hnsw (a)", "index access method hnsw");
   unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
   unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
-  unsupported("CREATE INDEX i ON t (a text_pattern_ops)", "an operator class");
-  unsupported(`CREATE INDEX i ON t (a COLLATE "C" text_pattern_ops DESC)`, "an operator class");
+  unsupported("CREATE INDEX i ON t USING gin (a gin_trgm_ops)", "operator class gin_trgm_ops");
+  unsupported("CREATE INDEX i ON t (a vector_cosine_ops)", "operator class vector_cosine_ops");
+  unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
+  unsupported("CREATE INDEX i ON t (a public.text_ops)", "operator class public.text_ops");
+  unsupported("CREATE INDEX i ON t (a text_ops(siglen = 8))", "an operator class with parameters");
   unsupported("CREATE INDEX i ON t (a) INCLUDE (b)", "INCLUDE");
   unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
   unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS DISTINCT", "NULLS DISTINCT");

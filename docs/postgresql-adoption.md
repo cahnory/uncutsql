@@ -79,3 +79,21 @@ Corpus (`pnpm corpus:postgresql`):
 - `USING method` before: rank 1, 10 schemas, 605 occurrences. After: gone. The 557 `btree`, 74 `gin` and 3 `gist` uses parse.
 - Newly exposed forms (overall table): `operator class` (5 schemas, 46), `regconfig` (1, 21, `to_tsvector('…'::regconfig, …)` in gin terms), `index access method hnsw` (1, 1), `ANY, ALL and SOME` (1, 3), `bit` (1, 1), and `CREATE INDEX` (1, 2: `WITH (fastupdate=off)` and a `::bpchar` cast, which the classifier keys by keyword). `INCLUDE` grows to 2 schemas and 4 occurrences, `operator ->` to 2 and 3. `model: UndeclaredTable` grows from 5 schemas (252) to 9 (366), because pg_dump indexes now parse and then reference tables that earlier rejected statements left undeclared.
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5). Every schema that used `USING` is still blocked by other forms.
+
+## PGA-08-4 — Operator classes
+
+Index terms accept a built-in operator class after `COLLATE`, optionally qualified by `pg_catalog`. The model omits a class PostgreSQL would pick anyway, and the driver reads the class from `pg_index.indclass` only when `pg_get_indexdef` writes it. Extension classes, other schemas and parameters fail with `(operator class <name> is not supported)` or `(an operator class with parameters is not supported)`. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) Decision 3 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
+
+- `pg_opclass` has 177 classes for the six built-in methods, all in `pg_catalog` (brin 72, btree 44, gin 4, gist 9, hash 41, spgist 7). The dialect's table equals it.
+- Column rule confirmed: for every supported type (and arrays) under every method, `pg_get_indexdef` omits exactly the class PostgreSQL picks without one. `character varying` picks the `text` class; arrays pick `array_ops`; `json` has no btree or hash default.
+- Expression rule refuted as stated: a default class is not only accepted on types where it is also the default. `bpchar_ops` (btree, hash) and `bpchar_minmax_ops` (brin) are accepted on `text` and `character varying` expressions, and `oid_ops` and `oid_minmax_ops` on `integer` ones, and are then written. These form `ambiguousDefaults`, kept on expression terms. Every other default class is omitted on an expression of any supported type, as on a column. Outside the supported types, `pg_cast` shows more sources (for example `oid` → `int4_ops`, ranges, enums, records); such an expression shows as drift.
+- `pg_catalog.text_pattern_ops` is written unqualified. `public.text_ops`, `text_ops` under `gin`, `text_ops` on a `uuid` column and `text_pattern_ops(siglen = 8)` are refused. BRIN `*_bloom_ops` and `*_minmax_multi_ops` take parameters, which stay out of scope.
+- `enum_ops` is a built-in `pg_catalog` class (`anyenum`), not a user one as ADR 0019 assumed. It parses; the enum column it indexes stays blocked by PGA-04.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `operator class` before: overall rank 10, 5 schemas, 46 occurrences. After: `uuid_ops`, `text_ops`, `jsonb_path_ops`, `text_pattern_ops` and `timestamp_ops` parse. Still blocking: `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17) and `operator class gin_trgm_ops` (DDL, 1 schema, 2), both from the `pg_trgm` extension (PGA-05). `vector_cosine_ops` stays behind `index access method hnsw`.
+- Rejected statements fall by 27 (danbooru 7, dittofeed 8, hatchet 1, temporal-visibility 11). `model: UndeclaredTable` grows from 9 schemas (366) to 10 (384), as indexes now parse and reference tables left undeclared.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).

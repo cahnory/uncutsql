@@ -138,4 +138,79 @@ test("combinations the access method forbids are model diagnostics", () => {
   ]) {
     assert.deepEqual(diagnostics(`${base}; ${index}`), [], index);
   }
+  const [message] = diagnostics(`${base}; CREATE INDEX i ON t USING gin (a text_pattern_ops)`);
+  assert.ok(
+    message?.includes(
+      "Index public.i: operator class text_pattern_ops does not exist for access method gin",
+    ),
+    message,
+  );
+});
+
+// ADR 0019 Decision 3: operator classes.
+
+const classes = `CREATE TABLE c (u uuid, v varchar(9), t text, b character(2), n integer,
+  j jsonb, a integer[])`;
+const terms = (sql: string): readonly SchemaValue[] =>
+  model(`${classes}; ${sql}`).tables[0]!.indexes![0]!.terms.map((term) => {
+    const { expression: _expression, ...rest } = term as { readonly [key: string]: SchemaValue };
+    return rest;
+  });
+
+test("a default operator class is normalized away, a non-default one is kept", () => {
+  // Column terms: the default for the column's type and the method.
+  assert.deepEqual(
+    terms("CREATE INDEX i ON c (u uuid_ops, v text_ops, t pg_catalog.text_ops, b bpchar_ops)"),
+    [{}, {}, {}, {}],
+  );
+  assert.deepEqual(terms("CREATE INDEX i ON c USING gin (j jsonb_ops, a array_ops)"), [{}, {}]);
+  assert.deepEqual(terms("CREATE INDEX i ON c USING spgist (v text_ops)"), [{}]);
+  assert.deepEqual(terms("CREATE INDEX i ON c USING brin (n int4_minmax_ops)"), [{}]);
+  assert.deepEqual(
+    terms(`CREATE INDEX i ON c (t COLLATE "C" text_pattern_ops DESC, v varchar_pattern_ops)`),
+    [
+      { collation: "C", opclass: "text_pattern_ops", order: "DESC" },
+      { opclass: "varchar_pattern_ops" },
+    ],
+  );
+  assert.deepEqual(terms("CREATE INDEX i ON c USING gin (j jsonb_path_ops)"), [
+    { opclass: "jsonb_path_ops" },
+  ]);
+  // bpchar_ops on a text column and oid_ops on an integer column are not their defaults.
+  assert.deepEqual(terms("CREATE INDEX i ON c (t bpchar_ops, n oid_ops)"), [
+    { opclass: "bpchar_ops" },
+    { opclass: "oid_ops" },
+  ]);
+  // Expression terms: a default class is dropped unless it is ambiguous.
+  assert.deepEqual(
+    terms("CREATE INDEX i ON c (lower(t) text_ops, (n + 1) int4_ops, (t || '') bpchar_ops)"),
+    [{}, {}, { opclass: "bpchar_ops" }],
+  );
+  assert.deepEqual(terms("CREATE INDEX i ON c ((t || '') text_pattern_ops)"), [
+    { opclass: "text_pattern_ops" },
+  ]);
+});
+
+test("a written operator class is kept by fromDatabaseSchema and the canonical form", () => {
+  const indexed = model(`${classes}; CREATE INDEX i ON c (t text_pattern_ops DESC, u uuid_ops)`);
+  assert.match(written(indexed), /CREATE INDEX i ON public\.c \(t text_pattern_ops DESC, u\);/);
+  const canonical = Effect.runSync(canonicalDatabaseSchema(indexed));
+  assert.deepEqual(canonical.tables[0]!.indexes![0]!.terms, [
+    { column: "t", opclass: "text_pattern_ops", order: "DESC" },
+    { column: "u" },
+  ]);
+  const withTerm = (term: SchemaValue): DatabaseSchema => ({
+    ...indexed,
+    tables: indexed.tables.map((table) => ({
+      ...table,
+      indexes: table.indexes!.map((index) => ({ ...index, terms: [term] })),
+    })),
+  });
+  const column = { _tag: "ColumnReference", column: "t" };
+  for (const opclass of ["jsonb_path_ops", "gin_trgm_ops", 1]) {
+    assert.match(
+      refused(fromDatabaseSchema(withTerm({ expression: column, opclass }))),
+      /has an index term unsupported by PostgreSQL/,
+    );
+  }
 });

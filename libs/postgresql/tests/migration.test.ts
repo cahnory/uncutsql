@@ -443,6 +443,37 @@ test("a changed access method drops and creates the index, a btree spelling chan
   );
 });
 
+test("a changed operator class drops and creates the index, a default spelling changes nothing", () => {
+  const table = "CREATE TABLE t (a text, u uuid)";
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${table}; CREATE INDEX i ON t (a)`,
+        `${table}; CREATE INDEX i ON t (a text_pattern_ops)`,
+      ),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t (a text_pattern_ops);"],
+  );
+  assert.equal(
+    sqlOf(
+      `${table}; CREATE INDEX i ON t (a, u)`,
+      `${table}; CREATE INDEX i ON t (a pg_catalog.text_ops, u uuid_ops)`,
+    ),
+    "",
+  );
+  // A column rename keeps an index whose class is unchanged.
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t (a text_pattern_ops)`,
+        "CREATE TABLE t (b text, u uuid); CREATE INDEX i ON t (b text_pattern_ops)",
+        { "public.t.a": { action: "rename", target: "b" } },
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN a TO b;"],
+  );
+});
+
 test("names of DEFAULT and NULL only change nothing", () => {
   assert.equal(
     sqlOf(

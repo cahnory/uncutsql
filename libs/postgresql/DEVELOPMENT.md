@@ -77,7 +77,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
       [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`, operator classes, `INCLUDE`,
+      unqualified. `CONCURRENTLY`, `ONLY`, `INCLUDE`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
@@ -96,6 +96,25 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       against `pg_indexam_has_property` in the native suite). `sameIndexDefinition` and
       `canonicalIndex` keep the options, so a method change is a drop and a create. The driver
       reads `pg_am.amname`, omits btree and refuses other methods by name.
+- [x] 9b. Operator classes (PGA-08-4, ADR 0019 Decision 3): `IndexTerm.opclass` (`{ name,
+      schema? }`, `schema` only `pg_catalog`, kept as written) after `COLLATE`. Names come from
+      `operatorClasses` in `model/operator-classes.ts`, the `pg_catalog` classes of the six methods
+      with input type and `opcdefault`, checked against `pg_opclass` in the native suite. Another
+      name, another schema and parameters `name(…)` are committed errors
+      `(operator class <name> is not supported)` and `(an operator class with parameters is not
+      supported)`, replacing `(an operator class is not supported)`. The model term stores
+      `opclass` unqualified, except a class PostgreSQL would pick anyway: for a column term, the
+      default for its type and the method (`defaultOperatorClass`: `anyarray` for arrays, `text`
+      for `character varying`); for an expression term, any default class outside
+      `ambiguousDefaults` (`bpchar_ops`, `oid_ops` and their BRIN minmax forms, which PostgreSQL
+      also accepts on `text` or `integer` and then writes). The native suite checks both rules
+      against `pg_get_indexdef` for every supported type. A class of another method is an
+      `UnsupportedIndexMethodOption` diagnostic. `canonicalTerm` keeps `opclass`, so a class change
+      is a drop and a create. The driver reads `pg_index.indclass`, sets `opclass` only when
+      `pg_get_indexdef` writes it, and refuses classes outside `pg_catalog` or the table.
+      Remaining gap: an expression of an unsupported type (such as `oid`) with a default class
+      whose input differs (`int4_ops`) is written by PostgreSQL but omitted by the model, so it
+      shows as drift.
 - [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
       `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
       `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,

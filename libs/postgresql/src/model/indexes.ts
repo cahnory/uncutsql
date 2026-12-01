@@ -6,6 +6,8 @@ import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 import { indexMethods } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { DataType } from "./data-type.ts";
+import { isDefaultOperatorClass, isOperatorClassOf } from "./operator-classes.ts";
 
 /*
  * Indexes of ADR 0003 Decision 5. `key` is the index name, already folded by the decoder; terms
@@ -19,14 +21,47 @@ type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;
 
-/** The semantic value of one index term. */
-const termModel = (term: IndexTerm): SchemaValue => {
+/** The type of a column of the index's table, `undefined` when the table has no such column. */
+export type ColumnTypes = (column: string) => DataType | undefined;
+
+/** The column a term indexes, through top-level unqualified `COLLATE`s, as PostgreSQL reads it. */
+const termColumn = (expression: Expression): string | undefined => {
+  let current = expression;
+  while (current._tag === "CollateExpression" && current.schema === undefined) {
+    current = current.expression;
+  }
+  return current._tag === "ColumnReference" && current.table === undefined
+    ? current.column
+    : undefined;
+};
+
+/**
+ * Whether the written operator class of `term` is the one PostgreSQL picks without it, so that
+ * the model omits it (ADR 0019 Decision 3). A column of unknown type keeps its class.
+ */
+const defaultClass = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
+  if (term.opclass === undefined) {
+    return false;
+  }
+  const column = termColumn(term.expression);
+  if (column === undefined) {
+    return isDefaultOperatorClass(method, term.opclass.name, undefined);
+  }
+  const type = columnTypes(column);
+  return type !== undefined && isDefaultOperatorClass(method, term.opclass.name, type);
+};
+
+/** The semantic value of one index term of an index of `method`. */
+const termModel = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
     ...(term.collation === undefined ? {} : { collation: term.collation }),
     expression: value(term.expression),
     ...(nulls === (descending ? "FIRST" : "LAST") ? {} : { nulls }),
+    ...(term.opclass === undefined || defaultClass(method, term, columnTypes)
+      ? {}
+      : { opclass: term.opclass.name }),
     ...(descending ? { order: "DESC" } : {}),
   };
   return properties;
@@ -67,20 +102,30 @@ export const methodViolations = (statement: CreateIndex): readonly string[] => {
     statement.terms.some((term) => term.order !== undefined || term.nulls !== undefined)
       ? ["ASC, DESC and NULLS options"]
       : []),
-  ].map((what) => `access method ${method} does not support ${what}`);
+  ]
+    .map((what) => `access method ${method} does not support ${what}`)
+    .concat(
+      statement.terms.flatMap(({ opclass }) =>
+        opclass === undefined || isOperatorClassOf(method, opclass.name)
+          ? []
+          : [`operator class ${opclass.name} does not exist for access method ${method}`],
+      ),
+    );
 };
 
 /**
  * The model of a `CREATE INDEX` statement, attached to its table by the caller. `USING btree` and
- * no `USING` give the same model: btree is the default and is never stored.
+ * no `USING` give the same model: btree is the default and is never stored. A written operator
+ * class that PostgreSQL would pick anyway is omitted; `columnTypes` gives the types of the
+ * table's columns for that rule.
  */
-export const indexModel = (statement: CreateIndex): DatabaseIndex => ({
+export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): DatabaseIndex => ({
   key: statement.name,
   name: statement.name,
   ...(statement.method === undefined || statement.method === "btree"
     ? {}
     : { options: { [methodOption]: statement.method } }),
-  terms: statement.terms.map(termModel),
+  terms: statement.terms.map((term) => termModel(statement.method ?? "btree", term, columnTypes)),
   unique: statement.unique,
   where: statement.where === undefined ? null : value(statement.where),
 });
@@ -90,16 +135,22 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const termKeys = new Set(["collation", "expression", "nulls", "order"]);
+const termKeys = new Set(["collation", "expression", "nulls", "opclass", "order"]);
 
-const termSyntax = (label: string, term: SchemaValue): Effect.Effect<IndexTerm, EncodeError> => {
+const termSyntax = (
+  label: string,
+  method: IndexMethod,
+  term: SchemaValue,
+): Effect.Effect<IndexTerm, EncodeError> => {
   if (
     !isRecord(term) ||
     Object.keys(term).some((key) => !termKeys.has(key)) ||
     !isRecord(term["expression"]) ||
     (term["collation"] !== undefined && typeof term["collation"] !== "string") ||
     (term["order"] !== undefined && term["order"] !== "DESC") ||
-    (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST")
+    (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST") ||
+    (term["opclass"] !== undefined &&
+      (typeof term["opclass"] !== "string" || !isOperatorClassOf(method, term["opclass"])))
   ) {
     return refuse(`${label} has an index term unsupported by PostgreSQL`);
   }
@@ -107,6 +158,7 @@ const termSyntax = (label: string, term: SchemaValue): Effect.Effect<IndexTerm, 
     ...(term["collation"] === undefined ? {} : { collation: term["collation"] as string }),
     expression: term["expression"] as unknown as Expression,
     ...(term["nulls"] === undefined ? {} : { nulls: term["nulls"] as "FIRST" | "LAST" }),
+    ...(term["opclass"] === undefined ? {} : { opclass: { name: term["opclass"] as string } }),
     ...(term["order"] === undefined ? {} : { order: "DESC" as const }),
   });
 };
@@ -159,7 +211,9 @@ export const indexSyntax = (
         method = written as IndexMethod;
       }
     }
-    const terms = yield* Effect.forEach(index.terms, (term) => termSyntax(label, term));
+    const terms = yield* Effect.forEach(index.terms, (term) =>
+      termSyntax(label, method ?? "btree", term),
+    );
     return {
       _tag: "CreateIndex" as const,
       ifNotExists: false,

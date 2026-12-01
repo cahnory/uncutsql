@@ -13,7 +13,8 @@ import type {
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import type { DataType, DataTypeName } from "@uncutsql/postgresql";
+import { isOperatorClassOf } from "@uncutsql/postgresql";
+import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
@@ -103,11 +104,16 @@ const queries = {
           'option', x.indoption[k.i - 1],
           'collation', co.collname,
           'collationSql', quote_ident(co.collname),
+          'opclass', oc.opcname,
+          'opclassSql', quote_ident(oc.opcname),
+          'opclassSchema', ocn.nspname,
           'text', pg_get_indexdef(x.indexrelid, k.i, false)) ORDER BY k.i)
         FROM generate_series(1, x.indnkeyatts) k(i)
         LEFT JOIN pg_attribute a ON x.indkey[k.i - 1] <> 0 AND a.attrelid = x.indrelid
           AND a.attnum = x.indkey[k.i - 1]
-        LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]) AS terms
+        LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]
+        LEFT JOIN pg_opclass oc ON oc.oid = x.indclass[k.i - 1]
+        LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace) AS terms
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -426,6 +432,10 @@ interface TermRow {
   /** The collation name as `pg_get_indexdef` writes it (`quote_ident`). */
   readonly collationSql: string | null;
   readonly column: string | null;
+  readonly opclass: string;
+  readonly opclassSchema: string;
+  /** The operator class name as `pg_get_indexdef` writes it when it is visible (`quote_ident`). */
+  readonly opclassSql: string;
   readonly option: number;
   readonly text: string;
 }
@@ -445,9 +455,10 @@ const indexMethods: ReadonlySet<unknown> = new Set([
 
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
- * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), and the
- * absence of an operator class, `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read
- * by matching `pg_get_indexdef` against the text of each term. The access method is kept as
+ * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), the
+ * operator class of each term (written only when it is not the default, ADR 0019 Decision 3), and
+ * the absence of `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read by matching
+ * `pg_get_indexdef` against the text of each term. The access method is kept as
  * `postgresql:method`, except btree, the default, which a parsed model never stores either.
  */
 const indexModel = (row: Row): DatabaseIndex => {
@@ -482,10 +493,19 @@ const indexModel = (row: Row): DatabaseIndex => {
     }
     const explicit =
       term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
+    // The definition writes the operator class only when it is not the default for the term.
+    // A class outside the built-in pg_catalog ones (from an extension or a user) is refused.
+    const opclass = take(` ${term.opclassSql}`) ? term.opclass : undefined;
+    if (
+      term.opclassSchema !== "pg_catalog" ||
+      !isOperatorClassOf(method as IndexMethod, term.opclass)
+    ) {
+      refuse();
+    }
     const descending = (term.option & 1) !== 0;
     const nullsFirst = (term.option & 2) !== 0;
     const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
-    // Anything else here is an operator class.
+    // Anything else here is an operator class parameter or a qualified class.
     if (descending && !take(" DESC")) {
       refuse();
     }
@@ -497,6 +517,7 @@ const indexModel = (row: Row): DatabaseIndex => {
       ...(descending ? { order: "DESC" } : {}),
       ...(nulls === undefined ? {} : { nulls }),
       ...(explicit === undefined ? {} : { collation: explicit }),
+      ...(opclass === undefined ? {} : { opclass }),
     };
   });
   const predicate = row["predicate"];

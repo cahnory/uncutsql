@@ -29,6 +29,7 @@ import {
   tableConstraintModel,
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
+import type { DataType } from "./model/data-type.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -215,7 +216,14 @@ export const toDatabaseSchema = (
           `Index ${identity.schema}.${identity.name}: ${violation}`,
         );
       }
-      const index = indexModel(statement);
+      const columns = relations.get(owner)!.columns ?? [];
+      const index = indexModel(
+        statement,
+        (name) =>
+          columns.find((column) => column.name === name)?.dataType as unknown as
+            | DataType
+            | undefined,
+      );
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (existing === undefined && !relations.has(key) && !views.has(key)) {

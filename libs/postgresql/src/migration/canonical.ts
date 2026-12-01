@@ -532,7 +532,7 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
       : undefined;
   return {
     ...(column === undefined ? { expression: null } : { column }),
-    ...pick(record, ["order", "nulls", "collation"]),
+    ...pick(record, ["order", "nulls", "collation", "opclass"]),
   };
 };
 
@@ -592,7 +592,8 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - the physical constraint set as table constraints sorted by resolved name, with `Check`
  *   reduced to its name;
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
- *   order, nulls and collation, `where` reduced to `true` or `null`, and non-empty options (the
+ *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
+ *   and non-empty options (the
  *   `postgresql:method` of a non-btree index) kept;
  * - views reduced to their identity and name, with `query: null`.
  *
