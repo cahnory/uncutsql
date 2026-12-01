@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,6 +27,18 @@ async function standIn(root: string, name: string, entry: string) {
     join(outDir, "package.json"),
     JSON.stringify({ exports: { ".": "./index.js" }, name, type: "module" }),
   );
+}
+
+// The .app bundle that contains the `code` CLI, or undefined when the CLI does
+// not live inside one (the launcher then falls back to the CLI itself).
+function macApp(cli: string): string | undefined {
+  const which = spawnSync("which", [cli], { encoding: "utf8" });
+  const path = which.status === 0 ? which.stdout.trim() : cli;
+  try {
+    return /^(.*?\.app)\//.exec(realpathSync(path))?.[1];
+  } catch {
+    return undefined;
+  }
 }
 
 const directory = await mkdtemp(join(tmpdir(), "uncutsql-vscode-"));
@@ -74,29 +87,41 @@ try {
       })),
     }),
   );
-  const result = spawnSync(
-    process.env.VSCODE_CLI ?? "code",
-    [
-      "--new-window",
-      "--wait",
-      "--disable-extensions",
-      "--disable-workspace-trust",
-      "--user-data-dir",
-      join(directory, "profile"),
-      "--extensions-dir",
-      join(directory, "extensions"),
-      "--extensionDevelopmentPath=" + resolve("."),
-      "--extensionTestsPath=" + resolve("tests/host.cjs"),
-      workspace,
-    ],
-    { stdio: "inherit" },
-  );
+  const args = [
+    "--new-window",
+    "--disable-extensions",
+    "--disable-workspace-trust",
+    "--user-data-dir",
+    join(directory, "profile"),
+    "--extensions-dir",
+    join(directory, "extensions"),
+    "--extensionDevelopmentPath=" + resolve("."),
+    "--extensionTestsPath=" + resolve("tests/host.cjs"),
+    workspace,
+  ];
+  const cli = process.env.VSCODE_CLI ?? "code";
+  const app = process.platform === "darwin" ? macApp(cli) : undefined;
+  const log = join(directory, "vscode.log");
+  // On macOS, `open -n -g -j -W` starts a separate instance hidden and in the
+  // background, so the test window does not take focus from the user's work.
+  const result = app
+    ? spawnSync(
+        "open",
+        ["-n", "-g", "-j", "-W", "--stdout", log, "--stderr", log, "-a", app, "--args", ...args],
+        {
+          stdio: "inherit",
+        },
+      )
+    : spawnSync(cli, ["--wait", ...args], { stdio: "inherit" });
   if (result.error) {
     throw result.error;
   }
   const failure = await readFile(join(directory, "host-tests-failed"), "utf8").catch(() => "");
   if (failure) {
-    throw new Error("Extension-host checks failed:\n" + failure);
+    const output = app ? await readFile(log, "utf8").catch(() => "") : "";
+    throw new Error(
+      "Extension-host checks failed:\n" + failure + (output ? "\nVS Code output:\n" + output : ""),
+    );
   }
   if (result.status !== 0) {
     throw new Error("VS Code exited with status " + result.status);
