@@ -14,7 +14,10 @@ The checklist follows the driver slices of
 
 - [x] 9. Connection, introspection and fingerprint (DIA-11-14)
       ([record](../../docs/dialects-poc.md#dia-11-14-mariadb-driver-connection-introspection-and-fingerprint)).
-- [ ] 10. Execution and partial failure.
+- [ ] 10. Execution and partial failure. Part 1 (apply, no-op, rollback, drift, lock,
+      `migrationConformance`) is done (DIA-11-15,
+      [record](../../docs/dialects-poc.md#dia-11-15-mariadb-driver-execution)); partial-failure
+      tests remain.
 - [ ] 11. CLI and end-to-end.
 
 ## Scope
@@ -54,7 +57,25 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 which a migrated check reports differently from a created one. There is no `expression` kind.
 `check` and `column` skip temporary tables. `column` and `view` are otherwise MySQL's.
 
+## Execution and history
+
+Execution is MySQL's executor unchanged: the same history and progress tables, the session-level
+`GET_LOCK` (`uncutsql:` and 32 hex digits, 41 characters; P17: it survives DDL and `COMMIT`), a
+5 s lock wait, and statement-by-statement files with a progress row. The profile changes only:
+
+- history rows are written with `dialect = 'mariadb'`, and a row with any other `dialect`
+  (`mysql` included) makes the history "not a matching prefix", so a MySQL history is refused;
+- `server_version` holds MariaDB's `VERSION()` (`12.3.4-MariaDB`);
+- the snapshot and fingerprint are MariaDB's introspection and fingerprint (above).
+
+No profile field was added for execution.
+
 ## Open issues
+
+- **Messages naming MySQL.** Three executor messages still say MySQL under MariaDB: the
+  implicit-commit sentence of a stopped statement, the server-upgrade note of a fingerprint
+  difference ("The server changed from MySQL …") and "adopt is not available for MySQL". They need
+  neutral wording or a profile field in `libs/mysql-driver`.
 
 - **Parenthesized constant defaults.** MariaDB stores `DEFAULT (1)` as `1` and `DEFAULT ('t')` as
   `'t'`, so they read back as literals while the desired model has an expression. No fixture
@@ -67,7 +88,8 @@ matches; the driver folds nothing.
 ## Testing
 
 `pnpm --filter @uncutsql/mariadb-driver check`. The first native run builds the pinned server
-(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 17 s.
+(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 38 s
+(5 s of it the lock-timeout test).
 
 - `tests/target.test.ts`: target parsing, refusals, `UNCUTSQL_MARIADB_PASSWORD` and redaction.
 - `tests/profile.test.ts`: the profile's values, version check, session statements, `COLUMN_TYPE`
@@ -77,5 +99,8 @@ matches; the driver folds nothing.
   `UNCUTSQL_MARIADB=off` skips it, and `UNCUTSQL_MARIADB_URL` selects an external server. It
   checks the version, the executor's connection path (`checkpoint` on an empty database), the
   password variable, the session read-back (P2), `lower_case_table_names`, canonical live-model
-  equality for every fixture of `@uncutsql/mariadb/conformance`, unsupported live objects, and
-  fingerprint stability.
+  equality for every fixture of `@uncutsql/mariadb/conformance`, unsupported live objects,
+  fingerprint stability, and execution: `migrationConformance` over the 14 corpus fixtures, apply
+  with checkpoint resumption and a no-op re-apply, `dialect = 'mariadb'` history and refusal of
+  other dialects, rollback to the empty database, structural and fingerprint drift, `GET_LOCK`
+  across DDL and `COMMIT` (P17), two concurrent applies, and the lock timeout.

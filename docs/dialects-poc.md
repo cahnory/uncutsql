@@ -1682,6 +1682,35 @@ The increase is the new exported type, the field in `LoweringProfile` and `Lower
 | `libs/mysql-driver`   | 71,235 | 71,276 | +41 (+0.06 %) | 39,655 |     0.87 s |
 | `libs/mariadb-driver` |      — | 68,757 | new           | 37,118 |     0.83 s |
 
+### DIA-11-15: MariaDB driver execution
+
+**Files.** `libs/mariadb-driver/tests/native.test.ts` (an execution section) and [libs/mariadb-driver/DEVELOPMENT.md](../libs/mariadb-driver/DEVELOPMENT.md#execution-and-history). No source changed: `mariadbProfile` needed no new field, and `libs/mysql-driver` is unchanged.
+
+**Shape.** ADR 0012 slice 10, part 1, through `mysqlExecutor(mariadbProfile)`: `migrationConformance("MariaDB", …)` over the 14 corpus fixtures; apply with checkpoint resumption and a no-op re-apply, history rows with `dialect = 'mariadb'` and `server_version = '12.3.4-MariaDB'`; a history row rewritten to `mysql` or `postgresql` refused as "not a matching prefix"; rollback to the empty database; structural drift (`Database schema differs (applied)`) and expression-only drift through the fingerprint (`default <default>.t.a`); P17 (a 41-character `GET_LOCK` held across `CREATE`, `ALTER` and `COMMIT`, seen taken by another session); two concurrent applies recording each file once; and the 5 s lock timeout. Partial-failure tests are left to part 2.
+
+**Open issue.** The implicit-commit, server-upgrade and "adopt is not available for MySQL" messages still name MySQL under MariaDB ([DEVELOPMENT.md](../libs/mariadb-driver/DEVELOPMENT.md#open-issues)); no test asserts them.
+
+**Native timings.** 12.3.4 on darwin-arm64, server cached, one run of `node --test tests/native.test.ts`.
+
+| Check                                    |        Time |
+| ---------------------------------------- | ----------: |
+| Native file (63 tests)                   |      37.6 s |
+| `migrationConformance`, per fixture (14) | 0.63–1.85 s |
+| Apply 3 files, resume, no-op             |      0.96 s |
+| Rollback of 2 files                      |      1.01 s |
+| Drift (structural and fingerprint)       |      0.57 s |
+| P17 lock across DDL and `COMMIT`         |      0.15 s |
+| Two concurrent applies                   |      0.93 s |
+| Lock timeout                             |      5.36 s |
+
+**Commands.** `pnpm -C libs/mariadb-driver check:test`: 77 tests pass (54 plus 23 new), 61 native against 12.3.4; with `UNCUTSQL_MARIADB=off`, 16 pass and 61 are skipped. `tsc --noEmit` passes for `libs/mariadb-driver`; `oxlint` and `oxfmt` are clean on the test file; `rg -i mariadb libs/mysql-driver` is empty.
+
+**Type cost.** `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, single run; "before" is the DIA-11-14 record.
+
+| Project               | Before |  After | Change         |  Types | Check time |
+| --------------------- | -----: | -----: | -------------- | -----: | ---------: |
+| `libs/mariadb-driver` | 68,757 | 69,393 | +636 (+0.92 %) | 37,455 |     0.84 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
