@@ -2232,3 +2232,25 @@ Slice 8 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decisions 8 and
 **Checks.** `apps/demo/tests/duckdb.test.ts`: 2 tests pass natively (about 6 s); 1 passes and 1 is skipped under `UNCUTSQL_DUCKDB=off`. `apps/demo/tests/coexistence.test.ts`: 11 tests pass. `libs/cli/tests/plugins.test.ts`: 18 tests pass.
 
 **Type cost.** `apps/demo`: 192,897 instantiations, 87,257 types, 1.76 s check time (`tsc --noEmit --extendedDiagnostics`).
+
+### DIA-14-24: closure of the migrations and driver
+
+Closure of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (slice 9). No source changed.
+
+**Greps** (run from the repository root):
+
+| Check                                | Result                                       |
+| ------------------------------------ | -------------------------------------------- |
+| `rg -i duckdb libs/core/src`         | Empty: core names no dialect.                |
+| `rg "@duckdb/" libs/duckdb/src`      | Empty: `src` imports no DuckDB driver.       |
+| `rg -i duckdb libs/cli/package.json` | Empty: the CLI depends on no DuckDB package. |
+
+**Native suites.** Wall time from the spec reporter (`duration_ms`):
+
+| Suite                                       | Tests | Result   | Duration |
+| ------------------------------------------- | ----: | -------- | -------: |
+| `libs/duckdb` `tests/native.test.ts`        |   123 | all pass |    7.1 s |
+| `libs/duckdb-driver` `tests/native.test.ts` |    30 | all pass |   12.1 s |
+| `apps/demo` `tests/duckdb.test.ts`          |     2 | all pass |    5.8 s |
+
+Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps/demo` `duckdb` plus `coexistence` 13 tests, all passing. Native runs use `UNCUTSQL_DUCKDB` unset.

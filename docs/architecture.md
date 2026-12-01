@@ -442,6 +442,8 @@ logical changes, not SQL statement order. SQLite selects ADD COLUMN or rebuild,
 orders drops, preserves sequences and emits guarded transaction SQL. Those choices
 cannot be made generically from an assumption that all dialects behave like SQLite.
 
+DuckDB (`@uncutsql/duckdb`, with `@uncutsql/duckdb-driver`) follows the same boundary: its `dialect` record and `toDatabaseSchema`/`fromDatabaseSchema` map schemas, tables, indexes, views and nested types. Its migrations alter tables in place where DuckDB 2.0.1 allows it and otherwise rebuild them, each file runs in one transaction, and the driver relies on DuckDB's single-writer file lock. Core gains no DuckDB code.
+
 SQLite exposes toDatabaseSchema and fromDatabaseSchema. Conversion retains type
 spellings, structured constraint/expression values and effective option flags,
 while removing creation guards and AST syntax tags. The materialization boundary
