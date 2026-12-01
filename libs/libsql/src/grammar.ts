@@ -33,7 +33,16 @@ const engine = "libSQL 0.9.30 (SQLite 3.45.1)";
 export const digitSeparatorMessage = `a numeric literal without digit separators ('_'): ${engine} does not read them`;
 
 /** L9: an expression as the RAISE message came with SQLite 3.47.0. */
-export const raiseMessageMessage = `a string literal as the RAISE message: ${engine} reads no other expression there`;
+export const raiseMessageMessage = `a string literal or a name as the RAISE message: ${engine} reads no other expression there`;
+
+/**
+ * SQLite 3.45.1 reads `RAISE(action, nm)`: a string, a name in any quoting, or a keyword that falls
+ * back to a name, such as `CURRENT_TIME` and `TRUE`, all used as the message text.
+ */
+const isNameMessage = (message: Expression): boolean =>
+  message._tag === "StringLiteral" ||
+  message._tag === "KeywordLiteral" ||
+  (message._tag === "ColumnReference" && message.parts.length === 1);
 
 /**
  * What `codec` reads and writes, refusing a value for which `refused` holds: decoding fails with a
@@ -92,7 +101,7 @@ const primaryExpressions: PrimaryExpressionsOverride = (base) => ({
   ),
   RaiseExpression: refusingMember(
     base.RaiseExpression,
-    ({ message }) => message !== undefined && message._tag !== "StringLiteral",
+    ({ message }) => message !== undefined && !isNameMessage(message),
     raiseMessageMessage,
   ),
 });

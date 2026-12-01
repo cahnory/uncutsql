@@ -160,6 +160,23 @@ test("a RAISE message must be a string literal", () => {
   }
 });
 
+test("a RAISE message may be a name or a keyword literal, as SQLite 3.45.1 reads nm there", () => {
+  for (const [message, written] of [
+    [`"err"`, `"err"`],
+    ["err", `"err"`],
+    ["[err]", `"err"`],
+    ["`err`", `"err"`],
+    ["abort", `"abort"`],
+    ["current_time", "CURRENT_TIME"],
+    ["TRUE", "TRUE"],
+  ] as const) {
+    const source = `CREATE TRIGGER g BEFORE INSERT ON t BEGIN SELECT RAISE(FAIL, ${message}); END;`;
+    const text = run(schema.encode(run(schema.decode(source))));
+    assert.match(text, new RegExp(`RAISE\\(FAIL, ${written.replace(/[()]/g, "\\$&")}\\)`), message);
+    assert.deepEqual(run(schema.decode(text)), run(schema.decode(source)));
+  }
+});
+
 test("each call builds a grammar that refuses the same forms", () => {
   const other = libsqlGrammar();
   assert.notEqual(other.expression, grammar.expression);

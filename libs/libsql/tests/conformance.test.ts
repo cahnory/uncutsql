@@ -92,14 +92,14 @@ const libsqlCorpus = extend(sqliteCorpus, {
   createTableStatementBodyGrammar: bodies,
   createTableStatementGrammar: tables,
   expression: {
-    accepted: ["RAISE(ABORT, 'no')", "RAISE(IGNORE)", "1000 + 0x1F + 1e3"],
+    accepted: ["RAISE(ABORT, 'no')", "RAISE(IGNORE)", "RAISE(FAIL, a)", "1000 + 0x1F + 1e3"],
     rejected: [
       "1_000",
       "-1_000",
       "0x1_F",
       "1e1_0",
       "RAISE(ABORT, 'no: ' || a)",
-      "RAISE(FAIL, a)",
+      "RAISE(FAIL, a.b)",
       "RAISE(ROLLBACK, NULL)",
     ],
   },

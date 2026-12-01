@@ -2527,3 +2527,20 @@ Within the slice budget (+2,500 instantiations, +10 % check time). No "excessive
 - `scripts/check-codegen-boundaries.ts`: the `libsql` and `libsql-driver` edges, `libsql` among the driver-free dialect sources with `libsql` and `@libsql/*` in the driver pattern, and a `/libsql|turso/i` gate over `libs/sqlite` and `libs/sqlite-driver` `src/` and `tests/`.
 
 **Type cost.** `libs/libsql`, `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` (src and tests): 69,844 instantiations, 30,425 types, check time 0.63 s. `libs/sqlite` source is unchanged.
+
+### DIA-13-4: native harness, probes and differential check
+
+[ADR 0017](adr-0017-libsql-target.md) slice 2 (Decision 6).
+
+- **Pin.** `libsql` `0.5.29` is an exact devDependency of `@uncutsql/libsql`. Install-script check under pnpm 12.4.2: the package's scripts are `build`, `prepack` and other maintainer scripts, with no `preinstall`, `install` or `postinstall`; no lockfile entry is `requiresBuild`; `pnpm add` reported no ignored build. No `allowBuilds` entry was added.
+- **Harness.** `tests/native/engine.ts` (`@uncutsql/libsql/native-testing`, for the driver): a fresh `:memory:` database or a `mkdtemp` file per check, `UNCUTSQL_LIBSQL=off` skips with its reason, a load failure fails with the `pnpm install` remedy. The native tests run under `pnpm check:test`.
+- **Probes** (`tests/native/probes.test.ts`, 18 tests, 16 native): L2 and L4–L11 hold on macOS arm64. Details beyond the ADR text: renaming through `ALTER COLUMN` fails with "UPDATE cannot also rename column"; omitting `COLUMN` is a syntax error and omitting `TO` is "incomplete input"; the authorizer's denial reads "access to b.x is prohibited" (`SQLITE_AUTH`). Under Node 24.22 (node:sqlite 3.54.1), an insert into a libSQL file with a vector index fails with "unknown function: libsql_vector_idx()", where the ADR quotes "no such function"; this concerns node:sqlite, not the pinned engine. L10 uses a script that the SQLite lowering writes for a parent rebuild with an `AUTOINCREMENT` key and an `ON DELETE CASCADE` child.
+- **Differential check** (`tests/native/differential.test.ts`). Inputs: the accepted inputs of every `sqliteCorpus` rule, each wrapped into an executable statement by a per-rule wrapper (a rule without one fails the test), the schema corpus, `fixtures/create-table/valid`, the valid expression fixtures and `fixtures/previous/*/{valid,edge}`. Each runs on node:sqlite and libSQL against context tables or, failing that, an empty database.
+
+  | Inputs read by SQLite's grammar | Run on both | Refused by both | Only node:sqlite runs | Not read (`previous/` only) |
+  | ------------------------------: | ----------: | --------------: | --------------------: | --------------------------: |
+  |                             336 |         307 |              29 |                     0 |                           7 |
+
+  No divergence: no accepted parser input uses a form SQLite added after 3.45.1, so `expectedDivergences` is empty and no Decision 3 refusal was added. The reverse check found an over-refusal: `RAISE(FAIL,"err")` (`previous/raise-function/edge`) runs on libSQL, whose 3.45.1 grammar reads `RAISE(action, nm)` with a string or a name token as the message. The `RaiseExpression` refusal now also accepts a one-part `ColumnReference` and a `KeywordLiteral` (`CURRENT_TIME`, `TRUE`, which libSQL also runs), through the same `primaryExpressions` hook; ADR 0017 Decision 3's "must be a string literal" row is read as "a string or a name". Known limit kept: `RAISE(ABORT, ('x'))` is read (parentheses are not in the AST) though libSQL refuses that text; the formatter writes `RAISE(ABORT, 'x')`.
+
+**Type cost.** `libs/libsql` (src and tests): 71,144 instantiations (+1,300), 31,643 types, check time 0.65 s.

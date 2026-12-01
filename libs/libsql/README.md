@@ -28,10 +28,13 @@ these differences.
 **SQLite forms refused**, because libSQL 0.9.30 runs SQLite 3.45.1, which predates them. Each is
 a parse error that names libSQL 0.9.30 (SQLite 3.45.1):
 
-| Form                                                         | Example                      | Write instead       |
-| ------------------------------------------------------------ | ---------------------------- | ------------------- |
-| Digit separators in a numeric literal (SQLite 3.46)          | `DEFAULT 1_000`, `a < 1_000` | `1000`              |
-| A `RAISE` message that is not a string literal (SQLite 3.47) | `RAISE(ABORT, 'x' \|\| a)`   | `RAISE(ABORT, 'x')` |
+| Form                                                                   | Example                      | Write instead       |
+| ---------------------------------------------------------------------- | ---------------------------- | ------------------- |
+| Digit separators in a numeric literal (SQLite 3.46)                    | `DEFAULT 1_000`, `a < 1_000` | `1000`              |
+| A `RAISE` message that is not a string literal or a name (SQLite 3.47) | `RAISE(ABORT, 'x' \|\| a)`   | `RAISE(ABORT, 'x')` |
+
+A name as the message, such as `RAISE(FAIL, "err")`, is accepted: SQLite 3.45.1 uses the name
+itself as the message text.
 
 **Not supported yet:** `ALTER TABLE … ALTER COLUMN` and `CREATE FUNCTION … LANGUAGE wasm`.
 

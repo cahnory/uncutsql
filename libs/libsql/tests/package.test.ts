@@ -11,10 +11,15 @@ test("dependencies are exactly codec, core, sqlite and effect, with no libSQL cl
     "@uncutsql/sqlite": "workspace:*",
     effect: "4.1.4",
   });
-  assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
-    "@uncutsql/conformance",
-    "tsdown",
-  ]);
+  assert.deepEqual(manifest.devDependencies, {
+    "@uncutsql/conformance": "workspace:*",
+    libsql: "0.5.29",
+    tsdown: "^0.23.2",
+  });
+});
+
+test("the native tests run with the unit tests", () => {
+  assert.match(manifest.scripts["check:test"], / tests\/\*\.test\.ts tests\/native\/\*\.test\.ts$/);
 });
 
 test("the root entry point exports the grammar and its published codecs", async () => {
@@ -32,8 +37,13 @@ test("the root entry point exports the grammar and its published codecs", async 
   assert.ok(Object.isFrozen(root.grammar));
 });
 
-test("the published entry point is the root only", () => {
-  assert.deepEqual(Object.keys(manifest.exports).sort(), [".", "./package.json"]);
+test("the published entry point is the root only; native-testing is development only", () => {
+  assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    ".",
+    "./native-testing",
+    "./package.json",
+  ]);
+  assert.equal(manifest.exports["./native-testing"], "./tests/native/engine.ts");
   assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [".", "./package.json"]);
   assert.deepEqual(manifest.files, ["dist"]);
 });

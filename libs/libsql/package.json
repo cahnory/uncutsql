@@ -16,7 +16,8 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./native-testing": "./tests/native/engine.ts"
   },
   "publishConfig": {
     "exports": {
@@ -31,7 +32,7 @@
   "scripts": {
     "build": "tsdown",
     "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts tests/native/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -42,6 +43,7 @@
   },
   "devDependencies": {
     "@uncutsql/conformance": "workspace:*",
+    "libsql": "0.5.29",
     "tsdown": "^0.23.2"
   },
   "engines": {
