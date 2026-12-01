@@ -121,11 +121,14 @@ import {
   infiniteDateProbe,
   integerBoundCases,
   literalCases,
+  nameResolutionCases,
   nestedValueCases,
   nullabilityCases,
   nullabilityTable,
   realCases,
   representationProbe,
+  semanticForeignKeyCases,
+  semanticKeyCases,
   temporalCases,
 } from "./native/semantic.ts";
 
@@ -683,6 +686,24 @@ native(
     assert.equal(resolvedNullable(generatedTable), generatedCases[1]?.[1]);
   },
 );
+
+native(
+  "P41: several NULLs under UNIQUE, unique-index enforcement, refused nested-type keys",
+  async () => {
+    assert.deepEqual(await observe(semanticKeyCases), semanticKeyCases);
+  },
+);
+
+native(
+  "P42: foreign keys need the in-order columns of a key constraint and equal types",
+  async () => {
+    assert.deepEqual(await observe(semanticForeignKeyCases), semanticForeignKeyCases);
+  },
+);
+
+native("P43: current_schema() is main and unqualified names resolve only there", async () => {
+  assert.deepEqual(await observe(nameResolutionCases), nameResolutionCases);
+});
 
 native("P44: getRowObjectsJS() representation of every type of Decision 2", async () => {
   assert.deepEqual(await engine.withInstance(representationProbe), expectedRepresentations);

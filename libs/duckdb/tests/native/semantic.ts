@@ -1,6 +1,6 @@
-// Native probes P33–P40 and P44 of ADR 0015, Decision 11 (DuckDB semantic resolution). Numbers
+// Native probes P33–P44 of ADR 0015, Decision 11 (DuckDB semantic resolution). Numbers
 // are read back as VARCHAR. `tests/native.test.ts` compares each observation with the expected
-// value recorded here. The results are recorded in docs/dialects-poc.md (DIA-14-28, DIA-14-29).
+// value recorded here. The results are recorded in docs/dialects-poc.md (DIA-14-28 to DIA-14-30).
 // The default tables below are shared with tests/semantic-columns.test.ts, which checks that the
 // resolver calls each usable default usable and each counterpart not usable.
 import type { DuckDBConnection } from "@duckdb/node-api";
@@ -629,6 +629,98 @@ export const generatedCases: readonly Case[] = [
     "INSERT INTO gt (v) VALUES (2)",
     "error Constraint Error: Incorrect value for generated column 'g TINYINT AS (CAST((v * 100) AS TINYINT))' : Type INT32 with value 200 can't be cast because the value is out of range for the destination type INT8",
   ],
+];
+
+// ---------------------------------------------------------------------------
+// P41: keys (fact 9). Several NULLs under UNIQUE, unique-index enforcement, refused nested-type
+// keys and indexes.
+
+const invalidKeyType = (type: string): string =>
+  `error Invalid type Error: Invalid Type [${type}]: Invalid type for index key.`;
+
+export const semanticKeyCases: readonly Case[] = [
+  ["CREATE TABLE k (id INTEGER PRIMARY KEY, u INTEGER UNIQUE, a INTEGER)", "ok"],
+  ["INSERT INTO k VALUES (1, NULL, 1), (2, NULL, 2)", "2"],
+  ["SELECT count(*)::VARCHAR FROM k WHERE u IS NULL", "2"],
+  [
+    "INSERT INTO k VALUES (3, 1, 3), (4, 1, 4)",
+    'error Constraint Error: PRIMARY KEY or UNIQUE constraint violation: duplicate key "1"',
+  ],
+  ["CREATE UNIQUE INDEX ka ON k (a)", "ok"],
+  [
+    "INSERT INTO k VALUES (5, NULL, 1)",
+    'error Constraint Error: Duplicate key "a: 1" violates unique constraint.',
+  ],
+  ["CREATE TABLE kl (tags INTEGER[] PRIMARY KEY)", invalidKeyType("INTEGER[]")],
+  ["CREATE TABLE ku (s STRUCT(a INTEGER) UNIQUE)", invalidKeyType("STRUCT(a INTEGER)")],
+  ["CREATE TABLE kn (m MAP(VARCHAR, INTEGER), l VARCHAR[3])", "ok"],
+  ["CREATE UNIQUE INDEX knm ON kn (m)", invalidKeyType("MAP(VARCHAR, INTEGER)")],
+  ["CREATE INDEX knl ON kn (l)", invalidKeyType("VARCHAR[3]")],
+];
+
+// ---------------------------------------------------------------------------
+// P42: foreign-key eligibility (fact 10). A unique constraint, a permutation, a unique index
+// alone, a view, an implicit target, type pairs, a self-reference and NULL. No pair of distinct
+// types is accepted, DECIMAL precisions included.
+
+const noKey = (table: string, columns: string): string =>
+  `error Binder Error: Failed to create foreign key: referenced table "${table}" does not have a primary key or unique constraint on the columns ${columns}`;
+
+const incompatible = (parent: string, child: string): string =>
+  `error Binder Error: Failed to create foreign key: incompatible types between column "id" ("${parent}") and column "p" ("${child}")`;
+
+export const semanticForeignKeyCases: readonly Case[] = [
+  ["CREATE TABLE fp (a INTEGER, b INTEGER, u INTEGER UNIQUE, x INTEGER, PRIMARY KEY (a, b))", "ok"],
+  ["CREATE UNIQUE INDEX fpx ON fp (x)", "ok"],
+  ["CREATE TABLE fu (u INTEGER REFERENCES fp (u))", "ok"],
+  ["INSERT INTO fu VALUES (NULL)", "1"],
+  ["CREATE TABLE fc (a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES fp (a, b))", "ok"],
+  [
+    "CREATE TABLE fq (a INTEGER, b INTEGER, FOREIGN KEY (b, a) REFERENCES fp (b, a))",
+    noKey("fp", "b,a"),
+  ],
+  ["CREATE TABLE fx (x INTEGER REFERENCES fp (x))", noKey("fp", "x")],
+  ["CREATE VIEW fv AS SELECT u FROM fp", "ok"],
+  [
+    "CREATE TABLE fw (u INTEGER REFERENCES fv (u))",
+    "error Binder Error: cannot reference a VIEW with a FOREIGN KEY",
+  ],
+  ["CREATE TABLE fn (v INTEGER)", "ok"],
+  [
+    "CREATE TABLE fi (v INTEGER REFERENCES fn)",
+    'error Binder Error: Failed to create foreign key: there is no primary key for referenced table "fn"',
+  ],
+  ["CREATE TABLE fs (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES fs (id))", "ok"],
+  // A self-reference is checked against the rows stored before the statement.
+  [
+    "INSERT INTO fs VALUES (1, NULL), (2, 1)",
+    'error Constraint Error: Violates foreign key constraint because key "id: 1" does not exist in the referenced table',
+  ],
+  ["INSERT INTO fs VALUES (1, NULL)", "1"],
+  ["INSERT INTO fs VALUES (2, 1)", "1"],
+  ["CREATE TABLE fb (id BIGINT PRIMARY KEY)", "ok"],
+  ["CREATE TABLE ft1 (p INTEGER REFERENCES fb (id))", incompatible("BIGINT", "INTEGER")],
+  ["CREATE TABLE fh (id INTEGER PRIMARY KEY)", "ok"],
+  ["CREATE TABLE ft2 (p BIGINT REFERENCES fh (id))", incompatible("INTEGER", "BIGINT")],
+  ["CREATE TABLE fd (id DECIMAL(10, 2) PRIMARY KEY)", "ok"],
+  [
+    "CREATE TABLE ft3 (p DECIMAL(12, 2) REFERENCES fd (id))",
+    incompatible("DECIMAL(10,2)", "DECIMAL(12,2)"),
+  ],
+  ["CREATE TABLE fv1 (id VARCHAR PRIMARY KEY)", "ok"],
+  ["CREATE TABLE ft4 (p UUID REFERENCES fv1 (id))", incompatible("VARCHAR", "UUID")],
+];
+
+// ---------------------------------------------------------------------------
+// P43: name resolution (fact 11). `current_schema()`, `search_path`, unqualified names.
+
+export const nameResolutionCases: readonly Case[] = [
+  ["SELECT current_schema()", "main"],
+  ["SELECT current_setting('search_path')", ""],
+  ["CREATE SCHEMA analytics", "ok"],
+  ["CREATE TABLE analytics.x (id INTEGER)", "ok"],
+  ["SELECT count(*)::VARCHAR FROM analytics.x", "0"],
+  ["SELECT count(*)::VARCHAR FROM x", "error Catalog Error: Table with name x does not exist!"],
 ];
 
 // ---------------------------------------------------------------------------
