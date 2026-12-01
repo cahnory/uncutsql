@@ -22,6 +22,15 @@ import { fromDatabaseSchema, grammar, schema, toDatabaseSchema, trivia } from ".
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import {
+  catalogNames,
+  derivedNames,
+  migrationScript,
+  namingCases,
+  scriptStatements,
+  withoutCheckLevels,
+} from "./native/migrations.ts";
+import type { Resolutions } from "./native/migrations.ts";
+import {
   atomicityProbe,
   castProbe,
   castTypes,
@@ -575,6 +584,177 @@ native("P19: the system databases", async () => {
   if (server.config.kind === "embedded") {
     assert.deepEqual(databases, embeddedDatabases);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 7. Migrations (ADR 0012 slice 7): derived names, corpus migrations and pair cases for rows 19,
+// 22, 25 and 31. Statements run one at a time, as the driver will.
+
+for (const { file, text } of schemas) {
+  native(
+    `${file}: server-assigned CHECK, foreign-key and index names are the derived ones`,
+    async () => {
+      const formatted = format(text);
+      const model = modelOf(formatted);
+      assert.deepEqual(catalogNames(await snapshot(formatted), model), derivedNames(model));
+    },
+  );
+}
+
+for (const { name, sql } of namingCases) {
+  native(`derived names: ${name}`, async () => {
+    const text = format(sql);
+    const expected = derivedNames(modelOf(text));
+    assert.ok(expected.length > 0);
+    assert.deepEqual(catalogNames(await snapshot(text), modelOf(text)), expected);
+  });
+}
+
+const execute = async (client: Connection, script: string) => {
+  for (const statement of scriptStatements(script)) {
+    await client.query(statement);
+  }
+};
+
+const databasesOf = (...models: readonly DatabaseSchema[]): readonly string[] => [
+  ...new Set(models.flatMap((model) => (model.namespaces ?? []).map((item) => item.name))),
+];
+
+for (const { file, text } of schemas) {
+  native(`${file}: empty → fixture → empty migrates to the fresh catalogs`, async () => {
+    const model = modelOf(text);
+    const empty = modelOf("");
+    const fresh = await snapshot(text);
+    const databases = databasesOf(model);
+    const [migrated, emptied, cleared] = await server.withDatabase(async (client) => {
+      const cleared = await catalogSnapshot(client, []);
+      await execute(client, migrationScript(empty, model));
+      const up = await catalogSnapshot(client, databases);
+      await execute(client, migrationScript(model, empty));
+      return [up, await catalogSnapshot(client, databases), cleared] as const;
+    });
+    assert.deepEqual(withoutCheckLevels(migrated), withoutCheckLevels(fresh));
+    assert.deepEqual(emptied, cleared);
+  });
+}
+
+/**
+ * Builds `before` from its document, runs `seed`, applies the up script and returns the script's
+ * statements; the migrated catalog must equal the fresh catalog of `after`'s document.
+ */
+const pairCase = async (
+  before: string,
+  after: string,
+  options: { readonly resolutions?: Resolutions; readonly seed?: string } = {},
+): Promise<readonly string[]> => {
+  const script = migrationScript(modelOf(before), modelOf(after), options.resolutions);
+  const fresh = await snapshot(after);
+  const migrated = await server.withDatabase(async (client) => {
+    await client.query(before);
+    if (options.seed !== undefined) {
+      await client.query(options.seed);
+    }
+    await execute(client, script);
+    return catalogSnapshot(client, []);
+  });
+  assert.deepEqual(withoutCheckLevels(migrated), withoutCheckLevels(fresh));
+  return scriptStatements(script);
+};
+
+native("row 19: STORED → plain and plain → STORED migrate a table with rows", async () => {
+  const seed = "INSERT INTO g (x, v) VALUES (1, DEFAULT)";
+  assert.deepEqual(
+    await pairCase(
+      "CREATE TABLE g (x INT, v INT AS (x + 1) STORED)",
+      "CREATE TABLE g (x INT, v INT)",
+      { seed },
+    ),
+    ["ALTER TABLE g MODIFY COLUMN v INT"],
+  );
+  assert.deepEqual(
+    await pairCase(
+      "CREATE TABLE g (x INT, v INT)",
+      "CREATE TABLE g (x INT, v INT AS (x + 1) STORED)",
+      { seed: "INSERT INTO g (x, v) VALUES (1, 2)" },
+    ),
+    ["ALTER TABLE g MODIFY COLUMN v INT GENERATED ALWAYS AS (x + 1) STORED"],
+  );
+});
+
+native("drop guards: an empty table and an all-NULL column let the drops proceed", async () => {
+  assert.deepEqual(
+    await pairCase(
+      "CREATE TABLE audit (a INT); CREATE TABLE account (id INT, note TEXT)",
+      "CREATE TABLE account (id INT)",
+      {
+        resolutions: {
+          "account.note": { action: "drop_if_empty" },
+          audit: { action: "drop_if_empty" },
+        },
+        seed: "INSERT INTO account (id, note) VALUES (1, NULL)",
+      },
+    ),
+    [
+      "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+      "ALTER TABLE `account` ADD CONSTRAINT __uncutsql_guard_2 CHECK (note IS NULL)",
+      "DROP TABLE audit",
+      "ALTER TABLE `account` DROP COLUMN note",
+    ],
+  );
+});
+
+native(
+  "row 22: CHECKs keep their names when an earlier one is removed or a new one added",
+  async () => {
+    // The server would name the added check CONSTRAINT_1; lowering names it explicitly.
+    assert.deepEqual(
+      await pairCase(
+        "CREATE TABLE t (a INT CHECK (a > 0), CHECK (a < 9), CHECK (a <> 5))",
+        "CREATE TABLE t (a INT CHECK (a > 0), CHECK (a <> 5))",
+      ),
+      [
+        "ALTER TABLE t DROP CONSTRAINT CONSTRAINT_1, DROP CONSTRAINT CONSTRAINT_2, ADD CONSTRAINT CONSTRAINT_1 CHECK (a <> 5)",
+      ],
+    );
+    // The added checks and foreign key take the lowest free derived names.
+    assert.deepEqual(
+      await pairCase(
+        `CREATE TABLE p (id INT PRIMARY KEY);
+        CREATE TABLE t (a INT, b INT, CHECK (a > 0), FOREIGN KEY (a) REFERENCES p (id))`,
+        `CREATE TABLE p (id INT PRIMARY KEY);
+        CREATE TABLE t (a INT CHECK (a < 9), b INT, CHECK (a > 0), CHECK (b > 0),
+          FOREIGN KEY (a) REFERENCES p (id), FOREIGN KEY (b) REFERENCES p (id))`,
+      ),
+      [
+        "ALTER TABLE t ADD INDEX b (b), ADD CONSTRAINT CONSTRAINT_2 CHECK (b > 0), ADD CONSTRAINT a CHECK (a < 9)",
+        "ALTER TABLE t ADD CONSTRAINT `2` FOREIGN KEY (b) REFERENCES p (id)",
+      ],
+    );
+  },
+);
+
+native("row 25: RENAME TABLE keeps every CHECK and foreign-key name", async () => {
+  const table = (name: string) => `CREATE TABLE p (id INT PRIMARY KEY);
+    CREATE TABLE ${name} (a INT CHECK (a > 0), b INT, CHECK (a < b),
+      CONSTRAINT ch_chk_abc CHECK (a < 9), CONSTRAINT ch_ibfk_x FOREIGN KEY (a) REFERENCES p (id),
+      FOREIGN KEY (b) REFERENCES p (id))`;
+  assert.deepEqual(
+    await pairCase(table("ch"), table("cr"), {
+      resolutions: { ch: { action: "rename", target: "cr" } },
+    }),
+    ["RENAME TABLE ch TO cr"],
+  );
+});
+
+native("row 31: one DROP TABLE per table, children first", async () => {
+  assert.deepEqual(
+    await pairCase(
+      `CREATE TABLE p (id INT PRIMARY KEY);
+        CREATE TABLE c (p_id INT, FOREIGN KEY (p_id) REFERENCES p (id)); CREATE TABLE k (id INT)`,
+      "CREATE TABLE k (id INT)",
+    ),
+    ["DROP TABLE c", "DROP TABLE p"],
+  );
 });
 
 // ---------------------------------------------------------------------------

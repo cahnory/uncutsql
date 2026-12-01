@@ -31,7 +31,10 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 6. Model (DIA-11-9, DIA-11-10): `mysqlModel(profile)` in `libs/mysql`, then MariaDB's
       profile, `toDatabaseSchema` and `fromDatabaseSchema` ([Model](#model)), `modelConformance`
       and native items 3 and 6.
-- [ ] 7. Lowering and the `dialect` record.
+- [x] 7. Lowering and the `dialect` record (DIA-11-11, DIA-11-12): `mysqlLowering(profile)` in
+      `libs/mysql`, then MariaDB's profile ([Lowering](#lowering)), the
+      [dialect record](#dialect-record), and native derived names, corpus migrations and pair
+      cases.
 - [ ] 8. Driver hooks in `libs/mysql-driver`.
 - [ ] 9. MariaDB driver: connection, introspection and fingerprint.
 - [ ] 10. MariaDB driver: execution and partial failure.
@@ -76,7 +79,48 @@ The charset table is `COLLATION_CHARACTER_SET_APPLICABILITY`'s `FULL_COLLATION_N
 collations, the utf8 defaults among them. A charset declared without `COLLATE` takes that
 charset's default, whatever the table's or the database's collation. `utf8` and `utf8_…` mean
 `utf8mb3` (MySQL's charset rules). Derived constraint names (`CONSTRAINT_<n>`, column-named
-checks, numbered foreign keys) belong to lowering (slice 7).
+checks, numbered foreign keys) belong to [lowering](#lowering).
+
+## Lowering
+
+`src/lowering.ts` builds `lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` with
+one `mysqlLowering(mariadbLoweringProfile)` call; it copies no MySQL lowering code.
+
+| Profile field  | MariaDB value                                                                                              | ADR 0012 row, probe      |
+| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `derivedNames` | Column `CHECK`: the column name; table `CHECK`: lowest free `CONSTRAINT_<n>`; FK: `index_name`, else `<n>` | Row 22, P12, P13         |
+| `renameRule`   | Keeps every name                                                                                           | Row 25, P14              |
+| `dropTables`   | `"perTable"`                                                                                               | Row 31, P16              |
+| `dropCheck`    | `"dropConstraint"`                                                                                         | Revision (DIA-11-12) (a) |
+| `scriptHeader` | `mariadbScriptHeader`                                                                                      | Row 31                   |
+| `model`        | `mariadbModelProfile` ([Model](#model))                                                                    | Rows 14, 15, 23, 24      |
+
+Generated-column changes follow MySQL's rule: STORED ↔ plain and expression changes are lowered
+with `MODIFY COLUMN`; VIRTUAL ↔ STORED and VIRTUAL ↔ plain, which 12.3.4 refuses (P11), fail
+with `UnsupportedGeneratedChange`.
+
+### Migration script format
+
+MySQL's format ([MySQL notes](../mysql/DEVELOPMENT.md#migration-script-format)), with these
+differences:
+
+- the first line is `-- MariaDB commits each statement: a failed apply keeps the statements
+  before it and resumes at the failed one.`; the `-- WARNING: …` lines follow, as in MySQL;
+- tables are dropped with one `DROP TABLE t` per table, children first;
+- a removed `CHECK` is dropped with `ALTER TABLE t DROP CONSTRAINT name` (12.3.4 refuses
+  `DROP CHECK`);
+- every `CHECK`, column checks included, is written as a named table element
+  (`CONSTRAINT a CHECK (…)`, `CONSTRAINT CONSTRAINT_1 CHECK (…)`), and each foreign key as
+  `CONSTRAINT name FOREIGN KEY`, with the derived names above;
+- `RENAME TABLE` is never followed by constraint renames or recreations.
+
+## Dialect record
+
+`src/dialect.ts` exports `dialect`, named `mariadb`, with MySQL's record shape: `parse` and
+`format` use MariaDB's `schema` and `trivia`, `combineSchemas` keeps source order, and
+`supportsDropGuards` is `true`. It has no `emptyDatabaseSchema` and no `resolveSemanticSchema`
+(ADR 0012 Decision 6), so codegen does not accept MariaDB. `modelConformance` and the native
+migration tests use this record.
 
 ## Testing
 

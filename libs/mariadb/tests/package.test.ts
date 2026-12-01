@@ -27,18 +27,22 @@ test("devDependencies are exactly the conformance suite, the pinned mysql2 clien
   }
 });
 
-test("the root entry point exports the grammar, its codecs, the trivia and the model", async () => {
+test("the root entry point exports the grammar, its codecs, the trivia, the model, lowering and the dialect", async () => {
   const root = await import("@uncutsql/mariadb");
   assert.deepEqual(Object.keys(root).sort(), [
+    "canonicalDatabaseSchema",
     "columnAttribute",
     "columnDefinition",
     "createDatabase",
     "createIndex",
     "createTable",
     "createView",
+    "dialect",
+    "encodeMigration",
     "expression",
     "fromDatabaseSchema",
     "grammar",
+    "lowerMigration",
     "mariadbGrammar",
     "query",
     "schema",
@@ -49,6 +53,18 @@ test("the root entry point exports the grammar, its codecs, the trivia and the m
   ]);
   assert.equal(root.schema, root.grammar.schema);
   assert.equal(typeof root.mariadbGrammar, "function");
+});
+
+test("the dialect record is named mariadb, has drop guards and no semantic resolver", async () => {
+  const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
+    await import("@uncutsql/mariadb");
+  assert.equal(dialect.name, "mariadb");
+  assert.equal(dialect.supportsDropGuards, true);
+  assert.equal(dialect.lowerMigration, lowerMigration);
+  assert.equal(dialect.encodeMigration, encodeMigration);
+  assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
+  assert.equal("resolveSemanticSchema" in dialect, false);
+  assert.equal("emptyDatabaseSchema" in dialect, false);
 });
 
 test("the tokens entry point imports through its subpath", async () => {

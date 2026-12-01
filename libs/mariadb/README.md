@@ -5,9 +5,10 @@ the migrations that take a database from one schema to the next. It targets **Ma
 tested against MariaDB 12.3.4.
 
 > [!NOTE]
-> This package is not usable from the CLI yet. Its grammar and schema model can be used as a
-> library. Migrations and the driver are not supported yet; they arrive in the coming releases,
-> built on [@uncutsql/mysql](../mysql/README.md). It is not published on npm.
+> This package is not usable from the CLI yet. Its grammar, schema model and migrations can be
+> used as a library. The driver and TypeScript code generation (semantic resolution) are not
+> supported yet; they arrive in the coming releases, built on
+> [@uncutsql/mysql](../mysql/README.md). It is not published on npm.
 
 Until then, `uncutsql init` does not offer it, and there is no MariaDB driver.
 
@@ -55,11 +56,29 @@ writes a model back as statements. They follow
 - **Keys**: a `DESC` key part can serve a foreign key, so no extra key is created for it; a
   prefix key part cannot.
 
+## Migrations
+
+`lowerMigration` turns a migration between two schema models into MariaDB statements, and
+`encodeMigration` writes them as a script. Scripts follow
+[@uncutsql/mysql's](../mysql/README.md), with MariaDB's forms:
+
+- the script starts with a comment saying that MariaDB commits each statement, so a failed
+  apply keeps the statements before it;
+- every `CHECK` and foreign key is created with the name MariaDB would give it: a column `CHECK`
+  takes its column's name, a table `CHECK` the lowest free `CONSTRAINT_<n>`, a foreign key its
+  index name, else a number;
+- a removed `CHECK` is dropped with `DROP CONSTRAINT`;
+- renaming a table keeps every constraint name;
+- each table is dropped with its own `DROP TABLE`;
+- converting a `VIRTUAL` generated column to `STORED` or to a plain column, or the reverse, is
+  refused: drop the column and add a new one.
+
 ## Use as a library
 
 The package exports `mariadbGrammar()`, its default instance `grammar`, the codecs
-(`schema`, `createTable`, `createIndex`, `createView`, `expression`, `query`, …), and
-`toDatabaseSchema` and `fromDatabaseSchema`. The AST types
+(`schema`, `createTable`, `createIndex`, `createView`, `expression`, `query`, …),
+`toDatabaseSchema`, `fromDatabaseSchema`, `lowerMigration`, `encodeMigration`,
+`canonicalDatabaseSchema` and the `dialect` record. The AST types
 are those of `@uncutsql/mysql`. `@uncutsql/mariadb/tokens` exports the comment skipper
 `skipMariadbTrivia` and the `trivia` codec. All operations return
 [Effect](https://effect.website) values.

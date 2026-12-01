@@ -1594,6 +1594,39 @@ The increase comes from the new source and its tests, which build the grammar th
 
 The increase is the new exported type and the field's type in `LoweringProfile` and `LoweringRules`; `libs/mariadb` moves by the same amount through `@uncutsql/mysql`.
 
+### DIA-11-12: MariaDB lowering and dialect record
+
+**Files.** `libs/mariadb/src/lowering.ts`, `src/dialect.ts` (new) and `src/index.ts`; `tests/names.test.ts`, `tests/migration.test.ts`, `tests/native/migrations.ts` (new), `tests/native.test.ts` (section 7), `tests/conformance.test.ts` and `tests/package.test.ts`. `libs/mysql` is unchanged by this part; the `dropCheck` hook came from DIA-11-12-b.
+
+**Shape.** This is the `libs/mariadb` half of ADR 0012 slice 7. `mysqlLowering(mariadbLoweringProfile)` is called once; the profile is:
+
+- `derivedNames`: a column `CHECK` is named after its column, a table `CHECK` takes the lowest free `CONSTRAINT_<n>` (P12); a foreign key takes its declared name, else its `index_name`, else `<n>` counting the table's foreign keys with neither (P13);
+- `renameRule`: `(name) => name` (P14);
+- `dropTables: "perTable"` (P16);
+- `dropCheck: "dropConstraint"` (revision (a): `DROP CHECK` is a parse error on 12.3.4);
+- `scriptHeader`: a MariaDB header; `model`: `mariadbModelProfile`.
+
+Generated-column conversions use MySQL's shared rule, which matches P11 (revision (d)). `dialect` is named `mariadb`, has drop guards, and has no `resolveSemanticSchema` or `emptyDatabaseSchema`; `modelConformance` now runs on it instead of the test-local record.
+
+**Native results (12.3.4).** Section 7 of `tests/native.test.ts`, statements run one at a time:
+
+- server-assigned CHECK, foreign-key and index names equal the derived ones for the 14 corpus files and the naming cases;
+- each of the 14 corpus files migrates empty → fixture → empty; the migrated catalog equals the fresh one, except `CHECK_CONSTRAINTS.LEVEL` (revision (c)), and the emptied catalog equals the initial one;
+- row 19: STORED → plain and plain → STORED on a table with a row;
+- row 22: removing `CONSTRAINT_1` drops `CONSTRAINT_1` and `CONSTRAINT_2` with `DROP CONSTRAINT` and re-adds the survivor as `CONSTRAINT_1`; added checks and a foreign key take `a`, `CONSTRAINT_2` and `` `2` ``;
+- row 25: `RENAME TABLE` alone; row 31: `DROP TABLE c` then `DROP TABLE p`;
+- drop guards on an empty table and an all-NULL column.
+
+No other divergence was found.
+
+**Commands.** `pnpm -C libs/mariadb check`: 277 tests pass against the embedded server, 117 of them native. With `UNCUTSQL_MARIADB=off`, 160 pass and 117 are skipped. `oxlint` and `oxfmt` are clean on `libs/mariadb`.
+
+**Type cost.** `npx tsc --noEmit -p libs/mariadb/tsconfig.json --extendedDiagnostics`, single run. The "before" column is the DIA-11-12-b record.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mariadb` | 63,565 | 64,544 | +979 (+1.5 %) | 37,337 |     0.81 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
