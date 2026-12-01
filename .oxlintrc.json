@@ -11,7 +11,7 @@
     "apps/demo/examples/codegen-mysql/generated/**",
     "apps/demo/examples/codegen-postgresql/generated/**"
   ],
-  "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.mjs"],
+  "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.ts"],
   "plugins": ["import", "oxc", "typescript", "unicorn"],
   "rules": {
     "curly": ["error", "all"],
