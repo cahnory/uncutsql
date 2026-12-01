@@ -7,7 +7,7 @@ import type {
 
 export const typeScriptApplicationContract = {
   id: "@uncutsql/typescript",
-  version: 1,
+  version: 2,
 } as const satisfies ApplicationContract;
 
 /** An opaque type-only import. Use "default" for a default export. */
@@ -16,7 +16,15 @@ export interface TypeScriptImportReference {
   readonly moduleSpecifier: string;
 }
 
+export interface TypeScriptObjectProperty {
+  /** Property key, unique within the object. Order is significant for rendering. */
+  readonly name: string;
+  readonly value: TypeScriptValueType;
+}
+
 type TypeScriptNonNullValueAtom =
+  | { readonly element: TypeScriptValueType; readonly kind: "array" }
+  | { readonly kind: "object"; readonly properties: readonly TypeScriptObjectProperty[] }
   | {
       /** The base is the non-null domain for this use of the brand. */
       readonly base: TypeScriptNonNullValueType;

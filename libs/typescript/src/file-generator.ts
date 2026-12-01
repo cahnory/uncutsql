@@ -18,7 +18,7 @@ const options = Schema.Struct({
 const decodeOptions = Schema.decodeUnknownEffect(options, { onExcessProperty: "error" });
 const input = {
   id: typeScriptApplicationContract.id,
-  versions: [typeScriptApplicationContract.version],
+  versions: [1, typeScriptApplicationContract.version],
 } as const;
 
 /** Build a single-file generator for the versioned TypeScript application contract. */

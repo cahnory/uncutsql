@@ -57,7 +57,7 @@ test("exports a loadable generator with deterministic single-file output and qua
 });
 
 test("rejects incompatible manifests, malformed mapped data and invalid artifact options", () => {
-  const newer = { ...contract, version: 2 };
+  const newer = { ...contract, version: 3 };
   failure(plugin.generate(newer, schema, {}), "incompatible-contract");
   for (const input of [
     { ...schema, contract: newer },

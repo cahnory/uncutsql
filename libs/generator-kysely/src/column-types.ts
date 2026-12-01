@@ -44,6 +44,7 @@ const insertDomain = (
       }
       return domains.includes("required") ? "required" : "empty";
     }
+    // Arrays and objects are non-null values even when their contents are nullable.
     default:
       return "required";
   }
@@ -69,6 +70,17 @@ const sameValue = (a: TypeScriptValueType, b: TypeScriptValueType): boolean => {
         b.kind === "external" &&
         a.reference.exportName === b.reference.exportName &&
         a.reference.moduleSpecifier === b.reference.moduleSpecifier
+      );
+    case "array":
+      return b.kind === "array" && sameValue(a.element, b.element);
+    case "object":
+      return (
+        b.kind === "object" &&
+        a.properties.length === b.properties.length &&
+        a.properties.every(
+          ({ name, value }, index) =>
+            name === b.properties[index]!.name && sameValue(value, b.properties[index]!.value),
+        )
       );
     case "union":
       return (

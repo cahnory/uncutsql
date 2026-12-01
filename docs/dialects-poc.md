@@ -2271,3 +2271,23 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 | ----------------- | -------------: | -----: | ---------: |
 | `libs/core`       |         18,312 | 12,910 |     0.27 s |
 | `libs/typescript` |         50,600 | 18,429 |     0.36 s |
+
+### DIA-14-26: TypeScript contract version 2 with array and object atoms
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 2 (Decisions 5 and 7). The mapper does not emit the new atoms yet (slice 3); they are tested with hand-written application schemas.
+
+- `@uncutsql/typescript`: the `array` and `object` atoms and `TypeScriptObjectProperty`; contract version 2. The decoder accepts versions 1 and 2, normalizes the decoded contract to 2 and refuses a repeated property name with `invalid-input`. Breaking change recorded in `libs/typescript/DEVELOPMENT.md`.
+- `@uncutsql/generator-kysely`: `readonly E[]` (union elements and nested arrays parenthesized), `{ readonly "p": T; … }` on one line, imports collected through elements and properties. `sameValue` compares composites structurally and in property order, so `Generated` and `ColumnType` are chosen as for scalars; a required composite insert is `required`.
+- `@uncutsql/generator-effect`: `Schema.Array(E)` and `Schema.Struct({ ["p"]: T, … })`; an `external` atom inside a composite fails with `effect-opaque-type`.
+- No import, helper or reserved name was added. Existing expected outputs are unchanged; the only edited assertions are the contract version (`schema.typecheck.ts`, and the "newer" version in the Kysely generator test, now 3).
+- Strict compile tests (`tsc --strict --exactOptionalPropertyTypes`): `libs/generator-kysely/tests/composite-types.test.ts` (Kysely `Selectable`/`Insertable`/`Updateable`, readonly reads, mutable arrays accepted on write) and `libs/generator-effect/tests/composite.test.ts` (runtime decoding and the `Model.Class` types).
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package                 | Instantiations |  Types | Check time |
+| ----------------------- | -------------: | -----: | ---------: |
+| `libs/typescript`       |         53,398 | 19,006 |     0.37 s |
+| `libs/generator-kysely` |         53,458 | 19,236 |     0.37 s |
+| `libs/generator-effect` |         50,961 | 17,585 |     0.35 s |
+
+`libs/typescript` adds 2,798 instantiations over DIA-14-25 (50,600).

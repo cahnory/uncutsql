@@ -3,7 +3,11 @@ import { Effect, Schema } from "effect";
 import { codegenDiagnosticSchema, CodegenError, relationIdentitySchema } from "@uncutsql/core";
 
 import { typeScriptApplicationContract } from "./schema.ts";
-import type { TypeScriptApplicationSchema, TypeScriptNonNullValueType } from "./schema.ts";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptNonNullValueType,
+  TypeScriptValueType,
+} from "./schema.ts";
 import { external, literal, primitive } from "./value-schemas.ts";
 
 const union = <S extends Schema.Constraint>(atom: S) =>
@@ -12,7 +16,17 @@ const union = <S extends Schema.Constraint>(atom: S) =>
     members: Schema.TupleWithRest(Schema.Tuple([atom, atom]), [atom]),
   });
 
+const nestedValue = Schema.suspend((): Schema.Codec<TypeScriptValueType> => value);
+// Kysely would print an invalid type and Effect would keep only the last key.
+const properties = Schema.Array(Schema.Struct({ name: Schema.String, value: nestedValue })).check(
+  Schema.makeFilter((value) => new Set(value.map(({ name }) => name)).size === value.length, {
+    expected: "unique object property names",
+  }),
+);
+
 const nonNullAtom = Schema.Union([
+  Schema.Struct({ element: nestedValue, kind: Schema.Literal("array") }),
+  Schema.Struct({ kind: Schema.Literal("object"), properties }),
   Schema.Struct({
     base: Schema.suspend((): Schema.Codec<TypeScriptNonNullValueType> => nonNull),
     identity: Schema.String,
@@ -27,7 +41,7 @@ const nonNullAtom = Schema.Union([
 ]);
 const nonNull = Schema.Union([nonNullAtom, union(nonNullAtom)]);
 const atom = Schema.Union([nonNullAtom, Schema.Struct({ kind: Schema.Literal("null") })]);
-const value = Schema.Union([atom, union(atom)]);
+const value: Schema.Codec<TypeScriptValueType> = Schema.Union([atom, union(atom)]);
 const write = <S extends Schema.Constraint>(omission: S) =>
   Schema.Union([
     Schema.Struct({ allowed: Schema.Literal(false) }),
@@ -60,7 +74,8 @@ const relation = Schema.Union([
 const applicationSchema = Schema.Struct({
   contract: Schema.Struct({
     id: Schema.Literal(typeScriptApplicationContract.id),
-    version: Schema.Literal(typeScriptApplicationContract.version),
+    // Every version-1 document is a valid version-2 document.
+    version: Schema.Literals([1, typeScriptApplicationContract.version]),
   }),
   diagnostics: Schema.Array(codegenDiagnosticSchema),
   namedTypes: Schema.Array(
@@ -73,6 +88,7 @@ export const decodeTypeScriptApplicationSchema = (
   input: unknown,
 ): Effect.Effect<TypeScriptApplicationSchema, CodegenError> =>
   Schema.decodeUnknownEffect(applicationSchema)(input).pipe(
+    Effect.map((schema) => ({ ...schema, contract: typeScriptApplicationContract })),
     Effect.mapError(
       (cause) =>
         new CodegenError({

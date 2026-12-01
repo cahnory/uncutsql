@@ -55,7 +55,7 @@ const _badBase: TypeScriptNonNullValueType = parent.insert.value;
 const _rawCode: TypeScriptValueType = { kind: "external", reference: "import('clock').Instant" };
 
 declare const schema: TypeScriptApplicationSchema;
-type _Version = Assert<Equal<typeof schema.contract.version, 1>>;
+type _Version = Assert<Equal<typeof schema.contract.version, 2>>;
 for (const relation of schema.relations) {
   if (relation.status !== "mapped") {
     const _name: string = relation.identity.name;
