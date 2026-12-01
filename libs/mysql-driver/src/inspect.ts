@@ -176,16 +176,35 @@ export const parseColumnType = (
 // ---------------------------------------------------------------------------
 // Queries.
 
-const inList = (column: string, databases: readonly string[]): string =>
-  `${column} IN (${databases.map(quoteString).join(", ")})`;
+/** The SQL list of `databases` as string literals, the argument of the profile's queries. */
+export const databaseList = (databases: readonly string[]): string =>
+  databases.map(quoteString).join(", ");
 
-const queries = (databases: readonly string[]) => ({
-  columns: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, COLUMN_NAME AS name,
+/** The statements `inspectDatabase` runs after the defaults, by name. */
+export type InspectionQuery =
+  | "columns"
+  | "foreignKeys"
+  | "objects"
+  | "schemata"
+  | "statistics"
+  | "tableConstraints"
+  | "tables";
+
+/**
+ * The introspection statements for `databases`, a list of string literals (`'shop', 'audit'`).
+ * Each statement selects the aliases that MySQL's statements select.
+ */
+export type InspectionQueries = (databases: string) => Readonly<Record<InspectionQuery, string>>;
+
+const mysqlInspectionQueries: InspectionQueries = (databases) => {
+  const inList = (column: string) => `${column} IN (${databases})`;
+  return {
+    columns: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, COLUMN_NAME AS name,
       COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, EXTRA AS extra,
       CHARACTER_SET_NAME AS charset, COLLATION_NAME AS coll
-    FROM INFORMATION_SCHEMA.COLUMNS WHERE ${inList("TABLE_SCHEMA", databases)}
+    FROM INFORMATION_SCHEMA.COLUMNS WHERE ${inList("TABLE_SCHEMA")}
     ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION`,
-  foreignKeys: `SELECT k.CONSTRAINT_SCHEMA AS db, k.TABLE_NAME AS tbl, k.CONSTRAINT_NAME AS name,
+    foreignKeys: `SELECT k.CONSTRAINT_SCHEMA AS db, k.TABLE_NAME AS tbl, k.CONSTRAINT_NAME AS name,
       k.COLUMN_NAME AS col, k.REFERENCED_TABLE_SCHEMA AS refDb,
       k.REFERENCED_TABLE_NAME AS refTable, k.REFERENCED_COLUMN_NAME AS refCol,
       r.UPDATE_RULE AS onUpdate, r.DELETE_RULE AS onDelete
@@ -193,37 +212,80 @@ const queries = (databases: readonly string[]) => ({
     JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r
       ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
         AND r.TABLE_NAME = k.TABLE_NAME
-    WHERE ${inList("k.CONSTRAINT_SCHEMA", databases)} AND k.REFERENCED_TABLE_NAME IS NOT NULL
+    WHERE ${inList("k.CONSTRAINT_SCHEMA")} AND k.REFERENCED_TABLE_NAME IS NOT NULL
     ORDER BY k.CONSTRAINT_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
-  objects: `SELECT 'trigger' AS kind, TRIGGER_SCHEMA AS db, TRIGGER_NAME AS name
-      FROM INFORMATION_SCHEMA.TRIGGERS WHERE ${inList("TRIGGER_SCHEMA", databases)}
+    objects: `SELECT 'trigger' AS kind, TRIGGER_SCHEMA AS db, TRIGGER_NAME AS name
+      FROM INFORMATION_SCHEMA.TRIGGERS WHERE ${inList("TRIGGER_SCHEMA")}
     UNION ALL SELECT LOWER(ROUTINE_TYPE), ROUTINE_SCHEMA, ROUTINE_NAME
-      FROM INFORMATION_SCHEMA.ROUTINES WHERE ${inList("ROUTINE_SCHEMA", databases)}
+      FROM INFORMATION_SCHEMA.ROUTINES WHERE ${inList("ROUTINE_SCHEMA")}
     UNION ALL SELECT 'event', EVENT_SCHEMA, EVENT_NAME
-      FROM INFORMATION_SCHEMA.EVENTS WHERE ${inList("EVENT_SCHEMA", databases)}`,
-  schemata: `SELECT SCHEMA_NAME AS name, DEFAULT_CHARACTER_SET_NAME AS charset,
+      FROM INFORMATION_SCHEMA.EVENTS WHERE ${inList("EVENT_SCHEMA")}`,
+    schemata: `SELECT SCHEMA_NAME AS name, DEFAULT_CHARACTER_SET_NAME AS charset,
       DEFAULT_COLLATION_NAME AS coll
-    FROM INFORMATION_SCHEMA.SCHEMATA WHERE ${inList("SCHEMA_NAME", databases)}`,
-  statistics: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, INDEX_NAME AS name,
+    FROM INFORMATION_SCHEMA.SCHEMATA WHERE ${inList("SCHEMA_NAME")}`,
+    statistics: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, INDEX_NAME AS name,
       NON_UNIQUE AS nonUnique, COLUMN_NAME AS col, SUB_PART AS subPart, COLLATION AS coll,
       INDEX_TYPE AS indexType, IS_VISIBLE AS visible, EXPRESSION IS NOT NULL AS isExpression
-    FROM INFORMATION_SCHEMA.STATISTICS WHERE ${inList("TABLE_SCHEMA", databases)}
+    FROM INFORMATION_SCHEMA.STATISTICS WHERE ${inList("TABLE_SCHEMA")}
     ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`,
-  tableConstraints: `SELECT CONSTRAINT_SCHEMA AS db, TABLE_NAME AS tbl, CONSTRAINT_NAME AS name,
+    tableConstraints: `SELECT CONSTRAINT_SCHEMA AS db, TABLE_NAME AS tbl, CONSTRAINT_NAME AS name,
       ENFORCED AS enforced
     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
-    WHERE ${inList("CONSTRAINT_SCHEMA", databases)} AND CONSTRAINT_TYPE = 'CHECK'`,
-  tables: `SELECT t.TABLE_SCHEMA AS db, t.TABLE_NAME AS name, t.TABLE_TYPE AS type,
+    WHERE ${inList("CONSTRAINT_SCHEMA")} AND CONSTRAINT_TYPE = 'CHECK'`,
+    tables: `SELECT t.TABLE_SCHEMA AS db, t.TABLE_NAME AS name, t.TABLE_TYPE AS type,
       t.ENGINE AS engine, t.CREATE_OPTIONS AS options, t.TABLE_COLLATION AS coll,
       c.CHARACTER_SET_NAME AS charset
     FROM INFORMATION_SCHEMA.TABLES t
     LEFT JOIN INFORMATION_SCHEMA.COLLATION_CHARACTER_SET_APPLICABILITY c
       ON c.COLLATION_NAME = t.TABLE_COLLATION
-    WHERE ${inList("t.TABLE_SCHEMA", databases)}`,
-});
+    WHERE ${inList("t.TABLE_SCHEMA")}`,
+  };
+};
 
-/** The statements `inspectDatabase` runs after the defaults, by name. */
-export type InspectionQuery = keyof ReturnType<typeof queries>;
+/** Properties of a column's `Default` constraint, or `undefined` for a column without default. */
+export type ColumnDefaultReader = (column: {
+  /** `COLUMN_DEFAULT`, `undefined` for SQL NULL. */
+  readonly columnDefault: string | undefined;
+  readonly extra: string;
+  /** The model type name that the `COLUMN_TYPE` parser returned. */
+  readonly typeName: string;
+}) => { readonly [key: string]: SchemaValue } | undefined;
+
+const timePattern = /^CURRENT_TIMESTAMP(?:\(([0-6])\))?$/i;
+
+/**
+ * MySQL's reading: SQL NULL is no default; `CURRENT_TIMESTAMP[(n)]` on a temporal column is
+ * `now`; `DEFAULT_GENERATED` in `EXTRA` is an expression; anything else is a literal.
+ */
+const mysqlColumnDefault: ColumnDefaultReader = ({ columnDefault, extra, typeName }) => {
+  if (columnDefault === undefined) {
+    return undefined;
+  }
+  const now = timePattern.exec(columnDefault);
+  return now && (typeName === "datetime" || typeName === "timestamp")
+    ? { now: Number(now[1] ?? 0) }
+    : /\bDEFAULT_GENERATED\b/i.test(extra)
+      ? { expression: null }
+      : { literal: null };
+};
+
+/** The introspection fields of a driver profile (ADR 0012 Decision 4). */
+export interface MysqlIntrospection {
+  /** Reads `COLUMN_DEFAULT` with `EXTRA`. */
+  readonly columnDefault: ColumnDefaultReader;
+  /** The model data type of a `COLUMN_TYPE`, or `undefined` for an unsupported type. */
+  readonly parseColumnType: (
+    columnType: string,
+  ) => { readonly [key: string]: SchemaValue } | undefined;
+  readonly queries: InspectionQueries;
+}
+
+/** MySQL 8.4's introspection. */
+export const mysqlIntrospection: MysqlIntrospection = Object.freeze({
+  columnDefault: mysqlColumnDefault,
+  parseColumnType,
+  queries: mysqlInspectionQueries,
+});
 
 const defaultsQuery =
   "SELECT DATABASE() AS db, @@character_set_server AS charset, @@collation_server AS coll";
@@ -255,10 +317,10 @@ interface TableEntry {
   readonly pair: CharsetPair;
 }
 
-const timePattern = /^CURRENT_TIMESTAMP(?:\(([0-6])\))?$/i;
 const onUpdatePattern = /\bon update CURRENT_TIMESTAMP(?:\(([0-6])\))?/i;
 
 const liveColumn = (
+  introspection: MysqlIntrospection,
   row: Row,
   label: string,
 ): Effect.Effect<DatabaseColumn, MysqlExecutionError> => {
@@ -268,7 +330,7 @@ const liveColumn = (
   if (/\bINVISIBLE\b/i.test(extra)) {
     return Effect.fail(unsupported("invisible column", columnLabel));
   }
-  const parsed = parseColumnType(text(row["type"]));
+  const parsed = introspection.parseColumnType(text(row["type"]));
   if (parsed === undefined) {
     return Effect.fail(unsupported(`column type ${text(row["type"])}`, columnLabel));
   }
@@ -287,18 +349,11 @@ const liveColumn = (
   if (text(row["nullable"]) === "NO") {
     constraints.push({ kind: "NotNull", properties: {} });
   }
-  const fallback = nullableText(row["dflt"]);
-  if (fallback !== undefined && !generated) {
-    const now = timePattern.exec(fallback);
-    constraints.push({
-      kind: "Default",
-      properties:
-        now && (typeName === "datetime" || typeName === "timestamp")
-          ? { now: Number(now[1] ?? 0) }
-          : /\bDEFAULT_GENERATED\b/i.test(extra)
-            ? { expression: null }
-            : { literal: null },
-    });
+  const fallback = generated
+    ? undefined
+    : introspection.columnDefault({ columnDefault: nullableText(row["dflt"]), extra, typeName });
+  if (fallback !== undefined) {
+    constraints.push({ kind: "Default", properties: fallback });
   }
   const onUpdate = onUpdatePattern.exec(extra);
   if (onUpdate) {
@@ -318,11 +373,13 @@ const tableKey = (db: unknown, name: unknown): string => JSON.stringify([text(db
  * Other databases are ignored, and so are the history tables. An unsupported live object fails
  * with "Unsupported live schema object <kind> <db.name>". `CHECK` names come from
  * `TABLE_CONSTRAINTS` and view identities from `TABLES`; the check clauses and view definitions
- * belong to `catalogFingerprint`. Requires a session set up by the driver.
+ * belong to `catalogFingerprint`. Requires a session set up by the driver. `introspection`
+ * replaces the statements, the `COLUMN_TYPE` parser and the `COLUMN_DEFAULT` reader.
  */
 export const inspectDatabase = (
   session: MysqlSession,
   databases: readonly string[] = [],
+  introspection: MysqlIntrospection = mysqlIntrospection,
 ): Effect.Effect<LiveSchema, MysqlExecutionError> =>
   Effect.gen(function* () {
     const [current] = yield* query(session, defaultsQuery, "Read the server defaults");
@@ -334,7 +391,7 @@ export const inspectDatabase = (
     }
     const server = { charset: text(current?.["charset"]), collation: text(current?.["coll"]) };
     const names = [...new Set([database, ...databases])];
-    const sql = queries(names);
+    const sql = introspection.queries(databaseList(names));
     const read = (key: InspectionQuery) => query(session, sql[key], `Introspect ${key}`);
     const label = (db: string, name: string) => `${db}.${name}`;
     const identityOf = (db: string, name: string): TableIdentity =>
@@ -447,7 +504,7 @@ export const inspectDatabase = (
     for (const row of yield* read("columns")) {
       const table = tables.get(tableKey(row["db"], row["tbl"]));
       if (table !== undefined) {
-        table.columns.push(yield* liveColumn(row, table.label));
+        table.columns.push(yield* liveColumn(introspection, row, table.label));
       }
     }
 

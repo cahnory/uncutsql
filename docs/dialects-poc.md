@@ -1627,6 +1627,27 @@ No other divergence was found.
 | -------------- | -----: | -----: | ------------- | -----: | ---------: |
 | `libs/mariadb` | 63,565 | 64,544 | +979 (+1.5 %) | 37,337 |     0.81 s |
 
+### DIA-11-13: driver profile
+
+**Files.** `libs/mysql-driver/src/profile.ts` (new), `index.ts`, `connection.ts`, `history.ts`, `inspect.ts`, `catalog.ts` and `script.ts`; `tests/profile.test.ts` (new) and the export list in `tests/package.test.ts`. Fields, internal signatures and changed messages are in [libs/mysql-driver/DEVELOPMENT.md](../libs/mysql-driver/DEVELOPMENT.md#driver-profile).
+
+**Shape.** ADR 0012 slice 8. `mysqlExecutor(profile)` takes a whole `MysqlDriverProfile` (no partial merge, unlike `mysqlLowering`), builds its script protocol from `profile.trivia` once, and threads the other fields as parameters; `executor` is `mysqlExecutor(mysqlProfile)`. Each module keeps its MySQL default as a defaulted trailing parameter, so the exported functions keep their behavior and no module imports the profile at run time.
+
+- `dialect` is `{ name, canonicalDatabaseSchema }` rather than the `Dialect` record: the executor needs the lowering's canonical form, which the record does not carry.
+- `introspection` adds a `columnDefault` reader to the queries and the `COLUMN_TYPE` parser. P15's quoted `COLUMN_DEFAULT`, its `NULL` text and its `current_timestamp()` expressions cannot be mapped to MySQL's forms in SQL alone. The history and progress tables are validated through the profile's parser and reader, so `int(11)` and a `'NULL'` default on `last_error` can pass.
+- Queries take the database list as SQL text (`'shop', 'audit'`), so a derived profile edits MySQL's statements (`mysqlProfile.introspection.queries(list)`). A fingerprint kind may have no statement.
+- `systemDatabases` stays a field although P19 found MySQL's four names, because the ADR's hook table lists it.
+
+**Not hooked.** The messages that name MySQL (target refusals, the implicit-commit and server-upgrade messages, "adopt is not available for MySQL"), `UNCUTSQL_MYSQL_PASSWORD`, the guard's `DROP CHECK` and the check-violation errno 3819 stay MySQL's. Slice 10's partial-failure tests 8–9 need the last two.
+
+**Commands.** `pnpm -C libs/mysql-driver check:test`: 107 tests pass against the native MySQL server (98 plus 9 new); with `UNCUTSQL_MYSQL=off`, 38 pass and 69 are skipped. `tsc --noEmit` passes for `libs/mysql-driver` and `apps/demo`. `oxlint` and `oxfmt` are clean on the package, and `rg -i mariadb libs/mysql-driver` is empty.
+
+**Type cost.** `npx tsc --noEmit -p libs/mysql-driver/tsconfig.json --extendedDiagnostics`, single runs, before and after the change.
+
+| Project             | Before |  After | Change          |  Types | Check time |
+| ------------------- | -----: | -----: | --------------- | -----: | ---------: |
+| `libs/mysql-driver` | 69,605 | 71,235 | +1,630 (+2.3 %) | 39,630 |     0.83 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

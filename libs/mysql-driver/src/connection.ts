@@ -6,18 +6,32 @@ import type { ConnectionOptions } from "mysql2/promise";
 
 import { describeCause, MysqlExecutionError } from "./error.ts";
 
-const expected = "expected mysql://user@host/database";
 const anyScheme = /^[a-z][a-z0-9+.-]*:\/\//i;
-// A URL quoted in a message, without the punctuation that follows it in prose.
-const embeddedUrl = /mysql:\/\/(?:[^\s'"`<>]*[^\s'"`<>.,;:)\]])?/gi;
 const queryPassword = /([?&]password=)([^&#\s]*)/gi;
 const mask = "***";
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A URL of `scheme` quoted in a message, without the punctuation that follows it in prose. */
+const embeddedUrlOf = (scheme: string): RegExp =>
+  new RegExp(`${escapeRegExp(scheme)}:\\/\\/(?:[^\\s'"\`<>]*[^\\s'"\`<>.,;:)\\]])?`, "gi");
 
 /** The environment variable that supplies the password when the target has none. */
 export const passwordVariable = "UNCUTSQL_MYSQL_PASSWORD";
 
-/** Databases that hold the server's own objects and never receive migrations. */
-const systemDatabases = new Set(["information_schema", "mysql", "performance_schema", "sys"]);
+/** The target fields of a driver profile (ADR 0012 Decision 4). */
+export interface MysqlTargetRules {
+  /** Databases that hold the server's own objects and never receive migrations, in lower case. */
+  readonly systemDatabases: readonly string[];
+  /** The URL scheme of a target, without `://`: `mysql`. */
+  readonly targetScheme: string;
+}
+
+/** MySQL's target rules: the `mysql` scheme and the four system databases. */
+export const mysqlTargetRules: MysqlTargetRules = Object.freeze({
+  systemDatabases: Object.freeze(["information_schema", "mysql", "performance_schema", "sys"]),
+  targetScheme: "mysql",
+});
 
 const decode = (text: string): string => {
   try {
@@ -75,10 +89,11 @@ export const redactTarget = (target: string): string => {
 };
 
 /**
- * Masks in `message` the passwords of `target`, every extra `secrets` (the password from the
- * environment) and the password of any MySQL URL.
+ * Masks in `message` the passwords of `target`, every extra `secrets` and the password of any URL
+ * of `scheme`. Internal: {@link redactMessage} is its `mysql` instance.
  */
-export const redactMessage = (
+export const redactMessageOf = (
+  scheme: string,
   message: string,
   target?: string,
   secrets: readonly string[] = [],
@@ -93,8 +108,18 @@ export const redactMessage = (
   for (const secret of all) {
     text = text.split(secret).join(mask);
   }
-  return text.replace(embeddedUrl, (url) => redactTarget(url));
+  return text.replace(embeddedUrlOf(scheme), (url) => redactTarget(url));
 };
+
+/**
+ * Masks in `message` the passwords of `target`, every extra `secrets` (the password from the
+ * environment) and the password of any MySQL URL.
+ */
+export const redactMessage = (
+  message: string,
+  target?: string,
+  secrets: readonly string[] = [],
+): string => redactMessageOf(mysqlTargetRules.targetScheme, message, target, secrets);
 
 /** A parsed migration target. It holds the password but never prints it. */
 export interface MysqlTarget {
@@ -113,6 +138,7 @@ export interface MysqlTarget {
 
 interface Secret {
   readonly password: string | undefined;
+  readonly scheme: string;
   readonly target: string;
 }
 
@@ -126,7 +152,8 @@ const secretOf = (target: MysqlTarget | undefined): Secret | undefined =>
 const failureFor = (message: string, target?: MysqlTarget) => {
   const secret = secretOf(target);
   return new MysqlExecutionError({
-    message: redactMessage(
+    message: redactMessageOf(
+      secret?.scheme ?? mysqlTargetRules.targetScheme,
       message,
       secret?.target,
       secret?.password === undefined ? [] : [secret.password],
@@ -142,25 +169,30 @@ const processEnv = (): Environment =>
 /**
  * Parses `mysql://user[:password]@host[:port]/database[?socket=/path&ssl=true]`. The database is
  * required and may not be a system database; any other parameter or scheme is refused. Without a
- * password in the URL, `UNCUTSQL_MYSQL_PASSWORD` supplies it, if set.
+ * password in the URL, `UNCUTSQL_MYSQL_PASSWORD` supplies it, if set. `rules` replace the scheme
+ * and the system databases.
  */
 export const parseTarget = (
   target: string,
   env: Environment = processEnv(),
+  rules: MysqlTargetRules = mysqlTargetRules,
 ): Effect.Effect<MysqlTarget, MysqlExecutionError> =>
   Effect.suspend(() => {
+    const scheme = rules.targetScheme;
+    const expected = `expected ${scheme}://user@host/database`;
     const envPassword = env[passwordVariable];
     const fail = (reason: string) =>
       Effect.fail(
         new MysqlExecutionError({
-          message: redactMessage(
+          message: redactMessageOf(
+            scheme,
             `Invalid MySQL target ${JSON.stringify(redactTarget(target))}: ${reason}`,
             target,
             envPassword === undefined ? [] : [envPassword],
           ),
         }),
       );
-    if (!/^mysql:\/\//i.test(target) || !URL.canParse(target)) {
+    if (!new RegExp(`^${escapeRegExp(scheme)}:\\/\\/`, "i").test(target) || !URL.canParse(target)) {
       return fail(expected);
     }
     const url = new URL(target);
@@ -172,7 +204,7 @@ export const parseTarget = (
       return fail(`${expected} (the database is required)`);
     }
     const database = decode(path);
-    if (systemDatabases.has(database.toLowerCase())) {
+    if (rules.systemDatabases.includes(database.toLowerCase())) {
       return fail(
         `${JSON.stringify(database)} is a system database; name the application's database`,
       );
@@ -206,15 +238,42 @@ export const parseTarget = (
       ssl,
       user: decode(url.username),
     };
-    secrets.set(parsed, { password, target });
+    secrets.set(parsed, { password, scheme, target });
     return Effect.succeed(parsed);
   });
 
+/** ADR 0009 Decision 1's `sql_mode`, which every migration session sets. */
+export const sessionSqlMode =
+  "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
+
+/** The session fields of a driver profile (ADR 0012 Decision 4). */
+export interface MysqlSessionSettings {
+  /** mysql2's `charset` option: the collation whose id the handshake sends. */
+  readonly clientCharset: string;
+  /** The server's default `lock_wait_timeout`, which the driver lowers to 5 s. */
+  readonly defaultLockWaitTimeout: string;
+  /** The utf8mb4 collation of `SET NAMES utf8mb4 COLLATE …`, read back as `collation_connection`. */
+  readonly namesCollation: string;
+  /** The `sql_mode` the session sets and reads back verbatim. */
+  readonly sqlMode: string;
+}
+
+/** MySQL 8.4's session: ADR 0009's mode, `utf8mb4_0900_ai_ci` and a one-year lock wait. */
+export const mysqlSessionSettings: MysqlSessionSettings = Object.freeze({
+  clientCharset: "utf8mb4_0900_ai_ci",
+  defaultLockWaitTimeout: "31536000",
+  namesCollation: "utf8mb4_0900_ai_ci",
+  sqlMode: sessionSqlMode,
+});
+
 /** The mysql2 options of a connection to `target` (Decision 7). Internal. */
-export const connectionOptions = (target: MysqlTarget): ConnectionOptions => {
+export const connectionOptions = (
+  target: MysqlTarget,
+  settings: MysqlSessionSettings = mysqlSessionSettings,
+): ConnectionOptions => {
   const password = secretOf(target)?.password;
   return {
-    charset: "utf8mb4_0900_ai_ci",
+    charset: settings.clientCharset,
     database: target.database,
     // mysql2 otherwise adds IGNORE_SPACE to the session sql_mode.
     flags: ["-IGNORE_SPACE"],
@@ -242,12 +301,13 @@ export interface MysqlConnection extends MysqlSession {
 /** Opens one connection to `target` with {@link connectionOptions}. */
 export const openConnection = (
   target: MysqlTarget,
+  settings: MysqlSessionSettings = mysqlSessionSettings,
 ): Effect.Effect<MysqlConnection, MysqlExecutionError> =>
   Effect.tryPromise({
     catch: (cause) =>
       failureFor(`Cannot connect to ${target.redacted}: ${describeCause(cause)}`, target),
     try: async () => {
-      const connection = await mysql.createConnection(connectionOptions(target));
+      const connection = await mysql.createConnection(connectionOptions(target, settings));
       return {
         close: () => connection.end(),
         query: async (sql: string) => {
@@ -258,37 +318,33 @@ export const openConnection = (
     },
   });
 
-/** ADR 0009 Decision 1's `sql_mode`, which every migration session sets. */
-export const sessionSqlMode =
-  "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
-
-/** The server's default `lock_wait_timeout`, which the driver lowers to 5 s. */
-const defaultLockWaitTimeout = "31536000";
-
 /**
  * The session statements, given the session's `lock_wait_timeout`. A value configured on the
- * server is kept; the default of one year becomes 5 s, as the other drivers' bound.
+ * server is kept; the server default (one year for MySQL) becomes 5 s, as the other drivers' bound.
  */
-export const sessionStatements = (lockWaitTimeout: string): readonly string[] => [
-  `SET SESSION sql_mode = '${sessionSqlMode}'`,
-  "SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+export const sessionStatements = (
+  lockWaitTimeout: string,
+  settings: MysqlSessionSettings = mysqlSessionSettings,
+): readonly string[] => [
+  `SET SESSION sql_mode = '${settings.sqlMode}'`,
+  `SET NAMES utf8mb4 COLLATE ${settings.namesCollation}`,
   "SET SESSION foreign_key_checks = 1",
-  ...(lockWaitTimeout.trim() === defaultLockWaitTimeout
+  ...(lockWaitTimeout.trim() === settings.defaultLockWaitTimeout
     ? ["SET SESSION lock_wait_timeout = 5"]
     : []),
 ];
 
 /** The session values that setup must leave, read back after the statements. */
-const expectedSettings: Readonly<Record<string, string>> = {
+const expectedSettings = (settings: MysqlSessionSettings): Readonly<Record<string, string>> => ({
   character_set_client: "utf8mb4",
   character_set_connection: "utf8mb4",
   character_set_results: "utf8mb4",
-  collation_connection: "utf8mb4_0900_ai_ci",
+  collation_connection: settings.namesCollation,
   foreign_key_checks: "1",
-  sql_mode: sessionSqlMode,
-};
+  sql_mode: settings.sqlMode,
+});
 
-const readBack = `SELECT ${Object.keys(expectedSettings)
+const readBack = `SELECT ${Object.keys(expectedSettings(mysqlSessionSettings))
   .map((name) => `@@SESSION.${name} AS ${name}`)
   .join(", ")}, @@SESSION.lock_wait_timeout AS lock_wait_timeout`;
 
@@ -314,6 +370,7 @@ const text = (value: unknown): string =>
 export const setUpSession = (
   session: MysqlSession,
   target?: MysqlTarget,
+  settings: MysqlSessionSettings = mysqlSessionSettings,
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
     const [before] = yield* run(
@@ -323,14 +380,14 @@ export const setUpSession = (
       target,
     );
     const lockWaitTimeout = text(before?.["lock_wait_timeout"]);
-    for (const statement of sessionStatements(lockWaitTimeout)) {
+    for (const statement of sessionStatements(lockWaitTimeout, settings)) {
       yield* run(session, statement, `Session setup (${statement})`, target);
     }
     const [after] = yield* run(session, readBack, "Read the session settings back", target);
-    const wrong = Object.entries(expectedSettings)
+    const wrong = Object.entries(expectedSettings(settings))
       .filter(([name, value]) => text(after?.[name]) !== value)
       .map(([name, value]) => `${name} is ${JSON.stringify(text(after?.[name]))}, not ${value}`);
-    if (lockWaitTimeout.trim() === defaultLockWaitTimeout) {
+    if (lockWaitTimeout.trim() === settings.defaultLockWaitTimeout) {
       const actual = text(after?.["lock_wait_timeout"]);
       if (actual !== "5") {
         wrong.push(`lock_wait_timeout is ${JSON.stringify(actual)}, not 5`);
@@ -357,11 +414,12 @@ export const checkServerVersion = (version: string): Effect.Effect<void, MysqlEx
 export const verifyServerVersion = (
   session: MysqlSession,
   target?: MysqlTarget,
+  check: (version: string) => Effect.Effect<void, MysqlExecutionError> = checkServerVersion,
 ): Effect.Effect<string, MysqlExecutionError> =>
   Effect.gen(function* () {
     const [row] = yield* run(session, "SELECT VERSION() AS version", "Read VERSION()", target);
     const version = text(row?.["version"]);
-    yield* checkServerVersion(version);
+    yield* check(version);
     return version;
   });
 

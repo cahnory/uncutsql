@@ -11,7 +11,21 @@ import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import type { CatalogFingerprint } from "./catalog.ts";
 import type { MysqlSession } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
-import { query, quoteString } from "./inspect.ts";
+import { mysqlIntrospection, query, quoteString } from "./inspect.ts";
+import type { MysqlIntrospection } from "./inspect.ts";
+
+/** The history fields of a driver profile: the dialect name and how columns read back. */
+export interface HistoryRules {
+  /** The `dialect` value the executor writes and requires in every history row. */
+  readonly dialect: string;
+  readonly introspection: Pick<MysqlIntrospection, "columnDefault" | "parseColumnType">;
+}
+
+/** MySQL's history rules: `dialect = 'mysql'`. */
+export const mysqlHistoryRules: HistoryRules = Object.freeze({
+  dialect: "mysql",
+  introspection: mysqlIntrospection,
+});
 
 export const historyTable = "__uncutsql_migrations";
 export const progressTable = "__uncutsql_progress";
@@ -119,11 +133,23 @@ export interface LiveState {
 
 /**
  * Validates `table` when it exists: a base table whose columns match `columns` (type, nullability,
- * no default, extra or generation, `id` alone as primary key, utf8mb4_bin text). Returns whether it
+ * no default, extra or generation, `id` alone as primary key, utf8mb4_bin text). Types compare
+ * through the rules' `COLUMN_TYPE` parser and defaults through their reader. Returns whether it
  * exists.
  */
-const validateTable = (session: MysqlSession, table: string, columns: Columns, label: string) =>
+const validateTable = (
+  session: MysqlSession,
+  rules: HistoryRules,
+  table: string,
+  columns: Columns,
+  label: string,
+) =>
   Effect.gen(function* () {
+    const { columnDefault, parseColumnType } = rules.introspection;
+    const typeOf = (type: string) => {
+      const parsed = parseColumnType(type);
+      return parsed === undefined ? undefined : JSON.stringify(parsed);
+    };
     const [object] = yield* query(
       session,
       `SELECT TABLE_TYPE AS type FROM INFORMATION_SCHEMA.TABLES
@@ -150,12 +176,19 @@ const validateTable = (session: MysqlSession, table: string, columns: Columns, l
       rows.length !== columns.length ||
       rows.some((row, index) => {
         const [name, type, nullable] = columns[index]!;
+        const actual = typeOf(text(row["type"]).toLowerCase());
+        const extra = text(row["extra"]);
         return (
           text(row["name"]) !== name ||
-          text(row["type"]).toLowerCase() !== type ||
+          actual === undefined ||
+          actual !== typeOf(type) ||
           text(row["nullable"]) !== (nullable ? "YES" : "NO") ||
-          row["dflt"] !== null ||
-          text(row["extra"]) !== "" ||
+          columnDefault({
+            columnDefault: row["dflt"] === null ? undefined : text(row["dflt"]),
+            extra,
+            typeName: type.replace(/\(.*$/, ""),
+          }) !== undefined ||
+          extra !== "" ||
           text(row["generation"]) !== "" ||
           text(row["col_key"]) !== (index === 0 ? "PRI" : "") ||
           (textTypes.test(type) && text(row["coll"]) !== "utf8mb4_bin")
@@ -167,19 +200,22 @@ const validateTable = (session: MysqlSession, table: string, columns: Columns, l
     return true;
   });
 
-const validateHistoryTable = (session: MysqlSession) =>
-  validateTable(session, historyTable, historyColumns, "applied-history");
+const validateHistoryTable = (session: MysqlSession, rules: HistoryRules) =>
+  validateTable(session, rules, historyTable, historyColumns, "applied-history");
 
-const validateProgressTable = (session: MysqlSession) =>
-  validateTable(session, progressTable, progressColumns, "migration-progress");
+const validateProgressTable = (session: MysqlSession, rules: HistoryRules) =>
+  validateTable(session, rules, progressTable, progressColumns, "migration-progress");
 
 /** Creates the missing tables, then validates both. */
-export const createTables = (session: MysqlSession): Effect.Effect<void, MysqlExecutionError> =>
+export const createTables = (
+  session: MysqlSession,
+  rules: HistoryRules = mysqlHistoryRules,
+): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
     yield* query(session, historyDdl, "Initialize applied history");
     yield* query(session, progressDdl, "Initialize migration progress");
-    yield* validateHistoryTable(session);
-    yield* validateProgressTable(session);
+    yield* validateHistoryTable(session, rules);
+    yield* validateProgressTable(session, rules);
   });
 
 const mismatch = () =>
@@ -222,15 +258,17 @@ const decodeState = (row: Readonly<Record<string, unknown>>) =>
 
 /**
  * Reads the latest history row, or the latest two with `down`. Without the table, the history is
- * empty. The columns of both tables, the IDs, checksums, dialect and format version are validated.
+ * empty. The columns of both tables, the IDs, checksums, dialect (`rules.dialect`) and format
+ * version are validated.
  */
 export const readHistory = (
   session: MysqlSession,
   down: boolean,
+  rules: HistoryRules = mysqlHistoryRules,
 ): Effect.Effect<History, MysqlExecutionError> =>
   Effect.gen(function* () {
-    yield* validateProgressTable(session);
-    if (!(yield* validateHistoryTable(session))) {
+    yield* validateProgressTable(session, rules);
+    if (!(yield* validateHistoryTable(session, rules))) {
       return { lastId: 0, previous: empty, sha256: null, tip: empty };
     }
     const rows = (yield* query(
@@ -249,7 +287,7 @@ export const readHistory = (
           (down && index === 0 && rows.length === 1 && id !== 1) ||
           (index > 0 && rows[index - 1]?.["id"] !== id - 1) ||
           !/^[0-9a-f]{64}$/.test(text(row["sha256"])) ||
-          text(row["dialect"]) !== "mysql" ||
+          text(row["dialect"]) !== rules.dialect ||
           row["format_version"] !== 1
         );
       })
@@ -274,9 +312,10 @@ export const readHistory = (
 /** The progress row, if any. The table is validated when it exists. */
 export const readProgress = (
   session: MysqlSession,
+  rules: HistoryRules = mysqlHistoryRules,
 ): Effect.Effect<Progress | undefined, MysqlExecutionError> =>
   Effect.gen(function* () {
-    if (!(yield* validateProgressTable(session))) {
+    if (!(yield* validateProgressTable(session, rules))) {
       return undefined;
     }
     const rows = yield* query(
@@ -400,6 +439,7 @@ export const finishMigration = (
   migration: MigrationSource,
   state: LiveState,
   serverVersion: string,
+  dialect: string = mysqlHistoryRules.dialect,
 ): Effect.Effect<void, MysqlExecutionError> =>
   transaction(
     session,
@@ -409,7 +449,7 @@ export const finishMigration = (
         ? `INSERT INTO \`${historyTable}\` (id, sha256, dialect, format_version, database_json,
             catalog_json, server_version, applied_at)
           VALUES (${migration.id}, ${quoteString(migration.baselineCheckpoint ?? migration.sha256)},
-            'mysql', 1, ${json(state.snapshot)}, ${json(state.fingerprint)},
+            ${quoteString(dialect)}, 1, ${json(state.snapshot)}, ${json(state.fingerprint)},
             ${quoteString(serverVersion)}, UTC_TIMESTAMP(6))`
         : `DELETE FROM \`${historyTable}\` WHERE id = ${migration.id}`,
       `DELETE FROM \`${progressTable}\` WHERE id = ${migration.id}`,

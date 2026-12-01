@@ -3,7 +3,8 @@
 // arbitrary SQL.
 import { Effect } from "effect";
 
-import { skipMysqlTrivia } from "@uncutsql/mysql/tokens";
+import { copyTrivia, mysqlTrivia, triviaSkipper } from "@uncutsql/mysql/tokens";
+import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
 import { defaultDatabase } from "./catalog.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
@@ -85,8 +86,19 @@ const quotedEnd = (source: string, start: number, quote: string): number => {
   );
 };
 
+/** The comment rules of one script protocol, compiled once. */
+interface Scanner {
+  readonly rejected: MysqlTrivia["rejected"];
+  readonly skip: (source: string, offset: number) => number;
+}
+
+const scannerOf = (trivia: MysqlTrivia): Scanner => ({
+  rejected: copyTrivia(trivia).rejected,
+  skip: triviaSkipper(trivia),
+});
+
 /** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
-const split = (source: string): readonly Statement[] => {
+const split = (source: string, scanner: Scanner): readonly Statement[] => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
   const flush = () => {
@@ -100,18 +112,12 @@ const split = (source: string): readonly Statement[] => {
     tokens = [];
   };
   let offset = 0;
-  while ((offset = skipMysqlTrivia(source, offset)) < source.length) {
+  while ((offset = scanner.skip(source, offset)) < source.length) {
     const start = offset;
     const char = source[start]!;
-    if (source.startsWith("/*!", start)) {
-      throw new ScriptError(
-        `version comments are not supported: MySQL executes their content (offset ${start})`,
-      );
-    }
-    if (source.startsWith("/*+", start)) {
-      throw new ScriptError(
-        `optimizer hints are not supported: MySQL applies their content (offset ${start})`,
-      );
+    const rejection = scanner.rejected.find(({ prefix }) => source.startsWith(prefix, start));
+    if (rejection !== undefined) {
+      throw new ScriptError(`${rejection.message} (offset ${start})`);
     }
     if (source.startsWith("/*", start)) {
       throw new ScriptError(`unterminated block comment at offset ${start}`);
@@ -312,8 +318,8 @@ const checkStatement = (statement: Statement): ScriptStatement => {
  * of `DROP TABLE`, the view of `CREATE`/`DROP VIEW`, or the database of a database statement.
  * Relations are `<database>.<name>`, with `database` (the connection's) written `<default>`.
  */
-export const statementTargets = (sql: string, database: string): StatementTargets => {
-  const tokens = split(sql)[0]?.tokens ?? [];
+const targetsOf = (scanner: Scanner, sql: string, database: string): StatementTargets => {
+  const tokens = split(sql, scanner)[0]?.tokens ?? [];
   const relations: string[] = [];
   const databases: string[] = [];
   const text = (token: Extract<Token, { kind: "quoted" | "word" }>) =>
@@ -381,24 +387,57 @@ export const statementTargets = (sql: string, database: string): StatementTarget
 const scriptError = (cause: unknown) =>
   new MysqlExecutionError({ message: `Invalid migration script: ${describeCause(cause)}` });
 
+/** The script protocol under one grammar's comment rules. */
+export interface ScriptProtocol {
+  readonly checkScript: (
+    source: string,
+  ) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError>;
+  readonly splitScript: (
+    source: string,
+  ) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError>;
+  readonly statementTargets: (sql: string, database: string) => StatementTargets;
+}
+
 /**
- * Splits a script into its statements with a scanner built on `skipMysqlTrivia` (`#`, `-- ` and
+ * The script protocol of a trivia record (the grammar's): `#`, `-- ` and non-nesting block
+ * comments are skipped, and each rejected opening fails with its message and offset.
+ */
+export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
+  const scanner = scannerOf(trivia);
+  return {
+    checkScript: (source) =>
+      Effect.try({ catch: scriptError, try: () => split(source, scanner).map(checkStatement) }),
+    splitScript: (source) =>
+      Effect.try({
+        catch: scriptError,
+        try: () => split(source, scanner).map(({ number, sql }) => ({ number, sql })),
+      }),
+    statementTargets: (sql, database) => targetsOf(scanner, sql, database),
+  };
+};
+
+const mysqlProtocol = scriptProtocol(mysqlTrivia);
+
+/**
+ * Splits a script into its statements with a scanner built on MySQL's trivia (`#`, `-- ` and
  * non-nesting block comments) that recognizes `'…'` with backslash escapes and `''`, and `` `…` ``
  * with doubled backticks. `"`, an unterminated token, `/*!` and `/*+` are errors.
  */
-export const splitScript = (
+export const splitScript: (
   source: string,
-): Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> =>
-  Effect.try({
-    catch: scriptError,
-    try: () => split(source).map(({ number, sql }) => ({ number, sql })),
-  });
+) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> = mysqlProtocol.splitScript;
 
 /**
  * Checks a migration script before anything executes (Decision 3, steps 1 to 3) and returns its
  * statements, with the recognized drop guards of Decision 4.
  */
-export const checkScript = (
+export const checkScript: (
   source: string,
-): Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> =>
-  Effect.try({ catch: scriptError, try: () => split(source).map(checkStatement) });
+) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError> = mysqlProtocol.checkScript;
+
+/**
+ * The objects one checked statement names (Decision 3, "Resumption", case 2), under MySQL's
+ * trivia.
+ */
+export const statementTargets: (sql: string, database: string) => StatementTargets =
+  mysqlProtocol.statementTargets;

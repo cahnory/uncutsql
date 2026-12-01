@@ -5,7 +5,7 @@ import { Effect } from "effect";
 
 import type { MysqlSession } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
-import { historyTables, query, quoteString } from "./inspect.ts";
+import { databaseList, historyTables, query } from "./inspect.ts";
 
 /** The name the connection's database takes in a fingerprint. */
 export const defaultDatabase = "<default>";
@@ -24,43 +24,53 @@ const text = (value: unknown): string => {
   return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
 };
 
-const inList = (column: string, databases: readonly string[]): string =>
-  `${column} IN (${databases.map(quoteString).join(", ")})`;
+/** The fingerprint statements, by entry kind. */
+export type FingerprintQuery = "check" | "column" | "expression" | "view";
+
+const fingerprintKinds: readonly FingerprintQuery[] = ["check", "column", "expression", "view"];
 
 /**
- * Each query selects `db`, `tbl`, an entry `name` and its `value`. The kind prefixes the entry.
+ * The fingerprint statements for `databases`, a list of string literals (`'shop', 'audit'`). Each
+ * selects `db`, `tbl`, an entry `name` and its `value` (`column` selects `generation`, `dflt` and
+ * `extra` instead). The kind prefixes the entry. A kind without a statement has no entries.
  */
-const queries = (databases: readonly string[]) => ({
-  check: `SELECT t.CONSTRAINT_SCHEMA AS db, t.TABLE_NAME AS tbl, t.CONSTRAINT_NAME AS name,
+export type FingerprintQueries = (
+  databases: string,
+) => Readonly<Partial<Record<FingerprintQuery, string>>>;
+
+/** MySQL 8.4's fingerprint statements. */
+export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
+  const inList = (column: string) => `${column} IN (${databases})`;
+  return {
+    check: `SELECT t.CONSTRAINT_SCHEMA AS db, t.TABLE_NAME AS tbl, t.CONSTRAINT_NAME AS name,
       c.CHECK_CLAUSE AS value
     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t
     JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS c
       ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME
-    WHERE ${inList("t.CONSTRAINT_SCHEMA", databases)} AND t.CONSTRAINT_TYPE = 'CHECK'`,
-  column: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, COLUMN_NAME AS name,
+    WHERE ${inList("t.CONSTRAINT_SCHEMA")} AND t.CONSTRAINT_TYPE = 'CHECK'`,
+    column: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, COLUMN_NAME AS name,
       GENERATION_EXPRESSION AS generation, COLUMN_DEFAULT AS dflt, EXTRA AS extra
     FROM INFORMATION_SCHEMA.COLUMNS
-    WHERE ${inList("TABLE_SCHEMA", databases)}
+    WHERE ${inList("TABLE_SCHEMA")}
       AND (COLUMN_DEFAULT IS NOT NULL OR EXTRA <> '' OR GENERATION_EXPRESSION <> '')`,
-  expression: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl,
+    expression: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl,
       CONCAT(INDEX_NAME, '#', SEQ_IN_INDEX) AS name, EXPRESSION AS value
     FROM INFORMATION_SCHEMA.STATISTICS
-    WHERE ${inList("TABLE_SCHEMA", databases)} AND EXPRESSION IS NOT NULL`,
-  view: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, NULL AS name, VIEW_DEFINITION AS value
-    FROM INFORMATION_SCHEMA.VIEWS WHERE ${inList("TABLE_SCHEMA", databases)}`,
-});
-
-/** The fingerprint statements, by entry kind. */
-export type FingerprintQuery = keyof ReturnType<typeof queries>;
+    WHERE ${inList("TABLE_SCHEMA")} AND EXPRESSION IS NOT NULL`,
+    view: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, NULL AS name, VIEW_DEFINITION AS value
+    FROM INFORMATION_SCHEMA.VIEWS WHERE ${inList("TABLE_SCHEMA")}`,
+  };
+};
 
 /**
  * Reads the fingerprint of the connection's database and `databases`, as `inspectDatabase` does,
  * without the history tables and without view `DEFINER` and `SECURITY_TYPE`. Requires a session
- * set up by the driver.
+ * set up by the driver. `queries` replace the statements.
  */
 export const catalogFingerprint = (
   session: MysqlSession,
   databases: readonly string[] = [],
+  queries: FingerprintQueries = mysqlFingerprintQueries,
 ): Effect.Effect<CatalogFingerprint, MysqlExecutionError> =>
   Effect.gen(function* () {
     const [current] = yield* query(session, "SELECT DATABASE() AS db", "Read DATABASE()");
@@ -68,12 +78,16 @@ export const catalogFingerprint = (
     // Replaces every occurrence of the connection's database name with `<default>`.
     const relative = (value: string): string =>
       database === "" ? value : value.replaceAll(database, defaultDatabase);
-    const sql = queries([...new Set([database, ...databases])]);
+    const sql = queries(databaseList([...new Set([database, ...databases])]));
     const entries: [string, string][] = [];
-    for (const kind of Object.keys(sql) as FingerprintQuery[]) {
+    for (const kind of fingerprintKinds) {
+      const statement = sql[kind];
+      if (statement === undefined) {
+        continue;
+      }
       for (const row of yield* query(
         session,
-        sql[kind],
+        statement,
         `Read the catalog fingerprint (${kind})`,
       )) {
         const db = text(row["db"]);

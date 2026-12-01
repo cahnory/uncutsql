@@ -14,7 +14,6 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
-import { canonicalDatabaseSchema } from "@uncutsql/mysql";
 
 import { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
 import {
@@ -23,7 +22,7 @@ import {
   parseTarget,
   passwordVariable,
   readLowerCaseTableNames,
-  redactMessage,
+  redactMessageOf,
   setUpSession,
   verifyServerVersion,
 } from "./connection.ts";
@@ -42,13 +41,15 @@ import {
   startProgress,
   updateProgress,
 } from "./history.ts";
-import type { HistoryState, LiveState } from "./history.ts";
+import type { HistoryRules, HistoryState, LiveState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
 import { inspectDatabase } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
+import { mysqlProfile } from "./profile.ts";
+import type { MysqlDriverProfile } from "./profile.ts";
 import { differsMessage, resumption } from "./progress.ts";
-import { checkScript, excerpt, statementTargets } from "./script.ts";
-import type { ScriptStatement } from "./script.ts";
+import { excerpt, scriptProtocol } from "./script.ts";
+import type { ScriptProtocol, ScriptStatement } from "./script.ts";
 
 export {
   checkNameCase,
@@ -62,11 +63,20 @@ export {
   sessionStatements,
 } from "./connection.ts";
 export type { MysqlSession, MysqlTarget } from "./connection.ts";
+export type { MysqlSessionSettings } from "./connection.ts";
 export { MysqlExecutionError } from "./error.ts";
 export { historyTables, inspectDatabase, parseColumnType } from "./inspect.ts";
-export type { InspectionQuery, LiveSchema } from "./inspect.ts";
+export type {
+  ColumnDefaultReader,
+  InspectionQueries,
+  InspectionQuery,
+  LiveSchema,
+  MysqlIntrospection,
+} from "./inspect.ts";
 export { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
-export type { CatalogFingerprint, FingerprintQuery } from "./catalog.ts";
+export type { CatalogFingerprint, FingerprintQueries, FingerprintQuery } from "./catalog.ts";
+export { mysqlProfile } from "./profile.ts";
+export type { MysqlDriverDialect, MysqlDriverProfile } from "./profile.ts";
 export { checkScript, splitScript } from "./script.ts";
 export type { ScriptGuard, ScriptStatement } from "./script.ts";
 
@@ -82,8 +92,15 @@ const environmentPassword = (): readonly string[] => {
   return value === undefined || value === "" ? [] : [value];
 };
 
-const redact = (message: string, target: string) =>
-  redactMessage(message, target, environmentPassword());
+/** A profile with the values derived from it once per executor. */
+interface Driver {
+  readonly history: HistoryRules;
+  readonly profile: MysqlDriverProfile;
+  readonly script: ScriptProtocol;
+}
+
+const redact = (driver: Driver, message: string, target: string) =>
+  redactMessageOf(driver.profile.targetScheme, message, target, environmentPassword());
 
 const databaseNames = (model: DatabaseSchema): string[] =>
   (model.namespaces ?? []).map((namespace) => namespace.name);
@@ -101,10 +118,10 @@ const reservedNames = (model: DatabaseSchema): boolean =>
   ].some((name) => name.toLowerCase().startsWith(reservedPrefix));
 
 /** The canonical live model and the catalog fingerprint of the connection's and `databases`. */
-const inspect = (session: MysqlSession, databases: readonly string[]) =>
+const inspect = (driver: Driver, session: MysqlSession, databases: readonly string[]) =>
   Effect.gen(function* () {
-    const live = yield* inspectDatabase(session, databases);
-    const fingerprint = yield* catalogFingerprint(session, databases);
+    const live = yield* inspectDatabase(session, databases, driver.profile.introspection);
+    const fingerprint = yield* catalogFingerprint(session, databases, driver.profile.fingerprint);
     return { fingerprint, live };
   });
 
@@ -157,34 +174,44 @@ const withCommitted = (message: string, appliedIds: readonly number[]): string =
 
 /** One driver connection on `target`, set up and version-checked, closed afterwards. */
 const withConnection = <A, E, R>(
+  { profile }: Driver,
   target: string,
   use: (session: MysqlConnection, parsed: MysqlTarget, version: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MysqlExecutionError, R> =>
   Effect.gen(function* () {
-    const parsed = yield* parseTarget(target);
+    const parsed = yield* parseTarget(target, undefined, profile);
     return yield* Effect.acquireUseRelease(
-      openConnection(parsed),
+      openConnection(parsed, profile.session),
       (connection) =>
         Effect.gen(function* () {
-          yield* setUpSession(connection, parsed);
-          const version = yield* verifyServerVersion(connection, parsed);
+          yield* setUpSession(connection, parsed, profile.session);
+          const version = yield* verifyServerVersion(
+            connection,
+            parsed,
+            profile.checkServerVersion,
+          );
           return yield* use(connection, parsed, version);
         }),
       (connection) => Effect.promise(() => connection.close().catch(() => undefined)),
     );
   });
 
-const checkpoint: MigrationExecutor<MysqlExecutionError>["checkpoint"] = (target) =>
-  withConnection(target, (session) =>
-    Effect.map(readHistory(session, false), (history) => ({
-      id: history.lastId,
-      sha256: history.sha256,
-    })),
-  ).pipe(
-    Effect.mapError((error) => new MysqlExecutionError({ message: redact(error.message, target) })),
-  );
+const checkpointOf =
+  (driver: Driver): MigrationExecutor<MysqlExecutionError>["checkpoint"] =>
+  (target) =>
+    withConnection(driver, target, (session) =>
+      Effect.map(readHistory(session, false, driver.history), (history) => ({
+        id: history.lastId,
+        sha256: history.sha256,
+      })),
+    ).pipe(
+      Effect.mapError(
+        (error) => new MysqlExecutionError({ message: redact(driver, error.message, target) }),
+      ),
+    );
 
 const runMigrations = <V extends Error, RV>(
+  driver: Driver,
   direction: "up" | "down",
   target: string,
   migrations: readonly MigrationSource[],
@@ -217,12 +244,12 @@ const runMigrations = <V extends Error, RV>(
         const expected = yield* Effect.try({
           catch: (cause) =>
             new MysqlExecutionError({ message: `Invalid desired model: ${describeCause(cause)}` }),
-          try: () => canonicalDatabaseSchema(desired, live.defaults),
+          try: () => driver.profile.dialect.canonicalDatabaseSchema(desired, live.defaults),
         });
         yield* verifySchema(live.schema, expected, "desired");
       });
 
-    return yield* withConnection(target, (session, parsed, serverVersion) =>
+    return yield* withConnection(driver, target, (session, parsed, serverVersion) =>
       Effect.gen(function* () {
         const lowerCaseTableNames = yield* readLowerCaseTableNames(session, parsed);
         yield* checkNameCase(lowerCaseTableNames, declaredNames(desired));
@@ -253,7 +280,7 @@ const runMigrations = <V extends Error, RV>(
               let tablesReady = false;
               while (true) {
                 currentId = undefined;
-                const history = yield* readHistory(session, down);
+                const history = yield* readHistory(session, down, driver.history);
                 // The tip read by the caller is rechecked under the lock.
                 if (
                   !continuesRun(run, migrations, start, {
@@ -265,7 +292,7 @@ const runMigrations = <V extends Error, RV>(
                     "Database checkpoint is not a matching prefix of the supplied migrations",
                   );
                 }
-                const progress = yield* readProgress(session);
+                const progress = yield* readProgress(session, driver.history);
                 if (progress !== undefined) {
                   const { id: partial, statementsDone: done, statementsTotal: total } = progress;
                   // Decisions 3 and 5: a partial migration is completed in its own direction only.
@@ -301,7 +328,7 @@ const runMigrations = <V extends Error, RV>(
                     ...databaseNames(progress?.state.snapshot ?? { tables: [] }),
                   ]),
                 ];
-                const actual = yield* inspect(session, databases);
+                const actual = yield* inspect(driver, session, databases);
                 if (progress !== undefined) {
                   // Resumption: the live state is compared with the progress row, not the tip.
                 } else if (history.lastId === 0) {
@@ -357,9 +384,9 @@ const runMigrations = <V extends Error, RV>(
                   }
                   sql = next.down.sql;
                 }
-                const statements = yield* checkScript(sql);
+                const statements = yield* driver.script.checkScript(sql);
                 if (!tablesReady) {
-                  yield* createTables(session);
+                  yield* createTables(session, driver.history);
                   tablesReady = true;
                 }
                 const id = next.id;
@@ -380,7 +407,7 @@ const runMigrations = <V extends Error, RV>(
                     const decision = resumption(
                       progress.state,
                       stateOf(actual),
-                      following && statementTargets(following.sql, parsed.database),
+                      following && driver.script.statementTargets(following.sql, parsed.database),
                     );
                     if (decision.kind === "differs") {
                       return yield* fail(differsMessage(id, done, total, decision.entries, down));
@@ -444,7 +471,7 @@ const runMigrations = <V extends Error, RV>(
                     ),
                   );
                   yield* runHook("after", statement.number);
-                  state = yield* inspect(session, databases);
+                  state = yield* inspect(driver, session, databases);
                   yield* updateProgress(session, id, statement.number, stateOf(state));
                 }
                 // The file is recorded only once its result is verified; a failure here leaves
@@ -461,7 +488,14 @@ const runMigrations = <V extends Error, RV>(
                     Effect.ignore(recordProgressError(session, id, error.message)),
                   ),
                 );
-                yield* finishMigration(session, direction, next, stateOf(verified), serverVersion);
+                yield* finishMigration(
+                  session,
+                  direction,
+                  next,
+                  stateOf(verified),
+                  serverVersion,
+                  driver.profile.dialect.name,
+                );
                 if (down) {
                   return { done: true, id: id - 1, rolledBackId: id } as const;
                 }
@@ -480,7 +514,7 @@ const runMigrations = <V extends Error, RV>(
       Effect.mapError((error) => {
         const details = error instanceof MysqlExecutionError ? error : undefined;
         return new MysqlExecutionError({
-          message: redact(withCommitted(error.message, appliedIds), target),
+          message: redact(driver, withCommitted(error.message, appliedIds), target),
           ...(currentId === undefined ? {} : { migrationId: currentId }),
           appliedIds: [...appliedIds],
           ...(details?.statementNumber === undefined
@@ -494,15 +528,35 @@ const runMigrations = <V extends Error, RV>(
     );
   });
 
-export const applyMigrations: MigrationExecutor<MysqlExecutionError>["apply"] = (...args) =>
-  runMigrations("up", ...args);
-
-export const rollbackMigration: MigrationExecutor<MysqlExecutionError>["apply"] = (...args) =>
-  runMigrations("down", ...args);
-
-export const executor: MigrationExecutor<MysqlExecutionError> = {
-  apply: applyMigrations,
-  checkpoint,
-  dialect: "mysql",
-  rollback: rollbackMigration,
+/**
+ * The executor of a driver profile (ADR 0012 Decision 4): its dialect name, target scheme,
+ * version check, session, system databases, introspection and fingerprint statements, and the
+ * trivia of its script protocol. Executors share no state.
+ */
+export const mysqlExecutor = (
+  profile: MysqlDriverProfile,
+): MigrationExecutor<MysqlExecutionError> & {
+  readonly rollback: MigrationExecutor<MysqlExecutionError>["apply"];
+} => {
+  const driver: Driver = {
+    history: { dialect: profile.dialect.name, introspection: profile.introspection },
+    profile,
+    script: scriptProtocol(profile.trivia),
+  };
+  return {
+    apply: (...args) => runMigrations(driver, "up", ...args),
+    checkpoint: checkpointOf(driver),
+    dialect: profile.dialect.name,
+    rollback: (...args) => runMigrations(driver, "down", ...args),
+  };
 };
+
+const mysqlInstance = mysqlExecutor(mysqlProfile);
+
+/** The MySQL 8.4 executor: `mysqlExecutor(mysqlProfile)`. */
+export const executor: MigrationExecutor<MysqlExecutionError> = mysqlInstance;
+
+export const applyMigrations: MigrationExecutor<MysqlExecutionError>["apply"] = mysqlInstance.apply;
+
+export const rollbackMigration: MigrationExecutor<MysqlExecutionError>["apply"] =
+  mysqlInstance.rollback;

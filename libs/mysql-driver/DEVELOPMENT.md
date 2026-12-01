@@ -12,8 +12,68 @@ driver.
 The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "mysql"`),
 `applyMigrations`, `rollbackMigration`, `MysqlExecutionError`, `parseTarget`, `redactTarget`,
 `redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
-`inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint` and
-`fingerprintDifferences`. `adopt`, `compact` and `extract` are not exported.
+`inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint`,
+`fingerprintDifferences`, `mysqlExecutor` and `mysqlProfile`. `adopt`, `compact` and `extract` are
+not exported.
+
+## Driver profile
+
+`mysqlExecutor(profile)` (`src/index.ts`) returns an executor under a `MysqlDriverProfile`
+(`src/profile.ts`, ADR 0012 Decision 4). `executor`, `applyMigrations` and `rollbackMigration` are
+`mysqlExecutor(mysqlProfile)`'s, with unchanged signatures and behavior. The profile is whole, not
+merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors share no state.
+
+| Field                | Type                                                                | MySQL's value                                                         |
+| -------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `dialect`            | `{ name, canonicalDatabaseSchema(model, defaults) }`                | `mysql` and `@uncutsql/mysql`'s `canonicalDatabaseSchema`             |
+| `targetScheme`       | `string`, without `://`                                             | `mysql`                                                               |
+| `checkServerVersion` | `(version) => Effect<void, MysqlExecutionError>`                    | `checkServerVersion`: `8.4.` only                                     |
+| `session`            | `MysqlSessionSettings`                                              | ADR 0009's mode, `utf8mb4_0900_ai_ci` (both collations), `31536000`   |
+| `systemDatabases`    | `readonly string[]`, lower case                                     | `information_schema`, `mysql`, `performance_schema`, `sys`            |
+| `introspection`      | `MysqlIntrospection`: `{ queries, parseColumnType, columnDefault }` | MySQL 8.4's statements, `parseColumnType`, the reader described below |
+| `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
+| `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
+
+- **`dialect`.** `name` is the executor's `dialect` and the value that history rows must hold and
+  that the executor writes. `canonicalDatabaseSchema` gives the desired model's canonical form
+  under the live defaults (the lowering's).
+- **`session`.** `sqlMode`; `namesCollation`, the utf8mb4 collation of `SET NAMES`, read back as
+  `collation_connection`; `clientCharset`, mysql2's `charset` option; and
+  `defaultLockWaitTimeout`, the server default that the session lowers to 5 s.
+- **`introspection`.** `queries(databases)` returns the seven statements of `inspectDatabase`
+  (`InspectionQuery`). `databases` is SQL text, a list of string literals. Each statement selects
+  the aliases that MySQL's statements select, so a derived profile edits
+  `mysqlProfile.introspection.queries(databases)`. Examples: `IF(IGNORED = 'YES', 'NO', 'YES') AS
+  visible, 0 AS isExpression` for `STATISTICS`, or `AND t.TABLE_TYPE <> 'TEMPORARY'` for `TABLES`.
+  `parseColumnType` maps `COLUMN_TYPE` to the model type; a derived one can strip display widths.
+  `columnDefault({ columnDefault, extra, typeName })` returns the `Default` constraint's properties,
+  or `undefined` for no default. MySQL's reader: SQL NULL is no default, `CURRENT_TIMESTAMP[(n)]`
+  on `datetime`/`timestamp` is `now`, `DEFAULT_GENERATED` is an expression, and anything else is a
+  literal. The history and progress tables are validated through the same parser and reader.
+- **`fingerprint`.** `(databases) => Partial<Record<FingerprintQuery, string>>`, with the same
+  argument; a kind without a statement has no entries.
+- **`trivia`.** The grammar's comment rules. `scriptProtocol(trivia)` (`src/script.ts`) splits
+  with its skipper, and a rejected opening fails with the rule's message and the offset.
+
+Internal signatures: `parseTarget` takes the target rules (`{ targetScheme, systemDatabases }`)
+as an optional third argument. `connectionOptions`, `openConnection`, `setUpSession` and
+`sessionStatements` take optional `MysqlSessionSettings`, and `verifyServerVersion` an optional
+check. `inspectDatabase` takes an optional `MysqlIntrospection`, `catalogFingerprint` optional
+`FingerprintQueries`, and `readHistory`, `readProgress` and `createTables` optional `HistoryRules`.
+`finishMigration` takes an optional dialect name. Each defaults to MySQL's.
+`redactMessageOf(scheme, …)` masks URLs of the profile's scheme. `tests/profile.test.ts` derives
+each field neutrally.
+
+Not in the profile: the messages that name MySQL, `UNCUTSQL_MYSQL_PASSWORD`, the drop guard's
+`DROP CHECK` and the check-violation errno 3819.
+
+**Changed messages (DIA-11-13).** The script protocol takes its comment refusals from the trivia
+record, which uses the server-neutral wording that DIA-11-5 adopted.
+
+| Before                                                           | After                                                                 |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------- |
+| version comments are not supported: MySQL executes their content | version comments are not supported: the server executes their content |
+| optimizer hints are not supported: MySQL applies their content   | optimizer hints are not supported: the server applies their content   |
 
 ## Execution
 

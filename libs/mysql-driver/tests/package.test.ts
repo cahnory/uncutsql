@@ -66,6 +66,8 @@ test("the entry point exports the executor, the error, the checks and the script
     "historyTables",
     "inspectDatabase",
     "lowerCaseNamesMessage",
+    "mysqlExecutor",
+    "mysqlProfile",
     "parseColumnType",
     "parseTarget",
     "passwordVariable",
