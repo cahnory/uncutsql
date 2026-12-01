@@ -1,3 +1,696 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "id": "atuin-server",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://github.com/atuinsh/atuin/tree/bdf9153104115d8457000761d436a33a56cbcd4f/crates/atuin-server/src/db/postgres",
+      "revision": "bdf9153104115d8457000761d436a33a56cbcd4f",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "14",
+      "files": [
+        {
+          "path": "migrations/20210425153745_create_history.sql",
+          "sha256": "c86cb9bfc8cf1bfde26997e9f85142f923854d4004588ba1e6842191cc99d11e"
+        },
+        {
+          "path": "migrations/20210425153757_create_users.sql",
+          "sha256": "886f81357304b81eb04a58e71f5b14ca5de7da3a41bbe64365b4cebe8a7653b0"
+        },
+        {
+          "path": "migrations/20210425153800_create_sessions.sql",
+          "sha256": "94ede23266fa1274633e7ce60142bec2e18a9a7ee9c07ca4c6139d6baea3ffa2"
+        },
+        {
+          "path": "migrations/20220419082412_add_count_trigger.sql",
+          "sha256": "2e1b0de2bd374fd03ccc25c4c5792d539972da72a9273f3e0aa46ae55e496e9f"
+        },
+        {
+          "path": "migrations/20220421073605_fix_count_trigger_delete.sql",
+          "sha256": "a7d4f6db2bd14c55ba7a873e2941cbe5c8c7d81bf0b6bd6b4414579ae0fa1188"
+        },
+        {
+          "path": "migrations/20220421174016_larger-commands.sql",
+          "sha256": "1a70f7e402ff100b048fc6fc1386089fcc3e7dea7121892ebe57de6dcd30a96f"
+        },
+        {
+          "path": "migrations/20220426172813_user-created-at.sql",
+          "sha256": "3f849e7c1606a56edfcc91a4f80aa9cb9e66507093619e23ca732c9366d377a4"
+        },
+        {
+          "path": "migrations/20220505082442_create-events.sql",
+          "sha256": "a82d95d93d1394ea3f12f9adf13d9a3a0de7facb201802dc3b025967dc3c6326"
+        },
+        {
+          "path": "migrations/20220610074049_history-length.sql",
+          "sha256": "0ad51f44d23b3ff396bcab527f4fe0613775041053291079101ce915aa1abc6a"
+        },
+        {
+          "path": "migrations/20230315220537_drop-events.sql",
+          "sha256": "e3d451e99570f0ff658a62be7a7e30d6b7860c91efd2604862097d87e54e003f"
+        },
+        {
+          "path": "migrations/20230315224203_create-deleted.sql",
+          "sha256": "58e0ea3a46f448a98e3b8a10fd6070854886afc35f3f59e0b8a3d2a1216bb55e"
+        },
+        {
+          "path": "migrations/20230515221038_trigger-delete-only.sql",
+          "sha256": "c10eb1a0d1917256a114e93996e59ad0d064167aaf40da09dc6134e3f730250a"
+        },
+        {
+          "path": "migrations/20230623070418_records.sql",
+          "sha256": "64d85fbbaf8e671b793f9af6eefe4310484e08e11dd6d8a0f4587b3243b4eaa6"
+        },
+        {
+          "path": "migrations/20231202170508_create-store.sql",
+          "sha256": "66eceed8aacf5e0a76ce519097717f5a854ac8a3ab28c619a73c1bf84263736d"
+        },
+        {
+          "path": "migrations/20231203124112_create-store-idx.sql",
+          "sha256": "2e084377193fc9aff3b19e351c0f994ce4588f07d5b43401a6f1e2ce07b24d53"
+        },
+        {
+          "path": "migrations/20240108124837_drop-some-defaults.sql",
+          "sha256": "477516465a169e67ffef86d314d92b11f71ea399571c0f2085011c533ef8ce2e"
+        },
+        {
+          "path": "migrations/20240614104159_idx-cache.sql",
+          "sha256": "c0c6eade4cc35d6306656417eef3e9d77b05aa10f9b491ae1c1f46b7353570c1"
+        },
+        {
+          "path": "migrations/20240621110731_user-verified.sql",
+          "sha256": "103c5ab98cc6c64943f0bc2094edf1d5e2a18397ace32ddd09de716a9de6d89c"
+        },
+        {
+          "path": "migrations/20240702094825_idx_cache_index.sql",
+          "sha256": "7833f7624dbb054b606692db9d7527912d751fbd1da8b3bf8071dc6ec4a320e3"
+        },
+        {
+          "path": "migrations/20260127000000_remove-email-verification.sql",
+          "sha256": "06154639589da623f60a1c710aee29ecf54decb2047ef64befdf478b193d7112"
+        },
+        {
+          "path": "migrations/20260827000000_drop-store-idx-cache.sql",
+          "sha256": "bd87d3fd9ce5e9f1e544afa9fd1ccfdb8019aa851fe078230651d3396e53dac0"
+        },
+        {
+          "path": "migrations/20260828000000_drop-history-count-trigger.sql",
+          "sha256": "32e1fb40e219bd975ae440a468a113a28d3757c801422253e86ebc5eddcaf447"
+        }
+      ],
+      "notes": "sqlx migrations of the Atuin sync server. PostgreSQL version from the postgres:14 image in k8s/atuin.yaml.",
+      "native": {
+        "detail": "35 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "dittofeed",
+      "kind": "ddl",
+      "origin": "drizzle",
+      "source": "https://github.com/dittofeed/dittofeed/tree/91277939a9afcee797ab2562025f6b02d823b00c/packages/backend-lib",
+      "revision": "91277939a9afcee797ab2562025f6b02d823b00c",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "15",
+      "files": [
+        {
+          "path": "drizzle/0000_lethal_trish_tilby.sql",
+          "sha256": "412fb119b379a4d609f8946d3a85d1b429d98e12e6dbadde41dbb03ae0a85f4c"
+        },
+        {
+          "path": "drizzle/0001_brave_randall.sql",
+          "sha256": "e0405f68b6deafb8029d023526260f1d28d380a91ad12c216eaedc3189d6ebec"
+        },
+        {
+          "path": "drizzle/0002_spicy_inertia.sql",
+          "sha256": "424bc45b7277b1535b2cc6a79c9fa217d3f85bb272a6e92473182d0a4cf0dac1"
+        },
+        {
+          "path": "drizzle/0003_hesitant_lionheart.sql",
+          "sha256": "5c43425466af045af4d9e9be87290a126f551e9435a39afbafdafd01f9373aa0"
+        },
+        {
+          "path": "drizzle/0004_mighty_madame_web.sql",
+          "sha256": "73e39c1be049fdb2d095c9f7812f82ddd581cec15ce1cc1e58803a68976952ea"
+        },
+        {
+          "path": "drizzle/0005_equal_raza.sql",
+          "sha256": "a6dcb765a3d609a0b89ac10aefe3756a7ae1f2d30e00741b5bec5a524659357c"
+        },
+        {
+          "path": "drizzle/0006_talented_mattie_franklin.sql",
+          "sha256": "c6ed833fce4d011e42e09a1cc66b5eee402d6f072aeb16b1f89b47291a083d98"
+        },
+        {
+          "path": "drizzle/0007_mysterious_norman_osborn.sql",
+          "sha256": "99d35cd844bd1eb64f24f5ee1dc32283aefd2c3658251c2a0c44ed5c43389f8d"
+        },
+        {
+          "path": "drizzle/0008_huge_toad_men.sql",
+          "sha256": "7f227e5022d92407a2b9ba7daae8a6ea37c6ab7e3ce86c77685fc591c5bfd5dc"
+        },
+        {
+          "path": "drizzle/0009_daily_romulus.sql",
+          "sha256": "51b6b7eae591e8233fef88f9bb61748afc1128c2f90696f6b277887c90a6559a"
+        },
+        {
+          "path": "drizzle/0010_subscription_management_template.sql",
+          "sha256": "5f04a7d493aa38ec17ec5f992824acfb55072eb2178ba044e4f4c830792fb14c"
+        }
+      ],
+      "notes": "Drizzle migrations, in drizzle/meta/_journal.json order. PostgreSQL version from the postgres:15 image in docker-compose.yaml.",
+      "native": {
+        "detail": "193 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "harbor",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://github.com/goharbor/harbor/tree/3cc8b5c161d34de16b27c17d1b2fc4bc5a7a046f/make/migrations/postgresql",
+      "revision": "3cc8b5c161d34de16b27c17d1b2fc4bc5a7a046f",
+      "license": "Apache-2.0",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "15",
+      "files": [
+        {
+          "path": "0001_initial_schema.up.sql",
+          "sha256": "fd8d8c82179036bc7eda5d7a88486f3e561193a07cebf8eaae4e32e23159f0f0"
+        },
+        {
+          "path": "0002_1.7.0_schema.up.sql",
+          "sha256": "8da629ef0a74e86dcda48e4bde3e62ae9fa660240577edb234393d1f70d08502"
+        },
+        {
+          "path": "0003_add_replication_op_uuid.up.sql",
+          "sha256": "614ed6ede2c0b438b4e4ca2a7af8d7b8394b5348031b60298c0ec00aa4f9b8d7"
+        },
+        {
+          "path": "0004_1.8.0_schema.up.sql",
+          "sha256": "cee9a66580f6dc646c43cad754d273f047f4b3566f49e8db760962ba3404be9e"
+        },
+        {
+          "path": "0005_1.8.2_schema.up.sql",
+          "sha256": "f1c1331d22465ea82e3009ee3f2f950db85b19cf8e8dd3b6b140ed172a1e4382"
+        },
+        {
+          "path": "0010_1.9.0_schema.up.sql",
+          "sha256": "0839ef47aa66fb044110319036933eb840722838d5706636f2d565ff9dc58908"
+        },
+        {
+          "path": "0011_1.9.1_schema.up.sql",
+          "sha256": "0fdc84d7075e326e8c0a962a70f5e813a52dbd7a810a5809da9d537b6b82c472"
+        },
+        {
+          "path": "0012_1.9.4_schema.up.sql",
+          "sha256": "451ee55b0be27ce1ff624b7f20b41efa5da128b920b72b28213b80a724f8d259"
+        },
+        {
+          "path": "0015_1.10.0_schema.up.sql",
+          "sha256": "e832d09672fa2f5614d719ae542761e6dfe3f9bb858a8b00a7d26c43dae70a67"
+        },
+        {
+          "path": "0030_2.0.0_schema.up.sql",
+          "sha256": "33f7193915c898bb3abdaccb8f9377423f36868ab97a1ca667d6150b4ef63be5"
+        },
+        {
+          "path": "0031_2.0.3_schema.up.sql",
+          "sha256": "bd83a98b24f0f938347396d25d426ddff9761827a2ea9ee8018327e170bd00bc"
+        },
+        {
+          "path": "0040_2.1.0_schema.up.sql",
+          "sha256": "8e856a984e819689d204325e43b4ba67bd507d23c5747ac8f3c341d20d85d765"
+        },
+        {
+          "path": "0041_2.1.4_schema.up.sql",
+          "sha256": "709f24df0308bfd144b2db2761571820d4a7cc832277e3bfbb26e81415401e13"
+        },
+        {
+          "path": "0050_2.2.0_schema.up.sql",
+          "sha256": "a2fbd53416c18f8e613c92fab85c99f13008444bf7a1bbbbd2a4e57c1e26d712"
+        },
+        {
+          "path": "0051_2.2.1_schema.up.sql",
+          "sha256": "45bd8bbd9ac0a513c9ec4168926a616c550641153ccd2fadc4a0b9b32ab6810f"
+        },
+        {
+          "path": "0052_2.2.2_schema.up.sql",
+          "sha256": "1c509ba5204df9ebcab95e70d6f753d11a4b60733333201d63913e6cd27c387b"
+        },
+        {
+          "path": "0053_2.2.3_schema.up.sql",
+          "sha256": "631b2283458837802333efc44b2575dcbd35f4d9241f9ce33fd9c9556b9fbb54"
+        },
+        {
+          "path": "0060_2.3.0_schema.up.sql",
+          "sha256": "f6bc6ba0b3549adc15548738c383298c3d20229efe9f32fa1e23c9e29e8ae6ce"
+        },
+        {
+          "path": "0061_2.3.4_schema.up.sql",
+          "sha256": "c1f6fad2a3f4fc5b86cd239a8ef61f4ba33e67fbb7f2f1afce342f3f8eefda55"
+        },
+        {
+          "path": "0070_2.4.0_schema.up.sql",
+          "sha256": "f3f33e52eed64f499716813852ead19a778e6a3a597929f1173d6358ce487009"
+        },
+        {
+          "path": "0071_2.4.2_schema.up.sql",
+          "sha256": "6c40c0737e697d5dea4ad7a7a4571db37cb23792d1dc92ceafd7fc58c85ad120"
+        },
+        {
+          "path": "0080_2.5.0_schema.up.sql",
+          "sha256": "b3c69b3209056fd4b23878f980a57eef2c2e536a4dc3e8fd4ed8cf68f1423e97"
+        },
+        {
+          "path": "0081_2.5.2_schema.up.sql",
+          "sha256": "82b5fdaef6daeef3a45116a2b4d111bc676b99c1818490e600eac3d53aabbe7c"
+        },
+        {
+          "path": "0082_2.5.3_schema.up.sql",
+          "sha256": "750596aeac6747fa93478f341bd2780f5a10ec7c86d87fdbea4f50d3cc4bde19"
+        },
+        {
+          "path": "0090_2.6.0_schema.up.sql",
+          "sha256": "9ec501a51ffa362feb9d861116d25fb8b20faa89a706bea6d5ec7fef6b1377af"
+        },
+        {
+          "path": "0091_2.6.2_schema.up.sql",
+          "sha256": "ff86bf847b67142c487fd92be08036de9beb2c9c7cae4d2152442d776c8618fc"
+        },
+        {
+          "path": "0100_2.7.0_schema.up.sql",
+          "sha256": "79ceb13dc7a12467f5b478d22b16f88fcfa45d112c45aa7c497b4c0069a40706"
+        },
+        {
+          "path": "0110_2.8.0_schema.up.sql",
+          "sha256": "6da49ea9884001b230723f6278554c41cdf7a01c0f217afd466b36ac03f60bb2"
+        },
+        {
+          "path": "0111_2.8.1_schema.up.sql",
+          "sha256": "f18f7da6ada18f605bec3b425a54a13d141035cdb2fb798fd8bcf840b44a6732"
+        },
+        {
+          "path": "0120_2.9.0_schema.up.sql",
+          "sha256": "3d9631bce39da80c3bda780606abc6e39878038b3766a182169b050cc1192838"
+        },
+        {
+          "path": "0130_2.10.0_schema.up.sql",
+          "sha256": "d5184cb3531d38e233b152d4f07b6c74a13eae3339ad19b2bde3f82f9d764464"
+        },
+        {
+          "path": "0140_2.11.0_schema.up.sql",
+          "sha256": "c687f6b5a151436e6a4305bc27f8d3b43cd8d8429c1bb54eb02d71832906061b"
+        },
+        {
+          "path": "0150_2.12.0_schema.up.sql",
+          "sha256": "afa861d2bf21590b1c578c84804881e2a80e6143e33c3c5bd4aad4e677bd5a95"
+        },
+        {
+          "path": "0160_2.13.0_schema.up.sql",
+          "sha256": "fe1b9835c61684f9b7c0282bbc800f1849abd01637a9d497b43943043391d8a4"
+        },
+        {
+          "path": "0170_2.14.0_schema.up.sql",
+          "sha256": "7c155fd15c7af0b83d790e0ec7a085f405bb462aec1495501cddf97c8c2a3d69"
+        },
+        {
+          "path": "0171_2.14.1_schema.up.sql",
+          "sha256": "af231f10789502dba904d284bdac63f6b9bfac9834179a848ffc0d19b856782c"
+        },
+        {
+          "path": "0180_2.15.0_schema.up.sql",
+          "sha256": "945ae56cc0d83c8fd5aaa14ed7caa28786ae8f7c9109cc464578917675fcc214"
+        },
+        {
+          "path": "0181_2.15.3_schema.up.sql",
+          "sha256": "2ab1f709f7f5442c1f3aa7e5a2d2164eeedb0cf84089c5f2d05a515de62153bf"
+        },
+        {
+          "path": "0190_2.16.0_schema.up.sql",
+          "sha256": "0ccc3259774c99435b0184f60c5ef04494972d95f10ed4d52fbd5fcbcabc6d1e"
+        }
+      ],
+      "notes": "golang-migrate up migrations. PostgreSQL version from postgresql15-server in make/photon/db/Dockerfile.base. Natively invalid: 0030_2.0.0_schema.up.sql alters schema_migrations, the bookkeeping table that golang-migrate creates, which no migration creates.",
+      "native": {
+        "detail": "harbor/0030_2.0.0_schema.up.sql:22:1: relation \"schema_migrations\" does not exist",
+        "server": "18.7",
+        "status": "invalid"
+      }
+    },
+    {
+      "id": "hatchet",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://github.com/hatchet-dev/hatchet/tree/3581544d592950d899c724e97bb464f85b8d08aa/sql/schema",
+      "revision": "3581544d592950d899c724e97bb464f85b8d08aa",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "15",
+      "files": [
+        {
+          "path": "v0.sql",
+          "sha256": "f5e9d1c74a1331142434076e7800f194467b9b1201204224e4dc94d65f7c3239"
+        },
+        {
+          "path": "v1-core.sql",
+          "sha256": "d992c3c331587d8f57fdb1a2c8731648349837aaca60ffd1c544421220f5004a"
+        },
+        {
+          "path": "v1-olap.sql",
+          "sha256": "fb64a629a7adf278ae23408d8dbc95955999b501002c80f0305e958bda65d95e"
+        }
+      ],
+      "notes": "Hand-written schema files (sql/schema); pg-stubs.sql, sqlc stub views of catalog tables, is excluded. PostgreSQL version from the postgres:15.6 image in docker-compose.yml.",
+      "native": {
+        "detail": "637 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "hoppscotch",
+      "kind": "ddl",
+      "origin": "prisma",
+      "source": "https://github.com/hoppscotch/hoppscotch/tree/f690151d3f262c97305f87ddf141c6c39699b21e/packages/hoppscotch-backend/prisma",
+      "revision": "f690151d3f262c97305f87ddf141c6c39699b21e",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "15",
+      "files": [
+        {
+          "path": "migrations/20230406064219_init/migration.sql",
+          "sha256": "55ac866ba995f82fd03bcb3ade3a0b28b26b3de7d18c418a19594fb4f5633523"
+        },
+        {
+          "path": "migrations/20231106120154_embeds_addition/migration.sql",
+          "sha256": "98a3cc16a994d12f112c7a0d30bc7ba7d0c4806a98371e39edf11b774b362a02"
+        },
+        {
+          "path": "migrations/20231124104640_infra_config/migration.sql",
+          "sha256": "86e3efdc2c3d86bd754801ea96a33f6f992bc81c294132672dc0009815711fb4"
+        },
+        {
+          "path": "migrations/20231130082054_collection_headers/migration.sql",
+          "sha256": "c20d3151e3111caf7e83441056c78a4770b9e22c77c22aec718703eddca88dab"
+        },
+        {
+          "path": "migrations/20240226053141_full_text_search_additions/migration.sql",
+          "sha256": "4c29ad8a60a07312deac52de92ff51a3cbbe4972ea3d06fc27b2024b6aa5ed2c"
+        },
+        {
+          "path": "migrations/20240519093155_add_last_logged_on_to_user/migration.sql",
+          "sha256": "340491af5a7caab0c5a7f0fa6e1966e2b026589e7c51ac6a9102edf34f924ba9"
+        },
+        {
+          "path": "migrations/20240520091033_personal_access_tokens/migration.sql",
+          "sha256": "0ff7cde8735d39081ea6cb7bb625a4acdcb7e4dfdd3b977e22ba686ccaaaae95"
+        },
+        {
+          "path": "migrations/20240621062554_user_last_active_on/migration.sql",
+          "sha256": "b43a1b3d03336f405900feb86c6b2fae5e0bb743bb434bc99f15f645e9458da3"
+        },
+        {
+          "path": "migrations/20240725043411_infra_config_encryption/migration.sql",
+          "sha256": "9416fb2bc23f404b24d2a9ea7296a269bea8cdff97382d60dd81a5de477a453f"
+        },
+        {
+          "path": "migrations/20240726121956_infra_token/migration.sql",
+          "sha256": "7f2ff872e813178024ddf5a9bbca112c4b6f6a1a2aca48428db555f0353f6cf1"
+        },
+        {
+          "path": "migrations/20241118054346_infra_config_sync_with_env_file/migration.sql",
+          "sha256": "bec713baec10b342ee9fc6a590a295bae308036285a118775a810b59bebd58e0"
+        },
+        {
+          "path": "migrations/20250306054346_team_access_role_enum/migration.sql",
+          "sha256": "4fc34cef40e5fd86e96947a9a8609e4b7b656ca2ef47001537e0fa68e25770f9"
+        },
+        {
+          "path": "migrations/20250725154928_timestamp_with_timezone/migration.sql",
+          "sha256": "98c67b06a988ad92dedd0ea97c3eef399da83921d0f36e2ef743645657ed94df"
+        },
+        {
+          "path": "migrations/20250818154928_fix_order_index/migration.sql",
+          "sha256": "3b41698ac0e263b7eb6e4bad39ffa3e04f05933858d2bf194c41ae14afb81c84"
+        },
+        {
+          "path": "migrations/20250822044741_order_index_unique_constraint/migration.sql",
+          "sha256": "6139f910c12c46481f251d4b6acfabc612fa60702285322137b8db493ace9539"
+        },
+        {
+          "path": "migrations/20251016080714_mock_server/migration.sql",
+          "sha256": "25f8b113f9782304506af5598ed1932315f6d4261e7161ef239122c4b4706e9e"
+        },
+        {
+          "path": "migrations/20251110141554_api_doc/migration.sql",
+          "sha256": "17b3bccdaf7521d5a9bc22b70e97fcb8696b9d3d3a2df0c5265dd149bce65f61"
+        },
+        {
+          "path": "migrations/20251202154928_fix_order_index/migration.sql",
+          "sha256": "32818349a8c83039ee4ab9ed09927ebd92d8656777e5be2a6c56c64201586daa"
+        },
+        {
+          "path": "migrations/20251203202452_cascade_delete/migration.sql",
+          "sha256": "c89c7b7909c321c2bcd54da8f4873d714ac9655820aea69ae15f2f761e769948"
+        },
+        {
+          "path": "migrations/20251207122817_add_slug_to_published_docs/migration.sql",
+          "sha256": "f8020a42a37e8b0d28ca3fc279e1ea13e05485dd523f421cb190e93dd7716502"
+        },
+        {
+          "path": "migrations/20260209063744_published_doc_environment/migration.sql",
+          "sha256": "27235f307deea96f097b50cf4d74bea9e67c72173743ca5e402ce89c4641e649"
+        },
+        {
+          "path": "migrations/20260713090000_mock_server_gql_examples/migration.sql",
+          "sha256": "31cbd11a3db6cbaf285f2ef90fa8d659e166a97fd2622e2ca843bd6888052392"
+        }
+      ],
+      "notes": "Prisma migrations of the backend. PostgreSQL version from the postgres:15 image in docker-compose.yml.",
+      "native": {
+        "detail": "125 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "nextjs-saas-starter",
+      "kind": "ddl",
+      "origin": "drizzle",
+      "source": "https://github.com/nextjs/saas-starter/tree/6e33e58b1e553a41fe22e6b941a7229a002de361/lib/db",
+      "revision": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "16",
+      "files": [
+        {
+          "path": "migrations/0000_soft_the_anarchist.sql",
+          "sha256": "5a710a65173f1c510ebe80d425fbaa0696bdc850f77be850e3bff22e5bcc5ebb"
+        }
+      ],
+      "notes": "Drizzle migration. PostgreSQL version from the postgres:16.4-alpine image in lib/db/setup.ts.",
+      "native": {
+        "detail": "11 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "temporal",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://github.com/temporalio/temporal/tree/873017418f37729b74e6d939f1d77a385914b82d/schema/postgresql/v12/temporal",
+      "revision": "873017418f37729b74e6d939f1d77a385914b82d",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "12",
+      "files": [
+        {
+          "path": "schema.sql",
+          "sha256": "1b0d5e8f40a26fce3e355802ebffc9fe917b121b7af095784135bb5eb8873fa6"
+        }
+      ],
+      "notes": "Hand-written full schema of the Temporal persistence store (schema/postgresql/v12).",
+      "native": {
+        "detail": "43 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "temporal-visibility",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://github.com/temporalio/temporal/tree/873017418f37729b74e6d939f1d77a385914b82d/schema/postgresql/v12/visibility",
+      "revision": "873017418f37729b74e6d939f1d77a385914b82d",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "12",
+      "files": [
+        {
+          "path": "schema.sql",
+          "sha256": "000455001e39eb43893ca79e8fd48be337ba9b0d625c4e4122c59769b3187c82"
+        }
+      ],
+      "notes": "Hand-written full schema of the Temporal visibility store (schema/postgresql/v12), loaded into its own database upstream.",
+      "native": {
+        "detail": "79 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "umami",
+      "kind": "ddl",
+      "origin": "prisma",
+      "source": "https://github.com/umami-software/umami/tree/dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a/prisma",
+      "revision": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "15",
+      "files": [
+        {
+          "path": "migrations/01_init/migration.sql",
+          "sha256": "65f0f9ee4a3b432e7fa917795033254887497a849d95acf7d9cb4ff24b45f98f"
+        },
+        {
+          "path": "migrations/02_report_schema_session_data/migration.sql",
+          "sha256": "4cc3c14482cb8700574cbdbdb478a93ccd1cabb0aeed37dfffb77a80278ce575"
+        },
+        {
+          "path": "migrations/03_metric_performance_index/migration.sql",
+          "sha256": "baf86a7adc077bc46ea646d86aabc5f613aeb311e63894366979a18f6a9ca48c"
+        },
+        {
+          "path": "migrations/04_team_redesign/migration.sql",
+          "sha256": "eb0e4ae2ef5204bc67ddb248358a402cd3bd88567d710f808f16c5124e5fd9cb"
+        },
+        {
+          "path": "migrations/05_add_visit_id/migration.sql",
+          "sha256": "12e5b277e41da871b0768118937cef221c4d4f9c3206b719fffba86324df7a11"
+        },
+        {
+          "path": "migrations/06_session_data/migration.sql",
+          "sha256": "fcd8585d077229bb2a16ae4705a79a5bc31cf6cbca089de99f4b1c19cb0a0a17"
+        },
+        {
+          "path": "migrations/07_add_tag/migration.sql",
+          "sha256": "c38c9605d759b3b00f94076c929b6081d7dbd01a25d2955909fc8d1a6e3276b4"
+        },
+        {
+          "path": "migrations/08_add_utm_clid/migration.sql",
+          "sha256": "ad640f709cd22434c088d577a2cf124c275fe3dc53ca249a542ae05af66b07b6"
+        },
+        {
+          "path": "migrations/09_update_hostname_region/migration.sql",
+          "sha256": "e94d9993b17ac5c330ae3f872fd5869fb8095a3f3a7d31d2aaade73dc45fbe9c"
+        },
+        {
+          "path": "migrations/10_add_distinct_id/migration.sql",
+          "sha256": "6ece5066ccec715ca8a07b65eafde7f96d110c0638b2d2187398fd1a79770ff6"
+        },
+        {
+          "path": "migrations/11_add_segment/migration.sql",
+          "sha256": "e7421573e8b15f8a5c3e0928f1564ab43b3855d7c6634a36d87ece68196900e5"
+        },
+        {
+          "path": "migrations/12_update_report_parameter/migration.sql",
+          "sha256": "f74b307b6e62c8457f32c4bae0beb99e26eb384467755912714abdfeae9e09af"
+        },
+        {
+          "path": "migrations/13_add_revenue/migration.sql",
+          "sha256": "53180616f450ac033a60143ff9b7c3656205947809c7979a51991922e7f326ad"
+        },
+        {
+          "path": "migrations/14_add_link_and_pixel/migration.sql",
+          "sha256": "2017fc23cad1365fa62fe1c18b70c631eb6a119a902f88672ffad63f90d80f3d"
+        },
+        {
+          "path": "migrations/15_add_share/migration.sql",
+          "sha256": "11e97bd1bd36611c473ca7f518a8c8c1e66fba5b2798e72db224f7e20477eb74"
+        },
+        {
+          "path": "migrations/16_boards/migration.sql",
+          "sha256": "5cef1484333ad14bcbbc3e1b2262601d3274a072d9656fb422530d112f98b447"
+        },
+        {
+          "path": "migrations/17_remove_duplicate_key/migration.sql",
+          "sha256": "19ef24e157ab33d7a34b13d06c5ffc2eca95ae4f668c1ccbbe219e48a09d13b1"
+        },
+        {
+          "path": "migrations/18_add_performance/migration.sql",
+          "sha256": "4ab4d1d954adfd3e65a327797b8fa2a528aa4377cbe03e2bd79b1d1c33c3b6ae"
+        },
+        {
+          "path": "migrations/19_add_session_replay/migration.sql",
+          "sha256": "d0b6047a369c8aa04813fb06ac012c731777a9f3d602d491119f47e57aa2ec09"
+        },
+        {
+          "path": "migrations/20_add_heatmap/migration.sql",
+          "sha256": "a52c3ae18fcfd73a49e5eaf445f701f0a6978abc96b8a0009aa27b100501663b"
+        },
+        {
+          "path": "migrations/21_add_session_link/migration.sql",
+          "sha256": "10b4a7ba0b04bc14703b85787f66dfc6a83cd70abf80bcd528c83966c1effa7c"
+        },
+        {
+          "path": "migrations/22_add_2fa/migration.sql",
+          "sha256": "e1e8a160496540e0b2fd28610a92f8b0a1b3e4fc1c857ca1d7f890e3667571b4"
+        },
+        {
+          "path": "migrations/23_update_session_data/migration.sql",
+          "sha256": "5fc778b82bb34c3c04d78061e66d7036c3c51d0c506f5279f3c1cfc99f24f694"
+        },
+        {
+          "path": "migrations/24_lowercase_username/migration.sql",
+          "sha256": "857c15672654ed5691a104aa1197e761718cbe75de0024c54d813ea19737bdba"
+        },
+        {
+          "path": "migrations/25_add_annotation/migration.sql",
+          "sha256": "6da67237e4d1516853a84997ebe9ecfd65fc38187d0561d98a836c437085187d"
+        },
+        {
+          "path": "migrations/26_add_api_key/migration.sql",
+          "sha256": "08463808a2c091e2662e1cfae4c6736b3a3fa7c6931abe5fac32cef4b21954e9"
+        },
+        {
+          "path": "migrations/27_add_error_tracking/migration.sql",
+          "sha256": "c5436ee94d82f67b7ccdf01da32ce0c10eb694e58cf29853cb12afa0c3dd075d"
+        }
+      ],
+      "notes": "Prisma migrations. PostgreSQL version from the postgres:15-alpine image in docker-compose.yml.",
+      "native": {
+        "detail": "216 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "vercel-ai-chatbot",
+      "kind": "ddl",
+      "origin": "drizzle",
+      "source": "https://github.com/vercel/ai-chatbot/tree/a8989b522fa3672a2ae52f053105e40993b36ca1/lib/db",
+      "revision": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "license": "Apache-2.0",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "unspecified",
+      "files": [
+        {
+          "path": "migrations/0000_initial.sql",
+          "sha256": "e4fae1018fc8f510c293e7d1ea0bc9006f7d4f95f6715a7f015c121bd0051825"
+        }
+      ],
+      "notes": "Drizzle migration.",
+      "native": {
+        "detail": "7 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    }
+  ]
 }

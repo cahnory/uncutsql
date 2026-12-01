@@ -148,6 +148,38 @@ const createForm = (words: readonly string[]): Form => {
   return schemaForm(`CREATE ${kind}`);
 };
 
+/**
+ * The action of `ALTER COLUMN`, without the operands that follow it: `TYPE varchar(10)` is
+ * `TYPE`, `SET DATA TYPE text` is `SET DATA TYPE`, `SET NOT NULL` keeps its three keywords.
+ */
+const alterColumnAction = (rest: readonly string[]): string => {
+  const [first, second] = rest;
+  if (first === "TYPE") {
+    return "TYPE";
+  }
+  if (first === "SET" && second === "DATA") {
+    return "SET DATA TYPE";
+  }
+  if ((first === "SET" || first === "DROP") && second === "NOT") {
+    return `${first} NOT NULL`;
+  }
+  return rest.slice(0, 2).filter(isKeyword).join(" ");
+};
+
+/** Statements keyed by their first keyword alone: data changes, `DO` blocks, transaction control. */
+const firstKeywordStatements = new Set([
+  "BEGIN",
+  "COMMIT",
+  "DELETE",
+  "DO",
+  "END",
+  "INSERT",
+  "ROLLBACK",
+  "TRUNCATE",
+  "UPDATE",
+  "WITH",
+]);
+
 const alterTableForm = (words: readonly string[], kind: string, at: number): Form => {
   let i = at;
   for (const optional of ["IF", "EXISTS", "ONLY"]) {
@@ -170,8 +202,7 @@ const alterTableForm = (words: readonly string[], kind: string, at: number): For
       j++;
     }
     j = skipName(words, j);
-    const rest = words.slice(j, j + 2).filter(isKeyword);
-    return schemaForm(`${prefix} ALTER COLUMN … ${rest.join(" ")}`.trimEnd());
+    return schemaForm(`${prefix} ALTER COLUMN … ${alterColumnAction(words.slice(j))}`.trimEnd());
   }
   if (action === "ADD") {
     const next = words[i + 1];
@@ -243,7 +274,9 @@ export const keywordForm = (statement: Pick<SplitStatement, "kind" | "text">): F
       return schemaForm("SELECT");
     }
     default:
-      return schemaForm(`other: ${words.slice(0, 2).join(" ")}`.trimEnd());
+      return first !== undefined && firstKeywordStatements.has(first)
+        ? schemaForm(first)
+        : schemaForm(`other: ${words.slice(0, 2).join(" ")}`.trimEnd());
   }
 };
 

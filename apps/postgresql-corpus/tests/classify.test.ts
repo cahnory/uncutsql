@@ -52,6 +52,34 @@ test("classifies rejected statements by leading keywords", () => {
   }
 });
 
+// Regression: on the corpus, these keys carried a table, CTE or type name and split one form
+// into many (`other: UPDATE ARTIFACT`, `ALTER COLUMN … TYPE VARCHAR`).
+test("keys data statements and column actions without their operands", () => {
+  const cases: [string, string][] = [
+    ["UPDATE artifact SET size = 0;", "UPDATE"],
+    ['UPDATE "Session" SET x = 1;', "UPDATE"],
+    ["WITH ordered AS (SELECT 1) UPDATE t SET x = 1;", "WITH"],
+    ["INSERT INTO t VALUES (1);", "INSERT"],
+    ["DELETE FROM t;", "DELETE"],
+    ["DO $$ BEGIN NULL; END $$;", "DO"],
+    ["DO LANGUAGE plpgsql $$ BEGIN NULL; END $$;", "DO"],
+    ["BEGIN;", "BEGIN"],
+    ["COMMIT;", "COMMIT"],
+    ["ALTER TABLE t ALTER COLUMN c TYPE varchar(10);", "ALTER TABLE … ALTER COLUMN … TYPE"],
+    ['ALTER TABLE t ALTER COLUMN "c" TYPE "x";', "ALTER TABLE … ALTER COLUMN … TYPE"],
+    [
+      "ALTER TABLE t ALTER COLUMN c SET DATA TYPE text;",
+      "ALTER TABLE … ALTER COLUMN … SET DATA TYPE",
+    ],
+    ["ALTER TABLE t ALTER COLUMN c SET NOT NULL;", "ALTER TABLE … ALTER COLUMN … SET NOT NULL"],
+    ["ALTER TABLE t ALTER c DROP NOT NULL;", "ALTER TABLE … ALTER COLUMN … DROP NOT NULL"],
+    ["ALTER TABLE t ALTER COLUMN c DROP DEFAULT;", "ALTER TABLE … ALTER COLUMN … DROP DEFAULT"],
+  ];
+  for (const [text, key] of cases) {
+    assert.deepEqual(keywordForm(sql(text)), { category: "schema", key }, text);
+  }
+});
+
 test("falls back to the first two keywords for an unknown statement", () => {
   assert.deepEqual(keywordForm(sql("VACUUM ANALYZE t;")), {
     category: "schema",

@@ -35,6 +35,21 @@ Each entry is validated at load; an error names the entry (or its index when the
 | `native`          | Optional `{ status, server, detail? }` written by `--native` (see [Native mode](#native-mode)); shown in the report, `not checked` when absent.                 |
 | `notes`           | Optional string.                                                                                                                                                |
 
+## Corpus sources
+
+`ddl` entries (PGA-01-3), each copied byte-for-byte from upstream at the commit in its `revision`. Migration histories are one entry, in application order (lexical file order, which is the order of each tool; Drizzle's matches `meta/_journal.json`).
+
+| Origin                   | Entries                                                                |
+| ------------------------ | ---------------------------------------------------------------------- |
+| Hand-written application | `atuin-server`, `harbor`, `hatchet`, `temporal`, `temporal-visibility` |
+| Prisma                   | `hoppscotch`, `umami`                                                  |
+| Drizzle                  | `dittofeed`, `nextjs-saas-starter`, `vercel-ai-chatbot`                |
+
+Gaps and excluded sources:
+
+- Django and TypeORM: no entry. Django migrations are Python operations and TypeORM migrations are TypeScript with SQL in string literals; no permissively licensed project was found that commits their SQL text as files.
+- Sources not used: `supabase/auth` (Go template placeholders such as `{{ index .Options "Namespace" }}` in the SQL), `graphile/worker` (psql-style `:GRAPHILE_WORKER_SCHEMA` variables), `supabase/storage` (`DO` blocks create cluster-wide roles during a native load), `langfuse/langfuse` (mixed license), `prisma/prisma-examples` (sample applications, not real schemas).
+
 ## License policy
 
 - Permissive licenses only: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, CC0-1.0, Unlicense. The manifest validation rejects any other `license`.
@@ -78,7 +93,7 @@ Tests: `tests/native-scan.test.ts` covers role and extension scanning, status ma
 ## Form keys
 
 - When the parse error message contains `(<what> is not supported)` (the dialect's `unsupported` messages), the key is `<what>` with whitespace collapsed and a leading `a`, `an` or `the` removed, for example `three-part name`.
-- Otherwise the leading keywords decide: `CREATE <kind>` (modifiers such as `OR REPLACE`, `UNIQUE`, `TEMP`, `CONSTRAINT` are dropped), `CREATE TYPE … AS ENUM|RANGE|(composite)`, `ALTER TABLE … ADD CONSTRAINT|ADD COLUMN|ADD <constraint keyword>`, `ALTER TABLE … ALTER COLUMN … <next two keywords>`, `ALTER TABLE … <first two keywords>`, `ALTER SEQUENCE … OWNED BY`, `ALTER <kind>`, `DROP <kind>`, `COMMENT ON`, `SELECT`.
+- Otherwise the leading keywords decide: `CREATE <kind>` (modifiers such as `OR REPLACE`, `UNIQUE`, `TEMP`, `CONSTRAINT` are dropped), `CREATE TYPE … AS ENUM|RANGE|(composite)`, `ALTER TABLE … ADD CONSTRAINT|ADD COLUMN|ADD <constraint keyword>`, `ALTER TABLE … ALTER COLUMN … TYPE|SET DATA TYPE|SET NOT NULL|DROP NOT NULL|<next two keywords>`, `ALTER TABLE … <first two keywords>`, `ALTER SEQUENCE … OWNED BY`, `ALTER <kind>`, `DROP <kind>`, `COMMENT ON`, `SELECT`, and the first keyword alone for `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `WITH`, `DO`, `BEGIN`, `COMMIT`, `END` and `ROLLBACK` (so table, CTE and type names never enter a key).
 - Environment forms (category `environment`): `SET`, `RESET`, `SELECT pg_catalog.set_config`, `ALTER <kind> … OWNER TO`, `ALTER DEFAULT PRIVILEGES`, `GRANT`, `REVOKE` and `psql meta-command`. They take precedence over unsupported-clause names and are listed in their own report table, never dropped.
 - Anything else is `other: <first two keywords>`.
 
