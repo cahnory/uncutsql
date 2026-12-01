@@ -90,9 +90,12 @@ const column = (value: unknown, path: string) => {
 };
 const index = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["key", "name", "unique", "terms", "where"], path);
+  fields(item, ["key", "name", "unique", "terms", "where", "options"], path);
   text(item.key, `${path}.key`);
   text(item.name, `${path}.name`);
+  if (Object.hasOwn(item, "options")) {
+    properties(item.options, `${path}.options`);
+  }
   if (typeof item.unique !== "boolean") {
     fail(`${path}.unique`, "a boolean");
   }

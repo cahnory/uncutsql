@@ -44,3 +44,10 @@ Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinn
 
 - Slices: PGA-08-2, -3, -4, -7, -9 and -10 (files listed in Decision 7). Later planning must add two MySQL/MariaDB second-consumer slices (`mysql:using`, view characteristics) before PGA-08 closes. Indexes on materialized views are an optional third.
 - No coverage change: corpus acceptance stays at the PGA-01 baseline.
+
+## PGA-08-2 — Core index field
+
+`DatabaseIndex` gains the optional `options` map of ADR 0019 Decision 2. `decodeDatabaseSchema` validates it with `properties()`, `IndexChanged` compares `options ?? {}`, and `validateDatabase` and the lock `formatVersion` (2) are unchanged. A SQLite model JSON written before the field decodes and diffs unchanged (`libs/core/tests/diff.test.ts`).
+
+- Refusals: SQLite `indexesFromDatabaseSchema`, MySQL/MariaDB and DuckDB `indexSyntax`, and PostgreSQL `indexSyntax` (every key, until PGA-08-3) refuse a non-empty map with `Index <name> of <table> has option <key>, which <dialect> cannot write`. `fromDatabaseSchema`, `planMigration` and PostgreSQL's canonical form all reach these writers; each dialect's `tests/index-options.test.ts` covers both paths. The round-trip checks of MySQL, DuckDB and PostgreSQL `fromDatabaseSchema` treat `options: {}` as absent.
+- No coverage change: PostgreSQL parsing is unchanged, so corpus acceptance stays at the PGA-01 baseline.

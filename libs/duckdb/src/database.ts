@@ -307,12 +307,22 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
-    schemaValueEqual(
-      model.tables as unknown as SchemaValue,
-      restored.tables as unknown as SchemaValue,
-    )
+    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable))
   );
 };
+
+// ADR 0019: an absent index options map and `{}` are the same value.
+const comparable = (table: DatabaseTable): SchemaValue =>
+  (table.indexes === undefined
+    ? table
+    : {
+        ...table,
+        indexes: table.indexes.map(({ options, ...index }) =>
+          options === undefined || Object.keys(options).length === 0
+            ? index
+            : { ...index, options },
+        ),
+      }) as unknown as SchemaValue;
 
 const schemaDocument = document(schema, trivia);
 

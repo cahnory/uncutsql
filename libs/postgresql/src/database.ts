@@ -300,9 +300,19 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * index list is the same as none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
+  // ADR 0019: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
-    return (indexes?.length ? table : rest) as unknown as SchemaValue;
+    return (indexes?.length
+      ? {
+          ...rest,
+          indexes: indexes.map(({ options, ...index }) =>
+            options === undefined || Object.keys(options).length === 0
+              ? index
+              : { ...index, options },
+          ),
+        }
+      : rest) as unknown as SchemaValue;
   };
   const before = model.namespaces ?? [];
   const after = restored.namespaces ?? [];

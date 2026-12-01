@@ -300,7 +300,8 @@ export const compareTable = (
     } else if (
       old.unique !== index.unique ||
       !schemaValueEqual(old.terms, index.terms) ||
-      !schemaValueEqual(old.where, index.where)
+      !schemaValueEqual(old.where, index.where) ||
+      !schemaValueEqual(old.options ?? {}, index.options ?? {})
     ) {
       changes.push({ _tag: "IndexChanged", after: index, before: old });
     }

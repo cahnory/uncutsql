@@ -14,6 +14,12 @@ fold case. Types and constraint properties use serializable structured values.
 Namespaced option keys retain dialect features without hardcoding their meaning.
 Object property order is ignored, while array order remains significant.
 
+`DatabaseIndex.options` (ADR 0019 Decision 2) has the contract of `DatabaseTable.options`
+but is optional: an absent map and `{}` are the same value, writers omit it when empty, and
+`IndexChanged` compares `options ?? {}`. Models, snapshots and CLI locks without it decode,
+validate and diff as before; an older CLI rejects a lock that has it as an unknown field.
+Each dialect writer refuses, naming the index and key, every option it cannot write.
+
 ```ts
 import { resolveMigrationDecisions, planDatabaseMigration } from "@uncutsql/core";
 

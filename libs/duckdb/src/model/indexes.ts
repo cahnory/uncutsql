@@ -85,6 +85,18 @@ export const indexSyntax = (
         );
       }
       const name = index["name"];
+      const options = index["options"];
+      if (options !== undefined) {
+        if (!isRecord(options)) {
+          return yield* refuse(`Index ${name} of ${label} has malformed options`);
+        }
+        const [option] = Object.keys(options).sort();
+        if (option !== undefined) {
+          return yield* refuse(
+            `Index ${name} of ${label} has option ${option}, which DuckDB cannot write`,
+          );
+        }
+      }
       if (index["where"] !== null) {
         return yield* refuse(`Index ${name} of ${label}: DuckDB has no partial indexes`);
       }

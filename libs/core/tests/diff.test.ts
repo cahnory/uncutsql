@@ -99,6 +99,41 @@ test("structured types, constraints and dialect extensions compare by value rath
   }
 });
 
+test("index options compare by value, with an absent map equal to an empty one", () => {
+  const index = { key: "i", name: "i", terms: [{ column: "id" }], unique: false, where: null };
+  const withIndex = (options?: { readonly [key: string]: string }): DatabaseTable => ({
+    ...table("t"),
+    indexes: [options === undefined ? index : { ...index, options }],
+  });
+  assert.deepEqual(diff(database(withIndex()), database(withIndex({}))), { changes: [] });
+  assert.deepEqual(diff(database(withIndex({})), database(withIndex())), { changes: [] });
+  for (const [before, after] of [
+    [withIndex(), withIndex({ "vendor:method": "m" })],
+    [withIndex({ "vendor:method": "m" }), withIndex({ "vendor:method": "n" })],
+    [withIndex({ "vendor:method": "m" }), withIndex({})],
+  ] as const) {
+    const result = diff(database(before), database(after)).changes[0]!;
+    assert.equal(result._tag, "TableChanged");
+    if (result._tag === "TableChanged") {
+      assert.deepEqual(result.changes, [
+        { _tag: "IndexChanged", after: after.indexes![0], before: before.indexes![0] },
+      ]);
+    }
+  }
+});
+
+test("an existing SQLite model JSON without index options decodes and diffs unchanged", () => {
+  // `toDatabaseSchema` output of the SQLite dialect before ADR 0019, kept verbatim.
+  const json =
+    '{"tables":[{"identity":{"catalog":"main","name":"users"},"name":"users","indexes":[{"key":"users_email","name":"users_email","terms":[{"expression":{"kind":"ColumnReference","parts":["email"]}}],"unique":true,"where":{"kind":"BinaryExpression","left":{"kind":"ColumnReference","parts":["email"]},"operator":"!=","right":{"kind":"NumericLiteral","value":"1"}}}],"columns":[{"constraints":[{"kind":"PrimaryKey","properties":{}}],"dataType":"INTEGER","key":"id","name":"id"},{"constraints":[{"kind":"NotNull","properties":{}}],"dataType":"TEXT","key":"email","name":"email"}],"constraints":[],"options":{"sqlite:STRICT":true}}]}';
+  const model = Effect.runSync(decodeDatabaseSchema(JSON.parse(json)));
+  assert.equal(JSON.stringify(model), json);
+  assert.ok(model.tables[0]!.indexes!.every((index) => !Object.hasOwn(index, "options")));
+  assert.deepEqual(diff(model, JSON.parse(json)), { changes: [] });
+  const changed = diff(model, { tables: [{ ...model.tables[0]!, indexes: [] }] });
+  assert.equal(changed.changes[0]!._tag, "TableChanged");
+});
+
 test("core detects column fields, ordering and ordered constraints", () => {
   const before = {
     ...table("t", [column("a"), column("b")]),

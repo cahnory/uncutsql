@@ -30,6 +30,11 @@ export interface DatabaseColumn {
 export interface DatabaseIndex {
   readonly key: string;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific index features without teaching core their meaning.
+   * Absent and `{}` are the same value; writers omit the field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   readonly terms: readonly SchemaValue[];
   readonly unique: boolean;
   readonly where: SchemaValue;

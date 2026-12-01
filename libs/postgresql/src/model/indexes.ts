@@ -89,6 +89,19 @@ export const indexSyntax = (
         `${label} is unsupported by PostgreSQL: it needs a key equal to its name, a unique flag, terms and a where value`,
       );
     }
+    const options: unknown = index.options;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
+      }
+      // No index option is written yet (PGA-08-3 adds postgresql:method and postgresql:include).
+      const [option] = Object.keys(options).sort();
+      if (option !== undefined) {
+        return yield* refuse(
+          `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,
+        );
+      }
+    }
     const terms = yield* Effect.forEach(index.terms, (term) => termSyntax(label, term));
     return {
       _tag: "CreateIndex" as const,

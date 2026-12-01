@@ -342,6 +342,17 @@ export const indexSyntax = (
 ): Effect.Effect<IndexElement | UniqueElement, EncodeError> =>
   Effect.gen(function* () {
     const label = `Index ${String(isRecord(index) ? index.name : index)} of ${table}`;
+    const options: unknown = isRecord(index) ? index.options : undefined;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`${label} has malformed options`);
+      }
+      const [option] = Object.keys(options).sort();
+      if (option !== undefined) {
+        // Invariant 2: an option this subset cannot write is refused, never dropped.
+        return yield* refuse(`${label} has option ${option}, which the subset cannot write`);
+      }
+    }
     if (
       !isRecord(index) ||
       typeof index.name !== "string" ||
@@ -349,7 +360,7 @@ export const indexSyntax = (
       typeof index.unique !== "boolean" ||
       index.where !== null ||
       !Array.isArray(index.terms) ||
-      !only(index, ["key", "name", "terms", "unique", "where"])
+      !only(index, ["key", "name", "options", "terms", "unique", "where"])
     ) {
       return yield* refuse(
         `${label} is unsupported by the subset: it needs a key equal to its folded name, a unique flag, key parts and a null where`,
