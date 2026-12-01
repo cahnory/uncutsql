@@ -66,7 +66,7 @@ Done: `declarationAt` in `@uncutsql/core`; hover provider in `apps/vscode`, chec
 
 ### ED-03 — Project diagnostics
 
-Done: project diagnostics in `apps/vscode` (see [DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#project-diagnostics)), checked on both fixtures.
+Done: project diagnostics in `apps/vscode` ([DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#project-diagnostics)), checked on both fixtures.
 
 - [x] Report a warning on each foreign key reference whose key matches no declaration in the project, naming the missing table or column. It is a warning, not an error: SQLite accepts dangling foreign keys, and migrations remain the authority.
 - [x] Report an error on each declaration of a table or column whose key is declared more than once in the project, with related information pointing to the other declarations.
