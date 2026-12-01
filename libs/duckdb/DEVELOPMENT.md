@@ -48,8 +48,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       and the schema subset is complete. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-11-closure-of-the-schema-subset).
 
-The lowering and the driver (DIA-14-12) and semantic resolution (DIA-14-13) are follow-up ADRs
-and are not on this checklist.
+Migration lowering, the `dialect` record and `@uncutsql/duckdb-driver` are designed in
+[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its slices are not on this
+checklist yet. Semantic resolution (DIA-14-13) is a follow-up ADR.
 
 ## Trivia
 
