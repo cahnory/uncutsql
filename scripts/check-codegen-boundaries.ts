@@ -16,6 +16,8 @@ const boundaries = {
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
+  libsql: ["codec", "conformance", "core", "sqlite"],
+  "libsql-driver": ["conformance", "core", "libsql", "sqlite", "sqlite-driver"],
   mariadb: ["codec", "conformance", "core", "mysql"],
   "mariadb-driver": ["conformance", "core", "mariadb", "mysql-driver"],
   mysql: ["codec", "conformance", "core"],
@@ -109,13 +111,13 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
         errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
       }
-      // PostgreSQL, MySQL, MariaDB, DuckDB and D1 dialect sources and every conformance source
-      // stay driver-free; only a dialect's native test harness may use a database client.
+      // PostgreSQL, MySQL, MariaDB, DuckDB, D1 and libSQL dialect sources and every conformance
+      // source stay driver-free; only a dialect's native test harness may use a database client.
       if (
-        ((["postgresql", "mysql", "mariadb", "duckdb", "d1"].includes(owner) &&
+        ((["postgresql", "mysql", "mariadb", "duckdb", "d1", "libsql"].includes(owner) &&
           source.startsWith("src" + sep)) ||
           owner === "conformance") &&
-        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite|@duckdb\/[^/]+|duckdb|miniflare|wrangler)(\/|$)/.test(
+        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite|@duckdb\/[^/]+|duckdb|miniflare|wrangler|libsql|@libsql\/[^/]+)(\/|$)/.test(
           item.fileName,
         )
       ) {
@@ -130,7 +132,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
 }
 // Base packages never name their derivative: any file under their src/ and tests/, fixtures
 // included, whatever its extension. MySQL does not know MariaDB (ADR 0012, Decision 5), and SQLite
-// does not know D1 or its tooling (ADR 0016, Decision 7).
+// does not know D1 or its tooling (ADR 0016, Decision 7), libSQL or Turso (ADR 0017, Decision 7).
 const derivatives = [
   { name: "MariaDB", owners: ["mysql", "mysql-driver"], pattern: /mariadb/i },
   {
@@ -138,6 +140,7 @@ const derivatives = [
     owners: ["sqlite", "sqlite-driver"],
     pattern: /\bd1\b|cloudflare|miniflare|wrangler/i,
   },
+  { name: "libSQL or Turso", owners: ["sqlite", "sqlite-driver"], pattern: /libsql|turso/i },
 ];
 for (const { name, owners, pattern } of derivatives) {
   for (const owner of owners) {

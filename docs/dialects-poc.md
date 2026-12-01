@@ -2516,3 +2516,14 @@ Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id
 Within the slice budget (+2,500 instantiations, +10 % check time). No "excessively deep" or "possibly infinite" error. Of the test cost, about 370 comes from existing tests (each derived grammar infers one more parameter) and about 650 from the new tests.
 
 **Rejected test form.** Asserting `Equal` on whole option arrays (`TableOptionWords<FooOption>`, `CreateTable<TableDefinition, FooOption>`) and on the whole derived grammar type brought the slice to +5,615. Relating two arrays of a new element type structurally instantiates every `ReadonlyArray` method, about 1,800 instantiations for one assertion. The tests compare element types through `OptionOf` instead.
+
+### DIA-13-3: libSQL grammar
+
+[ADR 0017](adr-0017-libsql-target.md) slice 1, part 2 (Decisions 3 and 7).
+
+- `@uncutsql/libsql` exports `libsqlGrammar()` and `grammar`, built by `sqliteGrammar({ columnConstraints, primaryExpressions, tableOptions })`. `tableOptions` appends `RANDOM ROWID`; `primaryExpressions` wraps `NumericLiteral` (no `_`) and `RaiseExpression` (string-literal message only); `columnConstraints` wraps `Default` for bare and signed literals, which do not go through the expression. Each wrapper uses `transformEffect`, built per read to place a committed parse error at the form's start; the encoder refuses the same values. Messages name libSQL 0.9.30 (SQLite 3.45.1).
+- SQLite's rule corpus moved, unchanged, from `libs/sqlite/tests/conformance.test.ts` to `tests/conformance/rules.ts`, exported as `sqliteCorpus` and `extend` through `@uncutsql/sqlite/conformance`, so the libSQL corpus extends it instead of copying it.
+- `libs/libsql/tests` (131 tests): `grammarConformance("libSQL", …)` over SQLite's corpus plus libSQL inputs for table options, numeric literals, `RAISE` and `DEFAULT`; `captureIsolation` of SQLite's `schema` output over its schema corpus and the libSQL inputs (SQLite still refuses `RANDOM ROWID` and reads `1_000` and `RAISE` expressions); `assertIndependent` over `grammar`, a second `libsqlGrammar()` and SQLite's `grammar`; parser tests of `RANDOM ROWID` and of each refusal (committed, offset, message, encoder).
+- `scripts/check-codegen-boundaries.ts`: the `libsql` and `libsql-driver` edges, `libsql` among the driver-free dialect sources with `libsql` and `@libsql/*` in the driver pattern, and a `/libsql|turso/i` gate over `libs/sqlite` and `libs/sqlite-driver` `src/` and `tests/`.
+
+**Type cost.** `libs/libsql`, `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` (src and tests): 69,844 instantiations, 30,425 types, check time 0.63 s. `libs/sqlite` source is unchanged.

@@ -4,6 +4,9 @@ import { globSync, readFileSync } from "node:fs";
 
 import type { SchemaFixture } from "@uncutsql/conformance";
 
+/** The rule corpus of the SQLite grammar, and the helper that adds a grammar's own inputs. */
+export { extend, sqliteCorpus } from "./rules.ts";
+
 const read = (base: URL, prefix: string): readonly SchemaFixture[] =>
   globSync("*.sql", { cwd: base })
     .toSorted()
