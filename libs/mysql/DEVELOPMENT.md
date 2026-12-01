@@ -146,6 +146,9 @@ Family hooks follow the slices of [ADR 0012](../../docs/adr-0012-mariadb-target.
 - [x] 4. DIA-11-5, the `lexicon`, `typeNames`, `castTypes` and `keyParts` hooks, and
       server-neutral grammar messages, below
       ([record](../../docs/dialects-poc.md#dia-11-5-grammar-hooks-and-neutral-messages)).
+- [x] 5. DIA-11-9, model profile (slice 6, part 1): `mysqlModel(profile)` with the `charsets`,
+      `constraintNameScope` and `usableKeyPart` fields, and server-neutral model messages, below
+      ([record](../../docs/dialects-poc.md#dia-11-9-model-profile)).
 
 ## Grammar hooks
 
@@ -285,6 +288,57 @@ Messages are unchanged.
 
 `@uncutsql/mysql-driver`'s script splitter keeps its own copies of the two comment messages; the
 driver-hook slice rewords them.
+
+## Model profile
+
+`mysqlModel(profile?)` (`src/database.ts`) returns `{ toDatabaseSchema, fromDatabaseSchema }`
+under a `ModelProfile` (`src/model/profile.ts`, ADR 0012 Decision 4). Each field given replaces
+the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabaseSchema` are
+`mysqlModel()`'s, with unchanged signatures. Instances share no state.
+
+| Field                 | Type                                                               | MySQL's value                                                                                                       |
+| --------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `charsets`            | `CharsetTable`: `{ collations, defaults }`                         | `mysqlCharsets`: `collationCharsets` and `defaultCollations` of `model/charsets.ts`                                 |
+| `constraintNameScope` | `ConstraintNameScope`: `{ names(table), scope(identity), within }` | Named `CHECK` and `FOREIGN KEY` constraints (column checks included), scoped per database, `within: "its database"` |
+| `usableKeyPart`       | `UsableKeyPart`: `(term: { column, length?, order? }) => boolean`  | No length and no `order` (`DESC`)                                                                                   |
+
+- **`charsets`.** `collations` maps each collation to its charset and `defaults` each charset
+  to its default collation; the key order of `defaults` is the order of messages' charset lists.
+  A collation is taken as written, so a derived table lists an alias as its own collation; the
+  only canonicalization is the shared `utf8` → `utf8mb3`. `charsetRules(table)` builds the
+  resolution functions; the module-level `resolveCharsetPair`, `optionsCharsetPair`,
+  `isCanonicalPair` and friends are `mysqlCharsetRules`.
+- **`constraintNameScope`.** `toDatabaseSchema` reports `DuplicateConstraintName` when two names
+  of `names(table)`, folded, have equal `scope(identity)`, within a table or across tables. The
+  message ends `is already used in <within> by a CHECK or FOREIGN KEY`. A per-table scope that
+  counts a foreign key's `index` name is a `names` function plus `scope: tableKey`.
+- **`usableKeyPart`.** The only parameter of index naming (`model/indexes.ts`): whether a column
+  term counts when a key covers a foreign key's generated key. `tableIndexes`, `withIndex`,
+  `checkFormDependence` and `supportIndexes` take it; `supportIndexes(table, usable?)` keeps
+  MySQL's rule by default, so the lowering is unchanged.
+
+Internal signatures: `tableModel` takes the `ModelRules` (the profile with its charset rules
+built); `toDataType`, `optionsPair`, `columnSyntax`, `tableSyntax` and `namespaceStatement` take
+optional `CharsetRules`, MySQL's by default (the semantic resolver and the lowering still use
+the default until their slices). `tests/model-hooks.test.ts` derives each field neutrally.
+
+**Changed messages (DIA-11-9).** Model messages that name MySQL now name the subset or the
+server. The charset lists come from the table, so MySQL's wording is unchanged.
+
+| Where                                | Before                                                                        | After                                                                                   |
+| ------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `database.ts` (`fromDatabaseSchema`) | A MySQL database model declares its namespaces                                | A database model of the subset declares its namespaces                                  |
+| `database.ts` (`fromDatabaseSchema`) | Database model contains triggers, which the MySQL model does not support      | Database model contains triggers, which the subset does not support                     |
+| `database.ts` (`fromDatabaseSchema`) | Invalid MySQL constraint, expression or name in database model                | Invalid constraint, expression or name in database model                                |
+| `database.ts` (`fromDatabaseSchema`) | Database model contains values that MySQL does not represent as given         | Database model contains values that the server does not represent as given              |
+| `model/tables.ts`                    | … has options unsupported by MySQL: only …                                    | … has options unsupported by the subset: only …                                         |
+| `model/tables.ts`                    | Database model contains a table identity unsupported by MySQL: …              | Database model contains a table identity unsupported by the subset: …                   |
+| `model/namespaces.ts`                | Database model contains a namespace identity unsupported by MySQL: …          | Database model contains a namespace identity unsupported by the subset: …               |
+| `model/views.ts`                     | Database model contains a view identity unsupported by MySQL: …               | Database model contains a view identity unsupported by the subset: …                    |
+| `model/views.ts`                     | … has a column list unsupported by MySQL / … has a query unsupported by MySQL | … has a column list unsupported by the subset / … has a query unsupported by the subset |
+| `model/constraints.ts`               | … constraint unsupported by MySQL (column and table)                          | … constraint unsupported by the subset                                                  |
+| `model/constraints.ts`               | … has a key part unsupported by MySQL                                         | … has a key part unsupported by the subset                                              |
+| `model/constraints.ts`               | … is unsupported by MySQL: it needs a key equal to its folded name, …         | … is unsupported by the subset: it needs a key equal to its folded name, …              |
 
 ## Dialect record
 

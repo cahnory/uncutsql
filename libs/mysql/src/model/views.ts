@@ -66,7 +66,7 @@ export const viewSyntax = (
       identity.name !== view.name
     ) {
       return yield* refuse(
-        "Database model contains a view identity unsupported by MySQL: no catalog, an optional database and a name equal to the view name",
+        "Database model contains a view identity unsupported by the subset: no catalog, an optional database and a name equal to the view name",
       );
     }
     const database = identity.schema as string | undefined;
@@ -80,10 +80,10 @@ export const viewSyntax = (
         view.columns.length === 0 ||
         view.columns.some((column) => typeof column !== "string"))
     ) {
-      return yield* refuse(`${label} has a column list unsupported by MySQL`);
+      return yield* refuse(`${label} has a column list unsupported by the subset`);
     }
     if (!isRecord(view.query) || view.query["_tag"] !== "Query") {
-      return yield* refuse(`${label} has a query unsupported by MySQL`);
+      return yield* refuse(`${label} has a query unsupported by the subset`);
     }
     return {
       _tag: "CreateView" as const,

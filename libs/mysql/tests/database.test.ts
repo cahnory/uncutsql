@@ -561,7 +561,7 @@ test("fromDatabaseSchema refuses values MySQL cannot represent", () => {
   refused({ tables: [] }, /declares its namespaces/);
   refused(
     { ...base, views: [{ identity: { name: "v" }, name: "v", query: null }] },
-    /query unsupported by MySQL/,
+    /query unsupported by the subset/,
   );
   refused(
     { ...base, namespaces: [{ ...namespace!, identity: { catalog: "c", name: "d" } }] },
@@ -579,7 +579,10 @@ test("fromDatabaseSchema refuses values MySQL cannot represent", () => {
     },
     /system database/,
   );
-  refused(withTable({ options: { "mysql:engine": "MyISAM" } }), /options unsupported by MySQL/);
+  refused(
+    withTable({ options: { "mysql:engine": "MyISAM" } }),
+    /options unsupported by the subset/,
+  );
   refused(
     withTable({ options: { "mysql:charset": "latin1", "mysql:collation": "utf8mb4_bin" } }),
     /canonical and consistent/,

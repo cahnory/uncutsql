@@ -170,7 +170,7 @@ export const columnAttributeSyntax = (
   const properties = isRecord(item) && isRecord(item.properties) ? item.properties : undefined;
   const invalid = () =>
     refuse(
-      `Column ${column} has a ${isRecord(item) ? String(item.kind) : "malformed"} constraint unsupported by MySQL`,
+      `Column ${column} has a ${isRecord(item) ? String(item.kind) : "malformed"} constraint unsupported by the subset`,
     );
   if (properties === undefined) {
     return invalid();
@@ -246,7 +246,7 @@ export const keyPartSyntax = (
       (isRecord(part["expression"]) && only(part, ["expression", "order"]))
     )
   ) {
-    return refuse(`${label} has a key part unsupported by MySQL`);
+    return refuse(`${label} has a key part unsupported by the subset`);
   }
   const order = part["order"] === "DESC" ? { order: "DESC" as const } : {};
   return Effect.succeed(
@@ -269,7 +269,7 @@ export const tableConstraintSyntax = (
     const properties = isRecord(item) && isRecord(item.properties) ? item.properties : undefined;
     const invalid = () =>
       refuse(
-        `Table ${table} has a ${isRecord(item) ? String(item.kind) : "malformed"} constraint unsupported by MySQL`,
+        `Table ${table} has a ${isRecord(item) ? String(item.kind) : "malformed"} constraint unsupported by the subset`,
       );
     if (properties === undefined) {
       return yield* invalid();
@@ -352,7 +352,7 @@ export const indexSyntax = (
       !only(index, ["key", "name", "terms", "unique", "where"])
     ) {
       return yield* refuse(
-        `${label} is unsupported by MySQL: it needs a key equal to its folded name, a unique flag, key parts and a null where`,
+        `${label} is unsupported by the subset: it needs a key equal to its folded name, a unique flag, key parts and a null where`,
       );
     }
     const keyParts = yield* Effect.forEach(index.terms, (part) => keyPartSyntax(label, part));

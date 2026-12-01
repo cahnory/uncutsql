@@ -5,6 +5,8 @@ import type { KeyPart } from "../codecs/create-table/types.ts";
 import { indexModel, keyPartColumns, keyPartModel } from "./constraints.ts";
 import { relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
+import { mysqlUsableKeyPart } from "./profile.ts";
+import type { ColumnTerm, UsableKeyPart } from "./profile.ts";
 import type { Report } from "./tables.ts";
 
 /*
@@ -48,17 +50,16 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * The leading usable terms of a key part list, folded: plain columns with no length and without
- * `DESC`, since InnoDB uses neither a prefix nor a `DESC` column for a foreign key.
+ * The leading usable terms of a key part list, folded: columns that `usable` accepts (MySQL's
+ * rule: no length and no `DESC`).
  */
-const usableColumns = (terms: readonly SchemaValue[]): readonly string[] => {
+const usableColumns = (terms: readonly SchemaValue[], usable: UsableKeyPart): readonly string[] => {
   const columns: string[] = [];
   for (const term of terms) {
     if (
       !isRecord(term) ||
       typeof term["column"] !== "string" ||
-      term["length"] !== undefined ||
-      term["order"] !== undefined
+      !usable(term as unknown as ColumnTerm)
     ) {
       break;
     }
@@ -74,8 +75,11 @@ const startsWith = (prefix: readonly string[], columns: readonly string[]): bool
   columns.every((column, i) => prefix[i] === column);
 
 /** Whether a key with these model terms covers the folded columns (ADR 0010 fact 5). */
-export const covers = (terms: readonly SchemaValue[], columns: readonly string[]): boolean =>
-  startsWith(usableColumns(terms), columns);
+export const covers = (
+  terms: readonly SchemaValue[],
+  columns: readonly string[],
+  usable: UsableKeyPart,
+): boolean => startsWith(usableColumns(terms, usable), columns);
 
 /**
  * The candidates the server keeps, in order: none covered by one of `keys`, by a candidate with
@@ -84,11 +88,12 @@ export const covers = (terms: readonly SchemaValue[], columns: readonly string[]
 const surviving = <T extends { readonly columns: readonly string[] }>(
   candidates: readonly T[],
   keys: readonly (readonly SchemaValue[])[],
+  usable: UsableKeyPart,
 ): readonly T[] =>
   candidates.filter(
     (item, i) =>
       item.columns.length > 0 &&
-      !keys.some((terms) => covers(terms, item.columns)) &&
+      !keys.some((terms) => covers(terms, item.columns, usable)) &&
       !candidates.some((other, j) =>
         other.columns.length === item.columns.length
           ? j > i && startsWith(other.columns, item.columns)
@@ -148,7 +153,8 @@ export interface TableKeys {
  * generated key at its position. Generated keys covered by the primary key (`primaryTerms`), a
  * table key or another generated key are dropped. The others take part in naming: an unnamed key
  * takes the first free derived name, and a declared name that an earlier key holds, or
- * `PRIMARY`, is reported. `spelling` gives a column's declared name.
+ * `PRIMARY`, is reported. `spelling` gives a column's declared name; `usable` is the profile's
+ * key-part rule.
  */
 export const tableIndexes = (
   keys: readonly (DeclaredKey | GeneratedKey)[],
@@ -156,15 +162,17 @@ export const tableIndexes = (
   label: string,
   report: Report,
   spelling: (column: string) => string,
+  usable: UsableKeyPart,
 ): TableKeys => {
   const terms = new Map(
     keys.flatMap((key) => (isGenerated(key) ? [] : [[key, key.parts.map(keyPartModel)] as const])),
   );
   const survivors = new Set(
-    surviving(keys.filter(isGenerated), [
-      ...(primaryTerms === undefined ? [] : [primaryTerms]),
-      ...terms.values(),
-    ]),
+    surviving(
+      keys.filter(isGenerated),
+      [...(primaryTerms === undefined ? [] : [primaryTerms]), ...terms.values()],
+      usable,
+    ),
   );
   const taken = new Set([primary]);
   const indexes: DatabaseIndex[] = [];
@@ -205,11 +213,12 @@ export const withIndex = (
   live: readonly LiveKey[],
   statement: CreateIndex,
   report: Report,
+  usable: UsableKeyPart,
 ): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `table ${relationLabel(table.identity)}`;
   const existing = table.indexes ?? [];
   const index = indexModel(statement.name, statement.unique, statement.keyParts);
-  const remaining = live.filter((key) => !covers(index.terms, key.columns));
+  const remaining = live.filter((key) => !covers(index.terms, key.columns, usable));
   const used = new Set([
     ...existing.map((item) => item.key),
     ...remaining.map((key) => foldKey(key.name)),
@@ -239,9 +248,13 @@ const stringList = (value: SchemaValue | undefined): readonly string[] =>
  * covers it. Survivors are named in foreign-key order: the constraint name, else the `index`
  * name, else the first column as the column definition spells it, with `_2`, `_3`, … while the
  * primary key, a model index or an earlier survivor holds the name. Each is a non-unique
- * ascending `KEY` on the foreign key's columns.
+ * ascending `KEY` on the foreign key's columns. `usable` is the key-part rule, MySQL's by
+ * default.
  */
-export const supportIndexes = (table: DatabaseTable): readonly DatabaseIndex[] => {
+export const supportIndexes = (
+  table: DatabaseTable,
+  usable: UsableKeyPart = mysqlUsableKeyPart,
+): readonly DatabaseIndex[] => {
   const candidates = table.constraints.flatMap((item) => {
     if (item.kind !== "ForeignKey") {
       return [];
@@ -266,7 +279,7 @@ export const supportIndexes = (table: DatabaseTable): readonly DatabaseIndex[] =
   ];
   const spellings = new Map(table.columns.map((column) => [column.key, column.name]));
   const taken = new Set([primary, ...(table.indexes ?? []).map((index) => foldKey(index.name))]);
-  return surviving(candidates, covering).map((item) => {
+  return surviving(candidates, covering, usable).map((item) => {
     const name = item.name ?? freeName(spellings.get(item.columns[0]!) ?? item.columns[0]!, taken);
     taken.add(foldKey(name));
     return {
@@ -288,8 +301,9 @@ export const checkFormDependence = (
   table: DatabaseTable,
   live: readonly LiveKey[],
   report: Report,
+  usable: UsableKeyPart,
 ): void => {
-  const expected = supportIndexes(table).map((index) => ({
+  const expected = supportIndexes(table, usable).map((index) => ({
     columns: keyPartColumns(index.terms),
     name: index.name,
   }));

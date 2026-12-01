@@ -19,8 +19,8 @@ import type {
 } from "../codecs/create-table/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { inheritCharset, isCanonicalPair, optionsCharsetPair } from "./charsets.ts";
-import type { CharsetPair } from "./charsets.ts";
+import { inheritCharset, mysqlCharsetRules } from "./charsets.ts";
+import type { CharsetPair, CharsetRules } from "./charsets.ts";
 import {
   checkModel,
   columnAttributeModel,
@@ -37,6 +37,7 @@ import { charsetOption, charsetOptions, collationOption, relationLabel } from ".
 import { tableIndexes } from "./indexes.ts";
 import type { DeclaredKey, GeneratedKey, LiveKey } from "./indexes.ts";
 import { foldKey } from "./names.ts";
+import type { ModelRules } from "./profile.ts";
 
 export type Report = (code: string, message: string, column?: string) => void;
 
@@ -47,16 +48,17 @@ const singleAttributes = new Set(["AutoIncrement", "Default", "Generated", "OnUp
  * The model of a `CREATE TABLE`, with the diagnostics of its columns, keys and charsets, and the
  * foreign keys' generated keys the server holds after it (`live`). The table's charset pair is
  * its own options' or else `inherited`, its database's; a string column without its own pair
- * takes the table's.
+ * takes the table's. `rules` are the model profile's.
  */
 export const tableModel = (
   statement: CreateTable,
   identity: TableIdentity,
   inherited: CharsetPair | undefined,
   report: Report,
+  rules: ModelRules,
 ): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `Table ${relationLabel(identity)}`;
-  const own = optionsCharsetPair(statement.options);
+  const own = rules.charsets.optionsCharsetPair(statement.options);
   if (Result.isFailure(own)) {
     report("InvalidCharset", `${label}: ${own.failure.message}`);
   }
@@ -77,7 +79,7 @@ export const tableModel = (
   };
   const columnModel = (element: ColumnDefinition) => {
     const key = foldKey(element.name);
-    const dataType = toDataType(element.type);
+    const dataType = toDataType(element.type, rules.charsets);
     if (Result.isFailure(dataType)) {
       report("InvalidDataType", `Column ${element.name}: ${dataType.failure.message}`, key);
     }
@@ -173,6 +175,7 @@ export const tableModel = (
     `table ${relationLabel(identity)}`,
     report,
     (column) => spellings.get(foldKey(column)) ?? column,
+    rules.usableKeyPart,
   );
   // Every referenced column must exist; primary-key columns are NOT NULL.
   const declared = new Set(columns.map((column) => column.key));
@@ -263,17 +266,18 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The canonical pair of a model's charset options, or a refusal. */
+/** The canonical pair of a model's charset options under `charsets`, or a refusal. */
 export const optionsPair = (
   owner: string,
   options: unknown,
+  charsets: CharsetRules = mysqlCharsetRules,
 ): Effect.Effect<CharsetPair | undefined, EncodeError> => {
   if (
     !isRecord(options) ||
     Object.keys(options).some((key) => key !== charsetOption && key !== collationOption)
   ) {
     return refuse(
-      `${owner} has options unsupported by MySQL: only ${charsetOption} and ${collationOption}`,
+      `${owner} has options unsupported by the subset: only ${charsetOption} and ${collationOption}`,
     );
   }
   const charset = options[charsetOption];
@@ -281,16 +285,17 @@ export const optionsPair = (
   if (charset === undefined && collation === undefined) {
     return Effect.succeed(undefined);
   }
-  return isCanonicalPair(charset, collation)
+  return charsets.isCanonicalPair(charset, collation)
     ? Effect.succeed({ charset: charset as string, collation: collation as string })
     : refuse(
-        `${owner} needs both ${charsetOption} and ${collationOption}, canonical and consistent, with a charset among utf8mb4, utf8mb3, latin1 and ascii`,
+        `${owner} needs both ${charsetOption} and ${collationOption}, canonical and consistent, with a charset among ${charsets.supported("and")}`,
       );
 };
 
-/** The column definition of a column model. */
+/** The column definition of a column model; `charsets` checks its pair. */
 export const columnSyntax = (
   column: DatabaseColumn,
+  charsets: CharsetRules = mysqlCharsetRules,
 ): Effect.Effect<ColumnDefinition, EncodeError> =>
   Effect.gen(function* () {
     if (
@@ -307,7 +312,7 @@ export const columnSyntax = (
     const { charset, collation } = type.success;
     if (
       (charset !== undefined || collation !== undefined) &&
-      !isCanonicalPair(charset, collation)
+      !charsets.isCanonicalPair(charset, collation)
     ) {
       return yield* refuse(
         `Column ${column.name} has an unsupported charset or collation: both are needed, canonical and consistent`,
@@ -325,11 +330,13 @@ export const columnSyntax = (
 /**
  * The `CREATE TABLE` of a table model, qualified by its database when it has one, with both
  * `CHARACTER SET` and `COLLATE` when the model has them. A catalog, an undeclared database,
- * unknown options or values the subset cannot write fail with `EncodeError`.
+ * unknown options or values the subset cannot write fail with `EncodeError`. `charsets` checks
+ * the charset pairs, MySQL's table by default.
  */
 export const tableSyntax = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
+  charsets: CharsetRules = mysqlCharsetRules,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
     const identity = isRecord(table) && isRecord(table.identity) ? table.identity : undefined;
@@ -341,7 +348,7 @@ export const tableSyntax = (
       typeof table.name !== "string"
     ) {
       return yield* refuse(
-        "Database model contains a table identity unsupported by MySQL: no catalog, an optional database and a name equal to the table name",
+        "Database model contains a table identity unsupported by the subset: no catalog, an optional database and a name equal to the table name",
       );
     }
     const label = relationLabel(identity);
@@ -350,14 +357,16 @@ export const tableSyntax = (
         `Table ${label} is in database ${identity.schema}, which the model does not declare`,
       );
     }
-    const pair = yield* optionsPair(`Table ${label}`, table.options);
+    const pair = yield* optionsPair(`Table ${label}`, table.options, charsets);
     if (!Array.isArray(table.columns) || !Array.isArray(table.constraints)) {
       return yield* refuse(`Table ${label} has malformed columns or constraints`);
     }
     if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
       return yield* refuse(`Table ${label} has malformed indexes`);
     }
-    const columns = yield* Effect.forEach(table.columns, columnSyntax);
+    const columns = yield* Effect.forEach(table.columns, (column) =>
+      columnSyntax(column, charsets),
+    );
     const constraints = yield* Effect.forEach(table.constraints, (item) =>
       tableConstraintSyntax(label, item),
     );

@@ -19,13 +19,14 @@ import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { optionsCharsetPair } from "./model/charsets.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { modelRules, mysqlModelProfile } from "./model/profile.ts";
+import type { ModelProfile, ModelRules } from "./model/profile.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
 import { queryRelations, viewModel, viewsInDependencyOrder, viewSyntax } from "./model/views.ts";
 
@@ -35,15 +36,33 @@ type Side = DiffDiagnostic["side"];
 const relationCaseKey = (identity: TableIdentity): string =>
   JSON.stringify([identity.schema ?? null, caseKey(identity.name)]);
 
-/** The named constraints (`CHECK`, `FOREIGN KEY`) of a table, column checks included. */
-const constraintNamesOf = (table: DatabaseTable): readonly string[] =>
-  [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].flatMap(
-    (item) =>
-      (item.kind === "Check" || item.kind === "ForeignKey") &&
-      typeof item.properties["name"] === "string"
-        ? [item.properties["name"]]
-        : [],
-  );
+/** The two directions of a model profile (ADR 0012 Decision 4). */
+export interface MysqlModel {
+  /** Writes a model back as statements, under the same profile. */
+  readonly fromDatabaseSchema: (
+    model: DatabaseSchema,
+  ) => Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError>;
+  /**
+   * Maps a schema document to the shared model (ADR 0009 Decisions 3, 5 and 6), under the
+   * profile's charset table, constraint-name scope and key-part rule.
+   */
+  readonly toDatabaseSchema: (
+    statements: readonly Statement[],
+    side?: Side,
+  ) => Effect.Effect<DatabaseSchema, SchemaDiffError>;
+}
+
+/**
+ * The model of a profile: each field given replaces MySQL's (`mysqlModelProfile`). The exported
+ * `toDatabaseSchema` and `fromDatabaseSchema` are `mysqlModel()`'s. Instances share no state.
+ */
+export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
+  const rules = modelRules({ ...mysqlModelProfile, ...profile });
+  return {
+    fromDatabaseSchema: (model) => fromSchema(rules, model),
+    toDatabaseSchema: (statements, side) => toSchema(rules, statements, side),
+  };
+};
 
 /**
  * Maps a MySQL schema document to the shared model (ADR 0009 Decisions 3, 5 and 6). A database
@@ -58,7 +77,8 @@ const constraintNamesOf = (table: DatabaseTable): readonly string[] =>
  * only by case, are reported, since their meaning depends on `lower_case_table_names`. It fails
  * with a `SchemaDiffError` listing every diagnostic.
  */
-export const toDatabaseSchema = (
+const toSchema = (
+  rules: ModelRules,
   statements: readonly Statement[],
   side: Side = "after",
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
@@ -111,7 +131,7 @@ export const toDatabaseSchema = (
           `Database ${statement.name} is a system database (${systemDatabases.join(", ")}) and cannot be declared`,
         );
       }
-      const resolved = optionsCharsetPair(statement.options);
+      const resolved = rules.charsets.optionsCharsetPair(statement.options);
       if (Result.isFailure(resolved)) {
         report(
           identity,
@@ -163,7 +183,7 @@ export const toDatabaseSchema = (
       }
       const inherited =
         statement.database === undefined ? undefined : namespaces.get(statement.database)?.pair;
-      const { live, table } = tableModel(statement, identity, inherited, local);
+      const { live, table } = tableModel(statement, identity, inherited, local, rules);
       // Foreign-key targets: declared databases, and the declared spelling of known tables.
       for (const item of table.constraints) {
         if (item.kind !== "ForeignKey") {
@@ -196,9 +216,12 @@ export const toDatabaseSchema = (
           );
         }
       }
-      // Named CHECK and FOREIGN KEY constraints share one name space per database.
-      const names = constraintNamesOf(table).map((name) => ({
-        key: JSON.stringify([identity.schema ?? null, foldKey(name)]),
+      // Constraint names are unique within the profile's scope (MySQL: CHECK and FOREIGN KEY
+      // names per database).
+      const nameScope = rules.constraintNameScope;
+      const scope = nameScope.scope(identity);
+      const names = nameScope.names(table).map((name) => ({
+        key: JSON.stringify([scope, foldKey(name)]),
         name,
       }));
       const ownNames = new Set<string>();
@@ -206,7 +229,7 @@ export const toDatabaseSchema = (
         if (constraintNames.has(key) || ownNames.has(key)) {
           local(
             "DuplicateConstraintName",
-            `Constraint name ${name} of ${label} is already used in its database by a CHECK or FOREIGN KEY`,
+            `Constraint name ${name} of ${label} is already used in ${nameScope.within} by a CHECK or FOREIGN KEY`,
           );
         }
         ownNames.add(key);
@@ -256,7 +279,13 @@ export const toDatabaseSchema = (
       const key = tableKey(identity);
       const table = relations.get(key);
       if (table !== undefined) {
-        const next = withIndex(table, generated.get(key) ?? [], statement, local);
+        const next = withIndex(
+          table,
+          generated.get(key) ?? [],
+          statement,
+          local,
+          rules.usableKeyPart,
+        );
         relations.set(key, next.table);
         generated.set(key, next.live);
         return;
@@ -338,8 +367,11 @@ export const toDatabaseSchema = (
       }
     }
     for (const [key, table] of relations) {
-      checkFormDependence(table, generated.get(key) ?? [], (code, message) =>
-        report(table.identity, code, message),
+      checkFormDependence(
+        table,
+        generated.get(key) ?? [],
+        (code, message) => report(table.identity, code, message),
+        rules.usableKeyPart,
       );
     }
     const result: DatabaseSchema = {
@@ -392,27 +424,30 @@ const schemaDocument = document(schema, trivia);
  * with `EncodeError`, as does any model that does not read back as itself; an invalid model
  * fails with the `SchemaDiffError` of `validateDatabase`.
  */
-export const fromDatabaseSchema = (
+const fromSchema = (
+  rules: ModelRules,
   model: DatabaseSchema,
 ): Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError> =>
   Effect.gen(function* () {
     if (!Array.isArray(model.namespaces)) {
-      return yield* refuse("A MySQL database model declares its namespaces");
+      return yield* refuse("A database model of the subset declares its namespaces");
     }
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
     }
     if (model.triggers?.length) {
-      return yield* refuse(
-        "Database model contains triggers, which the MySQL model does not support",
-      );
+      return yield* refuse("Database model contains triggers, which the subset does not support");
     }
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
-    const databases = yield* Effect.forEach(model.namespaces, namespaceStatement);
+    const databases = yield* Effect.forEach(model.namespaces, (namespace) =>
+      namespaceStatement(namespace, rules.charsets),
+    );
     const declared = new Set(databases.map((item) => item.name));
-    const tables = yield* Effect.forEach(model.tables, (table) => tableSyntax(table, declared));
+    const tables = yield* Effect.forEach(model.tables, (table) =>
+      tableSyntax(table, declared, rules.charsets),
+    );
     const views = yield* viewsInDependencyOrder(
       yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared)),
     );
@@ -427,17 +462,28 @@ export const fromDatabaseSchema = (
       .encode(statements)
       .pipe(
         Effect.catchDefect(() =>
-          refuse("Invalid MySQL constraint, expression or name in database model"),
+          refuse("Invalid constraint, expression or name in database model"),
         ),
       );
     const decoded = yield* schemaDocument
       .decode(text)
       .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
-    const restored = yield* toDatabaseSchema(decoded).pipe(
+    const restored = yield* toSchema(rules, decoded).pipe(
       Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
     if (!sameModel(model, restored)) {
-      return yield* refuse("Database model contains values that MySQL does not represent as given");
+      return yield* refuse(
+        "Database model contains values that the server does not represent as given",
+      );
     }
     return decoded;
   });
+
+/** MySQL's model: `mysqlModel()` (ADR 0009 Decisions 3, 5 and 6). */
+const mysql = mysqlModel();
+
+/** See `toSchema`: MySQL's profile. */
+export const toDatabaseSchema: MysqlModel["toDatabaseSchema"] = mysql.toDatabaseSchema;
+
+/** See `fromSchema`: MySQL's profile. */
+export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = mysql.fromDatabaseSchema;

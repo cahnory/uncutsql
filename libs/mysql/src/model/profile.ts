@@ -1,0 +1,87 @@
+import type { DatabaseTable, SchemaValue, TableIdentity } from "@uncutsql/core";
+
+import { charsetRules, mysqlCharsets } from "./charsets.ts";
+import type { CharsetRules, CharsetTable } from "./charsets.ts";
+
+/*
+ * The model profile of ADR 0012 Decision 4: the data and rules that `mysqlModel(profile)`
+ * parameterizes. Each field's default is MySQL's; a derived target replaces only what differs.
+ */
+
+/**
+ * Which constraint names must be unique together. `names` gives the names a table's constraints
+ * claim; `scope` the key of the name space a table's names belong to, so names of tables with
+ * equal keys are compared; `within` how a duplicate-name message describes that space.
+ */
+export interface ConstraintNameScope {
+  readonly names: (table: DatabaseTable) => readonly string[];
+  readonly scope: (identity: TableIdentity) => string;
+  readonly within: string;
+}
+
+/** A key part's model term that names a column: `{ column, length?, order? }`. */
+export interface ColumnTerm {
+  readonly column: string;
+  readonly length?: SchemaValue;
+  readonly order?: SchemaValue;
+}
+
+/**
+ * Whether a column key part can serve a foreign key: a key covers a foreign key's columns when
+ * its leading usable parts start with them (ADR 0010 fact 5).
+ */
+export type UsableKeyPart = (term: ColumnTerm) => boolean;
+
+/** The fields of `mysqlModel(profile)`; each is optional and defaults to MySQL's. */
+export interface ModelProfile {
+  /** The supported charsets, their collations and default collations. */
+  readonly charsets: CharsetTable;
+  /** The constraint names that must be unique together, and where. */
+  readonly constraintNameScope: ConstraintNameScope;
+  /** Which key parts count when a key covers a foreign key. */
+  readonly usableKeyPart: UsableKeyPart;
+}
+
+/** The named `CHECK` and `FOREIGN KEY` constraints of a table, column checks included. */
+export const namedConstraints = (table: DatabaseTable): readonly string[] =>
+  [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].flatMap(
+    (item) =>
+      (item.kind === "Check" || item.kind === "ForeignKey") &&
+      typeof item.properties["name"] === "string"
+        ? [item.properties["name"]]
+        : [],
+  );
+
+/** MySQL's scope: named `CHECK` and `FOREIGN KEY` constraints are unique per database. */
+export const mysqlConstraintNameScope: ConstraintNameScope = Object.freeze({
+  names: namedConstraints,
+  scope: (identity: TableIdentity) => JSON.stringify([identity.schema ?? null]),
+  within: "its database",
+});
+
+/** InnoDB uses neither a prefix nor a `DESC` column for a foreign key. */
+export const mysqlUsableKeyPart: UsableKeyPart = (term) =>
+  term.length === undefined && term.order === undefined;
+
+/** MySQL's model profile, the default of `mysqlModel`. */
+export const mysqlModelProfile: ModelProfile = Object.freeze({
+  charsets: mysqlCharsets,
+  constraintNameScope: mysqlConstraintNameScope,
+  usableKeyPart: mysqlUsableKeyPart,
+});
+
+/** A profile with its charset rules built once, as the model functions take it. */
+export interface ModelRules {
+  readonly charsets: CharsetRules;
+  readonly constraintNameScope: ConstraintNameScope;
+  readonly usableKeyPart: UsableKeyPart;
+}
+
+export const modelRules = (profile: ModelProfile): ModelRules => ({
+  charsets: charsetRules(profile.charsets),
+  constraintNameScope: profile.constraintNameScope,
+  usableKeyPart: profile.usableKeyPart,
+});
+
+/** The rules of MySQL's profile. */
+export const mysqlModelRules: ModelRules = modelRules(mysqlModelProfile);

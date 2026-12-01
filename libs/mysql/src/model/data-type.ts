@@ -2,8 +2,8 @@ import { Data, Result } from "effect";
 
 import { charsetTypes, typeNames, typeParameters } from "../codecs/type-name.ts";
 import type { TypeName, TypeNameKey } from "../codecs/type-name.ts";
-import { noCharsetMessage, resolveCharsetPair } from "./charsets.ts";
-import type { CharsetError } from "./charsets.ts";
+import { mysqlCharsetRules, noCharsetMessage } from "./charsets.ts";
+import type { CharsetError, CharsetRules } from "./charsets.ts";
 
 type IntegerName = "tinyint" | "smallint" | "mediumint" | "int" | "bigint";
 type TextName = "tinytext" | "text" | "mediumtext" | "longtext";
@@ -99,15 +99,19 @@ const base = (type: TypeName): Result.Result<DataType, DataTypeError> => {
 /**
  * Maps a type-name AST to its canonical model value. A parameter out of MySQL's range, an
  * unknown charset or collation, a collation of another charset, `CHARACTER SET binary`, and a
- * charset or collation on a type without one are diagnostics.
+ * charset or collation on a type without one are diagnostics. `charsets` resolves the pair, MySQL's
+ * table by default.
  */
-export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeError | CharsetError> =>
+export const toDataType = (
+  type: TypeName,
+  charsets: CharsetRules = mysqlCharsetRules,
+): Result.Result<DataType, DataTypeError | CharsetError> =>
   Result.flatMap(base(type), (value): Result.Result<DataType, DataTypeError | CharsetError> => {
     const declared = type.charset !== undefined || type.collation !== undefined;
     if (!charsetTypes.has(type.name)) {
       return declared ? fail(noCharsetMessage(type.name)) : Result.succeed(value);
     }
-    return Result.map(resolveCharsetPair(type), (pair) =>
+    return Result.map(charsets.resolveCharsetPair(type), (pair) =>
       pair === undefined ? value : ({ ...value, ...pair } as DataType),
     );
   });

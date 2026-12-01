@@ -1509,6 +1509,29 @@ The increase comes from the new source and its tests, which build the grammar th
 | `libs/mysql`   | 73,523 | 73,523 | 0               | 47,959 |          — |
 | `libs/mariadb` | 61,182 | 62,407 | +1,225 (+2.0 %) | 35,925 |     0.96 s |
 
+### DIA-11-9: model profile
+
+**Files.** `libs/mysql/src/database.ts` (`mysqlModel`), `src/model/profile.ts` (new), `src/model/charsets.ts` (`CharsetTable`, `charsetRules`), `src/model/indexes.ts`, `tables.ts`, `namespaces.ts`, `data-type.ts`, `constraints.ts` and `views.ts`, `src/index.ts`, and `tests/model-hooks.test.ts` (new), with two reworded messages in `tests/database.test.ts` and the export list in `tests/package.test.ts`. The fields, internal signatures and changed messages are in [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#model-profile).
+
+**Shape.** This is the `libs/mysql` half of ADR 0012 slice 6 (rows 14, 15, 23 and 24 after P9, P12 and P13). `mysqlModel(profile?)` merges the given fields over `mysqlModelProfile`, builds the charset rules once, and returns closures over module-level `toSchema` and `fromSchema`. The exported functions are `mysqlModel()`'s.
+
+- `charsets` is data: a collation → charset map and a charset → default map. Charset lists in messages come from it, so MySQL's messages keep their wording.
+- `constraintNameScope` is `{ names(table), scope(identity), within }` rather than a flag: a per-table scope that counts a foreign key's `index` name is a five-line function.
+- `usableKeyPart` is the only parameterized predicate of `model/indexes.ts`; survival, naming order and refusals are shared.
+
+**Propagation test.** `tests/model-hooks.test.ts` has five tests: `mysqlModel()` and `mysqlModel(mysqlModelProfile)` give the exports' results; a made-up table with `koi8r`, another `utf8mb4` default and an alias kept as written changes resolution, defaults, messages and `fromDatabaseSchema`; a per-table scope accepts equal `CHECK` names in two tables and refuses a `CHECK` named like a foreign key's `index`; a `DESC`-covering rule removes MySQL's `DuplicateIndex` and changes `supportIndexes`; derived and default models alternate with stable results.
+
+**Commands.** `pnpm -C libs/mysql check:test`: 432 tests pass (427 plus 5 new) and 165 native ones are skipped with `UNCUTSQL_MYSQL=off`. `check:types` passes in `libs/mysql`, `libs/mysql-driver` and `libs/mariadb`; `libs/mariadb`'s tests (110, native skipped), `oxlint` and `node scripts/check-codegen-boundaries.ts` pass. `libs/mysql/src` and `tests` contain no `mariadb`.
+
+**Type cost.** The command is the one of DIA-10-2; check times are single runs.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql`   | 73,523 | 73,703 | +180 (+0.2 %) | 48,159 |     0.98 s |
+| `libs/mariadb` | 62,407 | 62,488 | +81 (+0.1 %)  |      — |          — |
+
+`libs/mariadb` is unchanged; its increase comes from `@uncutsql/mysql`'s new exported types. No "excessively deep" or "possibly infinite" error was reported.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

@@ -15,7 +15,16 @@ export {
 export { mysqlGrammar } from "./grammar.ts";
 export type { MysqlGrammar, MysqlGrammarOverrides } from "./grammar.ts";
 export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
-export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { fromDatabaseSchema, mysqlModel, toDatabaseSchema } from "./database.ts";
+export type { MysqlModel } from "./database.ts";
+export { mysqlModelProfile } from "./model/profile.ts";
+export type {
+  ColumnTerm,
+  ConstraintNameScope,
+  ModelProfile,
+  UsableKeyPart,
+} from "./model/profile.ts";
+export type { CharsetTable } from "./model/charsets.ts";
 export { dialect } from "./dialect.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
