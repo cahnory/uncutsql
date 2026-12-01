@@ -1,14 +1,25 @@
 // pnpm release:publish (CI, on a merged release pull request): publishes the versions that are not on
-// npm yet, pushes their tags and creates their GitHub releases.
+// npm yet, and the VS Code extension's version to the registries that do not have it (extension.ts),
+// pushes their tags and creates their GitHub releases.
 //
 // Everything is checked before anything is published, so a release never stops halfway: for each
-// package, npm must accept this workflow as its trusted publisher. A package that is not on npm yet, or
-// whose trusted publisher is missing or expired, fails the release up front with what to do.
+// package, npm must accept this workflow as its trusted publisher, and each registry the extension goes
+// to must accept this workflow too. A package that is not on npm yet, or a missing or expired trusted
+// publisher or token, fails the release up front with what to do.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  extension,
+  extensionDir,
+  missingRegistries,
+  packageExtension,
+  publishExtension,
+  publishingProblem,
+  registryNames,
+} from "./extension.ts";
 import { root, workspacePackages } from "./workspace.ts";
 
 interface PlanEntry {
@@ -26,8 +37,18 @@ const releases = (JSON.parse(readFileSync(planFile, "utf8")) as { plan: PlanEntr
   .flat()
   .filter((entry) => entry.kind === "publish");
 
-if (!releases.length) {
-  console.log("Nothing to publish: every public package's version is already on npm.");
+const extensionRegistries = await missingRegistries();
+const extensionTagMissing =
+  extension.version !== "0.0.0" &&
+  !execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/${extension.tag}`], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+
+if (!releases.length && !extensionRegistries.length && !extensionTagMissing) {
+  console.log(
+    "Nothing to publish: every public package's version is on npm, and the extension's is on its registries.",
+  );
   process.exit(0);
 }
 
@@ -38,15 +59,23 @@ for (const release of releases) {
     refused.push(`  ${release.name}: ${problem}`);
   }
 }
+for (const registry of extensionRegistries) {
+  const problem = await publishingProblem(registry);
+  if (problem) {
+    refused.push(`  ${extension.id} on ${registryNames[registry]}: ${problem}`);
+  }
+}
 if (refused.length) {
   console.error(
-    `npm would refuse to publish these packages from this workflow:\n${refused.join("\n")}\n` +
-      'Nothing was published. Set them up as in docs/releasing.md ("Publishing a new package"), then rerun this workflow.',
+    `These packages would be refused from this workflow:\n${refused.join("\n")}\n` +
+      'Nothing was published. Set them up as in docs/releasing.md ("Publishing a new package" or "The VS Code extension"), then rerun this workflow.',
   );
   process.exit(1);
 }
 
-run("pnpm", ["exec", "changeset", "publish"]);
+if (releases.length) {
+  run("pnpm", ["exec", "changeset", "publish"]);
+}
 
 const dirs = new Map(workspacePackages().map((p) => [p.name, p.dir]));
 for (const { name, version } of releases) {
@@ -61,6 +90,31 @@ for (const { name, version } of releases) {
     "--notes",
     changelogSection(dirs.get(name)!, version),
   ]);
+}
+
+if (extensionRegistries.length || extensionTagMissing) {
+  const vsix = join(
+    mkdtempSync(join(tmpdir(), "extension-")),
+    `${extension.name}-${extension.version}.vsix`,
+  );
+  packageExtension(vsix);
+  for (const registry of extensionRegistries) {
+    publishExtension(registry, vsix);
+  }
+  if (extensionTagMissing) {
+    run("git", ["tag", extension.tag]);
+    run("git", ["push", "origin", `refs/tags/${extension.tag}`]);
+    run("gh", [
+      "release",
+      "create",
+      extension.tag,
+      "--title",
+      extension.tag,
+      "--notes",
+      changelogSection(extensionDir, extension.version),
+      vsix,
+    ]);
+  }
 }
 
 /** The entries of `version` in the package's CHANGELOG.md, written by changesets. */

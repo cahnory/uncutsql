@@ -10,6 +10,10 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 
+Install **UncutSQL** from the Extensions view, or with
+`code --install-extension uncutsql.uncutsql-vscode`. VS Code forks such as VSCodium and Cursor
+install it from [Open VSX](https://open-vsx.org/extension/uncutsql/uncutsql-vscode).
+
 ## Which files are checked
 
 The extension looks for the nearest UncutSQL configuration (`uncutsql.config.json` or any
