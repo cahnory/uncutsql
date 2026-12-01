@@ -387,6 +387,7 @@ async function sqliteFolder() {
   );
   await diagnosticClears(target);
   await closedFileLifecycle(root);
+  await sqliteRename(root);
 }
 
 /** A closed schema file created, edited, then deleted on disk is reflected by F12. */
@@ -610,4 +611,265 @@ async function postgresqlFolder() {
     unresolved: { doc: tags, name: "nowhere" },
   });
   await diagnosticClears(pub);
+  await postgresqlRename(root);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const encode = (text) => new TextEncoder().encode(text);
+const relativePath = (uri) => vscode.workspace.asRelativePath(uri, false);
+
+/** The current text of a file: the open buffer when there is one, else the disk. */
+async function textOf(uri) {
+  const open = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === uri.fsPath);
+  return open ? open.getText() : new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+}
+
+const renameAt = (doc, offset, name) =>
+  vscode.commands.executeCommand(
+    "vscode.executeDocumentRenameProvider",
+    doc.uri,
+    doc.positionAt(offset),
+    name,
+  );
+
+/** Edit counts per project file, asserting every edit writes `text`. */
+function summarize(edit, text) {
+  const counts = {};
+  for (const [uri, edits] of edit.entries()) {
+    counts[relativePath(uri)] = edits.length;
+    for (const item of edits) {
+      assert.equal(item.newText, text, `an edit in ${relativePath(uri)} writes ${text}`);
+    }
+  }
+  return counts;
+}
+
+/** Polls until the rename at `offset` edits exactly the `expected` files (the index may lag disk). */
+async function plannedRename(doc, offset, name, text, expected) {
+  let last;
+  for (let i = 0; i < 100; i++) {
+    try {
+      const edit = await renameAt(doc, offset, name);
+      last = summarize(edit, text);
+      if (JSON.stringify(last) === JSON.stringify(expected)) {
+        return edit;
+      }
+    } catch (error) {
+      last = String(error?.message ?? error);
+    }
+    await sleep(50);
+  }
+  assert.deepEqual(last, expected, `rename at ${offset} in ${doc.uri.fsPath}`);
+}
+
+/** The rename at `offset` is refused with a message containing every part. */
+async function expectRefusal(doc, offset, name, parts) {
+  let last = "not refused";
+  for (let i = 0; i < 100; i++) {
+    try {
+      await renameAt(doc, offset, name);
+      last = "not refused";
+    } catch (error) {
+      last = String(error?.message ?? error);
+      if (parts.every((part) => last.includes(part))) {
+        return last;
+      }
+    }
+    await sleep(50);
+  }
+  assert.fail(
+    `rename at ${offset} in ${doc.uri.fsPath} must be refused with ${parts}; got ${last}`,
+  );
+}
+
+/**
+ * Renames the name at `at` in `doc` to `name` (written as `text`), checks the edited files, applies it,
+ * checks that `resolves` still reaches a declaration, then renames back and checks every file is restored.
+ */
+async function renameRoundTrip({ at, back, doc, expected, name, resolves, semantic, text }) {
+  const before = {};
+  for (const path of Object.keys(expected)) {
+    const uri = vscode.Uri.joinPath(vscode.workspace.getWorkspaceFolder(doc.uri).uri, path);
+    before[path] = [uri, await textOf(uri)];
+  }
+  const prepared = await vscode.commands.executeCommand(
+    "vscode.prepareRename",
+    doc.uri,
+    doc.positionAt(at),
+  );
+  assert.ok(prepared.range.start.isEqual(doc.positionAt(at)), "prepareRename returns the name");
+  const original = prepared.placeholder;
+  assert.ok(await vscode.workspace.applyEdit(await plannedRename(doc, at, name, text, expected)));
+  assert.ok(doc.getText().startsWith(text, at), `${text} replaces the name`);
+  if (resolves.text) {
+    assert.ok((await textOf(resolves.uri)).includes(resolves.text), `Missing ${resolves.text}`);
+    resolves = undefined;
+  }
+  if (resolves) {
+    const target = await vscode.workspace.openTextDocument(resolves.uri);
+    const reference = target.getText().indexOf(resolves.token);
+    assert.ok(reference >= 0, `Missing ${resolves.token}`);
+    await waitFor(
+      () =>
+        vscode.commands.executeCommand(
+          "vscode.executeDefinitionProvider",
+          target.uri,
+          target.positionAt(reference),
+        ),
+      (found) => found.length === 1,
+      `Timed out waiting for ${resolves.token} to resolve after the rename`,
+    );
+    assert.deepEqual(severityOf(target.uri, vscode.DiagnosticSeverity.Warning), []);
+  }
+  assert.ok(
+    await vscode.workspace.applyEdit(await plannedRename(doc, at, back, original, expected)),
+  );
+  for (const [uri, text] of Object.values(before)) {
+    if (semantic) {
+      // Folded names are written as typed, so the original casing of each use is not restored.
+      const open = await vscode.workspace.openTextDocument(uri);
+      await replaceText(open, 0, open.getText().length, text);
+    }
+    assert.equal(await textOf(uri), text, `${relativePath(uri)} is restored`);
+  }
+}
+
+async function sqliteRename(root) {
+  const file = (path) => vscode.Uri.joinPath(root, path);
+  const users = await vscode.workspace.openTextDocument(file("schema/users.uncut.sql"));
+  const posts = await vscode.workspace.openTextDocument(file("schema/blog/posts.uncut.sql"));
+  const notes = file("schema/blog/notes.uncut.sql");
+  const view = file("schema/blog/view.uncut.sql");
+  const usersPath = "schema/users.uncut.sql";
+  const postsPath = "schema/blog/posts.uncut.sql";
+  const notesPath = "schema/blog/notes.uncut.sql";
+  const notesText =
+    "CREATE TABLE notes (\n  user_id INTEGER REFERENCES users(id),\n  UNIQUE (user_id)\n);\nCREATE INDEX notes_user ON notes (user_id);\n";
+  await vscode.workspace.fs.writeFile(notes, encode(notesText));
+  try {
+    const table = users.getText().indexOf("users");
+    const id = users.getText().indexOf("\n  id") + 3;
+    // A table, then its key column, across the declaring file and two referencing files.
+    await renameRoundTrip({
+      at: table,
+      back: "users",
+      doc: users,
+      expected: { [notesPath]: 1, [postsPath]: 1, [usersPath]: 1 },
+      name: "members",
+      resolves: { token: "members(id)", uri: posts.uri },
+      text: "members",
+    });
+    await renameRoundTrip({
+      at: id,
+      back: "id",
+      doc: users,
+      expected: { [notesPath]: 1, [postsPath]: 1, [usersPath]: 1 },
+      name: "order",
+      resolves: { token: 'users("order")', uri: posts.uri },
+      text: '"order"',
+    });
+    // Local key, foreign key and index columns follow a column and a table declared in one file.
+    const notesDoc = await vscode.workspace.openTextDocument(notes);
+    const owner = notesText.indexOf("user_id");
+    await renameRoundTrip({
+      at: owner,
+      back: "user_id",
+      doc: notesDoc,
+      expected: { [notesPath]: 3 },
+      name: "owner",
+      resolves: { text: "UNIQUE (owner)", uri: notes },
+      text: "owner",
+    });
+    await renameRoundTrip({
+      at: notesText.indexOf("notes"),
+      back: "notes",
+      doc: notesDoc,
+      expected: { [notesPath]: 2 },
+      name: "memos",
+      resolves: { text: "ON memos (user_id)", uri: notes },
+      text: "memos",
+    });
+    // Refusals: a qualifier-free non-site, an invalid name, a CHECK, a parse error and a view.
+    await expectRefusal(users, users.getText().indexOf("create"), "x", ["table or column"]);
+    await expectRefusal(users, table, "", ["is not a valid name"]);
+    const column = users.getText().indexOf("name TEXT");
+    await expectRefusal(users, column, "title", [usersPath, "CHECK"]);
+    const eof = notesDoc.getText().length;
+    await replaceText(notesDoc, eof, eof, "CREATE TABLE");
+    await expectRefusal(users, table, "members", [notesPath, "fails to parse"]);
+    await replaceText(notesDoc, eof, eof + "CREATE TABLE".length, "");
+    await vscode.workspace.fs.writeFile(
+      view,
+      encode("CREATE VIEW member_ids AS SELECT id FROM users;\n"),
+    );
+    await expectRefusal(users, table, "members", ["schema/blog/view.uncut.sql", "view"]);
+    await expectRefusal(users, id, "key", ["view.uncut.sql", "view"]);
+    // Once the view is gone the same rename succeeds.
+    await vscode.workspace.fs.delete(view);
+    await plannedRename(users, table, "members", "members", {
+      [notesPath]: 1,
+      [postsPath]: 1,
+      [usersPath]: 1,
+    });
+  } finally {
+    await vscode.workspace.fs.delete(view).then(undefined, () => undefined);
+    await vscode.workspace.fs.delete(notes).then(undefined, () => undefined);
+  }
+}
+
+async function postgresqlRename(root) {
+  const file = (path) => vscode.Uri.joinPath(root, path);
+  const app = await vscode.workspace.openTextDocument(file("schema/app.uncut.sql"));
+  const pub = await vscode.workspace.openTextDocument(file("schema/public.uncut.sql"));
+  const reports = file("schema/reports.uncut.sql");
+  const appPath = "schema/app.uncut.sql";
+  const pubPath = "schema/public.uncut.sql";
+  const reportsPath = "schema/reports.uncut.sql";
+  await vscode.workspace.fs.writeFile(
+    reports,
+    encode("CREATE TABLE reports (\n  user_id integer REFERENCES public.users (id)\n);\n"),
+  );
+  try {
+    const pubText = pub.getText();
+    const table = pubText.indexOf("Users");
+    const column = pubText.indexOf("ID integer");
+    // The qualifier is kept; a table rename edits the name token only.
+    await renameRoundTrip({
+      at: table,
+      back: "Users",
+      doc: pub,
+      expected: { [appPath]: 1, [pubPath]: 1, [reportsPath]: 1 },
+      name: "members",
+      resolves: { token: "public.members (id)", uri: app.uri },
+      semantic: true,
+      text: "members",
+    });
+    await renameRoundTrip({
+      at: column,
+      back: "ID",
+      doc: pub,
+      expected: { [appPath]: 1, [pubPath]: 1, [reportsPath]: 1 },
+      name: "order",
+      resolves: { token: 'public.users ("order")', uri: app.uri },
+      semantic: true,
+      text: '"order"',
+    });
+    // A view reads app.accounts and its "Name" column: both are refused, naming the file.
+    const accounts = app.getText().indexOf("Accounts");
+    await expectRefusal(app, accounts, "clients", [appPath, "view"]);
+    await expectRefusal(app, app.getText().indexOf('"Name"'), "title", [appPath, "view"]);
+    await expectRefusal(pub, table, "x".repeat(64), ["is not a valid name"]);
+    await expectRefusal(pub, pubText.indexOf("CREATE"), "x", ["table or column"]);
+    const eof = app.getText().length;
+    await replaceText(app, eof, eof, "CREATE TABLE");
+    await expectRefusal(pub, table, "members", [appPath, "fails to parse"]);
+    await replaceText(app, eof, eof + "CREATE TABLE".length, "");
+    await plannedRename(pub, table, "members", "members", {
+      [appPath]: 1,
+      [pubPath]: 1,
+      [reportsPath]: 1,
+    });
+  } finally {
+    await vscode.workspace.fs.delete(reports).then(undefined, () => undefined);
+  }
 }

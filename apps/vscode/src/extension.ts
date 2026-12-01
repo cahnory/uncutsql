@@ -5,7 +5,14 @@ import { Effect } from "effect";
 import * as vscode from "vscode";
 
 import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
-import { declarationAt, definitions, referenceAt, referencesTo } from "@uncutsql/core";
+import {
+  declarationAt,
+  definitions,
+  referenceAt,
+  referencesTo,
+  renameSiteAt,
+  renameSpans,
+} from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
@@ -221,6 +228,108 @@ export function activate(context: vscode.ExtensionContext) {
     cache.set(doc, { parsed, service, version: doc.version });
     return parsed;
   }
+  /**
+   * Validates a rename at `position` and, with `newName`, builds the edit. Every refusal
+   * throws a message; nothing is edited unless the whole project is understood (invariant 4).
+   * Keys, name keys and scopes are compared exactly and never interpreted.
+   */
+  async function renamePlan(
+    doc: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+    newName?: string,
+  ) {
+    const project = await projectFor(doc);
+    if (!project) {
+      throw new Error("This file is not part of an UncutSQL project");
+    }
+    const { path, service } = project;
+    if (!service.name) {
+      throw new Error("This dialect does not support rename");
+    }
+    const entries = await index.entries(path, service, token);
+    const rel = (entry: IndexEntry) => vscode.workspace.asRelativePath(entry.uri, false);
+    const failing = entries.find((entry) => entry.analysis.diagnostics.length > 0);
+    if (failing) {
+      throw new Error(`Cannot rename: ${rel(failing)} fails to parse`);
+    }
+    const self = entries.find((entry) => entry.path === doc.uri.fsPath);
+    if (!self) {
+      throw new Error("This file is not part of the project schema");
+    }
+    const site = renameSiteAt(self.analysis, doc.offsetAt(position));
+    if (!site) {
+      throw new Error("Only a table or column name can be renamed");
+    }
+    const declared = entries.flatMap((entry) =>
+      entry.analysis.declarations.filter((declaration) => declaration.key === site.key),
+    );
+    const declaration = declared[0];
+    if (declared.length !== 1 || declaration?.nameKey === undefined) {
+      throw new Error(
+        declared.length === 0
+          ? "Cannot rename: this name is not declared in the project"
+          : declared.length > 1
+            ? "Cannot rename: this name is declared more than once in the project"
+            : "This name cannot be renamed",
+      );
+    }
+    const target = service.name(newName ?? "");
+    if (newName !== undefined && !target) {
+      throw new Error(`${newName} is not a valid name`);
+    }
+    // A case-only change keeps every token denoting the same object.
+    if (!target || target.nameKey !== declaration.nameKey) {
+      for (const entry of entries) {
+        const use = entry.analysis.unresolvedNames?.find(
+          (candidate) => candidate.nameKey === declaration.nameKey,
+        );
+        if (use) {
+          throw new Error(
+            `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
+              {
+                check: "a CHECK constraint",
+                default: "a DEFAULT expression",
+                generated: "a generated column expression",
+                index: "an index expression",
+                query: "a CREATE TABLE AS query",
+                table: "a TEMP table",
+                trigger: "a trigger",
+                view: "a view",
+              }[use.context]
+            }, which rename cannot update`,
+          );
+        }
+      }
+    }
+    const span = new vscode.Range(doc.positionAt(site.span.start), doc.positionAt(site.span.end));
+    const edit = new vscode.WorkspaceEdit();
+    if (target) {
+      if (declaration.scope !== undefined) {
+        const clash = entries.some((entry) =>
+          entry.analysis.declarations.some(
+            (other) =>
+              other.key !== declaration.key &&
+              other.scope === declaration.scope &&
+              other.nameKey === target.nameKey,
+          ),
+        );
+        if (clash) {
+          throw new Error(`Cannot rename: ${newName} already exists in this scope`);
+        }
+      }
+      for (const entry of entries) {
+        for (const found of renameSpans(site.key, entry.analysis)) {
+          edit.replace(
+            entry.uri,
+            new vscode.Range(entry.positionAt(found.start), entry.positionAt(found.end)),
+            target.text,
+          );
+        }
+      }
+    }
+    return { edit, placeholder: doc.getText(span), range: span };
+  }
   const pending = new WeakMap<vscode.TextDocument, object>();
   async function refresh(doc: vscode.TextDocument) {
     if (!matches(doc)) {
@@ -377,6 +486,16 @@ export function activate(context: vscode.ExtensionContext) {
           `${count} foreign key reference${count === 1 ? "" : "s"}`,
           range(doc, declaration.selection),
         );
+      },
+    }),
+    vscode.languages.registerRenameProvider(selector, {
+      async prepareRename(doc, position, token) {
+        const plan = await renamePlan(doc, position, token);
+        return { placeholder: plan.placeholder, range: plan.range };
+      },
+      async provideRenameEdits(doc, position, newName, token) {
+        const plan = await renamePlan(doc, position, token, newName);
+        return plan.edit;
       },
     }),
     vscode.languages.registerReferenceProvider(selector, {

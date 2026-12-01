@@ -18,8 +18,16 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   every foreign key reference to it in the project, and the declaration when the request includes
   it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not
   listed yet.
+- **Rename** (F2): on a table or column declaration or reference, renames it in every project file,
+  open or not, quoting the new name when the dialect requires it (`order` becomes `"order"`). A
+  qualifier such as `public.` is never edited. Rename is all or nothing and is refused, with a
+  message naming the file, when a project file fails to parse; when a view, trigger, `CHECK`
+  constraint, `DEFAULT` or generated column expression, or index expression contains the same name
+  (even if it denotes another table or column); for SQLite `TEMP` tables; and for an invalid name
+  (in PostgreSQL, longer than 63 bytes). Dialects without a language service rename support, such
+  as a custom one, do not offer rename.
 
-Completion and rename are not available yet.
+Completion is not available yet.
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 
