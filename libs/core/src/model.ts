@@ -54,6 +54,11 @@ export interface DatabaseView {
   readonly columns?: readonly string[];
   readonly identity: TableIdentity;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific view features without teaching core their meaning.
+   * Absent and `{}` are the same value; writers omit the field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   readonly query: SchemaValue;
 }
 

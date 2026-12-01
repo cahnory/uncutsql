@@ -411,7 +411,8 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   };
   const viewsOf = (schema: DatabaseSchema) =>
     (schema.views ?? [])
-      .map((view) => [tableKey(view.identity), view] as const)
+      // ADR 0019: an absent view options map and `{}` are the same value.
+      .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
   return (
     schemaValueEqual(

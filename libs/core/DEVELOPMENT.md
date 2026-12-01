@@ -20,6 +20,9 @@ but is optional: an absent map and `{}` are the same value, writers omit it when
 validate and diff as before; an older CLI rejects a lock that has it as an unknown field.
 Each dialect writer refuses, naming the index and key, every option it cannot write.
 
+`DatabaseView.options` (ADR 0019 Decision 6) has the same contract, compared by `ViewChanged`.
+PostgreSQL writes `postgresql:materialized`; every other dialect refuses any view option by name.
+
 ```ts
 import { resolveMigrationDecisions, planDatabaseMigration } from "@uncutsql/core";
 

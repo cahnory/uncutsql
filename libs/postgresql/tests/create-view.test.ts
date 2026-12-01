@@ -202,6 +202,67 @@ test("a column list is at most as long as the query's result columns", () => {
   );
 });
 
+// ADR 0019 Decision 6.
+test("CREATE MATERIALIZED VIEW keeps IF NOT EXISTS and WITH [NO] DATA as written", () => {
+  assert.deepEqual(
+    roundTrip(
+      "create materialized view if not exists s.m (a) as select 1 with no data",
+      "CREATE MATERIALIZED VIEW IF NOT EXISTS s.m (a) AS SELECT 1 WITH NO DATA",
+    ),
+    {
+      _tag: "CreateView",
+      columns: ["a"],
+      ifNotExists: true,
+      materialized: true,
+      name: "m",
+      query: one,
+      schema: "s",
+      withData: false,
+    },
+  );
+  assert.deepEqual(
+    roundTrip("CREATE MATERIALIZED VIEW m AS SELECT 1", "CREATE MATERIALIZED VIEW m AS SELECT 1"),
+    { _tag: "CreateView", materialized: true, name: "m", query: one },
+  );
+  roundTrip(
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 UNION SELECT 2 ORDER BY 1 WITH DATA",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 UNION SELECT 2 ORDER BY 1 WITH DATA",
+  );
+  // pg_dump writes the query parenthesized on its own lines.
+  roundTrip(
+    "CREATE MATERIALIZED VIEW public.m AS\n SELECT a\n   FROM public.t\n  WITH NO DATA",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t WITH NO DATA",
+  );
+  assert.match(
+    failure("CREATE MATERIALIZED VIEW m (a, b) AS SELECT 1 WITH DATA"),
+    /at most 1 view column name/,
+  );
+  for (const source of [
+    "CREATE MATERIALIZED VIEW m",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH NO",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH DATA WITH DATA",
+    "CREATE VIEW IF NOT EXISTS v AS SELECT 1",
+    "CREATE VIEW v AS SELECT 1 WITH DATA",
+    "CREATE MATERIALIZED m AS SELECT 1",
+  ]) {
+    failure(source);
+  }
+  // Encoding refuses the materialized-only fields on a plain view.
+  for (const value of [
+    { _tag: "CreateView", ifNotExists: true, name: "v", query: one },
+    { _tag: "CreateView", name: "v", query: one, withData: true },
+    { _tag: "CreateView", materialized: false, name: "v", query: one },
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(views.encode(value as never)))));
+  }
+  // The schema document dispatches MATERIALIZED VIEW to this codec.
+  assert.deepEqual(
+    run(schemaDocument.decode("CREATE MATERIALIZED VIEW m AS SELECT 1;")).map((s) => s._tag),
+    ["CreateView"],
+  );
+});
+
 test("malformed statements are rejected", () => {
   for (const source of [
     "CREATE VIEW v",
@@ -222,7 +283,20 @@ test("every Out form is a committed error naming it", () => {
   unsupported("CREATE TEMP VIEW v AS SELECT 1", "TEMPORARY");
   unsupported("CREATE LOCAL TEMP VIEW v AS SELECT 1", "TEMPORARY");
   unsupported("CREATE RECURSIVE VIEW v (n) AS SELECT 1", "RECURSIVE");
-  unsupported("CREATE MATERIALIZED VIEW v AS SELECT 1", "MATERIALIZED VIEW");
+  unsupported(
+    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+    "USING access method of a materialized view",
+  );
+  unsupported(
+    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
+    "WITH (…) storage parameters of a materialized view",
+  );
+  unsupported("CREATE MATERIALIZED VIEW v TABLESPACE t AS SELECT 1", "TABLESPACE");
+  unsupported("CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1", "OR REPLACE");
+  unsupported(
+    "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
+    "WITH [CASCADED | LOCAL] CHECK OPTION",
+  );
   unsupported("CREATE VIEW v WITH (security_barrier) AS SELECT 1", "WITH (…) view options");
   unsupported("CREATE VIEW v (a) WITH (check_option = local) AS SELECT 1", "WITH (…) view options");
   for (const tail of [

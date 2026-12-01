@@ -166,7 +166,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const viewKeys = new Set(["columns", "identity", "name", "query"]);
+const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 
 /**
  * The `CREATE VIEW` statement of a view, qualified with its schema's declared name. Unsupported
@@ -193,6 +193,17 @@ export const viewSyntax = (
     }
     const schema = namespace(identity.schema);
     const label = `View ${identity.schema}.${view.name}`;
+    const options: unknown = view.options;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`${label} has malformed options`);
+      }
+      const [option] = Object.keys(options).sort();
+      if (option !== undefined) {
+        // ADR 0019 Decision 6: an option DuckDB cannot write is refused, never dropped.
+        return yield* refuse(`${label} has option ${option}, which DuckDB cannot write`);
+      }
+    }
     if (schema === undefined) {
       return yield* refuse(`${label} is in an undeclared schema`);
     }

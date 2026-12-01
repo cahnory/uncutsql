@@ -239,3 +239,21 @@ test("trigger snapshots compare target identity and ordered actions", () => {
     /target.name/,
   );
 });
+
+test("view options compare by value, with an absent map equal to an empty one", () => {
+  const view = { identity: { name: "v" }, name: "v", query: { select: 1 } };
+  const withView = (options?: { readonly [key: string]: boolean }): DatabaseSchema => ({
+    tables: [],
+    views: [options === undefined ? view : { ...view, options }],
+  });
+  assert.deepEqual(diff(withView(), withView({})), { changes: [] });
+  assert.deepEqual(diff(withView({}), withView()), { changes: [] });
+  for (const [before, after] of [
+    [withView(), withView({ "vendor:materialized": true })],
+    [withView({ "vendor:materialized": true }), withView({})],
+  ] as const) {
+    assert.deepEqual(diff(before, after).changes, [
+      { _tag: "ViewChanged", after: after.views![0], before: before.views![0] },
+    ]);
+  }
+});

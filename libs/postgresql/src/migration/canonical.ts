@@ -19,7 +19,7 @@ import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { tableStatements } from "../model/tables.ts";
-import { viewSyntax } from "../model/views.ts";
+import { refuseMaterializedViews, viewSyntax } from "../model/views.ts";
 import {
   checkName,
   foreignKeyName,
@@ -642,6 +642,8 @@ export const canonicalDatabaseSchema = (
     yield* Effect.forEach(model.namespaces, namespaceStatement);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
+    // Until PGA-08-10, never as an ordinary view (invariant 2).
+    yield* refuseMaterializedViews(model, "comparison");
     const tables = tablesByKey(model);
     const diagnostics: MigrationDiagnostic[] = [];
     const canonicalTables = model.tables

@@ -30,7 +30,7 @@ import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
-import { viewSyntax } from "../model/views.ts";
+import { refuseMaterializedViews, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
   identitySequence,
@@ -454,6 +454,9 @@ export const lowerMigration = (
     // Lowering refuses exactly what materialization refuses.
     yield* fromDatabaseSchema(before);
     yield* fromDatabaseSchema(after);
+    // Until PGA-08-10, never as an ordinary view (invariant 2).
+    yield* refuseMaterializedViews(before, "migration");
+    yield* refuseMaterializedViews(after, "migration");
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const afterTables = new Map(

@@ -275,6 +275,22 @@ test("views, index targets and query tables are not references", () => {
   );
 });
 
+test("a materialized view is a view entry of the outline, with its columns", () => {
+  const source =
+    "CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW IF NOT EXISTS s.m (x) AS SELECT a FROM t WITH NO DATA;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const symbol = analysis.symbols[1]!;
+  assert.deepEqual(
+    [symbol.kind, symbol.name, symbol.detail, text(source, symbol.selection)],
+    ["view", "m", "s", "m"],
+  );
+  assert.deepEqual(
+    symbol.children.map((child) => [child.kind, child.name]),
+    [["column", "x"]],
+  );
+});
+
 test("analyze is total on malformed input", () => {
   const inputs = [
     "",

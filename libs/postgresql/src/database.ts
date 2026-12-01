@@ -42,7 +42,7 @@ import {
 import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { tableStatements } from "./model/tables.ts";
-import { viewModel, viewSyntax } from "./model/views.ts";
+import { isMaterialized, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -201,6 +201,16 @@ export const toDatabaseSchema = (
         }
       }
       const owner = tableKey(target);
+      const ownerView = views.get(owner);
+      if (ownerView !== undefined && isMaterialized(ownerView)) {
+        // ADR 0019 Decision 6: a materialized view has no indexes in the model yet.
+        report(
+          identity,
+          "UnsupportedMaterializedViewIndex",
+          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}: indexes on materialized views are not supported yet`,
+        );
+        return;
+      }
       if (!relations.has(owner)) {
         report(
           identity,
@@ -265,15 +275,26 @@ export const toDatabaseSchema = (
         );
       }
       const key = tableKey(identity);
+      const view = viewModel(statement, identity);
       if (relations.has(key) || indexes.has(key) || views.has(key)) {
-        report(
-          identity,
-          "RelationNameCollision",
-          `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
-        );
+        const existing = views.get(key);
+        if (
+          statement.ifNotExists !== true ||
+          existing === undefined ||
+          !schemaValueEqual(existing as unknown as SchemaValue, view as unknown as SchemaValue)
+        ) {
+          // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+          report(
+            identity,
+            statement.ifNotExists === true ? "IgnoredIfNotExists" : "RelationNameCollision",
+            statement.ifNotExists === true
+              ? `CREATE MATERIALIZED VIEW IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+              : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+          );
+        }
         return;
       }
-      views.set(key, viewModel(statement, identity));
+      views.set(key, view);
     };
     for (const statement of statements) {
       switch (statement._tag) {
@@ -315,6 +336,11 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * index list is the same as none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
+  // ADR 0019: an absent view options map and `{}` are the same value.
+  const comparableView = ({ options, ...view }: DatabaseView) =>
+    (options === undefined || Object.keys(options).length === 0
+      ? view
+      : { ...view, options }) as unknown as SchemaValue;
   // ADR 0019: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
@@ -340,8 +366,8 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
     schemaValueEqual(
-      (model.views ?? []) as unknown as SchemaValue,
-      (restored.views ?? []) as unknown as SchemaValue,
+      (model.views ?? []).map(comparableView),
+      (restored.views ?? []).map(comparableView),
     )
   );
 };

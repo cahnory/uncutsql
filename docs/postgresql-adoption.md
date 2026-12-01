@@ -146,3 +146,14 @@ Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
 
 Native: `valid/json-operators.sql` (a CHECK with `->>` and an expression index on `((payload ->> 'kind'))`) passes the native oracle and the formatting fidelity tests.
+
+## PGA-08-9 — Materialized views: syntax and model
+
+`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]` parses, formats and models as a `DatabaseView` with `options: { "postgresql:materialized": true }` (ADR 0019 Decision 6). Core's `DatabaseView` gains the optional `options` map; SQLite, MySQL, MariaDB and DuckDB refuse any view option by name. `USING`, `WITH (…)`, `TABLESPACE` and indexes on materialized views stay rejected by name. PostgreSQL lowering and canonicalization refuse materialized views until PGA-08-10. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10d).
+
+Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
+
+- `MATERIALIZED VIEW` is gone from the blocking forms. `pagila`'s `CREATE UNIQUE INDEX rental_category ON public.rental_by_category …` now reports `model: UnsupportedMaterializedViewIndex` instead of `UndeclaredTable`, as the ADR expects.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+Native (PostgreSQL 18.7): `valid/views-materialized.sql` (`WITH NO DATA`, `WITH DATA`, `IF NOT EXISTS`, column lists, plain and materialized views reading each other) passes the native oracle and the formatting fidelity test. A catalog snapshot test tells a materialized view from a plain one and compares its `pg_get_viewdef`. The `USING heap`, `WITH (fillfactor = 70)` and `TABLESPACE pg_default` out-of-scope fixtures are accepted by PostgreSQL; `WITH CHECK OPTION` on a materialized view and `CREATE VIEW IF NOT EXISTS` are rejected by it. The native migration corpus and the driver's live-model tests skip the fixture until PGA-08-10.

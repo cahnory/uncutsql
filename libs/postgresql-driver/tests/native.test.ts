@@ -82,7 +82,8 @@ migrationConformance("PostgreSQL", {
   dialect,
   executor,
   fromDatabaseSchema,
-  schemas: conformanceSchemas,
+  // Materialized views have no migrations before PGA-08-10: lowering refuses them.
+  schemas: conformanceSchemas.filter((fixture) => !/materialized view/i.test(fixture.text)),
   targets,
 });
 
@@ -112,8 +113,11 @@ native("a url() target connects, passes the version check and sets up a transact
 // Live canonical model (ADR 0004 Decision 8, item 1).
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
-const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+// Materialized views are introspected and compared from PGA-08-10 on.
+const valid = globSync("*.sql", { cwd: fixtures })
+  .toSorted()
+  .filter((file) => !/materialized view/i.test(source(file)));
 
 const declared = (text: string) =>
   Effect.runSync(

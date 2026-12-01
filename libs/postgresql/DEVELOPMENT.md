@@ -131,8 +131,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
       `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
       `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,
-      `WITH (…)`, `WITH [CASCADED | LOCAL] CHECK OPTION` and `MATERIALIZED VIEW` are committed
-      parse errors naming the form; a column list longer than the result columns is rejected, as
+      `WITH (…)` and `WITH [CASCADED | LOCAL] CHECK OPTION` are committed parse errors naming the
+      form (`MATERIALIZED VIEW` is read since 10d); a column list longer than the result columns is rejected, as
       in PostgreSQL. In the model each view is `{ identity, name, columns?, query }` with the
       semantic query, where FROM tables always carry their schema. View names share the
       relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
@@ -174,6 +174,22 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       table requires. AST change: `BinaryExpression.operator` includes `->` and `->>`. The other
       JSON operators keep their `operator … is not supported` message. Fixture:
       `valid/json-operators.sql`.
+- [x] 10d. Materialized views, syntax and model (PGA-08-9, ADR 0019 Decision 6):
+      `CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]`.
+      AST change: `CreateView` gains `materialized?: true`, `ifNotExists?: true` and
+      `withData?: boolean` (`WITH DATA` true, `WITH NO DATA` false), the last two on materialized
+      views only. `USING`, `WITH (…)` storage parameters and `TABLESPACE` are committed errors
+      naming the form. Core's `DatabaseView` gains the optional `options` map (contract of
+      `DatabaseIndex.options`, compared by `ViewChanged`); the model writes
+      `options: { "postgresql:materialized": true }` and nothing for `IF NOT EXISTS` or the DATA
+      clause, and `viewSyntax` refuses any other key or value. `IF NOT EXISTS` over a different
+      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is the
+      `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
+      MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
+      Until PGA-08-10, `lowerMigration` and `canonicalDatabaseSchema` fail with `EncodeError`
+      `Materialized view s.v: migration|comparison of materialized views is not supported yet`,
+      so the native migration corpus and the driver's live-model tests skip
+      `valid/views-materialized.sql`. The Outline lists a materialized view as a view.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -187,8 +203,8 @@ is synchronous and total:
 
 - a parse failure gives one diagnostic, one character wide, at the failure offset;
 - the Outline lists `CREATE SCHEMA` (namespace), `CREATE TABLE` (table, one column per column
-  definition), `CREATE INDEX` (index) and `CREATE VIEW` (view, one column per name in its column
-  list) flat in document order. `detail` is the written schema of a table or view, or of an
+  definition), `CREATE INDEX` (index) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
+  in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and

@@ -48,6 +48,13 @@ To apply those migrations, also install
   expressions and predicates, with a message naming the position. Derived tables in `FROM`
   (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
   supported yet.
+- **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
+  queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
+  reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
+  `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
+  `REFRESH MATERIALIZED VIEW` stays your job. Migrations, drift checks and extraction refuse
+  materialized views by name for now; they come next. `USING`, `WITH (…)` storage parameters,
+  `TABLESPACE` and indexes on a materialized view are not supported yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
@@ -56,7 +63,8 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 
 **Not supported yet** (rejected with a message naming the form): `serial` types (use an
 identity column), enums, domains and other user-defined types, sequences, functions,
-triggers, materialized views, partitioned, inherited, temporary or unlogged tables,
+triggers, migrations of materialized views and indexes on them, partitioned, inherited,
+temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class

@@ -122,11 +122,14 @@ const trigger = (value: unknown, path: string) => {
 };
 const view = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "columns", "query"], path);
+  fields(item, ["identity", "name", "columns", "query", "options"], path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   if (Object.hasOwn(item, "columns")) {
     array(item.columns, `${path}.columns`, text);
+  }
+  if (Object.hasOwn(item, "options")) {
+    properties(item.options, `${path}.options`);
   }
   semanticValue(item.query, `${path}.query`);
 };

@@ -379,7 +379,8 @@ export const diffDatabases = (
         changes.push({ _tag: "ViewAdded", view });
       } else if (
         !schemaValueEqual(old.columns ?? null, view.columns ?? null) ||
-        !schemaValueEqual(old.query, view.query)
+        !schemaValueEqual(old.query, view.query) ||
+        !schemaValueEqual(old.options ?? {}, view.options ?? {})
       ) {
         changes.push({ _tag: "ViewChanged", after: view, before: old });
       }

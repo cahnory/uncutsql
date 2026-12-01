@@ -884,6 +884,31 @@ test("ALTER TABLE actions are written by the dialect's encoders", () => {
   );
 });
 
+// ADR 0019 Decision 6: materialized-view migrations come with PGA-08-10; until then lowering
+// refuses them by name and never migrates one as an ordinary view.
+test("lowering refuses a model with a materialized view on either side", () => {
+  const table = "CREATE TABLE t (a integer)";
+  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t`;
+  const plain = `${table}; CREATE VIEW m AS SELECT a FROM t`;
+  for (const [beforeSql, afterSql, side] of [
+    [table, materialized, "after"],
+    [materialized, table, "before"],
+    [plain, materialized, "kind change"],
+    [materialized, materialized, "unchanged"],
+  ] as const) {
+    const before = modelOf(beforeSql);
+    const after = modelOf(afterSql);
+    const result = lower(upMigration(before, after), before, after);
+    assert.ok(Result.isFailure(result), side);
+    assert.ok(result.failure instanceof EncodeError, side);
+    assert.equal(
+      result.failure.message,
+      "Materialized view public.m: migration of materialized views is not supported yet",
+      side,
+    );
+  }
+});
+
 test("the published codecs are the grammar's own", () => {
   assert.equal(columnDefinition, grammar.columnDefinition);
   assert.equal(tableConstraint, grammar.tableConstraint);

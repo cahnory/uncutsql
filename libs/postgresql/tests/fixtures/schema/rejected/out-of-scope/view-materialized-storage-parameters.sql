@@ -1,0 +1,2 @@
+CREATE TABLE t (a integer);
+CREATE MATERIALIZED VIEW v WITH (fillfactor = 70) AS SELECT a FROM t;

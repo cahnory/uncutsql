@@ -73,7 +73,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 2    | `COMMENT ON`                                  | 5       | 64          |
 | 3    | `CREATE EXTENSION`                            | 5       | 16          |
 | 4    | `CREATE SEQUENCE`                             | 4       | 112         |
-| 5    | `model: UndeclaredTable`                      | 4       | 110         |
+| 5    | `model: UndeclaredTable`                      | 4       | 109         |
 | 6    | `CREATE FUNCTION`                             | 4       | 63          |
 | 7    | `ALTER SEQUENCE … OWNED BY`                   | 3       | 99          |
 | 8    | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`    | 3       | 99          |
@@ -100,10 +100,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 29   | `CREATE TABLE`                                | 1       | 1           |
 | 30   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
 | 31   | `FILTER`                                      | 1       | 1           |
-| 32   | `MATERIALIZED VIEW`                           | 1       | 1           |
-| 33   | `UNLOGGED`                                    | 1       | 1           |
-| 34   | `bit`                                         | 1       | 1           |
-| 35   | `index access method hnsw`                    | 1       | 1           |
+| 32   | `UNLOGGED`                                    | 1       | 1           |
+| 33   | `bit`                                         | 1       | 1           |
+| 34   | `index access method hnsw`                    | 1       | 1           |
+| 35   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -112,7 +112,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `ALTER TABLE … ADD CONSTRAINT`                | 10      | 420         |
-| 2    | `model: UndeclaredTable`                      | 10      | 387         |
+| 2    | `model: UndeclaredTable`                      | 10      | 386         |
 | 3    | `CREATE FUNCTION`                             | 9       | 129         |
 | 4    | `CREATE EXTENSION`                            | 8       | 19          |
 | 5    | `CREATE TRIGGER`                              | 6       | 78          |
@@ -174,11 +174,11 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 61   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
 | 62   | `DROP FUNCTION`                               | 1       | 1           |
 | 63   | `FILTER`                                      | 1       | 1           |
-| 64   | `MATERIALIZED VIEW`                           | 1       | 1           |
-| 65   | `UNLOGGED`                                    | 1       | 1           |
-| 66   | `bit`                                         | 1       | 1           |
-| 67   | `index access method hnsw`                    | 1       | 1           |
-| 68   | `model: NameTooLong`                          | 1       | 1           |
+| 64   | `UNLOGGED`                                    | 1       | 1           |
+| 65   | `bit`                                         | 1       | 1           |
+| 66   | `index access method hnsw`                    | 1       | 1           |
+| 67   | `model: NameTooLong`                          | 1       | 1           |
+| 68   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 | 69   | `tsvector`                                    | 1       | 1           |
 
 ## Environment forms
@@ -213,7 +213,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 348      | no       | valid on 18.7                                                                                      |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 88       | no       | valid on 18.7                                                                                      |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 11       | no       | valid on 18.7                                                                                      |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 343      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 342      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 60       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 2        | no       | valid on 18.7                                                                                      |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 3        | no       | valid on 18.7                                                                                      |

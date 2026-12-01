@@ -44,7 +44,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const viewKeys = new Set(["columns", "identity", "name", "query"]);
+const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 
 /**
  * The `CREATE VIEW` statement of a view. Unsupported values fail with `EncodeError`; the caller
@@ -71,6 +71,17 @@ export const viewSyntax = (
     }
     const database = identity.schema as string | undefined;
     const label = `View ${relationLabel(view.identity)}`;
+    const options: unknown = view.options;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`${label} has malformed options`);
+      }
+      const [option] = Object.keys(options).sort();
+      if (option !== undefined) {
+        // ADR 0019 Decision 6: an option this subset cannot write is refused, never dropped.
+        return yield* refuse(`${label} has option ${option}, which the subset cannot write`);
+      }
+    }
     if (database !== undefined && !declared.has(database)) {
       return yield* refuse(`${label} is in an undeclared database ${database}`);
     }

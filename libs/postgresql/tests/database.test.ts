@@ -369,7 +369,10 @@ test("fromDatabaseSchema writes views after the tables with qualified names", ()
     ["view without schema", { ...view, identity: { name: "v" } }],
     ["undeclared namespace", { ...view, identity: { name: "v", schema: "other" } }],
     ["identity name", { ...view, name: "V" }],
-    ["unknown field", { ...view, options: {} }],
+    ["unknown field", { ...view, comment: "x" }],
+    ["malformed options", { ...view, options: ["postgresql:materialized"] }],
+    ["other dialect option", { ...view, options: { "mysql:algorithm": "MERGE" } }],
+    ["materialized false", { ...view, options: { "postgresql:materialized": false } }],
     ["empty columns", { ...view, columns: [] }],
     ["column type", { ...view, columns: [1] }],
     ["too many columns", { ...view, columns: ["x", "y"] }],
@@ -395,6 +398,75 @@ test("fromDatabaseSchema writes views after the tables with qualified names", ()
     assert.ok(Result.isFailure(result), label);
     assert.equal(result.failure._tag, "EncodeError", `${label}: ${result.failure.message}`);
   }
+});
+
+// ADR 0019 Decision 6.
+test("a materialized view is a view with postgresql:materialized; DATA clauses have no model value", () => {
+  const base = "CREATE TABLE t (a integer)";
+  const model = convert(`${base}; CREATE MATERIALIZED VIEW m (x) AS SELECT a FROM t WITH NO DATA`);
+  assert.deepEqual(model.views, [
+    {
+      columns: ["x"],
+      identity: { name: "m", schema: "public" },
+      name: "m",
+      options: { "postgresql:materialized": true },
+      query: convert(`${base}; CREATE VIEW m (x) AS SELECT a FROM t`).views![0]!.query,
+    },
+  ]);
+  for (const sql of [
+    "CREATE MATERIALIZED VIEW m (x) AS SELECT a FROM t",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS m (x) AS SELECT a FROM t WITH DATA",
+  ]) {
+    assert.deepEqual(convert(`${base}; ${sql}`), model, sql);
+  }
+  // fromDatabaseSchema writes it without a DATA clause, and an empty options map is no option.
+  assert.match(
+    write(model),
+    /\nCREATE MATERIALIZED VIEW public\.m \(x\) AS SELECT a FROM public\.t;$/,
+  );
+  const plain = convert(`${base}; CREATE VIEW m (x) AS SELECT a FROM t`);
+  const emptied = { ...plain, views: [{ ...plain.views![0]!, options: {} }] };
+  assert.equal(write(emptied), write(plain));
+});
+
+test("materialized view diagnostics: IF NOT EXISTS, collisions and indexes", () => {
+  const base = "CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t";
+  // IF NOT EXISTS over an equal definition is no-op; over a different one it would be skipped.
+  assert.equal(
+    convert(`${base}; CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a FROM t WITH NO DATA`)
+      .views?.length,
+    1,
+  );
+  for (const sql of [
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a + 1 FROM t",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS t AS SELECT 1",
+    "CREATE VIEW n AS SELECT 1; CREATE MATERIALIZED VIEW IF NOT EXISTS n AS SELECT 1",
+  ]) {
+    assert.deepEqual(codes(`${base}; ${sql}`), ["IgnoredIfNotExists"], sql);
+  }
+  for (const sql of [
+    "CREATE VIEW m AS SELECT 1",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1",
+    "CREATE TABLE m ()",
+    "CREATE INDEX m ON t (a)",
+    "CREATE INDEX i ON t (a); CREATE MATERIALIZED VIEW i AS SELECT 1",
+  ]) {
+    assert.deepEqual(codes(`${base}; ${sql}`), ["RelationNameCollision"], sql);
+  }
+  // ADR 0019: indexes on materialized views are a named diagnostic, not UndeclaredTable.
+  const result = Effect.runSync(
+    Effect.result(toDatabaseSchema(parse(`${base}; CREATE UNIQUE INDEX i ON m (a)`))),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => [item.code, item.message]),
+    [
+      [
+        "UnsupportedMaterializedViewIndex",
+        "Index public.i is on materialized view public.m: indexes on materialized views are not supported yet",
+      ],
+    ],
+  );
 });
 
 test("column constraints map to their AST kind with semantic properties", () => {

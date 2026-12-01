@@ -330,8 +330,20 @@ test("renameExpression leaves references to other tables unchanged", () => {
 const fixtures = new URL("./fixtures/schema/valid/", import.meta.url);
 
 for (const file of globSync("*.sql", { cwd: fixtures }).toSorted()) {
+  const model = convert(readFileSync(new URL(file, fixtures), "utf8"));
+  if (model.views?.some((view) => view.options?.["postgresql:materialized"] === true)) {
+    // ADR 0019 Decision 6: comparison of materialized views comes with PGA-08-10.
+    test(`the canonical form of valid/${file} refuses its materialized views for now`, () => {
+      const result = Effect.runSync(Effect.result(canonicalDatabaseSchema(model)));
+      assert.ok(Result.isFailure(result));
+      assert.match(
+        result.failure.message,
+        /^Materialized view \S+: comparison of materialized views is not supported yet$/,
+      );
+    });
+    continue;
+  }
   test(`the canonical form of valid/${file} is stable under JSON restoration`, () => {
-    const model = convert(readFileSync(new URL(file, fixtures), "utf8"));
     const result = canonical(model);
     assert.deepEqual(canonical(JSON.parse(JSON.stringify(model))), result);
     assert.deepEqual(JSON.parse(JSON.stringify(result)), result);

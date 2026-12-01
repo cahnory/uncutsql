@@ -250,6 +250,24 @@ native("catalog snapshots compare view definitions through pg_get_viewdef", asyn
   }
 });
 
+native(
+  "catalog snapshots tell materialized views from plain ones and compare their queries",
+  async () => {
+    const table = "CREATE TABLE t (a integer, b text);";
+    const reference = await snapshot(
+      `${table} CREATE MATERIALIZED VIEW m (x) AS SELECT a, b FROM t WHERE a > 0 WITH NO DATA`,
+    );
+    assert.equal(reference.views.length, 1);
+    for (const variant of [
+      "CREATE VIEW m (x) AS SELECT a, b FROM t WHERE a > 0",
+      "CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t WHERE a > 0 WITH NO DATA",
+      "CREATE MATERIALIZED VIEW m (x) AS SELECT a, b FROM t WHERE a >= 0 WITH NO DATA",
+    ]) {
+      assert.notDeepEqual(await snapshot(`${table} ${variant}`), reference, variant);
+    }
+  },
+);
+
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
     const original = source(file);
@@ -672,5 +690,8 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  valid.map((file) => ({ file, text: source(file) })),
+  // Materialized views have no migrations before PGA-08-10: lowering refuses them.
+  valid
+    .map((file) => ({ file, text: source(file) }))
+    .filter(({ text }) => !/materialized view/i.test(text)),
 );
