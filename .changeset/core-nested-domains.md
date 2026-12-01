@@ -1,5 +1,0 @@
----
-"@uncutsql/core": major
----
-
-`SemanticValueDomain` has three new kinds for nested values: `list` (with an `element` and an optional fixed `length`), `struct` (with ordered `fields`) and `map` (with a `key` and a `value`). The new `SemanticElement` and `SemanticStructField` types describe their elements. A `switch` on `domain.kind` that must cover every kind needs cases for them; dialects without nested types never produce them.
