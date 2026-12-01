@@ -1577,6 +1577,23 @@ The increase comes from the new source and its tests, which build the grammar th
 
 `libs/mariadb` is unchanged; its increase comes from `@uncutsql/mysql`'s new exported types. No "excessively deep" or "possibly infinite" error was reported.
 
+### DIA-11-12-b: drop-check form hook
+
+**Files.** `libs/mysql/src/migration/profile.ts` (`DropCheckForm`, the `dropCheck` field), `encode.ts` (`encodeStatement` and `encodeAction` take the rules), `src/index.ts` (the type export), `tests/lowering-hooks.test.ts` (a neutral test; the alternating-instances test lists the field) and [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#lowering-profile). `MysqlLoweringOverrides` takes the field through its existing type.
+
+**Shape.** The revision of ADR 0012 (b): `dropCheck: "dropCheck" | "dropConstraint"`, MySQL's default `"dropCheck"`. Only the encoding of a dropped CHECK changes; `plan.ts` is unchanged, so one plan lowers under either form. No MariaDB name appears in `libs/mysql`.
+
+**Commands.** `UNCUTSQL_MYSQL=off pnpm -C libs/mysql check:test`: 440 tests pass (439 plus the neutral test), 165 native skipped; the existing migration suites pass unchanged. `tsc --noEmit` passes for `libs/mysql` and `libs/mariadb`; `oxfmt` and `oxlint` are clean on the changed files. `rg -i mariadb libs/mysql` is empty.
+
+**Type cost.** Single runs of `tsc --noEmit -p tsconfig.json --extendedDiagnostics`. The "before" column is the DIA-11-11 record; the tree was not reverted to re-measure it.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql`   | 74,221 | 74,258 | +37 (+0.05 %) | 48,659 |     0.94 s |
+| `libs/mariadb` | 63,528 | 63,565 | +37 (+0.06 %) |      — |     0.79 s |
+
+The increase is the new exported type and the field's type in `LoweringProfile` and `LoweringRules`; `libs/mariadb` moves by the same amount through `@uncutsql/mysql`.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

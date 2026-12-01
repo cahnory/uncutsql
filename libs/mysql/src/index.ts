@@ -44,7 +44,7 @@ export type { CharsetDefaults, PhysicalTable } from "./migration/canonical.ts";
 export { mysqlLowering } from "./migration/lowering.ts";
 export type { MysqlLowering, MysqlLoweringOverrides } from "./migration/lowering.ts";
 export { mysqlLoweringProfile } from "./migration/profile.ts";
-export type { DropTablesForm, LoweringProfile } from "./migration/profile.ts";
+export type { DropCheckForm, DropTablesForm, LoweringProfile } from "./migration/profile.ts";
 export {
   checkName,
   constraintNames,

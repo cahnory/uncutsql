@@ -37,13 +37,18 @@ const charsetPair = (charset: string, collation: string) =>
 const fail = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /** The text of one `ALTER TABLE` action. */
-const encodeAction = (action: AlterAction): Effect.Effect<string, EncodeError> =>
+const encodeAction = (
+  rules: LoweringRules,
+  action: AlterAction,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     switch (action._tag) {
       case "DropForeignKey":
         return `DROP FOREIGN KEY ${yield* name(action.name)}`;
       case "DropCheck":
-        return `DROP CHECK ${yield* name(action.name)}`;
+        return rules.dropCheck === "dropConstraint"
+          ? `DROP CONSTRAINT ${yield* name(action.name)}`
+          : `DROP CHECK ${yield* name(action.name)}`;
       case "DropIndex":
         return `DROP INDEX ${yield* name(action.name)}`;
       case "DropPrimaryKey":
@@ -93,7 +98,10 @@ const encodeAction = (action: AlterAction): Effect.Effect<string, EncodeError> =
     }
   });
 
-const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, EncodeError> =>
+const encodeStatement = (
+  rules: LoweringRules,
+  statement: PlannedStatement,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     switch (statement._tag) {
       case "Guard": {
@@ -154,7 +162,9 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
         if (!statement.actions.length) {
           return yield* fail(`ALTER TABLE ${statement.table.name} has no action`);
         }
-        const actions = yield* Effect.forEach(statement.actions, encodeAction);
+        const actions = yield* Effect.forEach(statement.actions, (action) =>
+          encodeAction(rules, action),
+        );
         return `ALTER TABLE ${yield* relation(statement.table)} ${actions.join(", ")}`;
       }
       case "CreateView":
@@ -178,7 +188,9 @@ export const encodeMigrationOf = (
     if (!plan.statements.length) {
       return "";
     }
-    const statements = yield* Effect.forEach(plan.statements, encodeStatement);
+    const statements = yield* Effect.forEach(plan.statements, (statement) =>
+      encodeStatement(rules, statement),
+    );
     const multiline = statements.find((statement) => /[\r\n]/.test(statement));
     if (multiline !== undefined) {
       return yield* fail(`A migration statement spans several lines: ${multiline}`);

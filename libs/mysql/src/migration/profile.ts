@@ -16,10 +16,18 @@ import type { DerivedNames, RenameRule } from "./names.ts";
  */
 export type DropTablesForm = "multiTable" | "perTable";
 
+/**
+ * How lowering drops a `CHECK`: `dropCheck` writes `DROP CHECK name` (MySQL); `dropConstraint`
+ * writes `DROP CONSTRAINT name`, which a server that rejects `DROP CHECK` accepts.
+ */
+export type DropCheckForm = "dropCheck" | "dropConstraint";
+
 /** The fields of `mysqlLowering(profile)`; each is optional and defaults to MySQL's. */
 export interface LoweringProfile {
   /** `CHECK` and foreign-key names for constraints that declare none. */
   readonly derivedNames: DerivedNames;
+  /** How the server drops a `CHECK`. */
+  readonly dropCheck: DropCheckForm;
   /** How the server writes several table drops. */
   readonly dropTables: DropTablesForm;
   /**
@@ -40,6 +48,7 @@ export const mysqlScriptHeader =
 /** MySQL's lowering profile, the default of `mysqlLowering`. */
 export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
   derivedNames: mysqlDerivedNames,
+  dropCheck: "dropCheck",
   dropTables: "multiTable",
   model: mysqlModelProfile,
   renameRule: renamedConstraintName,
@@ -49,6 +58,7 @@ export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
 /** A profile with its model rules built once, as the lowering functions take it. */
 export interface LoweringRules {
   readonly derivedNames: DerivedNames;
+  readonly dropCheck: DropCheckForm;
   readonly dropTables: DropTablesForm;
   readonly fromDatabaseSchema: MysqlModel["fromDatabaseSchema"];
   readonly model: ModelRules;
@@ -58,6 +68,7 @@ export interface LoweringRules {
 
 export const loweringRules = (profile: LoweringProfile): LoweringRules => ({
   derivedNames: profile.derivedNames,
+  dropCheck: profile.dropCheck,
   dropTables: profile.dropTables,
   fromDatabaseSchema: mysqlModel(profile.model).fromDatabaseSchema,
   model: modelRules(profile.model),

@@ -204,6 +204,21 @@ test("dropTables perTable writes one DROP TABLE per table, in the same order", (
   assert.deepEqual(statements(perTable), ["DROP TABLE c;", "DROP TABLE p;"]);
 });
 
+test("dropCheck dropConstraint writes DROP CONSTRAINT for a removed CHECK, and nothing else", () => {
+  // A named CHECK is removed from a table that remains, and another is added to it.
+  const before = "CREATE TABLE t (a INT, b INT, CONSTRAINT c CHECK (a > 0))";
+  const after = "CREATE TABLE t (a INT, b INT, CONSTRAINT d CHECK (b > 0))";
+  const dropConstraint = mysqlLowering({ dropCheck: "dropConstraint" });
+  assert.deepEqual(scriptOf(exports, before, after), [
+    "-- MySQL commits each statement: a failed apply keeps the statements before it and resumes at the failed one.",
+    "ALTER TABLE t DROP CHECK c, ADD CONSTRAINT d CHECK (b > 0);",
+  ]);
+  assert.deepEqual(scriptOf(dropConstraint, before, after), [
+    "-- MySQL commits each statement: a failed apply keeps the statements before it and resumes at the failed one.",
+    "ALTER TABLE t DROP CONSTRAINT c, ADD CONSTRAINT d CHECK (b > 0);",
+  ]);
+});
+
 test("scriptHeader is the first line of every nonempty script", () => {
   const header = "-- The server commits each statement.";
   const target = mysqlLowering({ scriptHeader: header });
@@ -251,7 +266,12 @@ test("model fields reach lowering and the canonical model", () => {
 });
 
 test("derived and default lowerings alternate without shared state", () => {
-  const derived = mysqlLowering({ derivedNames, dropTables: "perTable", scriptHeader: "-- X" });
+  const derived = mysqlLowering({
+    derivedNames,
+    dropCheck: "dropConstraint",
+    dropTables: "perTable",
+    scriptHeader: "-- X",
+  });
   const [before, after] = pairs[0]!;
   const first = scriptOf(exports, before, after);
   const other = scriptOf(derived, before, after);

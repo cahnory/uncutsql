@@ -154,6 +154,9 @@ derived dialect, so `rg -i` over `libs/mysql` for one finds nothing.
       `derivedNames`, `renameRule`, `dropTables`, `scriptHeader` and `model` fields, and
       server-neutral lowering messages, below
       ([record](../../docs/dialects-poc.md#dia-11-11-lowering-profile)).
+- [x] 7. DIA-11-12-b, drop-check form (slice 7, part 2): `mysqlLowering(profile)` with the
+      `dropCheck` field, below
+      ([record](../../docs/dialects-poc.md#dia-11-12-b-drop-check-form-hook)).
 
 ## Grammar hooks
 
@@ -358,6 +361,7 @@ unchanged signatures and behavior. Instances share no state.
 | -------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
 | `derivedNames` | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal |
 | `renameRule`   | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`  |
+| `dropCheck`    | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                    |
 | `dropTables`   | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                               |
 | `scriptHeader` | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                    |
 | `model`        | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                 |
@@ -374,6 +378,9 @@ unchanged signatures and behavior. Instances share no state.
 - **`renameRule`.** The name a live `CHECK` or foreign key has after `RENAME TABLE`;
   `(name) => name` renames nothing, so a declared `<old>_chk_x` is kept and a derived name that
   the rule leaves stale is recreated under the new one.
+- **`dropCheck`.** `dropConstraint` writes each dropped `CHECK` as `DROP CONSTRAINT name`, which
+  a server that rejects `DROP CHECK` accepts (MariaDB 12.3.4, ADR 0012 revision (a)). Only that
+  statement form changes: the plan and the rest of the script are the same.
 - **`dropTables`.** `perTable` writes phase 5 as one `DropTables` statement per table, children
   first, as `multiTable` orders its list.
 - **`model`.** Lowering refuses what `mysqlModel(model).fromDatabaseSchema` refuses, resolves
@@ -430,7 +437,8 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
   and `RENAME TABLE a TO b, …`;
 - `CREATE TABLE` with every `CHECK` and foreign key named and every supporting index explicit;
 - `ALTER TABLE t …`, one per table and phase: `DROP FOREIGN KEY` (phase 4), `ADD CONSTRAINT …
-  FOREIGN KEY` (phase 9), and otherwise `DROP CHECK`, `DROP INDEX`, `RENAME INDEX`,
+  FOREIGN KEY` (phase 9), and otherwise `DROP CHECK` (`DROP CONSTRAINT` under `dropCheck:
+  "dropConstraint"`), `DROP INDEX`, `RENAME INDEX`,
   `DROP PRIMARY KEY`, `DROP COLUMN`, `RENAME COLUMN`, `ADD COLUMN`, `MODIFY COLUMN`,
   `CHANGE COLUMN`, `ALTER COLUMN … SET DEFAULT` / `DROP DEFAULT`, `ADD PRIMARY KEY`,
   `ADD [UNIQUE] KEY`, `ADD CONSTRAINT … CHECK` and `DEFAULT CHARACTER SET = x COLLATE = y`, in
