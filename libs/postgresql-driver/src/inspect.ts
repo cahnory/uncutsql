@@ -113,7 +113,12 @@ const queries = {
           AND a.attnum = x.indkey[k.i - 1]
         LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]
         LEFT JOIN pg_opclass oc ON oc.oid = x.indclass[k.i - 1]
-        LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace) AS terms
+        LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace) AS terms,
+      (SELECT json_agg(json_build_object('column', a.attname, 'sql', quote_ident(a.attname))
+          ORDER BY k.i)
+        FROM generate_series(x.indnkeyatts + 1, x.indnatts) k(i)
+        JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k.i - 1])
+        AS include
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -456,10 +461,11 @@ const indexMethods: ReadonlySet<unknown> = new Set([
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
  * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), the
- * operator class of each term (written only when it is not the default, ADR 0019 Decision 3), and
- * the absence of `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read by matching
- * `pg_get_indexdef` against the text of each term. The access method is kept as
- * `postgresql:method`, except btree, the default, which a parsed model never stores either.
+ * operator class of each term (written only when it is not the default, ADR 0019 Decision 3), the
+ * `INCLUDE` list and the absence of storage parameters and `NULLS NOT DISTINCT` are read by
+ * matching `pg_get_indexdef` against the text of each term and included column. The access method
+ * is kept as `postgresql:method`, except btree, the default, which a parsed model never stores
+ * either; the included columns (`indkey` positions after `indnkeyatts`) as `postgresql:include`.
  */
 const indexModel = (row: Row): DatabaseIndex => {
   const name = text(row["name"]);
@@ -467,9 +473,10 @@ const indexModel = (row: Row): DatabaseIndex => {
   const definition = text(row["definition"]);
   const header = text(row["header"]);
   const method = row["method"];
+  const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
   if (
     !indexMethods.has(method) ||
-    row["keyCount"] !== row["count"] ||
+    Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
     row["nullsNotDistinct"] === true ||
     !definition.startsWith(header)
   ) {
@@ -523,14 +530,19 @@ const indexModel = (row: Row): DatabaseIndex => {
   const predicate = row["predicate"];
   if (
     !take(")") ||
+    (include.length > 0 && !take(` INCLUDE (${include.map((item) => item.sql).join(", ")})`)) ||
     definition.slice(position) !== (predicate === null ? "" : ` WHERE ${text(predicate)}`)
   ) {
     refuse();
   }
+  const options = {
+    ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
+    ...(method === "btree" ? {} : { "postgresql:method": text(method) }),
+  };
   return {
     key: name,
     name,
-    ...(method === "btree" ? {} : { options: { "postgresql:method": text(method) } }),
+    ...(Object.keys(options).length === 0 ? {} : { options }),
     terms,
     unique: row["unique"] === true,
     where: predicate === null ? null : true,

@@ -345,10 +345,12 @@ native("the index access methods and their capabilities match pg_am (ADR 0019)",
     return (
       await client.query<{
         amname: IndexMethod;
+        include: boolean;
         multiColumn: boolean;
         ordered: boolean;
         unique: boolean;
       }>(`SELECT amname,
+          pg_indexam_has_property(oid, 'can_include') AS include,
           pg_indexam_has_property(oid, 'can_multi_col') AS "multiColumn",
           pg_indexam_has_property(oid, 'can_order') AS ordered,
           pg_indexam_has_property(oid, 'can_unique') AS "unique"
@@ -457,6 +459,9 @@ native("PostgreSQL rejects what the index method capability diagnostics report",
       "CREATE INDEX i ON t USING spgist (a, b)",
       "CREATE INDEX i ON t USING brin (a ASC)",
       "CREATE INDEX i ON t USING gin (j NULLS FIRST)",
+      "CREATE INDEX i ON t USING gin (j) INCLUDE (a)",
+      "CREATE INDEX i ON t USING hash (a) INCLUDE (b)",
+      "CREATE INDEX i ON t USING brin (a) INCLUDE (b)",
     ]) {
       await assert.rejects(client.query(sql), /does not support/, sql);
     }

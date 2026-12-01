@@ -50,13 +50,15 @@ export interface OperatorClassName {
 
 /**
  * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
- * [WHERE predicate]`. The index name is unqualified: the index lives in its table's schema.
- * `method` is the folded access method name, present exactly when `USING` was written (ADR 0019
- * Decision 1), so `USING btree` formats back as written.
+ * [INCLUDE ( column [, …] )] [WHERE predicate]`. The index name is unqualified: the index lives in
+ * its table's schema. `method` is the folded access method name, present exactly when `USING` was
+ * written (ADR 0019 Decision 1), so `USING btree` formats back as written. `include` holds the
+ * included columns in written order, present exactly when `INCLUDE` was written (Decision 4).
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
   readonly ifNotExists: boolean;
+  readonly include?: readonly string[];
   readonly method?: IndexMethod;
   readonly name: string;
   readonly schema?: string;
@@ -81,6 +83,7 @@ const words = {
   create: keyword("CREATE"),
   desc: keyword("DESC"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  include: keyword("INCLUDE"),
   index: keyword("INDEX"),
   nullsFirst: phrase("NULLS FIRST"),
   nullsLast: phrase("NULLS LAST"),
@@ -112,7 +115,6 @@ const isIndexMethod = (name: unknown): name is IndexMethod =>
 
 /** Index options after the term list, outside the subset. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INCLUDE"), "INCLUDE"],
   [phrase("NULLS NOT DISTINCT"), "NULLS NOT DISTINCT"],
   [phrase("NULLS DISTINCT"), "NULLS DISTINCT"],
   [keyword("WITH"), "WITH (…) storage parameters"],
@@ -324,7 +326,7 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
 
 /**
  * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method]
- * ( term [, …] ) [WHERE predicate]`. The predicate and parenthesized terms read the full
+ * ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
  * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method outside
  * `indexMethods` are rejected with committed errors; a qualified index name is a committed error
  * too, as in PostgreSQL.
@@ -376,6 +378,16 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             terms.push(yield* need(state, term));
           } while ((yield* take(state, comma)) !== undefined);
           yield* need(state, closeParen);
+          let include: string[] | undefined;
+          if ((yield* take(state, words.include)) !== undefined) {
+            // Only plain columns, as in PostgreSQL: no expression, collation or operator class.
+            yield* need(state, openParen);
+            include = [];
+            do {
+              include.push(yield* need(state, names.columnId));
+            } while ((yield* take(state, comma)) !== undefined);
+            yield* need(state, closeParen);
+          }
           yield* rejectForms(state, rejectedOptions);
           const where =
             (yield* take(state, words.where)) === undefined
@@ -384,6 +396,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           return finish(state, {
             _tag: "CreateIndex" as const,
             ifNotExists,
+            ...(include === undefined ? {} : { include }),
             ...(method === undefined ? {} : { method }),
             name,
             ...(target.schema === undefined ? {} : { schema: target.schema }),
@@ -408,12 +421,19 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           if (value.method !== undefined && !isIndexMethod(value.method)) {
             return yield* encodeError(`Unknown index access method ${String(value.method)}`);
           }
+          const included: string[] = [];
+          if (value.include !== undefined) {
+            for (const column of yield* nonEmpty(value.include, "included column")) {
+              included.push(yield* names.columnId.encode(column));
+            }
+          }
           return [
             `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
             `${yield* names.columnId.encode(value.name)} ON ${target} `,
             value.method === undefined ? "" : `USING ${value.method} `,
             `(${parts.join(", ")})`,
+            value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,
             value.where === undefined ? "" : ` WHERE ${yield* predicate.encode(value.where)}`,
           ].join("");
         }),

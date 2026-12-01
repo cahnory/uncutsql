@@ -77,7 +77,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
       [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`, `INCLUDE`,
+      unqualified. `CONCURRENTLY`, `ONLY`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
@@ -115,6 +115,18 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       Remaining gap: an expression of an unsupported type (such as `oid`) with a default class
       whose input differs (`int4_ops`) is written by PostgreSQL but omitted by the model, so it
       shows as drift.
+- [x] 9c. `INCLUDE` (PGA-08-7, ADR 0019 Decision 4): `CreateIndex.include`, the column names in
+      written order, present exactly when `INCLUDE (…)` was written, read after the terms and
+      before `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` (still rejected) and `WHERE`. Only
+      plain column names parse. The model stores them as `options["postgresql:include"]` (an
+      empty list is never stored); `indexSyntax` refuses anything but a non-empty list of names.
+      `methodCapabilities.include` (`can_include`: btree, gist, spgist) drives an
+      `UnsupportedIndexMethodOption` diagnostic. `renameIndex` renames included columns,
+      `canonicalIndex` keeps the option, and lowering drops an index whose `INCLUDE` reads a
+      removed column; any other change of the list is a drop and a create. No diagnostic reports
+      an included column the table lacks, as for key columns. The driver reads the `indkey`
+      positions after `indnkeyatts` and matches ` INCLUDE (…)` in `pg_get_indexdef` before
+      ` WHERE`.
 - [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
       `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
       `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,

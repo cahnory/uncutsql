@@ -28,7 +28,7 @@ import {
 import { fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { indexSyntax } from "../model/indexes.ts";
+import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { viewSyntax } from "../model/views.ts";
 import {
@@ -1005,8 +1005,13 @@ export const lowerMigration = (
         }
       }
       for (const index of renamed.indexes ?? []) {
+        const included = index.options?.[includeOption];
         if (
-          expressionColumns([index.terms, index.where]).some((column) => removedNames.has(column))
+          expressionColumns([index.terms, index.where]).some((column) =>
+            removedNames.has(column),
+          ) ||
+          (Array.isArray(included) &&
+            included.some((column) => typeof column === "string" && removedNames.has(column)))
         ) {
           dropIndex(index.name);
         }

@@ -521,6 +521,54 @@ test("a changed operator class drops and creates the index, a default spelling c
   );
 });
 
+test("a changed INCLUDE list drops and creates the index, a renamed column keeps it", () => {
+  const table = "CREATE TABLE t (a integer, b integer, c integer)";
+  const recreated = (include: string) => [
+    "DROP INDEX public.i;",
+    `CREATE UNIQUE INDEX i ON public.t (a)${include};`,
+  ];
+  for (const [before, after] of [
+    ["", " INCLUDE (b)"],
+    [" INCLUDE (b)", ""],
+    [" INCLUDE (b, c)", " INCLUDE (c, b)"],
+    [" INCLUDE (b)", " INCLUDE (b, c)"],
+  ] as const) {
+    assert.deepEqual(
+      statements(
+        sqlOf(
+          `${table}; CREATE UNIQUE INDEX i ON t (a)${before}`,
+          `${table}; CREATE UNIQUE INDEX i ON t (a)${after}`,
+        ),
+      ),
+      recreated(after),
+    );
+  }
+  // A column rename renames the INCLUDE column too: the index is kept.
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE UNIQUE INDEX i ON t (a) INCLUDE (b, c)`,
+        "CREATE TABLE t (a integer, x integer, c integer); CREATE UNIQUE INDEX i ON t (a) INCLUDE (x, c)",
+        { "public.t.b": { action: "rename", target: "x" } },
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN b TO x;"],
+  );
+  // An index whose INCLUDE reads a dropped column is dropped before the column.
+  assertOrder(
+    resolvedCase(
+      `${table}; CREATE UNIQUE INDEX i ON t (a) INCLUDE (b, c)`,
+      "CREATE TABLE t (a integer, c integer); CREATE UNIQUE INDEX i ON t (a) INCLUDE (c)",
+      { "public.t.b": { action: "drop" } },
+    ).sql,
+    [
+      "DROP INDEX public.i;",
+      "ALTER TABLE public.t DROP COLUMN b;",
+      "CREATE UNIQUE INDEX i ON public.t (a) INCLUDE (c);",
+    ],
+  );
+});
+
 test("names of DEFAULT and NULL only change nothing", () => {
   assert.equal(
     sqlOf(

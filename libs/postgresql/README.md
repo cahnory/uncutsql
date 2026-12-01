@@ -26,7 +26,7 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
-- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [WHERE …]`** on columns or
+- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
   `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`. A changed method
@@ -35,7 +35,10 @@ To apply those migrations, also install
   built-in operator class after its `COLLATE`, optionally qualified by `pg_catalog`, such as
   `(name text_pattern_ops)` or `USING gin (data jsonb_path_ops)`. A class that PostgreSQL picks
   anyway (`uuid_ops` on a `uuid` column) is the same index as no class. A changed class recreates
-  the index, and a class that does not belong to the method is reported.
+  the index, and a class that does not belong to the method is reported. `INCLUDE (column, …)`
+  adds plain columns to the index, in the order written; the index stays unique on its terms only.
+  Renaming an included column keeps the index, other changes to the list recreate it, and
+  `INCLUDE` with `hash`, `gin` or `brin` is reported.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
@@ -54,7 +57,8 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 **Not supported yet** (rejected with a message naming the form): `serial` types (use an
 identity column), enums, domains and other user-defined types, sequences, functions,
 triggers, materialized views, partitioned, inherited, temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE`, access methods and operator classes from
+`EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
+index storage parameters `WITH (…)`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` (with a list or a subquery), aggregate `FILTER`, regular expressions and

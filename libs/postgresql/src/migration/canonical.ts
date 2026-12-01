@@ -16,6 +16,7 @@ import type {
 
 import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace } from "../model/identity.ts";
+import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { tableStatements } from "../model/tables.ts";
 import { viewSyntax } from "../model/views.ts";
@@ -313,6 +314,18 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
 
 const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({
   ...index,
+  // ADR 0019 Decision 4: the INCLUDE columns are renamed with the table's columns.
+  ...(index.options?.[includeOption] === undefined
+    ? {}
+    : {
+        options: {
+          ...index.options,
+          [includeOption]: renameColumns(
+            index.options[includeOption],
+            renames.columns?.get(resolvedTableKey(table)) ?? noColumns,
+          ),
+        },
+      }),
   terms: index.terms.map((term) =>
     isRecord(term) && term["expression"] !== undefined
       ? {
@@ -539,7 +552,8 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
 const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   key: index.name,
   name: index.name,
-  // The access method; an empty map stays absent, as live introspection omits btree.
+  // The access method and INCLUDE columns; an empty map stays absent, as introspection omits
+  // btree and an index without INCLUDE.
   ...(index.options === undefined || Object.keys(index.options).length === 0
     ? {}
     : { options: index.options }),
@@ -594,7 +608,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the
- *   `postgresql:method` of a non-btree index) kept;
+ *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
  * - views reduced to their identity and name, with `query: null`.
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset

@@ -119,3 +119,19 @@ Corpus (`pnpm corpus:postgresql`):
 
 - `subquery` (pg_dump, 1 schema, 1) is gone; that statement now stops at aggregate `FILTER` (1 schema, 1). Rejected statement counts are unchanged.
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-7 — INCLUDE
+
+`CREATE INDEX … INCLUDE (column, …)` is accepted with plain columns, stored in written order as `postgresql:include` in the index options map, renamed with its columns, and introspected from `pg_index.indkey` after `indnkeyatts`. A change of the list drops and creates the index. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) Decision 4 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 9c).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`, `libs/postgresql-driver/tests/native.test.ts`):
+
+- `pg_indexam_has_property(…, 'can_include')` is true for btree, gist and spgist and false for brin, gin and hash, confirming the ADR hypothesis. PostgreSQL rejects `INCLUDE` on the other three with `does not support included columns`, which the model reports first.
+- `valid/index-include.sql` (btree, partial, gist on an expression, spgist, a quoted column) is accepted, and its formatted form and its JSON-restored model give equal catalogs.
+- The `migrations/index-include` pair renames an included column (the index is kept) and extends another index's list (drop and create); up, data and down pass.
+- Driver drift: live and declared models are equal, including order; a reordered, shortened or removed list is `IndexChanged`. `INCLUDE` followed by `WITH (…)` is still refused by name.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `INCLUDE` (ddl 1 schema, 3; pg_dump 1 schema, 1) is gone and no new form replaces it: rejected statements fall from 351 to 348 (hatchet) and 193 to 192 (feedbin).
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).

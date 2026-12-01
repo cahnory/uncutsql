@@ -214,3 +214,56 @@ test("a written operator class is kept by fromDatabaseSchema and the canonical f
     );
   }
 });
+
+// ADR 0019 Decision 4: INCLUDE.
+
+test("INCLUDE is the postgresql:include option, in written order, kept by every form", () => {
+  const sql = `CREATE TABLE t (a integer, b integer, "C" text);
+    CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE ("C", b) WHERE a > 0`;
+  const indexed = model(sql);
+  const [index] = indexed.tables[0]!.indexes!;
+  assert.deepEqual(index!.options, { "postgresql:include": ["C", "b"] });
+  // A unique index with INCLUDE is unique on its key terms only.
+  assert.equal(index!.terms.length, 1);
+  assert.match(
+    written(indexed),
+    /CREATE UNIQUE INDEX i ON public\.t \(a\) INCLUDE \("C", b\) WHERE a > 0;$/,
+  );
+  assert.deepEqual(model(written(indexed)), indexed);
+  assert.deepEqual(
+    Effect.runSync(canonicalDatabaseSchema(indexed)).tables[0]!.indexes![0]!.options,
+    { "postgresql:include": ["C", "b"] },
+  );
+  const both = model(`${sql.split(";")[0]}; CREATE INDEX i ON t USING gist (a) INCLUDE (b)`);
+  assert.deepEqual(both.tables[0]!.indexes![0]!.options, {
+    "postgresql:include": ["b"],
+    "postgresql:method": "gist",
+  });
+  assert.match(written(both), /CREATE INDEX i ON public\.t USING gist \(a\) INCLUDE \(b\);$/);
+});
+
+test("INCLUDE on a method without included columns is a model diagnostic", () => {
+  for (const method of ["gin", "hash", "brin"]) {
+    const message = refused(
+      Effect.flatMap(
+        dialect.parse(
+          `CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t USING ${method} (a) INCLUDE (b)`,
+        ),
+        (ast) => dialect.toDatabaseSchema(ast),
+      ),
+    );
+    assert.ok(
+      message.includes(`Index public.i: access method ${method} does not support included columns`),
+      message,
+    );
+  }
+});
+
+test("fromDatabaseSchema refuses a malformed postgresql:include, naming the index", () => {
+  for (const include of [[], "b", [1], [""], { b: true }]) {
+    assert.match(
+      refused(fromDatabaseSchema(withOptions(plain, { "postgresql:include": include }))),
+      /^Index t_x of public.t has postgresql:include .*, which is not a non-empty list of column names$/,
+    );
+  }
+});

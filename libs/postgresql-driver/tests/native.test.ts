@@ -213,7 +213,8 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
     "index public.o",
   ],
-  [`${table} CREATE INDEX i ON t (a) INCLUDE (a)`, "index public.i"],
+  // INCLUDE is modelled (ADR 0019 Decision 4); what follows it still is not.
+  [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
@@ -651,6 +652,33 @@ native("drift: a non-btree index matches its declaration, a changed method diffe
     ),
     ["IndexChanged"],
   );
+});
+
+native("drift: INCLUDE matches its declaration in order, a changed list differs", async () => {
+  const schema = `CREATE TABLE d (a integer, b text, "C" integer, lo integer, hi integer)`;
+  const text = `${schema}; CREATE UNIQUE INDEX d_a ON d (a DESC) INCLUDE ("C", b) WHERE a > 0;
+    CREATE INDEX d_span ON d USING gist (int4range(lo, hi)) INCLUDE (a)`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(
+    model.tables[0]!.indexes!.map((index) => index.options),
+    [
+      { "postgresql:include": ["C", "b"] },
+      { "postgresql:include": ["a"], "postgresql:method": "gist" },
+    ],
+  );
+  const tags = (changed: string) =>
+    Effect.runSync(diffDatabases(declared(changed), model)).changes.flatMap((change) =>
+      change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+    );
+  assert.deepEqual(tags(text), []);
+  for (const changed of [
+    text.replace(`INCLUDE ("C", b)`, `INCLUDE (b, "C")`),
+    text.replace(`INCLUDE ("C", b)`, `INCLUDE ("C")`),
+    text.replace(` INCLUDE ("C", b)`, ""),
+  ]) {
+    assert.deepEqual(tags(changed), ["IndexChanged"], changed);
+  }
 });
 
 native(

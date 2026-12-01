@@ -199,6 +199,7 @@ const postgresqlCorpus: RuleCorpus = {
       "create index i on s.t using GIN (a) where a is not null",
       "CREATE INDEX i ON t (a text_pattern_ops, b pg_catalog.uuid_ops DESC)",
       "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
+      "CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (b, c) WHERE a > 0",
     ],
     rejected: [
       "CREATE INDEX ON t (a)",
@@ -210,7 +211,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
       "CREATE INDEX i ON t (a public.text_ops)",
       "CREATE INDEX i ON t (a text_ops(siglen = 8))",
-      "CREATE INDEX i ON t (a) INCLUDE (b)",
+      "CREATE INDEX i ON t (a) INCLUDE (lower(b))",
+      "CREATE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
       "CREATE TABLE t ()",
     ],
   },
