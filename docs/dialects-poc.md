@@ -2372,3 +2372,11 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 | P43   | `current_schema()` is `main`, `search_path` is empty, and an unqualified name does not find `analytics.x` ("Table with name x does not exist!").                                                                                                                                                                                                                                                                                                                                                                               |
 
 **Type cost.** `libs/duckdb` (src and tests): 57,169 instantiations (`tsc --noEmit --extendedDiagnostics`), +709 over DIA-14-29 (56,460).
+
+### DIA-14-31: `resolveSemanticSchema` on the dialect record
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 7 (Decisions 9 and 12). `dialect` carries `resolveSemanticSchema` as a required member, typed as in the PostgreSQL record. `libs/cli/tests/codegen.test.ts` loads `libs/duckdb/src/index.ts` by path and runs `CREATE TABLE "child" ("tags" VARCHAR[])` through both profiles to the mappers. No CLI source changed.
+
+**CLI failure case.** The CLI test runs `CREATE TABLE p (a, b, PRIMARY KEY (a, b))` and `CREATE TABLE c (x, y, FOREIGN KEY (x, y) REFERENCES p (b, a))`. `toDatabaseSchema` accepts the permuted list, and the resolver fails it with `duckdb.foreign-key.ineligible-target` before any generator call. The ADR 0015 Decision 12 test now uses this code, not `.missing-target`: from SQL the model refuses a missing target first (`UnknownTable` or `ReferencedColumnsNotKey`), so `.missing-target` is covered only by `tests/semantic-schema.test.ts` on hand-built models.
+
+**Type cost.** `libs/duckdb` (src and tests): 57,223 instantiations, +54 over DIA-14-30 (57,169).

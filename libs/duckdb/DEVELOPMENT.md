@@ -89,7 +89,10 @@ and the TypeScript packages.
       and `resolveSemanticSchema` in `src/semantic/schema.ts`, exported from `src/index.ts` but
       not on the `dialect` record; probes P41–P43 in `tests/native/semantic.ts`. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-30-duckdb-keys-foreign-keys-relations-and-views).
-- [ ] 18. ADR 0015 slice 7: `resolveSemanticSchema` in the `dialect` record.
+- [x] 18. ADR 0015 slice 7: `resolveSemanticSchema` in the `dialect` record, required. The CLI
+      loads it by path and reports `duckdb.foreign-key.ineligible-target` for a permuted composite
+      foreign key. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-31-resolvesemanticschema-on-the-dialect-record).
 
 ## Trivia
 
@@ -322,8 +325,8 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
 - **The `dialect` record** (`src/dialect.ts`, Decision 6): `name: "duckdb"`, `parse` and `format`
   over the schema document with trivia, `combineSchemas` as `parts.flat()`, `toDatabaseSchema`,
   `lowerMigration`, `encodeMigration`, `supportsDropGuards: true`, and `emptyDatabaseSchema` with
-  only `main` (`duckdb:predefined`). It has no `resolveSemanticSchema` until ADR 0015 slice 7;
-  the package exports it already.
+  only `main` (`duckdb:predefined`). `resolveSemanticSchema` is required (ADR 0015 slice 7), as in
+  the PostgreSQL record.
 - **In-place alterations** (`alter.ts`, slice 3). Each `AlterTable` or `RenameTable` is
   decided per table by Decision 1's table. The physical set matches before and after
   `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
@@ -481,9 +484,9 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   resolution stable under JSON restoration of the model.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports
-  (`resolveSemanticSchema` included),
-  the `dialect` record's members (exactly Decision 6, no `resolveSemanticSchema`, only `main` in
-  `emptyDatabaseSchema`), the `./conformance` corpus, and no import of another dialect package.
+  (`resolveSemanticSchema` included), the `dialect` record's members (Decision 6 plus the required
+  `resolveSemanticSchema`, only `main` in `emptyDatabaseSchema`), the `./conformance` corpus, and no
+  import of another dialect package.
 - `tests/migration.test.ts` (no engine): one `tests/fixtures/migrations/unsupported/<case>/`
   per diagnostic code (`before.sql`, `after.sql` or `after.json` with `{ sql, merge }`, optional
   `decisions.json`, `expected.json`), `EncodeError` for unwritable models, ordering assertions

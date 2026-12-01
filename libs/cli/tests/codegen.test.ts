@@ -522,6 +522,35 @@ test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fail
   assert.equal(f.calls.length, callsBefore);
 });
 
+test("codegen loads the DuckDB dialect by path, reaches the mapper with a nested column, and fails on a permuted composite foreign key", async (t) => {
+  const f = await fixture(t);
+  // The CLI does not depend on @uncutsql/duckdb, so the dialect is loaded from its source.
+  const duckdb = new URL("../../duckdb/src/index.ts", import.meta.url).href;
+  f.put("desired.sql", 'CREATE TABLE "child" ("tags" VARCHAR[]);');
+  f.configure({ dialect: duckdb, schema: "./desired.sql" });
+
+  const { outputs } = await Effect.runPromise(f.run());
+  assert.deepEqual(
+    f.calls.filter((call) => call.startsWith("map:")),
+    ["map:primary", "map:secondary"],
+  );
+  assert.deepEqual(
+    outputs.map((output) => output.artifacts[0]?.content.split("\n").at(-1)),
+    ["primary:child", "primary:child", "secondary:child"],
+  );
+
+  f.put(
+    "desired.sql",
+    "CREATE TABLE p (a INTEGER, b INTEGER, PRIMARY KEY (a, b)); CREATE TABLE c (x INTEGER, y INTEGER, FOREIGN KEY (x, y) REFERENCES p (b, a));",
+  );
+  const callsBefore = f.calls.length;
+  const result = await Effect.runPromise(Effect.result(f.run()));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof CodegenError);
+  assert.equal(result.failure.code, "duckdb.foreign-key.ineligible-target");
+  assert.equal(f.calls.length, callsBefore);
+});
+
 test("codegen loads the MySQL dialect by path, reaches the mapper, and fails on a missing foreign-key target", async (t) => {
   const f = await fixture(t);
   // The CLI does not depend on @uncutsql/mysql, so the dialect is loaded from its source.

@@ -9,6 +9,7 @@ import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
+import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
 /** The schema document with trivia: comments and whitespace between statements round-trip. */
@@ -16,13 +17,14 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * The DuckDB dialect record of ADR 0014 Decision 6. Combined documents keep source order, which
- * `CREATE SCHEMA` relies on. It has no `resolveSemanticSchema` yet.
+ * `CREATE SCHEMA` relies on. `resolveSemanticSchema` is the ADR 0015 resolver, required as in the
+ * PostgreSQL record.
  */
 export const dialect: Dialect<
   readonly Statement[],
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
-> = {
+> & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
   combineSchemas: (parts) => parts.flat(),
   // An empty DuckDB database holds only `main`, which is predefined.
   emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
@@ -31,6 +33,7 @@ export const dialect: Dialect<
   lowerMigration,
   name: "duckdb",
   parse: schemaDocument.decode,
+  resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
 };
