@@ -7,6 +7,9 @@ import type {
   SchemaAnalysis,
   SchemaDeclaration,
   SchemaDiagnostic,
+  SchemaName,
+  SchemaNameContext,
+  SchemaNameUse,
   SchemaReference,
   SchemaSymbol,
   SchemaSymbolKind,
@@ -46,11 +49,55 @@ const span = ({ end, start }: { end: number; start: number }) => ({ end, start }
 const identifiers = (node: SourceNode) =>
   node.children.filter((child) => child.kind === "Identifier");
 
-/** Drops the empty `occurrences` array, so analyses without a rename site keep their shape. */
-const withoutOccurrences = ({
-  occurrences: _,
+/** Drops the empty optional arrays, so analyses without a rename site keep their shape. */
+const trimmed = ({
+  occurrences,
+  unresolvedNames,
   ...rest
-}: SchemaAnalysis & { occurrences: unknown }) => rest as SchemaAnalysis;
+}: SchemaAnalysis & {
+  occurrences: SchemaReference[];
+  unresolvedNames: SchemaNameUse[];
+}): SchemaAnalysis => ({
+  ...rest,
+  ...(occurrences.length === 0 ? {} : { occurrences }),
+  ...(unresolvedNames.length === 0
+    ? {}
+    : { unresolvedNames: unresolvedNames.toSorted((a, b) => a.start - b.start) }),
+});
+
+/**
+ * Every `Identifier` node under `node` except those of `skipped` (and their descendants) and of
+ * type names. Function names are not nodes at all, so they never appear.
+ */
+function* identifiersIn(node: SourceNode, skipped: ReadonlySet<SourceNode>): Generator<SourceNode> {
+  for (const child of node.children) {
+    if (skipped.has(child) || child.kind === "TypeName") {
+      continue;
+    }
+    if (child.kind === "Identifier") {
+      yield child;
+    } else {
+      yield* identifiersIn(child, skipped);
+    }
+  }
+}
+
+const constraintContexts: Partial<Record<string, SchemaNameContext>> = {
+  Check: "check",
+  Default: "default",
+  Generated: "generated",
+};
+
+/** The column definition and table constraint nodes of a `CreateTable`, in element order. */
+function* elementNodes(node: SourceNode): Generator<SourceNode> {
+  for (const child of node.children) {
+    if (child.kind === "ColumnDefinition" || child.kind === "TableConstraint") {
+      yield child;
+    } else {
+      yield* elementNodes(child);
+    }
+  }
+}
 
 const analyze = (source: string): SchemaAnalysis => {
   const analysis = {
@@ -59,22 +106,33 @@ const analyze = (source: string): SchemaAnalysis => {
     occurrences: [] as SchemaReference[],
     references: [] as SchemaReference[],
     symbols: [] as SchemaSymbol[],
+    unresolvedNames: [] as SchemaNameUse[],
   };
   const parsed = Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     analysis.diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
-    return withoutOccurrences(analysis);
+    return trimmed(analysis);
   }
   const nameOf = (node: SourceNode) =>
     Effect.runSync(grammar.names.columnLabel.decode({ offset: node.start, source })).value;
+  const report = (context: SchemaNameContext, nodes: Iterable<SourceNode>) => {
+    for (const identifier of nodes) {
+      analysis.unresolvedNames.push({
+        context,
+        end: identifier.end,
+        nameKey: nameOf(identifier),
+        start: identifier.start,
+      });
+    }
+  };
   /** The written schema and the name node of a `QualifiedName` node. */
   const qualified = (node: SourceNode) => {
     const parts = identifiers(node);
     const name = parts.at(-1)!;
     return { name, schema: parts.length > 1 ? nameOf(parts[0]!) : undefined };
   };
-  for (const outer of parsed.success.sourceMap) {
+  for (const [position, outer] of parsed.success.sourceMap.entries()) {
     const kind = kinds[outer.kind];
     if (kind === undefined) {
       continue;
@@ -97,6 +155,7 @@ const analyze = (source: string): SchemaAnalysis => {
     };
     analysis.symbols.push(symbol);
     if (outer.kind === "CreateView") {
+      report("view", identifiersIn(node, new Set([target!])));
       for (const column of identifiers(node)) {
         symbol.children.push({
           children: [],
@@ -112,7 +171,10 @@ const analyze = (source: string): SchemaAnalysis => {
       const { name, schema } = qualified(target!);
       const table = [schema ?? defaultNamespace, nameOf(name)];
       analysis.occurrences.push({ ...span(target!), key: keyOf(...table), selection: span(name) });
-      for (const term of descendants(node, "IndexColumn")) {
+      // Everything but the index name, the target and the bare column terms: expressions and WHERE.
+      const bare = [...descendants(node, "IndexColumn")];
+      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare])));
+      for (const term of bare) {
         const column = identifiers(term)[0]!;
         analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
       }
@@ -140,6 +202,35 @@ const analyze = (source: string): SchemaAnalysis => {
         selection,
       });
     }
+    // A constraint's context comes from its AST `_tag`, matched to its node in order.
+    const statement = parsed.success.value[position] as {
+      readonly elements: readonly {
+        readonly _tag: string;
+        readonly constraints?: readonly { readonly _tag: string; readonly name?: string }[];
+        readonly name?: string;
+      }[];
+    };
+    for (const [order, element] of [...elementNodes(node)].entries()) {
+      const value = statement.elements[order];
+      const constraints =
+        element.kind === "TableConstraint"
+          ? [{ node: element, value }]
+          : element.children
+              .filter((child) => child.kind === "ColumnConstraint")
+              .map((child, index) => ({ node: child, value: value?.constraints?.[index] }));
+      for (const constraint of constraints) {
+        const context = constraintContexts[constraint.value?._tag ?? ""];
+        if (context !== undefined) {
+          // The constraint label is the first direct identifier, and only a named constraint has one.
+          const label =
+            constraint.value?.name === undefined ? undefined : identifiers(constraint.node)[0];
+          report(
+            context,
+            identifiersIn(constraint.node, new Set(label === undefined ? [] : [label])),
+          );
+        }
+      }
+    }
     for (const list of descendants(node, "ConstraintColumns")) {
       for (const column of identifiers(list)) {
         analysis.occurrences.push({
@@ -160,10 +251,45 @@ const analyze = (source: string): SchemaAnalysis => {
       }
     }
   }
-  return analysis.occurrences.length === 0 ? withoutOccurrences(analysis) : analysis;
+  return trimmed(analysis);
 };
 
-/** PostgreSQL schema language service: diagnostics, Outline symbols and foreign-key navigation. */
+/** The server truncates names longer than this many UTF-8 bytes. */
+const maxNameBytes = 63;
+
+/** The semantic name of `input` when it is exactly one complete `ColId` token. */
+const identifierToken = (input: string) => {
+  const result = Effect.runSync(
+    Effect.result(grammar.names.columnId.decode({ offset: 0, source: input })),
+  );
+  if (result._tag === "Failure") {
+    return undefined;
+  }
+  const token = result.success.nodes[0];
+  return token?.kind === "Identifier" && token.start === 0 && token.end === input.length
+    ? result.success.value
+    : undefined;
+};
+
+/** Reads a new table or column name (ADR 0018 Decision 4). Pure, synchronous, never throws. */
+const name = (raw: string): SchemaName | undefined => {
+  try {
+    const input = raw.trim();
+    if (input === "" || input.includes("\u0000")) {
+      return undefined;
+    }
+    const token = identifierToken(input);
+    const result =
+      token === undefined
+        ? { nameKey: input, text: `"${input.replaceAll('"', '""')}"` }
+        : { nameKey: token, text: input };
+    return new TextEncoder().encode(result.nameKey).length > maxNameBytes ? undefined : result;
+  } catch {
+    return undefined;
+  }
+};
+
+/** PostgreSQL schema language service: diagnostics, Outline symbols, foreign-key navigation and rename data. */
 export const languageService: LanguageService = {
   analyze: (source) => {
     try {
@@ -179,4 +305,5 @@ export const languageService: LanguageService = {
       };
     }
   },
+  name,
 };

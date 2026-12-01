@@ -222,3 +222,22 @@ test("CREATE INDEX wraps an unparenthesized bare column in an IndexColumn node",
   // Parenthesized and function terms are not columns.
   assert.deepEqual(columns("CREATE INDEX i ON t ((d), lower(e))"), []);
 });
+
+test("a column reference expression has its Identifier nodes as children", () => {
+  const found = (nodes: readonly SourceNode[]): SourceNode[] =>
+    nodes.flatMap((node) => (node.kind === "ColumnReference" ? [node] : found(node.children)));
+  const source = "CREATE INDEX i ON t ((d), lower(e)) WHERE s.f > 0";
+  assert.deepEqual(
+    found(run(indexes.decodeWithSourceMap(source)).sourceMap).map((node) =>
+      node.children.map((child) => [child.kind, source.slice(child.start, child.end)]),
+    ),
+    [
+      [["Identifier", "d"]],
+      [["Identifier", "e"]],
+      [
+        ["Identifier", "s"],
+        ["Identifier", "f"],
+      ],
+    ],
+  );
+});

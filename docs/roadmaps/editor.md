@@ -89,7 +89,7 @@ Done: `referencesTo` in `@uncutsql/core`, reference provider in `apps/vscode`.
 
 Design: [ADR 0018](../adr/0018-language-service-rename.md). New sites go in a separate optional `occurrences` array, so ED-02 to ED-04 stay foreign-key-only; the services validate and quote new names and report unresolved identifier tokens for refusal.
 
-- [ ] Extend the SQLite and PostgreSQL language services to report references in table-level `PRIMARY KEY` and `UNIQUE` column lists, local `FOREIGN KEY (…)` columns and `CREATE INDEX … ON table (…)` columns. Other dialects keep the contract unchanged.
+- [x] Extend the SQLite and PostgreSQL language services to report references in table-level `PRIMARY KEY` and `UNIQUE` column lists, local `FOREIGN KEY (…)` columns and `CREATE INDEX … ON table (…)` columns. Other dialects keep the contract unchanged. Both services also report `unresolvedNames` and `name` (ED-05-2c, ED-05-2e; see `libs/*/DEVELOPMENT.md`).
 - [ ] Add rename for tables and columns: `prepareRename` validates the position, and the edit covers every declaration and reference in the project, quoting the new name when the dialect requires it.
 - [ ] Refuse the rename, with a message naming the file, when a view or trigger body, CHECK constraint, default or generated expression in the project contains the old name as an identifier token. These are not resolved yet, and invariant 4 forbids a partial rename.
 

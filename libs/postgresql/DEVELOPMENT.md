@@ -128,7 +128,21 @@ is synchronous and total:
   - Table references and occurrences keep the whole `QualifiedName` span and set `selection` to its
     last `Identifier`; column sites set none. Declarations set `nameKey` (the semantic name) and
     `scope` (`keyOf(namespace)` for a table, the table key for a column).
-  - `unresolvedNames` and `name` are not provided yet, so rename stays disabled for this dialect.
+- unresolved names and name validation (ED-05-2e, Decisions 4, 5):
+  - `unresolvedNames` (omitted when empty, sorted by position) holds one entry per `Identifier`
+    node, with `nameKey` the semantic name (bare folded, quoted verbatim). Contexts: `view`
+    (everything after the view name), `check`, `default` and `generated` (column and table
+    constraints), `index` (expression terms, parenthesized terms, `WHERE`). The constraint
+    context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
+    in order; a named constraint's label is the first direct identifier and is skipped. String
+    literals, function names (no node) and type names (`TypeName` is not entered) are not
+    reported. Triggers, `CREATE TABLE AS` and `TEMP` are outside the subset.
+  - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
+    (it had none). The AST and encoding are unchanged.
+  - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
+    semantic name as `nameKey` (`Users` → `users`, `"Users"` → `Users`). Anything else (reserved
+    word, spaces, `a -- x`) is double-quoted with `"` doubled and `nameKey` is the raw input.
+    `undefined` when empty, containing U+0000, or when `nameKey` exceeds 63 UTF-8 bytes.
 
 ## Migration script format
 
