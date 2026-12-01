@@ -294,3 +294,18 @@ Still blocking, owned by the rest of PGA-03: `ALTER TABLE … ALTER COLUMN … S
 Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
 
 `ALTER TABLE … ALTER COLUMN … SET DEFAULT` left the report. The `nextval('s'::regclass)` defaults it carried now block as `regclass` (pg_dump 4 schemas, 167 occurrences) and `model: UndeclaredTable` grows (ddl 348 → 364). `ALTER SEQUENCE … OWNED BY` remains.
+
+## PGA-03-3 — Sequences model ADR
+
+[ADR 0021](adr/0021-postgresql-sequences-and-serial.md) decides how PGA-03 adds sequences. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Core: optional `DatabaseSchema.sequences` with a dialect-normalized `definition` (type, start, increment, bounds, cache, cycle, defaults omitted) and a typed `owner`. Diff changes: added, removed, changed and renamed. A rename is detected only through the owner. SQLite, MySQL, MariaDB and DuckDB refuse sequences by name. DuckDB and MariaDB are named as possible second consumers, not planned.
+- Syntax: `CREATE SEQUENCE [IF NOT EXISTS]` with its options and `OWNED BY`. `TEMP`, `UNLOGGED`, `SEQUENCE NAME` and `RESTART` stay rejected. In `ALTER SEQUENCE`, only `OWNED BY table.column` is accepted, folded in document order through a dispatch next to `ALTER TABLE`.
+- `serial` types expand to the pg_dump model: an owned `<table>_<column>_seq` sequence, `NOT NULL` and a `nextval` default. The spelling is kept only in the AST. A derived-name collision is a diagnostic, not a counter.
+- `nextval('name')` and `nextval('name'::regclass)` give one model value, and `regclass` is accepted only there. Two forms accepted today become diagnostics (breaking): an undeclared sequence (`UndeclaredSequence`), and `currval`, `setval` or `lastval` in schema expressions.
+- Migrations: four new phases. `serial`↔identity switches lower in one migration and warn that numbering restarts. Dropping a sequence warns about the lost value. Three new script keywords.
+- Driver: sequences from `pg_sequence`, owners from `pg_depend` `deptype 'a'` (identity `'i'` stays in identity columns), and `nextval` defaults from the `pg_attrdef` dependency.
+- Codegen: a `nextval` default is a usable default, so `serial` columns are optional on insert in Kysely and Effect SQL.
+- Slices: PGA-03-4 core, -5 syntax and model, -6 `OWNED BY` folding, -7 migrations, -8 driver and drift, -9 semantic and codegen.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
