@@ -21,17 +21,24 @@ export const passwordVariable = "UNCUTSQL_MYSQL_PASSWORD";
 
 /** The target fields of a driver profile (ADR 0012 Decision 4). */
 export interface MysqlTargetRules {
+  /**
+   * The environment variable that supplies the password when the target has none:
+   * {@link passwordVariable} when absent.
+   */
+  readonly passwordVariable?: string;
   /** Databases that hold the server's own objects and never receive migrations, in lower case. */
   readonly systemDatabases: readonly string[];
   /** The URL scheme of a target, without `://`: `mysql`. */
   readonly targetScheme: string;
 }
 
-/** MySQL's target rules: the `mysql` scheme and the four system databases. */
-export const mysqlTargetRules: MysqlTargetRules = Object.freeze({
-  systemDatabases: Object.freeze(["information_schema", "mysql", "performance_schema", "sys"]),
-  targetScheme: "mysql",
-});
+/** MySQL's target rules: the `mysql` scheme, the four system databases and the password variable. */
+export const mysqlTargetRules: MysqlTargetRules & { readonly passwordVariable: string } =
+  Object.freeze({
+    passwordVariable,
+    systemDatabases: Object.freeze(["information_schema", "mysql", "performance_schema", "sys"]),
+    targetScheme: "mysql",
+  });
 
 const decode = (text: string): string => {
   try {
@@ -169,8 +176,8 @@ const processEnv = (): Environment =>
 /**
  * Parses `mysql://user[:password]@host[:port]/database[?socket=/path&ssl=true]`. The database is
  * required and may not be a system database; any other parameter or scheme is refused. Without a
- * password in the URL, `UNCUTSQL_MYSQL_PASSWORD` supplies it, if set. `rules` replace the scheme
- * and the system databases.
+ * password in the URL, `UNCUTSQL_MYSQL_PASSWORD` supplies it, if set. `rules` replace the scheme,
+ * the system databases and the password variable.
  */
 export const parseTarget = (
   target: string,
@@ -180,13 +187,13 @@ export const parseTarget = (
   Effect.suspend(() => {
     const scheme = rules.targetScheme;
     const expected = `expected ${scheme}://user@host/database`;
-    const envPassword = env[passwordVariable];
+    const envPassword = env[rules.passwordVariable ?? passwordVariable];
     const fail = (reason: string) =>
       Effect.fail(
         new MysqlExecutionError({
           message: redactMessageOf(
             scheme,
-            `Invalid MySQL target ${JSON.stringify(redactTarget(target))}: ${reason}`,
+            `Invalid target ${JSON.stringify(redactTarget(target))}: ${reason}`,
             target,
             envPassword === undefined ? [] : [envPassword],
           ),

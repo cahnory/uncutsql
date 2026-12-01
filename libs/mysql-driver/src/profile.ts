@@ -40,6 +40,8 @@ export interface MysqlDriverProfile {
   readonly fingerprint: FingerprintQueries;
   /** The introspection statements, `COLUMN_TYPE` parser and `COLUMN_DEFAULT` reader. */
   readonly introspection: MysqlIntrospection;
+  /** The environment variable that supplies the password when the target has none. */
+  readonly passwordVariable: string;
   readonly session: MysqlSessionSettings;
   /** Databases a target may not name, in lower case. */
   readonly systemDatabases: readonly string[];
@@ -55,6 +57,7 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   dialect: Object.freeze({ canonicalDatabaseSchema, name: "mysql" }),
   fingerprint: mysqlFingerprintQueries,
   introspection: mysqlIntrospection,
+  passwordVariable: mysqlTargetRules.passwordVariable,
   session: mysqlSessionSettings,
   systemDatabases: mysqlTargetRules.systemDatabases,
   targetScheme: mysqlTargetRules.targetScheme,

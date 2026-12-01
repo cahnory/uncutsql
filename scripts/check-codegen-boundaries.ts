@@ -14,6 +14,7 @@ const boundaries = {
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
   mariadb: ["codec", "conformance", "core", "mysql"],
+  "mariadb-driver": ["conformance", "core", "mariadb", "mysql-driver"],
   mysql: ["codec", "conformance", "core"],
   "mysql-driver": ["conformance", "core", "mysql"],
   postgresql: ["codec", "conformance", "core"],
@@ -112,6 +113,10 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         )
       ) {
         errors.push(`${path}: ${owner} sources must not import a driver: ${item.fileName}`);
+      }
+      // The MariaDB driver reaches mysql2 only through @uncutsql/mysql-driver (ADR 0012).
+      if (owner === "mariadb-driver" && /^mysql2(\/|$)/.test(item.fileName)) {
+        errors.push(`${path}: ${owner} must not import mysql2: ${item.fileName}`);
       }
     }
   }

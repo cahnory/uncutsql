@@ -27,6 +27,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | -------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `dialect`            | `{ name, canonicalDatabaseSchema(model, defaults) }`                | `mysql` and `@uncutsql/mysql`'s `canonicalDatabaseSchema`             |
 | `targetScheme`       | `string`, without `://`                                             | `mysql`                                                               |
+| `passwordVariable`   | `string`, an environment variable name                              | `UNCUTSQL_MYSQL_PASSWORD`                                             |
 | `checkServerVersion` | `(version) => Effect<void, MysqlExecutionError>`                    | `checkServerVersion`: `8.4.` only                                     |
 | `session`            | `MysqlSessionSettings`                                              | ADR 0009's mode, `utf8mb4_0900_ai_ci` (both collations), `31536000`   |
 | `systemDatabases`    | `readonly string[]`, lower case                                     | `information_schema`, `mysql`, `performance_schema`, `sys`            |
@@ -55,8 +56,9 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 - **`trivia`.** The grammar's comment rules. `scriptProtocol(trivia)` (`src/script.ts`) splits
   with its skipper, and a rejected opening fails with the rule's message and the offset.
 
-Internal signatures: `parseTarget` takes the target rules (`{ targetScheme, systemDatabases }`)
-as an optional third argument. `connectionOptions`, `openConnection`, `setUpSession` and
+Internal signatures: `parseTarget` takes the target rules (`{ targetScheme, systemDatabases,
+passwordVariable? }`) as an optional third argument; the executor's environment password, which
+messages also mask, comes from `profile.passwordVariable` (added in DIA-11-14). `connectionOptions`, `openConnection`, `setUpSession` and
 `sessionStatements` take optional `MysqlSessionSettings`, and `verifyServerVersion` an optional
 check. `inspectDatabase` takes an optional `MysqlIntrospection`, `catalogFingerprint` optional
 `FingerprintQueries`, and `readHistory`, `readProgress` and `createTables` optional `HistoryRules`.
@@ -64,7 +66,7 @@ check. `inspectDatabase` takes an optional `MysqlIntrospection`, `catalogFingerp
 `redactMessageOf(scheme, …)` masks URLs of the profile's scheme. `tests/profile.test.ts` derives
 each field neutrally.
 
-Not in the profile: the messages that name MySQL, `UNCUTSQL_MYSQL_PASSWORD`, the drop guard's
+Not in the profile: the messages that name MySQL, the drop guard's
 `DROP CHECK` and the check-violation errno 3819.
 
 **Changed messages (DIA-11-13).** The script protocol takes its comment refusals from the trivia
@@ -74,6 +76,13 @@ record, which uses the server-neutral wording that DIA-11-5 adopted.
 | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
 | version comments are not supported: MySQL executes their content | version comments are not supported: the server executes their content |
 | optimizer hints are not supported: MySQL applies their content   | optimizer hints are not supported: the server applies their content   |
+
+**Changed messages (DIA-11-14).** Target refusals no longer name the server (ADR 0012 Decision 4);
+the reason still names the profile's scheme.
+
+| Before                                   | After                              |
+| ---------------------------------------- | ---------------------------------- |
+| Invalid MySQL target "mysql://…": reason | Invalid target "mysql://…": reason |
 
 ## Execution
 

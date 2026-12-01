@@ -1,0 +1,52 @@
+# @uncutsql/mariadb-driver
+
+The MariaDB driver for [UncutSQL](../../README.md). It connects to a **MariaDB 12.3 LTS** server
+through `@uncutsql/mysql-driver`, which it shares with the MySQL driver.
+
+> [!NOTE]
+> This package is not published on npm yet, and it is not usable from the CLI yet: migrations
+> against MariaDB are still in development. Until it is published, build it from the
+> [repository](../../CONTRIBUTING.md).
+
+## Install
+
+```sh
+npm install --save-dev @uncutsql/mariadb @uncutsql/mariadb-driver
+```
+
+## Setup
+
+```json
+{
+  "dialect": "@uncutsql/mariadb",
+  "driver": "@uncutsql/mariadb-driver"
+}
+```
+
+## Target
+
+The database target is a URL:
+
+```text
+mariadb://user[:password]@host[:port]/database[?socket=/path/to/mariadbd.sock&ssl=true]
+```
+
+- `database` is the database you connect to. It receives unqualified tables and views, and the
+  UncutSQL history tables. It is required, and cannot be a system database (`mysql`,
+  `information_schema`, `performance_schema` or `sys`).
+- `socket` connects through a Unix socket. `ssl=true` enables TLS with certificate verification.
+  No other parameter is accepted.
+- Leave the password out of the URL and provide it through `UNCUTSQL_MARIADB_PASSWORD`, so it
+  stays out of your shell history. Error messages never show it. `UNCUTSQL_MYSQL_PASSWORD` is not
+  read.
+
+## What to expect
+
+- **MariaDB 12.3 only.** Other server versions, and MySQL servers, are refused.
+- **Predictable session.** The driver sets a strict `sql_mode`, `utf8mb4` with the
+  `utf8mb4_uca1400_ai_ci` collation, foreign key checks and a five-second lock wait (when the
+  server keeps its one-day default), and checks they took effect.
+- **Unsupported objects are reported.** Triggers, routines, events, sequences, system-versioned
+  and partitioned tables, non-InnoDB tables, `FULLTEXT` and `SPATIAL` indexes, ignored indexes,
+  invisible columns and types outside the supported list stop a run with "Unsupported live schema
+  object …".

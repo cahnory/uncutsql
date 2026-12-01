@@ -1665,6 +1665,23 @@ No other divergence was found.
 
 The increase is the new exported type, the field in `LoweringProfile` and `LoweringRules`, and the physical-set read. Check time is noisy: the same session's "before" run took 1.23 s.
 
+### DIA-11-14: MariaDB driver connection, introspection and fingerprint
+
+**Files.** `libs/mariadb-driver` (new: `src/profile.ts`, `src/index.ts`, four test files), the `mariadb-driver` edge and a gate against importing `mysql2` in `scripts/check-codegen-boundaries.ts`, the workspace-only `./conformance` and `./native-testing` exports of `@uncutsql/mariadb`, `mariadbTrivia` exported from `@uncutsql/mariadb/tokens`, `omittedAction: "RESTRICT"` in `mariadbLoweringProfile`, and a `passwordVariable` profile field in `libs/mysql-driver`. The profile's values are in [libs/mariadb-driver/DEVELOPMENT.md](../libs/mariadb-driver/DEVELOPMENT.md#driver-profile).
+
+**Shape.** ADR 0012 slice 9. `executor` is `mysqlExecutor(mariadbProfile)`; `parseTarget` calls MySQL's parser with the `mariadb` scheme, MySQL's system databases (P19) and `UNCUTSQL_MARIADB_PASSWORD`. `REFERENTIAL_CONSTRAINTS` reports an omitted action as `RESTRICT`, so the lowering's `omittedAction` field (DIA-11-14-a) makes the canonical form match; the driver folds nothing. The target refusal now says "Invalid target" instead of "Invalid MySQL target" ([changed messages](../libs/mysql-driver/DEVELOPMENT.md#driver-profile)).
+
+**Open issue.** MariaDB stores `DEFAULT (1)` as the literal `1`, so a parenthesized constant default reads back as a literal; no fixture declares one, and a native test records it.
+
+**Commands.** `pnpm -C libs/mariadb-driver check:test`: 54 tests pass, 40 of them native against 12.3.4 (17.0 s for the native file, server cached), including live-model equality for all 14 corpus fixtures (`qualified-names.sql` and `name-scope.sql` among them). With `UNCUTSQL_MARIADB=off`, 14 pass and 40 are skipped. `pnpm -C libs/mysql-driver check:test`: 108 pass; `pnpm -C libs/mariadb check:test`: 277 pass. The boundary script passes, `mysql2` appears only in comments of `libs/mariadb-driver/dist`, and `rg -i mariadb libs/mysql-driver libs/mysql/src libs/mysql/tests` is empty.
+
+**Type cost.** Single runs of `tsc --noEmit -p tsconfig.json --extendedDiagnostics`. The `libs/mysql-driver` "before" is the DIA-11-13 record; the change also includes DIA-11-14-a's `libs/mysql` field (71,255 was measured with `passwordVariable` alone, before it).
+
+| Project               | Before |  After | Change        |  Types | Check time |
+| --------------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql-driver`   | 71,235 | 71,276 | +41 (+0.06 %) | 39,655 |     0.87 s |
+| `libs/mariadb-driver` |      — | 68,757 | new           | 37,118 |     0.83 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

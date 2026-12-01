@@ -66,8 +66,8 @@ export const mariadbLoweringProfile: LoweringProfile = Object.freeze({
   dropCheck: "dropConstraint",
   dropTables: "perTable",
   model: mariadbModelProfile,
-  // Still MySQL's value: DIA-11-14's hook is set to RESTRICT by slice 9, with its native tests.
-  omittedAction: "NO ACTION",
+  // REFERENTIAL_CONSTRAINTS reports an omitted action as RESTRICT (DIA-11-14).
+  omittedAction: "RESTRICT",
   renameRule: mariadbRenameRule,
   scriptHeader: mariadbScriptHeader,
 });

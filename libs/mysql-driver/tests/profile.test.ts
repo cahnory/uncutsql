@@ -186,7 +186,7 @@ test("targetScheme and systemDatabases: targets take the profile's scheme and re
   const scheme = await flip(parseTarget("mysql://app:pw@db/shop", {}, exampleTargets));
   assert.equal(
     scheme.message,
-    'Invalid MySQL target "mysql://app:***@db/shop": expected examplesql://user@host/database',
+    'Invalid target "mysql://app:***@db/shop": expected examplesql://user@host/database',
   );
   const system = await flip(parseTarget("examplesql://app@db/Catalog", {}, exampleTargets));
   assert.match(system.message, /"Catalog" is a system database/);
@@ -201,6 +201,26 @@ test("targetScheme and systemDatabases: targets take the profile's scheme and re
   const error = await flip(derived.checkpoint("mysql://app:hunter2@db/shop"));
   assert.match(error.message, /expected examplesql:\/\/user@host\/database/);
   assert.ok(!error.message.includes("hunter2"));
+});
+
+// ---------------------------------------------------------------------------
+// passwordVariable.
+
+test("passwordVariable: the profile's variable supplies the password, MySQL's is ignored", async () => {
+  assert.equal(mysqlProfile.passwordVariable, "UNCUTSQL_MYSQL_PASSWORD");
+  const rules = { ...exampleTargets, passwordVariable: "UNCUTSQL_EXAMPLE_PASSWORD" };
+  const env = { UNCUTSQL_EXAMPLE_PASSWORD: "s3cret", UNCUTSQL_MYSQL_PASSWORD: "other" };
+  const parsed = await run(parseTarget("examplesql://app@db/shop", env, rules));
+  assert.equal(connectionOptions(parsed).password, "s3cret");
+  const without = await run(
+    parseTarget("examplesql://app@db/shop", { UNCUTSQL_MYSQL_PASSWORD: "other" }, rules),
+  );
+  assert.equal(connectionOptions(without).password, undefined);
+  // A URL password wins; MySQL's rules still read MySQL's variable.
+  const inUrl = await run(parseTarget("examplesql://app:url@db/shop", env, rules));
+  assert.equal(connectionOptions(inUrl).password, "url");
+  const mysqlTarget = await run(parseTarget("mysql://app@db/shop", env));
+  assert.equal(connectionOptions(mysqlTarget).password, "other");
 });
 
 // ---------------------------------------------------------------------------

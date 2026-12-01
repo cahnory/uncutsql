@@ -35,8 +35,11 @@ database-driver dependency, and `libs/mysql` never names it.
       `libs/mysql`, then MariaDB's profile ([Lowering](#lowering)), the
       [dialect record](#dialect-record), and native derived names, corpus migrations and pair
       cases.
-- [ ] 8. Driver hooks in `libs/mysql-driver`.
-- [ ] 9. MariaDB driver: connection, introspection and fingerprint.
+- [x] 8. Driver hooks in `libs/mysql-driver` (DIA-11-13): `mysqlExecutor(profile)`
+      ([MySQL driver notes](../mysql-driver/DEVELOPMENT.md#driver-profile)).
+- [x] 9. MariaDB driver: connection, introspection and fingerprint (DIA-11-14):
+      [`libs/mariadb-driver`](../mariadb-driver/DEVELOPMENT.md), with `omittedAction: "RESTRICT"`
+      in the [lowering profile](#lowering).
 - [ ] 10. MariaDB driver: execution and partial failure.
 - [ ] 11. CLI and end-to-end.
 - [ ] 12. Closure.
@@ -86,14 +89,15 @@ checks, numbered foreign keys) belong to [lowering](#lowering).
 `src/lowering.ts` builds `lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` with
 one `mysqlLowering(mariadbLoweringProfile)` call; it copies no MySQL lowering code.
 
-| Profile field  | MariaDB value                                                                                              | ADR 0012 row, probe      |
-| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `derivedNames` | Column `CHECK`: the column name; table `CHECK`: lowest free `CONSTRAINT_<n>`; FK: `index_name`, else `<n>` | Row 22, P12, P13         |
-| `renameRule`   | Keeps every name                                                                                           | Row 25, P14              |
-| `dropTables`   | `"perTable"`                                                                                               | Row 31, P16              |
-| `dropCheck`    | `"dropConstraint"`                                                                                         | Revision (DIA-11-12) (a) |
-| `scriptHeader` | `mariadbScriptHeader`                                                                                      | Row 31                   |
-| `model`        | `mariadbModelProfile` ([Model](#model))                                                                    | Rows 14, 15, 23, 24      |
+| Profile field   | MariaDB value                                                                                              | ADR 0012 row, probe      |
+| --------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `derivedNames`  | Column `CHECK`: the column name; table `CHECK`: lowest free `CONSTRAINT_<n>`; FK: `index_name`, else `<n>` | Row 22, P12, P13         |
+| `renameRule`    | Keeps every name                                                                                           | Row 25, P14              |
+| `dropTables`    | `"perTable"`                                                                                               | Row 31, P16              |
+| `dropCheck`     | `"dropConstraint"`                                                                                         | Revision (DIA-11-12) (a) |
+| `omittedAction` | `"RESTRICT"`, which `REFERENTIAL_CONSTRAINTS` reports for an omitted action                                | Revision (DIA-11-14)     |
+| `scriptHeader`  | `mariadbScriptHeader`                                                                                      | Row 31                   |
+| `model`         | `mariadbModelProfile` ([Model](#model))                                                                    | Rows 14, 15, 23, 24      |
 
 Generated-column changes follow MySQL's rule: STORED ↔ plain and expression changes are lowered
 with `MODIFY COLUMN`; VIRTUAL ↔ STORED and VIRTUAL ↔ plain, which 12.3.4 refuses (P11), fail

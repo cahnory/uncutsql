@@ -418,6 +418,28 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/mariadb-driver:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/mariadb':
+        specifier: workspace:*
+        version: link:../mariadb
+      '@uncutsql/mysql-driver':
+        specifier: workspace:*
+        version: link:../mysql-driver
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../conformance
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/mysql:
     dependencies:
       '@uncutsql/codec':

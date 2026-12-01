@@ -69,7 +69,8 @@ test("the dialect record is named mariadb, has drop guards and no semantic resol
 
 test("the tokens entry point imports through its subpath", async () => {
   const tokens = await import("@uncutsql/mariadb/tokens");
-  assert.deepEqual(Object.keys(tokens).sort(), ["skipMariadbTrivia", "trivia"]);
+  assert.deepEqual(Object.keys(tokens).sort(), ["mariadbTrivia", "skipMariadbTrivia", "trivia"]);
+  assert.ok(tokens.mariadbTrivia.rejected.some((rule) => rule.prefix === "/*M!"));
   assert.equal(typeof tokens.trivia, "object");
   assert.equal(tokens.skipMariadbTrivia("  /*M! x */", 0), 2);
   assert.equal(tokens.skipMariadbTrivia("  /*m! x */", 0), 11);

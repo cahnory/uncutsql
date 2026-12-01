@@ -20,7 +20,6 @@ import {
   checkNameCase,
   openConnection,
   parseTarget,
-  passwordVariable,
   readLowerCaseTableNames,
   redactMessageOf,
   setUpSession,
@@ -86,9 +85,9 @@ const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest(
 
 const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
 
-const environmentPassword = (): readonly string[] => {
+const environmentPassword = (variable: string): readonly string[] => {
   const value = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-    ?.env?.[passwordVariable];
+    ?.env?.[variable];
   return value === undefined || value === "" ? [] : [value];
 };
 
@@ -100,7 +99,12 @@ interface Driver {
 }
 
 const redact = (driver: Driver, message: string, target: string) =>
-  redactMessageOf(driver.profile.targetScheme, message, target, environmentPassword());
+  redactMessageOf(
+    driver.profile.targetScheme,
+    message,
+    target,
+    environmentPassword(driver.profile.passwordVariable),
+  );
 
 const databaseNames = (model: DatabaseSchema): string[] =>
   (model.namespaces ?? []).map((namespace) => namespace.name);

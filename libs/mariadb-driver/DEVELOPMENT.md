@@ -1,0 +1,81 @@
+# @uncutsql/mariadb-driver — development notes
+
+> Maintainer notes: implementation details, contracts, tests and roadmap.
+> For installation and usage, see the [README](README.md).
+
+MariaDB 12.3 LTS migration driver ([ADR 0012](../../docs/adr-0012-mariadb-target.md)). It is
+`mysqlExecutor(mariadbProfile)` from `@uncutsql/mysql-driver`, which owns `mysql2`; this package
+never imports `mysql2` (the boundary script enforces it).
+
+## Progress at a glance
+
+The checklist follows the driver slices of
+[ADR 0012, Decision 8](../../docs/adr-0012-mariadb-target.md#decision-8--implementation-slices).
+
+- [x] 9. Connection, introspection and fingerprint (DIA-11-14)
+      ([record](../../docs/dialects-poc.md#dia-11-14-mariadb-driver-connection-introspection-and-fingerprint)).
+- [ ] 10. Execution and partial failure.
+- [ ] 11. CLI and end-to-end.
+
+## Scope
+
+The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "mariadb"`),
+`applyMigrations`, `rollbackMigration`, `parseTarget(target, env?)` and `redactTarget`.
+
+## Driver profile
+
+`src/profile.ts` holds `mariadbProfile`. Fields not listed are MySQL's.
+
+| Field                | MariaDB's value                                                                                                                        | ADR 0012  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `dialect`            | `@uncutsql/mariadb`'s `dialect.name` (`mariadb`) and `canonicalDatabaseSchema`                                                         | 35        |
+| `targetScheme`       | `mariadb`                                                                                                                              | 5         |
+| `passwordVariable`   | `UNCUTSQL_MARIADB_PASSWORD`                                                                                                            | 5         |
+| `checkServerVersion` | `12.3.` prefix and `-MariaDB` in `VERSION()`                                                                                           | 33        |
+| `session`            | the subset's mode; `SET NAMES … utf8mb4_uca1400_ai_ci`; mysql2 `charset` kept at `utf8mb4_0900_ai_ci` (P18); default lock wait `86400` | 7, 33, 34 |
+| `systemDatabases`    | MySQL's four (P19)                                                                                                                     | 35        |
+| `introspection`      | see below                                                                                                                              | 10, 26–28 |
+| `fingerprint`        | see below                                                                                                                              | 26–29     |
+| `trivia`             | `mariadbTrivia` from `@uncutsql/mariadb/tokens` (`/*M!` refused)                                                                       | 2         |
+
+**Introspection.**
+
+- `parseColumnType` drops integer display widths (`int(11)`, `int(10) unsigned`) and `year(4)`;
+  `tinyint(1)` is `boolean` (P6). Then MySQL's parser applies, so `zerofill` stays unsupported.
+- `columnDefault` (P15): SQL NULL and the text `NULL` are no default; `current_timestamp([n])` on
+  `datetime`/`timestamp` is `now`; a quoted string or a number is a literal; anything else is an
+  expression.
+- `STATISTICS` reads `IGNORED` as visibility (an ignored index is reported as an invisible index)
+  and has no expression key parts; `TABLE_CONSTRAINTS` has no `ENFORCED`; `TABLES` skips
+  `TEMPORARY` and joins `COLLATION_CHARACTER_SET_APPLICABILITY` on `FULL_COLLATION_NAME`, since
+  `COLLATION_NAME` is `uca1400_ai_ci` for `utf8mb4_uca1400_ai_ci`.
+
+**Fingerprint.** `check` reads `CHECK_CONSTRAINTS` alone (it has `TABLE_NAME`), without `LEVEL`,
+which a migrated check reports differently from a created one. There is no `expression` kind.
+`check` and `column` skip temporary tables. `column` and `view` are otherwise MySQL's.
+
+## Open issues
+
+- **Parenthesized constant defaults.** MariaDB stores `DEFAULT (1)` as `1` and `DEFAULT ('t')` as
+  `'t'`, so they read back as literals while the desired model has an expression. No fixture
+  declares one; a native test records the behavior.
+
+Omitted foreign-key actions: `REFERENTIAL_CONSTRAINTS` reports them as `RESTRICT`.
+`@uncutsql/mariadb`'s lowering profile sets `omittedAction: "RESTRICT"`, so the canonical form
+matches; the driver folds nothing.
+
+## Testing
+
+`pnpm --filter @uncutsql/mariadb-driver check`. The first native run builds the pinned server
+(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 17 s.
+
+- `tests/target.test.ts`: target parsing, refusals, `UNCUTSQL_MARIADB_PASSWORD` and redaction.
+- `tests/profile.test.ts`: the profile's values, version check, session statements, `COLUMN_TYPE`
+  parser, default reader and statements, without a server.
+- `tests/package.test.ts`: dependencies, no `mysql2`, and the five exports.
+- `tests/native.test.ts` runs against the dialect's harness (`@uncutsql/mariadb/native-testing`):
+  `UNCUTSQL_MARIADB=off` skips it, and `UNCUTSQL_MARIADB_URL` selects an external server. It
+  checks the version, the executor's connection path (`checkpoint` on an empty database), the
+  password variable, the session read-back (P2), `lower_case_table_names`, canonical live-model
+  equality for every fixture of `@uncutsql/mariadb/conformance`, unsupported live objects, and
+  fingerprint stability.
