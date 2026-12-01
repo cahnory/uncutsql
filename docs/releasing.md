@@ -2,11 +2,11 @@
 
 Releases go through [Changesets](https://github.com/changesets/changesets) and three GitHub Actions workflows. Nothing is published until you decide to release.
 
-| Workflow                                                    | Runs                                                                           | Does                                                                                                                                                   |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [CI](../.github/workflows/ci.yml)                           | On pull requests and pushes to `main`                                          | `pnpm check` and `pnpm build`                                                                                                                          |
-| [Prepare release](../.github/workflows/prepare-release.yml) | By hand: Actions → Prepare release → Run workflow                              | Applies the pending changesets (version bumps, changelogs) and opens or updates the **Release packages** pull request; does nothing without changesets |
-| [Release](../.github/workflows/release.yml)                 | When a push to `main` changes a package's `CHANGELOG.md` (a merged release PR) | Checks, builds, publishes the new versions to npm, pushes their tags and creates their GitHub releases                                                 |
+| Workflow                                                    | Runs                                                                                          | Does                                                                                                                                                                                                          |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [CI](../.github/workflows/ci.yml)                           | On pull requests, pushes to `main`, and the release pull request (started by Prepare release) | `pnpm check` and `pnpm build`                                                                                                                                                                                 |
+| [Prepare release](../.github/workflows/prepare-release.yml) | By hand: Actions → Prepare release → Run workflow                                             | Applies the pending changesets (version bumps, changelogs), opens or updates the **Release packages** pull request with the npm steps it needs at the top, and runs CI on it; does nothing without changesets |
+| [Release](../.github/workflows/release.yml)                 | When a push to `main` changes a package's `CHANGELOG.md` (a merged release PR)                | Checks, builds, publishes the new versions to npm, pushes their tags and creates their GitHub releases                                                                                                        |
 
 ## Recording a change
 
@@ -22,11 +22,9 @@ A pull request that changes what users of a published package see adds a changes
 
 ## Releasing
 
-1. Run **Prepare release** in GitHub Actions. It opens (or updates) the **Release packages** pull request with the new versions and changelogs.
-2. Review it. Run Prepare release again to include changesets merged since.
+1. Run **Prepare release** in GitHub Actions. It opens (or updates) the **Release packages** pull request with the new versions and changelogs, and starts CI on it.
+2. Do the npm steps listed under **Before merging** at the top of the pull request, if any: packages to create, trusted publishers to set up, with the values to enter. Review the rest. Run Prepare release again to include changesets merged since; it rewrites the list.
 3. Merge it. **Release** runs the checks, then publishes. Approve the `release` environment if it asks.
-
-The release pull request is opened by GitHub Actions, so CI does not run on it (GitHub does not start workflows from its own token); Release runs the full check before publishing instead.
 
 ## Unreleased packages stay private
 
@@ -37,18 +35,22 @@ A package that is not on npm yet is `"private": true` in its `package.json`. Cha
 A package goes public in two steps, because npm only lets CI publish a package that exists and trusts this workflow, and that trust expires if nothing is published within 2 days.
 
 1. **When its milestone closes**, in a pull request: remove `"private": true` from its `package.json` and add its changeset. Nothing happens on npm yet.
-2. **Right before the release** (at most 2 days ahead), on npmjs.com:
-   - in the `uncutsql` organization, create the package, empty;
-   - in the package's Settings → Trusted publishing, add GitHub Actions with owner `cahnory`, repository `uncutsql`, workflow `release.yml` and environment `release`, and allow **npm publish** (new settings only allow staged publishing by default).
-3. Run Prepare release, review and merge the release pull request.
+2. **When you release**, run Prepare release. Its pull request lists, under **Before merging**, the packages to create (empty, in the `uncutsql` organization on npmjs.com) and the trusted publishers to set up, with a link to each package's settings and the values to enter: GitHub Actions, owner `cahnory`, repository `uncutsql`, workflow `release.yml`, environment `release`, and **npm publish** allowed (new settings only allow staged publishing by default). Do them at most 2 days before merging.
+3. Merge the release pull request.
+
+The list comes from `pnpm release:checklist`: a package in the release is to create if it is not on npm, and to set up if none of its versions has provenance (none was published from CI).
 
 Release checks every package before publishing any: it asks npm for a publish token with this workflow's identity. If a package does not exist on npm yet, or its trusted publisher is missing or expired, the release stops with nothing published and names the package; set it up and rerun the workflow. The check cannot see whether npm publish is allowed, so a trusted publisher left at staged publishing only still fails during the publication.
 
-## One-time GitHub setup
+## One-time setup
 
-- Settings → Actions → General: allow GitHub Actions to create and approve pull requests (Prepare release needs it).
-- Settings → Environments: create `release`; add yourself as required reviewer to approve each publication.
-- Before the first release from CI, set up the trusted publisher of each package already on npm, as in step 2 above (within 2 days of that release): `@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver` and `uncutsql`.
+On GitHub (repository Settings):
+
+- **Actions → General → Workflow permissions**: check **Allow GitHub Actions to create and approve pull requests**. Prepare release opens the release pull request with the workflow token.
+- **Environments**: create `release`. Under **Deployment branches and tags**, allow only `main`; add yourself under **Required reviewers** to approve each publication. The npm trusted publishers name this environment, so only Release jobs approved there can publish.
+- **Rules → Rulesets** (optional): to keep `main` green, require the **Check and build** status check on `main`. The release pull request gets it too, since Prepare release starts CI on it. Leave pull requests optional if you also push to `main` directly.
+
+On npm: nothing in advance. The first release lists the trusted publishers to set up for the packages already on npm (`@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver`, `uncutsql`), at the top of its pull request.
 
 `uncutsql` (`libs/uncutsql`) only reserves the unscoped name: its command runs `@uncutsql/cli` when installed, and otherwise says what to install. `@uncutsql/demo` and `uncutsql-vscode` are private: the demo is not meant for npm, and the extension ships through the VS Code Marketplace.
 

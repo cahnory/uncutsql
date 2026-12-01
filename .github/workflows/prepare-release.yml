@@ -10,6 +10,8 @@ concurrency:
   group: prepare-release
 
 permissions:
+  # Push the release branch, open the pull request, and start CI on it (actions).
+  actions: write
   contents: write
   pull-requests: write
 
@@ -43,13 +45,30 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Pull requests opened with the workflow token do not start other workflows, except when
+      # started explicitly: CI is started on the release branch so the pull request gets its checks.
+      - name: Add the npm checklist and run CI on the release pull request
+        if: steps.changesets.outputs.pullRequestNumber != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ steps.changesets.outputs.pullRequestNumber }}
+        run: |
+          git fetch origin changeset-release/main
+          git checkout --detach FETCH_HEAD
+          checklist="$(node scripts/release/checklist.ts)"
+          # Replace the checklist of a previous run, keep the release notes written by Changesets.
+          notes="$(gh pr view "$PULL_REQUEST" --json body --jq .body | sed '/<!-- release-checklist -->/,/<!-- \/release-checklist -->/d')"
+          printf '<!-- release-checklist -->\n%s\n<!-- /release-checklist -->\n\n%s\n' "$checklist" "$notes" > "$RUNNER_TEMP/body.md"
+          gh pr edit "$PULL_REQUEST" --body-file "$RUNNER_TEMP/body.md"
+          gh workflow run ci.yml --ref changeset-release/main
+
       - name: Summary
         env:
           HAS_CHANGESETS: ${{ steps.changesets.outputs.hasChangesets }}
           PULL_REQUEST: ${{ steps.changesets.outputs.pullRequestNumber }}
         run: |
           if [ "$HAS_CHANGESETS" = "true" ]; then
-            echo "Release pull request: #$PULL_REQUEST. Review it, then merge it to publish." >> "$GITHUB_STEP_SUMMARY"
+            echo "Release pull request: #$PULL_REQUEST. Do the npm steps listed at its top, review it, then merge it to publish." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Nothing to release: there are no pending changesets on main." >> "$GITHUB_STEP_SUMMARY"
           fi
