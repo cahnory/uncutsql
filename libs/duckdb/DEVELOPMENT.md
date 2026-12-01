@@ -8,7 +8,7 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 **Scope.** The schema subset of DuckDB 2.0.1, as decided in
 [ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
 dependency and no `dialect` record yet. Its `.` entry point exports nothing; `./tokens` exports
-the trivia.
+the lexical layer.
 
 ## Progress at a glance
 
@@ -22,7 +22,8 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 2. DIA-14-3, native harness and probes (`@duckdb/node-api` 2.0.1-r.1): native item 1 and
       probes P1–P6, P13 and P15 run in-process. Results are in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-3-native-harness-and-probes).
-- [ ] 3. DIA-14-4, lexical layer: bare and quoted names, keywords, strings, numbers and operators.
+- [x] 3. DIA-14-4, lexical layer: bare and quoted names, keywords, strings, numbers and operators.
+      Record in [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-4-lexical-layer).
 - [ ] 4. DIA-14-5, type names, nested types included.
 - [ ] 5. DIA-14-6, expressions.
 - [ ] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar conformance.
@@ -48,15 +49,47 @@ and are not on this checklist.
 - **Positions:** both committed errors are reported at the offset of the outer `/*`, the comment
   the skipper could not consume.
 
+## Lexical layer
+
+`src/lexer/` holds the scanners and `src/codecs/lexical.ts` the codecs over them. Every codec has
+`R = never`.
+
+- **`lexeme(codec)`** skips trivia, then fails committed at an out-of-scope token start: a
+  rejected operator or `$n`, a dollar quote, `$` or a non-ASCII character, `E'`, `B'` or `X'`
+  (either case). `keyword`, `punctuation`, `operator`, `operatorOf`, `stringValue`,
+  `numberValue` and the names are lexemes.
+- **Keywords.** `keywords.ts` holds four frozen sorted arrays, one per `duckdb_keywords()`
+  category. `DuckdbLexicon` has `reserved`, `unreserved`, `columnName` and `typeFunction`;
+  `copyLexicon` copies it and `freezeLexicon` freezes it with Sets that throw on mutation.
+  `keyword(text)` matches case-insensitively, fails when a word character, `$` or a non-ASCII
+  character follows, and writes upper case.
+- **Names.** `duckdbNames(lexicon)` copies the lexicon and returns `columnId` (object and column
+  names: unreserved and `column_name` keywords bare), `typeFunctionName` (unreserved and
+  `type_function`) and `columnLabel` (any keyword; used after `.`). A keyword in two categories is
+  bare wherever one of them is allowed. `identifier`, `functionName` and `label` are the default
+  lexicon's. Decoding keeps the spelling; `"…"` and `` `…` `` decode alike. Encoding is shared by
+  the three classes: bare iff `[A-Za-z_][A-Za-z0-9_]*` and not a `reserved`, `column_name` or
+  `type_function` keyword (compared in lower case), `"…"` otherwise.
+- **Operators.** One table of supported and rejected tokens, matched longest first. `operator`
+  and `operatorOf` accept supported tokens only (others throw at construction); a different
+  supported token at the position fails uncommitted.
+- **Strings and numbers.** `'…'` with `''`; a second literal after trivia is a committed error at
+  its quote. Numbers keep their source text; a word character after one is a committed error at
+  that character.
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
   offsets, `#` as a token, and the empty encoding.
+- `tests/lexical.test.ts`: names in each quote form and class, non-ASCII and `$`, case
+  preservation, encoding per keyword category, round trips, keywords after `.`, lexicon copy
+  isolation and freezing, and every rejected string, number and operator form (committed).
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, and the absence
   of a `dialect` export.
 - `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
-  `preserve_case`, `enable_legacy_parser` is false or absent), a check that instances are not
+  `preserve_case`, `enable_legacy_parser` is false or absent), native item 2
+  (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), a check that instances are not
   shared, probes P1–P6, P13 and P15 (`tests/native/probes.ts`), and the configuration paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB

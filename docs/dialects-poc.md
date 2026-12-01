@@ -1476,3 +1476,15 @@ Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is m
 **Tests.** `tests/native.test.ts` holds native item 1, a no-shared-instance check, the eight probes and five configuration tests (default, `off` with its reason, invalid values, failing load with remedy, instance options). With `package.test.ts` and `trivia.test.ts`, there are 45 tests, all passing.
 
 **Type cost.** `libs/duckdb` (src and tests): 7,265 instantiations, 5,024 types, 0.14 s.
+
+### DIA-14-4: lexical layer
+
+**Files.** `src/lexer/keywords.ts`, `lexicon.ts`, `identifier.ts`, `strings.ts`, `numbers.ts`, `operators.ts` and `src/codecs/lexical.ts` implement ADR 0013 Decision 3. Nothing is imported from another dialect. `./tokens` exports the codecs, the name classes, the keyword arrays and the lexicon helpers.
+
+**Keywords.** The four arrays were read from the pinned engine (`duckdb_keywords()`, 508 words). `columns`, `generated`, `map`, `struct`, `try_cast` and `tuple` are both `column_name` and `type_function`. A name class therefore excludes the keywords that are in none of its allowed categories, rather than the union of the other categories: object and column names take unreserved and `column_name` keywords bare, function names take unreserved and `type_function` keywords, and labels (including names after `.`) take any keyword. Native item 2 compares the sorted lists per category.
+
+**Tokens.** The operator scanner matches whole tokens from one table, longest first: the supported tokens and the rejected ones of Decision 3. A rejected operator, `$n`, a dollar quote, `$` or a non-ASCII character, `E'`, `B'` and `X'` are checked at every token start, after trivia, and fail committed with a message naming the form.
+
+**Tests.** `tests/lexical.test.ts` (25 tests) and native item 2. The package has 71 tests, all passing.
+
+**Type cost.** `libs/duckdb` (src and tests): 8,808 instantiations, 6,036 types, 0.48 s.

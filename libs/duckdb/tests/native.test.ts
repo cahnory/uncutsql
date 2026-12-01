@@ -4,6 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  columnNameKeywords,
+  reservedKeywords,
+  typeFunctionKeywords,
+  unreservedKeywords,
+} from "../src/tokens.ts";
+import {
   bindingsUnavailable,
   instanceOptions,
   nativeEngine,
@@ -21,6 +27,7 @@ import {
   expectedSettings,
   extensionCases,
   identityCases,
+  keywordLists,
   keywordProbe,
   outcome,
   outcomes,
@@ -32,6 +39,13 @@ import {
 } from "./native/probes.ts";
 
 const engine = nativeEngine();
+
+const keywordArrays: Readonly<Record<string, readonly string[]>> = {
+  column_name: columnNameKeywords,
+  reserved: reservedKeywords,
+  type_function: typeFunctionKeywords,
+  unreserved: unreservedKeywords,
+};
 
 /** A check against the native engine, skipped with its reason under `UNCUTSQL_DUCKDB=off`. */
 const native = (name: string, body: () => Promise<void>): void => {
@@ -59,6 +73,17 @@ native(`the engine is the pinned DuckDB ${pinnedVersion} with the assumed settin
     observed.legacyParser.length === 0 || observed.legacyParser[0]?.["value"] === "false",
     `enable_legacy_parser is false or absent, got ${JSON.stringify(observed.legacyParser)}`,
   );
+});
+
+// ---------------------------------------------------------------------------
+// 2. Keywords (P4): duckdb_keywords() equals src/lexer/keywords.ts, category by category.
+
+native("duckdb_keywords() equals the keyword arrays, category by category", async () => {
+  const observed = await engine.withInstance(keywordLists);
+  assert.deepEqual(Object.keys(observed), Object.keys(keywordArrays));
+  for (const [category, words] of Object.entries(keywordArrays)) {
+    assert.deepEqual(observed[category], [...words].sort(), category);
+  }
 });
 
 native("two checks never share an instance", async () => {

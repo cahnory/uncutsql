@@ -109,6 +109,20 @@ export const keywordProbe = async (connection: DuckDBConnection): Promise<Record
     ).map((row) => [String(row["keyword_category"]), Number(row["n"])]),
   );
 
+/** Native item 2: the sorted keyword names of each `duckdb_keywords()` category. */
+export const keywordLists = async (
+  connection: DuckDBConnection,
+): Promise<Record<string, string[]>> => {
+  const result: Record<string, string[]> = {};
+  for (const row of await rows(
+    connection,
+    "SELECT keyword_category, keyword_name FROM duckdb_keywords() ORDER BY keyword_category, keyword_name",
+  )) {
+    (result[String(row["keyword_category"])] ??= []).push(String(row["keyword_name"]));
+  }
+  return result;
+};
+
 export const expectedKeywordCounts = {
   column_name: 55,
   reserved: 75,
