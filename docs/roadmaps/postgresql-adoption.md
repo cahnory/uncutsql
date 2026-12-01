@@ -71,13 +71,13 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 - [x] Assemble a corpus of real PostgreSQL schemas with compatible licenses: open-source applications, ORM output (Prisma, Rails, Django, Drizzle, TypeORM) and schema-only `pg_dump` output. Record the source, license and PostgreSQL version of each.
 - [x] Separate two inputs: hand-written or ORM-generated DDL, which users would write in schema files, and `pg_dump` output, which `extract` must handle without the user rewriting it.
 - [x] Add a harness that parses each schema, models it and records every rejected form with its count. Where possible, also load each schema in native PostgreSQL to confirm it is valid.
-  - PGA-01-1 done: harness and report generator in `apps/postgresql-corpus` (`pnpm corpus:postgresql`), on an empty corpus. See [the harness record](../postgresql-adoption.md#pga-01-1--corpus-harness).
-  - PGA-01-2 done: `pnpm corpus:postgresql --native` loads each entry into native PostgreSQL and records `valid`, `invalid` or `unverified` in the manifest. See [the native check record](../postgresql-adoption.md#pga-01-2--native-validity-check).
-  - PGA-01-3 done: ten hand-written, Prisma and Drizzle `ddl` entries, with native status recorded. See [the DDL corpus record](../postgresql-adoption.md#pga-01-3--ddl-corpus-entries).
-  - PGA-01-4 done: five schema-only `pg_dump` entries (two Rails), native status recorded; corpus acceptance 1 of 15 (6.7%). See [the pg_dump corpus record](../postgresql-adoption.md#pga-01-4--pg_dump-corpus-entries-and-ranked-report).
+  - PGA-01-1: harness in `apps/postgresql-corpus` (`pnpm corpus:postgresql`); [record](../postgresql-adoption.md#pga-01-1--corpus-harness).
+  - PGA-01-2: `--native` records `valid`/`invalid`/`unverified` per entry; [record](../postgresql-adoption.md#pga-01-2--native-validity-check).
+  - PGA-01-3: ten `ddl` entries (hand-written, Prisma, Drizzle); [record](../postgresql-adoption.md#pga-01-3--ddl-corpus-entries).
+  - PGA-01-4: five `pg_dump` entries; [record](../postgresql-adoption.md#pga-01-4--pg_dump-corpus-entries-and-ranked-report).
 - [x] Publish a ranked report: the forms that block the most schemas, and the share of the corpus accepted without changes. See [the corpus report](../postgresql-corpus-report.md).
 - [x] Record an ADR that confirms or reorders PGA-02 to PGA-10 from the report, and decides whether out-of-line constraints (`ALTER TABLE … ADD CONSTRAINT`) belong in schema files.
-  - PGA-01-5 done: [ADR 0018](../adr/0018-postgresql-adoption-priorities.md) records the order, accepts out-of-line constraints in PGA-03, and sets the baseline corpus acceptance at 1 of 15 (6.7%). See [the priorities record](../postgresql-adoption.md#pga-01-5--adoption-priorities-adr).
+  - PGA-01-5: [ADR 0018](../adr/0018-postgresql-adoption-priorities.md) sets the order, puts out-of-line constraints in PGA-03, baseline acceptance 1 of 15 (6.7%); [record](../postgresql-adoption.md#pga-01-5--adoption-priorities-adr).
 
 **Acceptance:** the harness runs in `pnpm check` or a dedicated command, and the report can be reproduced. Each later milestone records the corpus acceptance rate it reaches.
 
