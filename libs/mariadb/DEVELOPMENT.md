@@ -45,7 +45,7 @@ database-driver dependency, and `libs/mysql` never names it.
       with a `guard` field in MySQL's driver profile.
 - [x] 11. CLI and end-to-end (DIA-11-17): `official-plugins.json` lists MariaDB, and
       `apps/demo/tests/mariadb.test.ts` and `coexistence.test.ts` cover it.
-- [ ] 12. Closure.
+- [x] 12. Closure (DIA-11-18): the native suites pass, and the greps are clean ([record](../../docs/dialects-poc.md#dia-11-18-closure)).
 
 ## Grammar
 

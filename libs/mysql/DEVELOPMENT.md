@@ -381,7 +381,7 @@ unchanged signatures and behavior. Instances share no state.
   `(name) => name` renames nothing, so a declared `<old>_chk_x` is kept and a derived name that
   the rule leaves stale is recreated under the new one.
 - **`dropCheck`.** `dropConstraint` writes each dropped `CHECK` as `DROP CONSTRAINT name`, which
-  a server that rejects `DROP CHECK` accepts (MariaDB 12.3.4, ADR 0012 revision (a)). Only that
+  a server that rejects `DROP CHECK` accepts (ADR 0012 revision (a)). Only that
   statement form changes: the plan and the rest of the script are the same.
 - **`dropTables`.** `perTable` writes phase 5 as one `DropTables` statement per table, children
   first, as `multiTable` orders its list.

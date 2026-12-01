@@ -503,6 +503,13 @@ with per-statement progress and resumption is in `@uncutsql/mysql-driver` (see M
 execution). `libs/mysql` imports no driver; core gained only the `supportsDropGuards` doc comment;
 there is no `languageService` yet.
 
+`@uncutsql/mariadb` and `@uncutsql/mariadb-driver` are the MariaDB target. They compose
+`@uncutsql/mysql` and `@uncutsql/mysql-driver` through typed, flavor-free hooks, with no shared
+family package ([ADR 0012](adr-0012-mariadb-target.md), Decision 4). Its `dialect` record lowers
+core migrations into MariaDB DDL, and its driver runs them through the MySQL-family driver
+profile. Native tests run against MariaDB 12.3.4. Semantic resolution, codegen and a language
+service are follow-up work.
+
 ## Consumer-owned wiring
 
 Core defines the Dialect capability interface with independent AST and physical

@@ -1730,6 +1730,24 @@ The increase is the new exported type, the field in `LoweringProfile` and `Lower
 | `libs/mysql-driver`   | 71,276 | 71,318 | +42 (+0.06 %)  |
 | `libs/mariadb-driver` | 69,393 | 70,177 | +784 (+1.13 %) |
 
+### DIA-11-18: closure
+
+**Status: closed.** The milestone is done.
+
+**Greps** (repository root, after rewording the `dropCheck` note in `libs/mysql/DEVELOPMENT.md` to cite only ADR 0012 revision (a)):
+
+- `rg -i mariadb libs/mysql libs/mysql-driver`: empty.
+- `rg -i mariadb libs/core/src`: empty.
+- `libs/cli/package.json`: no `mysql` or `mariadb` match; it depends on no MySQL-family package.
+
+**Native suite timings** (darwin-arm64, server cached, `node --test` on each file; the last two overlapped):
+
+| Suite                                      | Tests | Result | Duration |
+| ------------------------------------------ | ----: | ------ | -------: |
+| `libs/mariadb/tests/native.test.ts`        |   129 | pass   |   82.1 s |
+| `libs/mariadb-driver/tests/native.test.ts` |    75 | pass   |   51.3 s |
+| `apps/demo/tests/mariadb.test.ts`          |     3 | pass   |   18.8 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
