@@ -276,6 +276,25 @@ importers:
         specifier: 4.20260730.0
         version: 4.20260730.0
 
+  apps/postgresql-corpus:
+    dependencies:
+      '@uncutsql/codec':
+        specifier: workspace:*
+        version: link:../../libs/codec
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../../libs/core
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../../libs/postgresql
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+
   apps/vscode:
     devDependencies:
       '@types/vscode':

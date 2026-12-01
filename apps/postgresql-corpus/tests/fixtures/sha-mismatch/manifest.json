@@ -1,0 +1,20 @@
+{
+  "entries": [
+    {
+      "id": "broken",
+      "kind": "ddl",
+      "origin": "other",
+      "source": "https://example.invalid/fixtures/broken",
+      "revision": "fixture",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "unspecified",
+      "files": [
+        {
+          "path": "schema.sql",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  ]
+}

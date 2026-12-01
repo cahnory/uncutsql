@@ -43,6 +43,7 @@ The [workspace roadmap](docs/roadmaps/workspace.md) tracks shared milestones and
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
 - [apps/vscode](apps/vscode/DEVELOPMENT.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
 - `apps/demo` — `@uncutsql/demo`, an executable consumer of both libraries.
+- [apps/postgresql-corpus](apps/postgresql-corpus/DEVELOPMENT.md) — `@uncutsql/postgresql-corpus`, the private PostgreSQL real-schema corpus harness; `pnpm corpus:postgresql` writes the [ranked report](docs/postgresql-corpus-report.md).
 
 Each library owns its tests; SQLite fixtures stay beside its tests. Shared
 TypeScript settings live in `tsconfig.base.json` and `tsconfig.node.json`.

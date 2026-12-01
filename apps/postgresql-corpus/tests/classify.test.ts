@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { classify, keywordForm, unsupportedForm } from "../src/classify.ts";
+
+const sql = (text: string) => ({ kind: "sql" as const, text });
+
+test("uses the normalized name of an unsupported clause", () => {
+  const message =
+    'Expected supported syntax (a  three-part\n name is not supported) at 1:14, found "c"';
+  assert.equal(unsupportedForm(message), "three-part name");
+  assert.deepEqual(classify(sql("CREATE TABLE a.b.c (id int);"), message), {
+    category: "schema",
+    key: "three-part name",
+  });
+  assert.equal(unsupportedForm("Expected ( at 1:1"), undefined);
+});
+
+test("classifies rejected statements by leading keywords", () => {
+  const cases: [string, string][] = [
+    [
+      "CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql;",
+      "CREATE FUNCTION",
+    ],
+    [
+      "CREATE CONSTRAINT TRIGGER t AFTER INSERT ON x FOR EACH ROW EXECUTE FUNCTION f();",
+      "CREATE TRIGGER",
+    ],
+    ["CREATE SEQUENCE public.s START WITH 1;", "CREATE SEQUENCE"],
+    ["CREATE TYPE public.mood AS ENUM ('a', 'b');", "CREATE TYPE … AS ENUM"],
+    ["CREATE TYPE pair AS (a int, b int);", "CREATE TYPE … AS (composite)"],
+    ["CREATE EXTENSION IF NOT EXISTS pgcrypto;", "CREATE EXTENSION"],
+    ["CREATE DOMAIN d AS text;", "CREATE DOMAIN"],
+    ["CREATE POLICY p ON t USING (true);", "CREATE POLICY"],
+    ["CREATE MATERIALIZED VIEW v AS SELECT 1;", "CREATE MATERIALIZED VIEW"],
+    [
+      "ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);",
+      "ALTER TABLE … ADD CONSTRAINT",
+    ],
+    [
+      'ALTER TABLE "s"."t" ALTER COLUMN id SET DEFAULT nextval(\'s\');',
+      "ALTER TABLE … ALTER COLUMN … SET DEFAULT",
+    ],
+    ["ALTER TABLE t ADD COLUMN x int;", "ALTER TABLE … ADD COLUMN"],
+    ["ALTER SEQUENCE public.s OWNED BY public.t.id;", "ALTER SEQUENCE … OWNED BY"],
+    ["COMMENT ON COLUMN t.id IS 'x';", "COMMENT ON"],
+    ["DROP INDEX i;", "DROP INDEX"],
+  ];
+  for (const [text, key] of cases) {
+    assert.deepEqual(keywordForm(sql(text)), { category: "schema", key }, text);
+    assert.deepEqual(classify(sql(text), "Expected ( at 1:1"), { category: "schema", key }, text);
+  }
+});
+
+test("falls back to the first two keywords for an unknown statement", () => {
+  assert.deepEqual(keywordForm(sql("VACUUM ANALYZE t;")), {
+    category: "schema",
+    key: "other: VACUUM ANALYZE",
+  });
+  assert.deepEqual(keywordForm(sql("CREATE WIDGET w;")), {
+    category: "schema",
+    key: "other: CREATE WIDGET",
+  });
+});
+
+test("marks session and ownership forms as environment", () => {
+  const cases: [Parameters<typeof keywordForm>[0], string][] = [
+    [sql("SET search_path = public;"), "SET"],
+    [
+      sql("SELECT pg_catalog.set_config('search_path', '', false);"),
+      "SELECT pg_catalog.set_config",
+    ],
+    [sql("ALTER TABLE public.t OWNER TO app;"), "ALTER TABLE … OWNER TO"],
+    [sql("ALTER FUNCTION f() OWNER TO app;"), "ALTER FUNCTION … OWNER TO"],
+    [sql("GRANT ALL ON TABLE t TO app;"), "GRANT"],
+    [sql("REVOKE ALL ON SCHEMA public FROM PUBLIC;"), "REVOKE"],
+    [{ kind: "meta", text: "\\connect db" }, "psql meta-command"],
+  ];
+  for (const [statement, key] of cases) {
+    assert.deepEqual(
+      classify(statement, "Expected supported syntax (x is not supported)"),
+      { category: "environment", key },
+      statement.text,
+    );
+  }
+});
