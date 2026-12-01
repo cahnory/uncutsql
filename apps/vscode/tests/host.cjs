@@ -352,6 +352,24 @@ async function sqliteFolder() {
   assert.ok(!vscode.workspace.textDocuments.some((doc) => doc.uri.fsPath === users.fsPath));
   await sqliteHovers(root, posts);
   await sqliteReferences(root);
+  const tags = await vscode.workspace.openTextDocument(file("schema/blog/tags.uncut.sql"));
+  const usersDoc = await vscode.workspace.openTextDocument(users);
+  await projectChecks({
+    broken: posts,
+    column: {
+      doc: posts,
+      from: "REFERENCES users(id)",
+      name: "missing",
+      to: "REFERENCES users(missing)",
+    },
+    duplicate: {
+      doc: usersDoc,
+      name: "users",
+      text: "CREATE TABLE users (id INTEGER);\n",
+      uri: file("schema/dup.uncut.sql"),
+    },
+    unresolved: { doc: tags, name: "nowhere" },
+  });
   const target = await vscode.workspace.openTextDocument(users);
   const insert = new vscode.WorkspaceEdit();
   insert.insert(users, new vscode.Position(0, 0), "-- unsaved\n\n");
@@ -412,6 +430,76 @@ async function closedFileLifecycle(root) {
   }
 }
 
+const severityOf = (uri, severity) => uncutDiagnostics(uri).filter((d) => d.severity === severity);
+
+/** Waits until the diagnostics of `severity` on `uri` whose message contains `part` number `count`. */
+const waitForMessages = (uri, severity, part, count) =>
+  waitFor(
+    () => severityOf(uri, severity).filter((d) => d.message.includes(part)),
+    (found) => found.length === count,
+    `Timed out waiting for ${count} diagnostics of severity ${severity} containing ${part} in ${uri.fsPath}`,
+  );
+
+const replaceText = async (doc, from, to, text) => {
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, new vscode.Range(doc.positionAt(from), doc.positionAt(to)), text);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+};
+
+/**
+ * Project diagnostics: an unresolved table (already in `unresolved`), an unresolved column,
+ * a duplicate across two files, then the suspension while a file fails to parse.
+ * Each is fixed and the finding must disappear.
+ */
+async function projectChecks({ broken, column, duplicate, unresolved }) {
+  const { Error: Err, Information, Warning } = vscode.DiagnosticSeverity;
+  // Unresolved table: named in the message, a warning, not an error.
+  const [table] = await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);
+  assert.equal(table.source, "UncutSQL");
+  assert.deepEqual(severityOf(unresolved.doc.uri, Err), []);
+  // Unresolved column, then recovery.
+  const text = column.doc.getText();
+  const at = text.indexOf(column.from);
+  assert.ok(at >= 0, `Missing ${column.from}`);
+  await waitForMessages(column.doc.uri, Warning, column.name, 0);
+  await replaceText(column.doc, at, at + column.from.length, column.to);
+  await waitForMessages(column.doc.uri, Warning, column.name, 1);
+  await replaceText(column.doc, at, at + column.to.length, column.from);
+  await waitForMessages(column.doc.uri, Warning, column.name, 0);
+  // Duplicate across two files, with related information, then recovery.
+  const target = duplicate.doc;
+  await waitForMessages(target.uri, Err, duplicate.name, 0);
+  await vscode.workspace.fs.writeFile(duplicate.uri, new TextEncoder().encode(duplicate.text));
+  try {
+    const [error] = await waitForMessages(target.uri, Err, duplicate.name, 1);
+    assert.ok(
+      error.relatedInformation.some((info) => info.location.uri.fsPath === duplicate.uri.fsPath),
+      "the duplicate points to the other declaration",
+    );
+    const opened = await vscode.workspace.openTextDocument(duplicate.uri);
+    const [back] = await waitForMessages(opened.uri, Err, duplicate.name, 1);
+    assert.ok(
+      back.relatedInformation.some((info) => info.location.uri.fsPath === target.uri.fsPath),
+      "the other declaration points back",
+    );
+  } finally {
+    await vscode.workspace.fs.delete(duplicate.uri).then(undefined, () => undefined);
+  }
+  await waitForMessages(target.uri, Err, duplicate.name, 0);
+  // Suspension: a parser error elsewhere removes every project finding and says why.
+  const eof = broken.getText().length;
+  await replaceText(broken, eof, eof, "CREATE TABLE");
+  const relative = vscode.workspace.asRelativePath(broken.uri, false);
+  await waitForMessages(unresolved.doc.uri, Information, relative, 1);
+  assert.deepEqual(severityOf(unresolved.doc.uri, Warning), []);
+  assert.deepEqual(severityOf(unresolved.doc.uri, Err), []);
+  assert.equal(severityOf(broken.uri, Err).length, 1, "the parser error is still reported");
+  await replaceText(broken, eof, eof + "CREATE TABLE".length, "");
+  await waitForMessages(unresolved.doc.uri, Information, relative, 0);
+  await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);
+  assert.deepEqual(severityOf(broken.uri, Err), []);
+}
+
 /** Appends an incomplete statement, expects one diagnostic at EOF, then removes it. */
 async function diagnosticClears(target) {
   const uri = target.uri;
@@ -419,9 +507,10 @@ async function diagnosticClears(target) {
   const broken = new vscode.WorkspaceEdit();
   broken.insert(uri, eof, "CREATE TABLE");
   assert.ok(await vscode.workspace.applyEdit(broken));
+  // Parser errors only: other documents may carry project notices.
   const waitForDiagnostics = (count) =>
     waitFor(
-      () => uncutDiagnostics(uri),
+      () => severityOf(uri, vscode.DiagnosticSeverity.Error),
       (diagnostics) => diagnostics.length === count,
       `Timed out waiting for ${count} diagnostics in ${uri.fsPath}`,
     );
@@ -501,5 +590,24 @@ async function postgresqlFolder() {
   await navigate(app, "id)", pub, "ID");
   await postgresqlHovers(root, app, pub);
   await postgresqlReferences(root);
+  const tags = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
+  );
+  await projectChecks({
+    broken: app,
+    column: {
+      doc: app,
+      from: "public.users (id)",
+      name: "missing",
+      to: "public.users (missing)",
+    },
+    duplicate: {
+      doc: pub,
+      name: "Users",
+      text: "CREATE TABLE Users (ID integer);\n",
+      uri: vscode.Uri.joinPath(root, "schema/dup.uncut.sql"),
+    },
+    unresolved: { doc: tags, name: "nowhere" },
+  });
   await diagnosticClears(pub);
 }

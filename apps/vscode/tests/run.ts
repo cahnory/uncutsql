@@ -103,7 +103,7 @@ try {
   }
   const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
   console.log(
-    "VS Code verified navigation, hover, Outline and diagnostics in the sqlite, postgresql, loose," +
+    "VS Code verified navigation, hover, Outline and project diagnostics in the sqlite, postgresql, loose," +
       " relative and no-service folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);

@@ -12,6 +12,8 @@ export interface IndexEntry {
   readonly path: string;
   /** Maps a UTF-16 offset of the analyzed text to an editor position. */
   positionAt(offset: number): vscode.Position;
+  /** The analyzed text between two UTF-16 offsets. */
+  textBetween(start: number, end: number): string;
   readonly uri: vscode.Uri;
 }
 
@@ -56,6 +58,7 @@ function textEntry(path: string, text: string, analysis: SchemaAnalysis): IndexE
       }
       return new vscode.Position(low, offset - starts[low]!);
     },
+    textBetween: (start, end) => text.slice(start, end),
     uri: vscode.Uri.file(path),
   };
 }
@@ -134,6 +137,7 @@ export function createIndex(
             lineText: (line) => (line < open.lineCount ? open.lineAt(line).text : ""),
             path: file,
             positionAt: (offset) => open.positionAt(offset),
+            textBetween: (start, end) => open.getText().slice(start, end),
             uri: open.uri,
           });
           continue;

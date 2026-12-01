@@ -18,6 +18,7 @@ import type {
 import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
 
 import { createIndex } from "./index.ts";
+import type { IndexEntry } from "./index.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -124,6 +125,87 @@ function outline(doc: vscode.TextDocument, symbol: SchemaSymbol): vscode.Documen
   return entry;
 }
 
+function make(range: vscode.Range, message: string, severity: vscode.DiagnosticSeverity) {
+  const diagnostic = new vscode.Diagnostic(range, message, severity);
+  diagnostic.source = "UncutSQL";
+  return diagnostic;
+}
+
+const locationOf = (entry: IndexEntry, span: SourceSpan) =>
+  new vscode.Location(
+    entry.uri,
+    new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
+  );
+
+/**
+ * Project-wide findings for the entry of `doc`. Keys are compared exactly and
+ * never interpreted. A file with a parser error contributes nothing, so while
+ * any file fails to parse the whole project is suspended and only a notice is
+ * reported (invariant 5).
+ */
+function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[]) {
+  const self = entries.find((entry) => entry.path === doc.uri.fsPath);
+  if (!self) {
+    return [];
+  }
+  const failing = entries.find(
+    (entry) => entry.path !== self.path && entry.analysis.diagnostics.length > 0,
+  );
+  if (self.analysis.diagnostics.length > 0 || failing) {
+    // A failing file already shows its own parser errors; it is named in the others.
+    return failing
+      ? [
+          make(
+            new vscode.Range(0, 0, 0, 0),
+            `Project checks are suspended because ${vscode.workspace.asRelativePath(failing.uri, false)} fails to parse`,
+            vscode.DiagnosticSeverity.Information,
+          ),
+        ]
+      : [];
+  }
+  const declared = new Map<string, { entry: IndexEntry; span: SourceSpan }[]>();
+  for (const entry of entries) {
+    for (const declaration of entry.analysis.declarations) {
+      const list = declared.get(declaration.key) ?? [];
+      list.push({ entry, span: declaration.selection });
+      declared.set(declaration.key, list);
+    }
+  }
+  const found: vscode.Diagnostic[] = [];
+  for (const reference of self.analysis.references) {
+    if (!declared.has(reference.key)) {
+      found.push(
+        make(
+          range(doc, reference),
+          `Unresolved reference ${self.textBetween(reference.start, reference.end)}: not declared in the project`,
+          vscode.DiagnosticSeverity.Warning,
+        ),
+      );
+    }
+  }
+  for (const declaration of self.analysis.declarations) {
+    const all = declared.get(declaration.key) ?? [];
+    if (all.length > 1) {
+      const diagnostic = make(
+        range(doc, declaration.selection),
+        `${self.textBetween(declaration.selection.start, declaration.selection.end)} is declared more than once in the project`,
+        vscode.DiagnosticSeverity.Error,
+      );
+      diagnostic.relatedInformation = all
+        .filter((other) => other.entry !== self || other.span !== declaration.selection)
+        .map(
+          (other) =>
+            new vscode.DiagnosticRelatedInformation(
+              locationOf(other.entry, other.span),
+              "Also declared here",
+            ),
+        );
+      found.push(diagnostic);
+    }
+  }
+  return found;
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
   const cache = new WeakMap<
@@ -151,20 +233,24 @@ export function activate(context: vscode.ExtensionContext) {
       if (pending.get(doc) !== request || doc.isClosed) {
         return;
       }
-      diagnostics.set(
-        doc.uri,
-        project
-          ? analysis(doc, project.service).diagnostics.map((error) => {
-              const diagnostic = new vscode.Diagnostic(
-                range(doc, error),
-                error.message,
-                vscode.DiagnosticSeverity.Error,
-              );
-              diagnostic.source = "UncutSQL";
-              return diagnostic;
-            })
-          : [],
+      if (!project) {
+        diagnostics.set(doc.uri, []);
+        return;
+      }
+      const found: vscode.Diagnostic[] = analysis(doc, project.service).diagnostics.map((error) =>
+        make(range(doc, error), error.message, vscode.DiagnosticSeverity.Error),
       );
+      let entries: IndexEntry[] = [];
+      try {
+        entries = await index.entries(project.path, project.service);
+      } catch (error) {
+        console.error(error);
+      }
+      if (pending.get(doc) !== request || doc.isClosed) {
+        return;
+      }
+      found.push(...projectFindings(doc, entries));
+      diagnostics.set(doc.uri, found);
     } catch (error) {
       if (pending.get(doc) === request && !doc.isClosed) {
         diagnostics.delete(doc.uri);
@@ -177,7 +263,6 @@ export function activate(context: vscode.ExtensionContext) {
   const reload = () => {
     services.clear();
     index.clear();
-    refreshAll();
   };
   const configs = vscode.workspace.createFileSystemWatcher(
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
@@ -186,6 +271,8 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     diagnostics,
     index,
+    // Every project change (edit, watcher event, config reload) refreshes all open files.
+    index.onDidChange(refreshAll),
     sources,
     sources.onDidCreate((uri) => index.membershipChanged(uri.fsPath)),
     sources.onDidDelete((uri) => index.membershipChanged(uri.fsPath)),
@@ -200,7 +287,6 @@ export function activate(context: vscode.ExtensionContext) {
       if (matches(event.document)) {
         index.contentChanged();
       }
-      return refresh(event.document);
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       pending.delete(doc);

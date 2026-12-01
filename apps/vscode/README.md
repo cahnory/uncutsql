@@ -2,7 +2,11 @@
 
 Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema files.
 
-- **Problems**: syntax errors in your schema appear as you type, at the exact position.
+- **Problems**: syntax errors in your schema appear as you type, at the exact position. Across
+  the project, a `REFERENCES` target that no file declares is a **warning** (SQLite accepts it,
+  and your migrations remain the authority), and a table or column declared more than once is an
+  **error** that links to the other declarations. While any project file has a syntax error,
+  these two checks are suspended and each open file says which file fails to parse.
 - **Outline**: tables and their columns, indexes, views (and, for PostgreSQL, schemas) in the
   Outline view and breadcrumbs.
 - **Go to Definition** (F12): from a table or column in a `REFERENCES` clause to its

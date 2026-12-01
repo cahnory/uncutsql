@@ -23,7 +23,7 @@ Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, refer
 | ----- | ----------------------------- | ------------------- | --------------------------- | --------------- | ------- |
 | ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done |
 | ED-02 | VS Code                       | ED-01               | Hover                       | Low             | ✅ Done |
-| ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | Pending |
+| ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | ✅ Done |
 | ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | ✅ Done |
 | ED-05 | VS Code / SQLite / PostgreSQL | ED-04               | Safe rename                 | Medium          | Pending |
 | ED-06 | VS Code                       | ED-02, ED-03, ED-04 | Release                     | Low             | Pending |
@@ -39,7 +39,7 @@ flowchart TD
     E4 --> E6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2,E4 done
+    class E1,E2,E3,E4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -66,10 +66,12 @@ Done: `declarationAt` in `@uncutsql/core`; hover provider in `apps/vscode`, chec
 
 ### ED-03 — Project diagnostics
 
-- [ ] Report a warning on each foreign key reference whose key matches no declaration in the project, naming the missing table or column. It is a warning, not an error: SQLite accepts dangling foreign keys, and migrations remain the authority.
-- [ ] Report an error on each declaration of a table or column whose key is declared more than once in the project, with related information pointing to the other declarations.
-- [ ] Apply invariant 5: while any project file has a parser error, report no unresolved reference that a declaration in that file could have satisfied. The simplest acceptable rule is to suspend project diagnostics for the whole project and say so once in each affected file's diagnostics, if no finer rule is cheap.
-- [ ] Refresh project diagnostics for all open project files when any project file changes.
+Done: project diagnostics in `apps/vscode` (see [DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#project-diagnostics)), checked on both fixtures.
+
+- [x] Report a warning on each foreign key reference whose key matches no declaration in the project, naming the missing table or column. It is a warning, not an error: SQLite accepts dangling foreign keys, and migrations remain the authority.
+- [x] Report an error on each declaration of a table or column whose key is declared more than once in the project, with related information pointing to the other declarations.
+- [x] Apply invariant 5: while any project file has a parser error, report no unresolved reference that a declaration in that file could have satisfied. The simplest acceptable rule is to suspend project diagnostics for the whole project and say so once in each affected file's diagnostics, if no finer rule is cheap.
+- [x] Refresh project diagnostics for all open project files when any project file changes.
 
 **Acceptance:** extension-host checks for an unresolved table, an unresolved column, a duplicate across two files, and recovery after each is fixed, on both fixtures.
 
