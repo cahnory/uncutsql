@@ -476,7 +476,10 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
   `UNCUTSQL_MYSQL=off: native MySQL tests are disabled (unset it to run them)`.
 
 The 8.4.13.1 build reports `VERSION()` 8.4.13, so the version check asserts 8.4.13. Only
-`darwin-arm64` is pinned; other platforms need `UNCUTSQL_MYSQL_URL` or `UNCUTSQL_MYSQL=off`.
+`darwin-arm64` and `linux-x64` (glibc 2.28 or later, used by CI) are pinned; other platforms need
+`UNCUTSQL_MYSQL_URL` or `UNCUTSQL_MYSQL=off`. On Linux, `mysqld` loads `libaio.so.1` and
+`libnuma.so.1`; on Ubuntu 24.04 the first is `libaio1t64` and needs a `libaio.so.1` link, as the CI
+workflow sets up.
 
 Any other value, a malformed URL, a failed download or a server that cannot start fails the run.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.

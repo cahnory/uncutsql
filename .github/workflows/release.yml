@@ -39,8 +39,16 @@ jobs:
       # npm trusted publishing (no npm token) needs npm 11.5 or later.
       - run: npm install --global npm@11
 
+      # The MySQL server of the native tests loads libaio.so.1 and libnuma.so.1. Ubuntu 24.04
+      # ships libaio as libaio1t64 (libaio.so.1t64), so the old name is linked to it.
+      - name: Install the native test servers' system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libaio1t64 libnuma1
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+
       - name: Cache the native test servers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             /tmp/uncutsql-mysql
