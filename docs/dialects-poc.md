@@ -2176,3 +2176,33 @@ Slice 5 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md). `libs/duckdb-dr
 **Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 28 tests passing; 5 skipped under `UNCUTSQL_DUCKDB=off`. The boundary script, `oxlint` and `oxfmt` pass on the changed files, and `tsdown` builds the package.
 
 **Type cost.** `libs/duckdb-driver`: 11,641 instantiations, 7,428 types, 0.22 s check time. `libs/duckdb`: 53,698 instantiations (+19, the harness helpers).
+
+### DIA-14-21: live introspection and catalog fingerprint
+
+Slice 6 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), Decision 7. Both modules are internal to the driver. The executor slice uses them for verification.
+
+- **`src/inspect.ts`.** `inspectDatabase(connection)` reads `duckdb_schemas/tables/columns/constraints/indexes/views()` on `current_database()` into the shape of `canonicalDatabaseSchema`, with `liveDataType` for column types. `NOT NULL` comes from `is_nullable`. A generated column, which also reports its expression as `column_default`, is `Generated` only. Index terms come from DuckDB's rendering of the `expressions` list: a parenthesized item is `{ expression: null }`, and any other item is a column.
+- **Refusals.** "Unsupported live schema object <kind> <schema.name>" for a `sequence`, `type`, `macro` or `table macro` (`duckdb_functions()` without `internal`). A column whose type `liveDataType` refuses fails as `column <schema.table.column> (data type <text>)`, for example JSON or GEOMETRY. A user `ENUM` type is refused as a `type`. Columns of that type report the inline `ENUM(…)` text.
+- **`src/catalog.ts`.** `catalogFingerprint(connection)` runs the query set of `libs/duckdb/tests/native/catalog.ts` with the Decision 7 changes: columns add `is_generated` and `generation_expression`, constraints drop `constraint_index`, indexes add `sql`, and tables drop `sql`. Rows are sorted by their JSON text.
+- **Exclusions.** Both read only `database_name = current_database()`, which excludes `temp` and `system`. They also skip `main.__uncutsql_migrations` with its constraints and indexes.
+- **Native tests** (`tests/inspect.test.ts`, 19). The live canonical model equals `canonicalDatabaseSchema(toDatabaseSchema(fixture))` for each of the 10 valid fixtures. A database holding only the history table, with a key, a check and an index, plus temp objects (a `JSON` table, a view, a sequence and a macro), has the empty model and fingerprint. Six refusals are checked. The fingerprint is equal after a reopen and for the same schema declared in another order (column vs table constraints, object order), and it changes with a default.
+
+**Inspection time** (`node tests/measure.ts inspect 50`, median of 50 on one connection, Apple Silicon, 10 cores). The largest fixture, `views.sql` (2,225 bytes, 3 tables, 2 schemas, views), inspects in 14.8 ms, and its fingerprint reads in 2.4 ms. Every fixture inspects in 14–16 ms. About 10 ms of that is the `duckdb_functions()` scan of the macro refusal, which materializes every built-in function.
+
+**Rebuild larger than `memory_limit`** (`node tests/measure.ts spill <rows> <memory_limit> [threads]`). The script opens a file with the driver's instance options (`enable_external_access = false`) plus `memory_limit`. It fills `t (id BIGINT PRIMARY KEY, label VARCHAR, payload VARCHAR)` with rows of about 220 bytes. In one transaction, it then creates `"__uncutsql_copy_1"` with an added column, inserts `t` sorted by `payload`, drops `t` and renames the copy. A second connection samples `duckdb_temporary_files()`.
+
+| Rows      | `memory_limit` | Threads | File before | Peak temp | Rebuild | Outcome |
+| --------- | -------------- | ------: | ----------: | --------: | ------: | ------- |
+| 1,000,000 | 64MB (61 MiB)  |       4 |     45.6 MB |  155.2 MB |   1.5 s | ok      |
+| 1,000,000 | 64MB (61 MiB)  |       1 |     45.6 MB |  144.6 MB |   1.5 s | ok      |
+
+With `enable_external_access = false`, temporary data still spills to `<file>.tmp`, so the setting stays as ADR 0014 Decision 7 states and the ADR does not change. Two limits are unrelated to that setting:
+
+- With the default thread count (10 here), the same rebuild fails with "Out of Memory Error: failed to pin block", and the engine suggests fewer threads.
+- A second `UNIQUE` index on `label` fails the initial load at commit ("could not allocate block") with external access enabled or not, because ART indexes must fit in memory.
+
+The full configuration is `node tests/measure.ts spill 10000000 256MB 4`; it needs about 1.5 GB of temporary disk.
+
+**Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 47 tests passing. `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb-driver`: 51,538 instantiations, 27,657 types, 0.66 s check time (+39,897). The driver now imports `@uncutsql/duckdb` (`liveDataType` in `src/`, `canonicalDatabaseSchema` and `dialect` in the tests), so it type-checks the dialect's grammar types. The MySQL driver costs about the same (59,631). `libs/duckdb`: 53,698 instantiations (unchanged).
