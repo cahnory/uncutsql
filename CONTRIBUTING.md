@@ -50,6 +50,10 @@ Native tests never skip on their own: a missing server fails the run with the re
 - `pnpm check:lint` also enforces which workspace packages may depend on which
   (`scripts/check-codegen-boundaries.ts`): for example, a dialect never depends on its driver.
 
+## Changes and releases
+
+A pull request that changes what users of a published package see adds a changeset with `pnpm changeset`. Packages not on npm yet are `"private": true` until their milestone ships. Releases are prepared and published from GitHub Actions; see [docs/releasing.md](docs/releasing.md).
+
 ## Where the documentation lives
 
 | Audience    | Location                                                           | Content                                                           |
@@ -60,6 +64,7 @@ Native tests never skip on their own: a missing server fails the run with the re
 | Maintainers | `DEVELOPMENT.md` beside each README                                | Internals, contracts, test setup, package roadmap. Not published. |
 | Maintainers | [DEVELOPMENT.md](DEVELOPMENT.md)                                   | Workspace-level internals: dialect boundaries, migration engine.  |
 | Maintainers | [docs/architecture.md](docs/architecture.md)                       | Codec contracts and implementation history.                       |
+| Maintainers | [docs/releasing.md](docs/releasing.md)                             | Changesets, the release workflows, publishing a new package.      |
 | Maintainers | `docs/adr-*.md`                                                    | Architecture decision records.                                    |
 | Maintainers | `docs/dialects-*.md`                                               | Dialect research, audits and benchmarks.                          |
 | Maintainers | [ROADMAP.md](ROADMAP.md), [ROADMAP.codegen.md](ROADMAP.codegen.md) | Milestones and sequencing.                                        |

@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Started by Prepare release on the release branch (its pull request starts no workflow by itself).
+  workflow_dispatch:
+
+# A new push to a pull request replaces its run in progress; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The MySQL and MariaDB native tests download their pinned servers into these directories.
+      # The MySQL server of the native tests loads libaio.so.1 and libnuma.so.1. Ubuntu 24.04
+      # ships libaio as libaio1t64 (libaio.so.1t64), so the old name is linked to it.
+      - name: Install the native test servers' system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libaio1t64 libnuma1
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+
+      - name: Cache the native test servers
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/uncutsql-mysql
+            /tmp/uncutsql-mariadb
+          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+
+      - name: Check (format, lint, tests, types)
+        run: pnpm check
+
+      - name: Build
+        run: pnpm build

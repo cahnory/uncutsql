@@ -12,9 +12,13 @@
   "scripts": {
     "bench:dialects": "node scripts/bench/dialect-baseline.ts",
     "build": "pnpm -r --if-present run build",
+    "changeset": "changeset",
+    "release:version": "node scripts/release/version.ts",
+    "release:checklist": "node scripts/release/checklist.ts",
+    "release:publish": "pnpm build && node scripts/release/publish.ts",
     "check": "concurrently --names format,lint,test,types --group \"pnpm check:format\" \"pnpm check:lint\" \"pnpm check:test\" \"pnpm check:types\"",
     "check:format": "oxfmt --check",
-    "check:lint": "oxlint --deny-warnings && node scripts/check-codegen-boundaries.ts",
+    "check:lint": "oxlint --deny-warnings && node scripts/check-codegen-boundaries.ts && node scripts/release/check-publishable.ts",
     "check:test": "pnpm --reporter=append-only -r --no-bail --aggregate-output run check:test",
     "check:types": "tsc --noEmit && pnpm --reporter=append-only -r --no-bail --aggregate-output run check:types",
     "test": "pnpm check:test",
@@ -25,6 +29,7 @@
     "demo:cli": "pnpm --filter @uncutsql/demo cli"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@types/node": "^24.10.1",
     "concurrently": "^10.0.6",
     "eslint-plugin-perfectionist": "^5.14.0",

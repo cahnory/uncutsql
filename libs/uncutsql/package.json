@@ -1,0 +1,21 @@
+{
+  "name": "uncutsql",
+  "version": "0.1.0",
+  "description": "Placeholder for UncutSQL: the uncutsql command is in @uncutsql/cli.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "libs/uncutsql"
+  },
+  "bin": {
+    "uncutsql": "./bin/uncutsql.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

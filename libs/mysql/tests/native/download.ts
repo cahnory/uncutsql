@@ -296,13 +296,20 @@ export const archiveBaseUrl = "https://cdn.mysql.com/Downloads/MySQL-8.4/";
 /**
  * The pinned archive of each `${process.platform}-${process.arch}`. Each SHA-256 is computed from
  * the official HTTPS download and its MD5 cross-checked against the value published on
- * https://dev.mysql.com/downloads/mysql/ (ADR 0009, Decision 7). `darwin-arm64` is required.
+ * https://dev.mysql.com/downloads/mysql/ (ADR 0009, Decision 7). `darwin-arm64` is required;
+ * `linux-x64` runs the suite in CI.
  */
 export const pinnedArchives: Readonly<Record<string, PinnedArchive>> = {
   // macOS 15 ARM "Compressed TAR Archive", 165,361,031 bytes, MD5 caf8e9207d6a99585448690cd3802599.
   "darwin-arm64": {
     file: "mysql-8.4.13.1-macos15-arm64.tar.gz",
     sha256: "037e10356421005ad693e62dba823912861f5949facfe7aeca56626d29e01b89",
+  },
+  // Linux Generic (glibc 2.28) x86 64-bit "Compressed TAR Archive", 834,301,444 bytes,
+  // MD5 7387777c64717921ca9bf7639cdc974c. mysqld needs libaio.so.1 and libnuma.so.1.
+  "linux-x64": {
+    file: "mysql-8.4.13.1-linux-glibc2.28-x86_64.tar.xz",
+    sha256: "cd7a682ff3a42d41783d7df26e820e290a1a9b832d263e0ec446ae96bc7eb03d",
   },
 };
 
