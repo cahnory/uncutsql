@@ -1,5 +1,14 @@
 # @uncutsql/duckdb-driver
 
+## 0.1.1
+
+### Patch Changes
+
+- 741c987: The package is released under the MIT license, and now ships its LICENSE file.
+- Updated dependencies [741c987]
+  - @uncutsql/duckdb@0.1.1
+  - @uncutsql/core@0.2.1
+
 ## 0.1.0
 
 ### Minor Changes
