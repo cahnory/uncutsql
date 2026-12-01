@@ -1,0 +1,14 @@
+# @uncutsql/mariadb
+
+## 0.1.0
+
+### Minor Changes
+
+- 6b7b447: First release of MariaDB 12.3 LTS support, built on the MySQL packages: `@uncutsql/mariadb` reads and formats MariaDB schemas and writes migrations; `@uncutsql/mariadb-driver` applies and rolls back migrations on a MariaDB server. Code generation is not supported yet.
+
+### Patch Changes
+
+- Updated dependencies [6b7b447]
+- Updated dependencies [6b7b447]
+  - @uncutsql/core@0.2.0
+  - @uncutsql/mysql@0.1.0

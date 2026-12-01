@@ -1,0 +1,12 @@
+# @uncutsql/mysql
+
+## 0.1.0
+
+### Minor Changes
+
+- 6b7b447: First release of MySQL 8.4 LTS support: `@uncutsql/mysql` reads and formats MySQL schemas, writes migrations and resolves schemas for code generation; `@uncutsql/mysql-driver` applies and rolls back migrations on a MySQL 8.4 server.
+
+### Patch Changes
+
+- Updated dependencies [6b7b447]
+  - @uncutsql/core@0.2.0
