@@ -2220,3 +2220,15 @@ Slice 7 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), Decision 7 ("Hi
 **Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 72 tests passing. `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb-driver`: 55,242 instantiations, 29,338 types, 0.68 s check time (+3,704). `libs/duckdb`: 53,698 instantiations (unchanged).
+
+### DIA-14-23: CLI connection, demo end-to-end and coexistence
+
+Slice 8 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decisions 8 and 9).
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/duckdb` with `@uncutsql/duckdb-driver`, so `init` offers it as choice 5. The CLI has no new code path. `libs/cli/tests/plugins.test.ts` covers the choice and checks that `libs/cli/package.json` has no `@uncutsql/duckdb`, `@uncutsql/duckdb-driver` or `@duckdb/node-api` dependency. `apps/demo/tests/duckdb.test.ts` checks it again through the resolved package.
+- **Demo.** `@uncutsql/duckdb` and `@uncutsql/duckdb-driver` are dev dependencies. `apps/demo/tests/duckdb.test.ts` runs the `postgresql.test.ts` sequence on a file target (`app.duckdb` in a temporary project): `generate`, `apply`, a seeded table rebuilt by an added `CHECK` (the generated script carries the rebuild warning and the row survives), `apply`, drift then a failing `apply`, `down`, `up`, and the "does not support" messages of `adopt`, `compact` and `extract`. The test opens and closes its own instance per query, through `bindings` of `@uncutsql/duckdb/native-testing`, so the CLI always finds the file unlocked. `UNCUTSQL_DUCKDB=off` skips it.
+- **Coexistence.** `apps/demo/tests/coexistence.test.ts` imports DuckDB last. It takes the outputs of SQLite, MySQL, PostgreSQL and MariaDB before that import, as baselines that must stay byte-identical.
+
+**Checks.** `apps/demo/tests/duckdb.test.ts`: 2 tests pass natively (about 6 s); 1 passes and 1 is skipped under `UNCUTSQL_DUCKDB=off`. `apps/demo/tests/coexistence.test.ts`: 11 tests pass. `libs/cli/tests/plugins.test.ts`: 18 tests pass.
+
+**Type cost.** `apps/demo`: 192,897 instantiations, 87,257 types, 1.76 s check time (`tsc --noEmit --extendedDiagnostics`).

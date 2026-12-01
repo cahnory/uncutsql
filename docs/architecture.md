@@ -600,6 +600,16 @@ files, unrelated drift and the opposite direction. A failed drop guard removes t
 and records nothing. The CLI sees only the core executor contract, as for the other drivers; the
 strategy is recorded in [ADR 0010](adr-0010-mysql-migrations-and-driver.md).
 
+The separate @uncutsql/duckdb-driver package executes DuckDB migrations against a database file,
+one transaction per migration file. DuckDB alters a table in place only for the changes 2.0.1
+allows; the dialect lowers any other change to a rebuild of the table and of the tables that
+reference it, copied through `temp` tables and recreated under their final names inside the same
+transaction, so a failing statement rolls the whole file back. DuckDB's single-writer file lock
+keeps other processes out while a run holds the file: the driver retries opening it for 5
+seconds, then fails with a message naming the lock, and serializes runs on the same path within
+its process. The CLI loads it like any other driver, with no DuckDB dependency; the design is
+recorded in [ADR 0014](adr-0014-duckdb-migrations-and-driver.md).
+
 The separate @uncutsql/sqlite-driver package implements execution with Node's
 DatabaseSync. The regular syntax/model entry point does not import node:sqlite.
 This first executor supports persistent main databases only and reserves

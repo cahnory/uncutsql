@@ -1,7 +1,8 @@
-// SQLite, PostgreSQL, MySQL and MariaDB in one process (ADR 0008 Decision 3, check 5). SQLite is
-// imported statically and its corpus outputs are taken before the other dialects are imported, and
-// MySQL's before MariaDB is imported; the suite then asserts that every output stays
-// byte-identical, with the operations interleaved across all dialects in both orders.
+// SQLite, PostgreSQL, MySQL, MariaDB and DuckDB in one process (ADR 0008 Decision 3, check 5).
+// SQLite is imported statically and its corpus outputs are taken before the other dialects are
+// imported, MySQL's before MariaDB is imported, and those of all four before DuckDB is imported
+// (ADR 0014 Decision 8); the suite then asserts that every output stays byte-identical, with the
+// operations interleaved across all dialects in both orders.
 import { test } from "node:test";
 
 import { assertIndependent, coexistence, snapshotOutputs } from "@uncutsql/conformance";
@@ -30,23 +31,41 @@ const mysqlBaseline = snapshotOutputs(mysqlSubject);
 
 const mariadb = await import("@uncutsql/mariadb");
 const { schemas: mariadbSchemas } = await import("@uncutsql/mariadb/conformance");
+const mariadbSubject = {
+  dialect: mariadb.dialect,
+  fromDatabaseSchema: mariadb.fromDatabaseSchema,
+  schemas: mariadbSchemas,
+};
+const postgresqlSubject = {
+  dialect: postgresql.dialect,
+  fromDatabaseSchema: postgresql.fromDatabaseSchema,
+  schemas: postgresqlSchemas,
+};
+// DuckDB is imported last: the outputs of every other dialect are taken before it loads.
+const mariadbBaseline = snapshotOutputs(mariadbSubject);
+const postgresqlBaseline = snapshotOutputs(postgresqlSubject);
+
+const duckdb = await import("@uncutsql/duckdb");
+const { schemas: duckdbSchemas } = await import("@uncutsql/duckdb/conformance");
 
 coexistence(
   {
-    MariaDB: {
-      dialect: mariadb.dialect,
-      fromDatabaseSchema: mariadb.fromDatabaseSchema,
-      schemas: mariadbSchemas,
+    DuckDB: {
+      dialect: duckdb.dialect,
+      fromDatabaseSchema: duckdb.fromDatabaseSchema,
+      schemas: duckdbSchemas,
     },
+    MariaDB: mariadbSubject,
     MySQL: mysqlSubject,
-    PostgreSQL: {
-      dialect: postgresql.dialect,
-      fromDatabaseSchema: postgresql.fromDatabaseSchema,
-      schemas: postgresqlSchemas,
-    },
+    PostgreSQL: postgresqlSubject,
     SQLite: sqliteSubject,
   },
-  { MySQL: mysqlBaseline, SQLite: sqliteBaseline },
+  {
+    MariaDB: mariadbBaseline,
+    MySQL: mysqlBaseline,
+    PostgreSQL: postgresqlBaseline,
+    SQLite: sqliteBaseline,
+  },
 );
 
 test("SQLite and PostgreSQL grammar instances are independent frozen records", () => {

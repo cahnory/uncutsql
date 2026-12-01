@@ -212,6 +212,12 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
+      '@uncutsql/duckdb':
+        specifier: workspace:*
+        version: link:../../libs/duckdb
+      '@uncutsql/duckdb-driver':
+        specifier: workspace:*
+        version: link:../../libs/duckdb-driver
       '@uncutsql/generator-effect':
         specifier: workspace:*
         version: link:../../libs/generator-effect

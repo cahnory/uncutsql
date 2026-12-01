@@ -14,5 +14,9 @@
   {
     "dialect": "@uncutsql/mariadb",
     "drivers": ["@uncutsql/mariadb-driver"]
+  },
+  {
+    "dialect": "@uncutsql/duckdb",
+    "drivers": ["@uncutsql/duckdb-driver"]
   }
 ]
