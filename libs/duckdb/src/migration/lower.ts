@@ -27,7 +27,7 @@ import {
   viewSyntax,
 } from "../model/views.ts";
 import { alterTable } from "./alter.ts";
-import type { InPlaceAlteration } from "./alter.ts";
+import type { TableAlteration } from "./alter.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
   MigrationDiagnostic,
@@ -36,12 +36,13 @@ import type {
   MigrationWarning,
   PlannedStatement,
 } from "./plan.ts";
+import { copyPrefix, rebuildCopy } from "./rebuild.ts";
 
 /*
  * Lowering of ADR 0014 Decisions 1 and 2: schemas, tables with their constraints inline and their
- * indexes, views with the affected-view closure, and in-place alterations (`alter.ts`), nested
- * types included. A table that needs a rebuild and drop guards give the temporary
- * `UnsupportedAlteration` until slice 4.
+ * indexes, views with the affected-view closure, in-place alterations (`alter.ts`), nested types
+ * included, and rebuilds with the referencing closure (`rebuild.ts`). Drop guards give the
+ * temporary `UnsupportedDropGuard` until slice 4, part 2.
  */
 
 /** Names reserved for the history table and the rebuild copies (Decision 1). */
@@ -244,10 +245,10 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
   return diagnostics;
 };
 
-/** Drop guards wait for the rebuild slice, which also declares `supportsDropGuards`. */
+/** Drop guards wait for slice 4, part 2, which also declares `supportsDropGuards`. */
 const guardDiagnostics = (migration: DatabaseMigration): readonly MigrationDiagnostic[] =>
   (migration.dropGuards ?? []).map((guard) => ({
-    code: "UnsupportedAlteration",
+    code: "UnsupportedDropGuard",
     ...(guard.column === undefined ? {} : { column: guard.column }),
     message: `A drop guard on ${guard.table.schema ?? defaultNamespace}.${guard.table.name}${guard.column === undefined ? "" : `.${guard.column}`} cannot be lowered: DuckDB drop guards are not supported yet; resolve the removal with drop instead of drop_if_empty`,
     table: identityOf(guard.table),
@@ -445,9 +446,7 @@ export const lowerMigration = (
       alterTable(procedure, {
         afterSchema: (key) => afterNames.get(key) ?? key,
         beforeSchema: (key) => beforeNames.get(key) ?? key,
-        beforeTables,
         columnRenames: (key) => columnRenames.get(key) ?? new Map(),
-        dropped,
         tableRenames,
       }),
     );
@@ -455,7 +454,94 @@ export const lowerMigration = (
     if (refused.length) {
       return yield* fail(refused);
     }
-    const alterations = outcomes.filter((item) => item._tag === "InPlace");
+    const alterationOf = new Map(
+      altered.map((procedure, index) => [
+        tableKey(procedure.before.identity),
+        { alteration: outcomes[index] as TableAlteration, procedure },
+      ]),
+    );
+    const rebuiltAfterKey = (key: string) => {
+      const entry = alterationOf.get(key);
+      return entry === undefined ? key : tableKey(entry.procedure.after.identity);
+    };
+    const parentsFirst = (
+      keys: readonly string[],
+      tables: ReadonlyMap<string, DatabaseTable>,
+    ): readonly string[] => {
+      const members = new Set(keys);
+      return dependencyOrder(keys, (key) =>
+        foreignKeyTargets(tables.get(key)!)
+          .map(tableKey)
+          .filter((target) => target !== key && members.has(target)),
+      );
+    };
+
+    // The rebuild closure (Decision 1): a table with a reason, and every table that references a
+    // rebuilt table or one with a heavy change, transitively. Foreign keys stay in one schema (P9).
+    const referencing = (key: string) =>
+      [...beforeTables].flatMap(([other, table]) =>
+        !dropped.has(other) && foreignKeyTargets(table).some((target) => tableKey(target) === key)
+          ? [other]
+          : [],
+      );
+    const rebuilt = new Map<string, readonly string[]>();
+    const spreading: string[] = [];
+    for (const [key, { alteration }] of alterationOf) {
+      if (alteration.reasons.length) {
+        rebuilt.set(key, alteration.reasons);
+        spreading.push(key);
+      } else if (alteration.heavy) {
+        spreading.push(key);
+      }
+    }
+    while (spreading.length) {
+      const key = spreading.shift()!;
+      const parent = beforeTables.get(key)!;
+      for (const child of referencing(key)) {
+        if (!rebuilt.has(child)) {
+          rebuilt.set(child, [
+            child === key
+              ? "a foreign key references the table itself"
+              : `it references ${labelOf(beforeNames, parent.identity, parent.name)}, which ${rebuilt.has(key) ? "is rebuilt" : "gets a change that foreign keys block"}`,
+          ]);
+          spreading.push(child);
+        }
+      }
+    }
+    const alterations = [...alterationOf]
+      .filter(([key]) => !rebuilt.has(key))
+      .map(([, { alteration }]) => alteration);
+    // Rebuilt tables by before key: both sides of the model and their copy, parents first.
+    const rebuilds = yield* Effect.forEach(
+      parentsFirst(
+        afterOrder.filter((afterKey) =>
+          [...rebuilt.keys()].some((key) => rebuiltAfterKey(key) === afterKey),
+        ),
+        afterTables,
+      ),
+      (afterKey, index) =>
+        Effect.gen(function* () {
+          const key = [...rebuilt.keys()].find((item) => rebuiltAfterKey(item) === afterKey)!;
+          const entry = alterationOf.get(key);
+          const beforeTable = beforeTables.get(key)!;
+          const afterTable = afterTables.get(afterKey)!;
+          return {
+            after: afterTable,
+            before: beforeTable,
+            copy: `${copyPrefix}${index + 1}`,
+            ...(yield* rebuildCopy(
+              beforeTable,
+              afterTable,
+              columnRenames.get(key) ?? new Map(),
+              entry?.alteration.removed ?? new Set(),
+            )),
+            key,
+            reasons: rebuilt.get(key)!,
+            warnings: entry?.alteration.rebuildWarnings ?? [],
+          };
+        }),
+    );
+    const rebuiltAfter = new Set(rebuilds.map((item) => tableKey(item.after.identity)));
 
     const statements: PlannedStatement[] = [];
     const warnings: MigrationWarning[] = [];
@@ -481,12 +567,12 @@ export const lowerMigration = (
       }
     }
     const affected = new Set<string>();
-    const pending: string[] = [...dropped];
-    altered.forEach((procedure, index) => {
-      if ((outcomes[index] as InPlaceAlteration).altersColumns) {
-        pending.push(tableKey(procedure.before.identity));
+    const pending: string[] = [...dropped, ...rebuilt.keys()];
+    for (const [key, { alteration }] of alterationOf) {
+      if (alteration.altersColumns) {
+        pending.push(key);
       }
-    });
+    }
     for (const procedure of procedures) {
       if (procedure._tag === "DropView" || procedure._tag === "ReplaceView") {
         const key = tableKey(("view" in procedure ? procedure.view : procedure.before).identity);
@@ -515,38 +601,72 @@ export const lowerMigration = (
       });
     }
 
-    // Phase 4: drop removed and changed indexes, and every index of a table with a heavy change.
+    // Phase 4: drop removed and changed indexes, and every index of a table with a heavy change or
+    // a rebuild.
     for (const alteration of alterations) {
       for (const index of alteration.dropIndexes) {
         statements.push({ _tag: "DropIndex", ...index });
       }
     }
+    for (const { before: table } of rebuilds) {
+      for (const index of table.indexes ?? []) {
+        statements.push({
+          _tag: "DropIndex",
+          name: index.name,
+          schema: plannedIdentity(beforeNames, table.identity, table.name).schema!,
+        });
+      }
+    }
 
-    // Phase 6: drop tables, one per statement, children before parents.
-    const parentsFirst = (
-      keys: readonly string[],
-      tables: ReadonlyMap<string, DatabaseTable>,
-    ): readonly string[] => {
-      const members = new Set(keys);
-      return dependencyOrder(keys, (key) =>
-        foreignKeyTargets(tables.get(key)!)
-          .map(tableKey)
-          .filter((target) => target !== key && members.has(target)),
+    // Phase 5: copy out the rebuilt tables, parents first.
+    for (const rebuild of rebuilds) {
+      const identity = plannedIdentity(afterNames, rebuild.after.identity, rebuild.after.name);
+      warnings.push(
+        {
+          code: "TableRebuilt",
+          message: `Rebuilding table ${identity.schema}.${identity.name} copies every row (${rebuild.reasons.join(", ")}).`,
+          table: identity,
+        },
+        ...rebuild.warnings,
       );
-    };
+      // DuckDB checks a foreign key against rows of earlier statements only, so one INSERT
+      // cannot refill rows that reference each other.
+      if (
+        rebuild.copied.length &&
+        foreignKeyTargets(rebuild.after).map(tableKey).includes(tableKey(rebuild.after.identity))
+      ) {
+        warnings.push({
+          code: "RowsMayFail",
+          message: `Rebuilding table ${identity.schema}.${identity.name} fails the migration if a row references a row of the same table, which DuckDB cannot refill in one statement.`,
+          table: identity,
+        });
+      }
+      if (rebuild.copied.length) {
+        statements.push({
+          _tag: "CopyOut",
+          columns: rebuild.copied,
+          copy: rebuild.copy,
+          table: plannedIdentity(beforeNames, rebuild.before.identity, rebuild.before.name),
+        });
+      }
+    }
+
+    // Phase 6: drop dropped and rebuilt tables, one per statement, children before parents.
     const droppedInOrder = parentsFirst(
-      [...beforeTables.keys()].filter((key) => dropped.has(key)),
+      [...beforeTables.keys()].filter((key) => dropped.has(key) || rebuilt.has(key)),
       beforeTables,
     ).toReversed();
     for (const key of droppedInOrder) {
       const table = beforeTables.get(key)!;
       const identity = plannedIdentity(beforeNames, table.identity, table.name);
       statements.push({ _tag: "DropTable", table: identity });
-      warnings.push({
-        code: "TableDataLoss",
-        message: `Dropping table ${identity.schema}.${identity.name} removes all its data.`,
-        table: identity,
-      });
+      if (dropped.has(key)) {
+        warnings.push({
+          code: "TableDataLoss",
+          message: `Dropping table ${identity.schema}.${identity.name} removes all its data.`,
+          table: identity,
+        });
+      }
     }
 
     // Phase 7: rename tables in place.
@@ -564,9 +684,10 @@ export const lowerMigration = (
       warnings.push(...alteration.warnings);
     }
 
-    // Phase 9: create tables in foreign-key order, parents first, every constraint inline.
+    // Phase 9: create new and rebuilt tables in foreign-key order, parents first, every constraint
+    // inline, rebuilt ones under their final name.
     const createdInOrder = parentsFirst(
-      [...afterTables.keys()].filter((key) => created.has(key)),
+      [...afterTables.keys()].filter((key) => created.has(key) || rebuiltAfter.has(key)),
       afterTables,
     ).map((key) => afterTables.get(key)!);
     const context = {
@@ -577,7 +698,22 @@ export const lowerMigration = (
       statements.push({ _tag: "CreateTable", definition: yield* tableSyntax(table, context) });
     }
 
-    // Phase 11: the indexes of created tables, then new, changed and restored indexes.
+    // Phase 10: copy in, parents first, then drop the copies.
+    const copied = rebuilds.filter((rebuild) => rebuild.copied.length);
+    for (const rebuild of copied) {
+      statements.push({
+        _tag: "CopyIn",
+        columns: rebuild.columns,
+        copy: rebuild.copy,
+        table: plannedIdentity(afterNames, rebuild.after.identity, rebuild.after.name),
+        values: rebuild.values,
+      });
+    }
+    for (const rebuild of copied) {
+      statements.push({ _tag: "DropCopy", copy: rebuild.copy });
+    }
+
+    // Phase 11: the indexes of created and rebuilt tables, then new, changed and restored indexes.
     for (const table of createdInOrder) {
       const schema = afterNames.get(table.identity.schema!)!;
       for (const definition of yield* indexSyntax(table, schema, columnNames(table))) {

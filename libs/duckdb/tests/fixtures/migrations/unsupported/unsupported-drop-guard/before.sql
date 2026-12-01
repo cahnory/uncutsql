@@ -1,0 +1,2 @@
+CREATE TABLE audit (id INTEGER, note VARCHAR);
+CREATE TABLE kept (id INTEGER);

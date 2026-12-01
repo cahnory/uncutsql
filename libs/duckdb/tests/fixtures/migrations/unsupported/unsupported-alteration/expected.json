@@ -1,4 +1,0 @@
-[
-  { "code": "UnsupportedAlteration", "table": { "name": "t", "schema": "main" } },
-  { "code": "UnsupportedAlteration", "table": { "name": "product", "schema": "main" } }
-]

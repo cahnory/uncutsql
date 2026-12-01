@@ -73,16 +73,15 @@ export type AlterAction =
   | { readonly _tag: "AddPrimaryKey" | "AddUnique"; readonly columns: readonly string[] };
 
 /**
- * The diagnostic codes of ADR 0014 Decision 1 that lowering reports so far. `UnsupportedAlteration`
- * is temporary: it refuses tables that need a rebuild and drop guards until rebuilds exist
- * (Decision 10, slice 4).
+ * The diagnostic codes of ADR 0014 Decision 1 that lowering reports so far. `UnsupportedDropGuard`
+ * is temporary: it refuses drop guards until slice 4, part 2 lowers them (Decision 4).
  */
 export type MigrationDiagnosticCode =
   | "ForeignKeyCycle"
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
-  | "UnsupportedAlteration"
+  | "UnsupportedDropGuard"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
   | "UnsupportedTableOption"

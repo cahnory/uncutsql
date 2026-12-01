@@ -1,0 +1,1 @@
+INSERT INTO t VALUES (4, 40, 9);

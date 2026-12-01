@@ -64,6 +64,10 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
         and `UnsupportedTypeChange`. Record in
         [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-17-nested-type-changes-and-unsupportedtypechange).
 - [ ] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
+  - [x] DIA-14-18, part 1: table rebuilds with the referencing closure and the copy statements;
+        `UnsupportedAlteration` is gone, and drop guards give the temporary
+        `UnsupportedDropGuard`. Record in
+        [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-18-table-rebuilds-and-the-referencing-closure).
 
 The `dialect` record and `@uncutsql/duckdb-driver` are designed in
 [ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
@@ -294,8 +298,7 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.
   `UnsupportedTypeChange` refuses a column whose struct change keeps no field, at any depth
   (`s`, `l.element`, `s.f`), since the cast fails statically even on `NULL` rows.
-  `UnsupportedAlteration` is temporary: it refuses a table that needs a rebuild and drop guards
-  until slice 4. Its message lists every reason of the table.
+  `UnsupportedDropGuard` is temporary: it refuses drop guards until slice 4, part 2.
 - **In-place alterations** (`alter.ts`, slice 3). Each `AlterTable` or `RenameTable` is
   decided per table by Decision 1's table. The physical set matches before and after
   `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
@@ -307,9 +310,25 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   `TypeConversion` and `RowsMayFail` warnings. Two engine rules go beyond the ADR's light/heavy
   split (record DIA-14-16): `ADD COLUMN … NOT NULL` is heavy, since an index blocks it, and a table
   with indexes cannot take `ADD PRIMARY KEY` or `ADD UNIQUE` in place, since an index dropped in
-  the same transaction still blocks them, so it needs a rebuild. A heavy change or a rename also
-  needs a rebuild when a surviving table's foreign key references the table. Tables with column
-  changes or a rename join the phase 3 view closure.
+  the same transaction still blocks them, so it needs a rebuild. Tables with column changes or a
+  rename join the phase 3 view closure.
+- **Rebuilds** (`rebuild.ts`, slice 4 part 1). `alterTable` returns the table's rebuild reasons
+  and whether its in-place change is heavy. `lowerMigration` extends rebuilds to the referencing
+  closure: every surviving table whose foreign key references a rebuilt table or one with a heavy
+  change, transitively, a self-reference included. A referenced table with only a heavy change
+  stays in place: phase 6 drops its children before phase 8 alters it, and phase 9 creates them
+  again. A rebuilt table drops every index in phase 4, is copied out in phase 5 and dropped in
+  phase 6 with dropped tables, children first; it is created under its after name in phase 9,
+  refilled and its copy dropped in phase 10, its indexes created in phase 11. Copies are numbered
+  `__uncutsql_copy_<n>` in phase 9 order. The copy holds the surviving before columns under their
+  before names, without the columns that are generated in the after model; a column generated
+  before and stored after keeps its computed values. The refill casts retyped columns with
+  `CAST(c AS type)`. A table with no column to copy has no copy statements. Warnings per rebuilt
+  table: `TableRebuilt` with its reasons, then `ColumnDataLoss`, `TypeConversion` and
+  `RowsMayFail` (new `NOT NULL` without a default, `SET NOT NULL`, new keys, `CHECK`s and foreign
+  keys), and a `RowsMayFail` for a self-referencing table: DuckDB checks a foreign key only
+  against rows of earlier statements, so one `INSERT … SELECT` cannot refill rows that reference
+  each other (record DIA-14-18).
 - **Nested type changes** (slice 3 part 2) are one `SetDataType` each, never struct field actions,
   under the scalar conditions. `typeChange` walks both types, matching struct fields by folded key
   and union members by name. Warnings: one `ColumnDataLoss` per removed struct field ("values of
@@ -418,8 +437,10 @@ already writes them.
   package.
 - `tests/migration.test.ts` (no engine): one `tests/fixtures/migrations/unsupported/<case>/`
   per diagnostic code (`before.sql`, `after.sql` or `after.json` with `{ sql, merge }`, optional
-  `decisions.json`, `expected.json`), drop guards refused, `EncodeError` for unwritable models,
-  ordering assertions for phases 2, 3, 6, 9, 11, 12 and 13, the empty plan, warnings and the
+  `decisions.json`, `expected.json`), `EncodeError` for unwritable models, ordering assertions
+  for phases 2 to 13 but 1, each rebuild reason, the closure over a child, a grandchild and a
+  self-reference, renamed foreign-key holders, the copy columns and casts, the empty plan,
+  warnings and the
   envelope, every statement kind of the encoder, and no forbidden form in the scripts of the
   valid fixtures. `tests/workflow.ts` plans migrations as the CLI does.
 - `tests/canonical.test.ts`: the reductions of the canonical model, its refusals, stability
@@ -453,13 +474,18 @@ already writes them.
   (whole objects, and one per in-place row: `add-column`, `drop-column`, `rename-column`,
   `set-data-type`, `defaults`, `not-null`, `add-keys`, `indexes`, `rename-table`, most with a
   table that has an index and one that has none, and `nested-struct`, `nested-collections`,
-  `nested-enum-union` for fact 5) compare the up script with the golden
+  `nested-enum-union` for fact 5, and one `rebuild-*` case per rebuild trigger: `generation`,
+  `column-order`, `dropped-constraints`, `added-constraints`, `retyped-key`, `closure` (a heavy
+  change of a referenced table over a child with a self-reference and a grandchild) and
+  `renames` (of a table holding a foreign key and of a referenced table); each `check.sql`
+  checks rows and foreign-key links, then drops every parent after its children, which a
+  corrupted parent record would refuse (fact 4)) compare the up script with the golden
   `expected.sql` (written when missing; `UNCUTSQL_UPDATE_GOLDEN=1` rewrites it), run it on the
   seeded before database, compare the state with a fresh after build and run `check.sql`. Each
   `fails-*.sql` of a case adds rows that a data-dependent change refuses: the up script must
   fail, and after `ROLLBACK` the catalog snapshot is unchanged. When
-  core's `planDownMigration` reverses the up and lowering accepts the down (no drop guard or
-  rebuild), the down runs after the up and must give the fresh before state. The test reads the
+  core's `planDownMigration` reverses the up and lowering accepts the down (no drop guard), the
+  down runs after the up and must give the fresh before state. The test reads the
   live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB

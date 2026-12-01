@@ -1,0 +1,2 @@
+INSERT INTO p VALUES (1), (2);
+INSERT INTO t VALUES (1, 10, 1), (2, 20, 2), (3, 30, NULL);

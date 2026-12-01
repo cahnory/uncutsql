@@ -1,0 +1,4 @@
+{
+  "main.c": { "action": "rename", "target": "d" },
+  "main.q": { "action": "rename", "target": "r" }
+}

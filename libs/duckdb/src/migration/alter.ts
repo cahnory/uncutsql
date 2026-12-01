@@ -21,10 +21,10 @@ import { columnNames } from "../model/tables.ts";
 import type { AlterAction, MigrationDiagnostic, MigrationWarning } from "./plan.ts";
 
 /*
- * In-place alterations of ADR 0014 Decision 1 ("In place or rebuilt") for columns, nested types
- * included (fact 5), keys, indexes and table renames. A struct change that keeps no field gives
- * `UnsupportedTypeChange`; a table that needs a rebuild gives the temporary
- * `UnsupportedAlteration` until slice 4.
+ * The per-table decision of ADR 0014 Decision 1 ("In place or rebuilt") for columns, nested types
+ * included (fact 5), keys, indexes and table renames. A table either has in-place actions or
+ * reasons to be rebuilt; `lower.ts` extends rebuilds to the referencing closure. A struct change
+ * that keeps no field gives `UnsupportedTypeChange`.
  */
 
 type TableProcedure = Extract<MigrationProcedure, { readonly _tag: "AlterTable" | "RenameTable" }>;
@@ -33,18 +33,18 @@ type TableProcedure = Extract<MigrationProcedure, { readonly _tag: "AlterTable" 
 export interface AlterContext {
   readonly afterSchema: (key: string) => string;
   readonly beforeSchema: (key: string) => string;
-  readonly beforeTables: ReadonlyMap<string, DatabaseTable>;
   /** The column renames of a before table: before key → after key. */
   readonly columnRenames: (table: string) => ReadonlyMap<string, string>;
-  /** Before tables the migration drops. */
-  readonly dropped: ReadonlySet<string>;
   /** Renamed before tables: before key → after table key (`identity.name`). */
   readonly tableRenames: ReadonlyMap<string, string>;
 }
 
-/** The in-place work of one table, by phase of Decision 2. */
-export interface InPlaceAlteration {
-  readonly _tag: "InPlace";
+/**
+ * The work of one altered or renamed table, by phase of Decision 2: in place when `reasons` is
+ * empty and the closure does not reach it, otherwise rebuilt and the in-place fields unused.
+ */
+export interface TableAlteration {
+  readonly _tag: "Altered";
   /** Phase 8, in action order, one statement each. */
   readonly actions: readonly AlterAction[];
   /** Whether a column changes or the table is renamed, which affects the views reading it. */
@@ -53,15 +53,27 @@ export interface InPlaceAlteration {
   readonly createIndexes: readonly CreateIndex[];
   /** Phase 4: index names in the before schema. */
   readonly dropIndexes: readonly { readonly name: string; readonly schema: string }[];
+  /**
+   * Whether the change is heavy (fact 2): a rename, or any action but a default or a nullable new
+   * column. It extends the rebuild to the tables that reference this one.
+   */
+  readonly heavy: boolean;
+  /** Why the table cannot stay in place; empty when it can. */
+  readonly reasons: readonly string[];
+  /** The warnings of a rebuild: data loss, conversions and rows that may fail. */
+  readonly rebuildWarnings: readonly MigrationWarning[];
+  /** Before column keys that the migration removes. */
+  readonly removed: ReadonlySet<string>;
   /** Phase 7: the planned before identity and the new name. */
   readonly rename?: { readonly table: TableIdentity; readonly target: string };
   /** The planned identity after the rename. */
   readonly table: TableIdentity;
+  /** The warnings of the in-place actions. */
   readonly warnings: readonly MigrationWarning[];
 }
 
 export type TableOutcome =
-  | InPlaceAlteration
+  | TableAlteration
   | { readonly _tag: "Refused"; readonly diagnostics: readonly MigrationDiagnostic[] };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -285,10 +297,9 @@ const columnList = (keys: readonly string[], names: (key: string) => string | un
   keys.map((key) => names(key) ?? key);
 
 /**
- * Decides whether one altered or renamed table goes in place (Decision 1) and plans its actions,
- * indexes and warnings. Any change outside the in-place table, and a heavy change or a rename of a
- * table that a foreign key references, give `Refused` with the temporary `UnsupportedAlteration`;
- * a struct change that keeps no field gives `UnsupportedTypeChange`.
+ * Decides whether one altered or renamed table can go in place (Decision 1) and plans its actions,
+ * indexes and warnings, or gives the reasons to rebuild it. A struct change that keeps no field
+ * gives `Refused` with `UnsupportedTypeChange`, since the rebuild's cast would fail too.
  */
 export const alterTable = (
   procedure: TableProcedure,
@@ -309,20 +320,6 @@ export const alterTable = (
       renameExpression(value, rename, before.identity.name, after.identity.name);
     const beforeRoles = columnRoles(before);
     const afterRoles = columnRoles(after);
-
-    // Tables that keep a foreign key to this one: they block heavy changes and renames (fact 2).
-    const referencing = [...context.beforeTables].filter(
-      ([key, other]) =>
-        !context.dropped.has(key) &&
-        other.constraints.some(
-          (item) =>
-            item.kind === "ForeignKey" &&
-            tableKey({
-              name: item.properties["table"] as string,
-              schema: item.properties["schema"] as string,
-            }) === beforeKey,
-        ),
-    );
 
     // The physical constraint set, before entries renamed (ADR 0004 Decision 1).
     const renamedEntry = (item: Constraint): Constraint => {
@@ -385,6 +382,7 @@ export const alterTable = (
     const drops: { action: AlterAction; warning: MigrationWarning }[] = [];
     const renamesOut: AlterAction[] = [];
     const types: { action: AlterAction; warnings: readonly MigrationWarning[] }[] = [];
+    const typeWarnings: MigrationWarning[] = [];
     const typeDiagnostics: MigrationDiagnostic[] = [];
     const defaults: AlterAction[] = [];
     const notNulls: { action: AlterAction; warning?: MigrationWarning }[] = [];
@@ -434,16 +432,6 @@ export const alterTable = (
               message: `Column ${label}.${name} cannot change ${change}: the new type keeps no field of ${findings.disjoint.join(", ")}; add a new column, then remove the old one`,
               table: { name: after.identity.name, schema: after.identity.schema! },
             });
-          } else if (
-            beforeRoles.keyColumns.has(previous.key) ||
-            beforeRoles.foreignKeyColumns.has(previous.key) ||
-            beforeRoles.checked.has(previous.key) ||
-            beforeRoles.generationReads.has(previous.key) ||
-            constraintOf(previous, "Generated") !== undefined
-          ) {
-            reasons.add(
-              `column ${name} changes type while a key, foreign key, CHECK or generation involves it`,
-            );
           } else {
             const type = fromDataType(next.dataType);
             if (Result.isFailure(type)) {
@@ -474,10 +462,23 @@ export const alterTable = (
                 ),
               );
             }
-            types.push({
-              action: { _tag: "SetDataType", column: name, type: type.success },
-              warnings,
-            });
+            typeWarnings.push(...warnings);
+            if (
+              beforeRoles.keyColumns.has(previous.key) ||
+              beforeRoles.foreignKeyColumns.has(previous.key) ||
+              beforeRoles.checked.has(previous.key) ||
+              beforeRoles.generationReads.has(previous.key) ||
+              constraintOf(previous, "Generated") !== undefined
+            ) {
+              reasons.add(
+                `column ${name} changes type while a key, foreign key, CHECK or generation involves it`,
+              );
+            } else {
+              types.push({
+                action: { _tag: "SetDataType", column: name, type: type.success },
+                warnings,
+              });
+            }
           }
         }
         const generatedBefore = constraintOf(previous, "Generated");
@@ -529,6 +530,7 @@ export const alterTable = (
       });
 
     let altersColumns = procedure._tag === "RenameTable";
+    const removed = new Set<string>();
     const indexChanges = { added: new Set<string>(), removed: new Set<string>() };
     for (const change of procedure.changes) {
       switch (change._tag) {
@@ -586,6 +588,7 @@ export const alterTable = (
         case "ColumnRemoved": {
           altersColumns = true;
           const { column, position } = change;
+          removed.add(column.key);
           if (
             beforeRoles.keyColumns.has(column.key) ||
             beforeRoles.foreignKeyColumns.has(column.key) ||
@@ -700,27 +703,33 @@ export const alterTable = (
     if (renamed && before.constraints.some((item) => item.kind === "ForeignKey")) {
       reasons.add("it is renamed while it holds a foreign key");
     }
-    if (heavy && referencing.length) {
-      const names = referencing.map(([, other]) => other.name).join(", ");
-      reasons.add(`a foreign key of ${names} references it`);
+    if (typeDiagnostics.length) {
+      return { _tag: "Refused", diagnostics: typeDiagnostics };
     }
-    if (reasons.size || typeDiagnostics.length) {
-      return {
-        _tag: "Refused",
-        diagnostics: [
-          ...typeDiagnostics,
-          ...(reasons.size
-            ? [
-                {
-                  code: "UnsupportedAlteration" as const,
-                  message: `Table ${label} cannot be altered in place (${[...reasons].join(", ")}): rebuilding a DuckDB table is not supported yet; drop the table and create it again`,
-                  table: { name: after.identity.name, schema: after.identity.schema! },
-                },
-              ]
-            : []),
-        ],
-      };
-    }
+
+    // A rebuild checks added CHECKs and foreign keys over the copied rows.
+    const checks = added.flatMap((item) => {
+      if (item.kind !== "Check" && item.kind !== "ForeignKey") {
+        return [];
+      }
+      const columns = [
+        ...(item.kind === "Check"
+          ? readKeys(item.properties["expression"], after.identity.name)
+          : strings(item.properties["columns"])),
+      ].flatMap((key) => {
+        const column = afterName(key);
+        return column === undefined ? [] : [column];
+      });
+      const kind = item.kind === "Check" ? "a CHECK" : "a foreign key";
+      return [
+        {
+          code: "RowsMayFail" as const,
+          ...(columns.length ? { column: columns[0]! } : {}),
+          message: `Adding ${kind} on ${columns.length ? columns.join(", ") : "rows"} to ${label} fails the migration if a row violates it.`,
+          table,
+        },
+      ];
+    });
 
     // Indexes: a heavy change drops and restores every index of the table (fact 2).
     const dropIndexes = (before.indexes ?? [])
@@ -731,11 +740,24 @@ export const alterTable = (
     );
 
     return {
-      _tag: "InPlace",
+      _tag: "Altered",
       actions,
       altersColumns,
       createIndexes,
       dropIndexes,
+      heavy,
+      reasons: [...reasons],
+      rebuildWarnings: [
+        ...drops.map((item) => item.warning),
+        ...typeWarnings,
+        ...notNulls.flatMap((item) => (item.warning === undefined ? [] : [item.warning])),
+        ...adds
+          .toSorted((left, right) => left.position - right.position)
+          .flatMap((item) => (item.warning === undefined ? [] : [item.warning])),
+        ...keys.map((item) => item.warning),
+        ...checks,
+      ],
+      removed,
       ...(renamed
         ? {
             rename: {

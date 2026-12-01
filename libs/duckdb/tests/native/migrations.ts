@@ -359,8 +359,8 @@ export const migrationTests = (
       });
     }
 
-    // A down exists when core can reverse the up and lowering accepts it: drop guards and
-    // rebuilds wait for slice 4.
+    // A down exists when core can reverse the up and lowering accepts it: drop guards wait for
+    // slice 4, part 2.
     const down = planDownMigration(up);
     const downSql =
       typeof down === "string"
