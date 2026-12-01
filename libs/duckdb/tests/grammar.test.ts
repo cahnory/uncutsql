@@ -20,6 +20,7 @@ test("duckdbGrammar returns a frozen record, distinct on every call", () => {
     "columnAttribute",
     "columnAttributes",
     "columnDefinition",
+    "createIndex",
     "createSchema",
     "createTable",
     "expression",

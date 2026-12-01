@@ -1,7 +1,7 @@
 # @uncutsql/duckdb
 
 The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it parses and
-formats schema documents with `CREATE SCHEMA` and `CREATE TABLE` and maps them to the schema
+formats schema documents with `CREATE SCHEMA`, `CREATE TABLE` and `CREATE INDEX` and maps them to the schema
 model, but the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
@@ -25,8 +25,8 @@ objects. Comments are not kept, and a DuckDB `#` is not a comment.
 ## Schema documents
 
 The `schema` codec (and `duckdbGrammar().schema`) reads and writes a schema document: statements
-separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema` and
-`createTable` read one statement.
+separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema`,
+`createTable` and `createIndex` read one statement.
 
 ```ts
 import { Effect } from "effect";
@@ -50,6 +50,9 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
   one `PRIMARY KEY`, as in DuckDB.
 - **Table constraints:** `PRIMARY KEY (…)`, `UNIQUE (…)`, `CHECK (expr)` and
   `FOREIGN KEY (…) REFERENCES [schema.]table [(…)]`.
+- **`CREATE [UNIQUE] INDEX name ON [schema.]table (term, …)`**, where a term is a column name or
+  an expression in parentheses: `CREATE INDEX i ON t (a, (lower(b)), (p.x))`. The index is in
+  its table's schema, and its name is not qualified.
 
 Formatting writes one statement per line, each followed by `;`, and one column or constraint per
 line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
@@ -65,10 +68,16 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
 - `DEFERRABLE` and `INITIALLY DEFERRED`, which DuckDB refuses too;
 - `OR REPLACE`, `TEMP`/`TEMPORARY` tables, `CREATE TABLE … AS`, names with three parts or a
   qualified schema name, `AUTHORIZATION`, and a trailing comma after the last column;
-- every other statement, including `CREATE INDEX`, `CREATE VIEW` and `CREATE SEQUENCE`.
+- on `CREATE INDEX`: `IF NOT EXISTS`, `USING`, `WITH (…)`, `ASC`, `DESC`, `NULLS FIRST`/`LAST`,
+  and expression terms without parentheses, such as `lower(b)` (write `(lower(b))`); `WHERE` and
+  `COLLATE`, which DuckDB refuses too;
+- every other statement, including `CREATE VIEW` and `CREATE SEQUENCE`.
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
-model reports it.
+model reports it. DuckDB also refuses a `STRUCT`, `LIST`, `ARRAY`, `MAP` or `UNION` column as a
+primary-key, unique or index key, and an index expression that names no column. The parser and
+the model accept these, and DuckDB reports them when the statement runs. An expression over such
+a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
 
 ## Schema model
 
@@ -88,6 +97,9 @@ model reports it.
 - **Foreign keys** must reference a table of the same schema declared earlier (or the table
   itself), and columns that are exactly its primary key or one of its unique keys. Without
   referenced columns, the target's primary key is meant, and a target without one is an error.
+- **Indexes.** `CREATE INDEX` adds an index to its table, which must be declared earlier, with
+  the columns it names. Index names are unique per schema, ignoring case, and may repeat a table
+  name. A `UNIQUE` constraint is a constraint, not an index. `(a)` and `a` are the same term.
 - **Sequences.** A `nextval(…)` or `currval(…)` call is an error: sequences are not supported
   yet.
 - **Types.** Aliases and the `DECIMAL` defaults give the same model as the canonical spelling
@@ -95,7 +107,8 @@ model reports it.
   type.
 - **Writing.** `fromDatabaseSchema` writes no `CREATE SCHEMA` for `main`, qualifies every table
   and foreign-key target with its schema, writes types in canonical upper case, and writes
-  every key and check as a table constraint. Expressions are written with names in lower case.
+  every key and check as a table constraint, then the indexes. Expressions are written with names
+  in lower case.
   It refuses a model it cannot write as given with an error naming the value.
 
 **Nested values and keys.** DuckDB backs primary keys, unique constraints and foreign keys with
@@ -145,7 +158,7 @@ canonical upper-case spelling, which is the spelling DuckDB reports in
 ## Expressions
 
 The `expression` codec (and `duckdbGrammar().expression`) reads the expressions that defaults,
-`CHECK`, generated columns, index terms and views will use:
+`CHECK`, generated columns and index terms use, and that views will use:
 
 - literals: numbers, `'…'`, `TRUE`, `FALSE`, `NULL`, and `DATE`, `TIME`, `TIMESTAMP` and
   `TIMESTAMPTZ '…'`;

@@ -4,6 +4,9 @@ import type { Codec } from "@uncutsql/codec";
 import type {
   ColumnAttribute,
   ColumnDefinition,
+  ColumnIndexTerm,
+  CreateIndex,
+  createIndex,
   CreateSchema,
   createSchema,
   CreateTable,
@@ -12,9 +15,11 @@ import type {
   DuckdbStatementMembers,
   DuckdbTableConstraintMembers,
   Expression,
+  ExpressionIndexTerm,
   ForeignKeyConstraint,
   GeneratedAttribute,
   grammar,
+  IndexTerm,
   ReferencesAttribute,
   schema,
   Statement,
@@ -34,7 +39,12 @@ assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
 assertType<Equal<typeof statement, Codec<Statement>>>();
 assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
-assertType<Equal<Statement, CreateSchema | CreateTable>>();
+assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
+assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable>>();
+assertType<Equal<typeof grammar.createIndex, Codec<CreateIndex>>>();
+assertType<Equal<DuckdbStatementMembers["INDEX"], StatementMember<CreateIndex>>>();
+assertType<Equal<CreateIndex["terms"][number], IndexTerm>>();
+assertType<Equal<IndexTerm, ColumnIndexTerm | ExpressionIndexTerm>>();
 
 // The grammar's fields.
 assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();

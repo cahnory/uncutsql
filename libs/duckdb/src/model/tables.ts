@@ -285,7 +285,8 @@ export interface WriteContext {
   readonly table: (key: string) => DatabaseTable | undefined;
 }
 
-const columnNames = (table: DatabaseTable): ((key: string) => string | undefined) => {
+/** The declared name of a column of `table`, by key. */
+export const columnNames = (table: DatabaseTable): ((key: string) => string | undefined) => {
   const names = new Map<unknown, unknown>(
     (Array.isArray(table.columns) ? (table.columns as readonly unknown[]) : [])
       .filter(isRecord)
@@ -299,7 +300,8 @@ const columnNames = (table: DatabaseTable): ((key: string) => string | undefined
 
 /**
  * The `CREATE TABLE` statement of a table model, with a qualified name and declared spellings.
- * Columns are written first, then every table constraint in order. A catalog, an undeclared
+ * Columns are written first, then every table constraint in order; indexes are separate
+ * statements (`indexSyntax`). A catalog, an undeclared
  * namespace, an identity or key that is not the folded name, options or values the subset cannot
  * write fail with `EncodeError`.
  */
@@ -327,11 +329,6 @@ export const tableSyntax = (
     const label = `${schema}.${table.name}`;
     if (!isRecord(table.options) || Object.keys(table.options).length) {
       return yield* refuse(`Table ${label} has options unsupported by DuckDB`);
-    }
-    if (table.indexes?.length) {
-      return yield* refuse(
-        `Table ${label} has indexes, which the DuckDB model does not support yet`,
-      );
     }
     if (!Array.isArray(table.columns) || !Array.isArray(table.constraints)) {
       return yield* refuse(`Table ${label} has malformed columns or constraints`);

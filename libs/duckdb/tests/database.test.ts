@@ -494,12 +494,92 @@ test("fromDatabaseSchema refuses values outside the subset with an EncodeError",
       /unknown in its table/,
     ],
     [
-      "indexes",
+      "an index term that is not a column or an expression",
       withTable({
         ...c,
         indexes: [{ key: "i", name: "i", terms: ["x"], unique: false, where: null }],
       }),
-      /indexes/,
+      /term unsupported/,
+    ],
+    [
+      "a column term with an order",
+      withTable({
+        ...c,
+        indexes: [
+          {
+            key: "i",
+            name: "i",
+            terms: [{ column: "x", order: "DESC" }],
+            unique: false,
+            where: null,
+          },
+        ],
+      }),
+      /term unsupported/,
+    ],
+    [
+      "a partial index",
+      withTable({
+        ...c,
+        indexes: [{ key: "i", name: "i", terms: [{ column: "x" }], unique: false, where: true }],
+      }),
+      /no partial indexes/,
+    ],
+    [
+      "an unfolded index key",
+      withTable({
+        ...c,
+        indexes: [{ key: "I", name: "I", terms: [{ column: "x" }], unique: false, where: null }],
+      }),
+      /folded name/,
+    ],
+    [
+      "an index on an unknown column",
+      withTable({
+        ...c,
+        indexes: [{ key: "i", name: "i", terms: [{ column: "zz" }], unique: false, where: null }],
+      }),
+      /unknown in its table/,
+    ],
+    [
+      "an index without terms",
+      withTable({
+        ...c,
+        indexes: [{ key: "i", name: "i", terms: [], unique: false, where: null }],
+      }),
+      /at least one term/,
+    ],
+    [
+      "a malformed index expression",
+      withTable({
+        ...c,
+        indexes: [
+          {
+            key: "i",
+            name: "i",
+            terms: [{ expression: { _tag: "Nope" } }],
+            unique: false,
+            where: null,
+          },
+        ],
+      }),
+      /Unknown expression tag: Nope/,
+    ],
+    [
+      "a parenthesized column written as an expression term",
+      withTable({
+        ...c,
+        indexes: [
+          {
+            key: "i",
+            name: "i",
+            terms: [{ expression: { _tag: "ColumnReference", path: ["x"] } }],
+            unique: false,
+            where: null,
+          },
+        ],
+      }),
+      /does not represent as given/,
     ],
     [
       "views",
@@ -527,4 +607,106 @@ test("fromDatabaseSchema refuses values outside the subset with an EncodeError",
     Effect.result(fromDatabaseSchema({ ...base, tables: [p, p, c] })),
   );
   assert.ok(Result.isFailure(duplicate) && duplicate.failure instanceof SchemaDiffError);
+});
+
+// ---------------------------------------------------------------------------
+// Indexes.
+
+test("CREATE INDEX is an index of its table with folded terms; UNIQUE constraints are not", () => {
+  const value = model(`
+    CREATE SCHEMA s;
+    CREATE TABLE s.t ("Id" INTEGER UNIQUE, v VARCHAR, p STRUCT(x INTEGER));
+    CREATE UNIQUE INDEX "ById" ON S.T ("ID", (lower(V)));
+    CREATE INDEX px ON s.t ((p.x), (v));
+  `);
+  assert.deepEqual(table(value, "t").indexes, [
+    {
+      key: "byid",
+      name: "ById",
+      terms: [
+        { column: "id" },
+        {
+          expression: {
+            _tag: "FunctionCall",
+            arguments: [{ _tag: "ColumnReference", path: ["v"] }],
+            name: "lower",
+          },
+        },
+      ],
+      unique: true,
+      where: null,
+    },
+    {
+      key: "px",
+      name: "px",
+      // A parenthesized column is the column, as DuckDB stores it.
+      terms: [{ expression: { _tag: "ColumnReference", path: ["p", "x"] } }, { column: "v" }],
+      unique: false,
+      where: null,
+    },
+  ]);
+  assert.equal(table(model("CREATE TABLE t (x INTEGER UNIQUE)"), "t").indexes, undefined);
+});
+
+test("index names are unique per schema, and an index follows its table and columns", () => {
+  const two = "CREATE TABLE t (x INTEGER); CREATE TABLE u (x INTEGER)";
+  assert.deepEqual(codes(`${two}; CREATE INDEX i ON t (x); CREATE INDEX I ON u (x)`), [
+    "DuplicateIndex",
+  ]);
+  assert.match(
+    diagnostics(`${two}; CREATE INDEX i ON t (x); CREATE INDEX I ON u (x)`)[0]!,
+    /repeats index i of its schema/,
+  );
+  assert.deepEqual(codes(`${two}; CREATE INDEX i ON t (x); CREATE INDEX i ON t (x)`), [
+    "DuplicateIndex",
+  ]);
+  // Indexes have their own name space (P14), per schema.
+  const value = model(
+    `CREATE SCHEMA s; CREATE TABLE s.t (x INTEGER); ${two}; CREATE INDEX t ON t (x); CREATE INDEX t ON s.t (x)`,
+  );
+  assert.equal(table(value, "t").indexes?.length, 1);
+  assert.deepEqual(codes("CREATE INDEX i ON t (x); CREATE TABLE t (x INTEGER)"), ["UnknownTable"]);
+  assert.deepEqual(
+    codes("CREATE SCHEMA s; CREATE TABLE t (x INTEGER); CREATE INDEX i ON s.t (x)"),
+    ["UnknownTable"],
+  );
+  assert.deepEqual(codes("CREATE TABLE t (x INTEGER); CREATE INDEX i ON t (y)"), ["UnknownColumn"]);
+  assert.deepEqual(codes("CREATE TABLE t (x INTEGER); CREATE INDEX i ON t ((nextval('q')))"), [
+    "SequenceNotSupported",
+  ]);
+  // Terms the server refuses are not pre-empted (P10).
+  assert.ok(model("CREATE TABLE t (p STRUCT(x INTEGER)); CREATE INDEX i ON t (p)"));
+  // An index does not change the table that a later IF NOT EXISTS compares.
+  assert.ok(
+    model(
+      "CREATE TABLE t (x INTEGER); CREATE INDEX i ON t (x); CREATE TABLE IF NOT EXISTS t (x INTEGER)",
+    ),
+  );
+});
+
+test("fromDatabaseSchema writes indexes after the tables with declared spellings", () => {
+  const output = written(
+    model(`
+      CREATE SCHEMA "S";
+      CREATE TABLE s."T" ("Id" INTEGER, v VARCHAR);
+      CREATE INDEX "I" ON s.t (id, (V || 'x'));
+      CREATE UNIQUE INDEX u ON s.t (v);
+      CREATE TABLE w (a INTEGER);
+    `),
+  );
+  assert.equal(
+    output,
+    [
+      "CREATE SCHEMA S;",
+      "CREATE TABLE S.T (",
+      "  Id INTEGER,",
+      "  v VARCHAR",
+      ");",
+      "CREATE TABLE main.w (",
+      "  a INTEGER",
+      ");",
+      "CREATE INDEX I ON S.T (Id, (v || 'x'));",
+      "CREATE UNIQUE INDEX u ON S.T (v);",
+    ].join("\n"),
+  );
 });

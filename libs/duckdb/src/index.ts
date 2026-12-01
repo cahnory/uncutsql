@@ -3,6 +3,7 @@
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export type { DuckdbDataType, DuckdbDataTypeField } from "./model/data-type.ts";
 export {
+  createIndex,
   createSchema,
   createTable,
   duckdbGrammar,
@@ -13,6 +14,12 @@ export {
   typeName,
 } from "./grammar.ts";
 export type { DuckdbGrammar } from "./grammar.ts";
+export type {
+  ColumnIndexTerm,
+  CreateIndex,
+  ExpressionIndexTerm,
+  IndexTerm,
+} from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type {
   CheckAttribute,

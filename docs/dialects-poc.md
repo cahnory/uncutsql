@@ -1959,3 +1959,43 @@ Tables and views share one name space per schema, and indexes have another, as D
 | `libs/duckdb` (src and tests) |         40,350 | 24,391 |     0.59 s |
 
 The slice adds 3,346 instantiations over DIA-14-7 (37,004).
+
+### DIA-14-9: indexes
+
+**Files.** `src/codecs/create-index.ts` (`createIndexRule`, `indexMessages`), the `INDEX` member of `src/codecs/schema.ts` (with `UNIQUE` as a dispatch modifier), `src/model/indexes.ts`, `src/database.ts`, `src/grammar.ts` and `src/index.ts`. The grammar gains `createIndex`; `.` exports `createIndex` and the `CreateIndex`, `IndexTerm`, `ColumnIndexTerm` and `ExpressionIndexTerm` types.
+
+**Decisions within the ADR.**
+
+- A term is `{ column }` or `{ expression }`. In the model, `(a)` is the column term `{ column: "a" }`, because `duckdb_indexes().expressions` stores it as `a`.
+- A term followed by anything but `,` or `)` is a committed error. `ASC`/`DESC`/`NULLS` and `COLLATE` have their own messages, and any other token gets the message "write (expression)". This covers `lower(b)`, `a + 1` and `s.x`, which DuckDB accepts unparenthesized.
+- Model diagnostics: `UnknownTable`, `UnknownColumn` (column terms only), `SequenceNotSupported` and `DuplicateIndex` (per schema). Nested-type keys and constant terms are left to the server.
+- `rejected/invalid/` fixtures that only the server refuses start with `-- server-refused:`. Conformance requires them to parse and map to the model, and the other rejected fixtures still have to fail parsing.
+- Model expressions fold column names, and `expressions` keeps the written spelling. The valid fixtures therefore name columns in lower case inside expressions, as DIA-14-8 already does for `CHECK`.
+
+**P10** (keys on nested types and expressions):
+
+| Check                                                                                                                     | Observation                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PRIMARY KEY` or `UNIQUE` on STRUCT, LIST, ARRAY, MAP, UNION                                                              | `Invalid type Error: Invalid Type [T]: Invalid type for index key.`                                                                             |
+| `CREATE INDEX` on those columns, bare or parenthesized                                                                    | The same error.                                                                                                                                 |
+| ENUM column as a key or index term                                                                                        | Accepted.                                                                                                                                       |
+| `(s.x)`, `(len(l))`, `(l[1])`, `(m['k'])`, `((id + 1), v)` UNIQUE                                                         | Accepted.                                                                                                                                       |
+| Unparenthesized `lower(v)`, `id + 1`, `s.y`; `ASC`, `DESC`, `NULLS FIRST`, `USING`, `WITH`, `OR REPLACE`, `IF NOT EXISTS` | Accepted (fixtures in `rejected/out-of-scope/`).                                                                                                |
+| `((1))`; `((random()))`                                                                                                   | `CREATE INDEX does not refer to any columns…`; `Index keys cannot contain expressions with side effects.`                                       |
+| `WHERE`; `COLLATE`; no name; a qualified index name                                                                       | `Creating partial indexes is not supported currently`; `Index with collation not supported yet!`; `Please provide an index name`; syntax error. |
+| Table `UNIQUE ((a + 1))`                                                                                                  | Syntax error: expression keys exist only on indexes.                                                                                            |
+| `expressions` of `(v)`, `(V)`, `(id + 1)`                                                                                 | `v`, `V`, `'((id + 1))'`: spelling kept, expressions re-parenthesized.                                                                          |
+
+P10 confirms Decision 4, with no revision note. Nested-type key fixtures and the constant-term fixture go to `rejected/invalid/` as server-refused fixtures. `WHERE` and the qualified index name go there as parser-refused fixtures.
+
+**Native items.** Item 3 runs 9 valid, 17 invalid and 24 out-of-scope fixtures. Items 4, 5 and 6 run over the new `valid/indexes.sql`, with 10 indexes, 7 of them with expression terms and 3 over nested columns, two unique, and names repeated across schemas and tables. All pass.
+
+**Tests.** `tests/create-index.test.ts` (4), index tests in `tests/database.test.ts` (3, plus 8 refusal cases), and `createIndex` and `statements.INDEX.codec` in the conformance corpus. P10 is a native test. The package has 236 tests, all passing.
+
+**Type cost.**
+
+| Measurement                   | Instantiations |  Types | Check time |
+| ----------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests) |         41,391 | 25,339 |     0.57 s |
+
+The slice adds 1,041 instantiations over DIA-14-8 (40,350).

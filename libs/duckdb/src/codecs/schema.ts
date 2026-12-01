@@ -5,11 +5,12 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
+import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
 
 /** A schema statement. */
-export type Statement = CreateSchema | CreateTable;
+export type Statement = CreateIndex | CreateSchema | CreateTable;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -25,15 +26,24 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The DuckDB statement kinds. */
 export interface DuckdbStatementMembers {
+  readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly TABLE: StatementMember<CreateTable>;
 }
 
 /** Builds the statement kinds of the subset. */
 export const duckdbStatementMembers = (codecs: {
+  readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
 }): DuckdbStatementMembers => ({
+  INDEX: {
+    codec: codecs.createIndex,
+    keywords: ["index"],
+    // OR REPLACE is rejected by the codec with a message naming it.
+    modifiers: ["or", "replace", "unique"],
+    tags: { CreateIndex: true },
+  },
   SCHEMA: {
     codec: codecs.createSchema,
     keywords: ["schema"],

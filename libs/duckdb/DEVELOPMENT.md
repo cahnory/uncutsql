@@ -38,7 +38,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types;
       `modelConformance`, native item 5 and probe P14. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-8-the-model).
-- [ ] 8. DIA-14-9, indexes.
+- [x] 8. DIA-14-9, indexes: `CREATE INDEX`, the `INDEX` statement member and `DatabaseIndex`;
+      probe P10. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-9-indexes).
 - [ ] 9. DIA-14-10, views.
 - [ ] 10. DIA-14-11, closure of the schema subset.
 
@@ -144,10 +146,16 @@ and are not on this checklist.
   (`ddlSyntax(tokens)`, `src/codecs/create-table/clauses.ts`) once, then three frozen member
   records from `duckdbGrammarRules`: `columnAttributes` (`Check`, `Default`, `Generated`,
   `NotNull`, `Null`, `PrimaryKey`, `References`, `Unique`), `tableConstraints` (`Check`,
-  `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`SCHEMA`, `TABLE`). Each record is keyed
-  by the tag its member writes and tried in key order. The rule codecs (`columnAttribute`,
-  `columnDefinition`, `tableElement`, `createSchema`, `createTable`, `statement`, `schema`) are
-  grammar fields too.
+  `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`INDEX`, `SCHEMA`, `TABLE`). Each
+  record is keyed by the tag its member writes and tried in key order. The rule codecs
+  (`columnAttribute`, `columnDefinition`, `tableElement`, `createSchema`, `createTable`,
+  `createIndex`, `statement`, `schema`) are grammar fields too.
+- **CREATE INDEX** (`create-index.ts`). `terms` hold `{ column }` or `{ expression }`; an
+  expression term is written in parentheses, which the AST does not keep. A term must be followed
+  by `,` or `)`: `ASC`/`DESC`/`NULLS`, `COLLATE` and any other token are committed errors
+  (`indexMessages`, `ddlMessages.collate`), the last one saying to parenthesize the expression.
+  `OR REPLACE`, `IF NOT EXISTS`, `USING`, `WITH` and `WHERE` are refused at their keyword. An
+  index name has one part; DuckDB refuses a qualified one with a syntax error.
 - **AST** (`create-table/types.ts`, `create-schema.ts`). Absent optional fields are omitted. Names
   keep their spelling; `schema` is set only when written. `GeneratedAttribute.storage` is always
   `VIRTUAL`: `AS (e)`, `GENERATED ALWAYS AS (e)` and either with `VIRTUAL` decode alike and are
@@ -160,9 +168,10 @@ and are not on this checklist.
   a column takes one `DEFAULT` and one `PRIMARY KEY`, as DuckDB requires. A refusal is a committed
   error at the attribute and fails encoding too.
 - **Dispatch** (`statementRule`). It reads `CREATE`, skips the modifiers of any member (`OR`,
-  `REPLACE`, `TEMP`, `TEMPORARY`) and runs the member of the next word from `CREATE`, which names
-  the modifier it refuses. Another word is the committed "SCHEMA or TABLE after CREATE (other
-  statements are not supported)". A keyword or tag claimed twice throws at assembly.
+  `REPLACE`, `TEMP`, `TEMPORARY`, `UNIQUE`) and runs the member of the next word from `CREATE`,
+  which names the modifier it refuses. Another word is the committed "INDEX, SCHEMA or TABLE
+  after CREATE (other statements are not supported)". A keyword or tag claimed twice throws at
+  assembly.
 - **Document** (`schemaRule`). Statements separated by `;`, with empty statements and an
   optional final `;`. It writes each statement followed by `;`, one per line; `CREATE TABLE`
   writes one element per line. The source map has one node per statement.
@@ -177,7 +186,7 @@ and are not on this checklist.
 
 `src/database.ts` holds `toDatabaseSchema` and `fromDatabaseSchema` (ADR 0013 Decisions 5 and
 6); `src/model/` holds `names.ts` (`foldKey`, DuckDB's ASCII lower-case fold), `identity.ts`,
-`namespaces.ts`, `tables.ts`, `constraints.ts` and `data-type.ts`.
+`namespaces.ts`, `tables.ts`, `constraints.ts`, `indexes.ts` and `data-type.ts`.
 
 - **Keys.** Identities (`schema`, `name`), namespace identities, column keys, constraint column
   lists and foreign-key targets are `foldKey` values; `name` fields keep the declared spelling.
@@ -198,10 +207,19 @@ and are not on this checklist.
   `{ expression }` and `ForeignKey` `{ columns, referencedColumns, schema, table }`, in
   declaration order; column-level forms map to them. Column constraints are `NotNull` (also for
   primary-key columns), `Default` and `Generated` (`storage: "VIRTUAL"`), in that order.
+- **Indexes** (`indexes.ts`). `CREATE INDEX` appends `{ key, name, terms, unique, where: null }`
+  to its table's `indexes`, which is absent while a table has none. Terms are `{ column: key }`
+  or `{ expression }` (folded like other expressions); `(a)` is `{ column: "a" }`, as
+  `duckdb_indexes()` stores it. Diagnostics: `UnknownTable` (no earlier table in the resolved
+  schema), `UnknownColumn` (column terms only), `SequenceNotSupported` and `DuplicateIndex`
+  (folded name per schema, P14; the index is dropped, so core's per-table check stays silent).
+  Nested-type keys and constant terms are not checked (P10). A later `CREATE TABLE IF NOT EXISTS`
+  compares the table without its indexes.
 - **Writing.** `fromDatabaseSchema` writes `CREATE SCHEMA` for every namespace but `main`, then
   each table qualified with its schema's declared name: columns with canonical types and no
   `NOT NULL` on primary-key columns, then every constraint at table level, foreign keys
-  qualified with the same schema. It refuses with an `EncodeError` what the subset cannot write
+  qualified with the same schema. Then every table's indexes, with declared column spellings and
+  parenthesized expressions. It refuses with an `EncodeError` what the subset cannot write
   (see its doc comment), and checks that the result reads back as the same model.
 
 ## Testing
@@ -222,13 +240,16 @@ and are not on this checklist.
   operand codec.
 - `tests/create-schema.test.ts`: `CREATE SCHEMA` and its refusals, statement dispatch and
   modifiers, duplicate members, the document's empty statements, separators and source map.
+- `tests/create-index.test.ts`: the AST of column and expression terms, formatting, every refusal
+  with its offset, missing parts and malformed values on encode.
 - `tests/create-table.test.ts`: the AST of every attribute and constraint, nested-type columns,
   the generated `VIRTUAL` default, `DEFAULT` parentheses, every refusal with its offset, the
   combination rules on decode and encode, and the member records' keys and freezing.
 - `tests/conformance.test.ts`: `captureIsolation` at module load, `grammarConformance` over a
   corpus covering every rule (each attribute, constraint and statement member, the name classes,
   `expression`, `typeName` and `schema` with every fixture), the fixture directories (rejected
-  files fail; out-of-scope ones fail committed without mentioning an extension), fixed-point
+  files fail; out-of-scope ones fail committed without mentioning an extension; invalid ones
+  starting with `-- server-refused:` parse and map to the model instead), fixed-point
   formatting, `modelConformance` over the valid fixtures (`tests/conformance/corpus.ts`,
   unpublished export `./conformance`) with a test-local dialect record whose lowering fails with
   "DuckDB lowering is not implemented", and `assertIndependent` over `grammar` and two
@@ -236,18 +257,21 @@ and are not on this checklist.
 - `tests/database.test.ts`: `main` and declared schemas, reserved schema names, folded keys with
   kept names and case-only references, folded expression names, duplicates, primary-key
   `NOT NULL`, column-to-table constraint mapping, foreign-key targets, `nextval`/`currval`,
-  equal models for decimal and alias spellings, field order, the written text, and every
-  `fromDatabaseSchema` refusal.
+  equal models for decimal and alias spellings, field order, the written text, indexes (terms,
+  per-schema names, unknown tables and columns, written text), and every `fromDatabaseSchema`
+  refusal.
 - `tests/types.typecheck.ts` (compile only): the published codecs' AST types, the grammar fields,
   and that the member records cover exactly their AST tags.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
   the absence of a `dialect` export, the `./conformance` corpus, and no import of another dialect
   package.
-- `tests/fixtures/schema/`: `valid/` (8 files: schemas, scalar and nested-type columns, keys,
-  foreign keys, checks and generated columns, names and case, empty statements),
-  `rejected/invalid/` (11, refused by DuckDB) and `rejected/out-of-scope/` (19, accepted by DuckDB
-  and refused by the parser).
+- `tests/fixtures/schema/`: `valid/` (9 files: schemas, scalar and nested-type columns, keys,
+  foreign keys, checks and generated columns, names and case, empty statements, indexes),
+  `rejected/invalid/` (17, refused by DuckDB; the 4 marked `-- server-refused:` are accepted by
+  the parser and the model) and `rejected/out-of-scope/` (24, accepted by DuckDB and refused by
+  the parser). Expressions in valid fixtures name columns in lower case, since the model folds
+  them and `duckdb_indexes().expressions` keeps the written spelling.
 - `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
   `preserve_case`, `enable_legacy_parser` is false or absent), native item 2
   (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), item 3 (valid and
@@ -257,8 +281,9 @@ and are not on this checklist.
   included), item 5 (each valid fixture and the statements of its JSON-restored model give equal
   snapshots, `duckdb_tables().sql` excluded since it keeps key placement), item 6 (`data_type` of
   every valid fixture column equals `formatDataType(toDataType(type))`), a check that instances
-  are not shared, probes P1–P9, P11 and P13–P16 (`tests/native/probes.ts`; P7 and P9 assert
-  declared constraint names, placement and the foreign-key outcomes; P14 the name spaces; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
+  are not shared, probes P1–P11 and P13–P16 (`tests/native/probes.ts`; P7 and P9 assert
+  declared constraint names, placement and the foreign-key outcomes; P10 the keys on nested types
+  and expressions, and that the model accepts the server-refused ones; P14 the name spaces; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
   adjacent precedence pair in both groupings and 13 chaining cases), and the configuration paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB

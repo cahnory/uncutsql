@@ -7,7 +7,7 @@ import { document, ParseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { duckdbStatementMembers, statementRule } from "../src/codecs/schema.ts";
-import { createSchema, createTable, schema, statement } from "../src/index.ts";
+import { createIndex, createSchema, createTable, schema, statement } from "../src/index.ts";
 import type { CreateSchema, Statement } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -72,10 +72,12 @@ test("statements dispatch on the keyword after CREATE and its modifiers", () => 
     "TEMPORARY tables are not supported",
     7,
   );
-  const other = "SCHEMA or TABLE after CREATE (other statements are not supported)";
-  committed(statement, "CREATE INDEX i ON t (a)", other, 7);
-  committed(statement, "create  unique index i ON t (a)", other, 8);
+  assert.equal(parse(statement, "CREATE INDEX i ON t (a)")._tag, "CreateIndex");
+  assert.equal(parse(statement, "create  unique index i ON t (a)")._tag, "CreateIndex");
+  committed(statement, "CREATE OR REPLACE INDEX i ON t (a)", "OR REPLACE is not supported", 7);
+  const other = "INDEX, SCHEMA or TABLE after CREATE (other statements are not supported)";
   committed(statement, "CREATE VIEW v AS SELECT 1", other, 7);
+  committed(statement, "create  unique view v AS SELECT 1", other, 15);
   const drop = decode(statement, "DROP TABLE t");
   assert.ok(Result.isFailure(drop));
   assert.deepEqual(drop.failure.expected, ["CREATE (other statements are not supported)"]);
@@ -87,7 +89,7 @@ test("statements dispatch on the keyword after CREATE and its modifiers", () => 
 });
 
 test("a keyword or tag claimed by two statement members throws", () => {
-  const members = duckdbStatementMembers({ createSchema, createTable });
+  const members = duckdbStatementMembers({ createIndex, createSchema, createTable });
   assert.throws(
     () =>
       statementRule(

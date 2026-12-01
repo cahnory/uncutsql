@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createIndexRule } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import { ddlSyntax } from "./codecs/create-table/clauses.ts";
@@ -45,6 +47,8 @@ export interface DuckdbGrammar {
   readonly columnAttributes: DuckdbColumnAttributeMembers;
   /** `name type [attribute …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `CREATE [UNIQUE] INDEX name ON [schema.]table (term, …)`. */
+  readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
   /** The expression of ADR 0013 Decision 4. */
@@ -127,12 +131,14 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
   const tableElement = tableElementRule(tableConstraints, columnDefinition, syntax);
   const createSchema = createSchemaRule({ names: lexical, syntax });
   const createTable = createTableRule({ names: lexical, syntax, tableElement });
-  const statements = Object.freeze(rules.statements({ createSchema, createTable }));
+  const createIndex = createIndexRule({ expression, names: lexical, syntax });
+  const statements = Object.freeze(rules.statements({ createIndex, createSchema, createTable }));
   const statement = statementRule(statements, trivia);
   return Object.freeze({
     columnAttribute,
     columnAttributes,
     columnDefinition,
+    createIndex,
     createSchema,
     createTable,
     expression,
@@ -173,3 +179,6 @@ export const createSchema: Codec<CreateSchema> = grammar.createSchema;
 
 /** CREATE TABLE of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+
+/** CREATE INDEX of the default grammar. */
+export const createIndex: Codec<CreateIndex> = grammar.createIndex;

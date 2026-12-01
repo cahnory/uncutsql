@@ -101,8 +101,19 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
 
+/**
+ * `rejected/invalid/` fixtures that start with this comment are refused by the server only: the
+ * parser and the model accept them rather than pre-empt the server (ADR 0013 Decision 4, P10).
+ */
+const serverRefused = "-- server-refused:";
+
 const valid = filesOf("valid");
-const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
+const refusedByServer = filesOf("rejected/invalid").filter((file) =>
+  source(file).startsWith(serverRefused),
+);
+const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")].filter(
+  (file) => !refusedByServer.includes(file),
+);
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id INTEGER PRIMARY KEY, tags VARCHAR[] NOT NULL DEFAULT [], p STRUCT(x INT) REFERENCES app.p, CHECK (id > 0), FOREIGN KEY (id) REFERENCES p (id))`;
 
@@ -187,6 +198,25 @@ const duckdbCorpus: RuleCorpus = {
       "a VARCHAR(10)",
     ],
   },
+  createIndex: {
+    accepted: [
+      "CREATE INDEX i ON t (a)",
+      'create unique index "I" on s.t ("A", (lower(b)), (p.x))',
+      "CREATE INDEX i ON t ((a + 1), (l[1]), (CASE WHEN a THEN 1 END))",
+    ],
+    rejected: [
+      "CREATE INDEX ON t (a)",
+      "CREATE INDEX i ON t ()",
+      "CREATE OR REPLACE INDEX i ON t (a)",
+      "CREATE INDEX IF NOT EXISTS i ON t (a)",
+      "CREATE INDEX i ON t USING ART (a)",
+      "CREATE INDEX i ON t (a) WITH (x = 1)",
+      "CREATE INDEX i ON t (a DESC)",
+      "CREATE INDEX i ON t (lower(a))",
+      "CREATE INDEX i ON t (a) WHERE a > 0",
+      "CREATE INDEX s.i ON t (a)",
+    ],
+  },
   createSchema: {
     accepted: ["CREATE SCHEMA s", 'create schema if not exists "Mixed"'],
     rejected: [
@@ -230,6 +260,7 @@ const duckdbCorpus: RuleCorpus = {
   schema: {
     accepted: [
       ...valid.map(source),
+      ...refusedByServer.map(source),
       "",
       ";;",
       "CREATE SCHEMA s; CREATE TABLE s.t (a INTEGER)",
@@ -238,14 +269,18 @@ const duckdbCorpus: RuleCorpus = {
     rejected: rejected.map(source),
   },
   statement: {
-    accepted: ["CREATE SCHEMA s", "CREATE TABLE t (a INTEGER)"],
+    accepted: ["CREATE SCHEMA s", "CREATE TABLE t (a INTEGER)", "CREATE UNIQUE INDEX i ON t (a)"],
     rejected: [
-      "CREATE INDEX i ON t (a)",
+      "CREATE OR REPLACE INDEX i ON t (a)",
       "CREATE VIEW v AS SELECT 1",
       "CREATE SEQUENCE s",
       "DROP TABLE t",
       "CREATE TABLE t (a INTEGER);",
     ],
+  },
+  "statements.INDEX.codec": {
+    accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON s.t ((a * 2))"],
+    rejected: ["CREATE INDEX i ON t (a) WHERE a", "CREATE TABLE t (a INTEGER)"],
   },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s", "CREATE SCHEMA IF NOT EXISTS s"],
@@ -307,6 +342,18 @@ test("rejected fixtures fail; out-of-scope ones with a committed error naming no
   for (const directory of directories) {
     assert.ok(filesOf(directory).length >= 8, directory);
   }
+  // Fixtures only the server refuses parse and map to the model (P10).
+  assert.ok(refusedByServer.length >= 4);
+  for (const file of refusedByServer) {
+    assert.ok(
+      Result.isSuccess(
+        run(
+          Effect.result(toDatabaseSchema(run(rule.decode(source(file))) as readonly Statement[])),
+        ),
+      ),
+      file,
+    );
+  }
   for (const file of rejected) {
     const result = run(Effect.result(rule.decode(source(file))));
     assert.ok(Result.isFailure(result), `${file} is accepted`);
@@ -360,6 +407,7 @@ test("two grammar instances are independent, frozen and leave shared state untou
   assertIndependent({ default: grammar, first, second }, [
     "schema",
     "statement",
+    "createIndex",
     "createSchema",
     "createTable",
     "columnAttribute",

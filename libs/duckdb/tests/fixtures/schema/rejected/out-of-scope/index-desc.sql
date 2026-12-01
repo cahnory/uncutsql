@@ -1,0 +1,2 @@
+CREATE TABLE t (id INTEGER);
+CREATE INDEX t_id ON t (id DESC);

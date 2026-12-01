@@ -343,5 +343,5 @@ test("the member records are frozen and keyed by tag, in decoding order", () => 
     "PrimaryKey",
     "Unique",
   ]);
-  assert.deepEqual(Object.keys(grammar.statements), ["SCHEMA", "TABLE"]);
+  assert.deepEqual(Object.keys(grammar.statements), ["INDEX", "SCHEMA", "TABLE"]);
 });

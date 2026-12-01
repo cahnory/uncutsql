@@ -52,10 +52,12 @@ import {
   foldedNameCases,
   foreignKeyCases,
   identityCases,
+  keyCases,
   keywordLists,
   keywordProbe,
   namedConstraintCases,
   nameSpaceCases,
+  nestedKeyTable,
   nestedTypeCases,
   outcome,
   outcomes,
@@ -301,6 +303,23 @@ native(
   "P9: only RESTRICT and NO ACTION are accepted, foreign keys stay in one schema and reference a key",
   async () => {
     assert.deepEqual(await observe(foreignKeyCases), foreignKeyCases);
+  },
+);
+
+native(
+  "P10: nested-type values are not keys, expressions over them are, and the parser does not pre-empt",
+  async () => {
+    assert.deepEqual(await observe(keyCases), keyCases);
+    // The server alone refuses nested-type keys: the parser and the model accept them.
+    const refused = keyCases.filter(([, result]) => result.startsWith("error Invalid type"));
+    assert.ok(refused.length >= 10);
+    for (const [sql] of refused) {
+      const text = sql.startsWith("CREATE INDEX") ? `${nestedKeyTable}; ${sql}` : sql;
+      assert.ok(
+        Result.isSuccess(Effect.runSync(Effect.result(toDatabaseSchema(parseSchema(text))))),
+        sql,
+      );
+    }
   },
 );
 

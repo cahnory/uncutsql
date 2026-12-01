@@ -1,7 +1,7 @@
-// Native probes P1–P9, P11 and P13–P16 of ADR 0013, Decision 7. Each probe returns an
-// observation as plain data, which `tests/native.test.ts` compares with the expected value
-// recorded here, so an engine change fails the test. The results are recorded in
-// docs/dialects-poc.md (DIA-14-3, DIA-14-5, DIA-14-6, DIA-14-7 and DIA-14-8).
+// Native probes P1–P11 and P13–P16 of ADR 0013, Decision 7. Each probe returns an observation
+// as plain data, which `tests/native.test.ts` compares with the expected value recorded here, so
+// an engine change fails the test. The results are recorded in docs/dialects-poc.md (DIA-14-3,
+// DIA-14-5, DIA-14-6, DIA-14-7, DIA-14-8 and DIA-14-9).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -616,5 +616,75 @@ export const nameSpaceCases: readonly Case[] = [
   [
     "SELECT string_agg(schema_name || '.' || index_name || '@' || table_name, ',' ORDER BY ALL) FROM duckdb_indexes()",
     "main.i@t,main.t@t,main.v@t,s.i@t",
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// P10: keys and indexes on nested-type columns and on expressions. A STRUCT, LIST, ARRAY, MAP or
+// UNION value cannot be a primary-key, unique or index key; an ENUM can. Expressions over nested
+// columns can, unparenthesized ones too. An index must refer to a column, have no side effects, no
+// WHERE and no COLLATE. `duckdb_indexes().expressions` keeps column spellings as written.
+
+const invalidKey = (type: string) =>
+  `error Invalid type Error: Invalid Type [${type}]: Invalid type for index key.`;
+
+/** The table the index cases of P10 run on. */
+export const nestedKeyTable =
+  "CREATE TABLE n (id INTEGER, s STRUCT(x INTEGER, y VARCHAR), l INTEGER[], m MAP(VARCHAR, INTEGER), u UNION(n INTEGER, s VARCHAR), e ENUM('x', 'y'), v VARCHAR)";
+
+export const keyCases: readonly Case[] = [
+  ["CREATE TABLE s1 (a STRUCT(x INTEGER) PRIMARY KEY)", invalidKey("STRUCT(x INTEGER)")],
+  ["CREATE TABLE s2 (a STRUCT(x INTEGER) UNIQUE)", invalidKey("STRUCT(x INTEGER)")],
+  ["CREATE TABLE l1 (a INTEGER[] PRIMARY KEY)", invalidKey("INTEGER[]")],
+  ["CREATE TABLE l2 (a INTEGER[], UNIQUE (a))", invalidKey("INTEGER[]")],
+  ["CREATE TABLE a1 (a INTEGER[2] PRIMARY KEY)", invalidKey("INTEGER[2]")],
+  ["CREATE TABLE m1 (a MAP(VARCHAR, INTEGER) UNIQUE)", invalidKey("MAP(VARCHAR, INTEGER)")],
+  [
+    "CREATE TABLE u1 (a UNION(n INTEGER, s VARCHAR) PRIMARY KEY)",
+    invalidKey("UNION(n INTEGER, s VARCHAR)"),
+  ],
+  ["CREATE TABLE e1 (a ENUM('x', 'y') PRIMARY KEY)", "ok"],
+  [
+    "CREATE TABLE k (a INTEGER, UNIQUE ((a + 1)))",
+    'error Parser Error: syntax error at or near "("',
+  ],
+  [nestedKeyTable, "ok"],
+  ["CREATE INDEX n_s ON n (s)", invalidKey("STRUCT(x INTEGER, y VARCHAR)")],
+  ["CREATE INDEX n_s2 ON n ((s))", invalidKey("STRUCT(x INTEGER, y VARCHAR)")],
+  ["CREATE INDEX n_l ON n (l)", invalidKey("INTEGER[]")],
+  ["CREATE INDEX n_m ON n (m)", invalidKey("MAP(VARCHAR, INTEGER)")],
+  ["CREATE INDEX n_u ON n (u)", invalidKey("UNION(n INTEGER, s VARCHAR)")],
+  ["CREATE INDEX n_e ON n (e)", "ok"],
+  ["CREATE INDEX n_sx ON n ((s.x))", "ok"],
+  ["CREATE INDEX n_len ON n ((len(l)))", "ok"],
+  ["CREATE INDEX n_l1 ON n ((l[1]))", "ok"],
+  ["CREATE INDEX n_mk ON n ((m['k']))", "ok"],
+  ["CREATE UNIQUE INDEX n_expr ON n ((id + 1), v)", "ok"],
+  ["CREATE INDEX n_bare ON n (lower(v), id + 1, s.y)", "ok"],
+  ["CREATE INDEX n_v ON n ((v), (V))", "ok"],
+  [
+    "CREATE INDEX n_one ON n ((1))",
+    "error Binder Error: CREATE INDEX does not refer to any columns in the base table!",
+  ],
+  [
+    "CREATE INDEX n_random ON n ((random()))",
+    "error Binder Error: Index keys cannot contain expressions with side effects.",
+  ],
+  [
+    "CREATE INDEX n_where ON n (v) WHERE id > 0",
+    "error Not implemented Error: Creating partial indexes is not supported currently",
+  ],
+  [
+    "CREATE INDEX n_collate ON n (v COLLATE nocase)",
+    "error Not implemented Error: Index with collation not supported yet!",
+  ],
+  [
+    "CREATE INDEX ON n (v)",
+    "error Not implemented Error: Please provide an index name, e.g., CREATE INDEX my_name ...",
+  ],
+  ["CREATE INDEX main.n_q ON n (v)", 'error Parser Error: syntax error at or near "."'],
+  [
+    "SELECT string_agg(index_name || ':' || is_unique || ':' || expressions, ' | ' ORDER BY ALL) FROM duckdb_indexes()",
+    "n_bare:false:['(lower(v))', '((id + 1))', '(s.y)'] | n_e:false:[e] | n_expr:true:['((id + 1))', v] | n_l1:false:['(l[1])'] | n_len:false:['(len(l))'] | n_mk:false:['(m[\\'k\\'])'] | n_sx:false:['(s.x)'] | n_v:false:[v, V]",
   ],
 ];

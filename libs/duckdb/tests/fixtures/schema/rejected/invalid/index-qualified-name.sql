@@ -1,0 +1,3 @@
+CREATE SCHEMA s;
+CREATE TABLE s.t (id INTEGER);
+CREATE INDEX s.t_id ON s.t (id);
