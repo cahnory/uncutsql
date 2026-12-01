@@ -6,6 +6,7 @@
 
 - `pnpm corpus:postgresql` (root) or `pnpm --filter @uncutsql/postgresql-corpus report` writes the report.
 - `pnpm corpus:postgresql --check` exits with status 1 when the committed report differs from the regenerated one.
+- `pnpm corpus:postgresql --native` loads every entry into native PostgreSQL, records the result in the manifest `native` field, then writes the report. See [Native mode](#native-mode). It cannot be combined with `--check`.
 - `--corpus <dir>` and `--output <file>` override the corpus directory and report path (used by tests).
 - `pnpm --filter @uncutsql/postgresql-corpus check:test` runs the tests, which include the `--check` comparison against the committed report. Regenerate and commit the report whenever the corpus, the harness or the dialect changes what it accepts.
 
@@ -13,7 +14,7 @@
 
 - `corpus/manifest.json`: `{ "entries": [...] }`, one entry per schema.
 - `corpus/<id>/`: the entry's files and its upstream license text.
-- `src/split.ts`: statement splitter. `src/classify.ts`: form keys. `src/manifest.ts`: manifest validation and sha256 checks. `src/analyze.ts`: per-entry analysis. `src/render.ts`: the pure Markdown renderer. `src/report.ts`: the CLI.
+- `src/split.ts`: statement splitter. `src/classify.ts`: form keys. `src/manifest.ts`: manifest validation and sha256 checks. `src/analyze.ts`: per-entry analysis. `src/render.ts`: the pure Markdown renderer. `src/native.ts`: native loading, role and extension scanning. `src/report.ts`: the CLI.
 - `tests/fixtures/`: self-written fixtures for the tests; they are not corpus entries.
 
 ## Manifest fields
@@ -31,7 +32,7 @@ Each entry is validated at load; an error names the entry (or its index when the
 | `licenseFile`     | Path of the upstream license text inside the entry directory.                                                                                                   |
 | `postgresVersion` | PostgreSQL version the schema targets, or `unspecified`.                                                                                                        |
 | `files`           | Ordered `{ path, sha256 }` list, relative to the entry directory. The harness concatenates them in order and verifies each sha256 (lowercase hex).              |
-| `native`          | Optional string: native PostgreSQL load status, shown in the report (`not checked` when absent). Filled by a later task.                                        |
+| `native`          | Optional `{ status, server, detail? }` written by `--native` (see [Native mode](#native-mode)); shown in the report, `not checked` when absent.                 |
 | `notes`           | Optional string.                                                                                                                                                |
 
 ## License policy
@@ -46,6 +47,33 @@ Each entry is validated at load; an error names the entry (or its index when the
 2. Each statement is parsed alone with `dialect.parse`. A rejected statement gets a form key (below) and its location.
 3. `dialect.toDatabaseSchema` runs on the statements that parsed, in order. Each failure is recorded as `model: <diagnostic code>`, or `model: <error tag>` without diagnostics, or `model: defect`.
 4. An entry is accepted unchanged only when the whole concatenated document parses with `dialect.parse` and `toDatabaseSchema` succeeds on it. Environment forms and meta-commands therefore block acceptance.
+
+## Native mode
+
+`--native` checks that each entry is valid PostgreSQL, independently of what the dialect accepts. Only this mode loads `pg` and the server helpers of `@uncutsql/postgresql/native-testing`; the report and `--check` read the recorded `native` field and never need a server.
+
+Server, from the environment (as for the `@uncutsql/postgresql` native tests):
+
+- unset: an embedded PostgreSQL 18.7 cluster (`embedded-postgres`) on a Unix socket in a temporary directory, removed afterward;
+- `UNCUTSQL_POSTGRES_URL=postgres://…`: an external server; the user needs `CREATEDB` and `CREATEROLE`;
+- `UNCUTSQL_POSTGRES=off`: the command exits with status 1 and the reason.
+
+Per entry:
+
+1. Every `CREATE EXTENSION` name is looked up in `pg_available_extensions`. A missing one stops the entry before any statement runs.
+2. Roles named by `OWNER TO`, `GRANT … TO`, `REVOKE … FROM`, `GRANTED BY`, `ALTER DEFAULT PRIVILEGES FOR ROLE` and the granted roles of a role-membership `GRANT`/`REVOKE` are created `NOLOGIN` when they do not exist (`PUBLIC`, `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER` excluded).
+3. A database is created from `template0` (UTF-8, `C` locale), and the splitter's statements run one at a time in file order. psql meta-commands are skipped and counted.
+4. The database and the roles created in step 2 are dropped.
+
+| `status`     | Meaning                                                                                       | `detail`                                                              |
+| ------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `valid`      | Every statement ran.                                                                          | Statements executed and meta-commands skipped.                        |
+| `invalid`    | A statement failed; the load stopped there.                                                   | `<id>/<file>:<line>:<column>: <server message>` of the first failure. |
+| `unverified` | An extension used by `CREATE EXTENSION` is not available on the server; nothing was executed. | The missing extensions.                                               |
+
+`server` is the server's `server_version` (for example `18.7`). The writer keeps the manifest's field order and two-space JSON (oxfmt-stable); a new `native` field goes last in its entry.
+
+Tests: `tests/native-scan.test.ts` covers role and extension scanning, status mapping and the manifest writer without a server. `tests/native.test.ts` loads the `tests/fixtures/native/` fixtures on the server and is skipped with its reason under `UNCUTSQL_POSTGRES=off`.
 
 ## Form keys
 

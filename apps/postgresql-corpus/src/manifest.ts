@@ -1,6 +1,6 @@
 // Corpus manifest: loading, validation and file integrity checks.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 
 export const kinds = ["ddl", "pg_dump"] as const;
@@ -29,6 +29,18 @@ export const permissiveLicenses = [
   "Unlicense",
 ] as const;
 
+export const nativeStatuses = ["valid", "invalid", "unverified"] as const;
+export type NativeStatus = (typeof nativeStatuses)[number];
+
+/** The result of loading an entry into native PostgreSQL. */
+export interface NativeResult {
+  /** `valid`: statement counts; `invalid`: first failing location and server message; `unverified`: missing extensions. */
+  readonly detail?: string;
+  /** `server_version` of the server that loaded the entry. */
+  readonly server: string;
+  readonly status: NativeStatus;
+}
+
 export interface CorpusFile {
   readonly path: string;
   readonly sha256: string;
@@ -40,8 +52,8 @@ export interface CorpusEntry {
   readonly kind: CorpusKind;
   readonly license: string;
   readonly licenseFile: string;
-  /** Native PostgreSQL load status, filled by a later task. */
-  readonly native?: string;
+  /** Native PostgreSQL load status, written by `report --native`. */
+  readonly native?: NativeResult;
   readonly notes?: string;
   readonly origin: CorpusOrigin;
   readonly postgresVersion: string;
@@ -145,10 +157,20 @@ const validateEntry = (value: unknown, index: number): CorpusEntry => {
     }
     return { path: file.path, sha256: file.sha256 };
   });
-  for (const field of ["native", "notes"] as const) {
-    if (value[field] !== undefined && typeof value[field] !== "string") {
-      fail(`${field} must be a string when present`);
-    }
+  if (value.notes !== undefined && typeof value.notes !== "string") {
+    fail("notes must be a string when present");
+  }
+  const native = value.native;
+  if (
+    native !== undefined &&
+    (!isRecord(native) ||
+      Object.keys(native).some((key) => !["detail", "server", "status"].includes(key)) ||
+      !(nativeStatuses as readonly unknown[]).includes(native.status) ||
+      typeof native.server !== "string" ||
+      native.server.length === 0 ||
+      (native.detail !== undefined && typeof native.detail !== "string"))
+  ) {
+    fail(`native must be { status: ${nativeStatuses.join(" | ")}, server, detail? } when present`);
   }
   return {
     files,
@@ -160,7 +182,7 @@ const validateEntry = (value: unknown, index: number): CorpusEntry => {
     postgresVersion: text("postgresVersion"),
     revision: text("revision"),
     source: text("source"),
-    ...(value.native === undefined ? {} : { native: value.native as string }),
+    ...(native === undefined ? {} : { native: native as unknown as NativeResult }),
     ...(value.notes === undefined ? {} : { notes: value.notes as string }),
   };
 };
@@ -184,16 +206,40 @@ export const validateManifest = (value: unknown): readonly CorpusEntry[] => {
 export const sha256 = (content: Buffer | string): string =>
   createHash("sha256").update(content).digest("hex");
 
-/** Loads `<corpus>/manifest.json` and every entry's files, verifying their sha256. */
-export const loadCorpus = (corpus: string): readonly LoadedEntry[] => {
-  const manifestPath = join(corpus, "manifest.json");
-  let parsed: unknown;
+const readManifest = (corpus: string): unknown => {
   try {
-    parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
+    return JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8"));
   } catch (cause) {
     throw new ManifestError(`Cannot read corpus manifest: ${(cause as Error).message}`);
   }
-  return validateManifest(parsed).map((entry) => {
+};
+
+/**
+ * Sets the `native` field of the entries in `results` in `<corpus>/manifest.json`. Other fields
+ * keep their order; a new `native` field goes last. The output is two-space JSON, as oxfmt keeps it.
+ */
+export const writeNativeResults = (
+  corpus: string,
+  results: ReadonlyMap<string, NativeResult>,
+): void => {
+  const manifest = readManifest(corpus);
+  validateManifest(manifest);
+  for (const entry of (manifest as { entries: Record<string, unknown>[] }).entries) {
+    const result = results.get(entry.id as string);
+    if (result !== undefined) {
+      entry.native = {
+        ...(result.detail === undefined ? {} : { detail: result.detail }),
+        server: result.server,
+        status: result.status,
+      };
+    }
+  }
+  writeFileSync(join(corpus, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+};
+
+/** Loads `<corpus>/manifest.json` and every entry's files, verifying their sha256. */
+export const loadCorpus = (corpus: string): readonly LoadedEntry[] => {
+  return validateManifest(readManifest(corpus)).map((entry) => {
     const directory = join(corpus, entry.id);
     const fail = (problem: string): never => {
       throw new ManifestError(`Corpus entry ${JSON.stringify(entry.id)}: ${problem}`);

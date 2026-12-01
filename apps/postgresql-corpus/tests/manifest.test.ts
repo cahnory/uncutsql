@@ -38,7 +38,11 @@ test("rejects invalid entries with an error naming the entry", () => {
       /entry "sample": licenseFile must be a relative path/,
     ],
     [{ ...valid, revision: undefined }, /entry "sample": revision must be a non-empty string/],
-    [{ ...valid, native: 1 }, /entry "sample": native must be a string/],
+    [{ ...valid, native: "valid" }, /entry "sample": native must be \{ status: valid/],
+    [{ ...valid, native: { server: "18.7", status: "ok" } }, /entry "sample": native must be/],
+    [{ ...valid, native: { status: "valid" } }, /entry "sample": native must be/],
+    [{ ...valid, native: { server: "18.7", status: "valid", x: 1 } }, /native must be/],
+    [{ ...valid, notes: 1 }, /entry "sample": notes must be a string/],
     [{ ...valid, extra: true }, /entry "sample": unknown field "extra"/],
     [{ ...valid, id: undefined }, /entry #0: id must be/],
   ];

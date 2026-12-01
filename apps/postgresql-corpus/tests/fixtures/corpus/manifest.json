@@ -29,7 +29,11 @@
       "license": "MIT",
       "licenseFile": "LICENSE",
       "postgresVersion": "unspecified",
-      "native": "loads on 18.7",
+      "native": {
+        "detail": "2 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      },
       "files": [
         {
           "path": "schema.sql",

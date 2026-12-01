@@ -2,7 +2,7 @@
 // aligned the way oxfmt formats Markdown so the generated file is stable under `oxfmt --check`.
 import type { EntryAnalysis } from "./analyze.ts";
 import type { FormCategory } from "./classify.ts";
-import type { CorpusKind } from "./manifest.ts";
+import type { CorpusKind, NativeResult } from "./manifest.ts";
 import { kinds } from "./manifest.ts";
 
 export const reportCommand = "pnpm corpus:postgresql";
@@ -93,6 +93,15 @@ const rankedTable = (analyses: readonly EntryAnalysis[], category: FormCategory)
     ]),
   );
 
+/** `<status> on <server>`, with the detail for `invalid` and `unverified`. */
+export const nativeCell = (native: NativeResult | undefined): string =>
+  native === undefined
+    ? "not checked"
+    : `${native.status} on ${native.server}` +
+      (native.status === "valid" || native.detail === undefined
+        ? ""
+        : `: ${native.detail.replaceAll(/\s+/g, " ")}`);
+
 const kindTitle = (kind: CorpusKind | "overall") =>
   kind === "ddl" ? "DDL" : kind === "pg_dump" ? "pg_dump" : "Overall";
 
@@ -141,7 +150,7 @@ export const renderReport = (analyses: readonly EntryAnalysis[]): string => {
         String(item.statements),
         String(item.rejectedStatements),
         item.accepted ? "yes" : "no",
-        item.entry.native ?? "not checked",
+        nativeCell(item.entry.native),
       ]),
     ),
   ];
