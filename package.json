@@ -15,6 +15,7 @@
     "changeset": "changeset",
     "release:version": "node scripts/release/version.ts",
     "release:checklist": "node scripts/release/checklist.ts",
+    "release:placeholders": "node scripts/release/placeholders.ts",
     "release:publish": "pnpm build && node scripts/release/publish.ts",
     "check": "concurrently --names format,lint,test,types --group \"pnpm check:format\" \"pnpm check:lint\" \"pnpm check:test\" \"pnpm check:types\"",
     "check:format": "oxfmt --check",

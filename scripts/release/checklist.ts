@@ -57,7 +57,7 @@ if (!toCreate.length && !toTrust.length) {
   );
   if (toCreate.length) {
     lines.push(
-      "**Create these packages, empty**, in the `uncutsql` organization (npmjs.com → your avatar → the `uncutsql` organization → Packages):",
+      "**Create these packages** with `pnpm release:placeholders`, run locally while logged in to npm: npm cannot create an empty package, so it publishes `0.0.0-placeholder.0` of each missing one under the `placeholder` dist-tag (npm asks for two-factor authentication):",
       "",
       ...toCreate.map((r) => `- [ ] \`${r.name}\``),
       "",
