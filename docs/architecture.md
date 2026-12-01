@@ -470,6 +470,10 @@ or derived dialect composes grammar rules: typed factories with explicit
 parameters, one assembly per dialect, and a go/no-go gate for the DIA-02 proof
 of concept.
 
+[ADR 0013](adr-0013-duckdb-schema-subset.md) bounds the DuckDB schema subset (`@uncutsql/duckdb`).
+It reuses no PostgreSQL code and reads its own lexical layer. Its parser and model map the same
+schema model, and its lowering and driver are follow-up ADRs.
+
 `@uncutsql/postgresql` is the PostgreSQL dialect. It parses, formats and models a bounded
 PostgreSQL 18 schema subset: schemas, CREATE TABLE with built-in types, column and table
 constraints, identity and generated columns, CREATE INDEX and views. Its `dialect` record lowers

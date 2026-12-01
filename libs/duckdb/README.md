@@ -1,8 +1,9 @@
 # @uncutsql/duckdb
 
-The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it parses and
-formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`
-and maps them to the schema model, but the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: the schema subset
+is complete. It parses and formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`,
+`CREATE INDEX` and `CREATE VIEW` and maps them to the schema model, but the migrations for DuckDB
+are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the

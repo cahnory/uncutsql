@@ -2037,3 +2037,25 @@ P12 confirms Decision 7, with no revision note. Other engine results that placed
 | `libs/duckdb` (src and tests) |         46,025 | 28,766 |     0.61 s |
 
 The slice adds 4,634 instantiations over DIA-14-9 (41,391).
+
+### DIA-14-11: closure of the schema subset
+
+No code changed in this slice; it runs the closing checks.
+
+**Greps** (run from the repository root):
+
+| Check                                                              | Result                                                                                                      |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `rg -i duckdb libs/core/src`                                       | Empty: core names no dialect.                                                                               |
+| `libs/duckdb` imports of `@uncutsql/postgresql`, `mysql`, `sqlite` | None. The only match is the name list in `tests/package.test.ts`, which asserts that no such import exists. |
+| `rg "@duckdb/" libs/duckdb/src`                                    | Empty: `src` imports no DuckDB driver.                                                                      |
+
+**Native suite.** `tests/native.test.ts` alone: 28 tests, all passing, 2.9 s (`duration_ms` 2914.6, with `UNCUTSQL_DUCKDB` unset). The whole package (`pnpm -C libs/duckdb check:test`): 258 tests, all passing. `pnpm -C libs/duckdb check:types` passes.
+
+**Type cost.**
+
+| Measurement                   | Instantiations |  Types | Check time |
+| ----------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests) |         46,025 | 28,766 |     0.62 s |
+
+The slice adds no instantiations over DIA-14-10 (46,025).

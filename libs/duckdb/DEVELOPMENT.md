@@ -44,7 +44,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 9. DIA-14-10, views: the query family, `CREATE VIEW`, the `VIEW` statement member and
       `DatabaseView`; probe P12. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-10-views).
-- [ ] 10. DIA-14-11, closure of the schema subset.
+- [x] 10. DIA-14-11, closure of the schema subset: the greps are clean, the native suite runs
+      and the schema subset is complete. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-11-closure-of-the-schema-subset).
 
 The lowering and the driver (DIA-14-12) and semantic resolution (DIA-14-13) are follow-up ADRs
 and are not on this checklist.
