@@ -1,0 +1,1 @@
+CREATE TABLE t (a INT /*M!100000 NOT NULL */);

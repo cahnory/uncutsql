@@ -3,16 +3,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { Effect, Result } from "effect";
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
-import { grammar } from "../src/index.ts";
+import { document } from "@uncutsql/codec";
+import { mariadbSchemas, schemas } from "@uncutsql/mariadb/conformance";
+
+import { grammar, schema, trivia } from "../src/index.ts";
+import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import {
   atomicityProbe,
   castProbe,
@@ -220,6 +225,141 @@ native("a keyword is reserved iff CREATE TEMPORARY TABLE t (<word> INT) fails", 
   });
   assert.deepEqual(refused.sort(), [...grammar.lexicon.reserved].sort());
 });
+
+// ---------------------------------------------------------------------------
+// 4. Acceptance oracle (ADR 0009 Decision 7 item 4): MariaDB's fixtures and the accepted MySQL
+// fixtures of the corpus.
+
+const fixtures = new URL("./fixtures/schema/", import.meta.url);
+const filesOf = (directory: string): readonly string[] =>
+  globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .map((file) => `${directory}/${file}`)
+    .toSorted();
+const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+
+const schemaDocument = document(schema, trivia);
+const parses = (text: string): boolean =>
+  Result.isSuccess(Effect.runSync(Effect.result(schemaDocument.decode(text))));
+const format = (text: string): string =>
+  Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
+
+const invalid = filesOf("rejected/invalid");
+const outOfScope = filesOf("rejected/out-of-scope");
+
+test("the fixture directories are not empty", () => {
+  assert.ok(mariadbSchemas.length >= 5 && invalid.length >= 5 && outOfScope.length >= 5);
+});
+
+for (const { file, text } of schemas) {
+  native(`MariaDB accepts ${file}`, async () => {
+    assert.ok(parses(text), file);
+    await server.withDatabase(async (client) => {
+      await client.query(text);
+    });
+  });
+}
+
+for (const file of outOfScope) {
+  native(`MariaDB accepts ${file}, which our parser rejects`, async () => {
+    assert.equal(parses(source(file)), false);
+    await server.withDatabase(async (client) => {
+      await client.query(source(file));
+    });
+  });
+}
+
+for (const file of invalid) {
+  native(`MariaDB rejects ${file}`, async () => {
+    assert.equal(parses(source(file)), false);
+    await server.withDatabase(async (client) => {
+      await assert.rejects(client.query(source(file)), (error: { sqlMessage?: unknown }) => {
+        assert.equal(typeof error.sqlMessage, "string");
+        return true;
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 5. Formatting fidelity (ADR 0009 Decision 7 item 5), with the catalog snapshot of rows 26–29.
+
+/** Runs `text` on a fresh database and snapshots it with every database `text` created. */
+const snapshot = (text: string) =>
+  server.withDatabase(async (client) => {
+    const [before] = await client.query<RowDataPacket[]>("SHOW DATABASES");
+    const existing = new Set(before.map((row) => String(Object.values(row)[0])));
+    await client.query(text);
+    const [after] = await client.query<RowDataPacket[]>("SHOW DATABASES");
+    const created = after
+      .map((row) => String(Object.values(row)[0]))
+      .filter((name) => !existing.has(name));
+    return catalogSnapshot(client, created);
+  });
+
+native("catalog snapshots tell apart schemas that differ in any compared part", async () => {
+  const base = `CREATE DATABASE uncutsql_snapshot_d CHARACTER SET latin1;
+    CREATE TABLE p (id INT PRIMARY KEY);
+    CREATE TABLE t (a INT NOT NULL AUTO_INCREMENT, b VARCHAR(10) COLLATE utf8mb4_bin DEFAULT 'x',
+      c INT AS (d + 1) VIRTUAL, d INT CHECK (d > 0), e VARCHAR(5) DEFAULT NULL,
+      PRIMARY KEY (a), UNIQUE KEY k (b(4), c DESC), INDEX i (d),
+      CONSTRAINT f FOREIGN KEY (d) REFERENCES p (id) ON DELETE CASCADE,
+      CHECK (b <> '')) ENGINE = InnoDB;
+    CREATE VIEW v AS SELECT a FROM t WHERE a > 1`;
+  const reference = await snapshot(base);
+  assert.deepEqual(await snapshot(base), reference);
+  assert.ok(reference.schemata.some((row) => row["name"] === defaultDatabase));
+  assert.equal(reference.views.length, 1);
+  // Row 28: a column check is named after its column, a table check `CONSTRAINT_<n>`.
+  assert.deepEqual(
+    reference.checkConstraints.map((row) => [row["table"], row["name"], row["level"]]),
+    [
+      ["t", "CONSTRAINT_1", "Table"],
+      ["t", "d", "Column"],
+    ],
+  );
+  // Row 26: a string default is quoted, a NULL default reads `NULL`.
+  const defaults = Object.fromEntries(
+    reference.columns.map((row) => [row["name"], row["default"]] as const),
+  );
+  assert.deepEqual([defaults["b"], defaults["e"]], ["'x'", "NULL"]);
+  // Temporary tables are not part of the snapshot (P16).
+  const withTemporary = await server.withDatabase(async (client) => {
+    await client.query(base);
+    await client.query("CREATE TEMPORARY TABLE tt (a INT CHECK (a > 0), KEY (a))");
+    return catalogSnapshot(client, ["uncutsql_snapshot_d"]);
+  });
+  assert.deepEqual(withTemporary, reference);
+  for (const [from, to] of [
+    ["CHARACTER SET latin1", "CHARACTER SET ascii"],
+    ["uncutsql_snapshot_d", "uncutsql_snapshot_e"],
+    ["a INT NOT NULL", "a BIGINT NOT NULL"],
+    ["utf8mb4_bin", "utf8mb4_general_ci"],
+    ["'x'", "'y'"],
+    ["e VARCHAR(5) DEFAULT NULL", "e VARCHAR(5) DEFAULT 'NULL'"],
+    ["(d + 1)", "(d + 2)"],
+    ["d > 0", "d > 1"],
+    ["b(4)", "b(5)"],
+    ["c DESC", "c"],
+    ["UNIQUE KEY k", "UNIQUE KEY j"],
+    ["INDEX i (d)", "INDEX i (d) IGNORED"],
+    // MariaDB refuses SET NULL on `d`, whose column check reads it (errno 1901).
+    ["ON DELETE CASCADE", "ON DELETE RESTRICT"],
+    ["b <> ''", "b <> 'z'"],
+    ["CHECK (b <> '')", "CONSTRAINT named CHECK (b <> '')"],
+    ["ENGINE = InnoDB", "ENGINE = InnoDB COLLATE latin1_bin"],
+    ["a > 1", "a > 2"],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+for (const { file, text } of schemas) {
+  native(`${file} and its formatted form give equal catalogs`, async () => {
+    const before = await snapshot(text);
+    assert.ok(before.tables.length + before.schemata.length > 1, `${file} creates objects`);
+    assert.deepEqual(await snapshot(format(text)), before);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Probes P2–P20 (ADR 0012, Decision 7), each in a fresh database. The expected values are the

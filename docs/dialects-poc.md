@@ -1488,6 +1488,27 @@ The `libs/mariadb` "before" is DIA-11-5's figure, since neither package has chan
 
 The increase comes from the new source and its tests, which build the grammar through `mysqlGrammar`'s hook types. No "excessively deep" or "possibly infinite" error was reported.
 
+### DIA-11-8: MariaDB fixtures, corpus and native items 4–5
+
+**Files.** `libs/mariadb/tests/fixtures/schema/` (6 valid, 6 invalid and 6 out-of-scope files), `tests/conformance/corpus.ts` (the `./conformance` dev export), `tests/conformance.test.ts`, `tests/native/catalog.ts` and native items 4 and 5 in `tests/native.test.ts`. `libs/mysql` is unchanged. The fixture list and the snapshot's columns are in [libs/mariadb/DEVELOPMENT.md](../libs/mariadb/DEVELOPMENT.md#fixtures-and-corpus).
+
+**Corpus.** 8 of MySQL's 13 valid fixtures are accepted and execute on MariaDB. The other 5 are excluded with their reasons: a named column CHECK (`checks.sql`), `JSON` (`defaults.sql`), generated `NOT NULL` (`generated.sql`) and functional key parts (`indexes.sql`, `keys.sql`). With MariaDB's 6, the corpus has 14 files.
+
+**Directories moved by the probes.** The task placed generated `NOT NULL`, `CONSTRAINT name` on a column CHECK and functional key parts in `out-of-scope/`. P11, P12 and row 17 show that the server refuses them, and the native oracle confirms it, so they are in `rejected/invalid/`. The parser is unchanged.
+
+**Conformance.** `columnAttributes.ConstraintCheck` refuses every input, so `grammarConformance`, which needs an accepted input per rule, runs on `grammar` without that member. A separate test checks the member's committed error and its encode refusal.
+
+**Server fact found.** A foreign key with `ON DELETE SET NULL` (or `ON UPDATE SET NULL`) on a column that has a column CHECK fails: "Function or expression 'd' cannot be used in the CHECK clause of `d`" (errno 1901). The snapshot test uses `RESTRICT` instead. The model slice should decide whether to diagnose this case.
+
+**Commands.** `pnpm -C libs/mariadb check:test`: 176 tests pass. `tests/conformance.test.ts` has 79. `tests/native.test.ts` has 78 and takes about 53 s with a cached darwin-arm64 server, of which startup is 10.5 s. `check:types`, `oxlint` and `node scripts/check-codegen-boundaries.ts` pass.
+
+**Type cost.** The command is the one of DIA-10-2; check times are single runs.
+
+| Project        | Before |  After | Change          |  Types | Check time |
+| -------------- | -----: | -----: | --------------- | -----: | ---------: |
+| `libs/mysql`   | 73,523 | 73,523 | 0               | 47,959 |          — |
+| `libs/mariadb` | 61,182 | 62,407 | +1,225 (+2.0 %) | 35,925 |     0.96 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

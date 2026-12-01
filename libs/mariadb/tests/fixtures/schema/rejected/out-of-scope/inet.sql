@@ -1,0 +1,1 @@
+CREATE TABLE hosts (v4 INET4, v6 INET6);

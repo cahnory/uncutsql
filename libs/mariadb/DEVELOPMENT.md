@@ -24,9 +24,10 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 4. DIA-11-5, grammar hooks in `libs/mysql`: `mysqlGrammar` takes `lexicon`, `typeNames`,
       `castTypes` and `keyParts`, and its grammar messages name the server, not MySQL
       ([MySQL notes](../mysql/DEVELOPMENT.md#grammar-hooks)).
-- [ ] 5. MariaDB grammar. Partly done (DIA-11-7): word lists, trivia and the `mariadbGrammar()`
-      assembly ([Grammar](#grammar)), with native item 2. Fixtures, the conformance corpus and
-      native items 3–5 follow.
+- [x] 5. MariaDB grammar (DIA-11-7, DIA-11-8): word lists, trivia and the `mariadbGrammar()`
+      assembly ([Grammar](#grammar)), the fixtures and conformance corpus, and native items 2, 4
+      and 5 ([Testing](#testing)). Native item 3 compares the charset table, so it lands with the
+      model (slice 6).
 - [ ] 6. Model.
 - [ ] 7. Lowering and the `dialect` record.
 - [ ] 8. Driver hooks in `libs/mysql-driver`.
@@ -63,9 +64,57 @@ read. `tests/grammar.test.ts` checks each rejection (committed, at its offset, w
 and refused on encode) and independence from MySQL's `grammar` and from a second
 `mariadbGrammar()`.
 
+### Fixtures and corpus
+
+`tests/fixtures/schema/` holds MariaDB's own fixtures for ADR 0012 rows 2, 8, 9, 17, 22 and 23:
+
+- `valid/`: unnamed and column-level CHECKs, the same CHECK and foreign-key names in two tables,
+  column-only key parts, generated columns with `UNIQUE` and `CHECK`, the LONGTEXT declaration
+  that row 9's message suggests, and `/*m!` and `/* M!` as plain comments;
+- `rejected/invalid/` (the server refuses them too, per P7, P11, P12 and row 17): generated
+  `NOT NULL` and `PRIMARY KEY`, `CONSTRAINT name` on a column CHECK, a second column CHECK, a
+  functional key part, and `CAST(… AS JSON)`. The task first placed generated `NOT NULL`, the
+  named column CHECK and functional key parts in `out-of-scope/`; the probes and the native oracle
+  put them here;
+- `rejected/out-of-scope/` (the server accepts them): `/*M!`, `/*M!NNNNNN`, `UUID`, `INET4` and
+  `INET6`, `JSON`, and `PERSISTENT`.
+
+`tests/conformance/corpus.ts` (`./conformance`, unpublished) exports `schemas`: MySQL's valid
+fixtures from `@uncutsql/mysql/conformance` that the subset accepts (paths start with
+`../mysql/`), then MariaDB's `valid/` files. `excludedMysqlFixtures` lists the five MySQL
+fixtures the subset rejects, each with its reason (`checks.sql`, `defaults.sql`,
+`generated.sql`, `indexes.sql`, `keys.sql`). The conformance test asserts that exactly these
+fail to parse.
+
+`tests/conformance.test.ts` runs `captureIsolation`, `grammarConformance` over a per-rule corpus
+and `assertIndependent` over `grammar`, a second `mariadbGrammar()` and MySQL's `grammar`.
+`columnAttributes.ConstraintCheck` refuses every input, so it has no accepted input. The generic
+checks therefore run on `grammar` without that member, and a separate test checks its committed
+error and its encode refusal.
+
+### Native items
+
 Native item 2 (word lists) runs two checks in `tests/native.test.ts`: the name-like `WORD` set
 of `INFORMATION_SCHEMA.KEYWORDS` equals `grammar.lexicon.keywords`, and the words for which
 `CREATE TEMPORARY TABLE t (<word> INT)` fails equal `grammar.lexicon.reserved`.
+
+Native item 4, the acceptance oracle, runs over every corpus file and fixture. Each `schemas`
+file parses and executes. Each `rejected/out-of-scope/` file executes, and our parser rejects
+it. Each `rejected/invalid/` file fails on the server and in our parser.
+
+Native item 5, formatting fidelity, runs each `schemas` file and its `format(parse(…))` on fresh
+databases and compares their catalog snapshots. `tests/native/catalog.ts` adapts MySQL's
+snapshot to rows 26–29:
+
+- `STATISTICS` reads `IGNORED`, without `EXPRESSION` or `IS_VISIBLE`;
+- `CHECK_CONSTRAINTS` reads `TABLE_NAME` and `LEVEL`;
+- `TABLE_CONSTRAINTS` has no `ENFORCED`;
+- `COLUMN_DEFAULT` is compared as the server's text (quoted strings, `NULL` for a NULL default);
+- `VIEW_DEFINITION` is opaque text;
+- `TEMPORARY` tables are excluded.
+
+A check shows that the snapshot tells apart schemas that differ in any compared part, and that a
+temporary table leaves it unchanged.
 
 `tests/native.test.ts` checks against a real MariaDB 12.3.4 server
 ([ADR 0012, Decision 2](../../docs/adr-0012-mariadb-target.md)). `tests/native/server.ts` holds the
@@ -106,4 +155,4 @@ so a change of server behavior fails the run. On an external server, P18 does no
 account's authentication plugin, and P19 asserts only the four system databases. P13 compares the
 index names with those derived by `@uncutsql/mysql`'s exports (`toDatabaseSchema`, `supportIndexes`).
 P4 checks reserved-ness with `CREATE TEMPORARY TABLE`: it has the same grammar and runs in 0.1 s
-instead of 27 s. The native file takes about 40 s with a cached server.
+instead of 27 s. The native file (78 tests) takes about 53 s with a cached server.
