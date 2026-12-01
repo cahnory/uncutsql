@@ -18,10 +18,45 @@ export interface RebuildTableOperation {
   readonly after: CreateTable;
   readonly before: CreateTable;
   readonly indexesBefore?: readonly CreateIndex[];
+  /**
+   * Referenced tables rebuilt in the same closure (`referencedRebuild: "closure"`): the
+   * replacement references their temporary names, its own included.
+   */
+  readonly references?: readonly { readonly table: string; readonly temporaryName: string }[];
   readonly renames?: readonly { readonly source: string; readonly target: string }[];
   readonly table: TableIdentity;
   readonly temporaryName: string;
 }
+
+/** The replacement definition, referencing the closure's temporary names. */
+const replacementOf = (operation: RebuildTableOperation): CreateTable => {
+  const targets = new Map(
+    (operation.references ?? []).map((item) => [foldIdentifier(item.table), item.temporaryName]),
+  );
+  if (!targets.size) {
+    return operation.after;
+  }
+  const rename = <T extends { readonly table: string }>(clause: T): T => {
+    const target = targets.get(foldIdentifier(clause.table));
+    return target === undefined ? clause : { ...clause, table: target };
+  };
+  return {
+    ...operation.after,
+    columns: operation.after.columns.map((column) => ({
+      ...column,
+      constraints: column.constraints.map((constraint) =>
+        constraint._tag === "References"
+          ? { ...constraint, references: rename(constraint.references) }
+          : constraint,
+      ),
+    })),
+    tableConstraints: operation.after.tableConstraints.map((constraint) =>
+      constraint._tag === "ForeignKey"
+        ? { ...constraint, references: rename(constraint.references) }
+        : constraint,
+    ),
+  };
+};
 
 export const qualifiedTable = (table: TableIdentity) =>
   Effect.gen(function* () {
@@ -124,11 +159,26 @@ const autoincrement = (table: CreateTable) =>
     column.constraints.some((item) => item._tag === "PrimaryKey" && item.autoIncrement),
   );
 
+/** The phases of a rebuild: create and fill the replacement, drop the table, rename. */
+export interface RebuildSteps {
+  readonly copy: readonly string[];
+  readonly drop: string;
+  readonly rename: string;
+}
+
 /** `abortStatement` is the verb of the row-copy insert (a lowering profile field). */
 export const encodeRebuild = (
   operation: RebuildTableOperation,
   abortStatement: "INSERT OR ROLLBACK" | "INSERT" = "INSERT OR ROLLBACK",
 ): Effect.Effect<string, EncodeError> =>
+  Effect.map(rebuildSteps(operation, abortStatement), (steps) =>
+    [...steps.copy, steps.drop, steps.rename].join("\n"),
+  );
+
+export const rebuildSteps = (
+  operation: RebuildTableOperation,
+  abortStatement: "INSERT OR ROLLBACK" | "INSERT",
+): Effect.Effect<RebuildSteps, EncodeError> =>
   Effect.gen(function* () {
     const copy = rebuildCopy(operation.before, operation.after, operation.renames);
     if (typeof copy === "string") {
@@ -140,7 +190,7 @@ export const encodeRebuild = (
       name: operation.temporaryName,
     });
     const definition = yield* createTable.encode({
-      ...operation.after,
+      ...replacementOf(operation),
       ifNotExists: false,
       name: operation.temporaryName,
       schema: operation.table.schema,
@@ -161,9 +211,9 @@ export const encodeRebuild = (
         `INSERT INTO ${sequence} (name, seq) SELECT ${fresh}, seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE AND NOT EXISTS (SELECT 1 FROM ${sequence} WHERE name = ${fresh});`,
       );
     }
-    statements.push(
-      `DROP TABLE ${table};`,
-      `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,
-    );
-    return statements.join("\n");
+    return {
+      copy: statements,
+      drop: `DROP TABLE ${table};`,
+      rename: `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,
+    };
   });

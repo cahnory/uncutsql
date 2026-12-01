@@ -234,18 +234,59 @@ compares the default instance with scripts recorded before profiles existed
 |                     | `"main"`                         | The same tables in `main`, under names that avoid every table, view and index of both schemas (`_1`, `_2`… suffixes). Each is dropped in the same script.              |
 | `abortStatement`    | `"INSERT OR ROLLBACK"` (default) | The verb of the guard inserts (drop guards, preflight counts, `foreign_key_check` counts) and of the rebuild row copy. A failure rolls the transaction back.           |
 |                     | `"INSERT"`                       | `INSERT INTO` in the same places. A failure aborts the statement and leaves the transaction open; the executor rolls back. `sqlite_sequence` inserts are always plain. |
-| `referencedRebuild` | `"disableForeignKeys"` (only)    | Foreign keys are disabled around a rebuild by the envelope's pragmas.                                                                                                  |
+| `referencedRebuild` | `"disableForeignKeys"` (default) | Foreign keys are disabled around a rebuild by the envelope's pragmas.                                                                                                  |
+|                     | `"closure"`                      | Foreign keys stay on; referencing tables are rebuilt too (below). The transaction envelope is only `BEGIN`/`COMMIT`: no rebuild comment or pragma.                     |
 
-`sqliteLowering` throws a `TypeError` for a value outside these sets, and for `envelope: "none"`:
-nothing else disables foreign keys around a rebuild until `referencedRebuild: "closure"` exists
-(ADR 0016 slice 2). The internal `loweringOf` skips these checks; tests use it to show the
-`"none"` format.
+`sqliteLowering` throws a `TypeError` for a value outside these sets, and for `envelope: "none"`
+without `referencedRebuild: "closure"`: nothing else keeps foreign keys valid around a rebuild.
+The internal `loweringOf` skips these checks; tests use it to show the `"none"` format.
+
+#### Closure rebuild
+
+With `referencedRebuild: "closure"` (ADR 0016 Decision 2, fact D1-17), rebuilding a table also
+rebuilds every existing table whose desired definition references it, transitively. New tables
+are created as usual: they are empty and reference the final names. A closure table without
+changes of its own is rebuilt from its current definition. The plan holds one `RebuildTable`
+per closure table, ordered parents first, and each carries `references`: the closure tables it
+references (itself included) with their temporary names. The body writes the closure once, at
+the first rebuild's position:
+
+1. per table, parents first: `CREATE TABLE "main"."__uncutsql_rebuild…"` whose `REFERENCES`
+   name the replacements' temporary names, the row-copy insert and the `sqlite_sequence`
+   statements;
+2. `DROP TABLE` of every closure table, children first;
+3. `ALTER TABLE … RENAME TO` of every replacement, parents first. Each rename rewrites the
+   references of the other replacements to the final name.
+
+Guard, preflight, `foreign_key_check` and the drop and re-creation of the closure's indexes,
+triggers and views are those of a rebuild. One `-- WARNING:` line (code `TableCopy`) names each
+copied table: `Rebuilding copies every row of table ["main","child"].`
+
+Diagnostics (`MigrationPlanError`):
+
+- `ForeignKeyCycle` for each table on a cycle between distinct tables of the closure, counting
+  references of the previous and desired definitions (self-references are allowed). Copying
+  parents first would need deferred checks, which ADR 0016 does not adopt.
+- `UnsupportedRowCopy`, as for any rebuild, when a closure table's rows cannot be copied.
+
+`tests/closure-rebuild.test.ts` runs each case on `node:sqlite` with foreign keys on, in the
+transaction envelope and with `envelope: "none"` inside a caller transaction.
 
 ## Breaking changes
 
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Closure rebuild diagnostics and warning (DIA-12-3, additive)
+
+- `SqliteLoweringProfile.referencedRebuild` accepts `"closure"`.
+- `MigrationDiagnostic` code `ForeignKeyCycle`, used for drops, is also produced for a cycle in
+  a closure rebuild; `UnsupportedRowCopy` for a closure table that cannot be copied.
+- `MigrationWarning.code` gains `"TableCopy"`, produced only by the closure strategy.
+- `RebuildTableOperation` gains the optional `references` field.
+- `sqliteLowering({ envelope: "none" })` still throws without `referencedRebuild: "closure"`; the
+  message no longer says the strategy is unavailable.
 
 ### The language service implements the core contract (DIA-09)
 

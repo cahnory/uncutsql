@@ -17,7 +17,13 @@ import { grammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema } from "./indexes.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
-import { encodeRebuild, qualifiedTable as qualified, rebuildCopy, sqlString } from "./rebuild.ts";
+import {
+  encodeRebuild,
+  qualifiedTable as qualified,
+  rebuildCopy,
+  rebuildSteps,
+  sqlString,
+} from "./rebuild.ts";
 import type { RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
@@ -76,7 +82,8 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 }
 
 export interface MigrationWarning {
-  readonly code: "TableDataLoss" | "ColumnDataLoss";
+  /** `TableCopy` names a table whose rows a `"closure"` rebuild copies. */
+  readonly code: "TableDataLoss" | "ColumnDataLoss" | "TableCopy";
   readonly message: string;
   readonly table: TableIdentity;
 }
@@ -161,8 +168,12 @@ export interface SqliteLoweringProfile {
    * rebuilds. `"none"` writes only the warning lines and the body; the executor owns atomicity.
    */
   readonly envelope: "transaction" | "none";
-  /** How a rebuild keeps referencing tables valid: foreign keys are disabled around it. */
-  readonly referencedRebuild: "disableForeignKeys";
+  /**
+   * How a rebuild keeps referencing tables valid. `"disableForeignKeys"`: the envelope disables
+   * foreign keys around it. `"closure"`: every table that references a rebuilt table, transitively,
+   * is rebuilt with it through temporary names, with foreign keys enabled.
+   */
+  readonly referencedRebuild: "disableForeignKeys" | "closure";
   /** The schema of the scratch tables (`__uncutsql_migration_guard`, `__uncutsql_drop_guard`). */
   readonly scratchSchema: "temp" | "main";
 }
@@ -189,7 +200,7 @@ export const sqliteLoweringProfile: SqliteLoweringProfile = {
 const allowed: { readonly [K in keyof SqliteLoweringProfile]: readonly string[] } = {
   abortStatement: ["INSERT OR ROLLBACK", "INSERT"],
   envelope: ["transaction", "none"],
-  referencedRebuild: ["disableForeignKeys"],
+  referencedRebuild: ["disableForeignKeys", "closure"],
   scratchSchema: ["temp", "main"],
 };
 
@@ -203,8 +214,8 @@ export const loweringOf = (profile: SqliteLoweringProfile): SqliteLowering => ({
 /**
  * The lowering of a profile: each field given replaces the default of `sqliteLoweringProfile`.
  * The exported `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Throws a
- * `TypeError` for an unknown field value, and for `envelope: "none"`, which needs a rebuild
- * strategy that keeps foreign keys enabled.
+ * `TypeError` for an unknown field value, and for `envelope: "none"` without
+ * `referencedRebuild: "closure"`, the rebuild strategy that keeps foreign keys enabled.
  */
 export const sqliteLowering = (profile: Partial<SqliteLoweringProfile> = {}): SqliteLowering => {
   const complete = { ...sqliteLoweringProfile, ...profile };
@@ -213,12 +224,107 @@ export const sqliteLowering = (profile: Partial<SqliteLoweringProfile> = {}): Sq
       throw new TypeError(`Unknown SQLite lowering ${key}: ${JSON.stringify(complete[key])}`);
     }
   }
-  if (complete.envelope === "none") {
+  if (complete.envelope === "none" && complete.referencedRebuild !== "closure") {
     throw new TypeError(
-      'SQLite lowering envelope "none" requires referencedRebuild "closure", which is not available yet: without the envelope, nothing disables foreign keys around a rebuild',
+      'SQLite lowering envelope "none" requires referencedRebuild "closure": without the envelope, nothing disables foreign keys around a rebuild',
     );
   }
   return loweringOf(complete);
+};
+
+/**
+ * Orders the rebuilds of a closure parents first, in the slots they occupy, and points each
+ * replacement at the temporary names of the closure tables it references. A table referenced in
+ * the previous or the desired definition is a parent; the previous names follow table renames.
+ * Distinct tables in a cycle give `ForeignKeyCycle`. Each copied table gets a `TableCopy` warning.
+ */
+const orderClosure = (
+  operations: MigrationOperation[],
+  renamed: ReadonlyMap<string, string>,
+  diagnostics: MigrationDiagnostic[],
+  warnings: MigrationWarning[],
+) => {
+  const rebuilds = operations.filter((operation) => operation._tag === "RebuildTable");
+  const keyOf = (operation: RebuildTableOperation) => tableKey(operation.table);
+  const temporary = new Map(rebuilds.map((operation) => [keyOf(operation), operation]));
+  const parents = new Map(
+    rebuilds.map((operation) => {
+      const previous = references(operation.before).map((reference) => {
+        const target = renamed.get(tableKey(reference));
+        return tableKey(
+          target === undefined ? reference : { ...reference, name: foldIdentifier(target) },
+        );
+      });
+      const keys = [...references(operation.after).map(tableKey), ...previous];
+      return [
+        keyOf(operation),
+        new Set(keys.filter((key) => key !== keyOf(operation) && temporary.has(key))),
+      ] as const;
+    }),
+  );
+  const ordered: RebuildTableOperation[] = [];
+  let remaining = rebuilds;
+  for (;;) {
+    const next = remaining.find(
+      (operation) =>
+        ![...parents.get(keyOf(operation))!].some((parent) =>
+          remaining.some((other) => keyOf(other) === parent),
+        ),
+    );
+    if (!next) {
+      break;
+    }
+    ordered.push(next);
+    remaining = remaining.filter((operation) => operation !== next);
+  }
+  if (remaining.length) {
+    // Keep the tables on a cycle: strip those that no remaining table references.
+    let cyclic = remaining;
+    for (;;) {
+      const next = cyclic.filter((operation) =>
+        cyclic.some((other) => parents.get(keyOf(other))!.has(keyOf(operation))),
+      );
+      if (next.length === cyclic.length) {
+        break;
+      }
+      cyclic = next;
+    }
+    for (const operation of cyclic) {
+      diagnostics.push({
+        code: "ForeignKeyCycle",
+        message:
+          'Rebuilding tables that reference each other in a cycle is not supported with referencedRebuild "closure"',
+        table: operation.table,
+      });
+    }
+    return;
+  }
+  let slot = 0;
+  operations.forEach((operation, index) => {
+    if (operation._tag !== "RebuildTable") {
+      return;
+    }
+    const next = ordered[slot++]!;
+    const targets = new Map(
+      references(next.after).flatMap((reference) => {
+        const parent = temporary.get(tableKey(reference));
+        return parent ? [[reference.name, parent.temporaryName] as const] : [];
+      }),
+    );
+    operations[index] = {
+      ...next,
+      ...(targets.size
+        ? {
+            references: [...targets].map(([table, temporaryName]) => ({ table, temporaryName })),
+          }
+        : {}),
+    };
+    warnings.push({
+      code: "TableCopy",
+      message: `Rebuilding copies every row of table ${tableKey(next.table)}.`,
+      table: next.table,
+    });
+  });
 };
 
 const lowerMigrationOf = (
@@ -349,6 +455,52 @@ const lowerMigrationOf = (
         });
       }
     }
+    const rebuildNeeded = (
+      change: Extract<(typeof changes)[number], { _tag: "AlterTable" | "RenameTable" }>,
+    ) =>
+      change.changes.some(
+        (item) =>
+          (item._tag !== "ColumnAdded" && !item._tag.startsWith("Index")) ||
+          (item._tag === "ColumnAdded" && unsupportedColumn(item.column) !== undefined),
+      ) ||
+      change.before.columns.some(
+        (column, index) =>
+          foldIdentifier(column.name) !== foldIdentifier(change.after.columns[index]?.name ?? ""),
+      );
+    const closure = profile.referencedRebuild === "closure";
+    // With "closure", every table that references a rebuilt table, transitively, is rebuilt too.
+    // New tables are empty and keep referencing the final names.
+    const closureKeys = new Set<string>();
+    if (closure) {
+      for (const change of changes) {
+        if (
+          (change._tag === "AlterTable" || change._tag === "RenameTable") &&
+          rebuildNeeded(change)
+        ) {
+          closureKeys.add(tableKey(change.table));
+        }
+      }
+      const created = new Set(
+        changes.flatMap((change) =>
+          change._tag === "CreateTable" ? [tableKey(change.table)] : [],
+        ),
+      );
+      let grown = closureKeys.size > 0;
+      while (grown) {
+        grown = false;
+        for (const table of after) {
+          const key = tableKey(tableIdentity(table));
+          if (
+            !closureKeys.has(key) &&
+            !created.has(key) &&
+            references(table).some((reference) => closureKeys.has(tableKey(reference)))
+          ) {
+            closureKeys.add(key);
+            grown = true;
+          }
+        }
+      }
+    }
     for (const change of changes) {
       if (change._tag === "CreateTable") {
         // Make placement explicit; never conceal baseline drift with IF NOT EXISTS.
@@ -362,17 +514,8 @@ const lowerMigrationOf = (
           },
         });
       } else if (change._tag === "AlterTable" || change._tag === "RenameTable") {
-        const rebuild =
-          change.changes.some(
-            (item) => item._tag !== "ColumnAdded" && !item._tag.startsWith("Index"),
-          ) ||
-          change.before.columns.some(
-            (column, index) =>
-              foldIdentifier(column.name) !==
-              foldIdentifier(change.after.columns[index]?.name ?? ""),
-          );
         const additions = change.changes.filter((item) => item._tag === "ColumnAdded");
-        if (rebuild || additions.some((item) => unsupportedColumn(item.column))) {
+        if (rebuildNeeded(change) || closureKeys.has(tableKey(change.table))) {
           const renames = change.changes
             .filter((item) => item._tag === "ColumnRenamed")
             .map((item) => ({ source: item.before.name, target: item.after.name }));
@@ -405,8 +548,55 @@ const lowerMigrationOf = (
         }
       }
     }
+    // Closure tables without a change of their own are rebuilt from their current definition.
+    const unchanged: TableIdentity[] = [];
+    if (closure) {
+      const changed = new Set(
+        changes.flatMap((change) =>
+          change._tag === "AlterTable" || change._tag === "RenameTable"
+            ? [tableKey(change.table)]
+            : [],
+        ),
+      );
+      for (const table of after) {
+        const identity = tableIdentity(table);
+        const key = tableKey(identity);
+        const previous = before.find((item) => tableKey(tableIdentity(item)) === key);
+        if (!closureKeys.has(key) || changed.has(key) || !previous) {
+          continue;
+        }
+        const copy = rebuildCopy(previous, table);
+        if (typeof copy === "string") {
+          diagnostics.push({ code: "UnsupportedRowCopy", message: copy, table: identity });
+          continue;
+        }
+        unchanged.push(identity);
+        operations.push({
+          _tag: "RebuildTable",
+          after: table,
+          before: previous,
+          indexesBefore: indexesFor(beforeIndexes, identity),
+          table: identity,
+          temporaryName: allocate(identity.schema, "__uncutsql_rebuild"),
+        });
+      }
+      orderClosure(operations, renamed, diagnostics, warnings);
+    }
     const indexDrops = new Map<string, Extract<MigrationOperation, { _tag: "DropIndex" }>>();
     const indexCreates = new Map<string, Extract<MigrationOperation, { _tag: "CreateIndex" }>>();
+    for (const table of unchanged) {
+      for (const index of indexesFor(beforeIndexes, table)) {
+        const identity = { name: foldIdentifier(index.name), schema: table.schema };
+        indexDrops.set(tableKey(identity), { _tag: "DropIndex", index: identity, table });
+      }
+      for (const index of indexesFor(afterIndexes, table)) {
+        indexCreates.set(tableKey({ name: foldIdentifier(index.name), schema: table.schema }), {
+          _tag: "CreateIndex",
+          definition: { ...index, ifNotExists: false },
+          table,
+        });
+      }
+    }
     const rebuilt = new Set(
       operations
         .filter((operation) => operation._tag === "RebuildTable")
@@ -558,7 +748,20 @@ const encodeMigrationOf = (
   Effect.gen(function* () {
     const abort = profile.abortStatement;
     const enveloped = profile.envelope === "transaction";
-    const statements = yield* Effect.forEach(plan.operations, (operation) =>
+    const closure = profile.referencedRebuild === "closure";
+    const rebuilds = plan.operations.filter((operation) => operation._tag === "RebuildTable");
+    // A closure is written once, at its first rebuild: every replacement is created and filled
+    // parents first, the tables are dropped children first, and the replacements renamed
+    // parents first.
+    const closureSteps = closure
+      ? yield* Effect.forEach(rebuilds, (operation) => rebuildSteps(operation, abort))
+      : [];
+    const closureScript = [
+      ...closureSteps.flatMap((steps) => steps.copy),
+      ...closureSteps.map((steps) => steps.drop).reverse(),
+      ...closureSteps.map((steps) => steps.rename),
+    ].join("\n");
+    const written = yield* Effect.forEach(plan.operations, (operation) =>
       Effect.gen(function* () {
         switch (operation._tag) {
           case "CheckDrop": {
@@ -592,6 +795,9 @@ const encodeMigrationOf = (
           case "DropIndex":
             return `DROP INDEX ${yield* qualified(operation.index)};`;
           case "RebuildTable":
+            if (closure) {
+              return operation === rebuilds[0] ? closureScript : "";
+            }
             return yield* encodeRebuild(operation, abort);
           case "CreateTable":
             return yield* createTable.encode(operation.definition);
@@ -613,13 +819,13 @@ const encodeMigrationOf = (
         }
       }),
     );
+    const statements = closure ? written.filter((statement) => statement !== "") : written;
     if (!statements.length) {
       return "";
     }
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]/g, " ")}`,
     );
-    const rebuilds = plan.operations.filter((operation) => operation._tag === "RebuildTable");
     const begin = plan.operations.some((operation) => operation._tag === "CheckDrop")
       ? "BEGIN IMMEDIATE;"
       : "BEGIN;";
@@ -712,13 +918,18 @@ const encodeMigrationOf = (
           `${abort} INTO ${guard} SELECT count(*) FROM pragma_foreign_key_check(NULL, ${name});`,
       ),
     );
+    const body = [createGuard, ...preflight, ...statements, ...checks, `DROP TABLE ${guard};`];
+    if (closure) {
+      // Foreign keys stay enabled: the envelope is only the transaction.
+      return script([begin], body, ["COMMIT;"]);
+    }
     return script(
       [
         "-- Rebuild: run outside a transaction; stop on error, roll back and restore foreign_keys=ON.",
         "PRAGMA foreign_keys=OFF;",
         begin,
       ],
-      [createGuard, ...preflight, ...statements, ...checks, `DROP TABLE ${guard};`],
+      body,
       ["COMMIT;", "PRAGMA foreign_keys=ON;"],
     );
   });
