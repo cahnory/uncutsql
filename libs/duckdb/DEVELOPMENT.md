@@ -27,7 +27,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 4. DIA-14-5, type names, nested types included, the first `duckdbGrammar()` assembly and
       the `DuckdbDataType` conversion; probes P8 and P16. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-5-type-names-and-the-first-grammar-assembly).
-- [ ] 5. DIA-14-6, expressions.
+- [x] 5. DIA-14-6, expressions over a precedence member record, tied once in
+      `duckdbGrammar()`; probe P11. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-6-expressions).
 - [ ] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar conformance.
 - [ ] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types.
 - [ ] 8. DIA-14-9, indexes.
@@ -100,6 +102,36 @@ and are not on this checklist.
   `name`, and anything `typeNameProblem` refuses. `formatDataType` writes the canonical spelling
   through the default grammar.
 
+## Expressions
+
+- **Assembly.** `assembleDuckdbGrammar(rules)` (`duckdbGrammar()` passes `duckdbGrammarRules`)
+  ties two knots once: `typeName` and `expression`, each a `lazy` reference. `CAST`, `::` and
+  typed literals receive the type codec as a parameter; types never contain expressions. The
+  subquery members come from `rejectedSubqueries` (`EXISTS (`, `SELECT`, `WITH`, `FROM`,
+  `TABLE`, `VALUES (`, `PIVOT`, `UNPIVOT`), tried before every other primary form.
+- **Family** (`src/codecs/expression/expression-family.ts`). Precedence climbing over a frozen
+  member record keyed by node tag, with one codec per level through `memoizeByPrecedence`.
+  Every operand codec is requested while the record is built. A member's `admitted` level keeps
+  a prefix form out of tighter positions: `NOT` starts an operand only where the position admits
+  level 7 (`a = NOT b`, never `a || NOT b`).
+- **Precedence** (`precedence.ts`). ADR 0013's twelve levels, confirmed by P11. Each infix step
+  has a `left` limit and a `result` level, which encode what P11 found: comparisons and
+  `IS DISTINCT FROM` never chain, `IN` chains (`inChain` 6.5) and `LIKE`/`BETWEEN` do not,
+  and `IS NULL` counts as `isNullChain` (8.5). A looser left operand is a committed
+  "parentheses" error, never another grouping. DuckDB reads `a IS NULL = b`; the codec refuses
+  it rather than guess. The encoder parenthesizes a node whose level is looser than its position.
+- **AST** (`types.ts`). `ColumnReference.path` keeps every dotted part uninterpreted.
+  `CastExpression.syntax` keeps `CAST` or `::`. `==` decodes as `=` and `!=` as `<>`.
+  `TypedLiteral.type` is a type-name value (`timestamptz` writes `TIMESTAMP WITH TIME ZONE`).
+- **Names.** The first path part is a `columnId`, the others labels. A function name is any
+  non-reserved word or a quoted name; a quoted keyword before `(` is a committed error, since
+  `"coalesce"(…)` is a catalog lookup that fails. `CURRENT_DATE` and the other keyword functions
+  are not DuckDB keywords: the bare word is the function unless `(` or `.` follows, and a
+  one-part reference with that name is written quoted.
+- **Refusals.** Each out-of-scope form of Decision 4 is a committed error naming it. The lexer
+  names `:=` (named arguments, `struct_pack`), `->` and the other rejected operators before any
+  member sees them. `f(x).a` and `a[1].b` are refused ("write ['field']").
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
@@ -110,15 +142,22 @@ and are not on this checklist.
 - `tests/type-name.test.ts`: every alias, the DECIMAL defaults and bounds, refused `VARCHAR(n)`,
   suffix order, STRUCT/MAP/UNION/ENUM, deep nesting, folded duplicates, every out-of-scope type,
   round trips, the assembly's freezing and independence, and the model conversion both ways.
+- `tests/expression.test.ts`: every in-scope form, grouping on decode, parentheses on encode only
+  where the table needs them, the refused chains, every out-of-scope form (committed) and
+  malformed nodes on encode.
+- `tests/grammar.test.ts`: the assembly is frozen and independent per call, the member record is
+  frozen with the subquery rejections first, and a round trip runs no factory and requests no
+  operand codec.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports
-  (`duckdbGrammar`, `grammar`, `typeName`) and the absence of a `dialect` export.
+  (`duckdbGrammar`, `expression`, `grammar`, `typeName`), the absence of a `dialect` export, and
+  no import of another dialect package.
 - `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
   `preserve_case`, `enable_legacy_parser` is false or absent), native item 2
   (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), a check that instances are not
-  shared, probes P1–P6, P8, P13, P15 and P16 (`tests/native/probes.ts`; P8 compares
-  `duckdb_columns().data_type` with the codec's spelling for 34 types), and the configuration
-  paths.
+  shared, probes P1–P6, P8, P11, P13, P15 and P16 (`tests/native/probes.ts`; P8 compares
+  `duckdb_columns().data_type` with the codec's spelling for 34 types; P11 evaluates each adjacent
+  precedence pair in both groupings and 13 chaining cases), and the configuration paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

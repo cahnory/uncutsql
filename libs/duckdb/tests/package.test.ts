@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -44,9 +44,27 @@ test("no other package, driver or DuckDB client is declared in any dependency fi
   }
 });
 
-test("the root entry point exports the grammar and its type name, and no dialect record yet", async () => {
+test("no source or test file imports another dialect package", () => {
+  for (const directory of ["../src/", "../tests/"]) {
+    const root = new URL(directory, import.meta.url);
+    for (const file of readdirSync(root, { encoding: "utf8", recursive: true })) {
+      if (!file.endsWith(".ts")) {
+        continue;
+      }
+      const source = readFileSync(new URL(file, root), "utf8");
+      assert.doesNotMatch(source, /from "@uncutsql\/(mysql|postgresql|sqlite)/, file);
+    }
+  }
+});
+
+test("the root entry point exports the grammar, its type name and expression, and no dialect record yet", async () => {
   const root = await import("@uncutsql/duckdb");
-  assert.deepEqual(Object.keys(root).sort(), ["duckdbGrammar", "grammar", "typeName"]);
+  assert.deepEqual(Object.keys(root).sort(), [
+    "duckdbGrammar",
+    "expression",
+    "grammar",
+    "typeName",
+  ]);
   assert.equal("dialect" in root, false);
 });
 

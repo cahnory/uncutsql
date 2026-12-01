@@ -1836,3 +1836,47 @@ P8 gave an ADR 0013 revision note (2026-12-01): `LIST(T)` is server-invalid, `''
 | `src/codecs/type-name.ts` alone (recursive AST, codec and lexical) |          9,222 | 5,025 |     0.22 s |
 
 The recursive AST and its codec add 2,328 instantiations over the lexical layer, and the package grows by 3,002. That is far below the 46,584 threshold (twice MySQL's 23,292 at DIA-10-4). The AST is already stated as interfaces (`TypeName` is a union of eight), so no fallback was needed. The single-file measurements use a temporary tsconfig that extends `tsconfig.node.json` with only that file in `files`.
+
+### DIA-14-6: expressions
+
+**Files.** `src/codecs/expression/` (`precedence.ts`, `types.ts`, `members.ts`, `expression-family.ts`, `syntax.ts`, `primaries.ts`, `operators.ts`, `duckdb-members.ts`) and `src/grammar.ts`. `assembleDuckdbGrammar(duckdbGrammarRules)` ties the type-name and expression knots once with `lazy` and returns a frozen `{ expression, lexical, lexicon, typeName }`; `expression` and the AST types are exported from `.`. The structure mirrors `libs/mysql` (member record keyed by node tag, `memoizeByPrecedence`, `rejectedSubqueries`) without importing it.
+
+**P11.** Each adjacent pair evaluated natively in its two groupings; the unparenthesized source equals the table's grouping in every case, so the ADR 0013 order stands.
+
+| Pair           | Source                       | Table grouping | Other grouping                     |
+| -------------- | ---------------------------- | -------------- | ---------------------------------- |
+| `[ ]` / `::`   | `[1, 2][1]::VARCHAR`         | `1`            | `[` (cast first)                   |
+| `::` / unary - | `-128::TINYINT`              | out of range   | `-128`                             |
+| unary - / `*`  | `- 64::TINYINT * 2::TINYINT` | `-128`         | INT8 overflow                      |
+| `*` / `+`      | `1 + 2 * 3`                  | `7`            | `9`                                |
+| `+` / `\|\|`   | `1 + 2 \|\| 3`               | `33`           | binder error `+(INTEGER, VARCHAR)` |
+| `\|\|` / LIKE  | `'a' \|\| 'b' LIKE 'ab'`     | `true`         | `afalse`                           |
+| BETWEEN / `=`  | `0 BETWEEN 0 AND 1 = 0`      | `false`        | `true`                             |
+| `=` / IS       | `0 = NULL IS NULL`           | `true`         | `false`                            |
+| IS / NOT       | `NOT NULL IS NULL`           | `false`        | `true`                             |
+| NOT / AND      | `NOT false AND false`        | `false`        | `true`                             |
+| AND / OR       | `true OR true AND false`     | `true`         | `false`                            |
+
+Chaining, recorded as `chainingCases` (13 cases):
+
+- `1 = 1 = true` and `1 IS DISTINCT FROM 2 IS DISTINCT FROM true` fail with "Chained comparisons are not supported".
+- `1 IN (1) IN (true)` and `1 IN (1) BETWEEN false AND true` are read; `'a' LIKE 'a' LIKE …`, `… BETWEEN … BETWEEN …` and `'a' LIKE 'a' IN (…)` are syntax errors, and so is `1 IN (1) || 'a'`.
+- `NOT` starts a comparison operand (`1 = NOT 1 = 1` is `1 = NOT (1 = 1)`), never a `||` operand, a LIKE pattern or a BETWEEN bound.
+- `1 IS NULL = false` and `1 IS NULL + 1` are read as `(1 IS NULL) …`.
+
+The codec encodes these as data, not machinery: each infix step has a `left` limit and a `result` level (`inChain` 6.5 for `IN`, `isNullChain` 8.5 for `IS NULL`), and `NOT` has an `admitted` level of 7. It refuses every form DuckDB refuses, and also `IS NULL` followed by a comparison or an arithmetic operator, asking for parentheses instead of guessing. No pair differs from the table; the ADR gained a revision note for the chaining rules.
+
+**Rejected variants.**
+
+- One cast node written always as `CAST(…)`: simpler, but it would drop the `::` level from the encoder. `CastExpression.syntax` keeps the form.
+- Detecting `:=` and `->` in a rejection member: the lexer rejects them first, with a message naming the operator, wherever a token is attempted after a name.
+
+**Tests.** `tests/expression.test.ts` (14 tests), `tests/grammar.test.ts` (3) and native P11. The package has 111 tests, all passing.
+
+**Type cost.**
+
+| Measurement                   | Instantiations |  Types | Check time |
+| ----------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests) |         18,897 | 12,997 |     0.35 s |
+
+The expression slice adds 7,087 instantiations over DIA-14-5 (11,810).

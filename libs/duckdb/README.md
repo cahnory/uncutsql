@@ -60,6 +60,36 @@ canonical upper-case spelling, which is the spelling DuckDB reports in
 **Not supported yet:** `TUPLE`, `VARIANT`, `BIT`/`BITSTRING`, `BIGNUM`, `TIME WITH TIME ZONE`
 (`TIMETZ`), `TIMESTAMP_S`/`_MS`/`_NS`, `JSON`, `GEOMETRY` and named types from `CREATE TYPE`.
 
+## Expressions
+
+The `expression` codec (and `duckdbGrammar().expression`) reads the expressions that defaults,
+`CHECK`, generated columns, index terms and views will use:
+
+- literals: numbers, `'…'`, `TRUE`, `FALSE`, `NULL`, and `DATE`, `TIME`, `TIMESTAMP` and
+  `TIMESTAMPTZ '…'`;
+- nested values: `[e, …]`, `{'key': e, …}` (keys are string literals, distinct ignoring case)
+  and `MAP {k: v, …}`;
+- names as dotted paths (`col`, `t.col`, `t.col.field`) and subscripts `e[i]`;
+- calls `f(…)`, `count(*)`, `f(DISTINCT …)`, and `CURRENT_DATE`, `CURRENT_TIME`,
+  `CURRENT_TIMESTAMP`, `LOCALTIME` and `LOCALTIMESTAMP`;
+- `CAST(e AS type)` and `e::type`, over the column types above;
+- the operators `-` `+` (unary), `*` `/` `//` `%`, `+` `-`, `||`, `=` `==` `<>` `!=` `<` `<=`
+  `>` `>=`, `NOT`, `AND` and `OR`;
+- `IS [NOT] NULL`, `IS [NOT] DISTINCT FROM`, `[NOT] IN (…)`, `[NOT] LIKE`/`ILIKE … [ESCAPE …]`,
+  `[NOT] BETWEEN … AND …`, simple and searched `CASE`, and parentheses.
+
+Formatting writes keywords in upper case, `=` for `==` and `<>` for `!=`, and parentheses only
+where DuckDB's precedence needs them. DuckDB refuses `a = b = c`, `a LIKE b LIKE c` and
+`a IS DISTINCT FROM b IS DISTINCT FROM c`, and so does the codec, asking for parentheses. It also
+asks for them in `a IS NULL = b`, which DuckDB reads as `(a IS NULL) = b`.
+
+**Not supported yet**, each rejected with a message naming it: subqueries and `EXISTS`,
+`TRY_CAST`, slices `e[a:b]`, method calls (`x.len()`) and field access after a call or subscript
+(write `['field']`), lambdas and list comprehensions, named arguments (`:=`), `row(…)` and
+tuples, `ARRAY[…]`, `COLLATE`, `INTERVAL` literals, `SIMILAR TO`, `GLOB`, `ISNULL`/`NOTNULL`,
+`IS TRUE`/`IS FALSE`, `COLUMNS(…)`, `*` modifiers, window functions, `FILTER`, an empty `{}` and
+struct keys that are not string literals.
+
 ## Lexical rules
 
 - **Names keep their spelling.** `MyTable` stays `MyTable`; nothing is folded to lower case.

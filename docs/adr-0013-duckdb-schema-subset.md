@@ -480,6 +480,13 @@ type DuckdbDataType =
 - **`ENUM` values.** "Non-empty" applies to the list: the server rejects `ENUM()` and accepts the value `''`, so the codec does too. Duplicate values compare case-sensitively (`ENUM('a', 'A')` is valid).
 - **Field and tag names.** `data_type` quotes every keyword, unreserved ones included (`"key"`, `"name"`). Bare, it reads any keyword except reserved ones. The type-name codec writes field and tag names that way, rather than with the column-name rule.
 
+**Revision note (2026-12-01, DIA-14-6).** P11 confirms the order of Decision 4's precedence table for every adjacent pair, so the table is unchanged. It also finds chaining rules that the order does not express; the codec records them as data in each infix step. The results are in [docs/dialects-poc.md](dialects-poc.md#dia-14-6-expressions).
+
+- Comparisons and `IS DISTINCT FROM` never chain ("Chained comparisons are not supported").
+- At level 7 only `IN` chains, and no tighter operator may follow an `IN`.
+- `NOT` starts a comparison operand but no tighter one.
+- DuckDB reads `a IS NULL = b` as `(a IS NULL) = b`. The codec refuses it and asks for parentheses.
+
 The snapshot is test code, not `src`, because live introspection belongs to the driver (ADR 0009 Decision 7).
 
 ## Decision 8 — Conformance and type cost

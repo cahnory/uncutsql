@@ -3,9 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { typeName } from "../src/index.ts";
+import { document } from "@uncutsql/codec";
+
+import { expression, typeName } from "../src/index.ts";
 import {
   columnNameKeywords,
   reservedKeywords,
@@ -23,10 +25,12 @@ import {
 import type { BindingsLoader } from "./native/engine.ts";
 import type { Case } from "./native/probes.ts";
 import {
+  chainingCases,
   commentCases,
   dataTypeProbe,
   dataTypeSources,
   defaultAutoloadProbe,
+  evaluate,
   expectedDefaultAutoload,
   expectedKeywordCounts,
   expectedSettings,
@@ -38,6 +42,7 @@ import {
   nestedTypeCases,
   outcome,
   outcomes,
+  precedencePairs,
   quotingCases,
   rows,
   settingsProbe,
@@ -154,6 +159,44 @@ native(
       return Effect.runSync(typeName.encode(decoded.value));
     });
     assert.deepEqual(observed, canonical);
+  },
+);
+
+native(
+  "P11: every adjacent precedence pair groups as the table says, and the codec agrees",
+  async () => {
+    const codec = document(expression);
+    const parse = (source: string) => Effect.runSync(codec.decode(source));
+    await engine.withInstance(async (connection) => {
+      for (const pair of precedencePairs) {
+        const observed = {
+          other: await evaluate(connection, pair.other),
+          source: await evaluate(connection, pair.source),
+          table: await evaluate(connection, pair.table),
+        };
+        assert.deepEqual(
+          observed,
+          { other: pair.otherValue, source: pair.value, table: pair.value },
+          pair.pair,
+        );
+        assert.notEqual(pair.value, pair.otherValue, pair.pair);
+        // The codec groups the source as the table does, and its formatting keeps the value.
+        const value = parse(pair.source);
+        assert.deepEqual(value, parse(pair.table), pair.pair);
+        assert.notDeepEqual(value, parse(pair.other), pair.pair);
+        const formatted = Effect.runSync(codec.encode(value));
+        assert.equal(await evaluate(connection, formatted), pair.value, formatted);
+      }
+      for (const [source, expected, ours] of chainingCases) {
+        assert.equal(await evaluate(connection, source), expected, source);
+        const decoded = Effect.runSync(Effect.result(codec.decode(source)));
+        assert.equal(Result.isSuccess(decoded), ours, source);
+        if (Result.isSuccess(decoded)) {
+          const formatted = Effect.runSync(codec.encode(decoded.success));
+          assert.equal(await evaluate(connection, formatted), expected, formatted);
+        }
+      }
+    });
   },
 );
 

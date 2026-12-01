@@ -1,7 +1,7 @@
-// Native probes P1–P6, P8, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
+// Native probes P1–P6, P8, P11, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
 // observation as plain data, which `tests/native.test.ts` compares with the expected value
 // recorded here, so an engine change fails the test. The results are recorded in
-// docs/dialects-poc.md (DIA-14-3 and DIA-14-5).
+// docs/dialects-poc.md (DIA-14-3, DIA-14-5 and DIA-14-6).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -318,3 +318,154 @@ export const foldedNameCases: readonly Case[] = [
   ],
   ["CREATE TABLE n (x STRUCT(a STRUCT(a INTEGER)))", "ok"],
 ];
+
+// ---------------------------------------------------------------------------
+// P11: each adjacent pair of the precedence table. `source` is evaluated with the grouping the
+// table gives (`table`) and the other one (`other`); the two values differ, and the source's value
+// must be the table's. Subscripts and casts are both postfix, so their "other" grouping applies
+// the cast first.
+
+/** One adjacent pair of levels, tighter first. */
+export interface PrecedencePair {
+  readonly other: string;
+  readonly otherValue: string;
+  readonly pair: string;
+  readonly source: string;
+  readonly table: string;
+  readonly value: string;
+}
+
+export const precedencePairs: readonly PrecedencePair[] = [
+  {
+    other: "([1, 2]::VARCHAR)[1]",
+    otherValue: "[",
+    pair: "[ ] / ::",
+    source: "[1, 2][1]::VARCHAR",
+    table: "([1, 2][1])::VARCHAR",
+    value: "1",
+  },
+  {
+    other: "(-128)::TINYINT",
+    otherValue: "-128",
+    pair: ":: / unary -",
+    source: "-128::TINYINT",
+    table: "-(128::TINYINT)",
+    value:
+      "error Conversion Error: Type INT32 with value 128 can't be cast because the value is out of range for the destination type INT8",
+  },
+  {
+    other: "-(64::TINYINT * 2::TINYINT)",
+    otherValue: "error Out of Range Error: Overflow in multiplication of INT8 (64 * 2)!",
+    pair: "unary - / *",
+    source: "- 64::TINYINT * 2::TINYINT",
+    table: "(-64::TINYINT) * 2::TINYINT",
+    value: "-128",
+  },
+  {
+    other: "(1 + 2) * 3",
+    otherValue: "9",
+    pair: "* / +",
+    source: "1 + 2 * 3",
+    table: "1 + (2 * 3)",
+    value: "7",
+  },
+  {
+    other: "1 + (2 || 3)",
+    otherValue:
+      "error Binder Error: No function matches the given name and argument types '+(INTEGER_LITERAL, VARCHAR)'. You might need to add explicit type casts.",
+    pair: "+ / ||",
+    source: "1 + 2 || 3",
+    table: "(1 + 2) || 3",
+    value: "33",
+  },
+  {
+    other: "'a' || ('b' LIKE 'ab')",
+    otherValue: "afalse",
+    pair: "|| / LIKE",
+    source: "'a' || 'b' LIKE 'ab'",
+    table: "('a' || 'b') LIKE 'ab'",
+    value: "true",
+  },
+  {
+    other: "0 BETWEEN 0 AND (1 = 0)",
+    otherValue: "true",
+    pair: "BETWEEN / =",
+    source: "0 BETWEEN 0 AND 1 = 0",
+    table: "(0 BETWEEN 0 AND 1) = 0",
+    value: "false",
+  },
+  {
+    other: "0 = (NULL IS NULL)",
+    otherValue: "false",
+    pair: "= / IS",
+    source: "0 = NULL IS NULL",
+    table: "(0 = NULL) IS NULL",
+    value: "true",
+  },
+  {
+    other: "(NOT NULL) IS NULL",
+    otherValue: "true",
+    pair: "IS / NOT",
+    source: "NOT NULL IS NULL",
+    table: "NOT (NULL IS NULL)",
+    value: "false",
+  },
+  {
+    other: "NOT (false AND false)",
+    otherValue: "true",
+    pair: "NOT / AND",
+    source: "NOT false AND false",
+    table: "(NOT false) AND false",
+    value: "false",
+  },
+  {
+    other: "(true OR true) AND false",
+    otherValue: "false",
+    pair: "AND / OR",
+    source: "true OR true AND false",
+    table: "true OR (true AND false)",
+    value: "true",
+  },
+];
+
+/**
+ * What DuckDB chains beyond the order: comparisons never chain, `IN` chains and nothing else at
+ * its level does, nothing tighter follows an `IN`, and `NOT` starts a comparison operand only.
+ * `ours` says whether the expression codec reads the expression: it refuses every form DuckDB
+ * refuses, and `IS NULL` followed by `=`, which DuckDB reads, so that no grouping is guessed.
+ */
+export const chainingCases: readonly (readonly [
+  expression: string,
+  outcome: string,
+  ours: boolean,
+])[] = [
+  [
+    "1 = 1 = true",
+    "error Parser Error: Chained comparisons are not supported, use AND to combine comparisons",
+    false,
+  ],
+  [
+    "1 IS DISTINCT FROM 2 IS DISTINCT FROM true",
+    "error Parser Error: Chained comparisons are not supported, use AND to combine comparisons",
+    false,
+  ],
+  ["1 IN (1) IN (true)", "true", true],
+  ["'a' LIKE 'a' LIKE 'true'", 'error Parser Error: syntax error at or near "LIKE"', false],
+  [
+    "2 BETWEEN 1 AND 3 BETWEEN false AND true",
+    'error Parser Error: syntax error at or near "BETWEEN"',
+    false,
+  ],
+  ["'a' LIKE 'a' IN (true)", 'error Parser Error: syntax error at or near "IN"', false],
+  ["1 IN (1) BETWEEN false AND true", "true", true],
+  ["1 IN (1) || 'a'", 'error Parser Error: syntax error at or near "||"', false],
+  ["1 = NOT 1 = 1", "false", true],
+  ["'a' || NOT true", 'error Parser Error: syntax error at or near "true"', false],
+  ["'true' LIKE NOT false", 'error Parser Error: syntax error at or near "false"', false],
+  ["1 IS NULL IS DISTINCT FROM 2", "true", true],
+  ["1 IS NULL = false", "true", false],
+];
+
+/** The value of `expression` as text, or its error. */
+export const evaluate = (connection: DuckDBConnection, expression: string): Promise<string> =>
+  outcome(connection, `SELECT (${expression})::VARCHAR`);
