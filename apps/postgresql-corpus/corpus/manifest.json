@@ -107,6 +107,28 @@
       }
     },
     {
+      "id": "danbooru",
+      "kind": "pg_dump",
+      "origin": "rails",
+      "source": "https://github.com/danbooru/danbooru/blob/c65d48bc2337f659c2c3685eb4f5b0d427497744/db/structure.sql",
+      "revision": "c65d48bc2337f659c2c3685eb4f5b0d427497744",
+      "license": "BSD-2-Clause",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "unspecified",
+      "files": [
+        {
+          "path": "db/structure.sql",
+          "sha256": "05459cbed17dd199aa659ec10ed1729f074e217d292d05cffe69fe2918740bc5"
+        }
+      ],
+      "notes": "Rails db/structure.sql. Rails strips the pg_dump header comments, so the dump has no version line.",
+      "native": {
+        "detail": "844 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
       "id": "dittofeed",
       "kind": "ddl",
       "origin": "drizzle",
@@ -164,6 +186,50 @@
       "notes": "Drizzle migrations, in drizzle/meta/_journal.json order. PostgreSQL version from the postgres:15 image in docker-compose.yaml.",
       "native": {
         "detail": "193 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "feedbin",
+      "kind": "pg_dump",
+      "origin": "rails",
+      "source": "https://github.com/feedbin/feedbin/blob/a95c645eaa58a83a80a6aa1f44f9e4699fe53496/db/structure.sql",
+      "revision": "a95c645eaa58a83a80a6aa1f44f9e4699fe53496",
+      "license": "MIT",
+      "licenseFile": "LICENSE.md",
+      "postgresVersion": "unspecified",
+      "files": [
+        {
+          "path": "db/structure.sql",
+          "sha256": "6a39d553355f9cb32a22417ef994d52a2a784ba309adfc88e0c5420041d1298e"
+        }
+      ],
+      "notes": "Rails db/structure.sql. Rails strips the pg_dump header comments, so the dump has no version line.",
+      "native": {
+        "detail": "345 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      }
+    },
+    {
+      "id": "graphile-starter",
+      "kind": "pg_dump",
+      "origin": "other",
+      "source": "https://github.com/graphile/starter/blob/5f377879c06cf26b36946d23a31d885abc82dfc6/data/schema.sql",
+      "revision": "5f377879c06cf26b36946d23a31d885abc82dfc6",
+      "license": "MIT",
+      "licenseFile": "GRAPHILE_STARTER_LICENSE.md",
+      "postgresVersion": "13.4",
+      "files": [
+        {
+          "path": "data/schema.sql",
+          "sha256": "b5b76d0a7160fa298b7f0be78132227d585953454b8be48724e516ab98fbdfce"
+        }
+      ],
+      "notes": "pg_dump written by graphile-migrate after each migration. The repository's LICENSE.md is a template for derived projects; the starter's own code is under GRAPHILE_STARTER_LICENSE.md.",
+      "native": {
+        "detail": "289 statements executed",
         "server": "18.7",
         "status": "valid"
       }
@@ -498,6 +564,50 @@
         "detail": "11 statements executed",
         "server": "18.7",
         "status": "valid"
+      }
+    },
+    {
+      "id": "pagila",
+      "kind": "pg_dump",
+      "origin": "other",
+      "source": "https://github.com/devrimgunduz/pagila/blob/6ea53f812254c91a602f61c0ef62beca3fa676b1/pagila-schema.sql",
+      "revision": "6ea53f812254c91a602f61c0ef62beca3fa676b1",
+      "license": "PostgreSQL",
+      "licenseFile": "LICENSE.txt",
+      "postgresVersion": "12.11",
+      "files": [
+        {
+          "path": "pagila-schema.sql",
+          "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536"
+        }
+      ],
+      "notes": "Schema-only pg_dump of the Pagila sample database (pg_dump 15beta2).",
+      "native": {
+        "detail": "extension \"vector\" not available on the server",
+        "server": "18.7",
+        "status": "unverified"
+      }
+    },
+    {
+      "id": "supabase-postgres",
+      "kind": "pg_dump",
+      "origin": "other",
+      "source": "https://github.com/supabase/postgres/blob/3e6a472cef520b0746910d84557f18e7df4a0b3b/migrations/schema-17.sql",
+      "revision": "3e6a472cef520b0746910d84557f18e7df4a0b3b",
+      "license": "PostgreSQL",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "17.12",
+      "files": [
+        {
+          "path": "migrations/schema-17.sql",
+          "sha256": "8e7fca5e9c901bb7f5099847229b0588baefea926860843bdf15464670cb1b15"
+        }
+      ],
+      "notes": "dbmate schema dump of the Supabase PostgreSQL 17 image; starts with a psql \\restrict line.",
+      "native": {
+        "detail": "extension \"supabase_vault\" not available on the server",
+        "server": "18.7",
+        "status": "unverified"
       }
     },
     {

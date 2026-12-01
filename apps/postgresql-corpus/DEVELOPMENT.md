@@ -45,8 +45,19 @@ Each entry is validated at load; an error names the entry (or its index when the
 | Prisma                   | `hoppscotch`, `umami`                                                  |
 | Drizzle                  | `dittofeed`, `nextjs-saas-starter`, `vercel-ai-chatbot`                |
 
+`pg_dump` entries (PGA-01-4), each one schema-only dump file copied byte-for-byte at the commit in its `revision`. `postgresVersion` is read from the `Dumped from database version` line; Rails strips the dump header, so Rails entries are `unspecified`.
+
+| Origin | Entries                                                                       |
+| ------ | ----------------------------------------------------------------------------- |
+| Rails  | `danbooru`, `feedbin` (`db/structure.sql`)                                    |
+| Other  | `graphile-starter` (graphile-migrate), `pagila`, `supabase-postgres` (dbmate) |
+
+Composition: 15 entries, 10 `ddl` (5 application, 2 Prisma, 3 Drizzle) and 5 `pg_dump` (2 Rails, 3 other).
+
 Gaps and excluded sources:
 
+- `pg_dump` from Django, Prisma, Drizzle or TypeORM projects: no entry; these tools do not commit dumps. A dump is independent of the ORM that created the schema, so the `pg_dump` kind is covered by origin `other`.
+- `gitlabhq/gitlabhq` `db/structure.sql` (MIT, Rails) was not added: about 3 MB, larger than the rest of the corpus together.
 - Django and TypeORM: no entry. Django migrations are Python operations and TypeORM migrations are TypeScript with SQL in string literals; no permissively licensed project was found that commits their SQL text as files.
 - Sources not used: `supabase/auth` (Go template placeholders such as `{{ index .Options "Namespace" }}` in the SQL), `graphile/worker` (psql-style `:GRAPHILE_WORKER_SCHEMA` variables), `supabase/storage` (`DO` blocks create cluster-wide roles during a native load), `langfuse/langfuse` (mixed license), `prisma/prisma-examples` (sample applications, not real schemas).
 
@@ -92,7 +103,7 @@ Tests: `tests/native-scan.test.ts` covers role and extension scanning, status ma
 
 ## Form keys
 
-- When the parse error message contains `(<what> is not supported)` (the dialect's `unsupported` messages), the key is `<what>` with whitespace collapsed and a leading `a`, `an` or `the` removed, for example `three-part name`.
+- When the parse error message contains `(<what> is not supported)` or `(<what> are not supported)` (the dialect's `unsupported` messages), the key is `<what>` with whitespace collapsed and a leading `a`, `an` or `the` removed, for example `three-part name` or `schema-qualified names`. The generic `(other statements are not supported)` gives no key; the leading keywords decide.
 - Otherwise the leading keywords decide: `CREATE <kind>` (modifiers such as `OR REPLACE`, `UNIQUE`, `TEMP`, `CONSTRAINT` are dropped), `CREATE TYPE … AS ENUM|RANGE|(composite)`, `ALTER TABLE … ADD CONSTRAINT|ADD COLUMN|ADD <constraint keyword>`, `ALTER TABLE … ALTER COLUMN … TYPE|SET DATA TYPE|SET NOT NULL|DROP NOT NULL|<next two keywords>`, `ALTER TABLE … <first two keywords>`, `ALTER SEQUENCE … OWNED BY`, `ALTER <kind>`, `DROP <kind>`, `COMMENT ON`, `SELECT`, and the first keyword alone for `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `WITH`, `DO`, `BEGIN`, `COMMIT`, `END` and `ROLLBACK` (so table, CTE and type names never enter a key).
 - Environment forms (category `environment`): `SET`, `RESET`, `SELECT pg_catalog.set_config`, `ALTER <kind> … OWNER TO`, `ALTER DEFAULT PRIVILEGES`, `GRANT`, `REVOKE` and `psql meta-command`. They take precedence over unsupported-clause names and are listed in their own report table, never dropped.
 - Anything else is `other: <first two keywords>`.

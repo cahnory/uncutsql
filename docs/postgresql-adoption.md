@@ -22,3 +22,12 @@ Ten `ddl` entries from permissive upstream projects: five hand-written applicati
 - Acceptance: 1 of 10 `ddl` schemas accepted unchanged (10.0%, `vercel-ai-chatbot`).
 - Native probe on PostgreSQL 18.7: 9 `valid`; `harbor` `invalid` because a migration alters golang-migrate's own `schema_migrations` table, which no migration creates.
 - Harness fix: data statements, `DO` blocks and transaction control are keyed by their first keyword, and `ALTER COLUMN … TYPE` without the type name, so table, CTE and type names no longer split one form into many keys.
+
+## PGA-01-4 — pg_dump corpus entries and ranked report
+
+Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinned revision: two Rails `db/structure.sql` (`danbooru`, `feedbin`), a graphile-migrate dump (`graphile-starter`), the Pagila sample schema (`pagila`) and the Supabase PostgreSQL 17 image dump (`supabase-postgres`). Versions come from the `Dumped from database version` line; Rails strips it, so the two Rails entries are `unspecified`. Sources and gaps are in [corpus sources](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-sources); the ranked tables (ddl, pg_dump, overall, environment forms apart) are in the [corpus report](postgresql-corpus-report.md).
+
+- Acceptance: 0 of 5 `pg_dump` schemas, 1 of 15 overall (6.7%); `ddl` unchanged at 1 of 10.
+- Most blocking `pg_dump` forms: `USING method` on every index (5 schemas, 576 occurrences), `ALTER TABLE … ADD CONSTRAINT` (5), `COMMENT ON` (5), `CREATE EXTENSION` (5), `CREATE SEQUENCE` (4). Every dump also has `SET` and `set_config` environment forms.
+- Native probe on PostgreSQL 18.7: `danbooru`, `feedbin`, `graphile-starter` `valid`; `pagila` (`vector`) and `supabase-postgres` (`supabase_vault` and other Supabase extensions) `unverified`, since the server lacks those extensions.
+- Harness fix: the dialect's plural `(… are not supported)` messages now give form keys (`schema-qualified names`, `quoted type names`, `user-defined types`); they were keyed `CREATE TABLE`. The generic `(other statements are not supported)` still falls back to the leading keywords. psql `\restrict` lines, `SET`, `set_config` and `ALTER TABLE ONLY` needed no change.

@@ -10,12 +10,15 @@ export interface Form {
   readonly key: string;
 }
 
-const unsupportedPattern = /\(([^()]+?) is not supported\)/;
+const unsupportedPattern = /\(([^()]+?) (?:is|are) not supported\)/;
 
-/** The `<what>` of a dialect `(<what> is not supported)` message, normalized. */
+/**
+ * The `<what>` of a dialect `(<what> is|are not supported)` message, normalized. The generic
+ * `(other statements are not supported)` names no form, so leading keywords decide instead.
+ */
 export const unsupportedForm = (message: string): string | undefined => {
   const what = unsupportedPattern.exec(message)?.[1];
-  return what === undefined
+  return what === undefined || /^other statements$/i.test(what.trim())
     ? undefined
     : what
         .replace(/\s+/g, " ")

@@ -9,8 +9,8 @@ A schema is accepted unchanged when its whole document parses and models.
 | Kind    | Schemas | Accepted unchanged | Share |
 | ------- | ------- | ------------------ | ----- |
 | ddl     | 10      | 1                  | 10.0% |
-| pg_dump | 0       | 0                  | n/a   |
-| overall | 10      | 1                  | 10.0% |
+| pg_dump | 5       | 0                  | 0.0%  |
+| overall | 15      | 1                  | 6.7%  |
 
 ## Blocking forms: DDL
 
@@ -29,7 +29,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 9    | `CREATE TRIGGER`                             | 4       | 47          |
 | 10   | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
 | 11   | `bigserial`                                  | 4       | 27          |
-| 12   | `CREATE TABLE`                               | 3       | 75          |
+| 12   | `quoted type names`                          | 3       | 40          |
 | 13   | `DROP INDEX`                                 | 3       | 31          |
 | 14   | `INSERT`                                     | 3       | 20          |
 | 15   | `DROP TABLE`                                 | 3       | 18          |
@@ -46,97 +46,172 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 26   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` | 2       | 2           |
 | 27   | `ALTER TYPE`                                 | 2       | 2           |
 | 28   | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`   | 1       | 42          |
-| 29   | `PARTITION BY`                               | 1       | 25          |
-| 30   | `ALTER TABLE … SET`                          | 1       | 14          |
-| 31   | `ALTER SEQUENCE`                             | 1       | 5           |
-| 32   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
-| 33   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
-| 34   | `INCLUDE`                                    | 1       | 3           |
-| 35   | `ALTER TABLE … ADD UNIQUE`                   | 1       | 2           |
-| 36   | `CONCURRENTLY`                               | 1       | 2           |
-| 37   | `BEGIN`                                      | 1       | 1           |
-| 38   | `COMMIT`                                     | 1       | 1           |
-| 39   | `CREATE SEQUENCE`                            | 1       | 1           |
-| 40   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 41   | `DROP FUNCTION`                              | 1       | 1           |
-| 42   | `model: NameTooLong`                         | 1       | 1           |
-| 43   | `operator ->`                                | 1       | 1           |
-| 44   | `operator ->>`                               | 1       | 1           |
+| 29   | `user-defined types`                         | 1       | 34          |
+| 30   | `PARTITION BY`                               | 1       | 25          |
+| 31   | `ALTER TABLE … SET`                          | 1       | 14          |
+| 32   | `ALTER SEQUENCE`                             | 1       | 5           |
+| 33   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
+| 34   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
+| 35   | `INCLUDE`                                    | 1       | 3           |
+| 36   | `ALTER TABLE … ADD UNIQUE`                   | 1       | 2           |
+| 37   | `CONCURRENTLY`                               | 1       | 2           |
+| 38   | `BEGIN`                                      | 1       | 1           |
+| 39   | `COMMIT`                                     | 1       | 1           |
+| 40   | `CREATE SEQUENCE`                            | 1       | 1           |
+| 41   | `CREATE TABLE`                               | 1       | 1           |
+| 42   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
+| 43   | `DROP FUNCTION`                              | 1       | 1           |
+| 44   | `model: NameTooLong`                         | 1       | 1           |
+| 45   | `operator ->`                                | 1       | 1           |
+| 46   | `operator ->>`                               | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-_None._
+| Rank | Form                                          | Schemas | Occurrences |
+| ---- | --------------------------------------------- | ------- | ----------- |
+| 1    | `USING method`                                | 5       | 576         |
+| 2    | `ALTER TABLE … ADD CONSTRAINT`                | 5       | 297         |
+| 3    | `COMMENT ON`                                  | 5       | 64          |
+| 4    | `CREATE EXTENSION`                            | 5       | 16          |
+| 5    | `CREATE SEQUENCE`                             | 4       | 112         |
+| 6    | `CREATE FUNCTION`                             | 4       | 63          |
+| 7    | `ALTER SEQUENCE … OWNED BY`                   | 3       | 99          |
+| 8    | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`    | 3       | 99          |
+| 9    | `schema-qualified names`                      | 3       | 8           |
+| 10   | `CREATE TRIGGER`                              | 2       | 31          |
+| 11   | `INSERT`                                      | 2       | 2           |
+| 12   | `regclass`                                    | 1       | 68          |
+| 13   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 14   | `CREATE POLICY`                               | 1       | 12          |
+| 15   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 16   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 17   | `inet`                                        | 1       | 6           |
+| 18   | `parenthesized join`                          | 1       | 6           |
+| 19   | `CREATE DOMAIN`                               | 1       | 2           |
+| 20   | `parenthesized compound operand`              | 1       | 2           |
+| 21   | `ALTER INDEX`                                 | 1       | 1           |
+| 22   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 23   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 24   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 25   | `CREATE OPERATOR`                             | 1       | 1           |
+| 26   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 27   | `CREATE TABLE`                                | 1       | 1           |
+| 28   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
+| 29   | `MATERIALIZED VIEW`                           | 1       | 1           |
+| 30   | `UNLOGGED`                                    | 1       | 1           |
+| 31   | `subquery`                                    | 1       | 1           |
 
 ## Blocking forms: Overall
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-| Rank | Form                                         | Schemas | Occurrences |
-| ---- | -------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                     | 5       | 252         |
-| 2    | `ALTER TABLE … ADD CONSTRAINT`               | 5       | 123         |
-| 3    | `ALTER TABLE … ADD COLUMN`                   | 5       | 110         |
-| 4    | `CREATE FUNCTION`                            | 5       | 66          |
-| 5    | `USING method`                               | 5       | 29          |
-| 6    | `DO`                                         | 4       | 115         |
-| 7    | `CREATE TYPE … AS ENUM`                      | 4       | 74          |
-| 8    | `UPDATE`                                     | 4       | 65          |
-| 9    | `CREATE TRIGGER`                             | 4       | 47          |
-| 10   | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
-| 11   | `bigserial`                                  | 4       | 27          |
-| 12   | `CREATE TABLE`                               | 3       | 75          |
-| 13   | `DROP INDEX`                                 | 3       | 31          |
-| 14   | `INSERT`                                     | 3       | 20          |
-| 15   | `DROP TABLE`                                 | 3       | 18          |
-| 16   | `WITH`                                       | 3       | 11          |
-| 17   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`  | 3       | 7           |
-| 18   | `CREATE EXTENSION`                           | 3       | 3           |
-| 19   | `serial`                                     | 2       | 64          |
-| 20   | `ALTER TABLE … ALTER COLUMN … TYPE`          | 2       | 26          |
-| 21   | `DELETE`                                     | 2       | 22          |
-| 22   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
-| 23   | `ALTER TABLE … RENAME COLUMN`                | 2       | 16          |
-| 24   | `ALTER TABLE … DROP CONSTRAINT`              | 2       | 6           |
-| 25   | `DROP TRIGGER`                               | 2       | 6           |
-| 26   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` | 2       | 2           |
-| 27   | `ALTER TYPE`                                 | 2       | 2           |
-| 28   | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`   | 1       | 42          |
-| 29   | `PARTITION BY`                               | 1       | 25          |
-| 30   | `ALTER TABLE … SET`                          | 1       | 14          |
-| 31   | `ALTER SEQUENCE`                             | 1       | 5           |
-| 32   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
-| 33   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
-| 34   | `INCLUDE`                                    | 1       | 3           |
-| 35   | `ALTER TABLE … ADD UNIQUE`                   | 1       | 2           |
-| 36   | `CONCURRENTLY`                               | 1       | 2           |
-| 37   | `BEGIN`                                      | 1       | 1           |
-| 38   | `COMMIT`                                     | 1       | 1           |
-| 39   | `CREATE SEQUENCE`                            | 1       | 1           |
-| 40   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 41   | `DROP FUNCTION`                              | 1       | 1           |
-| 42   | `model: NameTooLong`                         | 1       | 1           |
-| 43   | `operator ->`                                | 1       | 1           |
-| 44   | `operator ->>`                               | 1       | 1           |
+| Rank | Form                                          | Schemas | Occurrences |
+| ---- | --------------------------------------------- | ------- | ----------- |
+| 1    | `USING method`                                | 10      | 605         |
+| 2    | `ALTER TABLE … ADD CONSTRAINT`                | 10      | 420         |
+| 3    | `CREATE FUNCTION`                             | 9       | 129         |
+| 4    | `CREATE EXTENSION`                            | 8       | 19          |
+| 5    | `CREATE TRIGGER`                              | 6       | 78          |
+| 6    | `model: UndeclaredTable`                      | 5       | 252         |
+| 7    | `CREATE SEQUENCE`                             | 5       | 113         |
+| 8    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
+| 9    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
+| 10   | `COMMENT ON`                                  | 5       | 64          |
+| 11   | `INSERT`                                      | 5       | 22          |
+| 12   | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`    | 4       | 141         |
+| 13   | `DO`                                          | 4       | 115         |
+| 14   | `UPDATE`                                      | 4       | 65          |
+| 15   | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
+| 16   | `bigserial`                                   | 4       | 27          |
+| 17   | `ALTER SEQUENCE … OWNED BY`                   | 3       | 99          |
+| 18   | `quoted type names`                           | 3       | 40          |
+| 19   | `DROP INDEX`                                  | 3       | 31          |
+| 20   | `DROP TABLE`                                  | 3       | 18          |
+| 21   | `WITH`                                        | 3       | 11          |
+| 22   | `schema-qualified names`                      | 3       | 8           |
+| 23   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
+| 24   | `serial`                                      | 2       | 64          |
+| 25   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
+| 26   | `DELETE`                                      | 2       | 22          |
+| 27   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
+| 28   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
+| 29   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
+| 30   | `DROP TRIGGER`                                | 2       | 6           |
+| 31   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
+| 32   | `ALTER TYPE`                                  | 2       | 2           |
+| 33   | `CREATE TABLE`                                | 2       | 2           |
+| 34   | `regclass`                                    | 1       | 68          |
+| 35   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 36   | `user-defined types`                          | 1       | 34          |
+| 37   | `PARTITION BY`                                | 1       | 25          |
+| 38   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 39   | `CREATE POLICY`                               | 1       | 12          |
+| 40   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 41   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 42   | `inet`                                        | 1       | 6           |
+| 43   | `parenthesized join`                          | 1       | 6           |
+| 44   | `ALTER SEQUENCE`                              | 1       | 5           |
+| 45   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
+| 46   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
+| 47   | `INCLUDE`                                     | 1       | 3           |
+| 48   | `ALTER TABLE … ADD UNIQUE`                    | 1       | 2           |
+| 49   | `CONCURRENTLY`                                | 1       | 2           |
+| 50   | `CREATE DOMAIN`                               | 1       | 2           |
+| 51   | `parenthesized compound operand`              | 1       | 2           |
+| 52   | `ALTER INDEX`                                 | 1       | 1           |
+| 53   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 54   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 55   | `BEGIN`                                       | 1       | 1           |
+| 56   | `COMMIT`                                      | 1       | 1           |
+| 57   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 58   | `CREATE OPERATOR`                             | 1       | 1           |
+| 59   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 60   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 61   | `DROP FUNCTION`                               | 1       | 1           |
+| 62   | `MATERIALIZED VIEW`                           | 1       | 1           |
+| 63   | `UNLOGGED`                                    | 1       | 1           |
+| 64   | `model: NameTooLong`                          | 1       | 1           |
+| 65   | `operator ->`                                 | 1       | 1           |
+| 66   | `operator ->>`                                | 1       | 1           |
+| 67   | `subquery`                                    | 1       | 1           |
 
 ## Environment forms
 
 Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`, psql meta-commands), all kinds.
 
-_None._
+| Rank | Form                           | Schemas | Occurrences |
+| ---- | ------------------------------ | ------- | ----------- |
+| 1    | `SET`                          | 5       | 57          |
+| 2    | `SELECT pg_catalog.set_config` | 5       | 5           |
+| 3    | `GRANT`                        | 2       | 45          |
+| 4    | `REVOKE`                       | 2       | 43          |
+| 5    | `ALTER TABLE … OWNER TO`       | 1       | 92          |
+| 6    | `ALTER DEFAULT PRIVILEGES`     | 1       | 16          |
+| 7    | `ALTER FUNCTION … OWNER TO`    | 1       | 9           |
+| 8    | `ALTER DOMAIN … OWNER TO`      | 1       | 2           |
+| 9    | `psql meta-command`            | 1       | 2           |
+| 10   | `ALTER AGGREGATE … OWNER TO`   | 1       | 1           |
+| 11   | `ALTER SCHEMA … OWNER TO`      | 1       | 1           |
+| 12   | `ALTER TYPE … OWNER TO`        | 1       | 1           |
 
 ## Schemas
 
-| Id                  | Kind | Origin      | License    | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             |
-| ------------------- | ---- | ----------- | ---------- | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- |
-| atuin-server        | ddl  | application | MIT        | 14          | 35         | 28       | no       | valid on 18.7                                                                                      |
-| dittofeed           | ddl  | drizzle     | MIT        | 15          | 193        | 173      | no       | valid on 18.7                                                                                      |
-| harbor              | ddl  | application | Apache-2.0 | 15          | 420        | 374      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
-| hatchet             | ddl  | application | MIT        | 15          | 637        | 352      | no       | valid on 18.7                                                                                      |
-| hoppscotch          | ddl  | prisma      | MIT        | 15          | 125        | 90       | no       | valid on 18.7                                                                                      |
-| nextjs-saas-starter | ddl  | drizzle     | MIT        | 16          | 11         | 11       | no       | valid on 18.7                                                                                      |
-| temporal            | ddl  | application | MIT        | 12          | 43         | 2        | no       | valid on 18.7                                                                                      |
-| temporal-visibility | ddl  | application | MIT        | 12          | 79         | 17       | no       | valid on 18.7                                                                                      |
-| umami               | ddl  | prisma      | MIT        | 15          | 216        | 70       | no       | valid on 18.7                                                                                      |
-| vercel-ai-chatbot   | ddl  | drizzle     | Apache-2.0 | unspecified | 7          | 0        | yes      | valid on 18.7                                                                                      |
+| Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             |
+| ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- |
+| atuin-server        | ddl     | application | MIT          | 14          | 35         | 28       | no       | valid on 18.7                                                                                      |
+| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 785      | no       | valid on 18.7                                                                                      |
+| dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 173      | no       | valid on 18.7                                                                                      |
+| feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 304      | no       | valid on 18.7                                                                                      |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 279      | no       | valid on 18.7                                                                                      |
+| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 374      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
+| hatchet             | ddl     | application | MIT          | 15          | 637        | 352      | no       | valid on 18.7                                                                                      |
+| hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 90       | no       | valid on 18.7                                                                                      |
+| nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 11       | no       | valid on 18.7                                                                                      |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 386      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
+| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 66       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
+| temporal            | ddl     | application | MIT          | 12          | 43         | 2        | no       | valid on 18.7                                                                                      |
+| temporal-visibility | ddl     | application | MIT          | 12          | 79         | 17       | no       | valid on 18.7                                                                                      |
+| umami               | ddl     | prisma      | MIT          | 15          | 216        | 70       | no       | valid on 18.7                                                                                      |
+| vercel-ai-chatbot   | ddl     | drizzle     | Apache-2.0   | unspecified | 7          | 0        | yes      | valid on 18.7                                                                                      |

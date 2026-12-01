@@ -16,6 +16,24 @@ test("uses the normalized name of an unsupported clause", () => {
   assert.equal(unsupportedForm("Expected ( at 1:1"), undefined);
 });
 
+test("uses plural unsupported names but not the generic statement list", () => {
+  // Messages produced by pg_dump column types such as `public.citext` and `CREATE SEQUENCE`.
+  const qualified =
+    'Expected built-in type name (schema-qualified names are not supported) at 3:14, found "public.citext"';
+  assert.equal(unsupportedForm(qualified), "schema-qualified names");
+  assert.deepEqual(classify(sql("CREATE TABLE t (email public.citext);"), qualified), {
+    category: "schema",
+    key: "schema-qualified names",
+  });
+  const otherStatements =
+    'Expected INDEX, SCHEMA, TABLE or VIEW (other statements are not supported) at 1:8, found "SEQUENCE"';
+  assert.equal(unsupportedForm(otherStatements), undefined);
+  assert.deepEqual(classify(sql("CREATE SEQUENCE s;"), otherStatements), {
+    category: "schema",
+    key: "CREATE SEQUENCE",
+  });
+});
+
 test("classifies rejected statements by leading keywords", () => {
   const cases: [string, string][] = [
     [
