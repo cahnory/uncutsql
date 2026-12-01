@@ -1,6 +1,6 @@
 # PostgreSQL adoption records
 
-Detailed records for the [PostgreSQL adoption roadmap](../ROADMAP.postgresql-adoption.md).
+Detailed records for the [PostgreSQL adoption roadmap](roadmaps/postgresql-adoption.md).
 
 ## PGA-01-1 — Corpus harness
 
@@ -34,13 +34,13 @@ Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinn
 
 ## PGA-01-5 — Adoption priorities ADR
 
-[ADR 0018](adr-0018-postgresql-adoption-priorities.md) orders PGA-02 to PGA-10 by the report's blocking forms (PGA-08, 03, 06, 02, 05, 07, 04, 09, 10), names PGA-08's first forms (index access methods, then operator classes), accepts out-of-line constraints, `SET DEFAULT` and `OWNED BY` declarations in schema files (PGA-03), and fixes how milestones record acceptance.
+[ADR 0018](adr/0018-postgresql-adoption-priorities.md) orders PGA-02 to PGA-10 by the report's blocking forms (PGA-08, 03, 06, 02, 05, 07, 04, 09, 10), names PGA-08's first forms (index access methods, then operator classes), accepts out-of-line constraints, `SET DEFAULT` and `OWNED BY` declarations in schema files (PGA-03), and fixes how milestones record acceptance.
 
 - Corpus acceptance (baseline): ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). History: [corpus acceptance history](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-acceptance-history).
 
 ## PGA-08-1 — Index and materialized view model ADR
 
-[ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) adds optional namespaced `options` maps to `DatabaseIndex` and `DatabaseView`, with no lock version change. Other dialects refuse unknown keys by name. In the model, `USING btree` and default operator classes are normalized away. The other five built-in methods (`postgresql:method`) and `INCLUDE` (`postgresql:include`) become index options, and built-in operator classes stay in the term. A materialized view is a view with `postgresql:materialized`. It has no model value for `WITH [NO] DATA`, and indexes on it are out.
+[ADR 0019](adr/0019-postgresql-index-methods-and-materialized-views.md) adds optional namespaced `options` maps to `DatabaseIndex` and `DatabaseView`, with no lock version change. Other dialects refuse unknown keys by name. In the model, `USING btree` and default operator classes are normalized away. The other five built-in methods (`postgresql:method`) and `INCLUDE` (`postgresql:include`) become index options, and built-in operator classes stay in the term. A materialized view is a view with `postgresql:materialized`. It has no model value for `WITH [NO] DATA`, and indexes on it are out.
 
 - Slices: PGA-08-2, -3, -4, -7, -9 and -10 (files listed in Decision 7). Later planning must add two MySQL/MariaDB second-consumer slices (`mysql:using`, view characteristics) before PGA-08 closes. Indexes on materialized views are an optional third.
 - No coverage change: corpus acceptance stays at the PGA-01 baseline.
@@ -54,7 +54,7 @@ Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinn
 
 ## PGA-08-3 — Index access methods
 
-`CREATE INDEX … USING method` parses for the six built-in methods. A non-btree method is the `postgresql:method` index option. `USING btree` and no `USING` give the same model, and the driver introspects `pg_am.amname` the same way. Other methods (`hnsw`, quoted `"GIN"`) fail with `(index access method <name> is not supported)`. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+`CREATE INDEX … USING method` parses for the six built-in methods. A non-btree method is the `postgresql:method` index option. `USING btree` and no `USING` give the same model, and the driver introspects `pg_am.amname` the same way. Other methods (`hnsw`, quoted `"GIN"`) fail with `(index access method <name> is not supported)`. See [ADR 0019](adr/0019-postgresql-index-methods-and-materialized-views.md) and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
 
 Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
 
@@ -82,7 +82,7 @@ Corpus (`pnpm corpus:postgresql`):
 
 ## PGA-08-4 — Operator classes
 
-Index terms accept a built-in operator class after `COLLATE`, optionally qualified by `pg_catalog`. The model omits a class PostgreSQL would pick anyway, and the driver reads the class from `pg_index.indclass` only when `pg_get_indexdef` writes it. Extension classes, other schemas and parameters fail with `(operator class <name> is not supported)` or `(an operator class with parameters is not supported)`. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) Decision 3 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+Index terms accept a built-in operator class after `COLLATE`, optionally qualified by `pg_catalog`. The model omits a class PostgreSQL would pick anyway, and the driver reads the class from `pg_index.indclass` only when `pg_get_indexdef` writes it. Extension classes, other schemas and parameters fail with `(operator class <name> is not supported)` or `(an operator class with parameters is not supported)`. See [ADR 0019](adr/0019-postgresql-index-methods-and-materialized-views.md) Decision 3 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
 
 Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
 
@@ -122,7 +122,7 @@ Corpus (`pnpm corpus:postgresql`):
 
 ## PGA-08-7 — INCLUDE
 
-`CREATE INDEX … INCLUDE (column, …)` is accepted with plain columns, stored in written order as `postgresql:include` in the index options map, renamed with its columns, and introspected from `pg_index.indkey` after `indnkeyatts`. A change of the list drops and creates the index. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) Decision 4 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 9c).
+`CREATE INDEX … INCLUDE (column, …)` is accepted with plain columns, stored in written order as `postgresql:include` in the index options map, renamed with its columns, and introspected from `pg_index.indkey` after `indnkeyatts`. A change of the list drops and creates the index. See [ADR 0019](adr/0019-postgresql-index-methods-and-materialized-views.md) Decision 4 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 9c).
 
 Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`, `libs/postgresql-driver/tests/native.test.ts`):
 
@@ -172,7 +172,7 @@ Native (PostgreSQL 18.7):
 
 ## PGA-08-11-a — MySQL index types and view characteristics ADR
 
-[ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) supplies the second consumers that ADR 0019 requires, using native probes on MySQL 8.4.13 and MariaDB 12.3.4 (results in the ADR).
+[ADR 0020](adr/0020-mysql-index-types-and-view-characteristics.md) supplies the second consumers that ADR 0019 requires, using native probes on MySQL 8.4.13 and MariaDB 12.3.4 (results in the ADR).
 
 - Indexes: `USING BTREE` is accepted with no model value. MySQL rejects `USING HASH` because InnoDB drops it (note 3502). MariaDB keeps it and models it as `mysql:using: "HASH"`, introspected from `STATISTICS.INDEX_TYPE`. It is refused on a primary key and with `DESC`, and a change drops and recreates the index.
 - Views: `SQL SECURITY INVOKER` becomes `mysql:sqlSecurity`, and `WITH [CASCADED | LOCAL] CHECK OPTION` becomes `mysql:checkOption`. Defaults are omitted, and both are introspected from `information_schema.VIEWS`. A change drops and recreates the view. `ALGORITHM` and `DEFINER` stay rejected. This supersedes ADR 0009's "server-derived and not modeled" for `SQL SECURITY`.
@@ -181,7 +181,7 @@ Native (PostgreSQL 18.7):
 
 ## PGA-08-11-b — MySQL and MariaDB index types
 
-The index slice of [ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) (Decisions 1 to 3). It makes MariaDB the second consumer of `DatabaseIndex.options`.
+The index slice of [ADR 0020](adr/0020-mysql-index-types-and-view-characteristics.md) (Decisions 1 to 3). It makes MariaDB the second consumer of `DatabaseIndex.options`.
 
 - Syntax: `USING BTREE | HASH` before or after the key parts of `PRIMARY KEY`, `UNIQUE`, `INDEX`/`KEY` and `CREATE INDEX`. It is kept in the AST (`using: { type, position }`) and formats back where it was written. A second `USING`, `USING RTREE`, a quoted type and `PRIMARY KEY … USING HASH` are refused by name. MySQL also refuses `USING HASH` with `USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)`.
 - Model: `BTREE` has no value. On MariaDB, `HASH` is `mysql:using: "HASH"`, written back after the key parts. MySQL's writer keeps the PGA-08-2 refusal. `DESC` in a key stored as HASH is `UnsupportedIndexOrder`. A HASH index does not cover a foreign key.
@@ -211,7 +211,7 @@ Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
 
 ## PGA-08-11-c — MySQL and MariaDB view characteristics
 
-The view slice of [ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) (Decisions 4 and 5). It makes MySQL and MariaDB the second consumer of `DatabaseView.options`. With PGA-08-11-b, ADR 0019's second-consumer requirement is met.
+The view slice of [ADR 0020](adr/0020-mysql-index-types-and-view-characteristics.md) (Decisions 4 and 5). It makes MySQL and MariaDB the second consumer of `DatabaseView.options`. With PGA-08-11-b, ADR 0019's second-consumer requirement is met.
 
 - Syntax: `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` and `… WITH [CASCADED | LOCAL] CHECK OPTION`, kept in the AST as written (`security`, `checkOption: { level? }`) and formatted to a fixed point. `OR REPLACE`, `ALGORITHM` and `DEFINER` stay refused by name.
 - Model: `mysql:sqlSecurity: "INVOKER"` and `mysql:checkOption: "CASCADED" | "LOCAL"`, defaults omitted. `fromDatabaseSchema` writes `SQL SECURITY INVOKER` and always the level. Other keys (for example `postgresql:materialized`) and other values are refused by name. MariaDB uses the shared code.

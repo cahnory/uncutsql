@@ -97,3 +97,4 @@ Initiatives that span several packages keep their milestones beside this file:
 - [Code generation](codegen.md)
 - [Multi-dialect support](dialects.md)
 - [Editor quick wins](editor.md)
+- [PostgreSQL adoption](postgresql-adoption.md)

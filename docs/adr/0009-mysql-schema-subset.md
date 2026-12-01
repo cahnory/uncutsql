@@ -176,7 +176,7 @@ A schema document is a sequence of statements separated by `;`, with an optional
   - `SET DEFAULT`: InnoDB rejects it;
   - `MATCH FULL | PARTIAL | SIMPLE`: InnoDB ignores it, so accepting it would be silent;
   - `FULLTEXT` and `SPATIAL`, `USING BTREE | HASH`, index options (`KEY_BLOCK_SIZE`, `COMMENT`, `VISIBLE`/`INVISIBLE`, `WITH PARSER`, `ENGINE_ATTRIBUTE`) and `[NOT] ENFORCED`.
-    Superseded in part by [ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) (PGA-08-11-b): `USING BTREE` is accepted on both servers, and `USING HASH` on MariaDB outside `PRIMARY KEY`.
+    Superseded in part by [ADR 0020](0020-mysql-index-types-and-view-characteristics.md) (PGA-08-11-b): `USING BTREE` is accepted on both servers, and `USING HASH` on MariaDB outside `PRIMARY KEY`.
 
 **Keys in the model.** Every key except `PRIMARY KEY` and `FOREIGN KEY` is an index in MySQL. So every form maps to one `DatabaseIndex`, keyed by its folded name: `UNIQUE` as a column attribute, `UNIQUE …` and `INDEX`/`KEY` in the table, and `CREATE [UNIQUE] INDEX`. Equal declarations therefore give equal models, whichever form they use.
 

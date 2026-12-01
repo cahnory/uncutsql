@@ -1,10 +1,10 @@
 # ADR 0018 — PostgreSQL adoption priorities from the corpus report
 
-**Accepted (PGA-01-5, 2026-12-01).** This ADR turns the PGA-01 [corpus report](postgresql-corpus-report.md) into the order of PGA-02 to PGA-10 of the [PostgreSQL adoption roadmap](../ROADMAP.postgresql-adoption.md), decides where out-of-line constraints belong, and fixes how later milestones record the corpus acceptance rate. Figures are the report's at `7ca5ec5` unless marked as corpus inspection (a `rg` count over `apps/postgresql-corpus/corpus`). Statements about PostgreSQL behavior are hypotheses that the milestone implementing them confirms with native probes.
+**Accepted (PGA-01-5, 2026-12-01).** This ADR turns the PGA-01 [corpus report](../postgresql-corpus-report.md) into the order of PGA-02 to PGA-10 of the [PostgreSQL adoption roadmap](../roadmaps/postgresql-adoption.md), decides where out-of-line constraints belong, and fixes how later milestones record the corpus acceptance rate. Figures are the report's at `7ca5ec5` unless marked as corpus inspection (a `rg` count over `apps/postgresql-corpus/corpus`). Statements about PostgreSQL behavior are hypotheses that the milestone implementing them confirms with native probes.
 
 ## Context
 
-- **Corpus.** 15 schemas: 10 `ddl` (hand-written, Prisma and Drizzle migration histories) and 5 schema-only `pg_dump` files ([corpus sources](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-sources)). Accepted unchanged: `ddl` 1 of 10 (10.0%), `pg_dump` 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+- **Corpus.** 15 schemas: 10 `ddl` (hand-written, Prisma and Drizzle migration histories) and 5 schema-only `pg_dump` files ([corpus sources](../../apps/postgresql-corpus/DEVELOPMENT.md#corpus-sources)). Accepted unchanged: `ddl` 1 of 10 (10.0%), `pg_dump` 0 of 5 (0.0%), overall 1 of 15 (6.7%).
 - **What a count means.** A form's "schemas" is the number of schemas in which at least one statement is rejected with that form key. The report does not give unions across forms, so a milestone's reach below is the count of its most blocking form, a lower bound. Each rejected statement records only its first rejected form, so forms behind an earlier rejection in the same statement are hidden (for example operator classes behind `USING method`).
 - **Migration histories.** Most `ddl` entries are migration histories. Their migration operations block as many schemas as any milestone form: `ALTER TABLE … ADD COLUMN` (5 `ddl` schemas, 110 occurrences), `DO` (4, 115), `UPDATE` (4, 65), `ALTER TABLE … DROP COLUMN` (4, 28), `DROP INDEX` (3, 31), `INSERT` (3, 20), `DROP TABLE` (3, 18). Schema files describe state, so no milestone of PGA-02 to PGA-10 accepts them.
 - **Secondary forms.** `model: UndeclaredTable` (5 `ddl` schemas, 252 occurrences) is an index on a table that no earlier accepted `CREATE TABLE` declares (`libs/postgresql/src/database.ts:203-208`). It clears as the forms that reject those `CREATE TABLE` statements are covered, and is assigned to no milestone.
@@ -61,9 +61,9 @@ Weighed:
 
 When a milestone that changes what the dialect accepts is done:
 
-1. Run `pnpm corpus:postgresql` and commit the regenerated [report](postgresql-corpus-report.md). `pnpm corpus:postgresql --check`, part of `pnpm check`, keeps it current. Run `pnpm corpus:postgresql --native` as well when the milestone adds corpus entries.
-2. Copy the report's Summary figures into the milestone's section of [docs/postgresql-adoption.md](postgresql-adoption.md) as one line, `Corpus acceptance: ddl a of 10 (x%), pg_dump b of 5 (y%), overall c of 15 (z%).`, followed by the report forms the milestone targeted that still block a schema, with their counts and the reason.
-3. Add a row to the [corpus acceptance history](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-acceptance-history) table: milestone, corpus entries (`ddl` + `pg_dump`), and the three rates. A change in corpus composition gets its own row, so rates stay comparable.
+1. Run `pnpm corpus:postgresql` and commit the regenerated [report](../postgresql-corpus-report.md). `pnpm corpus:postgresql --check`, part of `pnpm check`, keeps it current. Run `pnpm corpus:postgresql --native` as well when the milestone adds corpus entries.
+2. Copy the report's Summary figures into the milestone's section of [docs/postgresql-adoption.md](../postgresql-adoption.md) as one line, `Corpus acceptance: ddl a of 10 (x%), pg_dump b of 5 (y%), overall c of 15 (z%).`, followed by the report forms the milestone targeted that still block a schema, with their counts and the reason.
+3. Add a row to the [corpus acceptance history](../../apps/postgresql-corpus/DEVELOPMENT.md#corpus-acceptance-history) table: milestone, corpus entries (`ddl` + `pg_dump`), and the three rates. A change in corpus composition gets its own row, so rates stay comparable.
 4. The roadmap status sentence may quote the overall rate once and links to the record; it holds no tables.
 
 **PGA-01 baseline:** `ddl` 1 of 10 (10.0%), `pg_dump` 0 of 5 (0.0%), overall 1 of 15 (6.7%).

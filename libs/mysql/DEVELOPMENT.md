@@ -142,7 +142,7 @@ Decision 8.
       and Effect SQL models with the unchanged mapper and generators, and the four invariant-9
       proofs hold ([record](../../docs/dialects-poc.md#dia-10-23-codegen-demo-and-closure)).
 
-Family hooks follow the slices of ADR 0012 (`docs/adr-0012-*.md`) Decision 8. This file names no
+Family hooks follow the slices of ADR 0012 (`docs/adr/0012-*.md`) Decision 8. This file names no
 derived dialect, so `rg -i` over `libs/mysql` for one finds nothing.
 
 - [x] 3. DIA-11-4, per-assembly trivia and tokens: the `trivia` hook of `mysqlGrammar`, below

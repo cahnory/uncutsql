@@ -1,6 +1,6 @@
 # PostgreSQL corpus harness
 
-`@uncutsql/postgresql-corpus` is a private workspace package for PGA-01 of the [PostgreSQL adoption roadmap](../../ROADMAP.postgresql-adoption.md). It parses real PostgreSQL schemas with `@uncutsql/postgresql`, models them, and records every rejected form with its count in a ranked report: [docs/postgresql-corpus-report.md](../../docs/postgresql-corpus-report.md).
+`@uncutsql/postgresql-corpus` is a private workspace package for PGA-01 of the [PostgreSQL adoption roadmap](../../docs/roadmaps/postgresql-adoption.md). It parses real PostgreSQL schemas with `@uncutsql/postgresql`, models them, and records every rejected form with its count in a ranked report: [docs/postgresql-corpus-report.md](../../docs/postgresql-corpus-report.md).
 
 ## Commands
 
@@ -112,11 +112,11 @@ Tests: `tests/native-scan.test.ts` covers role and extension scanning, status ma
 
 `renderReport` is pure and deterministic: entries sorted by id, forms ranked by schemas blocked, then occurrences, then name (code-unit order). It has no timestamps or absolute paths, and its tables are aligned as oxfmt formats Markdown, so the file passes `pnpm check:format` unchanged. Sections: summary per kind with the accepted share, ranked blocking forms for `ddl`, `pg_dump` and overall, environment forms, and a per-schema table with the manifest `native` value.
 
-[ADR 0018](../../docs/adr-0018-postgresql-adoption-priorities.md) turns the report into the milestone order and fixes how milestones record their acceptance rate.
+[ADR 0018](../../docs/adr/0018-postgresql-adoption-priorities.md) turns the report into the milestone order and fixes how milestones record their acceptance rate.
 
 ## Corpus acceptance history
 
-One row per milestone that changes what the dialect accepts, and per corpus composition change ([ADR 0018 Decision 4](../../docs/adr-0018-postgresql-adoption-priorities.md#decision-4--recording-the-corpus-acceptance-rate)).
+One row per milestone that changes what the dialect accepts, and per corpus composition change ([ADR 0018 Decision 4](../../docs/adr/0018-postgresql-adoption-priorities.md#decision-4--recording-the-corpus-acceptance-rate)).
 
 | Milestone | Entries (ddl + pg_dump) | ddl            | pg_dump      | Overall       |
 | --------- | ----------------------- | -------------- | ------------ | ------------- |

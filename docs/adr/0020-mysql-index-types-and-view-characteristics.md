@@ -1,6 +1,6 @@
 # ADR 0020 — MySQL and MariaDB index types and view characteristics as model options
 
-**Accepted (PGA-08-11-a, 2026-12-01).** This ADR adds the two second consumers that [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) requires before PGA-08 closes. ADR 0019 calls them "Second consumer" (Decision 2), "Second consumer of the view map" (Decision 6) and "Slices outside this list" (Decision 7). The first is `USING BTREE | HASH`, recorded as `mysql:using` in `DatabaseIndex.options`. The second is the view characteristics `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`, recorded in `DatabaseView.options`. Server claims come from native probes on the pinned servers, MySQL 8.4.13 (archive 8.4.13.1) and MariaDB 12.3.4, listed under [Probe results](#probe-results). The few that remain hypotheses are labelled as such.
+**Accepted (PGA-08-11-a, 2026-12-01).** This ADR adds the two second consumers that [ADR 0019](0019-postgresql-index-methods-and-materialized-views.md) requires before PGA-08 closes. ADR 0019 calls them "Second consumer" (Decision 2), "Second consumer of the view map" (Decision 6) and "Slices outside this list" (Decision 7). The first is `USING BTREE | HASH`, recorded as `mysql:using` in `DatabaseIndex.options`. The second is the view characteristics `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`, recorded in `DatabaseView.options`. Server claims come from native probes on the pinned servers, MySQL 8.4.13 (archive 8.4.13.1) and MariaDB 12.3.4, listed under [Probe results](#probe-results). The few that remain hypotheses are labelled as such.
 
 ## Context
 
@@ -12,7 +12,7 @@
 - **View syntax and writer.** `CREATE VIEW` rejects `OR REPLACE`, `ALGORITHM`, `DEFINER` and `SQL SECURITY` before `VIEW`, and `WITH [CASCADED | LOCAL] CHECK OPTION` after the query (`libs/mysql/src/codecs/create-view.ts:88-97`). `model/views.ts` refuses view options since PGA-08-9 (`libs/mysql/src/model/views.ts:74-80`).
 - **View comparison and migration.** `canonicalView` reduces a view to its identity (`libs/mysql/src/migration/canonical.ts:238`). Core turns a `ViewChanged` into `ReplaceView` (`libs/core/src/migration.ts:24`, `:59`). MySQL lowering drops a replaced view and its readers in phase 3 (`libs/mysql/src/migration/lower.ts:585-600`) and creates them again in phase 10 (`:869-885`).
 - **Driver.** It reads `STATISTICS.INDEX_TYPE` (`libs/mysql-driver/src/inspect.ts:226-230`) and refuses only `FULLTEXT` and `SPATIAL` (`:466-469`). It builds views from `TABLES` with `query: null` (`:427-435`). The catalog fingerprint reads `VIEWS.VIEW_DEFINITION` and excludes `DEFINER` and `SECURITY_TYPE` (`libs/mysql-driver/src/catalog.ts:60-67`).
-- **Earlier scope.** ADR 0009 puts `USING BTREE | HASH` out of scope (`docs/adr-0009-mysql-schema-subset.md:178`, `:215`). It says that `DEFINER` and `SQL SECURITY` are "server-derived and not modeled" (`:219`) and puts `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH CHECK OPTION` out (`:220`). ADR 0010 keeps `SECURITY_TYPE` out of the fingerprint (`docs/adr-0010-mysql-migrations-and-driver.md:540`).
+- **Earlier scope.** ADR 0009 puts `USING BTREE | HASH` out of scope (`docs/adr/0009-mysql-schema-subset.md:178`, `:215`). It says that `DEFINER` and `SQL SECURITY` are "server-derived and not modeled" (`:219`) and puts `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH CHECK OPTION` out (`:220`). ADR 0010 keeps `SECURITY_TYPE` out of the fingerprint (`docs/adr/0010-mysql-migrations-and-driver.md:540`).
 - **MariaDB profile.** `mysqlModel(profile)` takes MariaDB's rules as a `ModelProfile` (`libs/mariadb/src/model.ts:41-46`, `libs/mysql/src/model/profile.ts:36`), including `usableKeyPart`, which decides whether an index covers a foreign key.
 
 ## Probe results
@@ -74,7 +74,7 @@ Each probe ran on a fresh database through the native harness of `libs/mysql/tes
   (I11 had probed only a non-unique key). Non-unique HASH keys and server-chosen HASH keys keep
   their type. `toDatabaseSchema` therefore refuses `UNIQUE … USING HASH` unless the rule implies
   HASH, which needs declared charsets for a byte count. See
-  [the PGA-08-11-b record](postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types).
+  [the PGA-08-11-b record](../postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types).
 - **Rejected: accepting `USING HASH` on MySQL with no model value.** It silently drops a written form, because the server keeps nothing of it.
 - **Rejected: rejecting `USING HASH` on MariaDB too.** The server keeps it and reports it, so it can be modelled. Rejecting it would also block the introspection of every long unique key, which MariaDB reports as `HASH`.
 
