@@ -1,0 +1,27 @@
+-- Scalar types under their aliases, nullability and defaults.
+CREATE TABLE measurements (
+  flag BOOL NOT NULL DEFAULT FALSE,
+  tiny INT1,
+  small SHORT NULL,
+  regular INT DEFAULT 0,
+  big INT8 DEFAULT -1,
+  huge HUGEINT,
+  unsigned_small USMALLINT,
+  unsigned_big UBIGINT,
+  ratio REAL DEFAULT 0.5,
+  precise FLOAT8,
+  amount NUMERIC(18, 3) DEFAULT 1 + 1,
+  whole DECIMAL(9),
+  label TEXT DEFAULT 'n/a' || '!',
+  body BYTEA,
+  day DATE DEFAULT CURRENT_DATE,
+  at_time TIME,
+  created DATETIME DEFAULT CURRENT_TIMESTAMP,
+  created_tz TIMESTAMPTZ,
+  span INTERVAL,
+  token UUID DEFAULT uuid(),
+  converted INTEGER DEFAULT CAST('7' AS INTEGER),
+  computed INTEGER DEFAULT CASE WHEN TRUE THEN 1 ELSE 2 END,
+  enabled BOOLEAN DEFAULT (NOT FALSE),
+  matched BOOLEAN DEFAULT (NULL IS NULL)
+);

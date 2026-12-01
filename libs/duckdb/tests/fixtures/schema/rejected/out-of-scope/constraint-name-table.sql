@@ -1,0 +1,4 @@
+CREATE TABLE t (
+  a INTEGER,
+  CONSTRAINT t_pk PRIMARY KEY (a)
+);

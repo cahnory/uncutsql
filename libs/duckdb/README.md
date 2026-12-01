@@ -1,7 +1,8 @@
 # @uncutsql/duckdb
 
-The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it reads no schema
-yet, and the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it parses and
+formats schema documents with `CREATE SCHEMA` and `CREATE TABLE`, but it has no schema model yet,
+and the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the
@@ -20,6 +21,53 @@ The first release is planned to read and write this subset of a DuckDB schema:
 **Not supported yet**, and rejected with a message naming the form when the package reads
 schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
 objects. Comments are not kept, and a DuckDB `#` is not a comment.
+
+## Schema documents
+
+The `schema` codec (and `duckdbGrammar().schema`) reads and writes a schema document: statements
+separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema` and
+`createTable` read one statement.
+
+```ts
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import { schema } from "@uncutsql/duckdb";
+import { trivia } from "@uncutsql/duckdb/tokens";
+
+const codec = document(schema, trivia);
+const statements = Effect.runSync(codec.decode("CREATE TABLE t (id INTEGER PRIMARY KEY)"));
+Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRIMARY KEY\n);"
+```
+
+- **`CREATE SCHEMA [IF NOT EXISTS] name`.**
+- **`CREATE TABLE [IF NOT EXISTS] [schema.]name (…)`** with column definitions and table
+  constraints in any order.
+- **Columns:** `name type`, followed by any of `NOT NULL`, `NULL`, `DEFAULT expr`, `CHECK (expr)`,
+  `UNIQUE`, `PRIMARY KEY`, `REFERENCES [schema.]table [(column)]` and
+  `[GENERATED ALWAYS] AS (expr) [VIRTUAL]`. The type is required and can be any of the column
+  types below. A generated column takes no other attribute, and a column takes one `DEFAULT` and
+  one `PRIMARY KEY`, as in DuckDB.
+- **Table constraints:** `PRIMARY KEY (…)`, `UNIQUE (…)`, `CHECK (expr)` and
+  `FOREIGN KEY (…) REFERENCES [schema.]table [(…)]`.
+
+Formatting writes one statement per line, each followed by `;`, and one column or constraint per
+line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
+written. A generated column is always written `GENERATED ALWAYS AS (…) VIRTUAL`. A `DEFAULT`
+expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE)`).
+
+**Not supported yet**, each rejected with a message naming it:
+
+- `CONSTRAINT name` (DuckDB does not keep the name);
+- `ON DELETE` and `ON UPDATE` (DuckDB foreign keys take no referential action);
+- `COLLATE`, `USING COMPRESSION`, a generated column without a type, and `STORED` (which DuckDB
+  refuses too);
+- `DEFERRABLE` and `INITIALLY DEFERRED`, which DuckDB refuses too;
+- `OR REPLACE`, `TEMP`/`TEMPORARY` tables, `CREATE TABLE … AS`, names with three parts or a
+  qualified schema name, `AUTHORIZATION`, and a trailing comma after the last column;
+- every other statement, including `CREATE INDEX`, `CREATE VIEW` and `CREATE SEQUENCE`.
+
+DuckDB refuses a foreign key to a table in another schema; the parser does not check it.
 
 ## Column types
 

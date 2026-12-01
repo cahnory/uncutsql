@@ -1,19 +1,25 @@
 // Native DuckDB checks (ADR 0013, Decision 7), run in-process against @duckdb/node-api 2.0.1-r.1.
 // Each check opens its own in-memory instance.
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import type { DuckDBConnection } from "@duckdb/node-api";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { expression, typeName } from "../src/index.ts";
+import { expression, schema, typeName } from "../src/index.ts";
+import type { Statement } from "../src/index.ts";
+import { formatDataType, toDataType } from "../src/model/data-type.ts";
 import {
   columnNameKeywords,
   reservedKeywords,
+  trivia,
   typeFunctionKeywords,
   unreservedKeywords,
 } from "../src/tokens.ts";
+import { catalogSnapshot, columnTypes } from "./native/catalog.ts";
 import {
   bindingsUnavailable,
   instanceOptions,
@@ -33,15 +39,19 @@ import {
   evaluate,
   expectedDefaultAutoload,
   expectedKeywordCounts,
+  expectedPlacementSql,
   expectedSettings,
   extensionCases,
   foldedNameCases,
+  foreignKeyCases,
   identityCases,
   keywordLists,
   keywordProbe,
+  namedConstraintCases,
   nestedTypeCases,
   outcome,
   outcomes,
+  placementProbe,
   precedencePairs,
   quotingCases,
   rows,
@@ -98,6 +108,99 @@ native("duckdb_keywords() equals the keyword arrays, category by category", asyn
   }
 });
 
+// ---------------------------------------------------------------------------
+// Fixtures of tests/fixtures/schema/.
+
+const fixtures = new URL("./fixtures/schema/", import.meta.url);
+
+const filesOf = (directory: string): readonly string[] =>
+  globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .map((file) => `${directory}/${file}`)
+    .toSorted();
+
+const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+
+const schemaText = document(schema, trivia);
+
+const parseSchema = (text: string): readonly Statement[] =>
+  Effect.runSync(schemaText.decode(text)) as readonly Statement[];
+
+/** `ok`, or `error <first line of the message>`, for a whole script. */
+const execute = async (connection: DuckDBConnection, sql: string): Promise<string> => {
+  try {
+    await connection.run(sql);
+    return "ok";
+  } catch (cause) {
+    return `error ${(cause instanceof Error ? cause.message : String(cause)).split("\n")[0]}`;
+  }
+};
+
+const runFixture = (file: string): Promise<string> =>
+  engine.withInstance((connection) => execute(connection, source(file)));
+
+// ---------------------------------------------------------------------------
+// 3. Acceptance oracle.
+
+native("3: valid and out-of-scope fixtures execute; invalid ones fail", async () => {
+  for (const file of [...filesOf("valid"), ...filesOf("rejected/out-of-scope")]) {
+    assert.equal(await runFixture(file), "ok", file);
+  }
+  for (const file of filesOf("rejected/invalid")) {
+    assert.match(await runFixture(file), /^error /, file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Formatting fidelity: a fixture and its formatted form give equal catalogs.
+
+native("4: every valid fixture and its formatting give equal catalog snapshots", async () => {
+  for (const file of filesOf("valid")) {
+    const text = source(file);
+    const formatted = Effect.runSync(schemaText.encode(parseSchema(text)));
+    const snapshot = (sql: string) =>
+      engine.withInstance(async (connection) => {
+        assert.equal(await execute(connection, sql), "ok", `${file}: ${sql}`);
+        return catalogSnapshot(connection);
+      });
+    const original = await snapshot(text);
+    assert.ok(original.tables.length > 0, file);
+    assert.deepEqual(await snapshot(formatted), original, file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Type text: duckdb_columns().data_type is the model type as formatted.
+
+native(
+  "6: data_type of every valid fixture column equals formatDataType(toDataType(type))",
+  async () => {
+    for (const file of filesOf("valid")) {
+      const expected: (readonly [string, string, string, string])[] = [];
+      for (const statement of parseSchema(source(file))) {
+        if (statement._tag !== "CreateTable") {
+          continue;
+        }
+        for (const element of statement.elements) {
+          if (element._tag === "ColumnDefinition") {
+            expected.push([
+              statement.schema ?? "main",
+              statement.name,
+              element.name,
+              Effect.runSync(formatDataType(toDataType(element.type))),
+            ]);
+          }
+        }
+      }
+      const observed = await engine.withInstance(async (connection) => {
+        assert.equal(await execute(connection, source(file)), "ok", file);
+        return columnTypes(connection);
+      });
+      const order = (row: readonly string[]) => JSON.stringify(row);
+      assert.deepEqual(observed.map(order).toSorted(), expected.map(order).toSorted(), file);
+    }
+  },
+);
+
 native("two checks never share an instance", async () => {
   await engine.withInstance((connection) => outcome(connection, "CREATE TABLE shared (x INTEGER)"));
   const tables = await engine.withInstance((connection) =>
@@ -140,6 +243,23 @@ native(
   "P6: backtick and double-quote names are the same catalog name, case-insensitive",
   async () => {
     assert.deepEqual(await observe(quotingCases), quotingCases);
+  },
+);
+
+native(
+  "P7: declared constraint names are dropped; column and table forms are indistinguishable",
+  async () => {
+    assert.deepEqual(await observe(namedConstraintCases), namedConstraintCases);
+    const placement = await engine.withInstance(placementProbe);
+    assert.equal(placement.column, placement.table);
+    assert.deepEqual(placement.sql, expectedPlacementSql);
+  },
+);
+
+native(
+  "P9: only RESTRICT and NO ACTION are accepted, foreign keys stay in one schema and reference a key",
+  async () => {
+    assert.deepEqual(await observe(foreignKeyCases), foreignKeyCases);
   },
 );
 

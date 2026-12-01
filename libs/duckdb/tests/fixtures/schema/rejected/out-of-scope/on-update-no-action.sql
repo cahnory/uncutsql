@@ -1,0 +1,2 @@
+CREATE TABLE parents (id INTEGER PRIMARY KEY);
+CREATE TABLE children (parent_id INTEGER REFERENCES parents (id) ON UPDATE NO ACTION);

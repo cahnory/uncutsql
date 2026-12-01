@@ -1,0 +1,362 @@
+// Conformance checks of ADR 0013 Decision 8 for the DuckDB grammar: every rule has accepted and
+// rejected inputs, round-trip symmetry, formatting stability, JSON restoration of the AST, and
+// independence of grammar instances. Model conformance joins with the model slice.
+import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { document, ParseError } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
+
+import { ddlMessages } from "../src/codecs/create-table/clauses.ts";
+import {
+  binaryPrecedence,
+  logicalPrecedence,
+  precedence,
+} from "../src/codecs/expression/precedence.ts";
+import { unsupportedMessages } from "../src/codecs/expression/syntax.ts";
+import { keywordFunctions, typedLiteralTypes } from "../src/codecs/expression/types.ts";
+import { primitiveTypeNames } from "../src/codecs/type-name.ts";
+import { duckdbGrammar, grammar, schema } from "../src/index.ts";
+import {
+  columnNameKeywords,
+  duckdbLexicon,
+  reservedKeywords,
+  trivia,
+  typeFunctionKeywords,
+  unreservedKeywords,
+} from "../src/tokens.ts";
+
+// ---------------------------------------------------------------------------
+// Fixtures and the snapshot taken before any other grammar exists in this process.
+
+const fixtures = new URL("./fixtures/schema/", import.meta.url);
+const directories = ["valid", "rejected/invalid", "rejected/out-of-scope"] as const;
+
+/** The `.sql` files of a fixture directory, as paths relative to `fixtures/schema/`. */
+const filesOf = (directory: string): readonly string[] =>
+  globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .map((file) => `${directory}/${file}`)
+    .toSorted();
+
+const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+const textRule = <A>(codec: Codec<A>): TextRule => document(codec, trivia) as unknown as TextRule;
+
+/** Decodes and re-encodes `text`, or describes the rejection. */
+const format = (rule: TextRule, text: string): string => {
+  const result = run(Effect.result(rule.decode(text)));
+  return Result.isSuccess(result)
+    ? run(rule.encode(result.success))
+    : `rejected: ${String(result.failure)}`;
+};
+
+/** The output of a schema codec for every fixture file. */
+const formatCorpus = (rule: TextRule = textRule(schema)): ReadonlyMap<string, string> =>
+  new Map(
+    directories.flatMap((directory) =>
+      filesOf(directory).map((file) => [file, format(rule, source(file))] as const),
+    ),
+  );
+
+/** The exported module-level word lists, tables and messages that grammars read. */
+const sharedState = () => ({
+  binaryPrecedence: Object.entries(binaryPrecedence),
+  columnNameKeywords: [...columnNameKeywords],
+  ddlMessages: Object.entries(ddlMessages),
+  keywordFunctions: [...keywordFunctions],
+  lexicon: Object.entries(duckdbLexicon).map(([category, words]) => [category, [...words]]),
+  logicalPrecedence: Object.entries(logicalPrecedence),
+  precedence: Object.entries(precedence),
+  primitiveTypeNames: [...primitiveTypeNames],
+  reservedKeywords: [...reservedKeywords],
+  typedLiteralTypes: [...typedLiteralTypes],
+  typeFunctionKeywords: [...typeFunctionKeywords],
+  unreservedKeywords: [...unreservedKeywords],
+  unsupportedMessages: Object.entries(unsupportedMessages),
+});
+
+const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState });
+
+// ---------------------------------------------------------------------------
+// The corpus: inputs for every rule of the grammar.
+
+const valid = filesOf("valid");
+const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
+
+const table = `CREATE TABLE IF NOT EXISTS app.t (id INTEGER PRIMARY KEY, tags VARCHAR[] NOT NULL DEFAULT [], p STRUCT(x INT) REFERENCES app.p, CHECK (id > 0), FOREIGN KEY (id) REFERENCES p (id))`;
+
+const duckdbCorpus: RuleCorpus = {
+  columnAttribute: {
+    accepted: ["NOT NULL", "DEFAULT 1 + 1", "REFERENCES s.p (id)", "AS (a * 2)"],
+    rejected: [
+      "CONSTRAINT c CHECK (a > 0)",
+      "COLLATE nocase",
+      "USING COMPRESSION 'rle'",
+      "ON DELETE CASCADE",
+      "DEFERRABLE",
+      "NOT DEFERRABLE",
+      "INITIALLY DEFERRED",
+    ],
+  },
+  "columnAttributes.Check": {
+    accepted: ["CHECK (a > 0 AND b IN (1, 2))", "check (a is not null)"],
+    rejected: ["CHECK a > 0", "CHECK ()", "CHECK"],
+  },
+  "columnAttributes.Default": {
+    accepted: [
+      "DEFAULT 1",
+      "DEFAULT -1.5",
+      "DEFAULT 'a' || 'b'",
+      "DEFAULT TRUE",
+      "DEFAULT NULL",
+      "DEFAULT CURRENT_TIMESTAMP",
+      "DEFAULT (NOT FALSE)",
+      "DEFAULT (1 IS NULL)",
+      "DEFAULT {'a': [1, 2]}",
+      "DEFAULT CAST(1 AS INTEGER[])",
+    ],
+    rejected: ["DEFAULT", "DEFAULT 'a' COLLATE nocase", "DEFAULT (SELECT 1)"],
+  },
+  "columnAttributes.Generated": {
+    accepted: [
+      "GENERATED ALWAYS AS (a + 1) VIRTUAL",
+      "AS (a * 2)",
+      "as (a) virtual",
+      "generated always as (concat(a, 'b'))",
+    ],
+    rejected: ["AS a", "GENERATED ALWAYS AS ()", "GENERATED AS (a)", "AS (a) STORED"],
+  },
+  "columnAttributes.NotNull": {
+    accepted: ["NOT NULL", "not null"],
+    rejected: ["NOT", "NULL NOT"],
+  },
+  "columnAttributes.Null": {
+    accepted: ["NULL", "null"],
+    rejected: ["NOT NULL", "NULLS"],
+  },
+  "columnAttributes.PrimaryKey": {
+    accepted: ["PRIMARY KEY", "primary key"],
+    rejected: ["PRIMARY", "KEY", "PRIMARY KEY (a)"],
+  },
+  "columnAttributes.References": {
+    accepted: ["REFERENCES p", "REFERENCES p (id)", 'references "S".p ("Id")'],
+    rejected: ["REFERENCES", "REFERENCES p (a, b)", "REFERENCES a.b.c", "REFERENCES p ()"],
+  },
+  "columnAttributes.Unique": {
+    accepted: ["UNIQUE", "unique"],
+    rejected: ["UNIQUE (a)", "UNIQUE KEY"],
+  },
+  columnDefinition: {
+    accepted: [
+      "a INTEGER",
+      "\"Mixed Case\" VARCHAR NOT NULL DEFAULT ''",
+      "b INTEGER GENERATED ALWAYS AS (a + 1) VIRTUAL",
+      "c STRUCT(k MAP(VARCHAR, INTEGER[])) NULL CHECK (c IS NOT NULL) UNIQUE PRIMARY KEY",
+      "generated INTEGER REFERENCES p (id)",
+    ],
+    rejected: [
+      "a",
+      "select INTEGER",
+      "a INTEGER NOT",
+      "b AS (a + 1)",
+      "b GENERATED ALWAYS AS (a + 1)",
+      "a INTEGER AS (1) NOT NULL",
+      "a INTEGER DEFAULT 1 DEFAULT 2",
+      "a INTEGER PRIMARY KEY PRIMARY KEY",
+      "a VARCHAR(10)",
+    ],
+  },
+  createSchema: {
+    accepted: ["CREATE SCHEMA s", 'create schema if not exists "Mixed"'],
+    rejected: [
+      "CREATE SCHEMA",
+      "CREATE OR REPLACE SCHEMA s",
+      "CREATE SCHEMA a.b",
+      "CREATE SCHEMA s AUTHORIZATION u",
+      "CREATE TABLE t (a INTEGER)",
+    ],
+  },
+  createTable: {
+    accepted: [table, "CREATE TABLE t (a INTEGER)", "create table T (PRIMARY KEY (a), a int)"],
+    rejected: [
+      "CREATE TABLE t",
+      "CREATE TABLE t ()",
+      "CREATE TABLE t (a INTEGER,)",
+      "CREATE OR REPLACE TABLE t (a INTEGER)",
+      "CREATE TEMP TABLE t (a INTEGER)",
+      "CREATE TEMPORARY TABLE t (a INTEGER)",
+      "CREATE TABLE a.b.c (a INTEGER)",
+      "CREATE TABLE t AS SELECT 1",
+      "CREATE SCHEMA s",
+    ],
+  },
+  expression: {
+    accepted: ["1 + 2 * 3", "CASE WHEN a THEN [1] ELSE NULL END", "s.f['k']::INTEGER[]"],
+    rejected: ["1 +", "a COLLATE nocase", "(SELECT 1)"],
+  },
+  "lexical.columnId": {
+    accepted: ["a", '"select"', "`Back Tick`", "generated"],
+    rejected: ["select", "1a", '""'],
+  },
+  "lexical.columnLabel": {
+    accepted: ["select", "Mixed", '"a b"'],
+    rejected: ["1a", "$a", '"'],
+  },
+  "lexical.typeFunctionName": {
+    accepted: ["len", "map", '"Fn"'],
+    rejected: ["select", "between", "1"],
+  },
+  schema: {
+    accepted: [
+      ...valid.map(source),
+      "",
+      ";;",
+      "CREATE SCHEMA s; CREATE TABLE s.t (a INTEGER)",
+      "CREATE TABLE t (a INTEGER);",
+    ],
+    rejected: rejected.map(source),
+  },
+  statement: {
+    accepted: ["CREATE SCHEMA s", "CREATE TABLE t (a INTEGER)"],
+    rejected: [
+      "CREATE INDEX i ON t (a)",
+      "CREATE VIEW v AS SELECT 1",
+      "CREATE SEQUENCE s",
+      "DROP TABLE t",
+      "CREATE TABLE t (a INTEGER);",
+    ],
+  },
+  "statements.SCHEMA.codec": {
+    accepted: ["CREATE SCHEMA s", "CREATE SCHEMA IF NOT EXISTS s"],
+    rejected: ["CREATE OR REPLACE SCHEMA s", "CREATE TABLE t (a INTEGER)"],
+  },
+  "statements.TABLE.codec": {
+    accepted: ["CREATE TABLE t (a INTEGER)", table],
+    rejected: ["CREATE TEMP TABLE t (a INTEGER)", "CREATE SCHEMA s"],
+  },
+  "tableConstraints.Check": {
+    accepted: ["CHECK (a > 0)", "check (a in (1, 2) or b)"],
+    rejected: ["CHECK", "CHECK a", "CHECK ()"],
+  },
+  "tableConstraints.ForeignKey": {
+    accepted: [
+      "FOREIGN KEY (a) REFERENCES p",
+      "FOREIGN KEY (a, b) REFERENCES s.p (x, y)",
+      'foreign key ("A") references "P" ("Id")',
+    ],
+    rejected: [
+      "FOREIGN KEY a REFERENCES p",
+      "FOREIGN KEY (a)",
+      "FOREIGN KEY (a) REFERENCES p ()",
+      "FOREIGN KEY (a) REFERENCES a.b.c",
+    ],
+  },
+  "tableConstraints.PrimaryKey": {
+    accepted: ["PRIMARY KEY (a)", 'PRIMARY KEY (a, "B")'],
+    rejected: ["PRIMARY KEY", "PRIMARY KEY ()", "PRIMARY KEY pk (a)"],
+  },
+  "tableConstraints.Unique": {
+    accepted: ["UNIQUE (a)", "unique (a, b)"],
+    rejected: ["UNIQUE", "UNIQUE ()", "UNIQUE u (a)"],
+  },
+  tableElement: {
+    accepted: ["a INTEGER", "PRIMARY KEY (a)", "FOREIGN KEY (a) REFERENCES p (id)"],
+    rejected: [
+      "CONSTRAINT pk PRIMARY KEY (a)",
+      "FOREIGN KEY (a) REFERENCES p (id) ON DELETE RESTRICT",
+      "FOREIGN KEY (a) REFERENCES p (id) ON UPDATE NO ACTION",
+      "UNIQUE (a) DEFERRABLE",
+      "PRIMARY KEY (a) INITIALLY DEFERRED",
+    ],
+  },
+  typeName: {
+    accepted: ["INTEGER", "int[3][]", "STRUCT(a MAP(VARCHAR, UNION(n INT, s TEXT)))", "ENUM('a')"],
+    rejected: ["VARCHAR(10)", "LIST(INTEGER)", "JSON", "GEOMETRY"],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Every rule has fixtures; round trip, formatting and JSON restoration.
+
+// The lexicon is data; trivia surrounds every rule. The `schema` fixture holds every fixture file.
+grammarConformance("DuckDB", grammar, duckdbCorpus, { data: ["lexicon"], trivia });
+
+test("rejected fixtures fail; out-of-scope ones with a committed error naming no extension", () => {
+  const rule = textRule(schema);
+  for (const directory of directories) {
+    assert.ok(filesOf(directory).length >= 8, directory);
+  }
+  for (const file of rejected) {
+    const result = run(Effect.result(rule.decode(source(file))));
+    assert.ok(Result.isFailure(result), `${file} is accepted`);
+    if (file.startsWith("rejected/out-of-scope/")) {
+      const failure: unknown = result.failure;
+      assert.ok(failure instanceof ParseError && failure.committed, file);
+      assert.doesNotMatch(failure.message, /extension/i, file);
+    }
+  }
+});
+
+test("every valid fixture formats to a fixed point", () => {
+  const rule = textRule(schema);
+  for (const file of valid) {
+    const once = run(rule.encode(run(rule.decode(source(file)))));
+    const twice = run(rule.encode(run(rule.decode(once))));
+    assert.equal(twice, once, file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Independence.
+
+test("two grammar instances are independent, frozen and leave shared state untouched", () => {
+  const first = duckdbGrammar();
+  const second = duckdbGrammar();
+  assertIndependent({ default: grammar, first, second }, [
+    "schema",
+    "statement",
+    "createSchema",
+    "createTable",
+    "columnAttribute",
+    "columnAttributes",
+    "columnDefinition",
+    "tableConstraints",
+    "tableElement",
+    "statements",
+    "expression",
+    "typeName",
+    "lexical",
+    "lexicon",
+  ]);
+  const left = textRule(first.schema);
+  const right = textRule(second.schema);
+  // Interleave parses and formats across instances, in both orders.
+  for (const [reader, writer] of [
+    [left, right],
+    [right, left],
+  ] as const) {
+    for (const file of valid) {
+      const value = run(reader.decode(source(file)));
+      const formatted = run(writer.encode(value));
+      assert.equal(formatted, isolation.corpus.get(file), file);
+      assert.deepEqual(run(writer.decode(formatted)), run(reader.decode(formatted)), file);
+    }
+  }
+  // Each instance formats the whole corpus byte-identically to the snapshot.
+  for (const rule of [left, right]) {
+    const outputs = formatCorpus(rule);
+    assert.deepEqual([...outputs.keys()], [...isolation.corpus.keys()]);
+    for (const [file, output] of isolation.corpus) {
+      assert.equal(outputs.get(file), output, file);
+    }
+  }
+  isolation.assertUnchanged();
+  assert.ok(isolation.corpus.size >= 30, `corpus size ${isolation.corpus.size}`);
+});

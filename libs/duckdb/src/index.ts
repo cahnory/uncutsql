@@ -1,7 +1,39 @@
 // The DuckDB dialect's public entry point. The grammar grows with the slices of ADR 0013
 // (Decision 10); the `dialect` record arrives with the model and lowering slices.
-export { duckdbGrammar, expression, grammar, typeName } from "./grammar.ts";
+export {
+  createSchema,
+  createTable,
+  duckdbGrammar,
+  expression,
+  grammar,
+  schema,
+  statement,
+  typeName,
+} from "./grammar.ts";
 export type { DuckdbGrammar } from "./grammar.ts";
+export type { CreateSchema } from "./codecs/create-schema.ts";
+export type {
+  CheckAttribute,
+  CheckConstraint,
+  ColumnAttribute,
+  ColumnDefinition,
+  CreateTable,
+  DefaultAttribute,
+  ForeignKeyConstraint,
+  GeneratedAttribute,
+  NotNullAttribute,
+  NullAttribute,
+  PrimaryKeyAttribute,
+  PrimaryKeyConstraint,
+  ReferencesAttribute,
+  TableConstraint,
+  TableElement,
+  UniqueAttribute,
+  UniqueConstraint,
+} from "./codecs/create-table/types.ts";
+export type { DuckdbColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+export type { DuckdbTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";
+export type { DuckdbStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type {
   BetweenExpression,
   BinaryExpression,

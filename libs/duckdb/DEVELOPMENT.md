@@ -8,7 +8,8 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 **Scope.** The schema subset of DuckDB 2.0.1, as decided in
 [ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
 dependency and no `dialect` record yet. Its `.` entry point exports `duckdbGrammar`, the default
-`grammar` and its `typeName` codec; `./tokens` exports the lexical layer.
+`grammar` and its `schema`, `statement`, `createSchema`, `createTable`, `expression` and
+`typeName` codecs with their AST types; `./tokens` exports the lexical layer.
 
 ## Progress at a glance
 
@@ -30,7 +31,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 5. DIA-14-6, expressions over a precedence member record, tied once in
       `duckdbGrammar()`; probe P11. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-6-expressions).
-- [ ] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar conformance.
+- [x] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar
+      conformance; native items 3, 4 and 6; probes P7 and P9. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-7-create-schema-create-table-and-the-schema-document).
 - [ ] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types.
 - [ ] 8. DIA-14-9, indexes.
 - [ ] 9. DIA-14-10, views.
@@ -132,6 +135,41 @@ and are not on this checklist.
   names `:=` (named arguments, `struct_pack`), `->` and the other rejected operators before any
   member sees them. `f(x).a` and `a[1].b` are refused ("write ['field']").
 
+## Statements and the schema document
+
+- **Assembly.** After the expression knot, `assembleDuckdbGrammar` builds the clause syntax
+  (`ddlSyntax(tokens)`, `src/codecs/create-table/clauses.ts`) once, then three frozen member
+  records from `duckdbGrammarRules`: `columnAttributes` (`Check`, `Default`, `Generated`,
+  `NotNull`, `Null`, `PrimaryKey`, `References`, `Unique`), `tableConstraints` (`Check`,
+  `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`SCHEMA`, `TABLE`). Each record is keyed
+  by the tag its member writes and tried in key order. The rule codecs (`columnAttribute`,
+  `columnDefinition`, `tableElement`, `createSchema`, `createTable`, `statement`, `schema`) are
+  grammar fields too.
+- **AST** (`create-table/types.ts`, `create-schema.ts`). Absent optional fields are omitted. Names
+  keep their spelling; `schema` is set only when written. `GeneratedAttribute.storage` is always
+  `VIRTUAL`: `AS (e)`, `GENERATED ALWAYS AS (e)` and either with `VIRTUAL` decode alike and are
+  written `GENERATED ALWAYS AS (e) VIRTUAL`. Inline `REFERENCES` holds one optional column; a
+  `FOREIGN KEY` holds optional `referencedColumns`. Column attributes stay where they were written.
+- **DEFAULT.** It reads the whole expression. DuckDB reads a restricted one (it refuses
+  `DEFAULT NOT TRUE` and `DEFAULT NULL IS NULL`), so the encoder writes literals, calls, casts,
+  constructors, `CASE`, unary and binary operators bare and every other node in parentheses.
+- **Combinations** (`columnCombinationProblem`). A generated column takes no other attribute, and
+  a column takes one `DEFAULT` and one `PRIMARY KEY`, as DuckDB requires. A refusal is a committed
+  error at the attribute and fails encoding too.
+- **Dispatch** (`statementRule`). It reads `CREATE`, skips the modifiers of any member (`OR`,
+  `REPLACE`, `TEMP`, `TEMPORARY`) and runs the member of the next word from `CREATE`, which names
+  the modifier it refuses. Another word is the committed "SCHEMA or TABLE after CREATE (other
+  statements are not supported)". A keyword or tag claimed twice throws at assembly.
+- **Document** (`schemaRule`). Statements separated by `;`, with empty statements and an
+  optional final `;`. It writes each statement followed by `;`, one per line; `CREATE TABLE`
+  writes one element per line. The source map has one node per statement.
+- **Refusals** (`ddlMessages`). Committed errors naming the form: `CONSTRAINT name` before an
+  attribute or a table constraint, `COLLATE`, `USING COMPRESSION`, `ON DELETE`/`ON UPDATE`,
+  `DEFERRABLE`/`NOT DEFERRABLE`/`INITIALLY`/`DEFERRED`, `STORED`, an untyped generated column,
+  `OR REPLACE`, `TEMP`/`TEMPORARY`, `CREATE TABLE … AS`, three-part and qualified schema names,
+  `AUTHORIZATION` and a trailing comma in the element list. P7 and P9 placed their fixtures: what
+  DuckDB accepts is in `rejected/out-of-scope/`, what it refuses in `rejected/invalid/`.
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
@@ -148,16 +186,36 @@ and are not on this checklist.
 - `tests/grammar.test.ts`: the assembly is frozen and independent per call, the member record is
   frozen with the subquery rejections first, and a round trip runs no factory and requests no
   operand codec.
+- `tests/create-schema.test.ts`: `CREATE SCHEMA` and its refusals, statement dispatch and
+  modifiers, duplicate members, the document's empty statements, separators and source map.
+- `tests/create-table.test.ts`: the AST of every attribute and constraint, nested-type columns,
+  the generated `VIRTUAL` default, `DEFAULT` parentheses, every refusal with its offset, the
+  combination rules on decode and encode, and the member records' keys and freezing.
+- `tests/conformance.test.ts`: `captureIsolation` at module load, `grammarConformance` over a
+  corpus covering every rule (each attribute, constraint and statement member, the name classes,
+  `expression`, `typeName` and `schema` with every fixture), the fixture directories (rejected
+  files fail; out-of-scope ones fail committed without mentioning an extension), fixed-point
+  formatting, and `assertIndependent` over `grammar` and two `duckdbGrammar()` instances.
+- `tests/types.typecheck.ts` (compile only): the published codecs' AST types, the grammar fields,
+  and that the member records cover exactly their AST tags.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
-  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports
-  (`duckdbGrammar`, `expression`, `grammar`, `typeName`), the absence of a `dialect` export, and
-  no import of another dialect package.
+  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
+  the absence of a `dialect` export, and no import of another dialect package.
+- `tests/fixtures/schema/`: `valid/` (8 files: schemas, scalar and nested-type columns, keys,
+  foreign keys, checks and generated columns, names and case, empty statements),
+  `rejected/invalid/` (11, refused by DuckDB) and `rejected/out-of-scope/` (19, accepted by DuckDB
+  and refused by the parser).
 - `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
   `preserve_case`, `enable_legacy_parser` is false or absent), native item 2
-  (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), a check that instances are not
-  shared, probes P1–P6, P8, P11, P13, P15 and P16 (`tests/native/probes.ts`; P8 compares
-  `duckdb_columns().data_type` with the codec's spelling for 34 types; P11 evaluates each adjacent
-  precedence pair in both groupings and 13 chaining cases), and the configuration paths.
+  (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), item 3 (valid and
+  out-of-scope fixtures execute, invalid ones fail), item 4 (each valid fixture and its formatting
+  give equal `tests/native/catalog.ts` snapshots of `duckdb_schemas/tables/columns/constraints/
+  indexes/views()` on two fresh instances, internal objects excluded, `duckdb_tables().sql`
+  included), item 6 (`data_type` of every valid fixture column equals
+  `formatDataType(toDataType(type))`), a check that instances are not shared, probes P1–P9,
+  P11, P13, P15 and P16 (`tests/native/probes.ts`; P7 and P9 assert declared constraint names, placement and the foreign-key
+  outcomes; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
+  adjacent precedence pair in both groupings and 13 chaining cases), and the configuration paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

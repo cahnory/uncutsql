@@ -1880,3 +1880,46 @@ The codec encodes these as data, not machinery: each infix step has a `left` lim
 | `libs/duckdb` (src and tests) |         18,897 | 12,997 |     0.35 s |
 
 The expression slice adds 7,087 instantiations over DIA-14-5 (11,810).
+
+### DIA-14-7: CREATE SCHEMA, CREATE TABLE and the schema document
+
+**Files.** `src/codecs/create-schema.ts`, `src/codecs/create-table/` (`clauses.ts`, `types.ts`, `column-attributes.ts`, `table-constraints.ts`, `create-table.ts`), `src/codecs/schema.ts`, `src/grammar.ts` and `src/index.ts`. `assembleDuckdbGrammar` builds the clause syntax once and three frozen member records (`columnAttributes`, `tableConstraints`, `statements`) from `duckdbGrammarRules`. The grammar gains `columnAttribute`, `columnDefinition`, `tableElement`, `createSchema`, `createTable`, `statement` and `schema`; `.` exports `schema`, `statement`, `createSchema`, `createTable` and the AST types. The structure mirrors `libs/mysql` without importing it.
+
+**Decisions within the ADR.**
+
+- `DEFAULT` reads the whole expression but writes only literals, calls, casts, constructors, `CASE`, unary and binary operators bare, because DuckDB refuses `DEFAULT NOT TRUE` and `DEFAULT NULL IS NULL`. DuckDB does not keep the parentheses (`column_default` is the same).
+- Forms DuckDB refuses are committed errors that say what is wrong: a generated column with another attribute, a second `DEFAULT` or `PRIMARY KEY` on one column, `STORED`, and the deferral keywords.
+- A trailing comma in the element list is accepted by DuckDB and refused by the parser, like the trailing comma in `STRUCT`.
+
+**P7** (declared constraint names, placement):
+
+| Check                                                                  | Observation                                                                                                                                                            |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONSTRAINT name` on CHECK, PRIMARY KEY, NOT NULL, FOREIGN KEY, UNIQUE | Accepted everywhere, and the name is dropped: `duckdb_constraints()` holds `<table>_<columns>_check`, `_pkey`, `_key`, `_not_null` and `_<columns>_<referenced>_fkey`. |
+| The same table with column-level and with table-level constraints      | Equal rows apart from `constraint_index`. `duckdb_tables().sql` keeps the placement, so the native snapshot compares it and the formatter keeps placement.             |
+
+**P9** (foreign keys):
+
+| Check                                                        | Observation                                                                                   |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `ON DELETE`/`ON UPDATE` `RESTRICT`, `NO ACTION`              | Accepted.                                                                                     |
+| `CASCADE`, `SET NULL`, `SET DEFAULT`                         | `Parser Error: FOREIGN KEY constraints cannot use CASCADE, SET NULL or SET DEFAULT`.          |
+| Target in another schema, qualified either way               | `Binder Error: Creating foreign keys across different schemas or catalogs is not supported`.  |
+| Unqualified target from a table in schema `s`                | Looked up in `s`: `REFERENCES q` finds `s.q`, and `REFERENCES p` fails when `p` is in `main`. |
+| Referenced columns that are not a key; no columns and no key | `Binder Error: Failed to create foreign key: …` (both). A unique key is accepted as a target. |
+| `DEFERRABLE`, `INITIALLY DEFERRED`, `DEFERRED`, `MATCH FULL` | Syntax errors.                                                                                |
+
+P7 confirms Decisions 4 and 6. P9 gave an ADR 0013 revision note (2026-12-01): the model slice resolves foreign-key targets in the table's schema and reports cross-schema targets. The grammar is unchanged.
+
+**Native items.** Item 3 runs the 8 valid, 11 invalid and 19 out-of-scope fixtures. Item 4 compares `tests/native/catalog.ts` snapshots (`duckdb_schemas`, `duckdb_tables` with `sql`, `duckdb_columns`, `duckdb_constraints`, `duckdb_indexes`, `duckdb_views`; current database, internal objects excluded) of each valid fixture and its formatting on two fresh instances. Item 6 compares `data_type` with `formatDataType(toDataType(type))` for every column of the valid fixtures (73 columns, nested types included). All pass.
+
+**Tests.** `tests/create-schema.test.ts` (6), `tests/create-table.test.ts` (10), `tests/conformance.test.ts` (56: 26 rules with accepted and rejected inputs, fixtures, fixed points, independence) and `tests/types.typecheck.ts`; native items 3, 4 and 6 and probes P7 and P9. The package has 188 tests, all passing.
+
+**Type cost.**
+
+| Measurement                         | Instantiations |  Types | Check time |
+| ----------------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests)       |         37,004 | 22,021 |     0.53 s |
+| `src/index.ts` alone (with imports) |         19,814 | 10,562 |          – |
+
+The slice adds 18,107 instantiations over DIA-14-6 (18,897); `src` alone accounts for 19,814 of the 37,004. The single-file measurement uses a temporary tsconfig that extends `tsconfig.node.json` with only `src/index.ts` in `files`.

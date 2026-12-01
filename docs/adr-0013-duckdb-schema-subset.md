@@ -487,6 +487,13 @@ type DuckdbDataType =
 - `NOT` starts a comparison operand but no tighter one.
 - DuckDB reads `a IS NULL = b` as `(a IS NULL) = b`. The codec refuses it and asks for parentheses.
 
+**Revision note (2026-12-01, DIA-14-7).** P7 confirms Decisions 4 and 6: DuckDB accepts `CONSTRAINT name` and drops the name, and column and table forms give the same `duckdb_constraints()` rows, so `CONSTRAINT name` stays out. P9 refines Decision 6 for the model slice (DIA-14-8) without changing the grammar. The results are in [docs/dialects-poc.md](dialects-poc.md#dia-14-7-create-schema-create-table-and-the-schema-document).
+
+- **Referential actions.** `RESTRICT` and `NO ACTION` are accepted, so their fixtures go to `rejected/out-of-scope/`. `CASCADE`, `SET NULL` and `SET DEFAULT` are refused, so theirs go to `rejected/invalid/`. The parser refuses all of them with the same message.
+- **Schemas.** A foreign key never crosses schemas ("Creating foreign keys across different schemas or catalogs is not supported"), and an unqualified target is looked up in the referencing table's schema, not in `main`. `toDatabaseSchema` must therefore resolve foreign-key targets in the table's schema and give a diagnostic for a target in another schema.
+- **Keys.** Referenced columns must be a primary or unique key, and a target without referenced columns must have a primary key, as Decision 6 assumes.
+- **Deferral.** `DEFERRABLE`, `INITIALLY` and `DEFERRED` are syntax errors on every key, so their fixtures go to `rejected/invalid/`.
+
 The snapshot is test code, not `src`, because live introspection belongs to the driver (ADR 0009 Decision 7).
 
 ## Decision 8 — Conformance and type cost

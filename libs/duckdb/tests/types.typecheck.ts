@@ -1,0 +1,61 @@
+// Compile-only checks, run by `tsc` (pnpm check:types); not a test file.
+import type { Codec } from "@uncutsql/codec";
+
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  CreateSchema,
+  createSchema,
+  CreateTable,
+  createTable,
+  DuckdbColumnAttributeMembers,
+  DuckdbStatementMembers,
+  DuckdbTableConstraintMembers,
+  Expression,
+  ForeignKeyConstraint,
+  GeneratedAttribute,
+  grammar,
+  ReferencesAttribute,
+  schema,
+  Statement,
+  statement,
+  StatementMember,
+  TableConstraint,
+  TableElement,
+  TypeName,
+} from "../src/index.ts";
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const assertType = <T extends true>(): T => true as T;
+
+// The published statement codecs have the documented AST types.
+assertType<Equal<typeof schema, Codec<readonly Statement[]>>>();
+assertType<Equal<typeof statement, Codec<Statement>>>();
+assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
+assertType<Equal<typeof createTable, Codec<CreateTable>>>();
+assertType<Equal<Statement, CreateSchema | CreateTable>>();
+
+// The grammar's fields.
+assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();
+assertType<Equal<typeof grammar.columnDefinition, Codec<ColumnDefinition>>>();
+assertType<Equal<typeof grammar.tableElement, Codec<TableElement>>>();
+assertType<Equal<typeof grammar.typeName, Codec<TypeName>>>();
+assertType<Equal<typeof grammar.expression, Codec<Expression>>>();
+assertType<Equal<typeof grammar.columnAttributes, DuckdbColumnAttributeMembers>>();
+assertType<Equal<typeof grammar.tableConstraints, DuckdbTableConstraintMembers>>();
+assertType<Equal<typeof grammar.statements, DuckdbStatementMembers>>();
+assertType<Equal<DuckdbStatementMembers["SCHEMA"], StatementMember<CreateSchema>>>();
+assertType<Equal<DuckdbStatementMembers["TABLE"], StatementMember<CreateTable>>>();
+
+// Every attribute and constraint tag has a member, and every member writes its own tag.
+assertType<Equal<keyof DuckdbColumnAttributeMembers, ColumnAttribute["_tag"]>>();
+assertType<Equal<keyof DuckdbTableConstraintMembers, TableConstraint["_tag"]>>();
+assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
+
+// Generated columns are virtual only; references and foreign keys carry optional targets.
+assertType<Equal<GeneratedAttribute["storage"], "VIRTUAL">>();
+assertType<Equal<ReferencesAttribute["column"], string | undefined>>();
+assertType<Equal<ForeignKeyConstraint["referencedColumns"], readonly string[] | undefined>>();
+assertType<Equal<CreateTable["schema"], string | undefined>>();
+assertType<Equal<ColumnDefinition["type"], TypeName>>();

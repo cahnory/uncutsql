@@ -1,7 +1,7 @@
-// Native probes P1–P6, P8, P11, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
+// Native probes P1–P9, P11, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
 // observation as plain data, which `tests/native.test.ts` compares with the expected value
 // recorded here, so an engine change fails the test. The results are recorded in
-// docs/dialects-poc.md (DIA-14-3, DIA-14-5 and DIA-14-6).
+// docs/dialects-poc.md (DIA-14-3, DIA-14-5, DIA-14-6 and DIA-14-7).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -469,3 +469,116 @@ export const chainingCases: readonly (readonly [
 /** The value of `expression` as text, or its error. */
 export const evaluate = (connection: DuckDBConnection, expression: string): Promise<string> =>
   outcome(connection, `SELECT (${expression})::VARCHAR`);
+
+// ---------------------------------------------------------------------------
+// P7: declared constraint names. DuckDB accepts `CONSTRAINT name` on every form and drops the
+// name: `duckdb_constraints()` holds derived names. Column and table forms give the same rows
+// apart from `constraint_index`.
+
+export const namedConstraintCases: readonly Case[] = [
+  ["CREATE TABLE p (id INTEGER PRIMARY KEY, u INTEGER UNIQUE)", "ok"],
+  ["CREATE TABLE c1 (a INTEGER CONSTRAINT positive CHECK (a > 0))", "ok"],
+  ["CREATE TABLE c2 (a INTEGER, CONSTRAINT positive2 CHECK (a > 0))", "ok"],
+  ["CREATE TABLE c3 (a INTEGER, CONSTRAINT pk3 PRIMARY KEY (a))", "ok"],
+  ["CREATE TABLE c4 (a INTEGER CONSTRAINT nn NOT NULL)", "ok"],
+  ["CREATE TABLE c5 (a INTEGER, CONSTRAINT fk5 FOREIGN KEY (a) REFERENCES p (id))", "ok"],
+  ["CREATE TABLE c6 (a INTEGER, CONSTRAINT u6 UNIQUE (a))", "ok"],
+  [
+    "SELECT string_agg(constraint_name, ',' ORDER BY constraint_name) FROM duckdb_constraints()",
+    "c1_a_check,c2_a_check,c3_a_not_null,c3_a_pkey,c4_a_not_null,c5_a_id_fkey,c6_a_key,p_id_not_null,p_id_pkey,p_u_key",
+  ],
+];
+
+/** Each constraint row of `table` without its index, with the table name replaced by `T`. */
+const placementRows = async (connection: DuckDBConnection, table: string): Promise<string> =>
+  (
+    await rows(
+      connection,
+      `SELECT concat_ws('|', constraint_type, constraint_text, expression,
+         constraint_column_names::VARCHAR, referenced_table, referenced_column_names::VARCHAR,
+         replace(constraint_name, table_name, 'T')) AS row
+       FROM duckdb_constraints() WHERE table_name = '${table}'`,
+    )
+  )
+    .map((row) => String(row["row"]))
+    .toSorted()
+    .join(" ; ");
+
+/** The constraint rows of the same table declared with column and with table constraints. */
+export const placementProbe = async (
+  connection: DuckDBConnection,
+): Promise<{ readonly column: string; readonly sql: string[]; readonly table: string }> => {
+  await connection.run("CREATE TABLE p (id INTEGER PRIMARY KEY)");
+  await connection.run(
+    "CREATE TABLE col (a INTEGER PRIMARY KEY CHECK (a > 0) UNIQUE REFERENCES p (id), b INTEGER NOT NULL)",
+  );
+  await connection.run(
+    "CREATE TABLE tab (a INTEGER, b INTEGER NOT NULL, PRIMARY KEY (a), CHECK (a > 0), UNIQUE (a), FOREIGN KEY (a) REFERENCES p (id))",
+  );
+  return {
+    column: await placementRows(connection, "col"),
+    sql: (
+      await rows(
+        connection,
+        "SELECT sql FROM duckdb_tables() WHERE table_name IN ('col', 'tab') ORDER BY table_name",
+      )
+    ).map((row) => String(row["sql"])),
+    table: await placementRows(connection, "tab"),
+  };
+};
+
+/** `duckdb_tables().sql` keeps the placement, so the catalog snapshot compares it. */
+export const expectedPlacementSql = [
+  "CREATE TABLE col(a INTEGER PRIMARY KEY UNIQUE, b INTEGER NOT NULL, CHECK((a > 0)), FOREIGN KEY (a) REFERENCES p(id));",
+  "CREATE TABLE tab(a INTEGER, b INTEGER NOT NULL, PRIMARY KEY(a), CHECK((a > 0)), UNIQUE(a), FOREIGN KEY (a) REFERENCES p(id));",
+];
+
+// ---------------------------------------------------------------------------
+// P9: foreign keys. `RESTRICT` and `NO ACTION` are accepted and the other actions refused;
+// foreign keys never cross schemas, and an unqualified target is looked up in the referencing
+// table's schema; referenced columns must be a primary or unique key.
+
+const cascadeError =
+  "error Parser Error: FOREIGN KEY constraints cannot use CASCADE, SET NULL or SET DEFAULT";
+const crossSchemaError =
+  "error Binder Error: Creating foreign keys across different schemas or catalogs is not supported";
+
+export const foreignKeyCases: readonly Case[] = [
+  ["CREATE TABLE p (id INTEGER PRIMARY KEY, u INTEGER UNIQUE, n INTEGER)", "ok"],
+  ["CREATE TABLE a1 (x INTEGER REFERENCES p (id) ON DELETE CASCADE)", cascadeError],
+  [
+    "CREATE TABLE a2 (x INTEGER, FOREIGN KEY (x) REFERENCES p (id) ON DELETE SET NULL)",
+    cascadeError,
+  ],
+  [
+    "CREATE TABLE a3 (x INTEGER, FOREIGN KEY (x) REFERENCES p (id) ON UPDATE SET DEFAULT)",
+    cascadeError,
+  ],
+  ["CREATE TABLE a4 (x INTEGER, FOREIGN KEY (x) REFERENCES p (id) ON DELETE RESTRICT)", "ok"],
+  ["CREATE TABLE a5 (x INTEGER REFERENCES p (id) ON UPDATE NO ACTION)", "ok"],
+  ["CREATE TABLE a6 (x INTEGER, FOREIGN KEY (x) REFERENCES p (u))", "ok"],
+  [
+    "CREATE TABLE a7 (x INTEGER, FOREIGN KEY (x) REFERENCES p (n))",
+    'error Binder Error: Failed to create foreign key: referenced table "p" does not have a primary key or unique constraint on the columns n',
+  ],
+  ["CREATE TABLE a8 (x INTEGER REFERENCES p)", "ok"],
+  ["CREATE TABLE nk (x INTEGER)", "ok"],
+  [
+    "CREATE TABLE a9 (x INTEGER REFERENCES nk)",
+    'error Binder Error: Failed to create foreign key: there is no primary key for referenced table "nk"',
+  ],
+  ["CREATE SCHEMA s", "ok"],
+  ["CREATE TABLE s.q (id INTEGER PRIMARY KEY)", "ok"],
+  ["CREATE TABLE s.a10 (x INTEGER REFERENCES q (id))", "ok"],
+  ["CREATE TABLE s.a11 (x INTEGER, FOREIGN KEY (x) REFERENCES s.q (id))", "ok"],
+  ["CREATE TABLE a12 (x INTEGER REFERENCES s.q (id))", crossSchemaError],
+  ["CREATE TABLE s.a13 (x INTEGER REFERENCES main.p (id))", crossSchemaError],
+  [
+    "CREATE TABLE s.a14 (x INTEGER REFERENCES p (id))",
+    "error Catalog Error: Table with name p does not exist!",
+  ],
+  [
+    "SELECT string_agg(schema_name || '.' || table_name || '->' || referenced_table, ',' ORDER BY ALL) FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY'",
+    "main.a4->p,main.a5->p,main.a6->p,main.a8->p,s.a10->q,s.a11->q",
+  ],
+];

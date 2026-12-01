@@ -1,6 +1,27 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createSchemaRule } from "./codecs/create-schema.ts";
+import type { CreateSchema } from "./codecs/create-schema.ts";
+import { ddlSyntax } from "./codecs/create-table/clauses.ts";
+import {
+  columnAttributeRule,
+  columnDefinitionRule,
+  duckdbColumnAttributeMembers,
+} from "./codecs/create-table/column-attributes.ts";
+import type { DuckdbColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+import { createTableRule } from "./codecs/create-table/create-table.ts";
+import {
+  duckdbTableConstraintMembers,
+  tableElementRule,
+} from "./codecs/create-table/table-constraints.ts";
+import type { DuckdbTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  CreateTable,
+  TableElement,
+} from "./codecs/create-table/types.ts";
 import { duckdbExpressionMembers, rejectedSubqueries } from "./codecs/expression/duckdb-members.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
@@ -8,6 +29,8 @@ import { tokenPositions } from "./codecs/expression/members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { duckdbNames } from "./codecs/lexical.ts";
 import type { DuckdbNames } from "./codecs/lexical.ts";
+import { duckdbStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
+import type { DuckdbStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, duckdbLexicon, freezeLexicon } from "./lexer/lexicon.ts";
@@ -16,28 +39,52 @@ import { trivia } from "./lexer/trivia.ts";
 
 /** The codecs of one DuckDB grammar. Each `duckdbGrammar()` call builds its own. */
 export interface DuckdbGrammar {
+  /** One column attribute, read through the `columnAttributes` record. */
+  readonly columnAttribute: Codec<ColumnAttribute>;
+  /** The column attribute forms. A frozen record. */
+  readonly columnAttributes: DuckdbColumnAttributeMembers;
+  /** `name type [attribute …]`. */
+  readonly columnDefinition: Codec<ColumnDefinition>;
+  readonly createSchema: Codec<CreateSchema>;
+  readonly createTable: Codec<CreateTable>;
   /** The expression of ADR 0013 Decision 4. */
   readonly expression: Codec<Expression>;
   /** The name codecs, one per grammar position, built from the grammar's lexicon. */
   readonly lexical: DuckdbNames;
   /** A frozen copy of the grammar's keywords. */
   readonly lexicon: DuckdbLexicon;
+  /** A schema document: statements separated by `;`, with empty statements allowed. */
+  readonly schema: Codec<readonly Statement[]>;
+  /** One statement without terminator, dispatched on the keyword after `CREATE`. */
+  readonly statement: Codec<Statement>;
+  /** The statement kinds. A frozen record. */
+  readonly statements: DuckdbStatementMembers;
+  /** The table constraint forms. A frozen record. */
+  readonly tableConstraints: DuckdbTableConstraintMembers;
+  /** A column definition or a table constraint. */
+  readonly tableElement: Codec<TableElement>;
   /** A column type of ADR 0013 Decision 4, nested types included. */
   readonly typeName: Codec<TypeName>;
 }
 
 /** The factories an assembly calls. Internal: tests instrument them. */
 export interface DuckdbGrammarRules {
+  readonly columnAttributes: typeof duckdbColumnAttributeMembers;
   readonly duckdbNames: typeof duckdbNames;
   readonly expressionFamily: typeof expressionFamily;
   readonly expressionMembers: typeof duckdbExpressionMembers;
+  readonly statements: typeof duckdbStatementMembers;
+  readonly tableConstraints: typeof duckdbTableConstraintMembers;
   readonly typeName: typeof typeNameRule;
 }
 
 export const duckdbGrammarRules: DuckdbGrammarRules = Object.freeze({
+  columnAttributes: duckdbColumnAttributeMembers,
   duckdbNames,
   expressionFamily,
   expressionMembers: duckdbExpressionMembers,
+  statements: duckdbStatementMembers,
+  tableConstraints: duckdbTableConstraintMembers,
   typeName: typeNameRule,
 });
 
@@ -65,10 +112,37 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
       Object.freeze(rules.expressionMembers(context, expressionLexical, subqueries)),
     trivia,
   });
+
+  const syntax = ddlSyntax(tokens);
+  const elementLexical = { expression, names: lexical, syntax };
+  const columnAttributes = Object.freeze(rules.columnAttributes(elementLexical));
+  const columnAttribute = columnAttributeRule(columnAttributes, syntax);
+  const columnDefinition = columnDefinitionRule({
+    columnAttribute,
+    names: lexical,
+    syntax,
+    typeName: type,
+  });
+  const tableConstraints = Object.freeze(rules.tableConstraints(elementLexical));
+  const tableElement = tableElementRule(tableConstraints, columnDefinition, syntax);
+  const createSchema = createSchemaRule({ names: lexical, syntax });
+  const createTable = createTableRule({ names: lexical, syntax, tableElement });
+  const statements = Object.freeze(rules.statements({ createSchema, createTable }));
+  const statement = statementRule(statements, trivia);
   return Object.freeze({
+    columnAttribute,
+    columnAttributes,
+    columnDefinition,
+    createSchema,
+    createTable,
     expression,
     lexical,
     lexicon: freezeLexicon(lexicon),
+    schema: schemaRule(statement, trivia),
+    statement,
+    statements,
+    tableConstraints,
+    tableElement,
     typeName: type,
   });
 };
@@ -87,3 +161,15 @@ export const typeName: Codec<TypeName> = grammar.typeName;
 
 /** The expression of the default grammar. */
 export const expression: Codec<Expression> = grammar.expression;
+
+/** A schema document of the default grammar. */
+export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** One statement of the default grammar, without terminator. */
+export const statement: Codec<Statement> = grammar.statement;
+
+/** CREATE SCHEMA of the default grammar. */
+export const createSchema: Codec<CreateSchema> = grammar.createSchema;
+
+/** CREATE TABLE of the default grammar. */
+export const createTable: Codec<CreateTable> = grammar.createTable;

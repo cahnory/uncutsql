@@ -57,12 +57,16 @@ test("no source or test file imports another dialect package", () => {
   }
 });
 
-test("the root entry point exports the grammar, its type name and expression, and no dialect record yet", async () => {
+test("the root entry point exports the grammar and its codecs, and no dialect record yet", async () => {
   const root = await import("@uncutsql/duckdb");
   assert.deepEqual(Object.keys(root).sort(), [
+    "createSchema",
+    "createTable",
     "duckdbGrammar",
     "expression",
     "grammar",
+    "schema",
+    "statement",
     "typeName",
   ]);
   assert.equal("dialect" in root, false);

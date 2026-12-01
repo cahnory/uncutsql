@@ -16,7 +16,22 @@ test("duckdbGrammar returns a frozen record, distinct on every call", () => {
   const second = duckdbGrammar();
   assert.ok(Object.isFrozen(first));
   assert.ok(Object.isFrozen(first.lexicon));
-  assert.deepEqual(Object.keys(first).sort(), ["expression", "lexical", "lexicon", "typeName"]);
+  assert.deepEqual(Object.keys(first).sort(), [
+    "columnAttribute",
+    "columnAttributes",
+    "columnDefinition",
+    "createSchema",
+    "createTable",
+    "expression",
+    "lexical",
+    "lexicon",
+    "schema",
+    "statement",
+    "statements",
+    "tableConstraints",
+    "tableElement",
+    "typeName",
+  ]);
   assert.notEqual(first, second);
   assert.notEqual(first.expression, second.expression);
   assert.notEqual(first.typeName, second.typeName);
@@ -75,6 +90,10 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       },
     });
   const instance = assembleDuckdbGrammar({
+    columnAttributes: (lexical) => {
+      called("columnAttributes");
+      return duckdbGrammarRules.columnAttributes(lexical);
+    },
     duckdbNames: (lexicon) => {
       called("duckdbNames");
       return duckdbGrammarRules.duckdbNames(lexicon);
@@ -92,6 +111,14 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       };
       return duckdbGrammarRules.expressionMembers({ ...context, at }, lexical, subqueries);
     },
+    statements: (codecs) => {
+      called("statements");
+      return duckdbGrammarRules.statements(codecs);
+    },
+    tableConstraints: (lexical) => {
+      called("tableConstraints");
+      return duckdbGrammarRules.tableConstraints(lexical);
+    },
     typeName: (input) => {
       called("typeName");
       return counted(duckdbGrammarRules.typeName(input));
@@ -101,9 +128,12 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
   assert.equal(encodes, 0);
   const assembled = Object.fromEntries(calls);
   assert.deepEqual(assembled, {
+    columnAttributes: 1,
     duckdbNames: 1,
     expressionFamily: 1,
     expressionMembers: 1,
+    statements: 1,
+    tableConstraints: 1,
     typeName: 1,
   });
   const requestedAtAssembly = requested;
