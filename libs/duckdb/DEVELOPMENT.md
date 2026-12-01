@@ -50,7 +50,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 
 Migration lowering, the `dialect` record and `@uncutsql/duckdb-driver` are designed in
 [ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its slices are not on this
-checklist yet. Semantic resolution (DIA-14-13) is a follow-up ADR.
+checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
+[ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices are not on this
+checklist yet.
 
 ## Trivia
 
