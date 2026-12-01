@@ -169,3 +169,12 @@ Native (PostgreSQL 18.7):
 - `valid/views-materialized.sql` now runs in the native migration corpus (empty → schema → empty), the driver executor conformance, and the live canonical model and fingerprint tests.
 - Pair case `migrations/materialized-views`: a query change with a dependent plain view, a dropped materialized view, a plain view turned materialized and a new one apply in one transaction over seeded rows; `check.sql` reads the populated views; the down script restores the original catalog.
 - Driver drift: after apply, the live model equals the declared one and a second apply finds no drift. Recreating the view with another query is reported by the catalog fingerprint (`views`); replacing it with a plain view is structural drift.
+
+## PGA-08-11-a — MySQL index types and view characteristics ADR
+
+[ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) supplies the second consumers that ADR 0019 requires, using native probes on MySQL 8.4.13 and MariaDB 12.3.4 (results in the ADR).
+
+- Indexes: `USING BTREE` is accepted with no model value. MySQL rejects `USING HASH` because InnoDB drops it (note 3502). MariaDB keeps it and models it as `mysql:using: "HASH"`, introspected from `STATISTICS.INDEX_TYPE`. It is refused on a primary key and with `DESC`, and a change drops and recreates the index.
+- Views: `SQL SECURITY INVOKER` becomes `mysql:sqlSecurity`, and `WITH [CASCADED | LOCAL] CHECK OPTION` becomes `mysql:checkOption`. Defaults are omitted, and both are introspected from `information_schema.VIEWS`. A change drops and recreates the view. `ALGORITHM` and `DEFINER` stay rejected. This supersedes ADR 0009's "server-derived and not modeled" for `SQL SECURITY`.
+- Slices: index types and view characteristics, which are independent of each other. PGA-08 can close once both are done.
+- No coverage change: corpus acceptance stays at 1 of 15.
