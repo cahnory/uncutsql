@@ -35,6 +35,8 @@
     "@uncutsql/duckdb-driver": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
+    "@uncutsql/libsql": "workspace:*",
+    "@uncutsql/libsql-driver": "workspace:*",
     "@uncutsql/mariadb": "workspace:*",
     "@uncutsql/mariadb-driver": "workspace:*",
     "@uncutsql/mysql": "workspace:*",

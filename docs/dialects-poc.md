@@ -2582,3 +2582,17 @@ Within the slice budget (+2,500 instantiations, +10 % check time). No "excessive
 - Tests: 33 (24 native, skipped under `UNCUTSQL_LIBSQL=off`), including `migrationConformance("libSQL", …)` over SQLite's 9 schemas plus RANDOM ROWID and vector fixtures, and the rebuild acceptance on libSQL 0.9.30.
 
 **Type cost** (`libs/libsql-driver`, new package, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run): 76,167 instantiations.
+
+### DIA-13-8: CLI, demo and closure
+
+[ADR 0017](adr-0017-libsql-target.md) slice 6.
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/libsql` with `@uncutsql/libsql-driver` (7th entry); `plugins.test.ts` covers both prompts and that the CLI depends on no libSQL package or `libsql`. The CLI gains no code path.
+- **Coexistence.** `apps/demo/tests/coexistence.test.ts` imports `@uncutsql/libsql` after SQLite's baseline is taken; libSQL's subject is SQLite's 9 schemas plus a `RANDOM ROWID` and a vector fixture. SQLite's outputs stay byte-identical, interleaved with all six dialects in both orders, and the libSQL grammars are independent of SQLite's.
+- **Demo.** `apps/demo/tests/libsql.test.ts` (devDependencies `@uncutsql/libsql`, `@uncutsql/libsql-driver`; skipped under `UNCUTSQL_LIBSQL=off`) runs the CLI on a libSQL file in a temporary directory: `generate`, `apply`, the rebuild of `parent` (`NOT NULL` column) and of the vector-indexed `item` (`RANDOM ROWID`) with rows, the vector index and the cascading link kept, two `down` and an `up`, and `codegen` with `--check` (the `F32_BLOB(3)` column is `Uint8Array | null`). About 5 s.
+- **Closure greps** (2026-12-01):
+  - `rg -il 'libsql|turso' libs/sqlite libs/sqlite-driver --glob '!node_modules'` (covers `src/` and `tests/`): empty.
+  - `rg -i libsql libs/core/src`: empty.
+  - `rg -i 'libsql|turso' libs/cli/package.json`: empty.
+
+**Tests.** `libs/cli`: 54 passing. `apps/demo`: 74 passing.

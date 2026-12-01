@@ -22,5 +22,9 @@
   {
     "dialect": "@uncutsql/d1",
     "drivers": ["@uncutsql/d1-driver"]
+  },
+  {
+    "dialect": "@uncutsql/libsql",
+    "drivers": ["@uncutsql/libsql-driver"]
   }
 ]

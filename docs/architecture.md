@@ -469,6 +469,14 @@ runs each migration as one atomic batch through Miniflare (`d1-local://`) or the
 (`d1://`), without Wrangler, after replaying it on `node:sqlite`, with a guard on the history tip.
 SQLite and its driver never name D1, and core gains no D1 code.
 
+libSQL is an engine target composed from SQLite ([ADR 0017](adr-0017-libsql-target.md)).
+`@uncutsql/libsql` (name `"libsql"`) builds SQLite's grammar with a `tableOptions` hook that adds
+`RANDOM ROWID` and with refusals of SQLite forms newer than libSQL's 3.45.1 base, and SQLite's
+`sqliteModel(profile)` and `sqliteLowering(profile)` with vector column types (binary data),
+vector indexes and their diagnostics. `@uncutsql/libsql-driver` runs the `libsql` package through
+`sqliteExecutor(profile)` of `@uncutsql/sqlite-driver`, on local database files only. SQLite and
+its driver never name libSQL, and core gains no libSQL code.
+
 Tests exercise core without importing SQLite or codecs, including case-sensitive
 keys, multiple namespace components, structured types and arbitrary vendor options.
 SQLite adapter tests round-trip JSON models and execute migrations planned solely
