@@ -1466,7 +1466,8 @@ const openOutcome = async (
 const normalize = (text: string, directory: string): string =>
   text
     .replaceAll(directory, "<dir>")
-    .replace(/held in .* \(PID \d+\) by user [^.]+\./, "held in <executable> (PID n) by user u.")
+    // macOS names the holder's user ("… (PID n) by user u."); Linux does not ("… (PID n).").
+    .replace(/held in .* \(PID \d+\)(?: by user [^.]+)?\./, "held in <executable> (PID n).")
     .replace(/"[^"]*\.duckdb\/extensions\/[^"]*"/, '"<extensions>"');
 
 const readWrite = { access_mode: "READ_WRITE" };
@@ -1718,7 +1719,7 @@ export const expectedFiles = {
 
 /** The lock error, held by another process, as `normalize` writes it. */
 const lockError = (file: string, readOnlyHint = false): string =>
-  `error IO Error: Could not set lock on file "<dir>/${file}": Conflicting lock is held in <executable> (PID n) by user u.${
+  `error IO Error: Could not set lock on file "<dir>/${file}": Conflicting lock is held in <executable> (PID n).${
     readOnlyHint
       ? " However, you would be able to open this database in read-only mode, e.g. by using the -readonly parameter in the CLI."
       : ""

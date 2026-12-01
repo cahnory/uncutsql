@@ -1,0 +1,68 @@
+name: Release
+
+# Publishes when a merged release pull request lands on main: only those change the packages'
+# CHANGELOG.md files, so other pushes do not start this workflow at all.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "libs/*/CHANGELOG.md"
+      - "apps/*/CHANGELOG.md"
+
+concurrency:
+  group: release
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - run: pnpm install --frozen-lockfile
+
+      # npm trusted publishing (no npm token) needs npm 11.5 or later.
+      - run: npm install --global npm@11
+
+      # The MySQL server of the native tests loads libaio.so.1 and libnuma.so.1. Ubuntu 24.04
+      # ships libaio as libaio1t64 (libaio.so.1t64), so the old name is linked to it.
+      - name: Install the native test servers' system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libaio1t64 libnuma1
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+
+      - name: Cache the native test servers
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/uncutsql-mysql
+            /tmp/uncutsql-mariadb
+          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+
+      - name: Check (format, lint, tests, types)
+        run: pnpm check
+
+      - name: Publish, tag and create the GitHub releases
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pnpm release:publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_PROVENANCE: true
