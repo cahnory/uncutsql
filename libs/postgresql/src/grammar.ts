@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTable } from "./codecs/alter-table.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
@@ -44,6 +46,8 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
+  /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
+  readonly alterTable: Codec<AlterTable>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
@@ -151,11 +155,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     predicate: withoutSubqueries(expression, "index predicates"),
   });
   const createView = createViewRule({ names, query });
+  const alterTable = alterTableRule({ names, tableConstraint });
   const statements = Object.freeze(
-    postgresqlStatementMembers({ createIndex, createSchema, createTable, createView }),
+    postgresqlStatementMembers({ alterTable, createIndex, createSchema, createTable, createView }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterTable,
     columnConstraint,
     columnConstraints,
     columnDefinition,
@@ -195,6 +201,9 @@ export const query: Codec<Query> = grammar.query;
 
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
+export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
 /** `CREATE INDEX` of the default grammar. */
 export const createIndex: Codec<CreateIndex> = grammar.createIndex;

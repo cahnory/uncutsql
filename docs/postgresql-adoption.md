@@ -262,3 +262,23 @@ The report's `WITH` row (ddl, 3 schemas, 11 occurrences) counts top-level `WITH 
 Not in the report, still rejected by name, and not assigned to any PGA task: regular expression operators (`~`, `~*`, `!~`, `!~*`) and the JSON operators `@>`, `?` and `#>`.
 
 Covered by the slice records above: `ANY`, `SOME` and `ALL` (PGA-08-11-d), view `WITH` (PGA-08-11-e), subqueries, parenthesized joins, `->` and `->>`, access methods, built-in operator classes, `INCLUDE`, materialized views, and the MySQL and MariaDB consumers of the index and view maps (PGA-08-11-b and -c).
+
+## PGA-03-1 — Out-of-line constraints
+
+`ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` ([ADR 0018](adr/0018-postgresql-adoption-priorities.md) Decision 3), with the table constraints `CREATE TABLE` accepts (`PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK`).
+
+- Syntax: `AlterTable { only?, schema?, table, action: { _tag: "AddConstraint", constraint } }`, kept as written (`ONLY`, qualification, `CONSTRAINT` name), so formatting is a fixed point. Statement dispatch reads `ALTER TABLE` next to `CREATE <key>` (`ALTER_TABLE` member); any other `ALTER` still gets the generic `(other statements are not supported)` message.
+- Rejected by name, as committed errors: `ADD COLUMN` and implicit columns, `ADD EXCLUDE`, every other action (`DROP …`, `RENAME …`, `ALTER COLUMN …`, `SET …`, `ATTACH PARTITION`, `ENABLE ROW LEVEL SECURITY`, `OWNER TO`), `IF EXISTS`, `table *`, a second action, `USING INDEX` and `NOT VALID`. A rejected action is named with the key the corpus classifier gives it (`ALTER TABLE … ALTER COLUMN … SET DEFAULT`), so the report keys of the still-rejected forms did not change; `IF EXISTS` and `*` are named only before an otherwise accepted action.
+- Model: `toDatabaseSchema` appends the constraint, in document order, to the target table's constraints, so the model equals the inline form written last in the element list. `fromDatabaseSchema` still writes inline constraints; migrations, diff and driver are unchanged.
+- Diagnostics: `UndeclaredTable` (no earlier `CREATE TABLE`), `AlterTableTargetNotTable` (a view or an index), `DuplicateConstraintName` (name already on the table, from a table or column constraint or an earlier `ALTER TABLE`; never an override) and `NameTooLong`. Foreign-key cycles between two tables map, since only the out-of-line form can write them.
+- Native probe (PostgreSQL 18.7): `ALTER TABLE ONLY t ADD …` and `ALTER TABLE t ADD …` give equal catalog snapshots on a plain table for primary key, unique, check and foreign key, confirming the ADR 0018 hypothesis (`libs/postgresql/tests/native.test.ts`). The fixture `alter-table-constraints.sql` passes the acceptance oracle, formatting fidelity and model fidelity.
+- Language service: the `REFERENCES` target table and columns of an out-of-line foreign key are references; `ALTER TABLE` is not in the Outline.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+`ALTER TABLE … ADD CONSTRAINT` (10 schemas, 420 occurrences) and `ALTER TABLE … ADD UNIQUE` (1, 2) left the report, but no schema becomes accepted. Newly exposed blocking forms:
+
+- `model: UndeclaredTable` (ddl 6 schemas, 277 → 348 occurrences; pg_dump 4, 109 → 187): the `ALTER TABLE` now parses, but its table's `CREATE TABLE` is rejected for another reason (`serial`, enums, `CREATE TYPE`, …).
+- `model: DuplicateConstraintName` (ddl, 1 schema, 1): hoppscotch drops a constraint with a rejected `DROP CONSTRAINT` and adds it again.
+
+Still blocking, owned by the rest of PGA-03: `ALTER TABLE … ALTER COLUMN … SET DEFAULT` (ddl 1 schema, 42; pg_dump 3, 99) and `ALTER SEQUENCE … OWNED BY` (pg_dump 3, 99).

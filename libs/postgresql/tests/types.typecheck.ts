@@ -17,6 +17,7 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterTable,
   ColumnConstraint,
   ColumnDefinition,
   CompoundSelect,
@@ -69,7 +70,7 @@ assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
 assertType<Equal<typeof grammar.createView, Codec<CreateView>>>();
 assertType<Equal<CreateView["query"], Query>>();
-assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable | CreateView>>();
+assertType<Equal<Statement, AlterTable | CreateIndex | CreateSchema | CreateTable | CreateView>>();
 assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
 
 // The published query codec has the documented AST type.

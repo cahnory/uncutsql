@@ -268,6 +268,23 @@ native(
   },
 );
 
+// ADR 0018 Decision 3 hypothesis: ONLY changes nothing on a table without inheritance or partitions.
+native("ALTER TABLE ONLY and ALTER TABLE give equal catalogs on a plain table", async () => {
+  const table = "CREATE TABLE t (a integer NOT NULL, b integer); CREATE TABLE u (a integer);";
+  const constraints = [
+    "ADD CONSTRAINT t_pkey PRIMARY KEY (a)",
+    "ADD CONSTRAINT t_uq UNIQUE (b)",
+    "ADD CONSTRAINT t_chk CHECK (b > 0)",
+    "ADD CONSTRAINT t_fk FOREIGN KEY (a) REFERENCES t (a)",
+  ];
+  const alter = (only: string) =>
+    `${table} ${constraints.map((item) => `ALTER TABLE ${only}t ${item};`).join(" ")}`;
+  const plain = await snapshot(alter(""));
+  assert.ok(plain.relations.length > 1);
+  assert.deepEqual(await snapshot(alter("ONLY ")), plain);
+  assert.notDeepEqual(await snapshot(table), plain);
+});
+
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
     const original = source(file);

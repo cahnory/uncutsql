@@ -100,6 +100,26 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const postgresqlCorpus: RuleCorpus = {
+  alterTable: {
+    accepted: [
+      "ALTER TABLE t ADD PRIMARY KEY (a)",
+      "ALTER TABLE ONLY s.t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES p (id) ON DELETE CASCADE",
+      "alter table t add constraint u unique nulls not distinct (a, b) deferrable",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+    ],
+    rejected: [
+      "ALTER TABLE t",
+      "ALTER TABLE t ADD",
+      "ALTER TABLE t ADD COLUMN c int",
+      "ALTER TABLE IF EXISTS t ADD CHECK (a > 0)",
+      "ALTER TABLE t * ADD CHECK (a > 0)",
+      "ALTER TABLE t ADD CHECK (a > 0), ADD UNIQUE (a)",
+      "ALTER TABLE t ADD UNIQUE USING INDEX i",
+      "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
+      "ALTER TABLE t DROP COLUMN c",
+      "CREATE TABLE t ()",
+    ],
+  },
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -330,6 +350,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SCHEMA IF NOT EXISTS s",
       "CREATE INDEX i ON t (a)",
       "CREATE UNIQUE INDEX i ON t (a)",
+      "ALTER TABLE ONLY t ADD PRIMARY KEY (a)",
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
       "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
     ],
@@ -342,6 +363,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
+  },
+  "statements.ALTER_TABLE.codec": {
+    accepted: [
+      "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
+      "ALTER TABLE t ADD UNIQUE (a)",
+    ],
+    rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''"],

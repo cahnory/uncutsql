@@ -26,6 +26,11 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+- **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
+  `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
+  and gives the same schema as writing the constraint inside the table; a constraint name already
+  on the table is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
+  INDEX` and `NOT VALID` are rejected with a message naming them.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no

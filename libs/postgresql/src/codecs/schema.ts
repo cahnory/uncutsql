@@ -6,6 +6,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
@@ -13,7 +14,7 @@ import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 
 /** A schema statement. */
-export type Statement = CreateIndex | CreateSchema | CreateTable | CreateView;
+export type Statement = AlterTable | CreateIndex | CreateSchema | CreateTable | CreateView;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its key. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -27,6 +28,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
+  readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly TABLE: StatementMember<CreateTable>;
@@ -35,11 +38,13 @@ export interface PostgresqlStatementMembers {
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterTable: Codec<AlterTable>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
 }): PostgresqlStatementMembers => ({
+  ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
   TABLE: {
@@ -89,16 +94,23 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
  */
 export const statementRule = (members: PostgresqlStatementMembers): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
-  const keys = Object.keys(record);
+  // `ALTER_<WORD>` keys dispatch on `ALTER <word>`; plain keys on `CREATE <word>`.
+  const alterPrefix = "ALTER_";
+  const keys = Object.keys(record).filter((key) => !key.startsWith(alterPrefix));
+  const alterKeys = Object.keys(record)
+    .filter((key) => key.startsWith(alterPrefix))
+    .map((key) => key.slice(alterPrefix.length));
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
-  for (const key of keys) {
-    if (!/^[A-Z]+$/.test(key)) {
+  for (const key of Object.keys(record)) {
+    if (!/^(?:ALTER_)?[A-Z]+$/.test(key)) {
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
-    for (const modifier of member.modifiers) {
-      modifiers.add(modifier);
+    if (!key.startsWith(alterPrefix)) {
+      for (const modifier of member.modifiers) {
+        modifiers.add(modifier);
+      }
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
@@ -107,14 +119,32 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
       writers.set(tag, member.codec);
     }
   }
-  const expected = `${keys.slice(0, -1).join(", ")}${keys.length > 1 ? " or " : ""}${keys.at(-1)} (other statements are not supported)`;
+  const list = (items: readonly string[]) =>
+    `${items.slice(0, -1).join(", ")}${items.length > 1 ? " or " : ""}${items.at(-1)} (other statements are not supported)`;
+  const expected = list(keys);
+  const expectedAlter = list(alterKeys);
   return make<Statement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const start = (yield* trivia.decode(cursor)).next;
         const create = word(start);
+        if (create?.word === "alter" && alterKeys.length > 0) {
+          const after = (yield* trivia.decode(create.next)).next;
+          const found = word(after);
+          const key = found?.word.toUpperCase();
+          const member =
+            key === undefined || !Object.hasOwn(record, `${alterPrefix}${key}`)
+              ? undefined
+              : record[`${alterPrefix}${key}`];
+          if (member === undefined) {
+            return yield* Effect.fail(parseError(after, expectedAlter, true));
+          }
+          return (yield* member.codec.decode(start)) as Read<Statement>;
+        }
         if (create?.word !== "create") {
-          return yield* Effect.fail(parseError(start, "CREATE"));
+          return yield* Effect.fail(
+            parseError(start, alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE"),
+          );
         }
         let next = (yield* trivia.decode(create.next)).next;
         let found = word(next);

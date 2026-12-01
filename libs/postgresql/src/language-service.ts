@@ -132,7 +132,26 @@ const analyze = (source: string): SchemaAnalysis => {
     const name = parts.at(-1)!;
     return { name, schema: parts.length > 1 ? nameOf(parts[0]!) : undefined };
   };
+  /** The `REFERENCES` target table and columns of the constraints under `node`. */
+  const addReferences = (node: SourceNode) => {
+    for (const clause of descendants(node, "ReferencesClause")) {
+      const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(reference);
+      const table = [schema ?? defaultNamespace, nameOf(name)];
+      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
+      for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
+        for (const column of descendants(list, "Identifier")) {
+          analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+        }
+      }
+    }
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
+    if (outer.kind === "AlterTable") {
+      // An out-of-line constraint declares and outlines nothing; its foreign key still references.
+      addReferences(outer);
+      continue;
+    }
     const kind = kinds[outer.kind];
     if (kind === undefined) {
       continue;
@@ -239,17 +258,7 @@ const analyze = (source: string): SchemaAnalysis => {
         });
       }
     }
-    for (const clause of descendants(node, "ReferencesClause")) {
-      const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
-      const { name, schema } = qualified(reference);
-      const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
-      for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
-        for (const column of descendants(list, "Identifier")) {
-          analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
-        }
-      }
-    }
+    addReferences(node);
   }
   return trimmed(analysis);
 };

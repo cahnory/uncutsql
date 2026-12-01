@@ -202,6 +202,14 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
       reads relkind `m` as that view and refuses an index on it as `index on materialized view
       s.v.i`. Pair case: `migrations/materialized-views`.
+- [x] 12. Out-of-line constraints (PGA-03-1, ADR 0018 Decision 3): `alterTable` reads
+      `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
+      (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
+      `statementRule` dispatches `ALTER_<WORD>` members on `ALTER <word>` next to `CREATE <word>`;
+      rejections use the corpus classifier's form keys, so report keys stay stable.
+      `toDatabaseSchema` appends the constraint to its table in document order (`UndeclaredTable`,
+      `AlterTableTargetNotTable`, `DuplicateConstraintName`); `fromDatabaseSchema`, migrations and
+      the driver are unchanged. Native: `ONLY` and no `ONLY` give equal catalogs on a plain table.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -218,6 +226,8 @@ is synchronous and total:
   definition), `CREATE INDEX` (index) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
+- the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
+  foreign key are references like inline ones;
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`

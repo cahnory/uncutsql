@@ -771,3 +771,88 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
   assert.ok(Result.isFailure(duplicate));
   assert.equal(duplicate.failure._tag, "SchemaDiffError");
 });
+
+test("an out-of-line constraint gives the model of the inline form written last", () => {
+  const out = (action: string, columns = "a integer, b integer, c text") =>
+    `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (${columns}); ALTER TABLE ONLY public.t ADD ${action}`;
+  const inline = (element: string, columns = "a integer, b integer, c text") =>
+    `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (${columns}, ${element})`;
+  for (const element of [
+    "CONSTRAINT t_pkey PRIMARY KEY (a, b)",
+    "PRIMARY KEY (a)",
+    "CONSTRAINT t_uq UNIQUE NULLS NOT DISTINCT (a) DEFERRABLE",
+    "UNIQUE (b, c)",
+    "CONSTRAINT t_chk CHECK (a > 0 AND c IS NOT NULL)",
+    "CHECK (b < 10)",
+    "CONSTRAINT t_fk FOREIGN KEY (a) REFERENCES p (id) MATCH FULL ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED",
+    "FOREIGN KEY (a) REFERENCES p",
+  ]) {
+    assert.deepEqual(convert(out(element)), convert(inline(element)), element);
+  }
+  // Statement order is the constraint order, and a column's own constraints stay first.
+  assert.deepEqual(
+    convert(
+      "CREATE TABLE t (a integer PRIMARY KEY, b integer); ALTER TABLE t ADD UNIQUE (b); ALTER TABLE t ADD CHECK (a > 0)",
+    ),
+    convert("CREATE TABLE t (a integer PRIMARY KEY, b integer, UNIQUE (b), CHECK (a > 0))"),
+  );
+  // fromDatabaseSchema writes the same inline statements for both spellings.
+  const model = convert(out("CONSTRAINT t_pkey PRIMARY KEY (a)"));
+  assert.equal(write(model), write(convert(inline("CONSTRAINT t_pkey PRIMARY KEY (a)"))));
+  assert.deepEqual(convert(write(model)), model);
+});
+
+test("foreign keys can form a cycle between two tables only out of line", () => {
+  const cycle =
+    "CREATE TABLE a (id integer PRIMARY KEY, b_id integer); CREATE TABLE b (id integer PRIMARY KEY, a_id integer); " +
+    "ALTER TABLE ONLY a ADD CONSTRAINT a_b FOREIGN KEY (b_id) REFERENCES b (id); " +
+    "ALTER TABLE ONLY b ADD CONSTRAINT b_a FOREIGN KEY (a_id) REFERENCES a (id)";
+  const model = convert(cycle);
+  assert.deepEqual(
+    model.tables.map((item) => (item.constraints ?? []).map((c) => c.kind)),
+    [["ForeignKey"], ["ForeignKey"]],
+  );
+});
+
+test("ALTER TABLE diagnostics: undeclared and later-declared targets, views, indexes and names", () => {
+  assert.deepEqual(codes("ALTER TABLE t ADD PRIMARY KEY (a)"), ["UndeclaredTable"]);
+  // Statements are read in order: the table must exist before the ALTER TABLE.
+  assert.deepEqual(codes("ALTER TABLE t ADD PRIMARY KEY (a); CREATE TABLE t (a integer)"), [
+    "UndeclaredTable",
+  ]);
+  assert.deepEqual(
+    codes("CREATE SCHEMA app; CREATE TABLE t (a integer); ALTER TABLE app.t ADD PRIMARY KEY (a)"),
+    ["UndeclaredTable"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t; ALTER TABLE v ADD CHECK (a > 0)",
+    ),
+    ["AlterTableTargetNotTable"],
+  );
+  assert.deepEqual(
+    codes("CREATE TABLE t (a integer); CREATE INDEX i ON t (a); ALTER TABLE i ADD CHECK (a > 0)"),
+    ["AlterTableTargetNotTable"],
+  );
+  // A constraint name is never overridden: table constraints, column constraints and earlier ALTERs.
+  for (const sql of [
+    "CREATE TABLE t (a integer, CONSTRAINT k CHECK (a > 0)); ALTER TABLE t ADD CONSTRAINT k UNIQUE (a)",
+    "CREATE TABLE t (a integer CONSTRAINT k CHECK (a > 0)); ALTER TABLE t ADD CONSTRAINT K UNIQUE (a)",
+    "CREATE TABLE t (a integer); ALTER TABLE t ADD CONSTRAINT k UNIQUE (a); ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0)",
+  ]) {
+    assert.deepEqual(codes(sql), ["DuplicateConstraintName"], sql);
+  }
+  // The same name is free on another table.
+  assert.equal(
+    convert(
+      "CREATE TABLE t (a integer); CREATE TABLE u (a integer); ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0); ALTER TABLE u ADD CONSTRAINT k CHECK (a > 0)",
+    ).tables.length,
+    2,
+  );
+  // Name-length checks apply as for inline constraints.
+  assert.ok(
+    codes(
+      `CREATE TABLE t (a integer); ALTER TABLE t ADD CONSTRAINT ${"a".repeat(64)} CHECK (a > 0)`,
+    ).includes("NameTooLong"),
+  );
+});

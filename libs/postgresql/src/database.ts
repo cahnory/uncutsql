@@ -15,6 +15,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
@@ -296,8 +297,56 @@ export const toDatabaseSchema = (
       }
       views.set(key, view);
     };
+    const alterTable = (statement: AlterTable) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const label = `${target.schema}.${target.name}`;
+      const model = tableConstraintModel(statement.action.constraint);
+      for (const name of [
+        ...(statement.schema === undefined ? [] : [statement.schema]),
+        statement.table,
+        ...constraintNames(model),
+      ]) {
+        if (nameTooLong(name)) {
+          report(
+            target,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const table = relations.get(key);
+      if (table === undefined) {
+        const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
+        report(
+          target,
+          other === undefined ? "UndeclaredTable" : "AlterTableTargetNotTable",
+          other === undefined
+            ? `ALTER TABLE ${label} targets a table that no earlier CREATE TABLE declares`
+            : `ALTER TABLE ${label} targets ${other}, not a table`,
+        );
+        return;
+      }
+      const name = model.properties.name;
+      const declared = [
+        ...(table.constraints ?? []),
+        ...(table.columns ?? []).flatMap((column) => column.constraints ?? []),
+      ].some((item) => name !== undefined && item.properties.name === name);
+      if (declared) {
+        report(
+          target,
+          "DuplicateConstraintName",
+          `ALTER TABLE ${label} adds constraint ${JSON.stringify(name)}, which the table already declares`,
+        );
+        return;
+      }
+      relations.set(key, { ...table, constraints: [...(table.constraints ?? []), model] });
+    };
     for (const statement of statements) {
       switch (statement._tag) {
+        case "AlterTable":
+          alterTable(statement);
+          break;
         case "CreateSchema":
           createSchema(statement);
           break;

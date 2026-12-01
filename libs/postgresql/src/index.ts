@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterTable,
   columnDefinition,
   createIndex,
   createSchema,
@@ -56,6 +57,11 @@ export type {
 } from "./codecs/create-index.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
+export type {
+  AlterTable,
+  AlterTableAddConstraint,
+  AlterTableStatementAction,
+} from "./codecs/alter-table.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";

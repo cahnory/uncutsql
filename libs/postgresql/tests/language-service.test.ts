@@ -498,3 +498,29 @@ test("name() limits names to 63 UTF-8 bytes and refuses empty or NUL", () => {
   assert.equal(name!("   "), undefined);
   assert.equal(name!("a\u0000b"), undefined);
 });
+
+test("an out-of-line foreign key references its target table and columns; ALTER TABLE is not outlined", () => {
+  const source =
+    "CREATE TABLE orders (account integer, code text);\n" +
+    "ALTER TABLE ONLY orders ADD CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE;\n" +
+    "ALTER TABLE orders ADD PRIMARY KEY (account);\n" +
+    "ALTER TABLE orders ADD COLUMN x integer;";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.diagnostics.map((item) => item.start),
+    [source.indexOf("ADD COLUMN")],
+  );
+  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders ADD COLUMN"));
+  const result = analyze(valid);
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(
+    result.symbols.map((symbol) => symbol.name),
+    ["orders"],
+  );
+  assert.deepEqual(navigate(valid, "app.accounts", parent), ["accounts"]);
+  assert.deepEqual(navigate(valid, "id, Code", parent), ["id"]);
+  assert.deepEqual(navigate(valid, "Code)", parent), ["code"]);
+  assert.equal(referenceAt(result, valid.indexOf("orders ADD")), undefined);
+  assert.equal(referenceAt(result, valid.indexOf("account, code")), undefined);
+  assert.equal(result.declarations.length, 3);
+});
