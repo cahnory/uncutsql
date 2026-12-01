@@ -16,7 +16,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/tokens.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./native-testing": "./tests/native/engine.ts"
   },
   "publishConfig": {
     "exports": {
@@ -44,6 +45,7 @@
     "effect": "4.1.4"
   },
   "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.1",
     "@uncutsql/conformance": "workspace:*",
     "tsdown": "^0.23.2"
   },

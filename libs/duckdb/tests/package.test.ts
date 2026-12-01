@@ -15,12 +15,20 @@ test("dependencies are exactly codec, core and effect at the pinned effect versi
   assert.equal(manifest.dependencies["@uncutsql/core"], "workspace:*");
 });
 
-test("devDependencies are exactly the conformance suite and tsdown, with no DuckDB client yet", () => {
+test("devDependencies are the conformance suite, tsdown and the exact @duckdb/node-api pin", () => {
   assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
+    "@duckdb/node-api",
     "@uncutsql/conformance",
     "tsdown",
   ]);
+  assert.equal(manifest.devDependencies["@duckdb/node-api"], "2.0.1-r.1");
   assert.equal(manifest.devDependencies["@uncutsql/conformance"], "workspace:*");
+});
+
+test("the DuckDB client is a devDependency only", () => {
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    assert.equal(manifest[field]?.["@duckdb/node-api"], undefined, field);
+  }
 });
 
 test("no other package, driver or DuckDB client is declared in any dependency field", () => {
@@ -30,13 +38,7 @@ test("no other package, driver or DuckDB client is declared in any dependency fi
     "peerDependencies",
     "optionalDependencies",
   ]) {
-    for (const name of [
-      "@duckdb/node-api",
-      "duckdb",
-      "@uncutsql/mysql",
-      "@uncutsql/postgresql",
-      "@uncutsql/sqlite",
-    ]) {
+    for (const name of ["duckdb", "@uncutsql/mysql", "@uncutsql/postgresql", "@uncutsql/sqlite"]) {
       assert.equal(manifest[field]?.[name], undefined, `${field} ${name}`);
     }
   }
@@ -55,8 +57,14 @@ test("the tokens entry point exports the trivia and its skipper", async () => {
   assert.equal("dialect" in tokens, false);
 });
 
-test("exports are the root, the tokens subpath and package.json, with no native or conformance export", () => {
-  assert.deepEqual(Object.keys(manifest.exports).sort(), [".", "./package.json", "./tokens"]);
+test("exports are the root, the tokens subpath, package.json and the unpublished native harness", () => {
+  assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    ".",
+    "./native-testing",
+    "./package.json",
+    "./tokens",
+  ]);
+  assert.equal(manifest.exports["./native-testing"], "./tests/native/engine.ts");
   assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [
     ".",
     "./package.json",

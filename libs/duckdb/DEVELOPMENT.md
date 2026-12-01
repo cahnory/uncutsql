@@ -19,7 +19,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       comment) and `/* */` block comments. A `/*` inside a block comment and an unclosed `/*` are
       committed errors. Type-check cost is in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-duckdb-schema-subset).
-- [ ] 2. DIA-14-3, native harness and probes (`@duckdb/node-api` 2.0.1-r.1).
+- [x] 2. DIA-14-3, native harness and probes (`@duckdb/node-api` 2.0.1-r.1): native item 1 and
+      probes P1–P6, P13 and P15 run in-process. Results are in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-3-native-harness-and-probes).
 - [ ] 3. DIA-14-4, lexical layer: bare and quoted names, keywords, strings, numbers and operators.
 - [ ] 4. DIA-14-5, type names, nested types included.
 - [ ] 5. DIA-14-6, expressions.
@@ -46,18 +48,40 @@ and are not on this checklist.
 - **Positions:** both committed errors are reported at the offset of the outer `/*`, the comment
   the skipper could not consume.
 
-## Tests
+## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
   offsets, `#` as a token, and the empty encoding.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
-  (conformance and tsdown only), both entry points, and the absence of a `dialect` export.
+  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, and the absence
+  of a `dialect` export.
+- `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
+  `preserve_case`, `enable_legacy_parser` is false or absent), a check that instances are not
+  shared, probes P1–P6, P13 and P15 (`tests/native/probes.ts`), and the configuration paths.
+
+**Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
+2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native
+library comes from the platform's `@duckdb/node-bindings-<os>-<cpu>` optional dependency, about
+63 MB, pinned by `pnpm-lock.yaml`. After `pnpm install` the tests run offline, with no server,
+container or download.
+
+- `withInstance(body)` opens a fresh `:memory:` instance with `autoinstall_known_extensions` and
+  `autoload_known_extensions` set to `false`, and closes it afterward. Two checks never share an
+  instance, and no check loads or downloads an extension.
+- `UNCUTSQL_DUCKDB` unset or empty runs the native tests. `UNCUTSQL_DUCKDB=off` skips them with
+  the reason "UNCUTSQL_DUCKDB=off: native DuckDB tests are disabled (unset it to run them)". Any
+  other value is a configuration error. The runner and release checks never set `off`.
+- If the bindings cannot load, for example when the optional platform dependency is missing,
+  every native test fails. The error says to reinstall with the optional dependency or to set
+  `UNCUTSQL_DUCKDB=off`. Native tests never skip on their own.
+- **Changing the pin:** update `@duckdb/node-api` and `pinnedVersion` together, re-run the
+  probes, and record the results in `docs/dialects-poc.md`.
 
 ## Boundaries
 
 `scripts/check-codegen-boundaries.ts` lists `duckdb` with `codec`, `conformance` and `core`. Its
-`src/` may not import `@duckdb/*` or `duckdb`, and `conformance` stays client-free. Tests may
-import the client once DIA-14-3 adds it.
+`src/` may not import `@duckdb/*` or `duckdb`, and `conformance` stays client-free. Only
+`tests/` imports `@duckdb/node-api`.
 
 ## Breaking changes
 

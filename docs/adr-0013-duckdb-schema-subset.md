@@ -469,6 +469,11 @@ type DuckdbDataType =
 | P15   | Extension autoload settings can be disabled per instance, and `JSON` then fails                                  | 1, 4                                       |
 | P16   | Struct field and union tag names that differ only by case are rejected                                           | 4                                          |
 
+**Revision note (2026-12-01, DIA-14-3).** Two probe results differ from the text above. Neither changes a decision or a later slice. The results are in [docs/dialects-poc.md](dialects-poc.md#dia-14-3-native-harness-and-probes).
+
+- **P15, `JSON`.** With autoloading disabled, `JSON` does not fail. The bindings link `json` statically (with `autocomplete`, `core_functions`, `icu` and `parquet`), and `GEOMETRY` is a core type in 2.0, so fact 15 does not hold for this build. A type from a separate extension does fail: `INET` gives "Type with name "INET" is not in the catalog, but it exists in the inet extension". P15 now asserts this. `JSON` and `GEOMETRY` stay out of the subset (Decision 4). Because the engine accepts them, their fixtures go to `rejected/out-of-scope/`, and their diagnostic must not say that they need an extension.
+- **P3.** Block comments nest (`/* /* */ */` and three levels execute), and `/* /* */` is unterminated. Decision 3's inner-`/*` error stays, as Decision 3 allows.
+
 The snapshot is test code, not `src`, because live introspection belongs to the driver (ADR 0009 Decision 7).
 
 ## Decision 8 — Conformance and type cost

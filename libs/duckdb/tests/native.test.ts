@@ -1,0 +1,175 @@
+// Native DuckDB checks (ADR 0013, Decision 7), run in-process against @duckdb/node-api 2.0.1-r.1.
+// Each check opens its own in-memory instance.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  bindingsUnavailable,
+  instanceOptions,
+  nativeEngine,
+  offReason,
+  pinnedVersion,
+  resolveEngineConfig,
+} from "./native/engine.ts";
+import type { BindingsLoader } from "./native/engine.ts";
+import type { Case } from "./native/probes.ts";
+import {
+  commentCases,
+  defaultAutoloadProbe,
+  expectedDefaultAutoload,
+  expectedKeywordCounts,
+  expectedSettings,
+  extensionCases,
+  identityCases,
+  keywordProbe,
+  outcome,
+  outcomes,
+  quotingCases,
+  rows,
+  settingsProbe,
+  stringCases,
+  versionProbe,
+} from "./native/probes.ts";
+
+const engine = nativeEngine();
+
+/** A check against the native engine, skipped with its reason under `UNCUTSQL_DUCKDB=off`. */
+const native = (name: string, body: () => Promise<void>): void => {
+  test(name, { skip: engine.skip }, body);
+};
+
+// ---------------------------------------------------------------------------
+// 1. Version and settings (P1, P2): always the first test.
+
+native(`the engine is the pinned DuckDB ${pinnedVersion} with the assumed settings`, async () => {
+  const observed = await engine.withInstance(async (connection) => ({
+    legacyParser: await rows(
+      connection,
+      "SELECT value FROM duckdb_settings() WHERE name = 'enable_legacy_parser'",
+    ),
+    preserveIdentifierCase: await outcome(
+      connection,
+      "SELECT current_setting('preserve_identifier_case')",
+    ),
+    version: await versionProbe(connection),
+  }));
+  assert.equal(observed.version, pinnedVersion);
+  assert.equal(observed.preserveIdentifierCase, "preserve_case");
+  assert.ok(
+    observed.legacyParser.length === 0 || observed.legacyParser[0]?.["value"] === "false",
+    `enable_legacy_parser is false or absent, got ${JSON.stringify(observed.legacyParser)}`,
+  );
+});
+
+native("two checks never share an instance", async () => {
+  await engine.withInstance((connection) => outcome(connection, "CREATE TABLE shared (x INTEGER)"));
+  const tables = await engine.withInstance((connection) =>
+    outcome(connection, "SELECT count(*) FROM duckdb_tables()"),
+  );
+  assert.equal(tables, "0");
+});
+
+// ---------------------------------------------------------------------------
+// Probes.
+
+native("P1: version() is the pinned string", async () => {
+  assert.equal(await engine.withInstance(versionProbe), "v2.0.1");
+});
+
+native(
+  "P2: preserve_identifier_case is preserve_case and enable_legacy_parser is absent",
+  async () => {
+    assert.deepEqual(await engine.withInstance(settingsProbe), expectedSettings);
+  },
+);
+
+/** Runs the cases in order on one fresh instance and compares every outcome. */
+const observe = (cases: readonly Case[]) =>
+  engine.withInstance((connection) => outcomes(connection, cases));
+
+native("P3: block comments nest, unterminated comments fail, -- may end the input", async () => {
+  assert.deepEqual(await observe(commentCases), commentCases);
+});
+
+native("P4: duckdb_keywords() has four categories with the recorded counts", async () => {
+  assert.deepEqual(await engine.withInstance(keywordProbe), expectedKeywordCounts);
+});
+
+native("P5: backslashes are literal and adjacent literals need a line break", async () => {
+  assert.deepEqual(await observe(stringCases), stringCases);
+});
+
+native(
+  "P6: backtick and double-quote names are the same catalog name, case-insensitive",
+  async () => {
+    assert.deepEqual(await observe(quotingCases), quotingCases);
+  },
+);
+
+native("P13: GENERATED … AS IDENTITY is rejected", async () => {
+  assert.deepEqual(await observe(identityCases), identityCases);
+});
+
+native(
+  "P15: autoloading is on by default and off per instance, where INET then fails",
+  async () => {
+    assert.deepEqual(await defaultAutoloadProbe(), expectedDefaultAutoload);
+    assert.deepEqual(await observe(extensionCases), extensionCases);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Configuration paths: these always run.
+
+test("the in-process engine is the default", () => {
+  assert.deepEqual(resolveEngineConfig({}), { kind: "in-process" });
+  assert.deepEqual(resolveEngineConfig({ UNCUTSQL_DUCKDB: "" }), { kind: "in-process" });
+  assert.equal(nativeEngine({}).skip, false);
+});
+
+test("UNCUTSQL_DUCKDB=off skips every native test with the exact reason", async () => {
+  assert.equal(
+    offReason,
+    "UNCUTSQL_DUCKDB=off: native DuckDB tests are disabled (unset it to run them)",
+  );
+  const off = nativeEngine({ UNCUTSQL_DUCKDB: "off" });
+  assert.deepEqual(off.config, { kind: "off", reason: offReason });
+  assert.equal(off.skip, offReason);
+  await assert.rejects(
+    off.withInstance(async () => undefined),
+    (error: Error) => error.message === offReason,
+  );
+});
+
+test("any other UNCUTSQL_DUCKDB value is a configuration error", () => {
+  for (const value of ["on", "OFF", "skip", "1"]) {
+    assert.throws(
+      () => nativeEngine({ UNCUTSQL_DUCKDB: value }),
+      (error: Error) =>
+        error.message === `UNCUTSQL_DUCKDB must be "off" or unset, got ${JSON.stringify(value)}`,
+    );
+  }
+});
+
+test("a failing bindings load fails the check with the remedy", async () => {
+  const cause = new Error("Cannot find module '@duckdb/node-bindings-test-platform'");
+  const failing: BindingsLoader = () => Promise.reject(cause);
+  await assert.rejects(
+    nativeEngine({}, failing).withInstance(async () => undefined),
+    (error: Error) => {
+      assert.equal(error.cause, cause);
+      assert.match(error.message, /could not load: Cannot find module/);
+      assert.match(error.message, /@duckdb\/node-bindings-<os>-<cpu> optional dependency/);
+      assert.match(error.message, /set UNCUTSQL_DUCKDB=off/);
+      return true;
+    },
+  );
+  assert.equal(bindingsUnavailable(undefined).message.includes("no error reported"), true);
+});
+
+test("every instance disables extension autoloading and autoinstalling", () => {
+  assert.deepEqual(instanceOptions, {
+    autoinstall_known_extensions: "false",
+    autoload_known_extensions: "false",
+  });
+});

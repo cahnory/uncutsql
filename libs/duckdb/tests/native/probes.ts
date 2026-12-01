@@ -1,0 +1,203 @@
+// Native probes P1–P6, P13 and P15 of ADR 0013, Decision 7. Each probe returns an observation as
+// plain data, which `tests/native.test.ts` compares with the expected value recorded here, so an
+// engine change fails the test. The results are recorded in docs/dialects-poc.md (DIA-14-3).
+import type { DuckDBConnection } from "@duckdb/node-api";
+
+import { bindings } from "./engine.ts";
+
+// ---------------------------------------------------------------------------
+// Helpers.
+
+/** The rows of a query as JSON-compatible objects. */
+export const rows = async (
+  connection: DuckDBConnection,
+  sql: string,
+): Promise<Record<string, unknown>[]> => (await connection.runAndReadAll(sql)).getRowObjectsJson();
+
+/**
+ * The outcome of one statement: the first column of its first row as text, `ok` for a statement
+ * without rows, or `error <first line of the message>`.
+ */
+export const outcome = async (connection: DuckDBConnection, sql: string): Promise<string> => {
+  try {
+    const row = (await rows(connection, sql))[0];
+    return row === undefined ? "ok" : String(Object.values(row)[0]);
+  } catch (cause) {
+    return `error ${(cause instanceof Error ? cause.message : String(cause)).split("\n")[0]}`;
+  }
+};
+
+/** A statement and its expected `outcome`. Cases run in order on one instance. */
+export type Case = readonly [sql: string, outcome: string];
+
+/** Runs each case's statement in order and pairs it with its observed outcome. */
+export const outcomes = async (
+  connection: DuckDBConnection,
+  cases: readonly Case[],
+): Promise<Case[]> => {
+  const result: Case[] = [];
+  for (const [sql] of cases) {
+    result.push([sql, await outcome(connection, sql)]);
+  }
+  return result;
+};
+
+/** The values of the named settings that exist, from `duckdb_settings()`. */
+const settings = async (
+  connection: DuckDBConnection,
+  names: readonly string[],
+): Promise<Record<string, string>> =>
+  Object.fromEntries(
+    (
+      await rows(
+        connection,
+        `SELECT name, value FROM duckdb_settings() WHERE name IN (${names.map((name) => `'${name}'`).join(", ")}) ORDER BY name`,
+      )
+    ).map((row) => [String(row["name"]), String(row["value"])]),
+  );
+
+// ---------------------------------------------------------------------------
+// P1: the exact `version()` string.
+
+export const versionProbe = (connection: DuckDBConnection): Promise<string> =>
+  outcome(connection, "SELECT version()");
+
+// ---------------------------------------------------------------------------
+// P2: identifier case and parser settings. `enable_legacy_parser` belongs to the `legacy_parser`
+// extension, so with autoloading disabled the setting does not exist.
+
+export const settingsProbe = (connection: DuckDBConnection): Promise<Record<string, string>> =>
+  settings(connection, [
+    "autoinstall_known_extensions",
+    "autoload_known_extensions",
+    "enable_legacy_parser",
+    "preserve_identifier_case",
+  ]);
+
+export const expectedSettings = {
+  autoinstall_known_extensions: "false",
+  autoload_known_extensions: "false",
+  preserve_identifier_case: "preserve_case",
+};
+
+// ---------------------------------------------------------------------------
+// P3: comments. Block comments nest; an unterminated one fails, nested or not; `--` may end the
+// input.
+
+export const commentCases: readonly Case[] = [
+  ["SELECT 1 /* /* */ */", "1"],
+  ["SELECT 1 /* a /* b /* c */ d */ e */", "1"],
+  ["SELECT 1 /* /* */", 'error Parser Error: unterminated /* comment at or near "/* /* */"'],
+  [
+    "SELECT 1 /* unterminated",
+    'error Parser Error: unterminated /* comment at or near "/* unterminated"',
+  ],
+  ["SELECT 1 --", "1"],
+  ["SELECT 1 -- comment", "1"],
+];
+
+// ---------------------------------------------------------------------------
+// P4: `duckdb_keywords()` categories and their counts. The word lists are compared in DIA-14-4.
+
+export const keywordProbe = async (connection: DuckDBConnection): Promise<Record<string, number>> =>
+  Object.fromEntries(
+    (
+      await rows(
+        connection,
+        "SELECT keyword_category, count(*) AS n FROM duckdb_keywords() GROUP BY keyword_category ORDER BY keyword_category",
+      )
+    ).map((row) => [String(row["keyword_category"]), Number(row["n"])]),
+  );
+
+export const expectedKeywordCounts = {
+  column_name: 55,
+  reserved: 75,
+  type_function: 36,
+  unreserved: 342,
+};
+
+// ---------------------------------------------------------------------------
+// P5: string literals. A backslash in '…' is literal; adjacent literals concatenate only across a
+// line break (a comment ending the line counts).
+
+export const stringCases: readonly Case[] = [
+  ["SELECT 'a\\b'", "a\\b"],
+  ["SELECT length('a\\b')", "3"],
+  ["SELECT 'a' 'b'", `error Parser Error: syntax error at or near "'b'"`],
+  ["SELECT 'a'\n'b'", "ab"],
+  ["SELECT 'a' -- c\n'b'", "ab"],
+];
+
+// ---------------------------------------------------------------------------
+// P6: quoted names. Backticks and "…" give the same catalog name, and both compare
+// case-insensitively with each other and with bare names.
+
+export const quotingCases: readonly Case[] = [
+  ["CREATE TABLE `MyTab` (x INTEGER)", "ok"],
+  [
+    'CREATE TABLE "MyTab" (x INTEGER)',
+    'error Catalog Error: Table with name "MyTab" already exists!',
+  ],
+  ["SELECT string_agg(table_name, ',' ORDER BY table_name) FROM duckdb_tables()", "MyTab"],
+  ["SELECT count(*) FROM mytab", "0"],
+  ["SELECT count(*) FROM `MYTAB`", "0"],
+  ['SELECT count(*) FROM "MYTAB"', "0"],
+  ['CREATE TABLE "B" (x INTEGER)', "ok"],
+  ["CREATE TABLE `b` (x INTEGER)", 'error Catalog Error: Table with name "b" already exists!'],
+];
+
+// ---------------------------------------------------------------------------
+// P13: identity columns are rejected by the parser.
+
+export const identityCases: readonly Case[] = [
+  [
+    "CREATE TABLE g1 (id INTEGER GENERATED ALWAYS AS IDENTITY)",
+    'error Parser Error: syntax error at or near "IDENTITY"',
+  ],
+  [
+    "CREATE TABLE g2 (id INTEGER GENERATED BY DEFAULT AS IDENTITY)",
+    'error Parser Error: syntax error at or near "IDENTITY"',
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// P15: extension autoloading. A default instance enables it; the harness instance disables it,
+// after which a type of a non-bundled extension (INET) fails. `json` is statically linked into
+// the bindings and `GEOMETRY` is a core type in 2.0, so both work without autoloading.
+
+/** The autoload settings of a default instance, which loads and downloads nothing here. */
+export const defaultAutoloadProbe = async (): Promise<Record<string, string>> => {
+  const { DuckDBInstance } = await bindings();
+  const instance = await DuckDBInstance.create(":memory:");
+  try {
+    const connection = await instance.connect();
+    try {
+      return await settings(connection, [
+        "autoinstall_known_extensions",
+        "autoload_known_extensions",
+      ]);
+    } finally {
+      connection.closeSync();
+    }
+  } finally {
+    instance.closeSync();
+  }
+};
+
+export const expectedDefaultAutoload = {
+  autoinstall_known_extensions: "true",
+  autoload_known_extensions: "true",
+};
+
+export const extensionCases: readonly Case[] = [
+  [
+    "SELECT string_agg(extension_name || ':' || install_mode, ',' ORDER BY extension_name) FROM duckdb_extensions() WHERE loaded",
+    "autocomplete:STATICALLY_LINKED,core_functions:STATICALLY_LINKED,icu:STATICALLY_LINKED,json:STATICALLY_LINKED,parquet:STATICALLY_LINKED",
+  ],
+  [
+    "CREATE TABLE i (x INET)",
+    'error Catalog Error: Type with name "INET" is not in the catalog, but it exists in the inet extension.',
+  ],
+  ["CREATE TABLE j (x JSON)", "ok"],
+  ["CREATE TABLE g (x GEOMETRY)", "ok"],
+];
