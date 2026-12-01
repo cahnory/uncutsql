@@ -52,6 +52,14 @@ test("the dialect exposes its native test harness in development exports only", 
   assert.ok(!dialect.files.includes("tests"));
 });
 
+test("the test hook is a development export only", async () => {
+  assert.equal(manifest.exports["./testing"], "./src/hook.ts");
+  assert.equal(manifest.publishConfig.exports["./testing"], undefined);
+  assert.deepEqual(manifest.files, ["dist"]);
+  const testing = await import("@uncutsql/mysql-driver/testing");
+  assert.deepEqual(Object.keys(testing), ["StatementHook"]);
+});
+
 test("the entry point exports the executor, the error, the checks and the script protocol", async () => {
   const driver = await import("@uncutsql/mysql-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [

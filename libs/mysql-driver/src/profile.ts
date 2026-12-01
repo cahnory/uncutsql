@@ -31,6 +31,17 @@ export interface MysqlDriverDialect {
   readonly name: string;
 }
 
+/** The server's side of a drop guard (ADR 0010 Decision 4). */
+export interface MysqlGuardRules {
+  /**
+   * The statement that removes a guard after a later guard failed: `ALTER TABLE t DROP CHECK name`
+   * or `ALTER TABLE t DROP CONSTRAINT name`.
+   */
+  readonly drop: "dropCheck" | "dropConstraint";
+  /** The error number a guard's `ADD CONSTRAINT … CHECK` raises when the table has data. */
+  readonly violationErrno: number;
+}
+
 /** The driver profile of ADR 0012 Decision 4. */
 export interface MysqlDriverProfile {
   /** Refuses a `VERSION()` outside the supported line. */
@@ -38,6 +49,8 @@ export interface MysqlDriverProfile {
   readonly dialect: MysqlDriverDialect;
   /** The catalog fingerprint statements. */
   readonly fingerprint: FingerprintQueries;
+  /** How the drop guards of ADR 0010 Decision 4 fail and are removed. */
+  readonly guard: MysqlGuardRules;
   /** The introspection statements, `COLUMN_TYPE` parser and `COLUMN_DEFAULT` reader. */
   readonly introspection: MysqlIntrospection;
   /** The environment variable that supplies the password when the target has none. */
@@ -56,6 +69,8 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: "mysql" }),
   fingerprint: mysqlFingerprintQueries,
+  // ER_CHECK_CONSTRAINT_VIOLATED.
+  guard: Object.freeze({ drop: "dropCheck", violationErrno: 3819 }),
   introspection: mysqlIntrospection,
   passwordVariable: mysqlTargetRules.passwordVariable,
   session: mysqlSessionSettings,

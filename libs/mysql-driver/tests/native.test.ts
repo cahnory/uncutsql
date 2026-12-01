@@ -49,7 +49,14 @@ import { MysqlExecutionError } from "../src/error.ts";
 import { lockMessage, lockName } from "../src/history.ts";
 import { StatementHook } from "../src/hook.ts";
 import type { StatementEvent } from "../src/hook.ts";
-import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
+import {
+  applyMigrations,
+  executor,
+  mysqlExecutor,
+  mysqlProfile,
+  rollbackMigration,
+} from "../src/index.ts";
+import type { MysqlDriverProfile } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
 
 const server = nativeServer();
@@ -1029,6 +1036,51 @@ native(
     });
   },
 );
+
+native("guard: the profile's error number and drop form handle a failed guard", async () => {
+  const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note INT)");
+  const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note INT)");
+  const second = source(
+    2,
+    [
+      "ALTER TABLE `a` ADD CONSTRAINT `__uncutsql_guard_1` CHECK (FALSE)",
+      "ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` IS NULL)",
+      "DROP TABLE `a`",
+      "ALTER TABLE `b` DROP COLUMN `note`",
+    ].join(";\n"),
+  );
+  const desired = modelOf("CREATE TABLE b (k INT)");
+  const run = (guard: MysqlDriverProfile["guard"], target: string) =>
+    Effect.runPromise(
+      Effect.flip(
+        mysqlExecutor({ ...mysqlProfile, guard }).apply(target, [first, second], desired, verify),
+      ),
+    );
+  await withTarget(async (client, target) => {
+    await apply(target, [first], firstModel);
+    await client.query("INSERT INTO b VALUES (1, 5)");
+    // `DROP CONSTRAINT` removes the first guard.
+    assert.equal(
+      (await run({ drop: "dropConstraint", violationErrno: 3819 }, target)).message,
+      "drop_if_empty: `b` contains data. Nothing was applied",
+    );
+    assert.equal(await progressRow(client), undefined);
+    // Another error number is a stopped statement, and the first guard stays.
+    assert.match(
+      (await run({ drop: "dropCheck", violationErrno: 1 }, target)).message,
+      /^Migration 2 stopped at statement 2 of 4 /,
+    );
+    assert.equal((await progressRow(client))!["statements_done"], 1);
+    const checks = await rowsOf(
+      client,
+      "SELECT CONSTRAINT_NAME AS name FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'a'",
+    );
+    assert.deepEqual(
+      checks.map((row) => row["name"]),
+      ["__uncutsql_guard_1"],
+    );
+  });
+});
 
 native("partial failure 9: a run waits on the lock of a session running a statement", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));

@@ -46,6 +46,8 @@ import {
   sessionStatements,
 } from "@uncutsql/mysql-driver";
 import type { MysqlSession } from "@uncutsql/mysql-driver";
+import { StatementHook } from "@uncutsql/mysql-driver/testing";
+import type { StatementEvent } from "@uncutsql/mysql-driver/testing";
 
 import {
   checkServerVersion,
@@ -685,5 +687,394 @@ native("GET_LOCK times out against a held migration lock", async () => {
     assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
     await client.query(`SELECT RELEASE_LOCK('${name}')`);
     assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, [1]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Partial failure and resumption (slice 10, part 2): ADR 0010's partial-failure tests 1–9 through
+// MySQL's test hook.
+
+const source = (id: number, sql: string): MigrationSource => ({
+  id,
+  sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
+  sql,
+});
+
+/** The executor's effect with `hook` as the test hook. */
+const applyHooked = (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+  hook: (event: StatementEvent) => boolean | Promise<boolean>,
+) =>
+  applyMigrations(target, files, desired, verify).pipe(Effect.provideService(StatementHook, hook));
+
+/** Applies with the test hook ending the connection at `point` of statement `statement`. */
+const applyStopped = (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+  stop: StatementEvent,
+) =>
+  Effect.runPromise(
+    Effect.flip(
+      applyHooked(
+        target,
+        files,
+        desired,
+        (event) =>
+          event.migrationId === stop.migrationId &&
+          event.statement === stop.statement &&
+          event.point === stop.point,
+      ),
+    ),
+  );
+
+const progressRow = async (client: Client) =>
+  (
+    await rowsOf(
+      client,
+      "SELECT id, sha256, direction, statements_done, statements_total, database_json, catalog_json, last_error FROM __uncutsql_progress",
+    )
+  )[0];
+
+const partial = {
+  desired: modelOf(
+    "CREATE TABLE t (a INT, c INT); CREATE TABLE z (a INT); CREATE TABLE u (b INT); CREATE TABLE w (d INT)",
+  ),
+  first: source(1, "CREATE TABLE t (a INT);\nCREATE TABLE z (a INT)"),
+  firstModel: modelOf("CREATE TABLE t (a INT); CREATE TABLE z (a INT)"),
+  // Each statement fails if it runs twice.
+  second: source(
+    2,
+    "CREATE TABLE u (b INT);\nALTER TABLE t ADD COLUMN c INT;\nCREATE TABLE w (d INT)",
+  ),
+};
+
+native("partial failure 1: a data-dependent stop resumes at the failed statement", async () => {
+  const first = source(1, "CREATE TABLE t (a INT)");
+  const second = source(
+    2,
+    "CREATE TABLE u (b INT);\nALTER TABLE t ADD UNIQUE KEY a (a);\nALTER TABLE t ADD COLUMN c INT",
+  );
+  const desired = modelOf(
+    "CREATE TABLE t (a INT, c INT, UNIQUE KEY a (a)); CREATE TABLE u (b INT)",
+  );
+  await withTarget(async (client, target) => {
+    await apply(target, [first], modelOf("CREATE TABLE t (a INT)"));
+    await client.query("INSERT INTO t VALUES (1), (1)");
+    const error = await applyFailure(target, [first, second], desired);
+    const message =
+      "Migration 2 stopped at statement 2 of 3 (ALTER TABLE t ADD UNIQUE KEY a (a)): Duplicate entry '1' for key 'a'. Statement 1 is committed, because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at statement 2.";
+    assert.equal(error.message, message);
+    assert.deepEqual(
+      [error.migrationId, error.statementNumber, error.statementCount, error.appliedIds],
+      [2, 2, 3, []],
+    );
+    assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+    const row = await progressRow(client);
+    assert.deepEqual(
+      [row!["id"], row!["sha256"], row!["direction"], row!["statements_done"], row!["last_error"]],
+      [2, second.sha256, "up", 1, message],
+    );
+    const live = await readLive(client);
+    assert.deepEqual(JSON.parse(String(row!["database_json"])), live.live.schema);
+    assert.deepEqual(JSON.parse(String(row!["catalog_json"])), live.fingerprint);
+    // A partial up is completed forward only.
+    const refused = await Effect.runPromise(
+      Effect.flip(
+        rollbackMigration(target, [first], { tables: [] }, verify, { id: 1, sha256: first.sha256 }),
+      ),
+    );
+    assert.equal(
+      refused.message,
+      "Migration 2 is partly applied (statement 1 of 3); run apply to complete it before rolling back",
+    );
+    // Statement 1 would fail if it ran again.
+    await client.query("DELETE FROM t LIMIT 1");
+    assert.deepEqual(await apply(target, [first, second], desired), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await progressRow(client), undefined);
+    assert.deepEqual(
+      (await historyRows(client)).map((history) => history["id"]),
+      [1, 2],
+    );
+  });
+});
+
+native("partial failure 2: earlier files of the run stay committed and are listed", async () => {
+  const files = [
+    source(1, "CREATE TABLE t (a INT)"),
+    source(2, "CREATE TABLE u (b INT)"),
+    source(3, "CREATE TABLE w (c INT);\nCREATE VIEW v AS SELECT missing FROM w"),
+  ];
+  await withTarget(async (client, target) => {
+    const error = await applyFailure(target, files, modelOf("CREATE TABLE t (a INT)"));
+    assert.match(
+      error.message,
+      /^Migration 3 stopped at statement 2 of 2 \(CREATE VIEW v AS SELECT missing FROM w\): Unknown column 'missing' in 'SELECT'\. Statement 1 is committed, because MySQL commits each DDL statement\. Fix the cause, then run apply again to resume at statement 2\. Migrations 1, 2 were committed before this failure\.$/,
+    );
+    assert.deepEqual(error.appliedIds, [1, 2]);
+    assert.deepEqual(await checkpointOf(target), { id: 2, sha256: files[1]!.sha256 });
+    assert.equal((await progressRow(client))!["statements_done"], 1);
+  });
+});
+
+for (const statement of [1, 2]) {
+  for (const point of ["after", "before"] as const) {
+    native(
+      `partial failure 3: a lost progress update ${point} statement ${statement} resumes`,
+      async () => {
+        const { desired, first, firstModel, second } = partial;
+        await withTarget(async (client, target) => {
+          await apply(target, [first], firstModel);
+          await applyStopped(target, [first, second], desired, {
+            migrationId: 2,
+            point,
+            statement,
+          });
+          assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+          assert.equal((await progressRow(client))!["statements_done"], statement - 1);
+          // After: case 2 records the statement; before: case 1 runs it.
+          assert.deepEqual(await apply(target, [first, second], desired), {
+            appliedIds: [2],
+            lastAppliedId: 2,
+          });
+          assert.equal(await progressRow(client), undefined);
+          const live = await readLive(client);
+          assert.deepEqual(live.live.schema, canonicalDatabaseSchema(desired, live.live.defaults));
+        });
+      },
+    );
+  }
+}
+
+native("partial failure 4: drift on an unrelated table during a stop is refused", async () => {
+  const { desired, first, firstModel, second } = partial;
+  await withTarget(async (client, target) => {
+    await apply(target, [first], firstModel);
+    await applyStopped(target, [first, second], desired, {
+      migrationId: 2,
+      point: "after",
+      statement: 2,
+    });
+    await client.query("ALTER TABLE z ADD COLUMN extra INT");
+    // MariaDB's fingerprint has an entry for every column default, so the new column is listed.
+    assert.equal(
+      (await applyFailure(target, [first, second], desired)).message,
+      "Migration 2 stopped after statement 1 of 3, and the database differs from the recorded state beyond statement 2: default <default>.z.extra, table <default>.z. Restore those objects, then run apply again.",
+    );
+    assert.equal((await progressRow(client))!["statements_done"], 1);
+    await client.query("ALTER TABLE z DROP COLUMN extra");
+    assert.deepEqual((await apply(target, [first, second], desired)).appliedIds, [2]);
+  });
+});
+
+native("partial failure 5: a partly applied file whose checksum changed is refused", async () => {
+  const { desired, first, firstModel, second } = partial;
+  const changed = source(2, second.sql.replace("w (d INT)", "w (d BIGINT)"));
+  await withTarget(async (client, target) => {
+    await apply(target, [first], firstModel);
+    await applyStopped(target, [first, second], desired, {
+      migrationId: 2,
+      point: "before",
+      statement: 2,
+    });
+    assert.equal(
+      (await applyFailure(target, [first, changed], desired)).message,
+      `Migration 2 was partly applied from a different file; restore the file with checksum ${second.sha256}`,
+    );
+    assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+    assert.equal((await progressRow(client))!["statements_done"], 1);
+  });
+});
+
+const rollbackOne = (target: string, file: MigrationSource, desired: DatabaseSchema) =>
+  rollbackMigration(target, [file], desired, verify, { id: file.id, sha256: file.sha256 });
+
+native(
+  "partial failure 6: a partial migration is completed in its own direction only",
+  async () => {
+    const { desired, first, firstModel, second } = partial;
+    await withTarget(async (_client, target) => {
+      await apply(target, [first], firstModel);
+      await applyStopped(target, [first, second], desired, {
+        migrationId: 2,
+        point: "before",
+        statement: 3,
+      });
+      const refused = await Effect.runPromise(
+        Effect.flip(
+          rollbackMigration(target, [first], { tables: [] }, verify, {
+            id: 1,
+            sha256: first.sha256,
+          }),
+        ),
+      );
+      assert.equal(
+        refused.message,
+        "Migration 2 is partly applied (statements 1–2 of 3); run apply to complete it before rolling back",
+      );
+    });
+
+    // A down that re-adds a UNIQUE key over duplicates stops at its second statement.
+    const one = source(1, "CREATE TABLE t (a INT, UNIQUE KEY a (a))");
+    const two = {
+      ...source(2, "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)"),
+      down: { sql: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)" },
+    };
+    const oneModel = modelOf("CREATE TABLE t (a INT, UNIQUE KEY a (a))");
+    const twoModel = modelOf("CREATE TABLE t (a INT); CREATE TABLE u (b INT)");
+    await withTarget(async (client, target) => {
+      await apply(target, [one, two], twoModel);
+      await client.query("INSERT INTO t VALUES (1), (1)");
+      const stopped = await Effect.runPromise(Effect.flip(rollbackOne(target, two, oneModel)));
+      const message =
+        "The rollback of migration 2 stopped at statement 2 of 2 (ALTER TABLE t ADD UNIQUE KEY a (a)): Duplicate entry '1' for key 'a'. Statement 1 is committed, because MySQL commits each DDL statement. Fix the cause, then run down again to resume at statement 2.";
+      assert.equal(stopped.message, message);
+      assert.deepEqual(await checkpointOf(target), { id: 2, sha256: two.sha256 });
+      const row = await progressRow(client);
+      assert.deepEqual(
+        [row!["id"], row!["direction"], row!["statements_done"], row!["last_error"]],
+        [2, "down", 1, message],
+      );
+      assert.equal(
+        (await applyFailure(target, [one, two], twoModel)).message,
+        "The rollback of migration 2 stopped at statement 2 of 2; run down again to complete it",
+      );
+      await client.query("DELETE FROM t LIMIT 1");
+      // Statement 1 (DROP TABLE u) would fail if it ran again.
+      assert.deepEqual(await Effect.runPromise(rollbackOne(target, two, oneModel)), {
+        appliedIds: [],
+        lastAppliedId: 1,
+        rolledBackId: 2,
+      });
+      assert.equal(await progressRow(client), undefined);
+      assert.deepEqual(await checkpointOf(target), { id: 1, sha256: one.sha256 });
+      const live = await readLive(client);
+      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(oneModel, live.live.defaults));
+    });
+  },
+);
+
+native("partial failure 7: a failed final verification leaves the file unrecorded", async () => {
+  const file = source(1, "CREATE TABLE t (a INT)");
+  const desired = modelOf("CREATE TABLE t (a INT)");
+  await withTarget(async (client, target) => {
+    // Drift after the last statement, before its verification.
+    const error = await Effect.runPromise(
+      Effect.flip(
+        applyHooked(target, [file], desired, async (event) => {
+          if (event.point === "after") {
+            await client.query("CREATE TABLE extra (x INT)");
+          }
+          return false;
+        }),
+      ),
+    );
+    assert.equal(error.message, "Database schema differs (desired): 1");
+    assert.deepEqual(await checkpointOf(target), { id: 0, sha256: null });
+    const row = await progressRow(client);
+    assert.deepEqual(
+      [row!["statements_done"], row!["statements_total"], row!["last_error"]],
+      [1, 1, error.message],
+    );
+    // A later apply verifies again.
+    assert.equal((await applyFailure(target, [file], desired)).message, error.message);
+    assert.equal((await progressRow(client))!["statements_done"], 1);
+    await client.query("DROP TABLE extra");
+    assert.deepEqual(await apply(target, [file], desired), { appliedIds: [1], lastAppliedId: 1 });
+    assert.equal(await progressRow(client), undefined);
+  });
+});
+
+native(
+  "partial failure 8: a failed guard removes the earlier guards and records nothing",
+  async () => {
+    const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note INT)");
+    const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note INT)");
+    const second = source(
+      2,
+      [
+        "ALTER TABLE `a` ADD CONSTRAINT `__uncutsql_guard_1` CHECK (FALSE)",
+        "ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` IS NULL)",
+        "DROP TABLE `a`",
+        "ALTER TABLE `b` DROP COLUMN `note`",
+      ].join(";\n"),
+    );
+    const desired = modelOf("CREATE TABLE b (k INT)");
+    const guardChecks = (client: Client) =>
+      rowsOf(
+        client,
+        "SELECT CONSTRAINT_NAME AS name FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('a', 'b')",
+      );
+    await withTarget(async (client, target) => {
+      const [row] = await rowsOf(client, "SELECT DATABASE() AS db");
+      const database = String(row!["db"]);
+      await apply(target, [first], firstModel);
+      await client.query("INSERT INTO b VALUES (1, 5)");
+      const error = await applyFailure(target, [first, second], desired);
+      assert.equal(error.message, "drop_if_empty: `b` contains data. Nothing was applied");
+      assert.deepEqual(await guardChecks(client), []);
+      assert.equal(await progressRow(client), undefined);
+      assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+      const live = await readLive(client);
+      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(firstModel, live.live.defaults));
+
+      // Once the column is empty, the guarded drops succeed; a write between guard and drop that
+      // would put data back is refused.
+      await client.query("UPDATE b SET note = NULL");
+      const refused: string[] = [];
+      const result = await Effect.runPromise(
+        applyHooked(target, [first, second], desired, async (event) => {
+          if (event.migrationId === 2 && event.point === "after" && event.statement === 2) {
+            for (const insert of ["INSERT INTO a VALUES (1)", "INSERT INTO b VALUES (2, 1)"]) {
+              await client.query(insert).catch((cause: unknown) => {
+                refused.push(String((cause as Error).message));
+              });
+            }
+          }
+          return false;
+        }),
+      );
+      assert.deepEqual(result.appliedIds, [2]);
+      assert.deepEqual(refused, [
+        `CONSTRAINT \`__uncutsql_guard_1\` failed for \`${database}\`.\`a\``,
+        `CONSTRAINT \`__uncutsql_guard_2\` failed for \`${database}\`.\`b\``,
+      ]);
+      assert.equal(await tableExists(client, "a"), false);
+      assert.deepEqual(await guardChecks(client), []);
+    });
+  },
+);
+
+native("partial failure 9: a run waits on the lock of a session running a statement", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withTarget(async (client, target) => {
+    const [row] = await rowsOf(
+      client,
+      "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lctn",
+    );
+    const name = lockNameOf(String(row!["db"]), Number(row!["lctn"]));
+    await client.query(`SELECT GET_LOCK('${name}', 0)`);
+    const started = performance.now();
+    let released = 0;
+    const sleeping = client
+      .query("DO SLEEP(2)")
+      .then(() => client.query(`SELECT RELEASE_LOCK('${name}')`))
+      .then(() => {
+        released = performance.now();
+      });
+    let applied = 0;
+    const run = apply(target, files, models[1]!).then((result) => {
+      applied = performance.now();
+      return result;
+    });
+    const [, result] = await Promise.all([sleeping, run]);
+    assert.deepEqual(result.appliedIds, [1]);
+    assert.ok(released - started >= 1900, "the holding session slept about 2 s");
+    assert.ok(applied >= released, "the run proceeded once the lock was released");
   });
 });

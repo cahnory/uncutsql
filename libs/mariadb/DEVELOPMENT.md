@@ -40,7 +40,9 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 9. MariaDB driver: connection, introspection and fingerprint (DIA-11-14):
       [`libs/mariadb-driver`](../mariadb-driver/DEVELOPMENT.md), with `omittedAction: "RESTRICT"`
       in the [lowering profile](#lowering).
-- [ ] 10. MariaDB driver: execution and partial failure.
+- [x] 10. MariaDB driver: execution and partial failure (DIA-11-15, DIA-11-16):
+      [`libs/mariadb-driver`](../mariadb-driver/DEVELOPMENT.md#partial-failure-and-resumption),
+      with a `guard` field in MySQL's driver profile.
 - [ ] 11. CLI and end-to-end.
 - [ ] 12. Closure.
 
@@ -220,7 +222,9 @@ environment selects the server:
     explains why.
 
   Each run initializes a fresh temporary directory with
-  `mariadb-install-db --no-defaults --auth-root-authentication-method=normal`. It starts
+  `mariadb-install-db --no-defaults --auth-root-authentication-method=normal`, with that directory
+  as `--tmpdir` (a starting server deletes the `#sql*` files of its tmpdir, so concurrent
+  bootstraps sharing the system one could delete each other's temporary tables). It starts
   `mariadbd --no-defaults --skip-networking` on a Unix socket in that directory, and deletes the
   directory when it stops. Startup from the cache takes about 9 s.
 

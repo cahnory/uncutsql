@@ -75,7 +75,7 @@ export type {
 export { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
 export type { CatalogFingerprint, FingerprintQueries, FingerprintQuery } from "./catalog.ts";
 export { mysqlProfile } from "./profile.ts";
-export type { MysqlDriverDialect, MysqlDriverProfile } from "./profile.ts";
+export type { MysqlDriverDialect, MysqlDriverProfile, MysqlGuardRules } from "./profile.ts";
 export { checkScript, splitScript } from "./script.ts";
 export type { ScriptGuard, ScriptStatement } from "./script.ts";
 
@@ -156,9 +156,9 @@ const statementMessage = (
   return `${down ? "The rollback of migration" : "Migration"} ${id} stopped at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeCause(cause).replace(/\.$/, "")}. ${committed}. Fix the cause, then run ${down ? "down" : "apply"} again to resume at statement ${statement.number}.`;
 };
 
-/** Whether `cause` is `ER_CHECK_CONSTRAINT_VIOLATED`: a guard found data (Decision 4). */
-const checkViolated = (cause: unknown): boolean =>
-  typeof cause === "object" && cause !== null && (cause as { errno?: unknown }).errno === 3819;
+/** Whether `cause` is the profile's guard violation: a guard found data (Decision 4). */
+const checkViolated = (cause: unknown, errno: number): boolean =>
+  typeof cause === "object" && cause !== null && (cause as { errno?: unknown }).errno === errno;
 
 /** Ends the connection for the test hook; the next statements fail as on a lost connection. */
 const endConnection = (session: MysqlConnection) =>
@@ -442,7 +442,7 @@ const runMigrations = <V extends Error, RV>(
                         const guards = statements.slice(0, statement.number - 1);
                         if (
                           statement.guard !== undefined &&
-                          checkViolated(cause) &&
+                          checkViolated(cause, driver.profile.guard.violationErrno) &&
                           guards.every((earlier) => earlier.guard !== undefined)
                         ) {
                           // Decision 4: a failed guard aborts the migration before any effect.
@@ -454,7 +454,7 @@ const runMigrations = <V extends Error, RV>(
                                 }),
                               try: () =>
                                 session.query(
-                                  `ALTER TABLE ${guard!.table} DROP CHECK ${guard!.constraint}`,
+                                  `ALTER TABLE ${guard!.table} DROP ${driver.profile.guard.drop === "dropCheck" ? "CHECK" : "CONSTRAINT"} ${guard!.constraint}`,
                                 ),
                             });
                           }

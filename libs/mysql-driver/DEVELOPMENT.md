@@ -34,6 +34,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | `introspection`      | `MysqlIntrospection`: `{ queries, parseColumnType, columnDefault }` | MySQL 8.4's statements, `parseColumnType`, the reader described below |
 | `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
 | `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
+| `guard`              | `MysqlGuardRules`: `{ drop, violationErrno }`                       | `dropCheck` and 3819 (`ER_CHECK_CONSTRAINT_VIOLATED`)                 |
 
 - **`dialect`.** `name` is the executor's `dialect` and the value that history rows must hold and
   that the executor writes. `canonicalDatabaseSchema` gives the desired model's canonical form
@@ -66,8 +67,12 @@ check. `inspectDatabase` takes an optional `MysqlIntrospection`, `catalogFingerp
 `redactMessageOf(scheme, …)` masks URLs of the profile's scheme. `tests/profile.test.ts` derives
 each field neutrally.
 
-Not in the profile: the messages that name MySQL, the drop guard's
-`DROP CHECK` and the check-violation errno 3819.
+- **`guard`** (DIA-11-16). `violationErrno` is the error number by which a failed guard is
+  recognized; `drop` selects `DROP CHECK` or `DROP CONSTRAINT` to remove the earlier guards. The
+  neutral native test "guard: …" runs MySQL with `dropConstraint` (guards removed) and with another
+  errno (the guard failure becomes a stopped statement).
+
+Not in the profile: the messages that name MySQL.
 
 **Changed messages (DIA-11-13).** The script protocol takes its comment refusals from the trivia
 record, which uses the server-neutral wording that DIA-11-5 adopted.
@@ -148,7 +153,8 @@ at `statements_total` with the error, and the next run skips the state compariso
 live state again.
 
 Drop guards (`__uncutsql_guard_<n>` checks) lead a script. If guard k finds data, the driver drops
-guards 1 to k-1 (`ALTER TABLE t DROP CHECK __uncutsql_guard_i`), deletes the progress row and
+guards 1 to k-1 (`ALTER TABLE t DROP CHECK __uncutsql_guard_i`, or `DROP CONSTRAINT` under the
+profile's `guard.drop`), deletes the progress row and
 records nothing. A guard that succeeded refuses any write that would put data back until the drop.
 
 ## Live introspection
@@ -220,3 +226,7 @@ sandbox.
 `pnpm --filter @uncutsql/mysql-driver check`. `tests/native.test.ts` runs against the dialect's
 native harness (`@uncutsql/mysql/native-testing`): `UNCUTSQL_MYSQL=off` skips it, and
 `UNCUTSQL_MYSQL_URL` selects an external server.
+
+The partial-failure test hook (`StatementHook`, `src/hook.ts`) is not in the package entry. The
+development-only export `@uncutsql/mysql-driver/testing` (absent from `publishConfig`) gives it to
+derived drivers' tests.

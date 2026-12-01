@@ -174,12 +174,15 @@ export const mariadb: Distribution = {
   },
   cacheName: "uncutsql-mariadb",
   env: { off: "UNCUTSQL_MARIADB", url: "UNCUTSQL_MARIADB_URL" },
-  initialize: ({ basedir, datadir }) => ({
+  // A starting server removes the `#sql*` files of its tmpdir, so concurrent bootstraps sharing
+  // `os.tmpdir()` can delete each other's temporary tables: each uses its own directory.
+  initialize: ({ basedir, datadir, directory }) => ({
     args: [
       "--no-defaults",
       "--auth-root-authentication-method=normal",
       `--basedir=${basedir}`,
       `--datadir=${datadir}`,
+      `--tmpdir=${directory}`,
     ],
     command: join(basedir, "scripts", "mariadb-install-db"),
   }),

@@ -14,10 +14,11 @@ The checklist follows the driver slices of
 
 - [x] 9. Connection, introspection and fingerprint (DIA-11-14)
       ([record](../../docs/dialects-poc.md#dia-11-14-mariadb-driver-connection-introspection-and-fingerprint)).
-- [ ] 10. Execution and partial failure. Part 1 (apply, no-op, rollback, drift, lock,
-      `migrationConformance`) is done (DIA-11-15,
-      [record](../../docs/dialects-poc.md#dia-11-15-mariadb-driver-execution)); partial-failure
-      tests remain.
+- [x] 10. Execution and partial failure: apply, no-op, rollback, drift, lock,
+      `migrationConformance` (DIA-11-15,
+      [record](../../docs/dialects-poc.md#dia-11-15-mariadb-driver-execution)) and
+      [partial-failure tests 1–9](#partial-failure-and-resumption) (DIA-11-16,
+      [record](../../docs/dialects-poc.md#dia-11-16-mariadb-driver-partial-failure-and-resumption)).
 - [ ] 11. CLI and end-to-end.
 
 ## Scope
@@ -70,6 +71,27 @@ Execution is MySQL's executor unchanged: the same history and progress tables, t
 
 No profile field was added for execution.
 
+## Partial failure and resumption
+
+MySQL's resumption applies unchanged: progress row, forward and down resumption from the recorded
+state, completion in the migration's own direction only, final verification, and the lock (P16:
+each DDL statement commits, `ALTER` and `RENAME` are atomic, and the lowering drops tables one per
+statement; P17: `GET_LOCK` survives DDL). ADR 0010's partial-failure tests 1–9 pass natively
+through `StatementHook` (`@uncutsql/mysql-driver/testing`); none is omitted.
+
+One profile field was added: `guard` (see `@uncutsql/mysql-driver`'s DEVELOPMENT.md). A failed
+drop guard raises `ER_CONSTRAINT_FAILED` (4025, "CONSTRAINT \`g\` failed for \`db\`.\`t\`")
+instead of 3819, and MariaDB has no `DROP CHECK`, so `mariadbProfile.guard` is
+`{ drop: "dropConstraint", violationErrno: 4025 }`. Without it, test 8 stopped at the failed guard
+as an ordinary statement and left the earlier guards in place.
+
+Differences in the tests' expected text, not in behavior:
+
+- a duplicate key is reported as `for key 'a'` (MySQL: `'t.a'`), and an unknown view column as
+  `in 'SELECT'` (MySQL: `in 'field list'`);
+- the fingerprint has a `default` entry for every column, so a column added during a stop lists
+  `default <default>.z.extra` beside `table <default>.z` in the "differs" message.
+
 ## Open issues
 
 - **Messages naming MySQL.** Three executor messages still say MySQL under MariaDB: the
@@ -88,7 +110,7 @@ matches; the driver folds nothing.
 ## Testing
 
 `pnpm --filter @uncutsql/mariadb-driver check`. The first native run builds the pinned server
-(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 38 s
+(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 52 s
 (5 s of it the lock-timeout test).
 
 - `tests/target.test.ts`: target parsing, refusals, `UNCUTSQL_MARIADB_PASSWORD` and redaction.
@@ -103,4 +125,5 @@ matches; the driver folds nothing.
   fingerprint stability, and execution: `migrationConformance` over the 14 corpus fixtures, apply
   with checkpoint resumption and a no-op re-apply, `dialect = 'mariadb'` history and refusal of
   other dialects, rollback to the empty database, structural and fingerprint drift, `GET_LOCK`
-  across DDL and `COMMIT` (P17), two concurrent applies, and the lock timeout.
+  across DDL and `COMMIT` (P17), two concurrent applies, the lock timeout, and partial-failure
+  tests 1–9.

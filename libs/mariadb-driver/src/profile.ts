@@ -142,13 +142,15 @@ export const mariadbFingerprintQueries: FingerprintQueries = (databases) => {
 /**
  * MariaDB 12.3.4's driver profile: `@uncutsql/mariadb`'s dialect record name and canonical form
  * (history rows hold `dialect = 'mariadb'`), the `mariadb` scheme and
- * `UNCUTSQL_MARIADB_PASSWORD`, MySQL's four system databases (P19), and the grammar's comment
- * rules for the script protocol.
+ * `UNCUTSQL_MARIADB_PASSWORD`, MySQL's four system databases (P19), the grammar's comment
+ * rules for the script protocol, and guards that fail with `ER_CONSTRAINT_FAILED` and are removed
+ * with `DROP CONSTRAINT` (MariaDB has no `DROP CHECK`).
  */
 export const mariadbProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: dialect.name }),
   fingerprint: mariadbFingerprintQueries,
+  guard: Object.freeze({ drop: "dropConstraint", violationErrno: 4025 }),
   introspection: mariadbIntrospection,
   passwordVariable,
   session: mariadbSessionSettings,

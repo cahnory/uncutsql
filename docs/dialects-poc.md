@@ -1711,6 +1711,25 @@ The increase is the new exported type, the field in `LoweringProfile` and `Lower
 | --------------------- | -----: | -----: | -------------- | -----: | ---------: |
 | `libs/mariadb-driver` | 68,757 | 69,393 | +636 (+0.92 %) | 37,455 |     0.84 s |
 
+### DIA-11-16: MariaDB driver partial failure and resumption
+
+**Files.** `libs/mariadb-driver/tests/native.test.ts` (a partial-failure section), `libs/mariadb-driver/src/profile.ts` (`guard`), `libs/mysql-driver/src/{profile,index}.ts` (the `guard` field), `libs/mysql-driver/package.json` (development export `./testing` for `StatementHook`), and the [MariaDB driver notes](../libs/mariadb-driver/DEVELOPMENT.md#partial-failure-and-resumption).
+
+**Shape.** ADR 0012 slice 10, part 2: ADR 0010's partial-failure tests 1–9, ported from `libs/mysql-driver` through `StatementHook` and `mysqlExecutor(mariadbProfile)`. All nine apply; none is omitted. P16 (each DDL commits, atomic `ALTER`/`RENAME`, per-table drops) and P17 (`GET_LOCK` across DDL) need no change to resumption.
+
+**Hook added.** `MysqlDriverProfile.guard: { drop: "dropCheck" | "dropConstraint", violationErrno }`, MySQL's `{ "dropCheck", 3819 }`. MariaDB raises 4025 (`ER_CONSTRAINT_FAILED`) for a guard over data and has no `DROP CHECK`; without the field, test 8 reported the failed guard as an ordinary stopped statement and kept guard 1. The neutral MySQL test runs the guard scenario with `dropConstraint` (guards removed) and with errno 1 (stopped statement, guard kept).
+
+**Expected-text differences.** `Duplicate entry '1' for key 'a'` (MySQL `'t.a'`); `Unknown column 'missing' in 'SELECT'` (MySQL `'field list'`); a guard refusal reads ``CONSTRAINT `__uncutsql_guard_1` failed for `db`.`a` ``; test 4's "differs" list adds `default <default>.z.extra`, because MariaDB's fingerprint has an entry for every column default.
+
+**Commands.** `pnpm --filter @uncutsql/mariadb-driver check:test`: 89 tests pass (73 native against 12.3.4; 16 pass and 73 skip with `UNCUTSQL_MARIADB=off`); native file 52.3 s, of which tests 1–9 take about 22 s (test 1's first connection 11 s). `pnpm --filter @uncutsql/mysql-driver check:test`: 110 pass against MySQL 8.4. `tsc --noEmit` passes for `libs/mysql-driver`, `libs/mariadb-driver` and `libs/cli`; `oxlint` and `oxfmt` are clean on changed files; `libs/mysql-driver` contains no `mariadb`.
+
+**Type cost.** `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, single run.
+
+| Project               | Before |  After | Change         |
+| --------------------- | -----: | -----: | -------------- |
+| `libs/mysql-driver`   | 71,276 | 71,318 | +42 (+0.06 %)  |
+| `libs/mariadb-driver` | 69,393 | 70,177 | +784 (+1.13 %) |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
