@@ -3,8 +3,7 @@
 Migration driver for DuckDB 2.0.1 database files, used with
 [`@uncutsql/duckdb`](../duckdb/README.md).
 
-> **Status: in development.** The package currently provides target parsing and the script
-> checks. The executor (`apply`, `rollback`, `checkpoint`) is not available yet.
+It applies and rolls back migrations, and `npx uncutsql init` offers it with `@uncutsql/duckdb`.
 
 ## Targets
 
@@ -19,6 +18,9 @@ uncutsql apply /srv/data/app.duckdb
 - A Windows path with a drive letter (`C:\data\app.duckdb`) is a path.
 - `:memory:`, an empty target and any `scheme:` prefix (`md:`, `s3://`, `duckdb:`) are refused
   with "expected the path of a DuckDB database file".
+- `apply` creates the file when it does not exist. The process needs read and write access to the
+  file and its directory, where DuckDB also writes the `.wal` file and spills temporary data to
+  `<file>.tmp`. `checkpoint` needs read access only and never creates the file.
 
 ## One writer per file
 
@@ -35,20 +37,49 @@ run.
   lock and the drop guards. The `uncutsql` CLI runs in its own process.
 
 The driver opens every file with extension autoloading and autoinstalling disabled, external
-access disabled and `preserve_identifier_case = 'preserve_case'`. It refuses an engine other than
-DuckDB 2.0.1 with "@uncutsql/duckdb targets DuckDB 2.0.1".
+access disabled (so `ATTACH`, `COPY` and file readers fail) and
+`preserve_identifier_case = 'preserve_case'`. It refuses an engine other than DuckDB 2.0.1 with
+"@uncutsql/duckdb targets DuckDB 2.0.1".
+
+## Applying migrations
+
+Each migration file runs in one transaction. Its statements are checked before anything runs:
+only the statements a generated migration contains are accepted. A failing statement rolls back
+the whole file; earlier files stay applied, and the error names the migration, the statement
+number and the files already committed.
+
+The applied history lives in `main."__uncutsql_migrations"`, created by the first migration.
+Names starting with `__uncutsql_` are reserved.
+
+Before each file, the driver compares the database with the state the last migration recorded
+and refuses a difference:
+
+- a structural change is reported by the schema verification;
+- a change only in an expression, a default or a view's text fails with "Database catalog differs
+  from the last applied migration: <entries>".
+
+A database with tables, views or schemas but no history is refused: "Refusing to apply to a
+nonempty database without migration history; apply to an empty database (adopt is not available
+for DuckDB)".
+
+`rollback` runs the latest migration's down script in one transaction and removes its history
+row.
+
+**Not supported yet:** `adopt` (existing databases), `compact` and `extract`.
 
 ## Use as a library
 
 ```ts
 import { Effect } from "effect";
 
-import { checkScript, parseTarget } from "@uncutsql/duckdb-driver";
+import { executor } from "@uncutsql/duckdb-driver";
 
-const path = await Effect.runPromise(parseTarget("./app.duckdb"));
-const body = await Effect.runPromise(checkScript(migrationSql));
+const result = await Effect.runPromise(
+  executor.apply("./app.duckdb", migrations, desiredModel, verifySchema),
+);
+const checkpoint = await Effect.runPromise(executor.checkpoint("./app.duckdb"));
 ```
 
-`checkScript` returns the statements between the script's `BEGIN` and `COMMIT` and refuses any
-statement a generated migration does not contain. Failures are `DuckdbExecutionError`s, with the
-statement number when one statement is at fault.
+`checkScript` and `splitScript` check and split a script without running it, and `parseTarget`
+resolves a target. Failures are `DuckdbExecutionError`s, with `migrationId`, `statementNumber`
+and `appliedIds` when they apply.

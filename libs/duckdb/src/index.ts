@@ -6,6 +6,7 @@ export { canonicalDatabaseSchema, liveDataType } from "./migration/canonical.ts"
 export { encodeMigration } from "./migration/encode.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { MigrationPlanError } from "./migration/plan.ts";
+export { resolveSemanticSchema } from "./semantic/schema.ts";
 export type {
   AlterAction,
   MigrationDiagnostic,

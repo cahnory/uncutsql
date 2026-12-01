@@ -57,7 +57,7 @@ test("no source or test file imports another dialect package", () => {
   }
 });
 
-test("the root entry point exports the grammar, its codecs, the model, lowering and the dialect record", async () => {
+test("the root entry point exports the grammar, its codecs, the model, lowering, semantic resolution and the dialect record", async () => {
   const root = await import("@uncutsql/duckdb");
   assert.deepEqual(Object.keys(root).sort(), [
     "MigrationPlanError",
@@ -75,6 +75,7 @@ test("the root entry point exports the grammar, its codecs, the model, lowering 
     "liveDataType",
     "lowerMigration",
     "query",
+    "resolveSemanticSchema",
     "schema",
     "statement",
     "toDatabaseSchema",
@@ -82,8 +83,8 @@ test("the root entry point exports the grammar, its codecs, the model, lowering 
   ]);
 });
 
-test("the dialect record has exactly the ADR 0014 Decision 6 members", async () => {
-  const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
+test("the dialect record has the ADR 0014 Decision 6 members and the ADR 0015 resolver", async () => {
+  const { dialect, encodeMigration, lowerMigration, resolveSemanticSchema, toDatabaseSchema } =
     await import("@uncutsql/duckdb");
   assert.deepEqual(Object.keys(dialect).sort(), [
     "combineSchemas",
@@ -93,10 +94,11 @@ test("the dialect record has exactly the ADR 0014 Decision 6 members", async () 
     "lowerMigration",
     "name",
     "parse",
+    "resolveSemanticSchema",
     "supportsDropGuards",
     "toDatabaseSchema",
   ]);
-  assert.equal("resolveSemanticSchema" in dialect, false);
+  assert.equal(dialect.resolveSemanticSchema, resolveSemanticSchema);
   assert.equal(dialect.name, "duckdb");
   assert.equal(dialect.supportsDropGuards, true);
   assert.equal(dialect.encodeMigration, encodeMigration);

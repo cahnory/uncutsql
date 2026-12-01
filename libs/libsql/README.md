@@ -1,0 +1,87 @@
+# @uncutsql/libsql
+
+The [libSQL](https://github.com/tursodatabase/libsql) dialect for [UncutSQL](../../README.md).
+libSQL is a fork of SQLite, so this package reads the schema files of
+[@uncutsql/sqlite](../sqlite/README.md), with libSQL's additions and limits.
+
+To apply those migrations, also install [@uncutsql/libsql-driver](../libsql-driver/README.md);
+`npx uncutsql init` offers both packages.
+
+The supported engine is **libSQL 0.9.30**, based on **SQLite 3.45.1**, as shipped by the npm
+package `libsql` 0.5.29.
+
+## What you can write in a schema
+
+Everything [@uncutsql/sqlite accepts](../sqlite/README.md#what-you-can-write-in-a-schema), with
+these differences.
+
+**libSQL additions:**
+
+- `RANDOM ROWID` as a table option, in any case, alone or with `STRICT` and `WITHOUT ROWID`
+  (`CREATE TABLE t (…) STRICT, RANDOM ROWID`). The formatter keeps the order you wrote.
+- Vector column types (`F32_BLOB(3)`, …) and vector indexes
+  (`CREATE INDEX i ON t (libsql_vector_idx(v))`) are read as SQLite type names and expression
+  indexes.
+
+**SQLite forms refused**, because libSQL 0.9.30 runs SQLite 3.45.1, which predates them. Each is
+a parse error that names libSQL 0.9.30 (SQLite 3.45.1):
+
+| Form                                                                   | Example                      | Write instead       |
+| ---------------------------------------------------------------------- | ---------------------------- | ------------------- |
+| Digit separators in a numeric literal (SQLite 3.46)                    | `DEFAULT 1_000`, `a < 1_000` | `1000`              |
+| A `RAISE` message that is not a string literal or a name (SQLite 3.47) | `RAISE(ABORT, 'x' \|\| a)`   | `RAISE(ABORT, 'x')` |
+
+A name as the message, such as `RAISE(FAIL, "err")`, is accepted: SQLite 3.45.1 uses the name
+itself as the message text.
+
+**Not supported yet:** `ALTER TABLE … ALTER COLUMN` and `CREATE FUNCTION … LANGUAGE wasm`.
+
+## Schema rules
+
+Besides SQLite's rules, a schema is refused, with a message that says what to change, when:
+
+| Code                                                  | Refused                                                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RandomRowidWithoutRowid`, `RandomRowidAutoincrement` | `RANDOM ROWID` with `WITHOUT ROWID`, or with an `AUTOINCREMENT` column.                                                                                                                                                                                                                                             |
+| `VectorTypeInStrictTable`                             | A vector type in a `STRICT` table.                                                                                                                                                                                                                                                                                  |
+| `VectorIndexKeyParts`, `VectorIndexCollation`         | A vector index with more than one key part, or `COLLATE` on it.                                                                                                                                                                                                                                                     |
+| `VectorIndexColumn`, `VectorIndexColumnType`          | A first argument of `libsql_vector_idx` that is not an unqualified column of the indexed table with a vector type.                                                                                                                                                                                                  |
+| `VectorIndexParameter`                                | Another argument that is not a string `'key=value'` with `type=diskann`, `metric=cosine\|l2`, `compress_neighbors=float1bit\|float8\|float16\|floatb16\|float32`, or a number for `alpha`, `search_l`, `insert_l` and `max_neighbors`. Keys and words in any case, no spaces; numeric ranges are checked by libSQL. |
+| `ReservedVectorName`                                  | A table, view or index named `<index>_shadow` or `<index>_shadow_idx` after a vector index in its schema, or `libsql_vector_meta_shadow`, in any case.                                                                                                                                                              |
+
+A vector type is one of `FLOAT32`, `F32_BLOB`, `FLOAT64`, `F64_BLOB`, `FLOAT1BIT`, `F1BIT_BLOB`,
+`FLOAT8`, `F8_BLOB`, `FLOAT16`, `F16_BLOB`, `FLOATB16` and `FB16_BLOB`, in any case, followed by a
+positive dimension in parentheses (`F32_BLOB(3)`, `float32 ( 3 )`).
+
+## Migrations
+
+Migrations follow [@uncutsql/sqlite's script format](../sqlite/README.md). Adding or removing
+`RANDOM ROWID` rebuilds the table and keeps its rowids. A table with a vector index is rebuilt
+like any other, and its indexes are created again afterward.
+
+## Generated types
+
+Vector columns are typed as binary data (their values are BLOBs), whatever SQLite's affinity of
+the type name: `FLOAT32(3)` has REAL affinity in SQLite. The element type and the dimension are
+not part of the generated type yet.
+
+## Use as a library
+
+```ts
+import { Effect } from "effect";
+
+import { schema } from "@uncutsql/libsql";
+
+const statements = Effect.runSync(schema.decode(`CREATE TABLE t (id INTEGER) RANDOM ROWID;`));
+const text = Effect.runSync(schema.encode(statements));
+```
+
+The package exports `libsqlGrammar()`, which builds an independent grammar, and its default
+instance `grammar`, with the codecs `schema`, `createTable` and `expression`. The AST types are
+[@uncutsql/sqlite](../sqlite/README.md)'s; a table's `options` may also hold `"RANDOM ROWID"`,
+modeled as the option key `sqlite:RANDOM ROWID`.
+
+It also exports `toDatabaseSchema`, `fromDatabaseSchema`, `lowerMigration`, `encodeMigration`,
+`resolveSemanticSchema` and the `dialect` record, named `"libsql"`, as
+[@uncutsql/sqlite](../sqlite/README.md) does. There is no language service yet. All operations
+return [Effect](https://effect.website) values.

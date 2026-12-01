@@ -13,15 +13,46 @@ asserts that both pins are equal.
 - [x] Slice 5: target, instance options, opening, locking and the script protocol (DIA-14-20).
 - [x] Slice 6: catalog fingerprint and the live model (DIA-14-21,
       [record](../../docs/dialects-poc.md#dia-14-21-live-introspection-and-catalog-fingerprint)).
-- [ ] History, the executor loop, `applyMigrations` and `rollbackMigration`.
-- [ ] Migration conformance and the CLI entry.
+- [x] Slice 7: history, the executor loop, `applyMigrations`, `rollbackMigration` and migration
+      conformance (DIA-14-22,
+      [record](../../docs/dialects-poc.md#dia-14-22-history-apply-checkpoint-and-rollback)).
+- [ ] The CLI entry.
 
 ## Exports
 
-`"."` exports `parseTarget`, `splitScript`, `checkScript`, `DuckdbExecutionError`
-(`{ message, migrationId?, appliedIds?, statementNumber? }`) and the `ScriptStatement` type.
-`executor`, `applyMigrations` and `rollbackMigration` arrive with the executor. No exported type
-mentions `@duckdb/node-api`.
+`"."` exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "duckdb"`),
+`applyMigrations`, `rollbackMigration`, `parseTarget`, `splitScript`, `checkScript`,
+`DuckdbExecutionError` (`{ message, migrationId?, appliedIds?, statementNumber? }`) and the
+`ScriptStatement` type. `adopt`, `compact` and `extract` are not exported (ADR 0014 Decision 7).
+No exported type mentions `@duckdb/node-api`.
+
+## History (`src/history.ts`)
+
+`main."__uncutsql_migrations"` has the exact DDL of ADR 0014 and is created in the first
+migration's transaction. `readHistory` fails with "The reserved applied-history name is not a
+table" for a view, "Unrecognized applied-history table format" when a column's name, order, type,
+`NOT NULL`, default or generation differs or the primary key on `id` is missing, and "Applied
+migration history is not a matching prefix of the supplied files (…)" for bad IDs, checksums,
+`dialect` or `format_version`. Rows store `version()` as `engine_version` and `now()`.
+
+## Execution (`src/execute.ts`)
+
+Internal; `src/index.ts` wraps it. `runMigrations(direction, …, options)` follows the PostgreSQL
+loop: reserved names and IDs are checked before opening, then `serialize(path)` and
+`withDatabase`, and per file `BEGIN TRANSACTION`, history, checkpoint recheck, inspect, the
+untracked-nonempty refusal, `applied` verification (`verifySchema` then exact fingerprint
+equality), the checked script statement by statement, inspect, `desired` (last file) or the
+previous snapshot (rollback), the history row, `COMMIT` and a read-back of the tip.
+
+- On any failure only `ROLLBACK` is sent; the error adds the earlier committed IDs,
+  `migrationId` and `statementNumber`. Statement errors read "Execute migration <id>, statement
+  <n> (<excerpt>): <engine message>"; script check errors read "Migration <id>: Invalid
+  migration script: …".
+- A script with no statements (an empty plan encodes to `""`) executes nothing. A table left in
+  `temp` fails with "Migration left temporary tables behind".
+- `readCheckpoint` waits for the path's turn, returns `{ id: 0, sha256: null }` for a missing
+  file without opening it, and otherwise opens read-only and never creates the table.
+- `RunOptions` (`open`, `trace`) is for tests: `trace` receives every sent statement.
 
 ## Connection (`src/connection.ts`)
 
@@ -71,4 +102,8 @@ and skip `main.__uncutsql_migrations` with its constraints and indexes. Neither 
 - `tests/measure.ts` is run by hand: `node tests/measure.ts inspect [runs]` and
   `node tests/measure.ts spill <rows> <memory_limit> [threads]`.
 - `tests/native.test.ts` uses `withTarget` from `@uncutsql/duckdb/native-testing` and skips under
-  `UNCUTSQL_DUCKDB=off`. The lock tests hold the file from a child process.
+  `UNCUTSQL_DUCKDB=off`. The lock tests hold the file from a child process. It runs
+  `migrationConformance("DuckDB", …)` and the ADR 0014 Decision 8 driver list: history creation
+  and validation, apply, no-op, rollback, drift, the untracked refusal, a failing statement (with
+  the `trace` of sent statements), the drop guard, a child holding the file, concurrent applies,
+  a child exiting inside a migration, and `ATTACH`.

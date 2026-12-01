@@ -136,6 +136,24 @@ Set `"dialect": "@uncutsql/mysql"` to generate from a MySQL 8.4 schema. The mapp
 
 Use `"boolean"` instead if your driver casts `TINYINT(1)` to booleans. The facts assume the server defaults that the migration driver asserts: `sql_mode` `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` and `explicit_defaults_for_timestamp = ON`. Connect your application with the same settings, otherwise it can store zero dates or clipped numbers. `mysql2` returns `bigint` and `bigint unsigned` as imprecise numbers unless `supportBigNumbers` is set. Set it and match its representation with `"runtime": "bigint"` or a column override. `time` and `json` also need column overrides. A `TIMESTAMP` column ends in 2038, so its `CURRENT_TIMESTAMP` default stops working then. Generated table keys are unqualified, so a relation qualified with a database produces a `mysql.relation.default-database` warning: connect with that database as the default, or keep relations used by generated code unqualified. The [MySQL example](../apps/demo/examples/codegen-mysql/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables and a view.
 
+## DuckDB
+
+Set `"dialect": "@uncutsql/duckdb"` to generate from a DuckDB 2.0.1 schema. The mapper and generators are the same. For the `getRowObjectsJS()` representations of `@duckdb/node-api`, add these `types.byKind` entries to the mapper's `options`:
+
+```json
+{
+  "types": {
+    "byKind": {
+      "date": { "value": "Date" },
+      "decimal": { "value": "number" },
+      "timestamp": { "value": "Date" }
+    }
+  }
+}
+```
+
+The client returns `BIGINT`, `UBIGINT`, `HUGEINT` and `UHUGEINT` as `bigint` and the smaller integers as numbers, so the default `number` profile matches `INTEGER` keys. Use `"runtime": "bigint"` or column overrides for the 64- and 128-bit types. `TIME` arrives as a `bigint` of microseconds, so add `"time": { "value": "bigint" }` if you use it. Decimals arrive as doubles and lose digits beyond a double's precision. Lists, fixed-length arrays and structs map to readonly arrays and objects, and a `MAP` maps to an array of `{ key, value }` entries, as the client returns it. `INTERVAL` and `UNION` columns produce a `duckdb.type.opaque` warning and need column overrides. Generated table keys are unqualified, and DuckDB resolves an unqualified name only in `main`, so tables in other schemas produce a `duckdb.relation.search-path` warning. The [DuckDB example](../apps/demo/examples/codegen-duckdb/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables with lists, a struct and a map, and a view.
+
 ## Diagnostics and CI
 
 Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.

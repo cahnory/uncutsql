@@ -17,7 +17,7 @@ import {
   resolveTypeScriptProfile,
   typeScriptApplicationContract,
 } from "@uncutsql/typescript";
-import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
+import type { TypeScriptApplicationSchema, TypeScriptValueType } from "@uncutsql/typescript";
 
 const known = <T>(value: T) => ({ status: "known", value }) as const;
 const unknown = { status: "unknown" } as const;
@@ -530,4 +530,199 @@ test("mapper diagnoses cycles, conflicting roots and incompatible values", () =>
     }),
   );
   assert.equal(anchored.schema.namedTypes.length, 1);
+});
+
+const nested = (domain: SemanticValueDomain, nullable = true) => ({ domain, nullable });
+const deepDomain: SemanticValueDomain = {
+  element: nested({
+    fields: [
+      { ...nested(text, false), name: "Label" },
+      {
+        ...nested({
+          key: text,
+          kind: "map",
+          value: nested({ element: nested(integer), kind: "list", length: 3 }),
+        }),
+        name: "label",
+      },
+    ],
+    kind: "struct",
+  }),
+  kind: "list",
+};
+
+test("the mapper input decoder accepts nested list, struct and map domains at depth", () => {
+  const input = schema(column("value", { type: columnType(deepDomain, [deepDomain, text]) }));
+  assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+});
+
+test("the mapper input decoder refuses invalid nested domains with invalid-input", () => {
+  const struct = (fields: readonly unknown[]) =>
+    ({ element: nested({ fields, kind: "struct" } as never), kind: "list" }) as const;
+  const invalid = [
+    struct([]),
+    struct([
+      { ...nested(text), name: "same" },
+      { ...nested(integer), name: "same" },
+    ]),
+    ...[0, -1, 1.5].map((length) => ({ element: nested(text), kind: "list", length })),
+    { key: { element: nested(text), kind: "list", length: 0 }, kind: "map", value: nested(text) },
+  ] as const;
+  for (const domain of invalid) {
+    const input = schema(column("value", { type: columnType(domain as never) }));
+    const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
+    assert.equal(error.code, "invalid-input");
+  }
+});
+
+const array = (element: TypeScriptValueType) => ({ element, kind: "array" }) as const;
+const object = (...entries: [string, TypeScriptValueType][]) =>
+  ({ kind: "object", properties: entries.map(([name, value]) => ({ name, value })) }) as const;
+const orNull = (value: TypeScriptValueType) =>
+  ({ kind: "union", members: [value, nullValue] }) as TypeScriptValueType;
+const entries = (key: TypeScriptValueType, value: TypeScriptValueType) =>
+  array(object(["key", key], ["value", value]));
+const listOf = (domain: SemanticValueDomain, nullable = true, length?: number) =>
+  ({
+    element: nested(domain, nullable),
+    kind: "list",
+    ...(length === undefined ? {} : { length }),
+  }) as const satisfies SemanticValueDomain;
+const structOf = (...fields: [string, SemanticValueDomain, boolean][]): SemanticValueDomain => ({
+  fields: fields.map(([name, domain, nullable]) => ({ ...nested(domain, nullable), name })),
+  kind: "struct",
+});
+const mapOf = (key: SemanticValueDomain, value: SemanticValueDomain, nullable = true) =>
+  ({ key, kind: "map", value: nested(value, nullable) }) as const satisfies SemanticValueDomain;
+const selectOf = (domain: SemanticValueDomain, options?: unknown, possible = [domain]) =>
+  columnsOf(
+    Effect.runSync(map(schema(column("value", { type: columnType(domain, possible) })), options)),
+  )[0]!;
+const errorsOf = (domain: SemanticValueDomain, options?: unknown) =>
+  Effect.runSync(
+    Effect.flip(map(schema(column("value", { type: columnType(domain) })), options)),
+  ).diagnostics?.filter(({ severity }) => severity === "error") ?? [];
+
+test("list, fixed-length list, struct and map domains map to arrays and objects at depth", () => {
+  assert.deepEqual(selectOf(listOf(text)).select, array(orNull(stringValue)));
+  assert.deepEqual(selectOf(listOf(text, false, 3)).select, array(stringValue));
+  assert.deepEqual(selectOf(listOf(listOf(real, false), false)).select, array(array(numberValue)));
+  assert.deepEqual(
+    selectOf(structOf(["b", text, false], ["a", real, true])).select,
+    object(["b", stringValue], ["a", orNull(numberValue)]),
+  );
+  assert.deepEqual(
+    selectOf(mapOf(text, integer)).select,
+    entries(stringValue, orNull(numberValue)),
+  );
+  assert.deepEqual(
+    selectOf(deepDomain).select,
+    array(
+      orNull(
+        object(
+          ["Label", stringValue],
+          ["label", orNull(entries(stringValue, orNull(array(orNull(numberValue)))))],
+        ),
+      ),
+    ),
+  );
+  // Each domain of a kind is mapped, then results are deduplicated structurally.
+  const conservative = selectOf(listOf(text), { mode: "conservative" }, [
+    listOf(text),
+    real,
+    listOf(real),
+    listOf(text, true, 2),
+  ]);
+  assert.deepEqual(conservative.select, {
+    kind: "union",
+    members: [array(orNull(stringValue)), array(orNull(numberValue)), numberValue],
+  });
+});
+
+test("per-operation byKind settings apply inside composites", () => {
+  const value = selectOf(mapOf(listOf(text, false), structOf(["at", { kind: "date" }, true])), {
+    types: { byKind: { date: { insert: "string", value: "Date" }, text: { update: "bigint" } } },
+  });
+  const expected = (key: TypeScriptValueType, at: TypeScriptValueType) =>
+    entries(array(key), orNull(object(["at", orNull(at)])));
+  assert.deepEqual(value.select, expected(stringValue, dateValue));
+  assert.deepEqual(value.insert, {
+    allowed: true,
+    omission: "required",
+    value: expected(stringValue, stringValue),
+  });
+  assert.deepEqual(value.update, {
+    allowed: true,
+    omission: "allowed",
+    value: expected(bigintValue, dateValue),
+  });
+});
+
+test("a composite byKind entry or a column override replaces the whole value", () => {
+  const unsupportedInside = listOf(structOf(["at", { kind: "date" }, false]));
+  const configured = selectOf(unsupportedInside, {
+    types: { byKind: { list: { select: externalValue }, struct: { value: "string" } } },
+  });
+  assert.deepEqual(configured.select, externalValue);
+  assert.deepEqual(configured.update, {
+    allowed: true,
+    omission: "allowed",
+    value: array(orNull(stringValue)),
+  });
+  const overridden = selectOf(unsupportedInside, {
+    columns: [
+      { selector: { key: "value", table: tableIdentity }, types: { value: externalValue } },
+    ],
+    types: { byKind: { list: { value: "string" } } },
+  });
+  for (const value of [
+    overridden.select,
+    overridden.insert.allowed && overridden.insert.value,
+    overridden.update.allowed && overridden.update.value,
+  ]) {
+    assert.deepEqual(value, externalValue);
+  }
+});
+
+test("unsupported nested kinds report their paths", () => {
+  const domain = structOf(
+    ["address", structOf(["since", { kind: "date" }, true]), true],
+    ["tags", listOf({ kind: "json" }), false],
+    ["a b", mapOf({ kind: "boolean" }, listOf({ kind: "date" })), true],
+    ["dup", listOf(structOf(["since", { kind: "date" }, true])), true],
+  );
+  const diagnostics = errorsOf(listOf(domain));
+  assert.equal(diagnostics.length, 3);
+  assert.deepEqual(
+    diagnostics.map(({ code }) => code),
+    Array(3).fill("typescript-unsupported-domain"),
+  );
+  assert.equal(
+    diagnostics[0]!.message,
+    'Column "Tenant"."main"."Records.List"."VALUE": No TypeScript representation for the select domains date at [].address.since, json at [].tags[], boolean at []."a b"{key}, date at []."a b"{value}[], date at [].dup[].since. Configure a semantic-kind or qualified column type override for this operation.',
+  );
+  assert.match(diagnostics[1]!.message, /the insert domains date at \[\]\.address\.since,/);
+  assert.match(
+    errorsOf(mapOf(text, { kind: "json" }, false))[0]!.message,
+    /domains json at \{value\}\. /,
+  );
+});
+
+test("top-level unsupported kinds keep their message", () => {
+  const value = column("value", {
+    type: columnType(null, [{ kind: "json" }, listOf({ kind: "date" }), { kind: "boolean" }]),
+  });
+  const [diagnostic] = Effect.runSync(Effect.flip(map(schema(value)))).diagnostics ?? [];
+  assert.equal(
+    diagnostic?.message,
+    'Column "Tenant"."main"."Records.List"."VALUE": No TypeScript representation for the select domains boolean, json, date at []. Configure a semantic-kind or qualified column type override for this operation.',
+  );
+  const flat = column("value", {
+    type: columnType(null, [{ kind: "json" }, text, { kind: "boolean" }, { kind: "json" }]),
+  });
+  const [flatDiagnostic] = Effect.runSync(Effect.flip(map(schema(flat)))).diagnostics ?? [];
+  assert.equal(
+    flatDiagnostic?.message,
+    'Column "Tenant"."main"."Records.List"."VALUE": No TypeScript representation for the select domains boolean, json. Configure a semantic-kind or qualified column type override for this operation.',
+  );
 });

@@ -12,7 +12,23 @@ export type SemanticFact<T> =
   | { readonly status: "unknown" }
   | { readonly reason: string; readonly status: "conditional" };
 
-/** Dialect-neutral, non-null database values. Numeric bounds are inclusive and exact decimal strings. */
+/** A nested value: its non-null domain and whether it may be NULL. */
+export interface SemanticElement {
+  readonly domain: SemanticValueDomain;
+  /** False only when the dialect proves that the element is never NULL. */
+  readonly nullable: boolean;
+}
+
+/** A struct field. Names are unique within a struct, compared exactly. */
+export interface SemanticStructField extends SemanticElement {
+  /** Original field name, as the database returns it. */
+  readonly name: string;
+}
+
+/**
+ * Dialect-neutral, non-null database values. Numeric bounds are inclusive and exact decimal strings.
+ * Nested domains are equal when they are structurally equal, field order included.
+ */
 export type SemanticValueDomain =
   | {
       readonly kind: "decimal" | "integer" | "real";
@@ -35,6 +51,24 @@ export type SemanticValueDomain =
         | "text"
         | "time"
         | "timestamp";
+    }
+  | {
+      /** An ordered sequence. */
+      readonly element: SemanticElement;
+      readonly kind: "list";
+      /** Exact number of elements, when the type fixes it. A positive integer. */
+      readonly length?: number;
+    }
+  | {
+      /** Fields in declaration order, always present (a NULL field holds NULL). At least one. */
+      readonly fields: readonly SemanticStructField[];
+      readonly kind: "struct";
+    }
+  | {
+      /** A dictionary with unique keys. A map key is never NULL. */
+      readonly key: SemanticValueDomain;
+      readonly kind: "map";
+      readonly value: SemanticElement;
     };
 
 export interface SemanticColumnType {

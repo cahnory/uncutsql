@@ -45,6 +45,7 @@ export type {
   SemanticDatabaseSchema,
   SemanticDiagnostic,
   SemanticDiagnosticSubject,
+  SemanticElement,
   SemanticFact,
   SemanticForeignKey,
   SemanticForeignKeyTarget,
@@ -52,6 +53,7 @@ export type {
   SemanticKey,
   SemanticRelation,
   SemanticSchemaResolution,
+  SemanticStructField,
   SemanticValueDomain,
   SemanticWritePolicy,
 } from "./semantic.ts";

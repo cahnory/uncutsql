@@ -25,25 +25,27 @@ import type { CreateTableHeader } from "../create-table-header.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
 import type { SqliteLexical } from "../lexical.ts";
 import type { TableDefinition } from "../table-definition/table-definition-rule.ts";
-import { tableOptions } from "../table-options.ts";
 import type { TableOption } from "../table-options.ts";
 
 /** Any table definition: the bound of the `Definition` parameters below. */
 type AnyTableDefinition = TableDefinition<unknown, unknown>;
 
+/** CREATE TABLE with explicit columns, followed by options of type `Option`. */
 export interface CreateTable<
   Definition extends AnyTableDefinition = TableDefinition,
+  Option extends string = TableOption,
 > extends CreateTableHeader {
   readonly _tag: "CreateTable";
   readonly columns: Definition["columns"];
-  readonly options?: readonly TableOption[];
+  readonly options?: readonly Option[];
   readonly tableConstraints: Definition["tableConstraints"];
 }
 /** CREATE TABLE with explicit columns, or CREATE TABLE AS over a query of `Self`. */
 export type CreateTableStatement<
   Definition extends AnyTableDefinition = TableDefinition,
   Self extends ExpressionNode = Expression,
-> = CreateTable<Definition> | CreateTableAs<Self>;
+  Option extends string = TableOption,
+> = CreateTable<Definition, Option> | CreateTableAs<Self>;
 
 /** The rules a CREATE TABLE statement is built from. */
 export interface CreateTableStatementRules<
@@ -52,12 +54,15 @@ export interface CreateTableStatementRules<
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Option extends string = TableOption,
 > {
   /** `AS query`, built by `createTableAsRule`. */
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   /** The CREATE TABLE header: `lexical.createHeaders.TABLE`. */
   readonly lexical: SqliteLexical;
   readonly tableDefinition: Codec<TableDefinition<Column, Constraint>, E, R>;
+  /** The options after the definition, built by `tableOptionsRule`. */
+  readonly tableOptions: Codec<readonly Option[]>;
 }
 
 /**
@@ -70,16 +75,18 @@ export const createTableStatementBodyRule = <
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Option extends string = TableOption,
 >({
   createTableAs,
   lexical,
   tableDefinition,
-}: CreateTableStatementRules<Column, Constraint, E, R, Self>): Codec<
-  CreateTableStatement<TableDefinition<Column, Constraint>, Self>,
+  tableOptions,
+}: CreateTableStatementRules<Column, Constraint, E, R, Self, Option>): Codec<
+  CreateTableStatement<TableDefinition<Column, Constraint>, Self, Option>,
   E,
   R
 > => {
-  type Statement = CreateTableStatement<TableDefinition<Column, Constraint>, Self>;
+  type Statement = CreateTableStatement<TableDefinition<Column, Constraint>, Self, Option>;
   const definition = taggedUnion({
     CreateTable: transform(
       struct({ definition: tableDefinition, options: optional(tableOptions) }, " "),
@@ -113,10 +120,11 @@ export const createTableBodyRule = <
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Option extends string = TableOption,
 >(
-  body: Codec<CreateTableStatement<Definition, Self>, E, R>,
-): Codec<CreateTable<Definition>, E, R> =>
-  make<CreateTable<Definition>, E, R>({
+  body: Codec<CreateTableStatement<Definition, Self, Option>, E, R>,
+): Codec<CreateTable<Definition, Option>, E, R> =>
+  make<CreateTable<Definition, Option>, E, R>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const result = yield* body.decode(cursor);
@@ -135,9 +143,14 @@ export const createTableBodyRule = <
   });
 
 /** Builds a terminated, located CREATE TABLE statement from its body. */
-export const createTableGrammarRule = <Definition extends AnyTableDefinition, E = never, R = never>(
-  body: Codec<CreateTable<Definition>, E, R>,
-): Codec<CreateTable<Definition>, E, R> =>
+export const createTableGrammarRule = <
+  Definition extends AnyTableDefinition,
+  E = never,
+  R = never,
+  Option extends string = TableOption,
+>(
+  body: Codec<CreateTable<Definition, Option>, E, R>,
+): Codec<CreateTable<Definition, Option>, E, R> =>
   lexeme(located("CreateTable", followedBy(body, terminator)));
 
 /** Builds a terminated, located CREATE TABLE or CREATE TABLE AS statement from its body. */
@@ -146,9 +159,10 @@ export const createTableStatementGrammarRule = <
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Option extends string = TableOption,
 >(
-  body: Codec<CreateTableStatement<Definition, Self>, E, R>,
-): Codec<CreateTableStatement<Definition, Self>, E, R> =>
+  body: Codec<CreateTableStatement<Definition, Self, Option>, E, R>,
+): Codec<CreateTableStatement<Definition, Self, Option>, E, R> =>
   lexeme(located("CreateTableStatement", followedBy(body, terminator)));
 
 /**

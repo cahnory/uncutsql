@@ -197,6 +197,15 @@ test("package boundaries keep the CLI independent and the dialect driver-free", 
     "mysql2",
     "@uncutsql/mariadb",
     "@uncutsql/mariadb-driver",
+    "@uncutsql/duckdb",
+    "@uncutsql/duckdb-driver",
+    "@duckdb/node-api",
+    "@uncutsql/d1",
+    "@uncutsql/d1-driver",
+    "miniflare",
+    "@uncutsql/libsql",
+    "@uncutsql/libsql-driver",
+    "libsql",
   ]) {
     assert.equal(cli.dependencies[name], undefined);
     assert.equal(cli.devDependencies?.[name], undefined);
@@ -319,6 +328,12 @@ test("init offers official plugins by number and accepts custom modules independ
     ["./dialect.mjs", "3", "./dialect.mjs", "@uncutsql/mysql-driver"],
     ["4", "1", "@uncutsql/mariadb", "@uncutsql/mariadb-driver"],
     ["./dialect.mjs", "4", "./dialect.mjs", "@uncutsql/mariadb-driver"],
+    ["5", "1", "@uncutsql/duckdb", "@uncutsql/duckdb-driver"],
+    ["./dialect.mjs", "5", "./dialect.mjs", "@uncutsql/duckdb-driver"],
+    ["6", "1", "@uncutsql/d1", "@uncutsql/d1-driver"],
+    ["./dialect.mjs", "6", "./dialect.mjs", "@uncutsql/d1-driver"],
+    ["7", "1", "@uncutsql/libsql", "@uncutsql/libsql-driver"],
+    ["./dialect.mjs", "7", "./dialect.mjs", "@uncutsql/libsql-driver"],
     ["", "", undefined, undefined],
   ] as const) {
     const f = fixture();
@@ -329,6 +344,9 @@ test("init offers official plugins by number and accepts custom modules independ
       assert.match(result.stderr, /2\) @uncutsql\/postgresql\n/);
       assert.match(result.stderr, /3\) @uncutsql\/mysql\n/);
       assert.match(result.stderr, /4\) @uncutsql\/mariadb\n/);
+      assert.match(result.stderr, /5\) @uncutsql\/duckdb\n/);
+      assert.match(result.stderr, /6\) @uncutsql\/d1\n/);
+      assert.match(result.stderr, /7\) @uncutsql\/libsql\n/);
       if (dialect === "@uncutsql/postgresql") {
         assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
@@ -339,6 +357,18 @@ test("init offers official plugins by number and accepts custom modules independ
       } else if (dialect === "@uncutsql/mariadb") {
         assert.match(result.stderr, /1\) @uncutsql\/mariadb-driver\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
+      } else if (dialect === "@uncutsql/duckdb") {
+        assert.match(result.stderr, /1\) @uncutsql\/duckdb-driver\n/);
+        assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
+        assert.doesNotMatch(result.stderr, /mariadb-driver/);
+      } else if (dialect === "@uncutsql/d1") {
+        assert.match(result.stderr, /1\) @uncutsql\/d1-driver\n/);
+        assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
+        assert.doesNotMatch(result.stderr, /mariadb-driver|duckdb-driver/);
+      } else if (dialect === "@uncutsql/libsql") {
+        assert.match(result.stderr, /1\) @uncutsql\/libsql-driver\n/);
+        assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
+        assert.doesNotMatch(result.stderr, /mariadb-driver|duckdb-driver|d1-driver/);
       } else {
         assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
       }

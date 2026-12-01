@@ -442,6 +442,8 @@ logical changes, not SQL statement order. SQLite selects ADD COLUMN or rebuild,
 orders drops, preserves sequences and emits guarded transaction SQL. Those choices
 cannot be made generically from an assumption that all dialects behave like SQLite.
 
+DuckDB (`@uncutsql/duckdb`, with `@uncutsql/duckdb-driver`) follows the same boundary: its `dialect` record and `toDatabaseSchema`/`fromDatabaseSchema` map schemas, tables, indexes, views and nested types. Its migrations alter tables in place where DuckDB 2.0.1 allows it and otherwise rebuild them, each file runs in one transaction, and the driver relies on DuckDB's single-writer file lock. Core gains no DuckDB code.
+
 SQLite exposes toDatabaseSchema and fromDatabaseSchema. Conversion retains type
 spellings, structured constraint/expression values and effective option flags,
 while removing creation guards and AST syntax tags. The materialization boundary
@@ -456,8 +458,24 @@ The engine, version and capability contracts are recorded in
 [ADR 0007](adr-0007-engine-version-capability-contracts.md). Core adds no capability
 profile and no version contract: `supportsDropGuards` remains a flag, and version checks stay in
 drivers. Header comments (`-- ` lines) and the transaction envelope are documented conventions
-of the migration scripts, not core types. The provider seam for DIA-12 is scheduled, not
-implemented.
+of the migration scripts, not core types.
+
+Cloudflare D1 is a provider target composed from SQLite ([ADR 0016](adr-0016-cloudflare-d1-target.md)).
+`@uncutsql/sqlite` exports a flavor-free `sqliteLowering(profile)`; `@uncutsql/d1` (name `"d1"`)
+reuses SQLite's grammar, models and conversion, and lowers with a profile that writes no
+transaction envelope, uses `main` scratch tables and rebuilds a referenced table together with the
+tables that reference it, plus D1's limit and reserved-name diagnostics. `@uncutsql/d1-driver`
+runs each migration as one atomic batch through Miniflare (`d1-local://`) or the D1 REST API
+(`d1://`), without Wrangler, after replaying it on `node:sqlite`, with a guard on the history tip.
+SQLite and its driver never name D1, and core gains no D1 code.
+
+libSQL is an engine target composed from SQLite ([ADR 0017](adr-0017-libsql-target.md)).
+`@uncutsql/libsql` (name `"libsql"`) builds SQLite's grammar with a `tableOptions` hook that adds
+`RANDOM ROWID` and with refusals of SQLite forms newer than libSQL's 3.45.1 base, and SQLite's
+`sqliteModel(profile)` and `sqliteLowering(profile)` with vector column types (binary data),
+vector indexes and their diagnostics. `@uncutsql/libsql-driver` runs the `libsql` package through
+`sqliteExecutor(profile)` of `@uncutsql/sqlite-driver`, on local database files only. SQLite and
+its driver never name libSQL, and core gains no libSQL code.
 
 Tests exercise core without importing SQLite or codecs, including case-sensitive
 keys, multiple namespace components, structured types and arbitrary vendor options.
@@ -599,6 +617,16 @@ recorded statement when the live catalog equals the expected partial state, and 
 files, unrelated drift and the opposite direction. A failed drop guard removes the earlier guards
 and records nothing. The CLI sees only the core executor contract, as for the other drivers; the
 strategy is recorded in [ADR 0010](adr-0010-mysql-migrations-and-driver.md).
+
+The separate @uncutsql/duckdb-driver package executes DuckDB migrations against a database file,
+one transaction per migration file. DuckDB alters a table in place only for the changes 2.0.1
+allows; the dialect lowers any other change to a rebuild of the table and of the tables that
+reference it, copied through `temp` tables and recreated under their final names inside the same
+transaction, so a failing statement rolls the whole file back. DuckDB's single-writer file lock
+keeps other processes out while a run holds the file: the driver retries opening it for 5
+seconds, then fails with a message naming the lock, and serializes runs on the same path within
+its process. The CLI loads it like any other driver, with no DuckDB dependency; the design is
+recorded in [ADR 0014](adr-0014-duckdb-migrations-and-driver.md).
 
 The separate @uncutsql/sqlite-driver package implements execution with Node's
 DatabaseSync. The regular syntax/model entry point does not import node:sqlite.

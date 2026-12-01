@@ -1,18 +1,16 @@
 # @uncutsql/duckdb
 
-The DuckDB dialect for [UncutSQL](../../README.md). It is under construction. It parses and
-formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`,
-maps them to the schema model and writes migration scripts between two schemas, and exports the
-`dialect` record. The DuckDB driver that applies migrations and the generated TypeScript types
-are not available yet. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+The DuckDB dialect for [UncutSQL](../../README.md). It reads your DuckDB schema files, writes
+the migrations that take a database from one schema to the next and resolves schemas for
+TypeScript code generation ([codegen](../../docs/codegen.md)). It targets **DuckDB 2.0.1** (the
+2.0 LTS).
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
+To apply those migrations, also install [@uncutsql/duckdb-driver](../duckdb-driver/README.md);
+`npx uncutsql init` offers both packages.
 
-## Planned scope
+## Scope
 
-The first release is planned to read and write this subset of a DuckDB schema:
+It reads and writes this subset of a DuckDB schema:
 
 - **`CREATE SCHEMA`** and **`CREATE TABLE`**, with the column types of DuckDB, including the
   nested types `STRUCT`, `LIST`, `ARRAY` and `MAP`;

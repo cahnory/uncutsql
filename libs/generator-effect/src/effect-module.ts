@@ -219,6 +219,12 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     subjects: CodegenDiagnostic["subjects"],
   ): ts.Expression {
     switch (value.kind) {
+      case "array":
+        return call(member("Schema", "Array"), [render(value.element, subjects)]);
+      case "object":
+        return call(member("Schema", "Struct"), [
+          object(value.properties.map(({ name, value }) => entry(name, render(value, subjects)))),
+        ]);
       case "primitive":
         return member("Schema", primitives[value.name]);
       case "binary":

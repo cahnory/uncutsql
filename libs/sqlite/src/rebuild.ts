@@ -4,26 +4,62 @@ import { EncodeError } from "@uncutsql/codec";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { stringLiteral } from "./codecs/string-literal.ts";
-import { createTable } from "./create-table.ts";
 import type { CreateTable } from "./create-table.ts";
-import { grammar } from "./grammar.ts";
+import { defaultCodecs } from "./profile-codecs.ts";
+import type { ProfileCodecs } from "./profile-codecs.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier } from "./schema-identity.ts";
-
-/** Writes names as the default grammar does. */
-const { identifier } = grammar.lexical.names;
 
 export interface RebuildTableOperation {
   readonly _tag: "RebuildTable";
   readonly after: CreateTable;
   readonly before: CreateTable;
   readonly indexesBefore?: readonly CreateIndex[];
+  /**
+   * Referenced tables rebuilt in the same closure (`referencedRebuild: "closure"`): the
+   * replacement references their temporary names, its own included.
+   */
+  readonly references?: readonly { readonly table: string; readonly temporaryName: string }[];
   readonly renames?: readonly { readonly source: string; readonly target: string }[];
   readonly table: TableIdentity;
   readonly temporaryName: string;
 }
 
-export const qualifiedTable = (table: TableIdentity) =>
+/** The replacement definition, referencing the closure's temporary names. */
+const replacementOf = (operation: RebuildTableOperation): CreateTable => {
+  const targets = new Map(
+    (operation.references ?? []).map((item) => [foldIdentifier(item.table), item.temporaryName]),
+  );
+  if (!targets.size) {
+    return operation.after;
+  }
+  const rename = <T extends { readonly table: string }>(clause: T): T => {
+    const target = targets.get(foldIdentifier(clause.table));
+    return target === undefined ? clause : { ...clause, table: target };
+  };
+  return {
+    ...operation.after,
+    columns: operation.after.columns.map((column) => ({
+      ...column,
+      constraints: column.constraints.map((constraint) =>
+        constraint._tag === "References"
+          ? { ...constraint, references: rename(constraint.references) }
+          : constraint,
+      ),
+    })),
+    tableConstraints: operation.after.tableConstraints.map((constraint) =>
+      constraint._tag === "ForeignKey"
+        ? { ...constraint, references: rename(constraint.references) }
+        : constraint,
+    ),
+  };
+};
+
+/** `schema.name`, quoted as `codecs` writes names. */
+export const qualifiedTable = (
+  table: TableIdentity,
+  { identifier }: ProfileCodecs = defaultCodecs,
+) =>
   Effect.gen(function* () {
     const schema = yield* identifier.encode(table.schema);
     const name = yield* identifier.encode(table.name);
@@ -124,21 +160,44 @@ const autoincrement = (table: CreateTable) =>
     column.constraints.some((item) => item._tag === "PrimaryKey" && item.autoIncrement),
   );
 
+/** The phases of a rebuild: create and fill the replacement, drop the table, rename. */
+export interface RebuildSteps {
+  readonly copy: readonly string[];
+  readonly drop: string;
+  readonly rename: string;
+}
+
+/**
+ * `abortStatement` is the verb of the row-copy insert (a lowering profile field), and `codecs`
+ * write the replacement and the names (the profile grammar's).
+ */
 export const encodeRebuild = (
   operation: RebuildTableOperation,
+  abortStatement: "INSERT OR ROLLBACK" | "INSERT" = "INSERT OR ROLLBACK",
+  codecs: ProfileCodecs = defaultCodecs,
 ): Effect.Effect<string, EncodeError> =>
+  Effect.map(rebuildSteps(operation, abortStatement, codecs), (steps) =>
+    [...steps.copy, steps.drop, steps.rename].join("\n"),
+  );
+
+export const rebuildSteps = (
+  operation: RebuildTableOperation,
+  abortStatement: "INSERT OR ROLLBACK" | "INSERT",
+  codecs: ProfileCodecs = defaultCodecs,
+): Effect.Effect<RebuildSteps, EncodeError> =>
   Effect.gen(function* () {
+    const { identifier } = codecs;
     const copy = rebuildCopy(operation.before, operation.after, operation.renames);
     if (typeof copy === "string") {
       return yield* Effect.fail(new EncodeError({ message: copy }));
     }
-    const table = yield* qualifiedTable(operation.table);
-    const replacement = yield* qualifiedTable({
-      ...operation.table,
-      name: operation.temporaryName,
-    });
-    const definition = yield* createTable.encode({
-      ...operation.after,
+    const table = yield* qualifiedTable(operation.table, codecs);
+    const replacement = yield* qualifiedTable(
+      { ...operation.table, name: operation.temporaryName },
+      codecs,
+    );
+    const definition = yield* codecs.createTable.encode({
+      ...replacementOf(operation),
       ifNotExists: false,
       name: operation.temporaryName,
       schema: operation.table.schema,
@@ -148,10 +207,13 @@ export const encodeRebuild = (
     const sources = yield* Effect.forEach(copy, (column) => identifier.encode(column.source));
     const statements = [
       definition,
-      `INSERT OR ROLLBACK INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
+      `${abortStatement} INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
     ];
     if (autoincrement(operation.before) && autoincrement(operation.after)) {
-      const sequence = yield* qualifiedTable({ ...operation.table, name: "sqlite_sequence" });
+      const sequence = yield* qualifiedTable(
+        { ...operation.table, name: "sqlite_sequence" },
+        codecs,
+      );
       const old = yield* sqlString(operation.after.name);
       const fresh = yield* sqlString(operation.temporaryName);
       statements.push(
@@ -159,9 +221,9 @@ export const encodeRebuild = (
         `INSERT INTO ${sequence} (name, seq) SELECT ${fresh}, seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE AND NOT EXISTS (SELECT 1 FROM ${sequence} WHERE name = ${fresh});`,
       );
     }
-    statements.push(
-      `DROP TABLE ${table};`,
-      `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,
-    );
-    return statements.join("\n");
+    return {
+      copy: statements,
+      drop: `DROP TABLE ${table};`,
+      rename: `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,
+    };
   });

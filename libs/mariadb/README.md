@@ -1,15 +1,13 @@
 # @uncutsql/mariadb
 
-The MariaDB dialect for [UncutSQL](../../README.md). It will read MariaDB schema files and write
+The MariaDB dialect for [UncutSQL](../../README.md). It reads MariaDB schema files and writes
 the migrations that take a database from one schema to the next. It targets **MariaDB 12.3 LTS**,
 tested against MariaDB 12.3.4.
 
 To apply those migrations, also install [@uncutsql/mariadb-driver](../mariadb-driver/README.md).
 
 > [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md). TypeScript code generation (semantic resolution) is not
-> supported yet: `uncutsql codegen` stops with "Dialect "mariadb" does not support semantic
+> TypeScript code generation (semantic resolution) is not supported yet: `uncutsql codegen` stops with "Dialect "mariadb" does not support semantic
 > schema resolution".
 
 ## Setup

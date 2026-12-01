@@ -52,6 +52,7 @@ import type {
   TableConstraint,
   tableConstraint,
   TableDefinition,
+  TableOption,
   TriggerAction,
 } from "../src/index.ts";
 import type {
@@ -475,6 +476,36 @@ const lexiconOnly = sqliteGrammar({ lexicon: reserveArray });
 type _LexiconHook = Same<typeof lexiconOnly, typeof none>;
 const derivedLexicon = sqliteGrammar({ lexicon: reserveArray, primaryExpressions: extExpressions });
 type _DerivedLexiconHook = Same<typeof derivedLexicon, typeof derivedNone>;
+// A tableOptions override infers the option type, without casts, through
+// CREATE TABLE, CREATE TABLE AS and the schema. The checks compare option
+// types, not option arrays: relating two arrays structurally instantiates
+// every array method (about 1,800 instantiations).
+const optioned = sqliteGrammar({ tableOptions: (base) => [...base, "FOO BAR"] });
+type FooOption = TableOption | "FOO BAR";
+type OptionOf<Statement> = Statement extends {
+  readonly _tag: "CreateTable";
+  readonly options?: readonly (infer Option)[];
+}
+  ? Option
+  : never;
+type _OptionWords = Assert<Equal<(typeof optioned.tableOptions)[number], FooOption>>;
+type _OptionCreateTable = Assert<Equal<OptionOf<Decoded<typeof optioned.createTable>>, FooOption>>;
+type _OptionCreateTableStatement = Assert<
+  Equal<OptionOf<Decoded<typeof optioned.createTableStatement>>, FooOption>
+>;
+type _OptionSchema = Assert<
+  Equal<OptionOf<Value<typeof optioned.schemaGrammar>[number]>, FooOption>
+>;
+type _PublishedOption = Assert<
+  Equal<OptionOf<Decoded<typeof grammar.schema>[number]>, TableOption>
+>;
+// An identity override keeps SQLite's options, and so the default grammar type.
+const sameOptions = sqliteGrammar({ tableOptions: (base) => base });
+type _SameOptions = Same<typeof sameOptions, typeof none>;
+// @ts-expect-error The default grammar does not write an option of another grammar.
+grammar.createTable.encode({ ...({} as CreateTable), options: ["FOO BAR"] });
+// @ts-expect-error The option list holds at least one option.
+sqliteGrammar({ tableOptions: () => [] });
 // The default grammar keeps the published table constraint forms.
 type _PublishedTableConstraints = Assert<
   Equal<typeof grammar.tableConstraints, SqliteTableConstraintMembers>

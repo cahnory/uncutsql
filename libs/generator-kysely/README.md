@@ -4,10 +4,6 @@ Generate [Kysely](https://kysely.dev) database types from your UncutSQL schema: 
 table and the `DB` interface to pass to `Kysely<DB>`. Primary and foreign keys get branded
 types, so passing a post ID where an account ID is expected is a type error.
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Setup
 
 Install it next to the CLI, your dialect, the mapper and Kysely:

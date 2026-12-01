@@ -19,6 +19,7 @@ import {
 } from "../src/index.ts";
 import type { Statement } from "../src/index.ts";
 import { formatDataType, toDataType } from "../src/model/data-type.ts";
+import { resolveTableColumns } from "../src/semantic/columns.ts";
 import {
   columnNameKeywords,
   reservedKeywords,
@@ -109,6 +110,27 @@ import {
   versionProbe,
   viewSqlCases,
 } from "./native/probes.ts";
+import {
+  decimalBoundCases,
+  enumCases,
+  expectedInfiniteDate,
+  expectedRepresentations,
+  functionCases,
+  generatedCases,
+  generatedTable,
+  infiniteDateProbe,
+  integerBoundCases,
+  literalCases,
+  nameResolutionCases,
+  nestedValueCases,
+  nullabilityCases,
+  nullabilityTable,
+  realCases,
+  representationProbe,
+  semanticForeignKeyCases,
+  semanticKeyCases,
+  temporalCases,
+} from "./native/semantic.ts";
 
 const engine = nativeEngine();
 
@@ -599,6 +621,93 @@ native("P32: the catalog snapshot over 30 tables, indexes and views", async (con
   // A generous bound: the ADR measured about 7 ms first and 3 ms warm.
   assert.ok(timings.first < 1000, `first read took ${timings.first} ms`);
   assert.ok(timings.warm < 1000, `warm read took ${timings.warm} ms`);
+});
+
+// ---------------------------------------------------------------------------
+// ADR 0015 probes P33–P36 and P44 (semantic resolution).
+
+native(
+  "P33: integer bounds store exactly and one beyond fails; decimal rounding and range; nan and inf",
+  async () => {
+    assert.deepEqual(await observe(integerBoundCases), integerBoundCases);
+    assert.deepEqual(await observe(decimalBoundCases), decimalBoundCases);
+    assert.deepEqual(await observe(realCases), realCases);
+  },
+);
+
+native("P34: TIME '24:00:00' and infinite DATE and TIMESTAMP", async () => {
+  assert.deepEqual(await observe(temporalCases), temporalCases);
+});
+
+native(
+  "P35: NULL elements, fields and map values; map keys; array length; struct fields",
+  async () => {
+    assert.deepEqual(await observe(nestedValueCases), nestedValueCases);
+  },
+);
+
+native("P36: ENUM refuses a non-member and a case variant of a member", async () => {
+  assert.deepEqual(await observe(enumCases), enumCases);
+});
+
+/** The facts of the columns of a one-table document, as the resolver derives them. */
+const columnFacts = (text: string) =>
+  resolveTableColumns(Effect.runSync(toDatabaseSchema(parseSchema(text))).tables[0]!, []).columns;
+
+/** The resolver's nullability in the form of `isNullable`. */
+const resolvedNullable = (text: string): string =>
+  columnFacts(text)
+    .map(
+      ({ name, readNullable }) =>
+        `${name}=${readNullable.status === "known" && readNullable.value ? "YES" : "NO"}`,
+    )
+    .join(",");
+
+native(
+  "P37: omission with and without NOT NULL, explicit NULL with a default, is_nullable",
+  async () => {
+    assert.deepEqual(await observe(nullabilityCases), nullabilityCases);
+    assert.equal(resolvedNullable(nullabilityTable), nullabilityCases[1]?.[1]);
+  },
+);
+
+native("P38: usable literal defaults store their value; counterparts fail at insert", async () => {
+  assert.deepEqual(await observe(literalCases), literalCases);
+});
+
+native("P39: each function default stores a non-NULL value on omission", async () => {
+  assert.deepEqual(await observe(functionCases), functionCases);
+});
+
+native(
+  "P40: generated columns refuse writes, constraints and DEFAULT, and are nullable",
+  async () => {
+    assert.deepEqual(await observe(generatedCases), generatedCases);
+    assert.equal(resolvedNullable(generatedTable), generatedCases[1]?.[1]);
+  },
+);
+
+native(
+  "P41: several NULLs under UNIQUE, unique-index enforcement, refused nested-type keys",
+  async () => {
+    assert.deepEqual(await observe(semanticKeyCases), semanticKeyCases);
+  },
+);
+
+native(
+  "P42: foreign keys need the in-order columns of a key constraint and equal types",
+  async () => {
+    assert.deepEqual(await observe(semanticForeignKeyCases), semanticForeignKeyCases);
+  },
+);
+
+native("P43: current_schema() is main and unqualified names resolve only there", async () => {
+  assert.deepEqual(await observe(nameResolutionCases), nameResolutionCases);
+});
+
+native("P44: getRowObjectsJS() representation of every type of Decision 2", async () => {
+  assert.deepEqual(await engine.withInstance(representationProbe), expectedRepresentations);
+  assert.equal(await engine.withInstance(infiniteDateProbe), expectedInfiniteDate);
 });
 
 // ---------------------------------------------------------------------------

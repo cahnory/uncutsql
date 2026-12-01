@@ -14,5 +14,17 @@
   {
     "dialect": "@uncutsql/mariadb",
     "drivers": ["@uncutsql/mariadb-driver"]
+  },
+  {
+    "dialect": "@uncutsql/duckdb",
+    "drivers": ["@uncutsql/duckdb-driver"]
+  },
+  {
+    "dialect": "@uncutsql/d1",
+    "drivers": ["@uncutsql/d1-driver"]
+  },
+  {
+    "dialect": "@uncutsql/libsql",
+    "drivers": ["@uncutsql/libsql-driver"]
   }
 ]

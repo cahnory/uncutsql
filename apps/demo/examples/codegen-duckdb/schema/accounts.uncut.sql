@@ -1,0 +1,10 @@
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY,
+  public_id UUID NOT NULL DEFAULT uuid() UNIQUE,
+  email VARCHAR NOT NULL UNIQUE,
+  display_name VARCHAR GENERATED ALWAYS AS (lower(email)) VIRTUAL,
+  plan ENUM('free', 'pro') NOT NULL DEFAULT 'free',
+  tags VARCHAR[] NOT NULL DEFAULT [],
+  address STRUCT(street VARCHAR, city VARCHAR, zip VARCHAR),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

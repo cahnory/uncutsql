@@ -4,7 +4,8 @@
 > For installation and usage, see the [README](README.md).
 
 Optional Node SQLite migration executor. Exports `executor`, `applyMigrations`
-and `SqliteExecutionError`; implements the core `MigrationExecutor` contract.
+and `SqliteExecutionError`; implements the core `MigrationExecutor` contract. Driver packages
+reuse its protocol through `sqliteExecutor(profile)` ([Profile seam](#profile-seam)).
 
 This package owns `node:sqlite` access. It depends on `@uncutsql/sqlite` for schema
 inspection; the dialect never imports this driver. Select it with the CLI's
@@ -21,6 +22,30 @@ gets a database file in a fresh temporary directory (the executor refuses `:memo
 up from the empty baseline, tears down with every removal answered `drop`, re-applies as a no-op and
 rolls back the teardown. SQLite needs no server, so no environment variable applies and the checks
 are never skipped.
+
+## Profile seam
+
+`sqliteExecutor(profile)` (`src/index.ts`) holds the whole migration protocol: history,
+`continuesRun`, verification, checkpoint, rollback, adopt, extract and compact. `executor`,
+`applyMigrations` and `rollbackMigration` are `sqliteExecutor(nodeSqliteProfile)`. A
+`SqliteProfile<C, Ast>` (`src/profile.ts`, ADR 0017 Decision 5) supplies:
+
+| Field             | Contract                                                                                                                                                                                                                                                      | `nodeSqliteProfile`                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `connector`       | `(target, "read" \| "write") => C`, a `SqliteConnection`: `exec`, `all`, `get`, `run` (one statement each, positional parameters), `close` and `inTransaction`. `:memory:` is used for replay. The protocol never writes on a `"read"` connection.            | `DatabaseSync`, 5 s busy timeout, `readOnly` for `"read"`                                              |
+| `runScriptBody`   | `(connection, sql, historyName)`: run one script inside the driver's open transaction; accept the `PRAGMA foreign_keys` / `BEGIN` … `COMMIT` envelope without running it, refuse other statements outside it and any access to the history table, then throw. | the authorizer and `sourceSQL` splitter of `src/script.ts`                                             |
+| `dialect`         | `name`, `parse` and `toDatabaseSchema` of a dialect record. `name` is written to and checked against history rows, and is `executor.dialect`.                                                                                                                 | `@uncutsql/sqlite`'s `dialect` (`"sqlite"`)                                                            |
+| `internalObjects` | `(object, { historyName, objects })` → true for objects left out of inspection (main and temp), extraction and compaction.                                                                                                                                    | `sqliteInternalObjects`: `sqlite_*` (case-sensitive) and a table named like the history (ASCII-nocase) |
+| `checkEngine`     | optional, runs on every opened connection; throwing closes it and fails the operation.                                                                                                                                                                        | none                                                                                                   |
+
+`inTransaction` lets cleanup roll back only a transaction SQLite has not already ended; it is the one
+member beyond ADR 0017's `exec`/`all`/`get`/`run`/`close`. The file-backed check reads
+`pragma_database_list` instead of `DatabaseSync.location`. Compaction (`compactWithProfile`) reads
+rows with `all` and positional `c<n>` aliases. `tests/profile.test.ts` proves the seam with a
+test-local profile: `node:sqlite` behind the minimal connection, a splitter over `skipSqliteTrivia`
+without `sourceSQL`, and a renamed dialect record.
+
+Observable change: `extract` now opens with the 5 s busy timeout like the other read paths.
 
 ## Supported engine
 

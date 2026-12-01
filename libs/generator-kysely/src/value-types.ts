@@ -83,6 +83,14 @@ const collectImports = (
   imports: Map<string, TypeScriptImportReference>,
 ): void => {
   switch (value.kind) {
+    case "array":
+      collectImports(value.element, imports);
+      break;
+    case "object":
+      for (const property of value.properties) {
+        collectImports(property.value, imports);
+      }
+      break;
     case "brand":
       imports.set(importKey(brandImport), brandImport);
       collectImports(value.base, imports);
@@ -210,6 +218,30 @@ export const renderValueTypes = (
 
   function renderValue(value: TypeScriptValueType): ts.TypeNode {
     switch (value.kind) {
+      case "array": {
+        const element = renderValue(value.element);
+        return factory.createTypeOperatorNode(
+          ts.SyntaxKind.ReadonlyKeyword,
+          factory.createArrayTypeNode(
+            ts.isUnionTypeNode(element) ? factory.createParenthesizedType(element) : element,
+          ),
+        );
+      }
+      case "object":
+        // Keep each column on one line, with string-literal keys as for table properties.
+        return ts.setEmitFlags(
+          factory.createTypeLiteralNode(
+            value.properties.map(({ name, value }) =>
+              factory.createPropertySignature(
+                [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
+                factory.createStringLiteral(name),
+                undefined,
+                renderValue(value),
+              ),
+            ),
+          ),
+          ts.EmitFlags.SingleLine,
+        );
       case "binary":
       case "date":
         return factory.createTypeReferenceNode(value.name);

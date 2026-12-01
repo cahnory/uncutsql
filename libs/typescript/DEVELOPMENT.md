@@ -4,8 +4,8 @@
 > For installation and usage, see the [README](README.md).
 
 This package owns the mapped TypeScript schema that generators consume. Its
-application contract ID is `@uncutsql/typescript` and its initial version is
-`1`. Use the exported `typeScriptApplicationContract` for schema and plugin
+application contract ID is `@uncutsql/typescript` and its current version is
+`2` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
 Implementation status lives in the [codegen roadmap](../../ROADMAP.codegen.md).
 
@@ -29,7 +29,10 @@ can accept null, and an omittable insert can require a non-null value when
 present. Omission belongs to the write policy.
 
 Value nodes describe primitives, `Uint8Array`, `Date`, literals, flat unions,
-null, named references, external references and brands. Numeric literals must
+null, named references, external references, brands, arrays and objects. An
+array's `element` and each object property's `value` are full value types, so
+they carry their own `null` atom. Object properties are all required, keep
+their order and have unique names. Numeric literals must
 be finite. Named definitions and brand bases describe non-null domains.
 Definitions are acyclic and each schema-local ID identifies one definition.
 References use IDs, while the definition's name suggests a display alias.
@@ -167,6 +170,18 @@ database existence.
 pnpm --filter @uncutsql/typescript check
 pnpm --filter @uncutsql/typescript build
 ```
+
+## Breaking changes
+
+**Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md) Decision 5).**
+`TypeScriptNonNullValueAtom` gains `{ kind: "array", element }` and
+`{ kind: "object", properties }`, with the exported `TypeScriptObjectProperty`
+(`name`, `value`). A consumer that switches over every value kind must handle
+both. `typeScriptApplicationContract.version` is `2`. The decoder accepts
+versions 1 and 2, normalizes the decoded `contract` to version 2, and refuses a
+repeated property name with `invalid-input`. `makeTypeScriptFileGenerator`
+declares `versions: [1, 2]`. Generated files contain no version, so a schema
+without arrays or objects renders unchanged.
 
 ## Roadmap
 

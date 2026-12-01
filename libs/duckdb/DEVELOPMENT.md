@@ -74,8 +74,29 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 `@uncutsql/duckdb-driver` is designed in
 [ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
 on this checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
-[ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices are not on this
-checklist yet.
+[ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices 1 to 3 change only core
+and the TypeScript packages.
+
+- [x] 15. DIA-14-28, ADR 0015 slice 4: `resolveColumnType` in `src/semantic/column-type.ts`
+      (Decision 2), with `duckdb.type.opaque` and `duckdb.type.invalid`; probes P33–P36 and P44 in
+      `tests/native/semantic.ts`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-28-duckdb-column-types).
+- [x] 16. DIA-14-29, ADR 0015 slice 5: `resolveTableColumns` in `src/semantic/columns.ts`
+      (Decision 3), with `usableDefaultFunctions` and `duckdb.column.conflicting-generation`;
+      probes P37–P40 in `tests/native/semantic.ts`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-29-duckdb-column-facts).
+- [x] 17. DIA-14-30, ADR 0015 slice 6: `resolveTableKeys` in `src/semantic/keys.ts` (Decision 4)
+      and `resolveSemanticSchema` in `src/semantic/schema.ts`, exported from `src/index.ts` but
+      not on the `dialect` record; probes P41–P43 in `tests/native/semantic.ts`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-30-duckdb-keys-foreign-keys-relations-and-views).
+- [x] 18. ADR 0015 slice 7: `resolveSemanticSchema` in the `dialect` record, required. The CLI
+      loads it by path and reports `duckdb.foreign-key.ineligible-target` for a permuted composite
+      foreign key. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-31-resolvesemanticschema-on-the-dialect-record).
+- [x] 19. DIA-14-32, ADR 0015 slice 8: the codegen demo `apps/demo/examples/codegen-duckdb/` with
+      its native round trip, the `docs/codegen.md` DuckDB section and the five unchanged-output
+      proofs. `libs/duckdb` unchanged at 57,223 instantiations. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-32-duckdb-codegen-demo-and-unchanged-outputs).
 
 ## Trivia
 
@@ -308,7 +329,8 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
 - **The `dialect` record** (`src/dialect.ts`, Decision 6): `name: "duckdb"`, `parse` and `format`
   over the schema document with trivia, `combineSchemas` as `parts.flat()`, `toDatabaseSchema`,
   `lowerMigration`, `encodeMigration`, `supportsDropGuards: true`, and `emptyDatabaseSchema` with
-  only `main` (`duckdb:predefined`). It has no `resolveSemanticSchema` until ADR 0015.
+  only `main` (`duckdb:predefined`). `resolveSemanticSchema` is required (ADR 0015 slice 7), as in
+  the PostgreSQL record.
 - **In-place alterations** (`alter.ts`, slice 3). Each `AlterTable` or `RenameTable` is
   decided per table by Decision 1's table. The physical set matches before and after
   `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
@@ -449,11 +471,26 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   per-schema names, unknown tables and columns, written text), and every `fromDatabaseSchema`
   refusal.
 - `tests/types.typecheck.ts` (compile only): the published codecs' AST types, the grammar fields,
-  and that the member records cover exactly their AST tags.
+  that the member records cover exactly their AST tags, and that the semantic primitive table
+  covers exactly `PrimitiveTypeName`.
+- `tests/semantic-column-type.test.ts`: every primitive name, from the model and JSON-restored;
+  decimals including `(38,0)` and `(38,38)`; `ENUM`; nested types to depth three with nullable
+  elements; `duckdb.type.opaque` messages with Decision 6 paths in path order; and
+  `duckdb.type.invalid` (unknown facts) for `null` and every refused value.
+- `tests/semantic-columns.test.ts`: from SQL through `toDatabaseSchema`, nullability, default
+  kinds, every row of the literal and function tables of `tests/native/semantic.ts` (usable, and a
+  counterpart that is not), defaults that store a value the model does not prove, literal and
+  map-key edge cases, the write-policy table, and `duckdb.column.conflicting-generation` on
+  hand-written models.
+- `tests/semantic-schema.test.ts`: keys from constraints and unique indexes, every
+  `duckdb.key.*` and `duckdb.foreign-key.*` code (permutation and type mismatch included, the
+  others on hand-written models), `duckdb.relation.search-path`, `duckdb.view.unsupported`, and
+  resolution stable under JSON restoration of the model.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
-  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
-  the `dialect` record's members (exactly Decision 6, no `resolveSemanticSchema`, only `main` in
-  `emptyDatabaseSchema`), the `./conformance` corpus, and no import of another dialect package.
+  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports
+  (`resolveSemanticSchema` included), the `dialect` record's members (Decision 6 plus the required
+  `resolveSemanticSchema`, only `main` in `emptyDatabaseSchema`), the `./conformance` corpus, and no
+  import of another dialect package.
 - `tests/migration.test.ts` (no engine): one `tests/fixtures/migrations/unsupported/<case>/`
   per diagnostic code (`before.sql`, `after.sql` or `after.json` with `{ sql, merge }`, optional
   `decisions.json`, `expected.json`), `EncodeError` for unwritable models, ordering assertions
@@ -509,6 +546,15 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   and a column guard abort the transaction with their message on data, leaving the catalog
   unchanged after `ROLLBACK`, and pass on an empty table or an all-`NULL` column. The test reads the
   live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
+  `tests/native/semantic.ts` adds ADR 0015 probes P33–P36 and P44: integer bounds taken from the
+  resolver's table, decimal and real values, temporal infinities and `24:00:00`, nested NULLs,
+  map keys, array length and struct fields, `ENUM` members (a case variant is refused), all read
+  back as `VARCHAR`, and the `getRowObjectsJS()` value of every Decision 2 type. Probes P37–P40
+  check omission and explicit NULL, the literal table (each usable default stores its value, each
+  counterpart creates and fails at insert, and conservative defaults store), each function pair,
+  and generated-column refusals; P37 and P40 also compare `is_nullable` with the resolver.
+  P41–P43 check NULLs under `UNIQUE`, unique-index enforcement, refused nested-type keys,
+  foreign-key eligibility and type pairs, and unqualified name resolution in `main`.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
-import type { MapperPlugin, SemanticDatabaseSchema } from "@uncutsql/core";
+import type { MapperPlugin, SemanticDatabaseSchema, SemanticValueDomain } from "@uncutsql/core";
 
 import { applyTypeScriptBrands } from "./brand-mapping.ts";
 import { decodeTypeScriptMapperOptions, resolveTypeScriptProfile } from "./profile.ts";
@@ -17,7 +17,18 @@ const fact = <S extends Schema.Constraint>(value: S) =>
     Schema.Struct({ reason: Schema.String, status: Schema.Literal("conditional") }),
   ]);
 
-const domain = Schema.Union([
+const nestedDomain = Schema.suspend((): Schema.Codec<SemanticValueDomain> => domain);
+const element = Schema.Struct({ domain: nestedDomain, nullable: Schema.Boolean });
+const fields = Schema.Array(
+  Schema.Struct({ domain: nestedDomain, name: Schema.String, nullable: Schema.Boolean }),
+).check(
+  Schema.makeFilter((value) => value.length > 0, { expected: "at least one struct field" }),
+  Schema.makeFilter((value) => new Set(value.map(({ name }) => name)).size === value.length, {
+    expected: "unique struct field names",
+  }),
+);
+
+const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["decimal", "integer", "real"]),
     maximum: Schema.optionalKey(Schema.String),
@@ -42,6 +53,13 @@ const domain = Schema.Union([
       "timestamp",
     ]),
   }),
+  Schema.Struct({
+    element,
+    kind: Schema.Literal("list"),
+    length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({ fields, kind: Schema.Literal("struct") }),
+  Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),
 ]);
 
 const writePolicy = {

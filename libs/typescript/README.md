@@ -7,10 +7,6 @@ Effect SQL generators both use it, so one profile gives consistent types everywh
 It also exports the `Brand` type that generated files import, so install it as a regular
 dependency of the code that uses the generated types.
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Setup
 
 ```sh
@@ -79,15 +75,15 @@ is optional on update. Reading, inserting and updating can each have their own t
 }
 ```
 
-| Option          | Meaning                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                         |
-| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                  |
-| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                             |
-| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                         |
-| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`. |
-| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                            |
-| `columns`       | Overrides for individual columns, selected by table and column name.                                                                        |
+| Option          | Meaning                                                                                                                                                                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                                                                                                                                               |
+| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                                                                                                                                        |
+| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                                                                                                                                                   |
+| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                                                                                                                                               |
+| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map` (see below). An entry for a nested kind replaces the whole nested value. |
+| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                  |
+| `columns`       | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                              |
 
 **Representations** are `"number"`, `"bigint"`, `"string"`, `"boolean"`, `"Date"`,
 `"Uint8Array"`, a literal (`{ "kind": "literal", "value": "draft" }`), an external type
@@ -100,6 +96,19 @@ union of at least two of those (`{ "kind": "union", "members": ["string", "numbe
 
 **Precedence**, from lowest to highest: built-in defaults, `runtime`, profile-wide `types`,
 then `columns` entries.
+
+**Nested values.** Without a `byKind` entry or column override, nested kinds map structurally:
+
+| Kind     | Default                                                  |
+| -------- | -------------------------------------------------------- |
+| `list`   | `readonly E[]`, also for fixed-length lists              |
+| `struct` | `{ readonly "field": T; … }`, in field order             |
+| `map`    | `readonly { readonly "key": K; readonly "value": V; }[]` |
+
+An element, field or map value that may be NULL adds `| null`; a map key never does. Kinds
+inside a nested value use the same settings as at the top level, per operation. When an inner
+kind has no representation, the error names its path, for example `date at .address.since`
+(`[]` is a list element, `.name` a field, `{key}` and `{value}` the map parts).
 
 **Column selectors** match the table name and the column key. Add `catalog` or `schema` to the
 `table` selector to disambiguate; use `null` to match an unqualified table. Each selector must

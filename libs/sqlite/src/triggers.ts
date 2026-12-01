@@ -53,7 +53,11 @@ export const triggerModel = (trigger: CreateTrigger, database: DatabaseSchema) =
     } satisfies DatabaseTrigger;
   });
 
-export const triggersFromDatabaseSchema = (database: DatabaseSchema) =>
+/** `codec` writes and rereads each trigger: the profile grammar's, the default one's by default. */
+export const triggersFromDatabaseSchema = (
+  database: DatabaseSchema,
+  codec: Pick<typeof createTrigger, "decode" | "encode"> = createTrigger,
+) =>
   Effect.forEach(database.triggers ?? [], (trigger) =>
     Effect.gen(function* () {
       const owner = relations(database).find(
@@ -86,8 +90,8 @@ export const triggersFromDatabaseSchema = (database: DatabaseSchema) =>
         target: { name: owner.name, schema: trigger.target.catalog },
         temporary: false,
       } as CreateTrigger;
-      const parsed = yield* createTrigger.encode(ast).pipe(
-        Effect.flatMap(createTrigger.decode),
+      const parsed = yield* codec.encode(ast).pipe(
+        Effect.flatMap(codec.decode),
         Effect.mapError((error) => new EncodeError({ message: error.message })),
         Effect.catchDefect(() =>
           Effect.fail(new EncodeError({ message: "Invalid SQLite trigger definition" })),

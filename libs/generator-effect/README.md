@@ -4,10 +4,6 @@ Generate [Effect SQL](https://effect.website/docs/v4/api/effect/sql/SqlModel) mo
 your UncutSQL schema. Each table becomes a `Model.Class` with separate schemas for reading,
 inserting and updating rows, ready for `SqlModel.makeRepository`.
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Setup
 
 ```sh

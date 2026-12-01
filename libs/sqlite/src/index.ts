@@ -81,6 +81,7 @@ export type {
   SqliteGrammarOverrides,
   SqliteGrammarRules,
   TableConstraintsOverride,
+  TableOptionsOverride,
 } from "./grammar.ts";
 export type { SqliteLexicon } from "./lexer/lexicon.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
@@ -88,7 +89,8 @@ export type { TableConstraint } from "./codecs/table-constraint.ts";
 /** The REFERENCES clause of the default grammar. */
 export const foreignKeyClause: Codec<ForeignKeyClause> = grammar.lexical.foreignKeyClause;
 export type { ForeignKeyClause } from "./codecs/foreign-key-clause.ts";
-export type { TableOption } from "./codecs/table-options.ts";
+export { sqliteTableOptions, tableOptionsRule } from "./codecs/table-options.ts";
+export type { SqliteTableOptions, TableOption, TableOptionWords } from "./codecs/table-options.ts";
 export type { GeneratedColumnConstraint } from "./codecs/column-constraint/generated-column-constraint.ts";
 export { columnConstraintRule, sqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
 export type {
@@ -147,17 +149,39 @@ export type {
   StatementMembers,
   StatementOf,
 } from "./schema.ts";
-export { encodeMigration, lowerMigration, MigrationPlanError } from "./migration.ts";
+export {
+  encodeMigration,
+  lowerMigration,
+  MigrationPlanError,
+  sqliteLowering,
+  sqliteLoweringProfile,
+} from "./migration.ts";
 export type {
   MigrationDiagnostic,
   MigrationOperation,
   MigrationPlan,
   MigrationWarning,
+  SqliteLowering,
+  SqliteLoweringOptions,
+  SqliteLoweringProfile,
+  SqliteLoweringSources,
 } from "./migration.ts";
 
 export type { RebuildTableOperation } from "./rebuild.ts";
 
-export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export {
+  fromDatabaseSchema,
+  sqliteModel,
+  sqliteModelProfile,
+  toDatabaseSchema,
+} from "./database.ts";
+export type {
+  SqliteModel,
+  SqliteModelObject,
+  SqliteModelProfile,
+  SqliteModelStatement,
+} from "./database.ts";
+export type { SqliteProfileGrammar } from "./profile-codecs.ts";
 
 export { dialect } from "./dialect.ts";
 export { languageService } from "./language-service.ts";

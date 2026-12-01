@@ -5,6 +5,7 @@ import type {
   CodegenDiagnostic,
   SemanticColumn,
   SemanticDatabaseSchema,
+  SemanticElement,
   SemanticFact,
   SemanticRelation,
   SemanticValueDomain,
@@ -74,6 +75,87 @@ const mappingDomains = (
 const nonNullMembers = (value: TypeScriptNonNullValueType): readonly NonNullAtom[] =>
   value.kind === "union" ? value.members : [value];
 
+const pushDistinct = <T>(members: T[], additions: readonly T[]): void => {
+  for (const member of additions) {
+    if (!members.some((existing) => Equal.equals(existing, member))) {
+      members.push(member);
+    }
+  }
+};
+
+/** Builds a value type from at least one member. */
+const valueOf = <Member extends TypeScriptValueType>(
+  members: readonly Member[],
+):
+  | Member
+  | { readonly kind: "union"; readonly members: readonly [Member, Member, ...Member[]] } => {
+  const [first, second, ...rest] = members;
+  return second === undefined ? first! : { kind: "union", members: [first!, second, ...rest] };
+};
+
+const identifier = /^[A-Za-z_$][\w$]*$/;
+const fieldPath = (path: string, name: string): string =>
+  `${path}.${identifier.test(name) ? name : JSON.stringify(name)}`;
+
+/** Maps a non-null domain; records `kind at path` (or the bare kind at the top level) when unsupported. */
+const mapDomain = (
+  domain: SemanticValueDomain,
+  path: string,
+  kindValue: (kind: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined,
+  unsupported: string[],
+): readonly NonNullAtom[] | undefined => {
+  const configured = kindValue(domain.kind);
+  if (configured !== undefined) {
+    return nonNullMembers(configured);
+  }
+  const mapElement = (
+    { domain: nested, nullable }: SemanticElement,
+    elementPath: string,
+  ): TypeScriptValueType | undefined => {
+    const members = mapDomain(nested, elementPath, kindValue, unsupported);
+    return members === undefined
+      ? undefined
+      : valueOf(nullable ? [...members, nullValue] : members);
+  };
+  switch (domain.kind) {
+    case "list": {
+      const element = mapElement(domain.element, `${path}[]`);
+      return element === undefined ? undefined : [{ element, kind: "array" }];
+    }
+    case "struct": {
+      const values = domain.fields.map((field) => mapElement(field, fieldPath(path, field.name)));
+      return values.some((value) => value === undefined)
+        ? undefined
+        : [
+            {
+              kind: "object",
+              properties: domain.fields.map(({ name }, index) => ({ name, value: values[index]! })),
+            },
+          ];
+    }
+    case "map": {
+      const key = mapDomain(domain.key, `${path}{key}`, kindValue, unsupported);
+      const value = mapElement(domain.value, `${path}{value}`);
+      if (key === undefined || value === undefined) {
+        return undefined;
+      }
+      const properties = [
+        { name: "key", value: valueOf(key) },
+        { name: "value", value },
+      ];
+      return [{ element: { kind: "object", properties }, kind: "array" }];
+    }
+    default: {
+      const value = defaultValue(domain.kind);
+      if (value === undefined) {
+        unsupported.push(path === "" ? domain.kind : `${domain.kind} at ${path}`);
+        return undefined;
+      }
+      return [value];
+    }
+  }
+};
+
 const mapNonNullMembers = (
   column: SemanticColumn,
   operation: Operation,
@@ -90,24 +172,24 @@ const mapNonNullMembers = (
   }
 
   const members: NonNullAtom[] = [];
-  const unsupported: SemanticValueDomain["kind"][] = [];
+  const unsupported: string[] = [];
+  // The column override is ruled out, so this reaches the per-operation kind policy.
+  const kindValue = (kind: SemanticValueDomain["kind"]) =>
+    profile.valueType(column.identity, operation, kind);
   const kinds = [...new Set(domains.map(({ kind }) => kind))].sort();
   for (const kind of kinds) {
-    const value = profile.valueType(column.identity, operation, kind) ?? defaultValue(kind);
-    if (value === undefined) {
-      unsupported.push(kind);
-      continue;
-    }
-    for (const member of nonNullMembers(value)) {
-      if (!members.some((existing) => Equal.equals(existing, member))) {
-        members.push(member);
+    for (const domain of domains.filter((candidate) => candidate.kind === kind)) {
+      const mapped = mapDomain(domain, "", kindValue, unsupported);
+      if (mapped !== undefined) {
+        pushDistinct(members, mapped);
       }
     }
   }
-  if (unsupported.length > 0) {
+  const distinct = [...new Set(unsupported)];
+  if (distinct.length > 0) {
     report(
       "typescript-unsupported-domain",
-      `No TypeScript representation for the ${operation} domains ${unsupported.join(", ")}. Configure a semantic-kind or qualified column type override for this operation.`,
+      `No TypeScript representation for the ${operation} domains ${distinct.join(", ")}. Configure a semantic-kind or qualified column type override for this operation.`,
     );
     return undefined;
   }

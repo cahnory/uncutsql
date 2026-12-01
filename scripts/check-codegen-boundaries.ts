@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
@@ -9,11 +9,15 @@ const boundaries = {
   cli: ["codec", "core"],
   conformance: ["codec", "core"],
   core: [],
+  d1: ["codec", "conformance", "core", "sqlite"],
+  "d1-driver": ["conformance", "core", "d1", "sqlite"],
   duckdb: ["codec", "conformance", "core"],
   "duckdb-driver": ["conformance", "core", "duckdb"],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.
+  libsql: ["codec", "conformance", "core", "sqlite"],
+  "libsql-driver": ["conformance", "core", "libsql", "sqlite", "sqlite-driver"],
   mariadb: ["codec", "conformance", "core", "mysql"],
   "mariadb-driver": ["conformance", "core", "mariadb", "mysql-driver"],
   mysql: ["codec", "conformance", "core"],
@@ -29,6 +33,10 @@ const libs = resolve("libs");
 const errors: string[] = [];
 for (const [owner, allowed] of Object.entries(boundaries)) {
   const dir = resolve(libs, owner);
+  // An edge may be declared before its package exists (d1-driver, ADR 0016 slice 4).
+  if (!existsSync(resolve(dir, "package.json"))) {
+    continue;
+  }
   const allowedPackages = new Set(
     [owner, ...allowed].map((name) => (name === "kysely" ? name : "@uncutsql/" + name)),
   );
@@ -103,13 +111,13 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
         errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
       }
-      // PostgreSQL, MySQL, MariaDB and DuckDB dialect sources and every conformance source stay
-      // driver-free; only a dialect's native test harness may use a database client.
+      // PostgreSQL, MySQL, MariaDB, DuckDB, D1 and libSQL dialect sources and every conformance
+      // source stay driver-free; only a dialect's native test harness may use a database client.
       if (
-        ((["postgresql", "mysql", "mariadb", "duckdb"].includes(owner) &&
+        ((["postgresql", "mysql", "mariadb", "duckdb", "d1", "libsql"].includes(owner) &&
           source.startsWith("src" + sep)) ||
           owner === "conformance") &&
-        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite|@duckdb\/[^/]+|duckdb)(\/|$)/.test(
+        /^(pg|embedded-postgres|@embedded-postgres\/[^/]+|mysql|mysql2|mysql-memory-server|node:sqlite|@duckdb\/[^/]+|duckdb|miniflare|wrangler|libsql|@libsql\/[^/]+)(\/|$)/.test(
           item.fileName,
         )
       ) {
@@ -122,20 +130,31 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     }
   }
 }
-// The MySQL packages never name their derivative (ADR 0012, Decision 5): any file under their src/
-// and tests/, fixtures included, whatever its extension.
-const derivative = /mariadb/i;
-for (const owner of ["mysql", "mysql-driver"]) {
-  const dir = resolve(libs, owner);
-  for (const source of globSync(["src/**/*", "tests/**/*"], { cwd: dir, withFileTypes: true })) {
-    if (!source.isFile()) {
-      continue;
-    }
-    const path = resolve(source.parentPath, source.name);
-    const text = readFileSync(path, "latin1");
-    const line = text.split("\n").findIndex((content) => derivative.test(content));
-    if (line !== -1) {
-      errors.push(`${path}:${line + 1}: ${owner} must not name MariaDB`);
+// Base packages never name their derivative: any file under their src/ and tests/, fixtures
+// included, whatever its extension. MySQL does not know MariaDB (ADR 0012, Decision 5), and SQLite
+// does not know D1 or its tooling (ADR 0016, Decision 7), libSQL or Turso (ADR 0017, Decision 7).
+const derivatives = [
+  { name: "MariaDB", owners: ["mysql", "mysql-driver"], pattern: /mariadb/i },
+  {
+    name: "D1, Cloudflare, Miniflare or Wrangler",
+    owners: ["sqlite", "sqlite-driver"],
+    pattern: /\bd1\b|cloudflare|miniflare|wrangler/i,
+  },
+  { name: "libSQL or Turso", owners: ["sqlite", "sqlite-driver"], pattern: /libsql|turso/i },
+];
+for (const { name, owners, pattern } of derivatives) {
+  for (const owner of owners) {
+    const dir = resolve(libs, owner);
+    for (const source of globSync(["src/**/*", "tests/**/*"], { cwd: dir, withFileTypes: true })) {
+      if (!source.isFile()) {
+        continue;
+      }
+      const path = resolve(source.parentPath, source.name);
+      const text = readFileSync(path, "latin1");
+      const line = text.split("\n").findIndex((content) => pattern.test(content));
+      if (line !== -1) {
+        errors.push(`${path}:${line + 1}: ${owner} must not name ${name}`);
+      }
     }
   }
 }

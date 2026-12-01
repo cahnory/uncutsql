@@ -13,6 +13,7 @@ export type {
   TypeScriptInsert,
   TypeScriptNamedType,
   TypeScriptNonNullValueType,
+  TypeScriptObjectProperty,
   TypeScriptRelation,
   TypeScriptTable,
   TypeScriptUnsupportedRelation,

@@ -6,10 +6,6 @@ the migrations that take a database from one schema to the next. It targets
 
 To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md).
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Setup
 
 ```json

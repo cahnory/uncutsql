@@ -54,6 +54,8 @@ import type {
 } from "./codecs/table-constraint/table-constraint-rule.ts";
 import { tableDefinitionRule } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
+import { sqliteTableOptions, tableOptionsRule } from "./codecs/table-options.ts";
+import type { SqliteTableOptions, TableOption, TableOptionWords } from "./codecs/table-options.ts";
 import { frozen } from "./lexer/frozen.ts";
 import { copyLexicon, freezeLexicon, sqliteLexicon } from "./lexer/lexicon.ts";
 import type { SqliteLexicon } from "./lexer/lexicon.ts";
@@ -140,6 +142,18 @@ export type TableConstraintsOverride<
 export type LexiconOverride = (base: SqliteLexicon) => SqliteLexicon;
 
 /**
+ * Replaces the table options of a grammar: the words that may follow a CREATE
+ * TABLE definition, separated by commas. `base` holds SQLite's options,
+ * `["WITHOUT ROWID", "STRICT"]`; spread it to keep them:
+ * `(base) => [...base, "FOO BAR"]`. Each option is an uppercase word sequence
+ * with single spaces, and options are tried in the list's order. The grammar's
+ * option type is the union of the list's elements.
+ */
+export type TableOptionsOverride<Option extends string = TableOption> = (
+  base: SqliteTableOptions,
+) => TableOptionWords<Option>;
+
+/**
  * The rule factories that a grammar calls: its lexical record, built once per
  * assembly, and the factories of its recursive chain.
  */
@@ -159,6 +173,7 @@ export interface SqliteGrammarOverrides<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+  Option extends string = TableOption,
 > {
   readonly columnConstraints?: ColumnConstraintsOverride<Self, Members>;
   /**
@@ -174,6 +189,7 @@ export interface SqliteGrammarOverrides<
   readonly lexicon?: LexiconOverride;
   readonly primaryExpressions?: PrimaryExpressionsOverride<Self>;
   readonly tableConstraints?: TableConstraintsOverride<Self, TableMembers>;
+  readonly tableOptions?: TableOptionsOverride<Option>;
 }
 
 /** Overrides of a grammar whose expression type is not the SQLite `Expression`. */
@@ -181,7 +197,8 @@ export interface DerivedSqliteGrammarOverrides<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
-> extends SqliteGrammarOverrides<Self, Members, TableMembers> {
+  Option extends string = TableOption,
+> extends SqliteGrammarOverrides<Self, Members, TableMembers, Option> {
   /** Required: its result is what relates the SQLite nodes to `Self`. */
   readonly primaryExpressions: PrimaryExpressionsOverride<Self>;
 }
@@ -222,21 +239,24 @@ type GrammarCreateTableStatement<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers,
   TableMembers extends TableConstraintMembers,
-> = CreateTableStatement<SqliteTableDefinition<Self, Members, TableMembers>, Self>;
+  Option extends string,
+> = CreateTableStatement<SqliteTableDefinition<Self, Members, TableMembers>, Self, Option>;
 
 /** The CREATE TABLE of a grammar with explicit columns. */
 type GrammarCreateTable<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers,
   TableMembers extends TableConstraintMembers,
-> = CreateTable<SqliteTableDefinition<Self, Members, TableMembers>>;
+  Option extends string,
+> = CreateTable<SqliteTableDefinition<Self, Members, TableMembers>, Option>;
 
 /** The schema statements of a grammar. */
 type GrammarStatements<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers,
   TableMembers extends TableConstraintMembers,
-> = readonly Statement<GrammarCreateTableStatement<Self, Members, TableMembers>, Self>[];
+  Option extends string,
+> = readonly Statement<GrammarCreateTableStatement<Self, Members, TableMembers, Option>, Self>[];
 
 /**
  * The codecs of one grammar. Every field is built from the same expression,
@@ -248,40 +268,41 @@ export interface SqliteGrammar<
   Self extends ExpressionNode = Expression,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+  Option extends string = TableOption,
 > extends ExpressionGrammar<Self> {
   readonly columnConstraint: ColumnConstraintCodec<Members>;
   /** The column constraint forms, after the `columnConstraints` override. */
   readonly columnConstraints: Members;
   readonly columnDefinition: GrammarCodec<ColumnDefinition<ColumnConstraintOf<Members>>, Members>;
   readonly createTable: GrammarDocument<
-    GrammarCreateTable<Self, Members, TableMembers>,
+    GrammarCreateTable<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   /** CREATE TABLE with explicit columns, without terminator. */
   readonly createTableBodyGrammar: GrammarCodec<
-    GrammarCreateTable<Self, Members, TableMembers>,
+    GrammarCreateTable<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   readonly createTableGrammar: GrammarCodec<
-    GrammarCreateTable<Self, Members, TableMembers>,
+    GrammarCreateTable<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   readonly createTableStatement: GrammarDocument<
-    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    GrammarCreateTableStatement<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTableStatementBodyGrammar: GrammarCodec<
-    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    GrammarCreateTableStatement<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   readonly createTableStatementGrammar: GrammarCodec<
-    GrammarCreateTableStatement<Self, Members, TableMembers>,
+    GrammarCreateTableStatement<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
@@ -292,12 +313,12 @@ export interface SqliteGrammar<
   /** The query for each context in which result columns are named. */
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
   readonly schema: GrammarDocument<
-    GrammarStatements<Self, Members, TableMembers>,
+    GrammarStatements<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
   readonly schemaGrammar: GrammarCodec<
-    GrammarStatements<Self, Members, TableMembers>,
+    GrammarStatements<Self, Members, TableMembers, Option>,
     Members,
     TableMembers
   >;
@@ -311,6 +332,8 @@ export interface SqliteGrammar<
     Members,
     TableMembers
   >;
+  /** The table options, after the `tableOptions` override, as a frozen copy. */
+  readonly tableOptions: TableOptionWords<Option>;
 }
 
 /** Builds a value on the first call, and returns it on every call. */
@@ -326,13 +349,15 @@ const assemble = <
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers,
   TableMembers extends TableConstraintMembers,
+  Option extends string,
 >(
   primaryExpressions: PrimaryExpressionsOverride<Self>,
   columnConstraints: ColumnConstraintsOverride<Self, Members>,
   tableConstraints: TableConstraintsOverride<Self, TableMembers>,
+  tableOptionsOverride: TableOptionsOverride<Option>,
   lexiconOverride: LexiconOverride,
   rules: SqliteGrammarRules,
-): SqliteGrammar<Self, Members, TableMembers> => {
+): SqliteGrammar<Self, Members, TableMembers, Option> => {
   // The hook receives fresh Sets, and its result is folded and copied into
   // private Sets: no Set that the hook or a caller holds reaches a codec.
   const lexicon = copyLexicon(lexiconOverride(copyLexicon(sqliteLexicon)));
@@ -376,10 +401,15 @@ const assemble = <
   // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression,
   // queries and lexical record.
   const statements = sqliteSchemaStatements({ expression, lexical, queries });
+  // The hook's result is copied: changing it after assembly changes no grammar.
+  const tableOptions: TableOptionWords<Option> = frozen([
+    ...tableOptionsOverride(sqliteTableOptions),
+  ]);
   const createTableStatementBodyGrammar = createTableStatementBodyRule({
     createTableAs: statements.createTableAs,
     lexical,
     tableDefinition,
+    tableOptions: tableOptionsRule(tableOptions),
   });
   const createTableBodyGrammar = createTableBodyRule(createTableStatementBodyGrammar);
   const createTableGrammar = createTableGrammarRule(createTableBodyGrammar);
@@ -395,7 +425,7 @@ const assemble = <
   // schema is typed through the fixed `Statement`, which `StatementOf` of this
   // record equals (tests/types.typecheck.ts).
   const statementBody: GrammarCodec<
-    Statement<GrammarCreateTableStatement<Self, Members, TableMembers>, Self>,
+    Statement<GrammarCreateTableStatement<Self, Members, TableMembers, Option>, Self>,
     Members,
     TableMembers
   > = statementBodyRule<StatementMembers>(statementMembers) as never;
@@ -421,6 +451,7 @@ const assemble = <
     tableConstraint,
     tableConstraints: tableMembers,
     tableDefinition,
+    tableOptions,
   });
 };
 
@@ -433,19 +464,22 @@ const sqliteTableConstraints = <Self extends ExpressionNode>(
   base: SqliteTableConstraintMembers<Self>,
 ): TaggedTableConstraintMembers<SqliteTableConstraintMembers<Self>> => base;
 const sqliteWords: LexiconOverride = (base) => base;
+const sqliteOptions: TableOptionsOverride<string> = (base) => base;
 
 /**
  * The overrides as the implementation of `sqliteGrammar` sees them. The
- * overloads relate the hooks to the grammar's `Self` and member types. The
- * implementation only defaults each missing hook, so it assembles once,
+ * overloads relate the hooks to the grammar's `Self`, member and option types.
+ * The implementation only defaults each missing hook, so it assembles once,
  * whatever hooks are present: the number of paths stays linear in the number
  * of hooks. Assembly does not depend on `Self` at runtime, so the
- * implementation reads every grammar as one over `Expression` with any members.
+ * implementation reads every grammar as one over `Expression` with any members
+ * and options.
  */
 type ImplementationOverrides = SqliteGrammarOverrides<
   Expression,
   ColumnConstraintMembers,
-  TableConstraintMembers
+  TableConstraintMembers,
+  string
 >;
 
 /**
@@ -457,26 +491,29 @@ type ImplementationOverrides = SqliteGrammarOverrides<
  * A grammar with another expression type passes that type as `Self`, the only
  * explicit type argument, and must override `primaryExpressions`. The column
  * and table constraint types are inferred from the `columnConstraints` and
- * `tableConstraints` overrides.
+ * `tableConstraints` overrides, and the option type from `tableOptions`.
  */
 export function sqliteGrammar<
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers,
+  Option extends string = TableOption,
 >(
-  overrides?: SqliteGrammarOverrides<Expression, Members, TableMembers>,
-): SqliteGrammar<Expression, Members, TableMembers>;
+  overrides?: SqliteGrammarOverrides<Expression, Members, TableMembers, Option>,
+): SqliteGrammar<Expression, Members, TableMembers, Option>;
 export function sqliteGrammar<
   Self extends ExpressionNode,
   Members extends ColumnConstraintMembers = SqliteColumnConstraintMembers<Self>,
   TableMembers extends TableConstraintMembers = SqliteTableConstraintMembers<Self>,
+  Option extends string = TableOption,
 >(
-  overrides: DerivedSqliteGrammarOverrides<Self, Members, TableMembers>,
-): SqliteGrammar<Self, Members, TableMembers>;
+  overrides: DerivedSqliteGrammarOverrides<Self, Members, TableMembers, Option>,
+): SqliteGrammar<Self, Members, TableMembers, Option>;
 export function sqliteGrammar(overrides: ImplementationOverrides = {}): unknown {
   return assemble(
     overrides.primaryExpressions ?? sqliteExpressions,
     overrides.columnConstraints ?? sqliteColumnConstraints,
     overrides.tableConstraints ?? sqliteTableConstraints,
+    overrides.tableOptions ?? sqliteOptions,
     overrides.lexicon ?? sqliteWords,
     overrides.instrumentRules?.(sqliteGrammarRules) ?? sqliteGrammarRules,
   );

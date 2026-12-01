@@ -10,7 +10,11 @@ import { planDeclarations } from "./plan-declarations.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 
-export const viewsFromDatabaseSchema = (database: DatabaseSchema) =>
+/** `codec` writes and rereads each view: the profile grammar's, the default one's by default. */
+export const viewsFromDatabaseSchema = (
+  database: DatabaseSchema,
+  codec: Pick<typeof createView, "decode" | "encode"> = createView,
+) =>
   Effect.gen(function* () {
     const names = new Set(
       database.tables.flatMap((table) => [
@@ -44,14 +48,14 @@ export const viewsFromDatabaseSchema = (database: DatabaseSchema) =>
           ...(view.columns ? { columns: view.columns } : {}),
           query: syntaxValue(view.query) as CreateView["query"],
         };
-        const sql = yield* createView
+        const sql = yield* codec
           .encode(ast)
           .pipe(
             Effect.catchDefect(() =>
               Effect.fail(new EncodeError({ message: "Invalid SQLite view definition" })),
             ),
           );
-        const parsed = yield* createView
+        const parsed = yield* codec
           .decode(sql)
           .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
         if (!schemaValueEqual(view.query, semanticValue(parsed.query))) {

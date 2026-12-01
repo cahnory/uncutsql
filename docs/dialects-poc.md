@@ -2206,3 +2206,393 @@ The full configuration is `node tests/measure.ts spill 10000000 256MB 4`; it nee
 **Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 47 tests passing. `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb-driver`: 51,538 instantiations, 27,657 types, 0.66 s check time (+39,897). The driver now imports `@uncutsql/duckdb` (`liveDataType` in `src/`, `canonicalDatabaseSchema` and `dialect` in the tests), so it type-checks the dialect's grammar types. The MySQL driver costs about the same (59,631). `libs/duckdb`: 53,698 instantiations (unchanged).
+
+### DIA-14-22: history, apply, checkpoint and rollback
+
+Slice 7 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), Decision 7 ("History table" and "Execution loop and executor operations").
+
+- **`src/history.ts`.** The exact DDL of `main."__uncutsql_migrations"`, created in the first migration's transaction. `readHistory` refuses a view under the reserved name, then validates the columns from `duckdb_columns()` (names, types, `NOT NULL`, no default, not generated) and the primary key on `id` from `duckdb_constraints()`. It reads one row for apply and two for rollback, and checks IDs, checksums, `dialect = 'duckdb'` and `format_version = 1`. Rows store `version()` and `now()`.
+- **`src/execute.ts`** (internal) holds the loop. It is the PostgreSQL loop with `serialize(path)` and the file open in place of the advisory lock. After each `COMMIT` it reads the tip back. On failure it sends only `ROLLBACK`, and closing the instance releases the file. A script with no statements (an empty plan) executes nothing. After a script, a leftover table in `temp` fails the migration. The fingerprint error names a recorded `engine_version` that differs from `v2.0.1`.
+- **`checkpoint`** waits for the path's turn and opens the file read-only. A missing file returns `{ id: 0, sha256: null }` without opening anything.
+- **`src/index.ts`** exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "duckdb"`), `applyMigrations` and `rollbackMigration`. It does not export `adopt`, `compact` or `extract`.
+- **Native tests** (`tests/native.test.ts`). The ADR 0014 Decision 8 driver list. `migrationConformance("DuckDB", …)` passes on all 10 valid fixtures, rollback included. Tests that need them pass `RunOptions` to `runMigrations`: `trace` records the sent statements and proves that only `ROLLBACK` follows a failed statement, and `open.retryFor: 200` shortens the lock test. The default 5-second retry is covered by DIA-14-20's connection test.
+
+**Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 72 tests passing. `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb-driver`: 55,242 instantiations, 29,338 types, 0.68 s check time (+3,704). `libs/duckdb`: 53,698 instantiations (unchanged).
+
+### DIA-14-23: CLI connection, demo end-to-end and coexistence
+
+Slice 8 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decisions 8 and 9).
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/duckdb` with `@uncutsql/duckdb-driver`, so `init` offers it as choice 5. The CLI has no new code path. `libs/cli/tests/plugins.test.ts` covers the choice and checks that `libs/cli/package.json` has no `@uncutsql/duckdb`, `@uncutsql/duckdb-driver` or `@duckdb/node-api` dependency. `apps/demo/tests/duckdb.test.ts` checks it again through the resolved package.
+- **Demo.** `@uncutsql/duckdb` and `@uncutsql/duckdb-driver` are dev dependencies. `apps/demo/tests/duckdb.test.ts` runs the `postgresql.test.ts` sequence on a file target (`app.duckdb` in a temporary project): `generate`, `apply`, a seeded table rebuilt by an added `CHECK` (the generated script carries the rebuild warning and the row survives), `apply`, drift then a failing `apply`, `down`, `up`, and the "does not support" messages of `adopt`, `compact` and `extract`. The test opens and closes its own instance per query, through `bindings` of `@uncutsql/duckdb/native-testing`, so the CLI always finds the file unlocked. `UNCUTSQL_DUCKDB=off` skips it.
+- **Coexistence.** `apps/demo/tests/coexistence.test.ts` imports DuckDB last. It takes the outputs of SQLite, MySQL, PostgreSQL and MariaDB before that import, as baselines that must stay byte-identical.
+
+**Checks.** `apps/demo/tests/duckdb.test.ts`: 2 tests pass natively (about 6 s); 1 passes and 1 is skipped under `UNCUTSQL_DUCKDB=off`. `apps/demo/tests/coexistence.test.ts`: 11 tests pass. `libs/cli/tests/plugins.test.ts`: 18 tests pass.
+
+**Type cost.** `apps/demo`: 192,897 instantiations, 87,257 types, 1.76 s check time (`tsc --noEmit --extendedDiagnostics`).
+
+### DIA-14-24: closure of the migrations and driver
+
+Closure of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (slice 9). No source changed.
+
+**Greps** (run from the repository root):
+
+| Check                                | Result                                       |
+| ------------------------------------ | -------------------------------------------- |
+| `rg -i duckdb libs/core/src`         | Empty: core names no dialect.                |
+| `rg "@duckdb/" libs/duckdb/src`      | Empty: `src` imports no DuckDB driver.       |
+| `rg -i duckdb libs/cli/package.json` | Empty: the CLI depends on no DuckDB package. |
+
+**Native suites.** Wall time from the spec reporter (`duration_ms`):
+
+| Suite                                       | Tests | Result   | Duration |
+| ------------------------------------------- | ----: | -------- | -------: |
+| `libs/duckdb` `tests/native.test.ts`        |   123 | all pass |    7.1 s |
+| `libs/duckdb-driver` `tests/native.test.ts` |    30 | all pass |   12.1 s |
+| `apps/demo` `tests/duckdb.test.ts`          |     2 | all pass |    5.8 s |
+
+Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps/demo` `duckdb` plus `coexistence` 13 tests, all passing. Native runs use `UNCUTSQL_DUCKDB` unset.
+
+## DIA-14: DuckDB semantic resolution
+
+### DIA-14-25: nested semantic domains and mapper input
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 1. Dialect-neutral; no dialect or generator changed.
+
+- `@uncutsql/core` exports `SemanticElement`, `SemanticStructField` and the `list`, `struct` and `map` members of `SemanticValueDomain` (Decision 1).
+- The TypeScript mapper's input decoder accepts them recursively (`Schema.suspend`). It refuses an empty `fields`, a repeated field name and a `length` that is not a positive integer with `invalid-input`.
+- `types.byKind` accepts `list`, `struct` and `map`. An entry replaces the whole value. Without one, a composite domain gives `typescript-unsupported-domain` until slice 3.
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package           | Instantiations |  Types | Check time |
+| ----------------- | -------------: | -----: | ---------: |
+| `libs/core`       |         18,312 | 12,910 |     0.27 s |
+| `libs/typescript` |         50,600 | 18,429 |     0.36 s |
+
+### DIA-14-26: TypeScript contract version 2 with array and object atoms
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 2 (Decisions 5 and 7). The mapper does not emit the new atoms yet (slice 3); they are tested with hand-written application schemas.
+
+- `@uncutsql/typescript`: the `array` and `object` atoms and `TypeScriptObjectProperty`; contract version 2. The decoder accepts versions 1 and 2, normalizes the decoded contract to 2 and refuses a repeated property name with `invalid-input`. Breaking change recorded in `libs/typescript/DEVELOPMENT.md`.
+- `@uncutsql/generator-kysely`: `readonly E[]` (union elements and nested arrays parenthesized), `{ readonly "p": T; … }` on one line, imports collected through elements and properties. `sameValue` compares composites structurally and in property order, so `Generated` and `ColumnType` are chosen as for scalars; a required composite insert is `required`.
+- `@uncutsql/generator-effect`: `Schema.Array(E)` and `Schema.Struct({ ["p"]: T, … })`; an `external` atom inside a composite fails with `effect-opaque-type`.
+- No import, helper or reserved name was added. Existing expected outputs are unchanged; the only edited assertions are the contract version (`schema.typecheck.ts`, and the "newer" version in the Kysely generator test, now 3).
+- Strict compile tests (`tsc --strict --exactOptionalPropertyTypes`): `libs/generator-kysely/tests/composite-types.test.ts` (Kysely `Selectable`/`Insertable`/`Updateable`, readonly reads, mutable arrays accepted on write) and `libs/generator-effect/tests/composite.test.ts` (runtime decoding and the `Model.Class` types).
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package                 | Instantiations |  Types | Check time |
+| ----------------------- | -------------: | -----: | ---------: |
+| `libs/typescript`       |         53,398 | 19,006 |     0.37 s |
+| `libs/generator-kysely` |         53,458 | 19,236 |     0.37 s |
+| `libs/generator-effect` |         50,961 | 17,585 |     0.35 s |
+
+`libs/typescript` adds 2,798 instantiations over DIA-14-25 (50,600).
+
+### DIA-14-27: mapper value mapping for composite domains
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 3 (Decision 6), in `libs/typescript/src/value-mapping.ts`. No dialect name in `libs/typescript/src`.
+
+- Every domain goes through one recursive `mapDomain`: a configured kind (`profile.valueType(identity, operation, kind)`) wins at any depth, then the built-in defaults: `list` → `array`, `struct` → `object` in field order, `map` → `array` of `{ key, value }` objects; nested elements add `null` when nullable. Each top-level domain of a kind is mapped and the members deduplicated with `Equal.equals`.
+- Unsupported nested kinds are listed as `kind at path` (`[]`, `.name` or `."a b"`, `{key}`, `{value}`), deduplicated in traversal order; top-level kinds stay bare, so a flat column's message is byte-identical.
+- Tests: `libs/typescript/tests/value-mapping.test.ts` (defaults at depth, conservative deduplication, per-operation `byKind` inside composites, composite `byKind` and column overrides, nested paths, top-level messages) and `apps/demo/tests/codegen-composite.test.ts` (mapper, Kysely and Effect generators on a hand-written semantic schema; `apps/demo` is the only package depending on all three).
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package           | Instantiations |  Types | Check time |
+| ----------------- | -------------: | -----: | ---------: |
+| `libs/typescript` |         53,926 | 19,554 |     0.36 s |
+
+`libs/typescript` adds 528 instantiations over DIA-14-26 (53,398).
+
+### DIA-14-28: DuckDB column types
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 4 (Decision 2), in `libs/duckdb/src/semantic/column-type.ts`. Not yet exported: slice 6 wires the resolver.
+
+- `resolveColumnType(dataType)` validates the value with `fromDataType`, refuses one that does not equal `toDataType(fromDataType(value))` (keys compared as sets) and `null`, then maps primitives through `primitiveMappings` (`satisfies Record<PrimitiveTypeName, …>`) and recurses into nested types. Every element is `nullable: true`; every column is `known`, `enforced`, with `possibleValues` `[declared]`.
+- `duckdb.type.opaque` lists each opaque part as `at <path>: <reason>`, joined by `;` in traversal order, with `formatDataType` text; a top-level `INTERVAL` or `UNION` keeps the bare `: <reason>` form. Example: "Column type MAP(INTERVAL, STRUCT("b c" UNION(n INTEGER), d INTERVAL[2])[]) has no semantic domain at {key}: …; at {value}[]."b c": …; at {value}[].d[]: …".
+- No `fromDataType`-accepted value was found that fails the round-trip check; it stays as a guard.
+
+**Probes** (DuckDB 2.0.1, `tests/native/semantic.ts`). All confirm facts 1–4 and 12; no ADR change.
+
+| Probe | Observation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P33   | The ten integer types store and read back the table's bounds; one beyond fails with "Could not convert string '…' to INT8/…/UINT128" (physical names). `DECIMAL(5,2)` rounds `999.994` to `999.99` and refuses `1000` and `-999.995`; `(38,0)` and `(38,38)` hold their bounds (`(38,38)` reads `.999…`, no leading zero). `FLOAT`/`DOUBLE` store `nan`, `inf`, `-inf`.                                                                                                                                                                                                        |
+| P34   | `TIME '24:00:00'` stores, `24:00:01` fails; `DATE`, `TIMESTAMP` and `TIMESTAMPTZ` store `±infinity`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| P35   | NULL list and array elements, struct fields and map values read back; NULL and repeated map keys fail; a 3-item list into `INTEGER[2]` fails; missing fields store NULL, extra fields are dropped, `{'ab': 1}` into `STRUCT(Ab INTEGER)` reads `{'Ab': 1}`; struct and list map keys store.                                                                                                                                                                                                                                                                                    |
+| P36   | `ENUM('a', 'b')` refuses `'c'` and the case variant `'A'`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| P44   | `getRowObjectsJS()`: integers up to 32 bits, `FLOAT`, `DOUBLE`, `DECIMAL` (`DECIMAL(38,0)` max reads `1e38`) as `number`; 64- and 128-bit as `bigint`; `TIME` as `bigint` microseconds (`24:00:00` → `86400000000n`); dates and timestamps as `Date` (microseconds truncated); `BLOB` as a `Buffer`; `INTERVAL` as `{ months, days, micros }`; `UNION` as `{ tag, value }`; lists and arrays as arrays; structs keyed by declared names; maps as `{ key, value }` arrays in insertion order. An infinite `DATE` fails: "DATE value out of range for JS Date: 2147483647 days". |
+
+**Type cost.** `libs/duckdb` (src and tests): 54,523 instantiations (`tsc --noEmit --extendedDiagnostics`), +825 over DIA-14-24 (53,698).
+
+### DIA-14-29: DuckDB column facts
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 5 (Decision 3), in `libs/duckdb/src/semantic/columns.ts`. Not yet exported: slice 6 wires the resolver.
+
+- `resolveTableColumns(table, keys)` follows PostgreSQL's resolver. A column is NOT NULL with `NotNull` or as a primary-key member (of `keys` or a `PrimaryKey` constraint). `identityGeneration` is always `known("none")`.
+- The literal table is checked against the canonical `DuckdbDataType`, recursively for nested constructors. Items of a constructor are `NULL` or literals: functions inside constructors are not usable.
+- Readings that make the table sound where it is loose:
+  - A numeral is exact (usable for integer and decimal columns) without an exponent, and either without a point or with at most 38 digits. P38 shows that integer numerals beyond `HUGEINT` read as `UHUGEINT` or `BIGNUM`, not `DOUBLE`, so `UHUGEINT`'s maximum is usable. An exponent numeral reads as `DOUBLE` and is usable only for `FLOAT` and `DOUBLE`.
+  - Decimal fit rounds half away from zero to the scale, then requires |v| < 10^p (`999.995` fails `DECIMAL(5,2)`, as P33 found).
+  - Map keys are distinct by stored value, not by spelling: UUIDs case-insensitively, `TIME` and timestamps without trailing fraction zeros, decimals after rounding, reals as `FLOAT`/`DOUBLE`. P38 confirms `'…a'`/`'…A'` UUID keys, `1.001`/`1.002` in `DECIMAL(5,2)`, `1`/`+1` and `'00:00:00'`/`'00:00:00.000'` fail with "Map keys must be unique.".
+- `usableDefaultFunctions` holds the function list of Decision 3 unchanged: P39 stores a non-NULL value for all 14 pairs.
+- `duckdb.column.conflicting-generation` (error): "Column "main"."T"."G" combines Generated and NotNull and Default, which DuckDB rejects. Keep the generation expression without a NOT NULL constraint or a default." Only the conflicting kinds present are listed.
+
+**Probes** (DuckDB 2.0.1, `tests/native/semantic.ts`). All confirm facts 5–8; no ADR change.
+
+| Probe | Observation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P37   | Omitting a NOT NULL column without a default fails ("NOT NULL constraint failed: o.a"), and so does an explicit NULL into a NOT NULL column with a default; omitting a nullable column stores NULL, and an explicit NULL over a default stores NULL. Updating a primary-key or NOT NULL column to NULL fails. `DEFAULT VALUES` applies defaults. `is_nullable` is `NO` for primary-key and NOT NULL columns and `YES` for `UNIQUE`, equal to the resolver's `readNullable`.                                                                                                                                                                                                                                        |
+| P38   | Every usable row stores its value on omission, including integer bounds, `+0.005` → `0.01` in `DECIMAL(5,2)`, folded struct keys, missing struct fields, `MAP {}` and nested constructors. Every counterpart creates and fails at insert: integer overflow names the literal's type (`INT32`, `INT64`, `INT128`, `UINT128`) or `BIGNUM`. 19 conservative defaults (`INTEGER DEFAULT 1.5` → 2, `'1'`, casts, `'infinity'`, `'24:00:00'`, an extra struct field, a boolean map key…) store a value but stay not usable. `TIMESTAMPTZ` reads back in the session time zone, so the probe sets `TimeZone = 'UTC'`.                                                                                                     |
+| P39   | All 14 pairs of the function list store non-NULL values on omission into NOT NULL columns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| P40   | Explicit values, NULL and `DEFAULT` into a generated column fail ("Cannot insert into a generated column"), and so do updates; a positional insert lists only stored columns. `NOT NULL`, `UNIQUE`, `PRIMARY KEY` and a table primary key fail with "Constraints on generated columns are not supported yet"; `REFERENCES` fails with "Failed to create foreign key: referenced column "g" is a generated column" (fact 8 quoted the other message). `DEFAULT` after the generation fails with "Not allowed to set default on a generated column", and before it with a syntax error. A NULL expression reads NULL, `is_nullable` is `YES`, an out-of-type result fails at insert, and a unique index is enforced. |
+
+**Type cost.** `libs/duckdb` (src and tests): 56,460 instantiations (`tsc --noEmit --extendedDiagnostics`), +1,937 over DIA-14-28 (54,523).
+
+### DIA-14-30: DuckDB keys, foreign keys, relations and views
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 6 (Decisions 4 and 9), in `libs/duckdb/src/semantic/keys.ts` and `schema.ts`. `resolveSemanticSchema` is exported from `@uncutsql/duckdb`; slice 7 adds it to the `dialect` record.
+
+- Keys, in model order: `PrimaryKey` and `Unique` constraints, then unique indexes whose terms are all `{ column }`. Only constraints are foreign-key targets.
+- `duckdb.key.unsupported-column` (error, column subject), one per offending column, and the key or foreign key is dropped:
+  - nested type (`list`, `array`, `struct`, `map`, `union`) in any key or unique index: "Column "main"."t"."tags" of type VARCHAR[] cannot be part of a DuckDB key or index. Remove it from the key." The ADR's backticks are read as code spans; names are double-quoted as in the other DuckDB messages.
+  - generated column in a `PrimaryKey`/`Unique` constraint or as a local foreign-key column: "Generated column "main"."g"."g" cannot be part of a DuckDB primary key, unique constraint or foreign key. Remove it from the key." A primary key over a generated column also gets `duckdb.column.conflicting-generation`, since the model marks it `NotNull`.
+- Foreign keys resolve against `{ name: table, schema: child's schema }`. A `schema` property other than the child's, or a missing table name, gives `duckdb.foreign-key.invalid-declaration` with no foreign-key entry (the PostgreSQL behaviour). Checks, in order: child columns (nonempty, distinct, declared once), parent column list, generated child columns, ambiguous or missing target (a view gives `.ineligible-target`), arity, parent columns, in-order key-constraint match, then `schemaValueEqual` on each `dataType` pair. Messages are PostgreSQL's; `.type-mismatch`: "Child column "p" has type INTEGER and parent column "id" has type BIGINT. Declare both columns with the same type."
+- `duckdb.relation.search-path` and `duckdb.view.unsupported` (warnings) use the ADR's and MySQL's wording, with `"schema"."table"`.
+
+**Probes** (DuckDB 2.0.1, `tests/native/semantic.ts`). All confirm facts 9–11; no ADR change.
+
+| Probe | Observation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P41   | `UNIQUE` stores two NULLs; a duplicate fails ("PRIMARY KEY or UNIQUE constraint violation: duplicate key "1""), and so does one under a unique index ("Duplicate key "a: 1" violates unique constraint."). A primary key, `UNIQUE`, unique index or plain index over `INTEGER[]`, `STRUCT`, `MAP` or `VARCHAR[3]` fails with "Invalid type for index key".                                                                                                                                                                     |
+| P42   | References to a `UNIQUE` constraint, a composite primary key in order and a self-reference succeed, and NULL is stored. A permutation and a unique index alone fail ("does not have a primary key or unique constraint on the columns b,a"), as do a view and an implicit target without a primary key. No distinct type pair is accepted: `INTEGER`/`BIGINT` both ways, `DECIMAL(12,2)`/`DECIMAL(10,2)` and `UUID`/`VARCHAR` fail with "incompatible types". A multi-row insert cannot reference a row of the same statement. |
+| P43   | `current_schema()` is `main`, `search_path` is empty, and an unqualified name does not find `analytics.x` ("Table with name x does not exist!").                                                                                                                                                                                                                                                                                                                                                                               |
+
+**Type cost.** `libs/duckdb` (src and tests): 57,169 instantiations (`tsc --noEmit --extendedDiagnostics`), +709 over DIA-14-29 (56,460).
+
+### DIA-14-31: `resolveSemanticSchema` on the dialect record
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 7 (Decisions 9 and 12). `dialect` carries `resolveSemanticSchema` as a required member, typed as in the PostgreSQL record. `libs/cli/tests/codegen.test.ts` loads `libs/duckdb/src/index.ts` by path and runs `CREATE TABLE "child" ("tags" VARCHAR[])` through both profiles to the mappers. No CLI source changed.
+
+**CLI failure case.** The CLI test runs `CREATE TABLE p (a, b, PRIMARY KEY (a, b))` and `CREATE TABLE c (x, y, FOREIGN KEY (x, y) REFERENCES p (b, a))`. `toDatabaseSchema` accepts the permuted list, and the resolver fails it with `duckdb.foreign-key.ineligible-target` before any generator call. The ADR 0015 Decision 12 test now uses this code, not `.missing-target`: from SQL the model refuses a missing target first (`UnknownTable` or `ReferencedColumnsNotKey`), so `.missing-target` is covered only by `tests/semantic-schema.test.ts` on hand-built models.
+
+**Type cost.** `libs/duckdb` (src and tests): 57,223 instantiations, +54 over DIA-14-30 (57,169).
+
+### DIA-14-32: DuckDB codegen demo and unchanged outputs
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 8 (Decision 10). `apps/demo/examples/codegen-duckdb/` holds the ADR's schema, an `application` profile (`date` and `timestamp` → `Date`, `decimal` → `number`) and the `db` and `effect` outputs, which match the ADR outline. `apps/demo/tests/codegen-duckdb.test.ts` checks `codegen --check`, byte-identical regeneration with `duckdb.view.unsupported` for `order_totals`, `tsc --strict` on `queries.ts` and `effect-sql.ts`, and a native round trip: one full row per table read with `getRowObjectsJS()` decodes with `Accounts` and `Orders` (UUID, ENUM, list with a NULL element, struct with a NULL field, map with a NULL value, fixed-length list, decimal, `Date`). `docs/codegen.md` has a `## DuckDB` section. The root `.oxfmtrc.json` and `.oxlintrc.json` ignore the generated directory, as for the other examples.
+
+**Proofs of Decision 10**, against the ADR 0015 commit `db51292`; all pass:
+
+1. `git diff --stat db51292..HEAD -- libs/sqlite libs/mysql libs/mariadb libs/postgresql` is empty.
+2. The same diff over `apps/demo/examples/{codegen,codegen-postgresql,codegen-mysql}/generated` is empty, and `codegen.test.ts`, `codegen-postgresql.test.ts` and `codegen-mysql.test.ts` pass with `codegen --check`.
+3. In `libs/typescript/tests`, `libs/generator-kysely/tests` and `libs/generator-effect/tests`, the only edited existing lines are the contract-version assertions (`schema.typecheck.ts` 1 → 2, the incompatible version in `generator.test.ts` 2 → 3) and one widened type import in `value-mapping.test.ts`. No expected TypeScript text changed; the rest are added tests.
+4. `node scripts/check-codegen-boundaries.ts` passes. Its only change since `db51292` adds the `duckdb-driver` entry (DIA-14-20, ADR 0014); existing entries are unchanged.
+5. `rg -il "duckdb|hugeint|uhugeint|node-api"` over `libs/core/src`, `libs/typescript/src`, `libs/generator-kysely/src` and `libs/generator-effect/src` finds nothing.
+
+**Type cost.** `apps/demo` (src and tests): 218,233 instantiations, +25,336 over the last recorded figure (DIA-14-23, 192,897). `libs/duckdb` is unchanged (57,223).
+
+## DIA-12: Cloudflare D1 target
+
+### DIA-12-2: SQLite lowering profile
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 1 (Decision 2). `libs/sqlite/src/migration.ts` exports `sqliteLowering(profile?)`, `sqliteLoweringProfile` and the `SqliteLowering` and `SqliteLoweringProfile` types; `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Fields: `envelope` (`"transaction"` | `"none"`), `scratchSchema` (`"temp"` | `"main"`), `abortStatement` (`"INSERT OR ROLLBACK"` | `"INSERT"`) and `referencedRebuild` (`"disableForeignKeys"` only). `envelope: "none"` throws a `TypeError` until slice 2 adds `referencedRebuild: "closure"`. The script format per value is in `libs/sqlite/DEVELOPMENT.md` (Lowering profile).
+
+**Tests** (`libs/sqlite/tests/lowering.test.ts`, `node:sqlite`). Seven scenarios (`tests/lowering-corpus.ts`: create, add column, drop, drop guard, view drop, rebuild with index, trigger, view and `AUTOINCREMENT`, rebuild with a drop guard) cover each script shape. Their scripts, recorded before the change in `tests/fixtures/migration/default-scripts.json`, equal those of the exported functions, `sqliteLowering()` and an explicit default profile. Each field has a test that derives the expected script from the recorded one and executes it; `abortStatement: "INSERT"` also shows that a failing drop guard leaves the transaction open for the executor, and `envelope: "none"` (through the internal unchecked `loweringOf`) runs inside a caller transaction with foreign keys on.
+
+**Type cost.** `libs/sqlite` (src and tests, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, one run each): 96,258 instantiations and 48,295 types before, 96,692 and 48,717 after (+434, within the +2,500 slice budget of ADR 0002 Decision 10). Check time 0.99 s before, 0.97 s after.
+
+### DIA-12-3: Closure rebuild
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 2 (Decision 2, fact D1-17). `referencedRebuild: "closure"` rebuilds each rebuilt table with every existing table that references it, transitively, with foreign keys on. Replacements reference the closure's temporary names (self-references included); all are created and filled parents first, the tables dropped children first, the replacements renamed parents first. Indexes, triggers and views of the closure go through the existing rebuild paths, and a `TableCopy` warning names each copied table. A cycle between distinct tables gives `ForeignKeyCycle`; an uncopyable closure table gives `UnsupportedRowCopy`. `envelope: "none"` is accepted with `"closure"`. Script format and diagnostics: `libs/sqlite/DEVELOPMENT.md` (Closure rebuild); additive API changes under its Breaking changes. The default profile's scripts are unchanged (recorded-script test).
+
+**Tests** (`libs/sqlite/tests/closure-rebuild.test.ts`, `node:sqlite`, foreign keys on, no envelope pragma). Each case runs in the transaction envelope and with `envelope: "none"`, `main` scratch tables and plain `INSERT` inside a caller transaction: a child rebuild; a parent with `CASCADE`, `SET NULL` and `NO ACTION` children holding rows, plus an index, trigger and view on a child; a self-referencing table; a grandchild. Rows, `pragma_foreign_key_list` targets and actions are preserved, `foreign_key_check` is empty and no scratch table remains. A two-table cycle gives `ForeignKeyCycle` for both tables (not for a third table referencing the cycle), and a child whose rowid aliases are all shadowed gives `UnsupportedRowCopy`.
+
+**Type cost.** `libs/sqlite` (same command): 96,692 instantiations and 48,717 types before, 98,191 and 49,633 after (+1,499, within the +2,500 slice budget). Check time 0.99 s before, 0.98 s after.
+
+### DIA-12-4: `@uncutsql/d1`
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 3 (Decisions 1, 3 and 7). `libs/d1` exports `dialect`, `languageService`, `lowerMigration`, `encodeMigration`, `D1PlanError` and the `D1MigrationDiagnostic` type. The record spreads SQLite's (`parse`, `format`, `combineSchemas`, `toDatabaseSchema`, `resolveSemanticSchema`) with `name: "d1"`, `supportsDropGuards: true` and the lowering of `sqliteLowering({ envelope: "none", scratchSchema: "main", abortStatement: "INSERT", referencedRebuild: "closure" })`. `lowerMigration` then adds `ReservedName` (`_cf_`, any case, on tables, indexes, views and triggers of the after model) and `ColumnLimit` (over 100 columns); `encodeMigration` adds `StatementTooLong` (a statement over 100,000 UTF-8 bytes, found by a driver-free splitter and attributed by encoding each operation alone). `MigrationPlanError` passes through. Details in `libs/d1/DEVELOPMENT.md`.
+
+**Boundaries.** `d1: [codec, conformance, core, sqlite]` and `d1-driver: [conformance, core, d1, sqlite]` (skipped while the package does not exist); `d1/src` may not import a driver, and the driver pattern gains `miniflare` and `wrangler`. The base-name gate now also fails on `/\bd1\b|cloudflare|miniflare|wrangler/i` in any file under `libs/sqlite` and `libs/sqlite-driver` `src/` and `tests/`; it passes.
+
+**Tests** (`libs/d1/tests`, 31). Conformance: SQLite's 27-script migration corpus (each `@uncutsql/sqlite/conformance` fixture created, dropped behind a drop guard, and migrated to the next), captured before `@uncutsql/d1` loads, is byte-identical after the D1 profile is built and used, through the exported functions and a new `sqliteLowering()`; `modelConformance("D1", …)` over the same fixtures; no D1 corpus script has an envelope, `temp` table or `INSERT OR ROLLBACK`. Diagnostics: one test per code at its bound (100 columns pass, 101 fail; exactly 100,000 bytes pass, one more byte through `é` fails), a rebuild and a view attributed to their table, the splitter, and `ForeignKeyCycle` passing through.
+
+**Open point for slice 4.** The D1 scripts' guards still read `temp.sqlite_schema` (to refuse undeclared `temp` triggers and views); the local probes should confirm D1 accepts that read.
+
+**Type cost.** `libs/d1` (`tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests): 69,710 instantiations, 30,180 types, check time 0.63 s. `libs/sqlite` is unchanged.
+
+### DIA-12-5: `@uncutsql/d1-driver` skeleton
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 4 (Decisions 4 and 6). `libs/d1-driver` exports `parseTarget`, `redactTarget` (identity), `defaultPersistDirectory`, `splitScript` and `D1ExecutionError`; the internal transport is `batch(statements)` over Miniflare's D1 binding, with `miniflare` imported dynamically. Details in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Install.** `miniflare` `4.20260730.0` is an exact devDependency (workerd `1.20260730.1`) and an optional peer (`^4.20260730.0`). Under pnpm 12.4.2, workerd runs from `@cloudflare/workerd-darwin-arm64` without its postinstall script, but pnpm fails the install with `ERR_PNPM_IGNORED_BUILDS` for an unlisted script: `pnpm-workspace.yaml` gets `allowBuilds: workerd: false` (deny, not allow).
+
+**Wrangler's local layout (Decision 4 hypothesis).** Checked in Wrangler 4.169.1's bundle and the Miniflare `5.20261127.1-beta` it bundles. Confirmed with two precisions:
+
+- the state root is `.wrangler/state` beside the Wrangler configuration file (not the working directory), then `v3/d1`; `--persist-to <dir>` gives `<dir>/v3/d1`;
+- the local id is `preview_database_id ?? database_id`, so a target must name the preview id when one is set.
+
+Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id>.sqlite`; the native transport test checks that file.
+
+**Splitter.** `node:sqlite` cannot prepare a statement that references a missing table, so the in-memory database mirrors the schema: `splitScript(script, schema)` loads existing `sqlite_schema` SQL and runs schema-changing statements (empty tables), only preparing the others. Two authorizer details: a table-valued pragma is authorized as a read of `pragma_<name>` (refused like the pragma), and `ALTER TABLE … RENAME` writes `sqlite_temp_master` (not a temp object).
+
+**Probes** (`libs/d1-driver/tests/native/probes.test.ts`, 28 checks, about 12 s, 7 of them for the 2,000-statement batch of D1-7). All local facts of D1-1, D1-3 to D1-5, D1-7 to D1-12 and D1-15 to D1-17 hold on the pin, including the D1-16 table (8 cases) and the D1-17 closure (6 cases). One precision on D1-11: `_cf_METADATA` appears once the database has served its first request; a first read of `sqlite_schema` on a fresh database returns no rows. D1-9 also closes DIA-12-4's open point: reading `temp.sqlite_schema` is accepted and empty. `UNCUTSQL_D1=off` skips all 30 native checks.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 46,905 instantiations, 21,909 types, check time 0.46 s.
+
+### DIA-12-6: D1 executor
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 5 (Decision 5, Decision 3's execution-time errors, Decision 7's native conformance). `libs/d1-driver` exports `executor` (`dialect: "d1"`): `apply`, `rollback`, `checkpoint` and `extract`; no `adopt` (closure task) and no `compact`. Protocol details in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Decisions taken in the slice.**
+
+- **Read request.** A batch cannot read a table that may not exist, so the read is a `sqlite_schema` probe, then, when the history exists, one batch of `sqlite_schema`, `pragma_table_xinfo('__uncutsql_migrations')` (D1 authorizes it) and the last history rows. The read-back after a commit is also the next migration's read.
+- **History creation.** The write batch of the first migration starts with `CREATE TABLE IF NOT EXISTS` for the history, so a refused run (a nonempty database without history) leaves nothing behind; the tip guard then requires an empty history.
+- **Guards.** One `main."__uncutsql_apply_guard"` table with two named `CHECK` constraints, `uncutsql_history_tip_moved` and `uncutsql_foreign_key_violations`, so D1's "CHECK constraint failed: <name>" tells the guards apart.
+- **Bound parameters.** The transport accepts `{ sql, params }`; the history insert binds its snapshot JSON, which would otherwise count toward the 100,000-byte statement limit (D1-7).
+
+**Execution-time errors.** `Migration N was not applied: …` with D1's message and a remedy: the tip guard (run again), foreign-key violations, `SQLITE_TOOBIG`/"too big" (2 MB row or 100,000-byte statement: split the migration), timeouts (30-second limit: split), `not authorized`/`SQLITE_AUTH` (replace the function). The local engine does not enforce the 2 MB row limit, and the timeout wording is D1's documented one (`exceeded timeout`); both mappings are unit-tested on messages, and the size mapping natively on a 150,000-byte statement.
+
+**Tests** (`libs/d1-driver`, 77 in total, about 20 s). `tests/native/executor.test.ts` (24): `migrationConformance("D1", …)` over SQLite's 11 fixtures, each on a fresh in-memory local D1; the rebuild acceptance (a child, a parent with `CASCADE`, `SET NULL` and `NO ACTION` children holding rows, a grandchild, a self-reference) keeps every row and link, and the links still act afterward; a two-table cycle fails with `ForeignKeyCycle`; two appliers released together after reading the same tip, exactly one failing on the tip guard; history, checkpoint, extract and rollback; drift; a nonempty database without history; a read-back divergence (an injected table) naming the object; replay and foreign-key-guard refusals leaving the database unchanged; the exported executor on a `d1-local://` directory and the `d1://` refusal. `tests/executor.test.ts` (7): the error messages.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 75,026 instantiations, 34,520 types, check time 0.74 s (the conformance and `@uncutsql/d1` imports of the tests).
+
+### DIA-12-7: D1 REST transport and remote suite
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 6 (Decision 4's remote transport, Decision 6's remote checks). `d1://<account_id>/<database_id>` targets run through `src/remote.ts`: one `POST …/d1/database/<id>/query` per batch, with a `{ batch: [{ sql, params }] }` body, through the global `fetch`, and `CLOUDFLARE_API_TOKEN` as the bearer token. No dependency is added. The request format and error table are in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Decisions taken in the slice.**
+
+- **Unknown outcome.** A timeout (90 s, above D1's 30 s), an unreachable API or a 5xx without API messages may follow a commit. The executor then reports `Migration N may have been applied` and tells the user to run again: the next read finds the history row if the batch committed.
+- **Token.** Read when a target is opened, never part of a target. Every message has it replaced by `[CLOUDFLARE_API_TOKEN]` (tested with a fake echoing it).
+- **Parameters** are sent as JSON values (`null`, numbers, text). The tip guard binds `null` for an empty history; the remote suite checks that the types survive.
+
+**Tests** (`libs/d1-driver`, 104 passing and 14 skipped, about 20 s). `tests/remote.test.ts` (26) runs against `tests/fake-d1.ts`, a recorded fake `fetch` that executes each batch as one `node:sqlite` transaction: the request shape; HTTP 401, 403, 404, 413, 429, 500 and 502; timeout; unreachable API; malformed answers; the missing token; `migrationConformance` (9 fixtures); apply, checkpoint, extract and a refused migration through the executor. `tests/remote/remote.test.ts` (5 probes and `migrationConformance`) is skipped unless `UNCUTSQL_D1_REMOTE` and `CLOUDFLARE_API_TOKEN` are set.
+
+**Remote run: pending.** This session had no Cloudflare account. The **(H)** facts (REST batch atomicity, the 30-second limit, a statement-count limit, the function allowlist, remote SQLite version and authorizer equal to local) stay hypotheses. ADR 0016 Decision 6 has the dated note and the command.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 76,235 instantiations, 35,606 types, check time 0.87 s.
+
+### DIA-12-8: CLI, demo and closure
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 7.
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/d1` with `@uncutsql/d1-driver` (6th entry); `plugins.test.ts` covers both prompts and that the CLI depends on no D1 package or `miniflare`. The CLI gains no code path.
+- **`adopt` is implemented**: it fits Decision 5. The prefix is replayed on `node:sqlite` (foreign keys on), one read verifies the live model against the replayed tip, and one batch creates the history (no `IF NOT EXISTS`, so a concurrent creation fails it), checks a fingerprint of the `main` objects read (new `uncutsql_schema_changed` guard column) and writes every history row; a read-back checks tip and schema. Details in `libs/d1-driver/DEVELOPMENT.md#adoption`. `compact` stays unsupported (Decision 4).
+- **Demo.** `apps/demo/tests/d1.test.ts` (devDependencies `@uncutsql/d1`, `@uncutsql/d1-driver`, `miniflare` 4.20260730.0; skipped under `UNCUTSQL_D1=off`), on `d1-local://` targets in a temporary directory: `generate`, `apply`, the rebuild of `parent` (referenced by `child`, which holds rows) with rows and the cascading link kept and no foreign-key violation, two `down` and an `up`, `adopt` (the untracked refusal's hint, a mismatch, success, a repeat refused, then `apply` continuing), the `compact` refusal, and `codegen` with `--check`. About 20 s.
+- **Closure greps** (2026-12-01):
+  - `rg -il '\bd1\b|cloudflare|miniflare|wrangler' libs/sqlite libs/sqlite-driver --glob '!node_modules'`: empty, after dropping a "fact D1-17" mention from `libs/sqlite/DEVELOPMENT.md` (the boundary gate covers only `src/` and `tests/`).
+  - `rg -iw 'd1|cloudflare' libs/core/src`: empty.
+  - `grep -iE 'd1|miniflare|cloudflare|wrangler' libs/cli/package.json`: empty.
+- **Pending.** The remote run of Decision 6; until it happens the (H) facts stay hypotheses.
+
+**Tests.** `libs/d1-driver`: 107 passing, 14 skipped (the remote suite); 3 new adoption tests in `tests/native/executor.test.ts`. `libs/cli/tests/plugins.test.ts`: 18 passing.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 77,129 instantiations, 35,974 types, check time 1.29 s.
+
+## DIA-13: libSQL engine target
+
+### DIA-13-2: table options hook
+
+[ADR 0017](adr-0017-libsql-target.md) slice 1, part 1 (Decision 3).
+
+- `table-options.ts` exports `tableOptionsRule(words)` and the frozen `sqliteTableOptions`; `createTableStatementBodyRule` receives the codec as `tableOptions`. `sqliteGrammar({ tableOptions })` passes `sqliteTableOptions` to the hook, copies and freezes its result into `grammar.tableOptions`, and builds the codec once per assembly. A missing hook defaults to an identity function, so assembly stays one call (ADR 0002 Decision 10).
+- `Option extends string` is the last type parameter of `CreateTable`, `CreateTableStatement`, the CREATE TABLE rule factories and the grammar types, inferred from the hook and defaulting to `TableOption`. API changes are listed in `libs/sqlite/DEVELOPMENT.md` (Breaking changes).
+- Tests use the made-up option `FOO BAR` (`tests/table-options-override.test.ts`): `createTable`, `createTableStatement` and `schema` read and write it; the default grammar and the published codecs reject it on decode and encode; removing an option rejects it; changing the hook's list after assembly changes nothing. `tests/types.typecheck.ts` checks that the option type is inferred through the three codecs, that an identity hook keeps the default grammar type and that an empty list is refused. `tests/conformance.test.ts` lists `tableOptions` as a data field.
+
+**Type cost.** `libs/sqlite`, `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics`. Before is HEAD `c8812c6`, measured from a copy of its `libs/sqlite` in the same session; check times are the medians of five interleaved runs.
+
+| Measurement                              | Before |  After | Change |
+| ---------------------------------------- | -----: | -----: | -----: |
+| Instantiations, src and tests            | 98,191 | 99,557 | +1,366 |
+| Types, src and tests                     | 49,633 | 50,010 |   +377 |
+| Check time, src and tests                | 1.02 s | 1.02 s |    0 % |
+| Instantiations, src only (temp tsconfig) | 65,089 | 65,431 |   +342 |
+
+Within the slice budget (+2,500 instantiations, +10 % check time). No "excessively deep" or "possibly infinite" error. Of the test cost, about 370 comes from existing tests (each derived grammar infers one more parameter) and about 650 from the new tests.
+
+**Rejected test form.** Asserting `Equal` on whole option arrays (`TableOptionWords<FooOption>`, `CreateTable<TableDefinition, FooOption>`) and on the whole derived grammar type brought the slice to +5,615. Relating two arrays of a new element type structurally instantiates every `ReadonlyArray` method, about 1,800 instantiations for one assertion. The tests compare element types through `OptionOf` instead.
+
+### DIA-13-3: libSQL grammar
+
+[ADR 0017](adr-0017-libsql-target.md) slice 1, part 2 (Decisions 3 and 7).
+
+- `@uncutsql/libsql` exports `libsqlGrammar()` and `grammar`, built by `sqliteGrammar({ columnConstraints, primaryExpressions, tableOptions })`. `tableOptions` appends `RANDOM ROWID`; `primaryExpressions` wraps `NumericLiteral` (no `_`) and `RaiseExpression` (string-literal message only); `columnConstraints` wraps `Default` for bare and signed literals, which do not go through the expression. Each wrapper uses `transformEffect`, built per read to place a committed parse error at the form's start; the encoder refuses the same values. Messages name libSQL 0.9.30 (SQLite 3.45.1).
+- SQLite's rule corpus moved, unchanged, from `libs/sqlite/tests/conformance.test.ts` to `tests/conformance/rules.ts`, exported as `sqliteCorpus` and `extend` through `@uncutsql/sqlite/conformance`, so the libSQL corpus extends it instead of copying it.
+- `libs/libsql/tests` (131 tests): `grammarConformance("libSQL", …)` over SQLite's corpus plus libSQL inputs for table options, numeric literals, `RAISE` and `DEFAULT`; `captureIsolation` of SQLite's `schema` output over its schema corpus and the libSQL inputs (SQLite still refuses `RANDOM ROWID` and reads `1_000` and `RAISE` expressions); `assertIndependent` over `grammar`, a second `libsqlGrammar()` and SQLite's `grammar`; parser tests of `RANDOM ROWID` and of each refusal (committed, offset, message, encoder).
+- `scripts/check-codegen-boundaries.ts`: the `libsql` and `libsql-driver` edges, `libsql` among the driver-free dialect sources with `libsql` and `@libsql/*` in the driver pattern, and a `/libsql|turso/i` gate over `libs/sqlite` and `libs/sqlite-driver` `src/` and `tests/`.
+
+**Type cost.** `libs/libsql`, `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics` (src and tests): 69,844 instantiations, 30,425 types, check time 0.63 s. `libs/sqlite` source is unchanged.
+
+### DIA-13-4: native harness, probes and differential check
+
+[ADR 0017](adr-0017-libsql-target.md) slice 2 (Decision 6).
+
+- **Pin.** `libsql` `0.5.29` is an exact devDependency of `@uncutsql/libsql`. Install-script check under pnpm 12.4.2: the package's scripts are `build`, `prepack` and other maintainer scripts, with no `preinstall`, `install` or `postinstall`; no lockfile entry is `requiresBuild`; `pnpm add` reported no ignored build. No `allowBuilds` entry was added.
+- **Harness.** `tests/native/engine.ts` (`@uncutsql/libsql/native-testing`, for the driver): a fresh `:memory:` database or a `mkdtemp` file per check, `UNCUTSQL_LIBSQL=off` skips with its reason, a load failure fails with the `pnpm install` remedy. The native tests run under `pnpm check:test`.
+- **Probes** (`tests/native/probes.test.ts`, 18 tests, 16 native): L2 and L4–L11 hold on macOS arm64. Details beyond the ADR text: renaming through `ALTER COLUMN` fails with "UPDATE cannot also rename column"; omitting `COLUMN` is a syntax error and omitting `TO` is "incomplete input"; the authorizer's denial reads "access to b.x is prohibited" (`SQLITE_AUTH`). Under Node 24.22 (node:sqlite 3.54.1), an insert into a libSQL file with a vector index fails with "unknown function: libsql_vector_idx()", where the ADR quotes "no such function"; this concerns node:sqlite, not the pinned engine. L10 uses a script that the SQLite lowering writes for a parent rebuild with an `AUTOINCREMENT` key and an `ON DELETE CASCADE` child.
+- **Differential check** (`tests/native/differential.test.ts`). Inputs: the accepted inputs of every `sqliteCorpus` rule, each wrapped into an executable statement by a per-rule wrapper (a rule without one fails the test), the schema corpus, `fixtures/create-table/valid`, the valid expression fixtures and `fixtures/previous/*/{valid,edge}`. Each runs on node:sqlite and libSQL against context tables or, failing that, an empty database.
+
+  | Inputs read by SQLite's grammar | Run on both | Refused by both | Only node:sqlite runs | Not read (`previous/` only) |
+  | ------------------------------: | ----------: | --------------: | --------------------: | --------------------------: |
+  |                             336 |         307 |              29 |                     0 |                           7 |
+
+  No divergence: no accepted parser input uses a form SQLite added after 3.45.1, so `expectedDivergences` is empty and no Decision 3 refusal was added. The reverse check found an over-refusal: `RAISE(FAIL,"err")` (`previous/raise-function/edge`) runs on libSQL, whose 3.45.1 grammar reads `RAISE(action, nm)` with a string or a name token as the message. The `RaiseExpression` refusal now also accepts a one-part `ColumnReference` and a `KeywordLiteral` (`CURRENT_TIME`, `TRUE`, which libSQL also runs), through the same `primaryExpressions` hook; ADR 0017 Decision 3's "must be a string literal" row is read as "a string or a name". Known limit kept: `RAISE(ABORT, ('x'))` is read (parentheses are not in the AST) though libSQL refuses that text; the formatter writes `RAISE(ABORT, 'x')`.
+
+**Type cost.** `libs/libsql` (src and tests): 71,144 instantiations (+1,300), 31,643 types, check time 0.65 s.
+
+### DIA-13-5: model, lowering, semantics and dialect record
+
+[ADR 0017](adr-0017-libsql-target.md) slice 3 (Decision 4).
+
+- `libs/sqlite`: `sqliteModel(profile?)` with `grammar` and `tableOptions` (option word → model key), replacing the `STRICT`/`WITHOUT ROWID` lists of `database.ts`; `sqliteLowering` takes `model` and `grammar` besides the script fields, replacing the codec imports of `migration.ts` and `rebuild.ts` (`src/profile-codecs.ts`). The lowering reads both models through `model.fromDatabaseSchema`, split by kind. `indexesFromDatabaseSchema`, `viewsFromDatabaseSchema` and `triggersFromDatabaseSchema` take the codec as an optional parameter. The default instances are the exports; the 1,107 existing SQLite tests pass unchanged, and `tests/profiles.test.ts` (6 tests) proves each field with a made-up `FOO BAR` option. D1's isolation tests pass.
+- `@uncutsql/libsql`: the model, libSQL diagnostics (9 codes), lowering, semantic wrapper and `dialect` record ([development notes](../libs/libsql/DEVELOPMENT.md#model-lowering-and-semantics)). `modelConformance` passes over SQLite's 12 schemas and 2 libSQL fixtures. The native lowering tests pass on libsql 0.5.29: `RANDOM ROWID` added and removed with explicit rowids preserved, and a vector-indexed table rebuilt with `vector_top_k` answering.
+- A probe run found that `libsql_vector_idx()` without arguments crashes the pinned engine (exit 139); `VectorIndexColumn` refuses it statically.
+
+**Type cost** (`tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run each):
+
+| Package       | Instantiations before |   After |  Delta | Types before → after | Check time      |
+| ------------- | --------------------: | ------: | -----: | -------------------- | --------------- |
+| `libs/sqlite` |                99,557 | 100,662 | +1,105 | 50,010 → 50,414      | 1.02 s → 1.00 s |
+| `libs/libsql` |                71,144 |  73,911 | +2,767 | 31,643 → 33,136      | 0.63 s → 0.76 s |
+
+`libs/sqlite` stays within the +2,500 slice budget. `libs/libsql` grows by 2,767, mostly from its five new test files and their imports of `@uncutsql/conformance` and core; a src-only measurement was not taken (a temporary tsconfig outside the package does not resolve `@types/node`).
+
+### DIA-13-6: executor profile seam
+
+[ADR 0017](adr-0017-libsql-target.md) slice 4 (Decision 5).
+
+- `libs/sqlite-driver` exports `sqliteExecutor(profile)`, `nodeSqliteProfile`, `sqliteInternalObjects` and the `SqliteProfile`, `SqliteConnection` and related types; `executor = sqliteExecutor(nodeSqliteProfile)`. No `DatabaseSync` remains in `index.ts` or `compact.ts`; `script.ts` is unchanged and is the default `runScriptBody`. Contract table: [development notes](../libs/sqlite-driver/DEVELOPMENT.md#profile-seam).
+- The minimal connection adds `inTransaction` to ADR 0017's `exec`/`all`/`get`/`run`/`close`, so transaction cleanup does not issue `ROLLBACK` after SQLite has already ended the transaction.
+- The 30 existing driver tests pass unchanged. `tests/profile.test.ts` (2 tests) runs apply, checkpoint and rollback, and a refused script, through a test-local profile with no authorizer or `sourceSQL` and a renamed dialect, which the default executor then refuses as a history mismatch.
+
+**Type cost** (`libs/sqlite-driver`, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run each): 73,954 → 74,263 instantiations (+309), check time 0.70 s → 0.69 s.
+
+### DIA-13-7: libSQL driver
+
+[ADR 0017](adr-0017-libsql-target.md) slice 5 (Decisions 5 and 7).
+
+- `@uncutsql/libsql-driver` exports `executor = sqliteExecutor(libsqlProfile)` (wrapped to refuse remote targets and to report `LibsqlExecutionError`), `applyMigrations`, `rollbackMigration` and `LibsqlExecutionError`. Profile, splitter and rules: [development notes](../libs/libsql-driver/DEVELOPMENT.md#profile).
+- The script runner splits with `sqlite3_complete`'s states over `skipSqliteTrivia`, classifies statements by keywords with `script.ts`'s rules and messages, and re-reads the history tip before `COMMIT`. The keyword check has no schema-qualified-name rule; `ATTACH` is refused, so only `main` and `temp` exist.
+- Two `libsql` 0.5.29 behaviors shaped the connector: object rows carry an enumerable `_metadata` field (rows are read `raw` and keyed by column), and `close()` keeps a connection with uncollected statements open with its locks (an open transaction is rolled back before closing).
+- Tests: 33 (24 native, skipped under `UNCUTSQL_LIBSQL=off`), including `migrationConformance("libSQL", …)` over SQLite's 9 schemas plus RANDOM ROWID and vector fixtures, and the rebuild acceptance on libSQL 0.9.30.
+
+**Type cost** (`libs/libsql-driver`, new package, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run): 76,167 instantiations.
+
+### DIA-13-8: CLI, demo and closure
+
+[ADR 0017](adr-0017-libsql-target.md) slice 6.
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/libsql` with `@uncutsql/libsql-driver` (7th entry); `plugins.test.ts` covers both prompts and that the CLI depends on no libSQL package or `libsql`. The CLI gains no code path.
+- **Coexistence.** `apps/demo/tests/coexistence.test.ts` imports `@uncutsql/libsql` after SQLite's baseline is taken; libSQL's subject is SQLite's 9 schemas plus a `RANDOM ROWID` and a vector fixture. SQLite's outputs stay byte-identical, interleaved with all six dialects in both orders, and the libSQL grammars are independent of SQLite's.
+- **Demo.** `apps/demo/tests/libsql.test.ts` (devDependencies `@uncutsql/libsql`, `@uncutsql/libsql-driver`; skipped under `UNCUTSQL_LIBSQL=off`) runs the CLI on a libSQL file in a temporary directory: `generate`, `apply`, the rebuild of `parent` (`NOT NULL` column) and of the vector-indexed `item` (`RANDOM ROWID`) with rows, the vector index and the cascading link kept, two `down` and an `up`, and `codegen` with `--check` (the `F32_BLOB(3)` column is `Uint8Array | null`). About 5 s.
+- **Closure greps** (2026-12-01):
+  - `rg -il 'libsql|turso' libs/sqlite libs/sqlite-driver --glob '!node_modules'` (covers `src/` and `tests/`): empty.
+  - `rg -i libsql libs/core/src`: empty.
+  - `rg -i 'libsql|turso' libs/cli/package.json`: empty.
+
+**Tests.** `libs/cli`: 54 passing. `apps/demo`: 74 passing.
