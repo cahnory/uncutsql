@@ -220,3 +220,15 @@ The view slice of [ADR 0020](adr/0020-mysql-index-types-and-view-characteristics
 - Native tests on MySQL 8.4.13 and MariaDB 12.3.4: the `view-characteristics.sql` fixture parses, formats and restores to equal catalogs (the snapshot now compares `SECURITY_TYPE` and `CHECK_OPTION`), and the live model equals the parsed one on both drivers. The migration pair case runs on both servers. A driver sequence (plain, `INVOKER` + `LOCAL`, `DEFINER` + bare check option) shows no drift after each step, and an out-of-band `ALTER VIEW` that resets the characteristics is reported as drift.
 
 Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
+
+## PGA-08-11-d — ANY, SOME and ALL comparisons
+
+`expr op ANY | SOME | ALL (…)` with `=`, `<>` (and `!=`), `<`, `<=`, `>` and `>=`.
+
+- AST: `QuantifiedComparison` (`expression`, `operator`, `quantifier`, `array`: any expression) and `QuantifiedSubquery` (`query` instead of `array`). The quantifier is kept as written: `SOME` is not normalized to `ANY`, so formatting is a fixed point (PostgreSQL itself prints `ANY`). The model stores expressions as source text, so the model is unchanged and has no `SOME`/`ANY` question; index predicates still compare by presence.
+- `(` followed by `SELECT`, `VALUES`, `WITH` or `TABLE` reads a query, otherwise an array expression (`ANY ((SELECT …))` is an array expression holding a scalar subquery). The form binds at the comparison level and ends with a token, so it may be followed by another operator; the encoder parenthesizes a quantified left operand (`(a = ANY (b)) = c`).
+- `QuantifiedSubquery` is a subquery node: accepted in view queries, rejected in CHECK, DEFAULT, generated columns and index expressions and predicates, naming the position.
+- Still rejected by name: `ANY`, `ALL` and `SOME` after other operators (`LIKE`, `ILIKE`, `+`, regular expressions) and without an operator.
+- Native: an index predicate `status = ANY (ARRAY[20, 30])` and views using `= ANY (ARRAY[…])`, `= SOME (SELECT …)` and `<> ALL (SELECT …)` apply on PostgreSQL and show no drift (`libs/postgresql-driver/tests/native.test.ts`).
+
+Corpus acceptance stays at 1 of 15 (6.7%): danbooru no longer reports `ANY, ALL and SOME` (the form left both rankings) but is blocked by other forms.

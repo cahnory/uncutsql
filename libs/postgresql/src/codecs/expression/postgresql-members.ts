@@ -32,6 +32,7 @@ import type {
   ExpressionForm,
   ExpressionMember,
   ExpressionMembers,
+  InfixContinuation,
   InfixMember,
 } from "./members.ts";
 import { binaryPrecedence, leftOperand, logicalPrecedence, precedence } from "./precedence.ts";
@@ -61,6 +62,10 @@ import type {
   NullLiteral,
   NumericLiteral,
   PatternExpression,
+  QuantifiedComparison,
+  QuantifiedOperator,
+  QuantifiedSubquery,
+  Quantifier,
   ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
@@ -112,7 +117,9 @@ const dot = punctuation(".");
 const doubleColon = punctuation("::");
 const star = operator("*");
 const words = {
+  all: keyword("ALL"),
   and: keyword("AND"),
+  any: keyword("ANY"),
   array: keyword("ARRAY"),
   as: keyword("AS"),
   asymmetric: keyword("ASYMMETRIC"),
@@ -143,6 +150,7 @@ const words = {
   over: keyword("OVER"),
   select: keyword("SELECT"),
   similar: keyword("SIMILAR"),
+  some: keyword("SOME"),
   symmetric: keyword("SYMMETRIC"),
   table: keyword("TABLE"),
   thenKeyword: keyword("THEN"),
@@ -278,6 +286,8 @@ export interface PostgresqlSubqueryMembers {
   readonly ArraySubquery: ExpressionMember<ArraySubquery, Expression>;
   readonly ExistsExpression: ExpressionMember<ExistsExpression, Expression>;
   readonly InSubquery: InfixMember<InSubquery, Expression>;
+  readonly QuantifiedComparison: InfixMember<QuantifiedComparison, Expression>;
+  readonly QuantifiedSubquery: InfixMember<QuantifiedSubquery, Expression>;
   readonly ScalarSubquery: ExpressionMember<ScalarSubquery, Expression>;
 }
 
@@ -372,6 +382,124 @@ export const postgresqlSubqueryMembers = (
       }),
     encode: unwritten,
   });
+  const atAboveComparison = context.at(precedence.comparison + 1);
+  const quantifiedOperators = ["<", "<=", "<>", "=", ">", ">=", "!="];
+  // Reads any binary operator token (an unsupported one is rejected here as it is by
+  // `BinaryExpression`); only a comparison can be quantified.
+  const quantifiedOperator = operatorOf([...Object.keys(binaryPrecedence), "!="]);
+  /**
+   * `op ANY | SOME | ALL (` after a left operand: an array expression, or a query when `query`
+   * says which of the two members reads it. It applies only once the parenthesis is read, so
+   * other uses of the operator are left to `BinaryExpression`.
+   */
+  const quantified = <Node extends QuantifiedComparison | QuantifiedSubquery>(
+    query: boolean,
+    build: (
+      left: Read<Expression>,
+      operator: QuantifiedOperator,
+      quantifier: Quantifier,
+      body: Read<Expression | Query>,
+    ) => Node,
+  ): InfixContinuation<Expression> => ({
+    match: (left) =>
+      Effect.gen(function* () {
+        const token = yield* attempt(quantifiedOperator, left.next);
+        if (token === undefined || !quantifiedOperators.includes(token.value)) {
+          return undefined;
+        }
+        const operator = {
+          ...token,
+          value: (token.value === "!=" ? "<>" : token.value) as QuantifiedOperator,
+        };
+        const found = yield* firstOf(
+          [
+            [words.any, "ANY"],
+            [words.some, "SOME"],
+            [words.all, "ALL"],
+          ],
+          operator.next,
+        );
+        const open = found && (yield* attempt(openParen, found.next));
+        if (found === undefined || open === undefined) {
+          return undefined;
+        }
+        if ((yield* startsQuery(open.next)) !== query) {
+          return undefined;
+        }
+        return {
+          binding: precedence.comparison,
+          operatorStart: yield* tokenStart(left.next),
+          postfix: true,
+          read: (start: Cursor) =>
+            Effect.gen(function* () {
+              const body: Read<Expression | Query> = query
+                ? yield* parenthesized(found.next)
+                : yield* Effect.gen(function* () {
+                    const inner = yield* expect(context.expression, open.next);
+                    const close = yield* expect(closeParen, inner.next);
+                    return read<Expression | Query>(inner.value, close.next, inner.nodes);
+                  });
+              const value = build(left, operator.value, found.value as Quantifier, body);
+              return built(value._tag, value as Expression, start, body.next, [
+                ...left.nodes,
+                ...body.nodes,
+              ]);
+            }),
+        };
+      }),
+  });
+  const encodeQuantified = (
+    value: QuantifiedComparison | QuantifiedSubquery,
+    operand: Effect.Effect<string, EncodeError>,
+  ) =>
+    Effect.gen(function* () {
+      if (!quantifiedOperators.includes(value.operator) || String(value.operator) === "!=") {
+        return yield* encodeError(`Unsupported quantified operator: ${String(value.operator)}`);
+      }
+      if (!["ALL", "ANY", "SOME"].includes(value.quantifier)) {
+        return yield* encodeError(`Unknown quantifier: ${String(value.quantifier)}`);
+      }
+      const left = yield* atAboveComparison.encode(value.expression);
+      return `${left} ${value.operator} ${value.quantifier} ${yield* operand}`;
+    });
+  const QuantifiedComparison: InfixMember<QuantifiedComparison, Expression> = {
+    bExpr: false,
+    continuation: quantified(
+      false,
+      (left, operator, quantifier, body) =>
+        ({
+          _tag: "QuantifiedComparison",
+          array: body.value as Expression,
+          expression: left.value,
+          operator,
+          quantifier,
+        }) satisfies QuantifiedComparison,
+    ),
+    decode: undefined,
+    encode: (value) =>
+      encodeQuantified(
+        value,
+        Effect.map(context.expression.encode(value.array), (sql) => `(${sql})`),
+      ),
+    precedence: precedence.comparison,
+  };
+  const QuantifiedSubquery: InfixMember<QuantifiedSubquery, Expression> = {
+    bExpr: false,
+    continuation: quantified(
+      true,
+      (left, operator, quantifier, body) =>
+        ({
+          _tag: "QuantifiedSubquery",
+          expression: left.value,
+          operator,
+          quantifier,
+          query: body.value as Query,
+        }) satisfies QuantifiedSubquery,
+    ),
+    decode: undefined,
+    encode: (value) => encodeQuantified(value, encodeQuery(value.query)),
+    precedence: precedence.comparison,
+  };
   return {
     ArraySubquery: primary("ArraySubquery", words.array, "ARRAY"),
     ExistsExpression: primary("ExistsExpression", words.exists, "EXISTS "),
@@ -415,6 +543,8 @@ export const postgresqlSubqueryMembers = (
         }),
       precedence: precedence.predicate,
     },
+    QuantifiedComparison,
+    QuantifiedSubquery,
     ScalarSubquery: primary("ScalarSubquery", undefined, ""),
   };
 };
@@ -1383,7 +1513,7 @@ export const postgresqlExpressionMembers = (
           name === "row"
             ? "a row constructor"
             : ["all", "any", "some"].includes(name)
-              ? "ANY, ALL and SOME"
+              ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
               : `the ${uppercaseAscii(name)}(…) syntax`;
         return yield* Effect.fail(parseError(cursor, unsupported(what), true));
       }),

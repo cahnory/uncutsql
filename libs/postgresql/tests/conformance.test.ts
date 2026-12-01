@@ -270,7 +270,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CASE WHEN a THEN 1 END",
       "NOT EXISTS (SELECT 1) AND a IN (SELECT b FROM t)",
     ],
-    rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1)"],
+    rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],

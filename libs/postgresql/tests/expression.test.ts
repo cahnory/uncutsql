@@ -365,6 +365,31 @@ test("subqueries read the grammar's query", () => {
   roundTrip("a IN ((SELECT 1))");
 });
 
+test("quantified comparisons round-trip and keep SOME as written", () => {
+  roundTrip("a = ANY (ARRAY[20, 30])");
+  roundTrip("a <> ALL (b)");
+  roundTrip("a < some (b)", "a < SOME (b)");
+  roundTrip("a != ANY (b)", "a <> ANY (b)");
+  roundTrip("a >= ALL (SELECT b FROM t)");
+  roundTrip("a = ANY (ARRAY[1]) AND b = SOME (SELECT 1)");
+  roundTrip("a + 1 = ANY (b)");
+  roundTrip("(a = b) = ANY (c)", "(a = b) = ANY (c)");
+  roundTrip("a = ANY ((SELECT b FROM t))");
+  roundTrip("a = ANY (b) = c", "(a = ANY (b)) = c");
+  assert.deepEqual(decode("a = ANY (b)"), {
+    _tag: "QuantifiedComparison",
+    array: column("b"),
+    expression: column("a"),
+    operator: "=",
+    quantifier: "ANY",
+  });
+  assert.equal(decode("a = some (SELECT 1)")._tag, "QuantifiedSubquery");
+  assert.equal(decode("a = ((SELECT 1))")._tag, "BinaryExpression");
+  assert.ok(
+    Result.isFailure(run(Effect.result(full.encode({ _tag: "QuantifiedComparison" } as never)))),
+  );
+});
+
 test("subqueries take their place in the precedence table", () => {
   // EXISTS and scalar subqueries are primary; IN (query) is a predicate.
   assert.deepEqual(decode("NOT EXISTS (SELECT 1)"), {
@@ -400,9 +425,8 @@ test("a malformed or unsupported subquery is a committed error", () => {
     ["(VALUES (1))", /VALUES/],
     ["1 + (WITH x AS (SELECT 1) SELECT 1)", /WITH/],
     ["a IN (TABLE t)", /TABLE/],
-    ["a = ANY (SELECT 1)", /ANY, ALL and SOME/],
-    ["a > ALL (SELECT 1)", /ANY, ALL and SOME/],
-    ["a = SOME (SELECT 1)", /ANY, ALL and SOME/],
+    ["a = ANY (SELECT 1", /\)/],
+    ["a = ANY (VALUES (1))", /VALUES/],
     ["EXISTS (SELECT 1 FROM (SELECT 1) x)", /derived table/],
     ["(SELECT 1 FROM LATERAL (SELECT 1) x)", /LATERAL/],
   ];
@@ -429,9 +453,10 @@ test("out-of-scope syntax is rejected", () => {
     ["ROW(1, 2)", /row constructor/],
     ["a[1]", /array subscript/],
     ["ARRAY[1][1]", /array subscript/],
-    ["a = ANY(b)", /ANY, ALL and SOME/],
-    ["a = ALL (b)", /ANY, ALL and SOME/],
-    ["a > some(b)", /ANY, ALL and SOME/],
+    ["ANY(b)", /ANY, ALL and SOME outside/],
+    ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
+    ["a + ALL (b)", /ANY, ALL and SOME outside/],
+    ["a = ANY b", /expression|\(/],
     ["a SIMILAR TO 'x'", /SIMILAR TO/],
     ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
     ["a ~ 'x'", /operator ~ is not supported/],

@@ -393,7 +393,10 @@ test("subqueries read in every expression position of a query", () => {
 test("derived tables and LATERAL stay rejected inside subqueries", () => {
   unsupported("SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
   assert.match(failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"), /LATERAL/);
-  unsupported("SELECT a FROM t WHERE a = ANY (SELECT 1)", "ANY, ALL and SOME");
+  assert.match(
+    failure("SELECT a FROM t WHERE a = ANY (SELECT 1 FROM (SELECT 1) x)"),
+    /derived table/,
+  );
 });
 
 test("query is a field of every grammar and reads alike in each", () => {

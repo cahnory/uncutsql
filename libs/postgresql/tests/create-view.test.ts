@@ -138,7 +138,10 @@ test("view queries read subqueries, as pg_get_viewdef writes them", () => {
     "CREATE VIEW v AS SELECT a FROM t WHERE NOT EXISTS (SELECT 1 FROM u) AND a NOT IN (SELECT b FROM w)",
   );
   unsupported("CREATE VIEW v AS SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
-  unsupported("CREATE VIEW v AS SELECT a FROM t WHERE a = ANY (SELECT 1)", "ANY, ALL and SOME");
+  roundTrip(
+    "create view v as select a from t where a = any (array[20, 30]) and a <> all (select b from u)",
+    "CREATE VIEW v AS SELECT a FROM t WHERE a = ANY (ARRAY[20, 30]) AND a <> ALL (SELECT b FROM u)",
+  );
 });
 
 test("subqueries outside views are committed errors naming the position", () => {
@@ -153,6 +156,8 @@ test("subqueries outside views are committed errors naming the position", () => 
     ],
     ["CREATE INDEX i ON t (((SELECT 1) + a))", "index expressions"],
     ["CREATE INDEX i ON t (a) WHERE a NOT IN (SELECT 1)", "index predicates"],
+    ["CREATE INDEX i ON t (a) WHERE a = ANY (SELECT 1)", "index predicates"],
+    ["CREATE TABLE t (a integer CHECK (a > ALL (SELECT 1)))", "CHECK constraints"],
   ] as const) {
     const result = run(Effect.result(schemaDocument.decode(source)));
     assert.ok(Result.isFailure(result), source);

@@ -43,7 +43,9 @@ To apply those migrations, also install
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
   only the parentheses that change the meaning. Expressions in view queries can use subqueries:
-  scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)` and `x [NOT] IN (SELECT …)`.
+  scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The
+  quantified form with an array, `x = ANY (ARRAY[…])`, works anywhere an expression does (`op` is
+  `=`, `<>`, `<`, `<=`, `>` or `>=`); `SOME` is kept as written.
   As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
   expressions and predicates, with a message naming the position. Derived tables in `FROM`
   (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
@@ -70,7 +72,7 @@ temporary or unlogged tables,
 index storage parameters `WITH (…)`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
-such as `ANY` / `ALL` (with a list or a subquery), aggregate `FILTER`, regular expressions and
+such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, regular expressions and
 JSON operators other than `->` and `->>`, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to

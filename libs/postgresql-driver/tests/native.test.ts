@@ -726,6 +726,18 @@ native("drift: INCLUDE matches its declaration in order, a changed list differs"
   }
 });
 
+native("drift: ANY and ALL in an index predicate and in views apply with none", async () => {
+  const text = `CREATE TABLE d (status integer, k integer);
+    CREATE TABLE ks (k integer);
+    CREATE INDEX d_status ON d (k) WHERE status = ANY (ARRAY[20, 30]);
+    CREATE VIEW d_any AS SELECT k FROM d WHERE status = ANY (ARRAY[20, 30]);
+    CREATE VIEW d_some AS SELECT k FROM d WHERE status = SOME (SELECT k FROM ks);
+    CREATE VIEW d_all AS SELECT k FROM d WHERE status <> ALL (SELECT k FROM ks)`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(Effect.runSync(diffDatabases(declared(text), model)).changes, []);
+});
+
 native(
   "drift: an explicit default operator class matches none, a changed class differs",
   async () => {

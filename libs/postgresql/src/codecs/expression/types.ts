@@ -224,6 +224,30 @@ export interface InSubquery {
   readonly query: Query;
 }
 
+/** The comparison operators a quantified comparison accepts (`!=` reads as `<>`). */
+export type QuantifiedOperator = "<" | "<=" | "<>" | "=" | ">" | ">=";
+
+/** `ANY`, `SOME` or `ALL`, as written: `SOME` is not normalized to `ANY`. */
+export type Quantifier = "ALL" | "ANY" | "SOME";
+
+/** `expr op ANY | SOME | ALL (array_expr)`. */
+export interface QuantifiedComparison {
+  readonly _tag: "QuantifiedComparison";
+  readonly array: Expression;
+  readonly expression: Expression;
+  readonly operator: QuantifiedOperator;
+  readonly quantifier: Quantifier;
+}
+
+/** `expr op ANY | SOME | ALL (query)`. */
+export interface QuantifiedSubquery {
+  readonly _tag: "QuantifiedSubquery";
+  readonly expression: Expression;
+  readonly operator: QuantifiedOperator;
+  readonly quantifier: Quantifier;
+  readonly query: Query;
+}
+
 /**
  * The tags of the nodes that read a query. PostgreSQL accepts them in view queries only: CHECK,
  * DEFAULT, generated columns and index expressions and predicates reject them.
@@ -232,6 +256,7 @@ export const subqueryTags: ReadonlySet<string> = new Set([
   "ArraySubquery",
   "ExistsExpression",
   "InSubquery",
+  "QuantifiedSubquery",
   "ScalarSubquery",
 ]);
 
@@ -258,6 +283,8 @@ export type Expression =
   | NullLiteral
   | NumericLiteral
   | PatternExpression
+  | QuantifiedComparison
+  | QuantifiedSubquery
   | ScalarSubquery
   | SqlValueFunction
   | StringLiteral

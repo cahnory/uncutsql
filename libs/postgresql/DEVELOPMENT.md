@@ -41,7 +41,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       only where the table requires them. `grammar.defaultExpression` is the `b_expr` that
       `DEFAULT` reads, so `1 NOT NULL` stops before `NOT NULL`, and its encoder parenthesizes
       predicates, boolean operators and `COLLATE`. Subqueries (until 10b), row constructors, subscripts,
-      `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators other than `->` and `->>` (10c),
+      `ANY`/`ALL`/`SOME` after operators other than comparisons (PGA-08-11-d adds the comparison form), `SIMILAR TO`, regex and JSON operators other than `->` and `->>` (10c),
       `ISNULL`/`NOTNULL`,
       `AT TIME ZONE`, `EXTRACT`-style syntax, `FILTER`/`OVER`/aggregate `ORDER BY` and parameters are
       rejected. `postgresqlGrammar()` assembles a frozen record of codecs.

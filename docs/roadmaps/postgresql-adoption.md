@@ -139,7 +139,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 - PGA-08 closure: corpus acceptance 1 of 15 (6.7%). Not closed; see [the milestone record](../postgresql-adoption.md#pga-08--expression-index-and-view-coverage-milestone).
 - [ ] Add the expression forms ranked by PGA-01, in particular: `::` casts, subqueries, `ANY`/`ALL`, `IS [NOT] DISTINCT FROM`, regular expressions, `LIKE`/`ILIKE`, JSON operators (`->`, `->>`, `@>`, `?`, `#>`) and array constructors.
-  - Remaining: `ANY`/`ALL` (a view query, 1 pg_dump schema).
+  - PGA-08-11-d done: `expr op ANY | SOME | ALL (array | subquery)` with the comparison operators parses and formats to a fixed point (`SOME` kept as written); the subquery form is view-only. Corpus acceptance stays at 1 of 15 (6.7%). See [the quantified comparison record](../postgresql-adoption.md#pga-08-11-d--any-some-and-all-comparisons).
   - PGA-08-8 done: `->` and `->>` are binary operators at the `||` level, left associative; the other JSON operators stay rejected. Corpus acceptance stays at 1 of 15. See [the JSON operator record](../postgresql-adoption.md#pga-08-8--json-operators---and--).
 - [ ] Indexes: `USING` (btree, hash, gin, gist, brin, and access methods from declared extensions), operator classes, `INCLUDE`, and storage parameters if the corpus needs them.
   - Remaining: the extension method and operator class ranked by the report wait for PGA-05.
