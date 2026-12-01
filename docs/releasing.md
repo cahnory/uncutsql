@@ -57,3 +57,7 @@ On npm: nothing in advance. The first release lists the trusted publishers to se
 ## If a release fails
 
 Fix the cause on `main`, then rerun the Release workflow. Versions already on npm are skipped, so a rerun publishes only what is missing.
+
+## Troubleshooting
+
+- **Release waits and there is no Review deployments button.** The `release` environment has **Prevent self-review** checked, and you started the run by merging the release pull request. In Settings → Environments → `release`, uncheck **Prevent self-review** (or add another reviewer), save, then open the waiting run: the button appears and the run can be approved without restarting it.
