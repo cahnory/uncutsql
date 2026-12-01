@@ -180,6 +180,11 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       table requires. AST change: `BinaryExpression.operator` includes `->` and `->>`. The other
       JSON operators keep their `operator … is not supported` message. Fixture:
       `valid/json-operators.sql`.
+- [x] 10e. Regular expression and JSON containment operators (PGA-08-12): `~ ~* !~ !~* @> ? #>`
+      join `binaryPrecedence` at level 7 (left associative, opaque). AST change:
+      `BinaryExpression.operator` includes them. Everything else (`#>>`, `<@`, `?|`, `?&`, `@?`,
+      `@@`, `#-`, prefix `~`) keeps the `operator … is not supported` message. Fixture:
+      `valid/regex-operators.sql`; migration pair `migrations/operator-changes`.
 - [x] 10d. Materialized views, syntax and model (PGA-08-9, ADR 0020 Decision 6):
       `CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]`.
       AST change: `CreateView` gains `materialized?: true`, `ifNotExists?: true` and

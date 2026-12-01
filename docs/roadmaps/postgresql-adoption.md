@@ -29,7 +29,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 | PGA-05 | PostgreSQL / driver            | PGA-02         | Extensions and extension-provided types                         | Medium–high     | Pending        |
 | PGA-06 | PostgreSQL / core              | PGA-01         | Functions                                                       | High            | Pending        |
 | PGA-07 | PostgreSQL / core              | PGA-06         | Triggers                                                        | Medium          | Pending        |
-| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | 🟡 In progress |
+| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | ✅ Done        |
 | PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | Pending        |
 | PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | Pending        |
 | PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | Pending        |
@@ -58,8 +58,8 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1 done
-    class P3,P8 active
+    class P1,P8 done
+    class P3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -141,8 +141,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### PGA-08 — Expression, index and view coverage
 
 - PGA-08 closure: corpus acceptance 1 of 15 (6.7%); see [the milestone record](../postgresql-adoption.md#pga-08--expression-index-and-view-coverage-milestone).
-- [ ] Add the expression forms ranked by PGA-01, in particular: `::` casts, subqueries, `ANY`/`ALL`, `IS [NOT] DISTINCT FROM`, regular expressions, `LIKE`/`ILIKE`, JSON operators (`->`, `->>`, `@>`, `?`, `#>`) and array constructors.
-  - Remaining: regular expression operators and JSON `@>`, `?`, `#>` stay rejected; no PGA task owns them.
+- [x] Add the expression forms ranked by PGA-01, in particular: `::` casts, subqueries, `ANY`/`ALL`, `IS [NOT] DISTINCT FROM`, regular expressions, `LIKE`/`ILIKE`, JSON operators (`->`, `->>`, `@>`, `?`, `#>`) and array constructors.
+  - PGA-08-12 done: `~`, `~*`, `!~`, `!~*`, `@>`, `?` and `#>` are binary operators at the `->` level; other operators stay rejected by name. Corpus acceptance stays at 1 of 15 (6.7%). See [the operator record](../postgresql-adoption.md#pga-08-12--regular-expression-and-json-containment-operators).
   - PGA-08-11-d done: `expr op ANY | SOME | ALL (array | subquery)` with the comparison operators parses and formats to a fixed point (`SOME` kept as written); the subquery form is view-only. Corpus acceptance stays at 1 of 15 (6.7%). See [the quantified comparison record](../postgresql-adoption.md#pga-08-11-d--any-some-and-all-comparisons).
   - PGA-08-8 done: `->` and `->>` are binary operators at the `||` level, left associative; the other JSON operators stay rejected. Corpus acceptance stays at 1 of 15. See [the JSON operator record](../postgresql-adoption.md#pga-08-8--json-operators---and--).
 - [x] Indexes: `USING` (btree, hash, gin, gist, brin, and access methods from declared extensions), operator classes, `INCLUDE`, and storage parameters if the corpus needs them.

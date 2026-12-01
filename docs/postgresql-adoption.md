@@ -246,6 +246,16 @@ Corpus acceptance stays at 1 of 15 (6.7%): danbooru no longer reports `ANY, ALL 
 
 Corpus acceptance stays at 1 of 15 (6.7%); `docs/postgresql-corpus-report.md` is unchanged.
 
+## PGA-08-12 — Regular expression and JSON containment operators
+
+`~`, `~*`, `!~`, `!~*`, `@>`, `?` and `#>` are binary operators at the other-operator level, with `||`, `->` and `->>`: left associative, kept opaque in the model, accepted wherever an expression is read (CHECK, DEFAULT, index terms, view queries). `#>>`, `<@`, `?|`, `?&`, `@?`, `@@`, `#-` and a prefix `~` stay rejected with `operator X is not supported`. The lexer already scanned `?` as an operator character with maximal munch, so only `binaryPrecedence` changed.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+The report did not change: no corpus schema was blocked by these operators.
+
+Native: `valid/regex-operators.sql` (CHECK, DEFAULT, expression indexes and a view using each operator) passes the native oracle and the formatting and model fidelity tests. The migration pair `operator-changes` changes `~` to `~*` in a CHECK and `@>` to `?` in a view, and applies and reverts on PostgreSQL.
+
 ## PGA-08 — Expression, index and view coverage (milestone)
 
 Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
@@ -259,7 +269,7 @@ Blockers left in the [report](postgresql-corpus-report.md):
 
 The report's `WITH` row (ddl, 3 schemas, 11 occurrences) counts top-level `WITH … UPDATE | DELETE` statements in harbor, hoppscotch and umami. They are data operations, out of scope.
 
-Not in the report, still rejected by name, and not assigned to any PGA task: regular expression operators (`~`, `~*`, `!~`, `!~*`) and the JSON operators `@>`, `?` and `#>`.
+The regular expression operators and the JSON operators `@>`, `?` and `#>`, which were not in the report, are accepted by [PGA-08-12](#pga-08-12--regular-expression-and-json-containment-operators).
 
 Covered by the slice records above: `ANY`, `SOME` and `ALL` (PGA-08-11-d), view `WITH` (PGA-08-11-e), subqueries, parenthesized joins, `->` and `->>`, access methods, built-in operator classes, `INCLUDE`, materialized views, and the MySQL and MariaDB consumers of the index and view maps (PGA-08-11-b and -c).
 

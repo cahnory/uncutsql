@@ -286,7 +286,37 @@ test("JSON operators -> and ->> bind at the other-operator level", () => {
     "(a -> b) + c",
   );
   // Other JSON operators stay rejected.
-  assert.match(failure("data @> '{}'").message, /operator @> is not supported/);
+  assert.match(failure("data <@ '{}'").message, /operator <@ is not supported/);
+});
+
+test("regular expression and JSON containment operators bind at the other-operator level", () => {
+  for (const operator of ["~", "~*", "!~", "!~*", "@>", "?", "#>"] as const) {
+    roundTrip(`a ${operator} 'x'`);
+    roundTrip(`a${operator}'x'`, `a ${operator} 'x'`);
+    assert.deepEqual(
+      decode(`a ${operator} 'x' = b`),
+      binary(
+        "=",
+        binary(operator, column("a"), { _tag: "StringLiteral", value: "x" }),
+        column("b"),
+      ),
+    );
+    // Left associative, with `||`.
+    assert.deepEqual(
+      decode(`a || b ${operator} 'x'`),
+      binary(operator, binary("||", column("a"), column("b")), {
+        _tag: "StringLiteral",
+        value: "x",
+      }),
+    );
+    assert.equal(
+      encode(binary(operator, column("a"), binary("||", column("b"), column("c")))),
+      `a ${operator} (b || c)`,
+    );
+  }
+  roundTrip("a ~ 'x' AND b !~* 'y' OR c @> d");
+  roundTrip("a #> '{k}' ? 'z'");
+  roundTrip("a ~ -1");
 });
 
 test("non-associative operators cannot follow one another", () => {
@@ -459,10 +489,12 @@ test("out-of-scope syntax is rejected", () => {
     ["a = ANY b", /expression|\(/],
     ["a SIMILAR TO 'x'", /SIMILAR TO/],
     ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
-    ["a ~ 'x'", /operator ~ is not supported/],
-    ["a !~* 'x'", /operator !~\* is not supported/],
-    ["a @> b", /operator @> is not supported/],
-    ["a ? 'k'", /operator \? is not supported/],
+    ["a <@ b", /operator <@ is not supported/],
+    ["a ?| b", /operator \?\| is not supported/],
+    ["a ?& b", /operator \?& is not supported/],
+    ["a @? b", /operator @\? is not supported/],
+    ["a @@ b", /operator @@ is not supported/],
+    ["a #- b", /operator #- is not supported/],
     ["a #>> '{k}'", /operator #>> is not supported/],
     ["a ISNULL", /ISNULL and NOTNULL/],
     ["a notnull", /ISNULL and NOTNULL/],
@@ -497,7 +529,7 @@ test("encoding rejects nodes outside the AST", () => {
     assert.ok(Result.isFailure(run(Effect.result(expression.encode(value as Expression)))));
   fails({ _tag: "SubqueryExpression" });
   fails(null);
-  fails({ _tag: "BinaryExpression", left: column("a"), operator: "~", right: column("b") });
+  fails({ _tag: "BinaryExpression", left: column("a"), operator: "<@", right: column("b") });
   fails({ _tag: "FunctionCall", arguments: [], distinct: true, name: "f" });
   fails({ _tag: "ConditionalExpression", arguments: [number("1")], function: "NULLIF" });
   fails({ _tag: "CaseExpression", branches: [] });
