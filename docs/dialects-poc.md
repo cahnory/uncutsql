@@ -2291,3 +2291,19 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 | `libs/generator-effect` |         50,961 | 17,585 |     0.35 s |
 
 `libs/typescript` adds 2,798 instantiations over DIA-14-25 (50,600).
+
+### DIA-14-27: mapper value mapping for composite domains
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 3 (Decision 6), in `libs/typescript/src/value-mapping.ts`. No dialect name in `libs/typescript/src`.
+
+- Every domain goes through one recursive `mapDomain`: a configured kind (`profile.valueType(identity, operation, kind)`) wins at any depth, then the built-in defaults: `list` → `array`, `struct` → `object` in field order, `map` → `array` of `{ key, value }` objects; nested elements add `null` when nullable. Each top-level domain of a kind is mapped and the members deduplicated with `Equal.equals`.
+- Unsupported nested kinds are listed as `kind at path` (`[]`, `.name` or `."a b"`, `{key}`, `{value}`), deduplicated in traversal order; top-level kinds stay bare, so a flat column's message is byte-identical.
+- Tests: `libs/typescript/tests/value-mapping.test.ts` (defaults at depth, conservative deduplication, per-operation `byKind` inside composites, composite `byKind` and column overrides, nested paths, top-level messages) and `apps/demo/tests/codegen-composite.test.ts` (mapper, Kysely and Effect generators on a hand-written semantic schema; `apps/demo` is the only package depending on all three).
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package           | Instantiations |  Types | Check time |
+| ----------------- | -------------: | -----: | ---------: |
+| `libs/typescript` |         53,926 | 19,554 |     0.36 s |
+
+`libs/typescript` adds 528 instantiations over DIA-14-26 (53,398).
