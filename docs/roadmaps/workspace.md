@@ -76,7 +76,7 @@ The [VS Code extension](../../apps/vscode/DEVELOPMENT.md) reports parser errors,
 
 The extension-host test exercises F12 on both names in `REFERENCES users(id)` in the [multipart demo](../../apps/demo/examples/multipart/schema/blog/posts.uncut.sql). It checks the closed target on disk, then moves the declaration in an unsaved buffer and verifies the new positions. It also checks Outline, syntax diagnostics and recovery after a correction.
 
-Use feedback from this milestone to decide whether to index references next. Revisit project-wide rename and completion inside views after assessing name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
+The [editor quick wins roadmap](editor.md) adds a project index, hover, project diagnostics, foreign key references and an optional safe rename, without dialect changes. Completion inside views waits for name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
 
 ## Project roadmaps
 
@@ -96,3 +96,4 @@ Initiatives that span several packages keep their milestones beside this file:
 
 - [Code generation](codegen.md)
 - [Multi-dialect support](dialects.md)
+- [Editor quick wins](editor.md)

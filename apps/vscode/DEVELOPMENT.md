@@ -41,4 +41,4 @@ Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with 
 
 ## Roadmap
 
-Use feedback on foreign key navigation to decide whether to index references. The editor-independent service in `@uncutsql/sqlite/language-service` can also support a future LSP server.
+The [editor quick wins roadmap](../../docs/roadmaps/editor.md) tracks the project index, hover, project diagnostics, foreign key references and safe rename. The editor-independent service in `@uncutsql/sqlite/language-service` can also support a future LSP server.
