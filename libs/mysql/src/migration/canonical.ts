@@ -12,10 +12,12 @@ import type {
 
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { inheritCharset, isCanonicalPair } from "../model/charsets.ts";
-import type { CharsetPair } from "../model/charsets.ts";
+import { inheritCharset } from "../model/charsets.ts";
+import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
 import { constraintNames, primaryKeyName, supportIndexes } from "./names.ts";
+import { mysqlLoweringRules } from "./profile.ts";
+import type { LoweringRules } from "./profile.ts";
 
 /*
  * The physical constraint set and the canonical model of ADR 0010 (Decision 1, "Physical
@@ -59,14 +61,18 @@ const noAction = "NO ACTION";
  * supportIndexes`. A foreign key's absent referential actions are `NO ACTION`, and its `index`
  * name is dropped: the supporting index carries it.
  */
-export const physicalTable = (table: DatabaseTable): PhysicalTable => {
+export const physicalTable = (table: DatabaseTable): PhysicalTable =>
+  physicalTableOf(mysqlLoweringRules, table);
+
+/** `physicalTable` under a lowering profile's derived names and key-part rule. */
+export const physicalTableOf = (rules: LoweringRules, table: DatabaseTable): PhysicalTable => {
   const constraints: Constraint[] = table.constraints
     .filter((item) => item.kind === "PrimaryKey")
     .map((item) => ({
       kind: "PrimaryKey",
       properties: { ...item.properties, name: primaryKeyName },
     }));
-  for (const { constraint, kind, name } of constraintNames(table)) {
+  for (const { constraint, kind, name } of constraintNames(table, rules.derivedNames)) {
     if (kind === "Check") {
       constraints.push({
         kind,
@@ -89,7 +95,10 @@ export const physicalTable = (table: DatabaseTable): PhysicalTable => {
     constraints: constraints.toSorted((left, right) =>
       byCodePoint(String(left.properties["name"]), String(right.properties["name"])),
     ),
-    indexes: [...(table.indexes ?? []), ...supportIndexes(table)].toSorted(byName),
+    indexes: [
+      ...(table.indexes ?? []),
+      ...supportIndexes(table, rules.model.usableKeyPart),
+    ].toSorted(byName),
   };
 };
 
@@ -104,14 +113,14 @@ export interface CharsetDefaults {
   readonly server: CharsetPair;
 }
 
-/** The canonical pair of a model's options, or `undefined`. */
-const pairOf = (options: unknown): CharsetPair | undefined => {
+/** The canonical pair of a model's options under a charset table, or `undefined`. */
+const pairUnder = (charsets: CharsetRules, options: unknown): CharsetPair | undefined => {
   if (!isRecord(options)) {
     return undefined;
   }
   const charset = options[charsetOption];
   const collation = options[collationOption];
-  return isCanonicalPair(charset, collation)
+  return charsets.isCanonicalPair(charset, collation)
     ? { charset: charset as string, collation: collation as string }
     : undefined;
 };
@@ -194,8 +203,12 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   ),
 });
 
-const canonicalTable = (table: DatabaseTable, pair: CharsetPair): DatabaseTable => {
-  const physical = physicalTable(table);
+const canonicalTable = (
+  rules: LoweringRules,
+  table: DatabaseTable,
+  pair: CharsetPair,
+): DatabaseTable => {
+  const physical = physicalTableOf(rules, table);
   const keyColumns = new Set(
     table.constraints
       .filter((item) => item.kind === "PrimaryKey")
@@ -252,7 +265,15 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
   defaults: CharsetDefaults,
+): DatabaseSchema => canonicalSchemaOf(mysqlLoweringRules, model, defaults);
+
+/** `canonicalDatabaseSchema` under a lowering profile's names and charset table. */
+export const canonicalSchemaOf = (
+  rules: LoweringRules,
+  model: DatabaseSchema,
+  defaults: CharsetDefaults,
 ): DatabaseSchema => {
+  const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
   const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
     .map((namespace) => ({
       ...namespace,
@@ -268,7 +289,7 @@ export const canonicalDatabaseSchema = (
       const pair =
         pairOf(table.options) ??
         (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
-      return canonicalTable(table, pair);
+      return canonicalTable(rules, table, pair);
     })
     .toSorted((left, right) => byIdentity(left.identity, right.identity));
   const views = (model.views ?? [])

@@ -41,6 +41,10 @@ export type {
 } from "./migration/plan.ts";
 export { canonicalDatabaseSchema, physicalTable } from "./migration/canonical.ts";
 export type { CharsetDefaults, PhysicalTable } from "./migration/canonical.ts";
+export { mysqlLowering } from "./migration/lowering.ts";
+export type { MysqlLowering, MysqlLoweringOverrides } from "./migration/lowering.ts";
+export { mysqlLoweringProfile } from "./migration/profile.ts";
+export type { DropTablesForm, LoweringProfile } from "./migration/profile.ts";
 export {
   checkName,
   constraintNames,
@@ -52,7 +56,13 @@ export {
   renamedConstraintName,
   supportIndexes,
 } from "./migration/names.ts";
-export type { DerivedNameIssue, NamedConstraint } from "./migration/names.ts";
+export type {
+  DerivedNameContext,
+  DerivedNameIssue,
+  DerivedNames,
+  NamedConstraint,
+  RenameRule,
+} from "./migration/names.ts";
 export type { CharsetPair } from "./model/charsets.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
 export type { CreateIndex } from "./codecs/create-index.ts";

@@ -111,8 +111,8 @@ Decision 10.
       statements. `UnsupportedAlteration` is gone, and the package exports `dialect`
       ([record](../../docs/dialects-poc.md#dia-10-18-constraints-drop-guards-and-the-dialect-record)).
 - [x] 5. DIA-10-30, closure (ADR 0010 slice 10): the four greps are empty (core has no `mysql`,
-      `charset` or `collation` token; `libs/mysql/src` imports no client; `libs/mysql` has no
-      `mariadb`; the CLI names no MySQL package), and the native suites pass
+      `charset` or `collation` token; `libs/mysql/src` imports no client; `libs/mysql` names no
+      derived dialect; the CLI names no MySQL package), and the native suites pass
       ([record](../../docs/dialects-poc.md#dia-10-30-closure)).
 
 Semantic resolution follows the slices of [ADR 0011](../../docs/adr-0011-mysql-semantic-resolution.md)
@@ -139,7 +139,8 @@ Decision 8.
       and Effect SQL models with the unchanged mapper and generators, and the four invariant-9
       proofs hold ([record](../../docs/dialects-poc.md#dia-10-23-codegen-demo-and-closure)).
 
-Family hooks follow the slices of [ADR 0012](../../docs/adr-0012-mariadb-target.md) Decision 8.
+Family hooks follow the slices of ADR 0012 (`docs/adr-0012-*.md`) Decision 8. This file names no
+derived dialect, so `rg -i` over `libs/mysql` for one finds nothing.
 
 - [x] 3. DIA-11-4, per-assembly trivia and tokens: the `trivia` hook of `mysqlGrammar`, below
       ([record](../../docs/dialects-poc.md#dia-11-4-per-assembly-trivia-and-tokens)).
@@ -149,6 +150,10 @@ Family hooks follow the slices of [ADR 0012](../../docs/adr-0012-mariadb-target.
 - [x] 5. DIA-11-9, model profile (slice 6, part 1): `mysqlModel(profile)` with the `charsets`,
       `constraintNameScope` and `usableKeyPart` fields, and server-neutral model messages, below
       ([record](../../docs/dialects-poc.md#dia-11-9-model-profile)).
+- [x] 6. DIA-11-11, lowering profile (slice 7, part 1): `mysqlLowering(profile)` with the
+      `derivedNames`, `renameRule`, `dropTables`, `scriptHeader` and `model` fields, and
+      server-neutral lowering messages, below
+      ([record](../../docs/dialects-poc.md#dia-11-11-lowering-profile)).
 
 ## Grammar hooks
 
@@ -319,8 +324,8 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
 
 Internal signatures: `tableModel` takes the `ModelRules` (the profile with its charset rules
 built); `toDataType`, `optionsPair`, `columnSyntax`, `tableSyntax` and `namespaceStatement` take
-optional `CharsetRules`, MySQL's by default (the semantic resolver and the lowering still use
-the default until their slices). `tests/model-hooks.test.ts` derives each field neutrally.
+optional `CharsetRules`, MySQL's by default (the semantic resolver still uses the default; the
+lowering passes its profile's, below). `tests/model-hooks.test.ts` derives each field neutrally.
 
 **Changed messages (DIA-11-9).** Model messages that name MySQL now name the subset or the
 server. The charset lists come from the table, so MySQL's wording is unchanged.
@@ -340,6 +345,62 @@ server. The charset lists come from the table, so MySQL's wording is unchanged.
 | `model/constraints.ts`               | … has a key part unsupported by MySQL                                         | … has a key part unsupported by the subset                                              |
 | `model/constraints.ts`               | … is unsupported by MySQL: it needs a key equal to its folded name, …         | … is unsupported by the subset: it needs a key equal to its folded name, …              |
 
+## Lowering profile
+
+`mysqlLowering(profile?)` (`src/migration/lowering.ts`) returns `{ lowerMigration,
+encodeMigration, canonicalDatabaseSchema }` under a `LoweringProfile`
+(`src/migration/profile.ts`, ADR 0012 Decision 4). Each field given replaces the one of
+`mysqlLoweringProfile`, and `model`'s fields replace those of `mysqlModelProfile`. The exported
+`lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` are `mysqlLowering()`'s, with
+unchanged signatures and behavior. Instances share no state.
+
+| Field          | Type                                                      | MySQL's value                                                       |
+| -------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
+| `derivedNames` | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal |
+| `renameRule`   | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`  |
+| `dropTables`   | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                               |
+| `scriptHeader` | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                    |
+| `model`        | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                 |
+
+- **`derivedNames`.** Called in model order (column checks, then table constraints) for each
+  `CHECK` or foreign key that declares no name. A `DerivedNameContext` holds `table`, the model
+  `constraint` (a foreign key's `index` property is its index name), `column` (the column's
+  spelling, for a column check), `ordinal` (from 1 among the unnamed ones of its kind),
+  `previous` (the earlier named constraints) and `taken(name)` (a declared name anywhere in the
+  table, or a name given before, folded). "The column name, else the lowest free
+  `CONSTRAINT_<n>`" and "the declared name, else `index`, else `<n>`" are each a few lines.
+  The names reach `constraintNames`, `physicalTable`, the plan's `CREATE TABLE` and `ADD`
+  elements, renumbering, `DerivedNameTooLong` and `DerivedNameCollision`.
+- **`renameRule`.** The name a live `CHECK` or foreign key has after `RENAME TABLE`;
+  `(name) => name` renames nothing, so a declared `<old>_chk_x` is kept and a derived name that
+  the rule leaves stale is recreated under the new one.
+- **`dropTables`.** `perTable` writes phase 5 as one `DropTables` statement per table, children
+  first, as `multiTable` orders its list.
+- **`model`.** Lowering refuses what `mysqlModel(model).fromDatabaseSchema` refuses, resolves
+  charset pairs with its table (`tableSyntax`, `columnSyntax`, `optionsPair`,
+  `namespaceStatement`), builds supporting indexes with its `usableKeyPart`, and reports
+  `DerivedNameCollision` per `constraintNameScope.scope`, ending `in <within>`.
+
+Internal signatures: `src/migration/alter.ts`'s `liveConstraints`, `constraintDiff`,
+`keysDroppedBy` and `alterActions` take the `LoweringRules` first; `lowerMigrationOf`,
+`encodeMigrationOf`, `canonicalSchemaOf` and `physicalTableOf` are the profile forms of the
+exports. `constraintNames`, `longDerivedNames` and `derivedNameCollisions` take optional
+`DerivedNames` (and a `ConstraintNameScope`), MySQL's by default. `tests/lowering-hooks.test.ts`
+derives each field neutrally.
+
+**Changed messages (DIA-11-11).** Lowering messages that name MySQL now name the subset or the
+server. The script header is the profile's and keeps MySQL's wording by default.
+
+| Where                  | Before                                                           | After                                                                      |
+| ---------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `lower.ts`, `alter.ts` | … has option x, which MySQL lowering does not support (only …)   | … has option x, which the subset's lowering does not support (only …)      |
+| `lower.ts`             | Database x … , which a MySQL migration cannot hold; remove it    | Database x … , which a migration of the subset cannot hold; remove it      |
+| `lower.ts`             | … cannot be migrated: triggers are outside the MySQL subset; …   | … cannot be migrated: triggers are outside the subset; …                   |
+| `alter.ts`             | … changes from x to y, which MySQL cannot alter in place …       | … changes from x to y, which the server cannot alter in place …            |
+| `alter.ts` (warning)   | … becomes AUTO_INCREMENT; MySQL replaces its 0 and NULL values … | … becomes AUTO_INCREMENT; the server replaces its 0 and NULL values …      |
+| `alter.ts` (warning)   | … is recreated as y, since MySQL cannot rename a constraint; …   | … is recreated as y, since the server cannot rename a constraint; …        |
+| `lower.ts` (collision) | … is another constraint's name in its database; …                | … is another constraint's name in `<within>`; … (`its database` for MySQL) |
+
 ## Dialect record
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
@@ -352,7 +413,7 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 An empty plan is `""`. Otherwise the script is:
 
 1. the line `-- MySQL commits each statement: a failed apply keeps the statements before it and
-   resumes at the failed one.`;
+   resumes at the failed one.` (a lowering profile's `scriptHeader` replaces it);
 2. one `-- WARNING: …` line per warning (`TableDataLoss`, `ColumnDataLoss`, `TypeConversion`,
    `RowsMayFail`, `AutoIncrementValues`, `ConstraintRecreated`);
 3. one statement per line, each ending with `;`.
@@ -365,7 +426,8 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
   row or a non-NULL value, before any other statement; the drop that follows removes it;
 - `CREATE DATABASE`, `ALTER DATABASE name CHARACTER SET = x COLLATE = y`, `DROP DATABASE`;
 - `DROP VIEW a, b` and `CREATE VIEW`;
-- `DROP TABLE a, b` (children first) and `RENAME TABLE a TO b, …`;
+- `DROP TABLE a, b` (children first; one `DROP TABLE` per table under `dropTables: "perTable"`)
+  and `RENAME TABLE a TO b, …`;
 - `CREATE TABLE` with every `CHECK` and foreign key named and every supporting index explicit;
 - `ALTER TABLE t …`, one per table and phase: `DROP FOREIGN KEY` (phase 4), `ADD CONSTRAINT …
   FOREIGN KEY` (phase 9), and otherwise `DROP CHECK`, `DROP INDEX`, `RENAME INDEX`,

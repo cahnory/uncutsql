@@ -29,8 +29,7 @@ import {
 } from "../model/identity.ts";
 import { foldKey } from "../model/names.ts";
 import { columnSyntax, optionsPair } from "../model/tables.ts";
-import { physicalTable } from "./canonical.ts";
-import { renamedConstraintName } from "./names.ts";
+import { physicalTableOf } from "./canonical.ts";
 import type {
   AlterAction,
   ColumnPosition,
@@ -38,6 +37,7 @@ import type {
   MigrationWarning,
   PlannedStatement,
 } from "./plan.ts";
+import type { LoweringRules } from "./profile.ts";
 
 /*
  * Table alterations of ADR 0010 Decision 1: renames, columns, indexes, charsets and the physical
@@ -142,8 +142,11 @@ const hasPair = (options: unknown): boolean =>
 const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
 
 /** A column definition without its checks, which the physical constraint set holds. */
-const definitionOf = (column: DatabaseColumn): Effect.Effect<ColumnDefinition, EncodeError> =>
-  Effect.map(columnSyntax(column), (definition) => ({
+const definitionOf = (
+  rules: LoweringRules,
+  column: DatabaseColumn,
+): Effect.Effect<ColumnDefinition, EncodeError> =>
+  Effect.map(columnSyntax(column, rules.model.charsets), (definition) => ({
     ...definition,
     attributes: definition.attributes.filter((attribute) => attribute._tag !== "Check"),
   }));
@@ -301,9 +304,10 @@ const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>)
  * The physical constraints of `before` as the server holds them after the migration's renames
  * (`after` is the same table in the `after` model): renamed columns in keys and `CHECK`
  * expressions, renamed referenced tables and columns, and `CHECK` and foreign-key names
- * rewritten by `RENAME TABLE` (ADR 0010 fact 6).
+ * rewritten by `RENAME TABLE` (the profile's rename rule; ADR 0010 fact 6 for MySQL).
  */
 export const liveConstraints = (
+  rules: LoweringRules,
   before: DatabaseTable,
   after: DatabaseTable,
   renames: Renames,
@@ -314,10 +318,10 @@ export const liveConstraints = (
   const expressionNames = new Map(
     [...own].map(([from, to]) => [from, afterNames.get(to) ?? to] as const),
   );
-  return physicalTable(before).constraints.map((item): LiveConstraint => {
+  return physicalTableOf(rules, before).constraints.map((item): LiveConstraint => {
     const properties = item.properties;
     const original = constraintName(item);
-    const name = renamedConstraintName(original, before.name, after.name);
+    const name = rules.renameRule(original, before.name, after.name);
     const live = (constraint: Constraint): LiveConstraint => ({
       constraint,
       name,
@@ -395,9 +399,13 @@ export interface ConstraintDiff {
  * a recreation: renumbered derived names, and names `RENAME TABLE` rewrote that `after` spells
  * otherwise (the naming invariant).
  */
-export const constraintDiff = (table: AlteredTable, renames: Renames): ConstraintDiff => {
-  const live = liveConstraints(table.before, table.after, renames);
-  const desired = physicalTable(table.after).constraints;
+export const constraintDiff = (
+  rules: LoweringRules,
+  table: AlteredTable,
+  renames: Renames,
+): ConstraintDiff => {
+  const live = liveConstraints(rules, table.before, table.after, renames);
+  const desired = physicalTableOf(rules, table.after).constraints;
   const renamed = new Set(
     table.changes.flatMap((change) => (change._tag === "ColumnRenamed" ? [change.before.key] : [])),
   );
@@ -438,6 +446,7 @@ const leadingColumns = (terms: readonly SchemaValue[]): readonly string[] => {
 
 /** The index diff of an altered table through the physical sets, with `before` columns renamed. */
 const indexDiff = (
+  rules: LoweringRules,
   table: AlteredTable,
 ): {
   readonly adds: readonly DatabaseIndex[];
@@ -449,11 +458,11 @@ const indexDiff = (
     isRecord(term) && typeof term["column"] === "string"
       ? ({ ...term, column: renamedTo.get(term["column"]) ?? term["column"] } as Properties)
       : term;
-  const live = physicalTable(table.before).indexes.map((index) => ({
+  const live = physicalTableOf(rules, table.before).indexes.map((index) => ({
     ...index,
     terms: index.terms.map(renameTerm),
   }));
-  const desired = physicalTable(table.after).indexes;
+  const desired = physicalTableOf(rules, table.after).indexes;
   const same = (left: DatabaseIndex, right: DatabaseIndex) =>
     left.unique === right.unique && schemaValueEqual(left.terms, right.terms);
   const liveNames = new Map(live.map((index) => [foldKey(index.name), index]));
@@ -497,11 +506,12 @@ const columnRenames = (table: AlteredTable): ReadonlyMap<string, string> =>
  * phase 9.
  */
 export const keysDroppedBy = (
+  rules: LoweringRules,
   table: AlteredTable,
   migrationRenames: Renames,
 ): readonly (readonly string[])[] => [
-  ...indexDiff(table).drops.map((index) => leadingColumns(index.terms)),
-  ...constraintDiff(table, migrationRenames)
+  ...indexDiff(rules, table).drops.map((index) => leadingColumns(index.terms)),
+  ...constraintDiff(rules, table, migrationRenames)
     .drops.filter((entry) => entry.constraint.kind === "PrimaryKey")
     .map((entry) => {
       const parts = entry.constraint.properties["parts"];
@@ -524,7 +534,7 @@ export const alterationDiagnostics = (table: AlteredTable): readonly MigrationDi
     for (const key of Object.keys(change.after ?? {}).filter((item) => !charsetKeys.has(item))) {
       diagnostics.push({
         code: "UnsupportedTableOption",
-        message: `Table ${label} has option ${key}, which MySQL lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
+        message: `Table ${label} has option ${key}, which the subset's lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
         table: identity,
       });
     }
@@ -560,7 +570,7 @@ export const alterationDiagnostics = (table: AlteredTable): readonly MigrationDi
       diagnostics.push({
         code: "UnsupportedGeneratedChange",
         column: column.key,
-        message: `Column ${column.name} of ${label} changes from ${describe(from)} to ${describe(to)}, which MySQL cannot alter in place (only STORED ↔ plain and expression changes); drop the column and add a new one`,
+        message: `Column ${column.name} of ${label} changes from ${describe(from)} to ${describe(to)}, which the server cannot alter in place (only STORED ↔ plain and expression changes); drop the column and add a new one`,
         table: identity,
       });
     }
@@ -631,6 +641,7 @@ export const alterationDiagnostics = (table: AlteredTable): readonly MigrationDi
  *   `CONVERT TO CHARACTER SET` is never written (ADR 0010 fact 9).
  */
 export const alterActions = (
+  rules: LoweringRules,
   table: AlteredTable,
   migrationRenames: Renames,
   rebuilt: ReadonlySet<string> = new Set(),
@@ -693,7 +704,7 @@ export const alterActions = (
       if (added.has(column.key)) {
         actions.push({
           _tag: "AddColumn",
-          column: yield* definitionOf(column),
+          column: yield* definitionOf(rules, column),
           position: position(index),
         });
         place(column.key, index);
@@ -714,8 +725,8 @@ export const alterActions = (
         place(column.key, index);
       }
       const at = moves ? { position: position(index) } : {};
-      const definition = yield* definitionOf(column);
-      const previous = { ...(yield* definitionOf(source)), name: column.name };
+      const definition = yield* definitionOf(rules, column);
+      const previous = { ...(yield* definitionOf(rules, source)), name: column.name };
       const changed = !schemaValueEqual(
         definition as unknown as SchemaValue,
         previous as unknown as SchemaValue,
@@ -764,13 +775,13 @@ export const alterActions = (
         warn(
           "AutoIncrementValues",
           column.name,
-          `Column ${column.name} of ${label} becomes AUTO_INCREMENT; MySQL replaces its 0 and NULL values with generated ones.`,
+          `Column ${column.name} of ${label} becomes AUTO_INCREMENT; the server replaces its 0 and NULL values with generated ones.`,
         );
       }
     }
 
     // Indexes, through the physical sets.
-    const indexes = indexDiff(table);
+    const indexes = indexDiff(rules, table);
     for (const index of indexes.drops) {
       actions.push({ _tag: "DropIndex", name: index.name });
     }
@@ -788,7 +799,7 @@ export const alterActions = (
         foldKey(index.name),
       ),
     );
-    for (const index of physicalTable(after).indexes) {
+    for (const index of physicalTableOf(rules, after).indexes) {
       const name = foldKey(index.name);
       if (rebuilt.has(name) && !touched.has(name)) {
         actions.push(
@@ -799,7 +810,7 @@ export const alterActions = (
     }
 
     // The primary key and CHECKs; foreign keys belong to phases 4 and 9.
-    const constraints = constraintDiff(table, migrationRenames);
+    const constraints = constraintDiff(rules, table, migrationRenames);
     for (const entry of constraints.drops) {
       if (entry.constraint.kind === "PrimaryKey") {
         actions.push({ _tag: "DropPrimaryKey" });
@@ -826,7 +837,7 @@ export const alterActions = (
     for (const { from, to } of constraints.recreated) {
       warnings.push({
         code: "ConstraintRecreated",
-        message: `${to.kind === "Check" ? "CHECK" : "Foreign key"} ${from.name} of ${label} is recreated as ${constraintName(to)}, since MySQL cannot rename a constraint; its rows are checked again.`,
+        message: `${to.kind === "Check" ? "CHECK" : "Foreign key"} ${from.name} of ${label} is recreated as ${constraintName(to)}, since the server cannot rename a constraint; its rows are checked again.`,
         table: identity,
       });
     }
@@ -834,8 +845,8 @@ export const alterActions = (
     // The default charset, never `CONVERT TO`: the inheriting columns are modified above.
     for (const change of changes) {
       if (change._tag === "TableOptionsChanged") {
-        const pair = yield* optionsPair(`Table ${label}`, change.after);
-        const previous = yield* optionsPair(`Table ${label}`, change.before);
+        const pair = yield* optionsPair(`Table ${label}`, change.after, rules.model.charsets);
+        const previous = yield* optionsPair(`Table ${label}`, change.before, rules.model.charsets);
         if (
           pair !== undefined &&
           (pair.charset !== previous?.charset || pair.collation !== previous.collation)

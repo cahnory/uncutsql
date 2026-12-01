@@ -627,7 +627,7 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
       "CREATE TABLE t (a INT AUTO_INCREMENT PRIMARY KEY)",
     ),
     [
-      "-- WARNING: Column a of t becomes AUTO_INCREMENT; MySQL replaces its 0 and NULL values with generated ones.",
+      "-- WARNING: Column a of t becomes AUTO_INCREMENT; the server replaces its 0 and NULL values with generated ones.",
     ],
   );
   // Widening needs no warning, nor does a new NOT NULL column without a default.
@@ -756,7 +756,7 @@ test("table renames keep foreign keys that follow the server's renames, and recr
       .split("\n")
       .slice(1),
     [
-      "-- WARNING: CHECK q_chk_named of q is recreated as p_chk_named, since MySQL cannot rename a constraint; its rows are checked again.",
+      "-- WARNING: CHECK q_chk_named of q is recreated as p_chk_named, since the server cannot rename a constraint; its rows are checked again.",
       "RENAME TABLE p TO q;",
       "ALTER TABLE q DROP CHECK q_chk_named, ADD CONSTRAINT p_chk_named CHECK (id < 9);",
     ],
@@ -823,8 +823,8 @@ test("renumbered CHECKs and foreign keys are recreated with ConstraintRecreated"
   assert.deepEqual(
     text.split("\n").filter((line) => line.startsWith("-- WARNING:")),
     [
-      "-- WARNING: CHECK t_chk_2 of t is recreated as t_chk_1, since MySQL cannot rename a constraint; its rows are checked again.",
-      "-- WARNING: Foreign key t_ibfk_2 of t is recreated as t_ibfk_1, since MySQL cannot rename a constraint; its rows are checked again.",
+      "-- WARNING: CHECK t_chk_2 of t is recreated as t_chk_1, since the server cannot rename a constraint; its rows are checked again.",
+      "-- WARNING: Foreign key t_ibfk_2 of t is recreated as t_ibfk_1, since the server cannot rename a constraint; its rows are checked again.",
     ],
   );
   // Phase 4 drops both foreign keys, phase 7 the checks and the unneeded index, phase 9 adds.

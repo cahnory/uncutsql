@@ -75,6 +75,8 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "lowerMigration",
     "maxNameLength",
     "mysqlGrammar",
+    "mysqlLowering",
+    "mysqlLoweringProfile",
     "mysqlModel",
     "mysqlModelProfile",
     "physicalTable",

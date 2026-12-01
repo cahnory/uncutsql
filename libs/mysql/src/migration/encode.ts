@@ -5,6 +5,8 @@ import type { TableIdentity } from "@uncutsql/core";
 
 import { grammar } from "../grammar.ts";
 import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
+import { mysqlLoweringRules, mysqlScriptHeader } from "./profile.ts";
+import type { LoweringRules } from "./profile.ts";
 
 /*
  * The script of ADR 0010 Decision 3: a fixed first comment line, `-- WARNING:` lines, then one
@@ -13,9 +15,8 @@ import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
  * `SET`, `USE`, `LOCK`, `DELIMITER`, version comments or hints.
  */
 
-/** The first line of every nonempty script. */
-export const scriptHeader =
-  "-- MySQL commits each statement: a failed apply keeps the statements before it and resumes at the failed one.";
+/** The first line of every nonempty MySQL script; a lowering profile gives its own. */
+export const scriptHeader = mysqlScriptHeader;
 
 const name = (value: string) => grammar.identifier.encode(value);
 
@@ -166,6 +167,13 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
  * `-- WARNING:` lines, then one statement per line, each ending with `;`.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+  encodeMigrationOf(mysqlLoweringRules, plan);
+
+/** `encodeMigration` under a lowering profile, which gives the first line. */
+export const encodeMigrationOf = (
+  rules: LoweringRules,
+  plan: MigrationPlan,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (!plan.statements.length) {
       return "";
@@ -178,7 +186,9 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
-    return [scriptHeader, ...warnings, ...statements.map((statement) => `${statement};`)].join(
-      "\n",
-    );
+    return [
+      rules.scriptHeader,
+      ...warnings,
+      ...statements.map((statement) => `${statement};`),
+    ].join("\n");
   });

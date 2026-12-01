@@ -24,7 +24,6 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { fromDatabaseSchema } from "../database.ts";
 import { indexSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
@@ -62,6 +61,8 @@ import type {
   MigrationWarning,
   PlannedStatement,
 } from "./plan.ts";
+import { mysqlLoweringRules } from "./profile.ts";
+import type { LoweringRules } from "./profile.ts";
 
 /*
  * Lowering of ADR 0010 Decisions 1, 2 and 4: drop guards, databases, whole tables, views, table
@@ -113,10 +114,13 @@ const incompatibleTypes = (left: unknown, right: unknown): boolean => {
 };
 
 /** `IncompatibleForeignKey` for every foreign key of the `after` model. */
-const foreignKeyDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
+const foreignKeyDiagnostics = (
+  rules: LoweringRules,
+  model: DatabaseSchema,
+): readonly MigrationDiagnostic[] => {
   const tables = new Map(model.tables.map((table) => [tableKey(table.identity), table]));
   return model.tables.flatMap((table) =>
-    constraintNames(table).flatMap(({ constraint, kind, name }) => {
+    constraintNames(table, rules.derivedNames).flatMap(({ constraint, kind, name }) => {
       const target = tables.get(tableKey(foreignKeyTarget(constraint)));
       const columns = constraint.properties["columns"];
       const referenced = constraint.properties["referencedColumns"];
@@ -183,7 +187,7 @@ const namespaceDiagnostics = (namespace: DatabaseNamespace): readonly MigrationD
   ];
   return reasons.map((reason) => ({
     code: "UnsupportedNamespace",
-    message: `Database ${name} ${reason}, which a MySQL migration cannot hold; remove it`,
+    message: `Database ${name} ${reason}, which a migration of the subset cannot hold; remove it`,
     table: databaseOf(name),
   }));
 };
@@ -217,7 +221,7 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
       return [
         {
           code: "UnsupportedTrigger",
-          message: `Trigger ${relationLabel(trigger.identity)} cannot be migrated: triggers are outside the MySQL subset; remove the trigger`,
+          message: `Trigger ${relationLabel(trigger.identity)} cannot be migrated: triggers are outside the subset; remove the trigger`,
           table: trigger.identity,
         },
       ];
@@ -225,7 +229,7 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
     case "CreateTable":
       return unknownOptions(procedure.table.options).map((key) => ({
         code: "UnsupportedTableOption",
-        message: `Table ${relationLabel(procedure.table.identity)} has option ${key}, which MySQL lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
+        message: `Table ${relationLabel(procedure.table.identity)} has option ${key}, which the subset's lowering does not support (only ${charsetOption} and ${collationOption}); remove the option`,
         table: procedure.table.identity,
       }));
     default:
@@ -234,7 +238,10 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
 };
 
 /** The `ReservedName` diagnostics of a model. */
-const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
+const reservedNames = (
+  rules: LoweringRules,
+  model: DatabaseSchema,
+): readonly MigrationDiagnostic[] => {
   const diagnostics: MigrationDiagnostic[] = [];
   const check = (table: TableIdentity, kind: string, name: string, column?: string) => {
     if (name.startsWith(reservedPrefix)) {
@@ -262,7 +269,7 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
         check(table.identity, "Index", item.properties["index"]);
       }
     }
-    for (const item of constraintNames(table)) {
+    for (const item of constraintNames(table, rules.derivedNames)) {
       if (!item.derived) {
         check(table.identity, "Constraint", item.name);
       }
@@ -372,15 +379,16 @@ const foreignKeyOrder = (
  * phase 9 adds. The indexes carry the names, so a foreign key's index name is not written.
  */
 const createTableSyntax = (
+  rules: LoweringRules,
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   deferred: ReadonlySet<Constraint>,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
-    const base = yield* tableSyntax(table, declared);
+    const base = yield* tableSyntax(table, declared, rules.model.charsets);
     const label = relationLabel(table.identity);
     const elements = base.elements as readonly TableElement[];
-    const names = constraintNames(table);
+    const names = constraintNames(table, rules.derivedNames);
     const nameOf = new Map(names.map((item) => [item.constraint, item.name]));
     const columns = elements.flatMap((element): ColumnDefinition[] =>
       element._tag === "ColumnDefinition"
@@ -419,8 +427,9 @@ const createTableSyntax = (
       }
       return element._tag === "Check" ? [{ ...element, constraint: nameOf.get(item)! }] : [];
     });
-    const support = yield* Effect.forEach(supportIndexes(table), (index) =>
-      indexSyntax(label, index),
+    const support = yield* Effect.forEach(
+      supportIndexes(table, rules.model.usableKeyPart),
+      (index) => indexSyntax(label, index),
     );
     return {
       ...base,
@@ -439,12 +448,13 @@ const createTableSyntax = (
 
 /** A foreign key of a table as a named `ADD FOREIGN KEY` element. */
 const foreignKeySyntax = (
+  rules: LoweringRules,
   table: DatabaseTable,
   item: Constraint,
   declared: ReadonlySet<string>,
 ): Effect.Effect<ForeignKeyElement, EncodeError> =>
   Effect.gen(function* () {
-    const syntax = yield* createTableSyntax(table, declared, new Set());
+    const syntax = yield* createTableSyntax(rules, table, declared, new Set());
     const position = foreignKeysOf(table).indexOf(item);
     const element = syntax.elements.filter((entry) => entry._tag === "ForeignKey")[position]!;
     return element as ForeignKeyElement;
@@ -462,6 +472,15 @@ const emptyBaseline = (model: DatabaseSchema): DatabaseSchema =>
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  */
 export const lowerMigration = (
+  migration: DatabaseMigration,
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
+  lowerMigrationOf(mysqlLoweringRules, migration, before, after);
+
+/** `lowerMigration` under a lowering profile. */
+export const lowerMigrationOf = (
+  rules: LoweringRules,
   migration: DatabaseMigration,
   before: DatabaseSchema,
   after: DatabaseSchema,
@@ -486,8 +505,8 @@ export const lowerMigration = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
-      ...reservedNames(after),
-      ...foreignKeyDiagnostics(after),
+      ...reservedNames(rules, after),
+      ...foreignKeyDiagnostics(rules, after),
     ];
     // A surviving foreign key cannot reference a dropped table.
     for (const table of after.tables) {
@@ -508,19 +527,22 @@ export const lowerMigration = (
     }
     // Lowering refuses exactly what materialization refuses. Core's default baseline
     // `{ tables: [] }` is the empty database (ADR 0010 Decision 6).
-    yield* fromDatabaseSchema(emptyBaseline(before));
-    yield* fromDatabaseSchema(emptyBaseline(after));
+    yield* rules.fromDatabaseSchema(emptyBaseline(before));
+    yield* rules.fromDatabaseSchema(emptyBaseline(after));
+    const nameScope = rules.model.constraintNameScope;
     const derived: MigrationDiagnostic[] = [
-      ...longDerivedNames(after).map((issue): MigrationDiagnostic => ({
+      ...longDerivedNames(after, rules.derivedNames).map((issue): MigrationDiagnostic => ({
         code: "DerivedNameTooLong",
         message: `The derived ${issue.kind === "Check" ? "CHECK" : "foreign-key"} name ${issue.name} of ${relationLabel(issue.table)} exceeds ${maxNameLength} characters; name the constraint with CONSTRAINT name`,
         table: issue.table,
       })),
-      ...derivedNameCollisions(after).map((issue): MigrationDiagnostic => ({
-        code: "DerivedNameCollision",
-        message: `The derived ${issue.kind === "Check" ? "CHECK" : "foreign-key"} name ${issue.name} of ${relationLabel(issue.table)} is another constraint's name in its database; name the constraint with CONSTRAINT name`,
-        table: issue.table,
-      })),
+      ...derivedNameCollisions(after, rules.derivedNames, nameScope).map(
+        (issue): MigrationDiagnostic => ({
+          code: "DerivedNameCollision",
+          message: `The derived ${issue.kind === "Check" ? "CHECK" : "foreign-key"} name ${issue.name} of ${relationLabel(issue.table)} is another constraint's name in ${nameScope.within}; name the constraint with CONSTRAINT name`,
+          table: issue.table,
+        }),
+      ),
     ];
     if (derived.length) {
       return yield* fail(derived);
@@ -546,12 +568,13 @@ export const lowerMigration = (
       if (procedure._tag === "CreateNamespace") {
         statements.push({
           _tag: "CreateDatabase",
-          definition: yield* namespaceStatement(procedure.namespace),
+          definition: yield* namespaceStatement(procedure.namespace, rules.model.charsets),
         });
       } else if (procedure._tag === "AlterNamespace") {
         const pair = yield* optionsPair(
           `Database ${procedure.after.name}`,
           procedure.after.options,
+          rules.model.charsets,
         );
         statements.push({ _tag: "AlterDatabase", name: procedure.after.name, ...pair! });
       }
@@ -661,7 +684,7 @@ export const lowerMigration = (
           ),
         ),
       );
-      keysDropped.set(key, keysDroppedBy(table, renames));
+      keysDropped.set(key, keysDroppedBy(rules, table, renames));
     }
     for (const table of before.tables) {
       const beforeKey = tableKey(table.identity);
@@ -674,7 +697,8 @@ export const lowerMigration = (
         continue;
       }
       const afterKey = tableKey(target.identity);
-      const diff = alteration === undefined ? undefined : constraintDiff(alteration, renames);
+      const diff =
+        alteration === undefined ? undefined : constraintDiff(rules, alteration, renames);
       const changed = new Set<string>();
       for (const entry of diff?.drops ?? []) {
         if (entry.constraint.kind === "ForeignKey") {
@@ -687,7 +711,7 @@ export const lowerMigration = (
           addForeignKey(target.identity, constraintName(item));
         }
       }
-      for (const entry of liveConstraints(table, target, renames)) {
+      for (const entry of liveConstraints(rules, table, target, renames)) {
         const item = entry.constraint;
         if (item.kind !== "ForeignKey" || changed.has(foldKey(entry.name))) {
           continue;
@@ -715,7 +739,7 @@ export const lowerMigration = (
     for (const [table, item] of drops.cyclic) {
       dropForeignKey(
         table.identity,
-        constraintNames(table).find((entry) => entry.constraint === item)!.name,
+        constraintNames(table, rules.derivedNames).find((entry) => entry.constraint === item)!.name,
       );
     }
     for (const table of before.tables) {
@@ -729,10 +753,17 @@ export const lowerMigration = (
       }
     }
 
-    // Phase 5: drop tables, children first.
+    // Phase 5: drop tables, children first, in one statement or one per table (the profile's
+    // `dropTables` form).
     if (droppedTables.length) {
       const tables = drops.ordered.toReversed().map((table) => table.identity);
-      statements.push({ _tag: "DropTables", tables });
+      if (rules.dropTables === "perTable") {
+        statements.push(
+          ...tables.map((table): PlannedStatement => ({ _tag: "DropTables", tables: [table] })),
+        );
+      } else {
+        statements.push({ _tag: "DropTables", tables });
+      }
       for (const table of tables) {
         warnings.push({
           code: "TableDataLoss",
@@ -758,15 +789,16 @@ export const lowerMigration = (
     for (const table of after.tables) {
       const key = tableKey(table.identity);
       const added = foreignKeyAdds.get(key) ?? new Set<string>();
-      const keyColumns = constraintNames(table).flatMap(({ constraint, kind, name }) =>
-        kind === "ForeignKey" &&
-        added.has(foldKey(name)) &&
-        Array.isArray(constraint.properties["columns"])
-          ? [constraint.properties["columns"].map(String)]
-          : [],
+      const keyColumns = constraintNames(table, rules.derivedNames).flatMap(
+        ({ constraint, kind, name }) =>
+          kind === "ForeignKey" &&
+          added.has(foldKey(name)) &&
+          Array.isArray(constraint.properties["columns"])
+            ? [constraint.properties["columns"].map(String)]
+            : [],
       );
       const rebuilt = new Set(
-        supportIndexes(table)
+        supportIndexes(table, rules.model.usableKeyPart)
           .filter((index) => {
             const columns = index.terms.map((term) =>
               isRecord(term) ? String(term["column"]) : "",
@@ -782,7 +814,7 @@ export const lowerMigration = (
           ? { after: table, before: source, changes: [] }
           : undefined);
       if (alteration !== undefined) {
-        const result = yield* alterActions(alteration, renames, rebuilt);
+        const result = yield* alterActions(rules, alteration, renames, rebuilt);
         const statement = alterStatement(table.identity, result.actions);
         if (statement !== undefined) {
           statements.push(statement);
@@ -805,7 +837,7 @@ export const lowerMigration = (
     for (const table of creates.ordered) {
       statements.push({
         _tag: "CreateTable",
-        definition: yield* createTableSyntax(table, declared, deferred),
+        definition: yield* createTableSyntax(rules, table, declared, deferred),
       });
     }
 
@@ -814,7 +846,9 @@ export const lowerMigration = (
     const surviving = after.tables.filter((table) => !createdKeys.has(tableKey(table.identity)));
     for (const table of [...creates.ordered, ...surviving]) {
       const added = foreignKeyAdds.get(tableKey(table.identity)) ?? new Set<string>();
-      const names = new Map(constraintNames(table).map((item) => [item.constraint, item.name]));
+      const names = new Map(
+        constraintNames(table, rules.derivedNames).map((item) => [item.constraint, item.name]),
+      );
       const items = foreignKeysOf(table).filter(
         (item) => deferred.has(item) || added.has(foldKey(names.get(item)!)),
       );
@@ -822,7 +856,7 @@ export const lowerMigration = (
         statements.push({
           _tag: "AlterTable",
           actions: yield* Effect.forEach(items, (item) =>
-            Effect.map(foreignKeySyntax(table, item, declared), (element) => ({
+            Effect.map(foreignKeySyntax(rules, table, item, declared), (element) => ({
               _tag: "AddForeignKey" as const,
               element,
             })),

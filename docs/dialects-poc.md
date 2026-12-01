@@ -1552,6 +1552,31 @@ The increase comes from the new source and its tests, which build the grammar th
 | -------------- | -----: | -----: | ------------- | -----: | ---------: |
 | `libs/mariadb` | 62,488 | 63,198 | +710 (+1.1 %) | 36,465 |     0.84 s |
 
+### DIA-11-11: lowering profile
+
+**Files.** `libs/mysql/src/migration/profile.ts` and `lowering.ts` (new), `names.ts`, `canonical.ts`, `alter.ts`, `lower.ts`, `encode.ts`, `src/index.ts`; `tests/lowering-hooks.test.ts` (new), with reworded messages in `tests/migration.test.ts` and four fixture scripts (`renumbering` up and down, `rename-derived`, `change-column`), and the export list in `tests/package.test.ts`. Fields, internal signatures and changed messages are in [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#lowering-profile).
+
+**Shape.** This is the `libs/mysql` half of ADR 0012 slice 7 (rows 22, 25 and 31 after P12, P14 and P16). `mysqlLowering(profile?)` merges the given fields over `mysqlLoweringProfile` (and `model` over `mysqlModelProfile`), builds the rules once, and returns closures over `lowerMigrationOf`, `encodeMigrationOf` and `canonicalSchemaOf`; the exports are `mysqlLowering()`'s.
+
+- `derivedNames` is two functions of a context (`table`, `constraint`, `column`, `ordinal`, `previous`, `taken`) rather than name templates: P12's "lowest free `CONSTRAINT_<n>`" needs the taken names, and P13's foreign-key rule needs the `index` name.
+- `renameRule` is a function of `(name, from, to)`; P14's server is `(name) => name`.
+- `dropTables` is the statement form, `"multiTable"` or `"perTable"` (P16), not a server flag.
+- `scriptHeader` is a profile field: MySQL's header stays exact, and a derived target names its own server.
+- `model` carries the DIA-11-9 profile: lowering's `fromDatabaseSchema` refusals, charset resolution, supporting indexes and the collision scope follow it.
+
+**Propagation test.** `tests/lowering-hooks.test.ts` has seven tests: `mysqlLowering()` and `mysqlLowering(mysqlLoweringProfile)` give the exports' plans, scripts and canonical names on three pairs; a made-up scheme (column name, lowest free `ck<n>`, index name, `fk_<table>_<n>`) changes the plan, script and canonical names, and dropping a column check renumbers nothing; a no-op rename rule removes MySQL's recreation of a declared `p_chk_named` and adds one for a derived `p_chk_1`; `perTable` splits `DROP TABLE c, p` into two statements in the same order; a header field replaces the first line and an empty plan stays `""`; a `DESC`-covering `model.usableKeyPart` removes a supporting index from the canonical model and the `CREATE TABLE`; derived and default instances alternate with stable results.
+
+**Commands.** `UNCUTSQL_MYSQL=off pnpm -C libs/mysql check:test`: 439 tests pass (432 plus 7 new), 165 native skipped. `tsc --noEmit` passes for `libs/mysql`, `libs/mysql-driver` and `libs/mariadb`; `oxlint` and `oxfmt` are clean on the changed files. `rg -i mariadb libs/mysql` is empty (two pre-existing mentions in `DEVELOPMENT.md` were reworded).
+
+**Type cost.** Same command as DIA-11-9; single runs.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql`   | 73,703 | 74,221 | +518 (+0.7 %) | 48,635 |     0.98 s |
+| `libs/mariadb` | 63,198 | 63,528 | +330 (+0.5 %) |      — |          — |
+
+`libs/mariadb` is unchanged; its increase comes from `@uncutsql/mysql`'s new exported types. No "excessively deep" or "possibly infinite" error was reported.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
