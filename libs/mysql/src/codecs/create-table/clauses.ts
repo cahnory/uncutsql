@@ -3,15 +3,13 @@ import { Effect } from "effect";
 import { make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
-import { attempt, encodeError, expect, rejectAt } from "../expression/members.ts";
-import { keyword, operator, punctuation } from "../lexical.ts";
+import { attempt, encodeError, expect } from "../expression/members.ts";
 import type { MysqlNames } from "../lexical.ts";
-import { charsetName, integer } from "../type-name.ts";
 
 /*
- * Clauses shared by CREATE DATABASE, CREATE TABLE and its elements. Every codec here is built
- * once, by the assembly or at module load, and holds no mutable state: a `Reader` lives for one
- * decode call only.
+ * Token-free clause helpers shared by CREATE DATABASE, CREATE TABLE, its elements and queries.
+ * The clauses built from tokens are fields of the assembly's syntax record (`syntax.ts`). Nothing
+ * here holds mutable state: a `Reader` lives for one decode call only.
  */
 
 /** The cursor and source nodes of one decode call. */
@@ -61,19 +59,6 @@ export const outOfScope = (codec: Codec<void>, what: string): RejectedForm => [
   unsupported(what),
 ];
 
-/** A committed rejection when one of `forms` starts at the reader. */
-export const rejectForms = (
-  state: Reader,
-  forms: readonly RejectedForm[],
-): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const [codec, expected] of forms) {
-      if (yield* peek(state, codec)) {
-        return yield* rejectAt(state.cursor, expected);
-      }
-    }
-  });
-
 /** Tokens read in sequence; a partial match fails uncommitted and reads nothing. */
 export const sequence = (text: string, parts: readonly Codec<void>[]): Codec<void> =>
   make<void>({
@@ -89,9 +74,6 @@ export const sequence = (text: string, parts: readonly Codec<void>[]): Codec<voi
       }),
     encode: () => Effect.succeed(text),
   });
-
-/** Keywords read in sequence; a partial match fails uncommitted and reads nothing. */
-export const phrase = (text: string): Codec<void> => sequence(text, text.split(" ").map(keyword));
 
 /** Any of `codecs`, written as the first. */
 export const anyOf = (...codecs: readonly Codec<void>[]): Codec<void> =>
@@ -109,12 +91,6 @@ export const anyOf = (...codecs: readonly Codec<void>[]): Codec<void> =>
     encode: () => codecs[0]!.encode(undefined),
   });
 
-export const openParen = punctuation("(");
-export const closeParen = punctuation(")");
-export const comma = punctuation(",");
-export const dot = punctuation(".");
-export const equals = operator("=");
-
 /** Requires a value to be a nonempty array. */
 export const nonEmpty = <A>(
   values: readonly A[] | undefined,
@@ -130,23 +106,6 @@ export interface TableName {
   readonly name: string;
 }
 
-/** Reads `[database.]name`; a third part is a committed error. */
-export const decodeTableName = (
-  names: MysqlNames,
-  state: Reader,
-): Effect.Effect<TableName, ParseError> =>
-  Effect.gen(function* () {
-    const first = yield* need(state, names.identifier);
-    if ((yield* take(state, dot)) === undefined) {
-      return { name: first };
-    }
-    const second = yield* need(state, names.memberIdentifier);
-    if (yield* peek(state, dot)) {
-      return yield* rejectAt(state.cursor, "a one- or two-part table name");
-    }
-    return { database: first, name: second };
-  });
-
 export const encodeTableName = (
   names: MysqlNames,
   value: TableName,
@@ -157,87 +116,6 @@ export const encodeTableName = (
       ? name
       : `${yield* names.identifier.encode(value.database)}.${name}`;
   });
-
-/** `( name [, …] )`, at least one. */
-export const nameList = (names: MysqlNames): Codec<readonly string[]> =>
-  make<readonly string[]>({
-    decode: (cursor) =>
-      Effect.gen(function* () {
-        const state = reader((yield* openParen.decode(cursor)).next);
-        const values: string[] = [];
-        do {
-          values.push(yield* need(state, names.identifier));
-        } while ((yield* take(state, comma)) !== undefined);
-        yield* need(state, closeParen);
-        return finish(state, values);
-      }),
-    encode: (values) =>
-      Effect.gen(function* () {
-        const parts: string[] = [];
-        for (const value of yield* nonEmpty(values, "column")) {
-          parts.push(yield* names.identifier.encode(value));
-        }
-        return `(${parts.join(", ")})`;
-      }),
-  });
-
-/** A charset, collation or engine name: a word, a backticked name or a string, lower-cased. */
-export const optionName: Codec<string> = make<string>({
-  decode: charsetName,
-  encode: (value) =>
-    typeof value === "string" && /^[A-Za-z0-9_]+$/.test(value)
-      ? Effect.succeed(value)
-      : encodeError(`${String(value)} is not a plain charset or collation name`),
-});
-
-/** `[(fsp)]` after a `now` function, 0 to 6. */
-const nowFunctions: readonly (readonly [Codec<void>, boolean])[] = [
-  [keyword("CURRENT_TIMESTAMP"), false],
-  [keyword("LOCALTIMESTAMP"), false],
-  [keyword("LOCALTIME"), false],
-  [keyword("NOW"), true],
-];
-
-/**
- * `now`: `CURRENT_TIMESTAMP`, `LOCALTIME` or `LOCALTIMESTAMP`, optionally with `([fsp])`, or
- * `NOW([fsp])`, as the precision 0 to 6. The four spellings and an empty or absent precision are
- * the same server state, so the value is the precision alone; it is written as
- * `CURRENT_TIMESTAMP[(fsp)]`.
- */
-export const now: Codec<number> = make<number>({
-  decode: (cursor) =>
-    Effect.gen(function* () {
-      const state = reader(cursor);
-      let parenthesized = false;
-      let found = false;
-      for (const [codec, requiresParentheses] of nowFunctions) {
-        if ((yield* take(state, codec)) !== undefined) {
-          found = true;
-          parenthesized = requiresParentheses;
-          break;
-        }
-      }
-      if (!found) {
-        return yield* Effect.fail(parseError(cursor, "CURRENT_TIMESTAMP"));
-      }
-      if (parenthesized) {
-        yield* need(state, openParen);
-      } else if ((yield* take(state, openParen)) === undefined) {
-        return finish(state, 0);
-      }
-      const at = state.cursor;
-      const fsp = (yield* take(state, integer))?.value ?? 0;
-      if (fsp > 6) {
-        return yield* rejectAt(at, "a fractional seconds precision from 0 to 6");
-      }
-      yield* need(state, closeParen);
-      return finish(state, fsp);
-    }),
-  encode: (fsp) =>
-    Number.isInteger(fsp) && fsp >= 0 && fsp <= 6
-      ? Effect.succeed(fsp === 0 ? "CURRENT_TIMESTAMP" : `CURRENT_TIMESTAMP(${fsp})`)
-      : encodeError(`Invalid fractional seconds precision: ${String(fsp)}`),
-});
 
 /**
  * A member record read as one codec: members are tried in record order, and a value is written

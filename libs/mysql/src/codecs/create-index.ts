@@ -3,22 +3,13 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import {
-  decodeTableName,
-  encodeTableName,
-  finish,
-  need,
-  outOfScope,
-  reader,
-  rejectForms,
-  take,
-} from "./create-table/clauses.ts";
+import { encodeTableName, finish, need, outOfScope, reader, take } from "./create-table/clauses.ts";
 import type { RejectedForm } from "./create-table/clauses.ts";
-import { rejectedIndexOptions, rejectedIndexType } from "./create-table/table-elements.ts";
+import { indexForms } from "./create-table/table-elements.ts";
 import type { KeyPart } from "./create-table/types.ts";
 import { encodeError } from "./expression/members.ts";
-import { keyword } from "./lexical.ts";
 import type { MysqlNames } from "./lexical.ts";
+import type { MysqlSyntax } from "./syntax.ts";
 
 /**
  * `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. The index lives in its table's
@@ -39,34 +30,38 @@ export interface CreateIndexRules {
   /** `( key_part [, …] )`, as in CREATE TABLE. */
   readonly keyParts: Codec<readonly KeyPart[]>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  create: keyword("CREATE"),
-  index: keyword("INDEX"),
-  on: keyword("ON"),
-  unique: keyword("UNIQUE"),
-};
-
-/** Between CREATE and INDEX. */
-const rejectedKinds: readonly RejectedForm[] = [
-  outOfScope(keyword("FULLTEXT"), "FULLTEXT"),
-  outOfScope(keyword("SPATIAL"), "SPATIAL"),
-];
-
-/** After the key parts: index options, then the ALTER-style algorithm and lock options. */
-const rejectedTails: readonly RejectedForm[] = [
-  ...rejectedIndexOptions,
-  outOfScope(keyword("ALGORITHM"), "ALGORITHM"),
-  outOfScope(keyword("LOCK"), "LOCK"),
-];
 
 /**
  * Builds `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. `FULLTEXT`, `SPATIAL`,
  * `USING`, index options and `ALGORITHM`/`LOCK` are committed errors naming them.
  */
-export const createIndexRule = ({ keyParts, names }: CreateIndexRules): Codec<CreateIndex> =>
-  located(
+export const createIndexRule = ({
+  keyParts,
+  names,
+  syntax,
+}: CreateIndexRules): Codec<CreateIndex> => {
+  const { decodeTableName, keyword, rejectForms } = syntax;
+  const { rejectedIndexOptions, rejectedIndexType } = indexForms(syntax);
+  const words = {
+    create: keyword("CREATE"),
+    index: keyword("INDEX"),
+    on: keyword("ON"),
+    unique: keyword("UNIQUE"),
+  };
+  /** Between CREATE and INDEX. */
+  const rejectedKinds: readonly RejectedForm[] = [
+    outOfScope(keyword("FULLTEXT"), "FULLTEXT"),
+    outOfScope(keyword("SPATIAL"), "SPATIAL"),
+  ];
+  /** After the key parts: index options, then the ALTER-style algorithm and lock options. */
+  const rejectedTails: readonly RejectedForm[] = [
+    ...rejectedIndexOptions,
+    outOfScope(keyword("ALGORITHM"), "ALGORITHM"),
+    outOfScope(keyword("LOCK"), "LOCK"),
+  ];
+  return located(
     "CreateIndex",
     make<CreateIndex>({
       decode: (cursor) =>
@@ -112,3 +107,4 @@ export const createIndexRule = ({ keyParts, names }: CreateIndexRules): Codec<Cr
         }),
     }),
   );
+};

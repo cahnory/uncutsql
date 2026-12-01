@@ -3,9 +3,8 @@ import { Effect, Result } from "effect";
 import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
-import { identifierCharacter } from "../lexer/characters.ts";
-import { trivia } from "../lexer/trivia.ts";
-import { keyword, lexeme, numberValue, punctuation, quotedName, stringValue } from "./lexical.ts";
+import { defaultSyntax } from "./syntax.ts";
+import type { MysqlSyntax } from "./syntax.ts";
 
 /** The canonical type names of ADR 0009 Decision 4. Aliases decode to these. */
 export const typeNames = Object.freeze([
@@ -182,14 +181,6 @@ const outOfScope: Readonly<Record<string, string>> = {
   varcharacter: "VARCHARACTER is not supported: write VARCHAR",
 };
 
-/** String-type attributes outside the subset, with their committed errors. */
-const stringAttributes: ReadonlyArray<readonly [Codec<void>, string]> = [
-  [keyword("BINARY"), "the BINARY attribute is deprecated: write COLLATE with a _bin collation"],
-  [keyword("ASCII"), "the ASCII attribute is deprecated: write CHARACTER SET latin1"],
-  [keyword("UNICODE"), "the UNICODE attribute (CHARACTER SET ucs2) is not supported"],
-  [keyword("BYTE"), "the BYTE attribute is not supported: use BINARY or VARBINARY"],
-];
-
 export const displayWidthMessage = (name: string): string =>
   `integer display widths are deprecated: write ${name.toUpperCase()} without (n)`;
 export const zerofillMessage = "ZEROFILL is deprecated: format numbers in queries";
@@ -200,60 +191,6 @@ export const floatScaleMessage = (name: string): string =>
 export const yearWidthMessage = "year(4) display width is deprecated: write YEAR";
 export const sizedLobMessage = (name: string): string =>
   `${name}(n) picks a type by size: write TINY${name.toUpperCase()}, ${name.toUpperCase()}, MEDIUM${name.toUpperCase()} or LONG${name.toUpperCase()}`;
-
-/** Any unquoted word, folded to lower case. */
-const word: Codec<string> = lexeme(
-  make<string>({
-    decode: (cursor) => {
-      const { source } = cursor;
-      if (!/^[A-Za-z_]$/.test(source[cursor.offset] ?? "")) {
-        return Effect.fail(parseError(cursor, "type name"));
-      }
-      let end = cursor.offset + 1;
-      while (identifierCharacter.test(source[end] ?? "")) {
-        end++;
-      }
-      return Effect.succeed(
-        read(source.slice(cursor.offset, end).toLowerCase(), { ...cursor, offset: end }),
-      );
-    },
-    encode: (value) => Effect.succeed(value),
-  }),
-);
-
-/** An unsigned integer. Other numbers are committed errors. */
-export const integer: Codec<number> = make<number>({
-  decode: (cursor) =>
-    Effect.flatMap(numberValue.decode(cursor), (result) => {
-      const value = Number(result.value);
-      return /^\d+$/.test(result.value) && Number.isSafeInteger(value)
-        ? Effect.succeed(read(value, result.next, result.nodes))
-        : Effect.fail(
-            parseError(
-              { ...cursor, offset: result.nodes[0]?.start ?? cursor.offset },
-              "integer",
-              true,
-            ),
-          );
-    }),
-  encode: (value) =>
-    Number.isSafeInteger(value) && value >= 0
-      ? Effect.succeed(String(value))
-      : Effect.fail(new EncodeError({ message: `Invalid type parameter: ${String(value)}` })),
-});
-
-const openParen = punctuation("(");
-const closeParen = punctuation(")");
-const comma = punctuation(",");
-const characterKeyword = keyword("CHARACTER");
-const charsetKeyword = keyword("CHARSET");
-const collateKeyword = keyword("COLLATE");
-const precisionKeyword = keyword("PRECISION");
-const setKeyword = keyword("SET");
-const signedKeyword = keyword("SIGNED");
-const unsignedKeyword = keyword("UNSIGNED");
-const varyingKeyword = keyword("VARYING");
-const zerofillKeyword = keyword("ZEROFILL");
 
 /** Runs `codec`; an uncommitted failure gives `undefined`, a committed one propagates. */
 const attempt = <A>(
@@ -272,355 +209,367 @@ const attempt = <A>(
 const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
   Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
 
-/** The cursor at the next token, after trivia. */
-const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>
-  Effect.map(trivia.decode(cursor), (result) => result.next);
-
-/** A committed error at the next token. */
-const rejectAt = (cursor: Cursor, message: string): Effect.Effect<never, ParseError> =>
-  Effect.flatMap(tokenStart(cursor), (at) => Effect.fail(parseError(at, message, true)));
-
-/** `( n )` or nothing. A `,` after `n` is a committed error with `pairMessage`. */
-const decodeSingle = (
-  cursor: Cursor,
-  pairMessage: string,
-): Effect.Effect<Read<number | undefined>, ParseError> =>
-  Effect.gen(function* () {
-    const open = yield* attempt(openParen, cursor);
-    if (open === undefined) {
-      return read(undefined, cursor);
-    }
-    const value = yield* expect(integer, open.next);
-    if ((yield* attempt(comma, value.next)) !== undefined) {
-      return yield* rejectAt(value.next, pairMessage);
-    }
-    const close = yield* expect(closeParen, value.next);
-    return read(value.value, close.next);
-  });
-
-/** A committed error when `(` follows: the type takes no parameters. */
-const noParameters = (cursor: Cursor, message: string): Effect.Effect<void, ParseError> =>
-  Effect.flatMap(attempt(openParen, cursor), (open) =>
-    open === undefined ? Effect.void : rejectAt(cursor, message),
-  );
-
-/** `[SIGNED | UNSIGNED]`, with `ZEROFILL` and disallowed `UNSIGNED` as committed errors. */
-const decodeSign = (cursor: Cursor, name: TypeNameKey): Effect.Effect<Read<boolean>, ParseError> =>
-  Effect.gen(function* () {
-    let next = cursor;
-    let unsigned: boolean | undefined;
-    while (true) {
-      if ((yield* attempt(zerofillKeyword, next)) !== undefined) {
-        return yield* rejectAt(next, zerofillMessage);
-      }
-      const isUnsigned = yield* attempt(unsignedKeyword, next);
-      if (isUnsigned !== undefined && !integerNames.has(name)) {
-        return yield* rejectAt(next, unsignedMessage(name));
-      }
-      const sign = isUnsigned ?? (yield* attempt(signedKeyword, next));
-      if (sign === undefined) {
-        return read(unsigned === true, next);
-      }
-      if (unsigned !== undefined) {
-        return yield* rejectAt(next, "a single SIGNED or UNSIGNED");
-      }
-      unsigned = isUnsigned !== undefined;
-      next = sign.next;
-    }
-  });
-
-/** A charset or collation name: a word, a backticked name or a string. */
-export const charsetName = (cursor: Cursor): Effect.Effect<Read<string>, ParseError> =>
-  Effect.gen(function* () {
-    const bare =
-      (yield* attempt(word, cursor)) ??
-      (yield* attempt(quotedName, cursor)) ??
-      (yield* attempt(stringValue, cursor));
-    if (bare === undefined) {
-      return yield* rejectAt(cursor, "charset or collation name");
-    }
-    return bare.value === ""
-      ? yield* rejectAt(cursor, "non-empty charset or collation name")
-      : read(bare.value.toLowerCase(), bare.next, bare.nodes);
-  });
-
-/** A committed error when a string-type attribute (`BINARY`, `ASCII`, …) follows. */
-const rejectAttributes = (cursor: Cursor): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const [attribute, message] of stringAttributes) {
-      if ((yield* attempt(attribute, cursor)) !== undefined) {
-        return yield* rejectAt(cursor, message);
-      }
-    }
-  });
-
 interface Collation {
   readonly charset?: string;
   readonly collation?: string;
 }
 
-/** `[CHARACTER SET name | CHARSET name] [COLLATE name]` after any type; the model checks them. */
-const decodeCharset = (
-  cursor: Cursor,
-  name: TypeNameKey,
-): Effect.Effect<Read<Collation>, ParseError> =>
-  Effect.gen(function* () {
-    const stringType = charsetTypes.has(name);
-    if (stringType) {
-      yield* rejectAttributes(cursor);
-    }
-    let next = cursor;
-    let charset: string | undefined;
-    const character = yield* attempt(characterKeyword, next);
-    const introducer =
-      character === undefined
-        ? yield* attempt(charsetKeyword, next)
-        : yield* expect(setKeyword, character.next);
-    if (introducer !== undefined) {
-      const value = yield* charsetName(introducer.next);
-      charset = value.value;
-      next = value.next;
-      if (stringType) {
-        yield* rejectAttributes(next);
-      }
-    }
-    let collation: string | undefined;
-    const collate = yield* attempt(collateKeyword, next);
-    if (collate !== undefined) {
-      const value = yield* charsetName(collate.next);
-      collation = value.value;
-      next = value.next;
-    }
-    return read(
-      {
-        ...(charset === undefined ? {} : { charset }),
-        ...(collation === undefined ? {} : { collation }),
-      },
-      next,
-    );
-  });
-
-/** `( 'a' [, 'b' …] )`, required. */
-const decodeValues = (
-  cursor: Cursor,
-  name: string,
-): Effect.Effect<Read<readonly string[]>, ParseError> =>
-  Effect.gen(function* () {
-    const open = yield* attempt(openParen, cursor);
-    if (open === undefined) {
-      return yield* rejectAt(cursor, `${name} value list ('…', …)`);
-    }
-    const values: string[] = [];
-    let next = open.next;
-    while (true) {
-      const value = yield* expect(stringValue, next);
-      values.push(value.value);
-      const separator = yield* attempt(comma, value.next);
-      if (separator === undefined) {
-        const close = yield* expect(closeParen, value.next);
-        return read(values, close.next);
-      }
-      next = separator.next;
-    }
-  });
-
 type Base = Omit<TypeName, "charset" | "collation">;
 
-/** The type after its first word, with its parameters and sign. */
-const decodeBase = (
-  start: Cursor,
-  first: string,
-  cursor: Cursor,
-): Effect.Effect<Read<Base>, ParseError> =>
-  Effect.gen(function* () {
-    if (Object.hasOwn(outOfScope, first)) {
-      return yield* Effect.fail(parseError(start, outOfScope[first]!, true));
-    }
-    if (first === "float") {
-      const precision = yield* decodeSingle(cursor, floatScaleMessage("float"));
-      const p = precision.value;
-      if (p !== undefined && p > 53) {
-        return yield* Effect.fail(
-          parseError(start, `float precision ${p} is out of range: 0 to 53`, true),
-        );
-      }
-      const name = p !== undefined && p > 24 ? "double" : "float";
-      const sign = yield* decodeSign(precision.next, "float");
-      return read({ name }, sign.next);
-    }
-    if (first === "double" || first === "real") {
-      const precision = first === "double" ? yield* attempt(precisionKeyword, cursor) : undefined;
-      const after = precision?.next ?? cursor;
-      yield* noParameters(after, floatScaleMessage(first));
-      const sign = yield* decodeSign(after, "double");
-      return read({ name: "double" }, sign.next);
-    }
-    if (first === "char" || first === "character") {
-      const varying = yield* attempt(varyingKeyword, cursor);
-      const name = varying === undefined ? "char" : "varchar";
-      const length = yield* decodeSingle(varying?.next ?? cursor, `${name} length (n)`);
-      if (name === "varchar" && length.value === undefined) {
-        return yield* rejectAt(length.next, "varchar length (n)");
-      }
-      return read(
-        { name, ...(length.value === undefined ? {} : { length: length.value }) },
-        length.next,
-      );
-    }
-    const name = Object.hasOwn(singleWords, first) ? singleWords[first] : undefined;
-    if (name === undefined) {
-      return yield* Effect.fail(parseError(start, "type name"));
-    }
-    if (integerNames.has(name)) {
-      yield* noParameters(cursor, displayWidthMessage(name));
-      const sign = yield* decodeSign(cursor, name);
-      return read({ name, ...(sign.value ? { unsigned: true as const } : {}) }, sign.next);
-    }
-    switch (name) {
-      case "decimal": {
-        const open = yield* attempt(openParen, cursor);
-        if (open === undefined) {
-          const sign = yield* decodeSign(cursor, name);
-          return read({ name }, sign.next);
-        }
-        const precision = yield* expect(integer, open.next);
-        const separator = yield* attempt(comma, precision.next);
-        const scale = separator === undefined ? undefined : yield* expect(integer, separator.next);
-        const close = yield* expect(closeParen, scale?.next ?? precision.next);
-        const sign = yield* decodeSign(close.next, name);
-        return read(
-          {
-            name,
-            precision: precision.value,
-            ...(scale === undefined ? {} : { scale: scale.value }),
-          },
-          sign.next,
-        );
-      }
-      case "year":
-        yield* noParameters(cursor, yearWidthMessage);
-        return read({ name }, cursor);
-      case "text":
-      case "blob":
-        yield* noParameters(cursor, sizedLobMessage(name));
-        return read({ name }, cursor);
-      case "time":
-      case "datetime":
-      case "timestamp":
-      case "binary":
-      case "varbinary":
-      case "varchar": {
-        const isLength = name.endsWith("binary") || name === "varchar";
-        const value = yield* decodeSingle(cursor, `${name} ${isLength ? "length" : "fsp"} (n)`);
-        if (value.value === undefined) {
-          return required[name] === undefined
-            ? read({ name }, value.next)
-            : yield* rejectAt(cursor, `${name} length (n)`);
-        }
-        return read(
-          isLength ? { length: value.value, name } : { fsp: value.value, name },
-          value.next,
-        );
-      }
-      case "enum":
-      case "set": {
-        const values = yield* decodeValues(cursor, name);
-        return read({ name, values: values.value }, values.next);
-      }
-      default:
-        yield* noParameters(cursor, `${name} without parameters`);
-        return read({ name }, cursor);
-    }
-  });
-
-const decodeTypeName = (cursor: Cursor): Effect.Effect<Read<TypeName>, ParseError> =>
-  Effect.gen(function* () {
-    const start = yield* tokenStart(cursor);
-    if (start.source[start.offset] === "`") {
-      return yield* Effect.fail(
-        parseError(start, "built-in type name (quoted type names are not supported)", true),
-      );
-    }
-    const first = yield* word.decode(cursor);
-    const base = yield* decodeBase(start, first.value, first.next);
-    const charset = yield* decodeCharset(base.next, base.value.name);
-    return read({ ...base.value, ...charset.value }, charset.next);
-  });
+const charsetWord = /^[A-Za-z0-9_]+$/;
 
 const invalid = (message: string) =>
   Effect.fail(new EncodeError({ message: `Invalid MySQL type name: ${message}` }));
 
-const charsetWord = /^[A-Za-z0-9_]+$/;
-
-const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
-  Effect.gen(function* () {
-    if (typeof value !== "object" || value === null) {
-      return yield* invalid("expected an object");
-    }
-    const { name } = value;
-    if (!(typeNames as readonly unknown[]).includes(name)) {
-      return yield* invalid(`unknown name ${String(name)}`);
-    }
-    const allowed: readonly string[] = [...typeParameters(name), "charset", "collation", "name"];
-    const extra = Object.keys(value).find((key) => !allowed.includes(key));
-    if (extra !== undefined) {
-      return yield* invalid(`${name} has no ${extra}`);
-    }
-    const requirement = required[name];
-    if (requirement !== undefined && value[requirement] === undefined) {
-      return yield* invalid(`${name} requires ${requirement}`);
-    }
-    let text = name.toUpperCase();
-    if (value.precision !== undefined) {
-      text += `(${yield* integer.encode(value.precision)}`;
-      if (value.scale !== undefined) {
-        text += `, ${yield* integer.encode(value.scale)}`;
-      }
-      text += ")";
-    } else if (value.scale !== undefined) {
-      return yield* invalid("scale without precision");
-    }
-    const single = value.length ?? value.fsp;
-    if (single !== undefined) {
-      text += `(${yield* integer.encode(single)})`;
-    }
-    if (value.values !== undefined) {
-      if (!Array.isArray(value.values) || value.values.length === 0) {
-        return yield* invalid("values must be a non-empty array");
-      }
-      const parts: string[] = [];
-      for (const item of value.values) {
-        parts.push(yield* stringValue.encode(item));
-      }
-      text += `(${parts.join(", ")})`;
-    }
-    if (value.unsigned !== undefined) {
-      if (value.unsigned !== true) {
-        return yield* invalid("unsigned must be true or absent");
-      }
-      text += " UNSIGNED";
-    }
-    for (const [key, clause] of [
-      ["charset", "CHARACTER SET"],
-      ["collation", "COLLATE"],
-    ] as const) {
-      const item = value[key];
-      if (item !== undefined) {
-        if (typeof item !== "string" || !charsetWord.test(item)) {
-          return yield* invalid(`${key} must be a plain word`);
-        }
-        text += ` ${clause} ${item}`;
-      }
-    }
-    return text;
-  });
-
 /**
- * Builds the type-name codec of ADR 0009 Decision 4: a closed list of spellings, their
- * parameters, `[UN]SIGNED` and `[CHARACTER SET …] [COLLATE …]`. Formatting writes the canonical
- * name in upper case and drops `SIGNED`.
+ * Builds the type-name codec of ADR 0009 Decision 4 over a syntax record (MySQL's by default): a
+ * closed list of spellings, their parameters, `[UN]SIGNED` and `[CHARACTER SET …] [COLLATE …]`.
+ * Formatting writes the canonical name in upper case and drops `SIGNED`.
  */
-export const typeName = (): Codec<TypeName> =>
-  Object.freeze(
+export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> => {
+  const {
+    charsetName,
+    closeParen,
+    comma,
+    integer,
+    keyword,
+    openParen,
+    rejectAt,
+    stringValue,
+    tokenStart,
+    word,
+  } = syntax;
+  const characterKeyword = keyword("CHARACTER");
+  const charsetKeyword = keyword("CHARSET");
+  const collateKeyword = keyword("COLLATE");
+  const precisionKeyword = keyword("PRECISION");
+  const setKeyword = keyword("SET");
+  const signedKeyword = keyword("SIGNED");
+  const unsignedKeyword = keyword("UNSIGNED");
+  const varyingKeyword = keyword("VARYING");
+  const zerofillKeyword = keyword("ZEROFILL");
+
+  /** String-type attributes outside the subset, with their committed errors. */
+  const stringAttributes: ReadonlyArray<readonly [Codec<void>, string]> = [
+    [keyword("BINARY"), "the BINARY attribute is deprecated: write COLLATE with a _bin collation"],
+    [keyword("ASCII"), "the ASCII attribute is deprecated: write CHARACTER SET latin1"],
+    [keyword("UNICODE"), "the UNICODE attribute (CHARACTER SET ucs2) is not supported"],
+    [keyword("BYTE"), "the BYTE attribute is not supported: use BINARY or VARBINARY"],
+  ];
+
+  /** `( n )` or nothing. A `,` after `n` is a committed error with `pairMessage`. */
+  const decodeSingle = (
+    cursor: Cursor,
+    pairMessage: string,
+  ): Effect.Effect<Read<number | undefined>, ParseError> =>
+    Effect.gen(function* () {
+      const open = yield* attempt(openParen, cursor);
+      if (open === undefined) {
+        return read(undefined, cursor);
+      }
+      const value = yield* expect(integer, open.next);
+      if ((yield* attempt(comma, value.next)) !== undefined) {
+        return yield* rejectAt(value.next, pairMessage);
+      }
+      const close = yield* expect(closeParen, value.next);
+      return read(value.value, close.next);
+    });
+
+  /** A committed error when `(` follows: the type takes no parameters. */
+  const noParameters = (cursor: Cursor, message: string): Effect.Effect<void, ParseError> =>
+    Effect.flatMap(attempt(openParen, cursor), (open) =>
+      open === undefined ? Effect.void : rejectAt(cursor, message),
+    );
+
+  /** `[SIGNED | UNSIGNED]`, with `ZEROFILL` and disallowed `UNSIGNED` as committed errors. */
+  const decodeSign = (
+    cursor: Cursor,
+    name: TypeNameKey,
+  ): Effect.Effect<Read<boolean>, ParseError> =>
+    Effect.gen(function* () {
+      let next = cursor;
+      let unsigned: boolean | undefined;
+      while (true) {
+        if ((yield* attempt(zerofillKeyword, next)) !== undefined) {
+          return yield* rejectAt(next, zerofillMessage);
+        }
+        const isUnsigned = yield* attempt(unsignedKeyword, next);
+        if (isUnsigned !== undefined && !integerNames.has(name)) {
+          return yield* rejectAt(next, unsignedMessage(name));
+        }
+        const sign = isUnsigned ?? (yield* attempt(signedKeyword, next));
+        if (sign === undefined) {
+          return read(unsigned === true, next);
+        }
+        if (unsigned !== undefined) {
+          return yield* rejectAt(next, "a single SIGNED or UNSIGNED");
+        }
+        unsigned = isUnsigned !== undefined;
+        next = sign.next;
+      }
+    });
+
+  /** A committed error when a string-type attribute (`BINARY`, `ASCII`, …) follows. */
+  const rejectAttributes = (cursor: Cursor): Effect.Effect<void, ParseError> =>
+    Effect.gen(function* () {
+      for (const [attribute, message] of stringAttributes) {
+        if ((yield* attempt(attribute, cursor)) !== undefined) {
+          return yield* rejectAt(cursor, message);
+        }
+      }
+    });
+
+  /** `[CHARACTER SET name | CHARSET name] [COLLATE name]` after any type; the model checks them. */
+  const decodeCharset = (
+    cursor: Cursor,
+    name: TypeNameKey,
+  ): Effect.Effect<Read<Collation>, ParseError> =>
+    Effect.gen(function* () {
+      const stringType = charsetTypes.has(name);
+      if (stringType) {
+        yield* rejectAttributes(cursor);
+      }
+      let next = cursor;
+      let charset: string | undefined;
+      const character = yield* attempt(characterKeyword, next);
+      const introducer =
+        character === undefined
+          ? yield* attempt(charsetKeyword, next)
+          : yield* expect(setKeyword, character.next);
+      if (introducer !== undefined) {
+        const value = yield* charsetName(introducer.next);
+        charset = value.value;
+        next = value.next;
+        if (stringType) {
+          yield* rejectAttributes(next);
+        }
+      }
+      let collation: string | undefined;
+      const collate = yield* attempt(collateKeyword, next);
+      if (collate !== undefined) {
+        const value = yield* charsetName(collate.next);
+        collation = value.value;
+        next = value.next;
+      }
+      return read(
+        {
+          ...(charset === undefined ? {} : { charset }),
+          ...(collation === undefined ? {} : { collation }),
+        },
+        next,
+      );
+    });
+
+  /** `( 'a' [, 'b' …] )`, required. */
+  const decodeValues = (
+    cursor: Cursor,
+    name: string,
+  ): Effect.Effect<Read<readonly string[]>, ParseError> =>
+    Effect.gen(function* () {
+      const open = yield* attempt(openParen, cursor);
+      if (open === undefined) {
+        return yield* rejectAt(cursor, `${name} value list ('…', …)`);
+      }
+      const values: string[] = [];
+      let next = open.next;
+      while (true) {
+        const value = yield* expect(stringValue, next);
+        values.push(value.value);
+        const separator = yield* attempt(comma, value.next);
+        if (separator === undefined) {
+          const close = yield* expect(closeParen, value.next);
+          return read(values, close.next);
+        }
+        next = separator.next;
+      }
+    });
+
+  /** The type after its first word, with its parameters and sign. */
+  const decodeBase = (
+    start: Cursor,
+    first: string,
+    cursor: Cursor,
+  ): Effect.Effect<Read<Base>, ParseError> =>
+    Effect.gen(function* () {
+      if (Object.hasOwn(outOfScope, first)) {
+        return yield* Effect.fail(parseError(start, outOfScope[first]!, true));
+      }
+      if (first === "float") {
+        const precision = yield* decodeSingle(cursor, floatScaleMessage("float"));
+        const p = precision.value;
+        if (p !== undefined && p > 53) {
+          return yield* Effect.fail(
+            parseError(start, `float precision ${p} is out of range: 0 to 53`, true),
+          );
+        }
+        const name = p !== undefined && p > 24 ? "double" : "float";
+        const sign = yield* decodeSign(precision.next, "float");
+        return read({ name }, sign.next);
+      }
+      if (first === "double" || first === "real") {
+        const precision = first === "double" ? yield* attempt(precisionKeyword, cursor) : undefined;
+        const after = precision?.next ?? cursor;
+        yield* noParameters(after, floatScaleMessage(first));
+        const sign = yield* decodeSign(after, "double");
+        return read({ name: "double" }, sign.next);
+      }
+      if (first === "char" || first === "character") {
+        const varying = yield* attempt(varyingKeyword, cursor);
+        const name = varying === undefined ? "char" : "varchar";
+        const length = yield* decodeSingle(varying?.next ?? cursor, `${name} length (n)`);
+        if (name === "varchar" && length.value === undefined) {
+          return yield* rejectAt(length.next, "varchar length (n)");
+        }
+        return read(
+          { name, ...(length.value === undefined ? {} : { length: length.value }) },
+          length.next,
+        );
+      }
+      const name = Object.hasOwn(singleWords, first) ? singleWords[first] : undefined;
+      if (name === undefined) {
+        return yield* Effect.fail(parseError(start, "type name"));
+      }
+      if (integerNames.has(name)) {
+        yield* noParameters(cursor, displayWidthMessage(name));
+        const sign = yield* decodeSign(cursor, name);
+        return read({ name, ...(sign.value ? { unsigned: true as const } : {}) }, sign.next);
+      }
+      switch (name) {
+        case "decimal": {
+          const open = yield* attempt(openParen, cursor);
+          if (open === undefined) {
+            const sign = yield* decodeSign(cursor, name);
+            return read({ name }, sign.next);
+          }
+          const precision = yield* expect(integer, open.next);
+          const separator = yield* attempt(comma, precision.next);
+          const scale =
+            separator === undefined ? undefined : yield* expect(integer, separator.next);
+          const close = yield* expect(closeParen, scale?.next ?? precision.next);
+          const sign = yield* decodeSign(close.next, name);
+          return read(
+            {
+              name,
+              precision: precision.value,
+              ...(scale === undefined ? {} : { scale: scale.value }),
+            },
+            sign.next,
+          );
+        }
+        case "year":
+          yield* noParameters(cursor, yearWidthMessage);
+          return read({ name }, cursor);
+        case "text":
+        case "blob":
+          yield* noParameters(cursor, sizedLobMessage(name));
+          return read({ name }, cursor);
+        case "time":
+        case "datetime":
+        case "timestamp":
+        case "binary":
+        case "varbinary":
+        case "varchar": {
+          const isLength = name.endsWith("binary") || name === "varchar";
+          const value = yield* decodeSingle(cursor, `${name} ${isLength ? "length" : "fsp"} (n)`);
+          if (value.value === undefined) {
+            return required[name] === undefined
+              ? read({ name }, value.next)
+              : yield* rejectAt(cursor, `${name} length (n)`);
+          }
+          return read(
+            isLength ? { length: value.value, name } : { fsp: value.value, name },
+            value.next,
+          );
+        }
+        case "enum":
+        case "set": {
+          const values = yield* decodeValues(cursor, name);
+          return read({ name, values: values.value }, values.next);
+        }
+        default:
+          yield* noParameters(cursor, `${name} without parameters`);
+          return read({ name }, cursor);
+      }
+    });
+
+  const decodeTypeName = (cursor: Cursor): Effect.Effect<Read<TypeName>, ParseError> =>
+    Effect.gen(function* () {
+      const start = yield* tokenStart(cursor);
+      if (start.source[start.offset] === "`") {
+        return yield* Effect.fail(
+          parseError(start, "built-in type name (quoted type names are not supported)", true),
+        );
+      }
+      const first = yield* word.decode(cursor);
+      const base = yield* decodeBase(start, first.value, first.next);
+      const charset = yield* decodeCharset(base.next, base.value.name);
+      return read({ ...base.value, ...charset.value }, charset.next);
+    });
+
+  const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      if (typeof value !== "object" || value === null) {
+        return yield* invalid("expected an object");
+      }
+      const { name } = value;
+      if (!(typeNames as readonly unknown[]).includes(name)) {
+        return yield* invalid(`unknown name ${String(name)}`);
+      }
+      const allowed: readonly string[] = [...typeParameters(name), "charset", "collation", "name"];
+      const extra = Object.keys(value).find((key) => !allowed.includes(key));
+      if (extra !== undefined) {
+        return yield* invalid(`${name} has no ${extra}`);
+      }
+      const requirement = required[name];
+      if (requirement !== undefined && value[requirement] === undefined) {
+        return yield* invalid(`${name} requires ${requirement}`);
+      }
+      let text = name.toUpperCase();
+      if (value.precision !== undefined) {
+        text += `(${yield* integer.encode(value.precision)}`;
+        if (value.scale !== undefined) {
+          text += `, ${yield* integer.encode(value.scale)}`;
+        }
+        text += ")";
+      } else if (value.scale !== undefined) {
+        return yield* invalid("scale without precision");
+      }
+      const single = value.length ?? value.fsp;
+      if (single !== undefined) {
+        text += `(${yield* integer.encode(single)})`;
+      }
+      if (value.values !== undefined) {
+        if (!Array.isArray(value.values) || value.values.length === 0) {
+          return yield* invalid("values must be a non-empty array");
+        }
+        const parts: string[] = [];
+        for (const item of value.values) {
+          parts.push(yield* stringValue.encode(item));
+        }
+        text += `(${parts.join(", ")})`;
+      }
+      if (value.unsigned !== undefined) {
+        if (value.unsigned !== true) {
+          return yield* invalid("unsigned must be true or absent");
+        }
+        text += " UNSIGNED";
+      }
+      for (const [key, clause] of [
+        ["charset", "CHARACTER SET"],
+        ["collation", "COLLATE"],
+      ] as const) {
+        const item = value[key];
+        if (item !== undefined) {
+          if (typeof item !== "string" || !charsetWord.test(item)) {
+            return yield* invalid(`${key} must be a plain word`);
+          }
+          text += ` ${clause} ${item}`;
+        }
+      }
+      return text;
+    });
+
+  return Object.freeze(
     located("TypeName", make<TypeName>({ decode: decodeTypeName, encode: encodeTypeName })),
   );
+};

@@ -1380,3 +1380,24 @@ The cached startup's initialization does not depend on name resolution: `--skip-
 | -------------- | -------------: | -----: | ---------: |
 | `libs/mysql`   |         69,326 | 45,585 |     0.92 s |
 | `libs/mariadb` |         55,392 | 31,567 |     0.91 s |
+
+### DIA-11-4: per-assembly trivia and tokens
+
+**Files.** `libs/mysql/src/lexer/trivia.ts` (the `MysqlTrivia` data and its codec and skipper builders), `src/codecs/lexical.ts` (`mysqlTokens`), the new `src/codecs/syntax.ts` (`mysqlSyntax`: tokens plus the clauses built from them), every token-using factory under `src/codecs/`, `src/grammar.ts` (the `trivia` hook), `src/tokens.ts` and `src/index.ts` (additions only), and `tests/trivia-hook.test.ts`. The hook and the internal signature changes are in [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#grammar-hooks).
+
+**Shape.** The comment rules are data: `{ rejected: { prefix, message }[] }`, with `/*!` and `/*+` for MySQL. `mysqlGrammar({ trivia: (base) => replacement })` copies the replacement, builds one token record and one syntax record from it, and passes the syntax record to every factory. The 22 module-level token constants are now built inside the factories, once per assembly. The default exports (`grammar`, the published codecs, `./tokens`) are the instances built from `mysqlTrivia`.
+
+**Propagation test.** A neutral derivation adds a rejected `/*X!` opening. 23 sources put `/*X! a */` where a token is read: the schema document (before, between and after statements), the statement dispatch, between keywords, names and punctuation, the expression (its start, operators, operands, call arguments, `CAST`), cast and type names, a column definition and a view query. Each is a committed error at the opening with the derivation's message. The default grammar and an underived `mysqlGrammar()` read the same sources with `/*X!` as a comment, and both grammars write the same text. `captureIsolation` and `assertIndependent` confirm independence and unchanged shared state.
+
+Inside a multi-word phrase (`IF /*X!*/ NOT EXISTS`), a failure is uncommitted by design, as it already was for `/*!`. The text is still rejected, but the error is reported at the phrase.
+
+**Commands.** `pnpm --filter @uncutsql/mysql --filter @uncutsql/mysql-driver --filter @uncutsql/mariadb run check:test`: 575 (568 plus 7 new), 98 and 34 tests pass. `node scripts/check-codegen-boundaries.ts` passes. `pnpm bench:dialects` does not cover MySQL, so no parse benchmark was run.
+
+**Type cost.** The command is the one of DIA-10-2, run from each package. Check times are single runs; the pre-change `libs/mysql` run of this session took 1.05 s.
+
+| Project        | Before | After (source only) |  After | Change          |  Types | Check time |
+| -------------- | -----: | ------------------: | -----: | --------------- | -----: | ---------: |
+| `libs/mysql`   | 69,326 |              69,827 | 70,391 | +1,065 (+1.5 %) | 46,225 |     0.95 s |
+| `libs/mariadb` | 55,392 |                   — | 55,889 | +497 (+0.9 %)   | 31,801 |     0.87 s |
+
+The source changes account for +501 instantiations, and the new tests and compile-only checks for +564. The `libs/mariadb` figure rises through its test imports of `@uncutsql/mysql`. No "excessively deep" or "possibly infinite" error was reported.

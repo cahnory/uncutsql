@@ -3,62 +3,22 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { encodeError, rejectAt } from "../expression/members.ts";
-import { keyword } from "../lexical.ts";
+import { encodeError } from "../expression/members.ts";
 import type { MysqlNames } from "../lexical.ts";
-import {
-  closeParen,
-  comma,
-  decodeTableName,
-  encodeTableName,
-  finish,
-  need,
-  nonEmpty,
-  openParen,
-  outOfScope,
-  phrase,
-  reader,
-  rejectForms,
-  take,
-} from "./clauses.ts";
+import type { MysqlSyntax } from "../syntax.ts";
+import { encodeTableName, finish, need, nonEmpty, outOfScope, reader, take } from "./clauses.ts";
 import type { RejectedForm } from "./clauses.ts";
 import type { CreateTable, TableElement, TableOption } from "./types.ts";
 
 /** The codecs CREATE TABLE is built from. */
 export interface CreateTableRules {
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
   readonly tableElement: Codec<TableElement>;
   readonly tableOption: Codec<TableOption>;
 }
 
-const words = {
-  create: keyword("CREATE"),
-  ifNotExists: phrase("IF NOT EXISTS"),
-  table: keyword("TABLE"),
-};
-
 const asSelect = "CREATE TABLE … AS SELECT";
-
-/** Between CREATE and TABLE. */
-const rejectedPersistence: readonly RejectedForm[] = [
-  outOfScope(keyword("TEMPORARY"), "TEMPORARY"),
-];
-
-/** Between the name and the element list. */
-const rejectedHeads: readonly RejectedForm[] = [
-  outOfScope(keyword("LIKE"), "CREATE TABLE … LIKE"),
-  outOfScope(keyword("AS"), asSelect),
-  outOfScope(keyword("SELECT"), asSelect),
-  outOfScope(keyword("IGNORE"), asSelect),
-  outOfScope(keyword("REPLACE"), asSelect),
-];
-
-/** After the table options. */
-const rejectedTails: readonly RejectedForm[] = [
-  outOfScope(phrase("PARTITION BY"), "PARTITION BY"),
-  outOfScope(phrase("START TRANSACTION"), "START TRANSACTION"),
-  ...rejectedHeads.slice(1),
-];
 
 /**
  * `CREATE TABLE [IF NOT EXISTS] [db.]name ( element [, …] ) [option [[,] …]]`. The forms of ADR
@@ -66,10 +26,36 @@ const rejectedTails: readonly RejectedForm[] = [
  */
 export const createTableRule = ({
   names,
+  syntax,
   tableElement,
   tableOption,
-}: CreateTableRules): Codec<CreateTable> =>
-  located(
+}: CreateTableRules): Codec<CreateTable> => {
+  const { closeParen, comma, decodeTableName, keyword, openParen, phrase, rejectAt, rejectForms } =
+    syntax;
+  const words = {
+    create: keyword("CREATE"),
+    ifNotExists: phrase("IF NOT EXISTS"),
+    table: keyword("TABLE"),
+  };
+  /** Between CREATE and TABLE. */
+  const rejectedPersistence: readonly RejectedForm[] = [
+    outOfScope(keyword("TEMPORARY"), "TEMPORARY"),
+  ];
+  /** Between the name and the element list. */
+  const rejectedHeads: readonly RejectedForm[] = [
+    outOfScope(keyword("LIKE"), "CREATE TABLE … LIKE"),
+    outOfScope(keyword("AS"), asSelect),
+    outOfScope(keyword("SELECT"), asSelect),
+    outOfScope(keyword("IGNORE"), asSelect),
+    outOfScope(keyword("REPLACE"), asSelect),
+  ];
+  /** After the table options. */
+  const rejectedTails: readonly RejectedForm[] = [
+    outOfScope(phrase("PARTITION BY"), "PARTITION BY"),
+    outOfScope(phrase("START TRANSACTION"), "START TRANSACTION"),
+    ...rejectedHeads.slice(1),
+  ];
+  return located(
     "CreateTable",
     make<CreateTable>({
       decode: (cursor) =>
@@ -138,3 +124,4 @@ export const createTableRule = ({
         }),
     }),
   );
+};

@@ -3,9 +3,9 @@ import { Effect } from "effect";
 import { located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
-import { keyword, punctuation } from "../lexical.ts";
-import { integer } from "../type-name.ts";
-import { attempt, encodeError, expect, tokenStart } from "./members.ts";
+import { defaultSyntax } from "../syntax.ts";
+import type { MysqlSyntax } from "../syntax.ts";
+import { attempt, encodeError, expect } from "./members.ts";
 
 /** The cast types of ADR 0009 Decision 4 (`cast-functions.html`), distinct from column types. */
 export const castTypeNames = Object.freeze([
@@ -65,11 +65,6 @@ export const mysqlCastTypes = (): MysqlCastTypes => ({
   year: "none",
 });
 
-const openParen = punctuation("(");
-const closeParen = punctuation(")");
-const comma = punctuation(",");
-const integerWords = [keyword("INTEGER"), keyword("INT")];
-
 const parameterKeys: Readonly<Record<CastParameters, readonly string[]>> = {
   fsp: ["fsp"],
   integer: [],
@@ -81,6 +76,7 @@ const parameterKeys: Readonly<Record<CastParameters, readonly string[]>> = {
 
 /** `( n )`, `( p [, s] )` when `pair`, or nothing. */
 const decodeParameters = (
+  { closeParen, comma, integer, openParen }: MysqlSyntax,
   cursor: Cursor,
   pair: boolean,
 ): Effect.Effect<Read<readonly number[]>, ParseError> =>
@@ -98,9 +94,15 @@ const decodeParameters = (
 
 /**
  * Builds the cast-type codec over a cast-type record: one of its names, then the parameters the
- * record gives it. Formatting writes the name in upper case and drops `INTEGER`.
+ * record gives it, read with the tokens of `syntax` (MySQL's by default). Formatting writes the
+ * name in upper case and drops `INTEGER`.
  */
-export const castTypeRule = (castTypes: MysqlCastTypes): Codec<CastType> => {
+export const castTypeRule = (
+  castTypes: MysqlCastTypes,
+  syntax: MysqlSyntax = defaultSyntax,
+): Codec<CastType> => {
+  const { integer, keyword, tokenStart } = syntax;
+  const integerWords = [keyword("INTEGER"), keyword("INT")];
   const names = Object.keys(castTypes) as CastTypeName[];
   const words = names.map((name) => [keyword(name.toUpperCase()), name] as const);
   const expected = `cast type (${names.map((name) => name.toUpperCase()).join(", ")})`;
@@ -127,7 +129,11 @@ export const castTypeRule = (castTypes: MysqlCastTypes): Codec<CastType> => {
             if (parameters === "none") {
               return read({ name }, found.next);
             }
-            const values = yield* decodeParameters(found.next, parameters === "precisionScale");
+            const values = yield* decodeParameters(
+              syntax,
+              found.next,
+              parameters === "precisionScale",
+            );
             const [first, second] = values.value;
             const keys = parameterKeys[parameters];
             return read(

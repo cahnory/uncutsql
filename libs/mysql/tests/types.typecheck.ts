@@ -2,7 +2,8 @@
 import type { Codec } from "@uncutsql/codec";
 
 import type { TypeNameKey } from "../src/codecs/type-name.ts";
-import type { grammar } from "../src/index.ts";
+import type { grammar, MysqlGrammarOverrides, MysqlTrivia } from "../src/index.ts";
+import { mysqlGrammar } from "../src/index.ts";
 import type {
   ColumnAttribute,
   ColumnDefinition,
@@ -93,3 +94,11 @@ void noReferenced;
 
 // The semantic type table has exactly one entry per type name (ADR 0011, Decision 1).
 assertType<Equal<keyof typeof columnTypeMappings, TypeNameKey>>();
+
+// The trivia hook returns trivia data; a derived grammar has the default grammar's type.
+assertType<Equal<ReturnType<typeof mysqlGrammar>, typeof grammar>>();
+assertType<
+  Equal<NonNullable<MysqlGrammarOverrides["trivia"]>, (base: MysqlTrivia) => MysqlTrivia>
+>();
+// @ts-expect-error: a rejection needs its message.
+mysqlGrammar({ trivia: () => ({ rejected: [{ prefix: "/*X!" }] }) });

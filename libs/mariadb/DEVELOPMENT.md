@@ -18,7 +18,9 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 2. DIA-11-3, probes P2–P20: `tests/native/probes.ts` asserts each observation natively, and
       [ADR 0012's amendment](../../docs/adr-0012-mariadb-target.md#probe-results-dia-11-3-2026-12-01)
       lists the hooks the later slices need.
-- [ ] 3. Per-assembly trivia and tokens in `libs/mysql`.
+- [x] 3. DIA-11-4, per-assembly trivia and tokens in `libs/mysql`: `mysqlGrammar({ trivia })`
+      builds every token from the hook's comment rules
+      ([MySQL notes](../mysql/DEVELOPMENT.md#grammar-hooks)).
 - [ ] 4. Grammar hooks in `libs/mysql`.
 - [ ] 5. MariaDB grammar.
 - [ ] 6. Model.

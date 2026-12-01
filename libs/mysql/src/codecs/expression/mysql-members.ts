@@ -6,29 +6,10 @@ import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@
 import { identifierCharacter } from "../../lexer/characters.ts";
 import { nameToken } from "../../lexer/identifier.ts";
 import type { MysqlLexicon } from "../../lexer/lexicon.ts";
-import {
-  callee,
-  keyword,
-  lexeme,
-  numberValue,
-  operator,
-  punctuation,
-  stringValue,
-} from "../lexical.ts";
 import type { MysqlNames } from "../lexical.ts";
-import { integer } from "../type-name.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { CastType } from "./cast-type.ts";
-import {
-  absurd,
-  attempt,
-  built,
-  encodeError,
-  expect,
-  infix,
-  rejectAt,
-  rejectedInfix,
-  tokenStart,
-} from "./members.ts";
+import { absurd, attempt, built, encodeError, expect, infix, rejectedInfix } from "./members.ts";
 import type {
   ExpressionContext,
   ExpressionForm,
@@ -64,11 +45,12 @@ import type {
   UnaryExpression,
 } from "./types.ts";
 
-/** What the members read names and cast types with: the grammar's own codecs and lexicon. */
+/** What the members read tokens, names and cast types with: the grammar's own codecs and lexicon. */
 export interface ExpressionLexical {
   readonly castType: Codec<CastType>;
   readonly lexicon: MysqlLexicon;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
 
 /** The members of MySQL's expression, under the tag of the node each one writes. */
@@ -162,12 +144,17 @@ const rejectedWords: ReadonlyMap<string, readonly [boolean, string]> = new Map([
   ),
 ]);
 
-const openParen = punctuation("(");
-const closeParen = punctuation(")");
-const comma = punctuation(",");
-const dot = punctuation(".");
-const star = operator("*");
-const words = {
+/** The tokens and keywords of the expression, built once per syntax record. */
+const expressionTokens = ({ keyword, operator, punctuation }: MysqlSyntax) => ({
+  closeParen: punctuation(")"),
+  comma: punctuation(","),
+  dot: punctuation("."),
+  openParen: punctuation("("),
+  star: operator("*"),
+  words: expressionWords(keyword),
+});
+
+const expressionWords = (keyword: MysqlSyntax["keyword"]) => ({
   and: keyword("AND"),
   as: keyword("AS"),
   between: keyword("BETWEEN"),
@@ -202,7 +189,7 @@ const words = {
   values: keyword("VALUES"),
   when: keyword("WHEN"),
   with: keyword("WITH"),
-};
+});
 
 /** One of `codecs`, tried in order; `undefined` when none matches. */
 const firstOf = <A extends string>(
@@ -220,11 +207,12 @@ const firstOf = <A extends string>(
   });
 
 /** A keyword codec whose value is `value`, written as the keyword. */
-const word = <A extends string>(value: A): Codec<A> =>
+const word = <A extends string>(keyword: MysqlSyntax["keyword"], value: A): Codec<A> =>
   transform(keyword(value), { decode: () => value, encode: () => undefined });
 
 /** Expressions separated by commas, at least one; every item after a comma is required. */
 const decodeList = (
+  comma: Codec<void>,
   item: Codec<Expression>,
   cursor: Cursor,
 ): Effect.Effect<Read<readonly Expression[]>, ParseError> =>
@@ -286,11 +274,14 @@ interface Negated<A extends string> {
 }
 
 /** `[NOT] word`: the word's value and whether NOT came first; nothing when absent. */
-const negatable = <A extends string>(choices: readonly (readonly [Codec<void>, A])[]) =>
+const negatable = <A extends string>(
+  notWord: Codec<void>,
+  choices: readonly (readonly [Codec<void>, A])[],
+) =>
   make<Negated<A>>({
     decode: (cursor) =>
       Effect.gen(function* () {
-        const not = yield* attempt(words.not, cursor);
+        const not = yield* attempt(notWord, cursor);
         const found = yield* firstOf(choices, not?.next ?? cursor);
         return found === undefined
           ? yield* Effect.fail(
@@ -308,6 +299,7 @@ const not = (negated: boolean) => (negated ? "NOT " : "");
 
 /** A primary form that only rejects: a committed error when `found` gives a message. */
 const primaryRejection = (
+  tokenStart: MysqlSyntax["tokenStart"],
   found: (cursor: Cursor) => Effect.Effect<string | undefined, ParseError>,
 ): ExpressionForm<Expression> => ({
   decode: (cursor) =>
@@ -323,30 +315,36 @@ const primaryRejection = (
   precedence: precedence.primary,
 });
 
-/** The default subquery record: `EXISTS (…)` and every query start are rejected. */
-export const rejectedSubqueries = (): SubqueryMembers<Expression> => ({
-  Exists: primaryRejection((cursor) =>
-    Effect.gen(function* () {
-      const exists = yield* attempt(words.exists, cursor);
-      return exists === undefined ? undefined : unsupportedMessages.exists;
-    }),
-  ),
-  // `(SELECT …)` and `IN (SELECT …)` reach this form after their `(`.
-  Subquery: primaryRejection((cursor) =>
-    Effect.map(
-      firstOf(
-        [
-          [words.select, "SELECT"],
-          [words.values, "VALUES"],
-          [words.with, "WITH"],
-          [words.table, "TABLE"],
-        ],
-        cursor,
-      ),
-      (found) => (found === undefined ? undefined : unsupportedMessages.subquery),
+/**
+ * The default subquery record, read with the tokens of `syntax`: `EXISTS (…)` and every query
+ * start are rejected.
+ */
+export const rejectedSubqueries = (syntax: MysqlSyntax): SubqueryMembers<Expression> => {
+  const words = expressionWords(syntax.keyword);
+  return {
+    Exists: primaryRejection(syntax.tokenStart, (cursor) =>
+      Effect.gen(function* () {
+        const exists = yield* attempt(words.exists, cursor);
+        return exists === undefined ? undefined : unsupportedMessages.exists;
+      }),
     ),
-  ),
-});
+    // `(SELECT …)` and `IN (SELECT …)` reach this form after their `(`.
+    Subquery: primaryRejection(syntax.tokenStart, (cursor) =>
+      Effect.map(
+        firstOf(
+          [
+            [words.select, "SELECT"],
+            [words.values, "VALUES"],
+            [words.with, "WITH"],
+            [words.table, "TABLE"],
+          ],
+          cursor,
+        ),
+        (found) => (found === undefined ? undefined : unsupportedMessages.subquery),
+      ),
+    ),
+  };
+};
 
 /**
  * The function-name codec of a lexicon: a bare word that is not reserved (or one of
@@ -354,7 +352,10 @@ export const rejectedSubqueries = (): SubqueryMembers<Expression> => ({
  * would name a stored function, which the formatter, writing names bare, would turn into the
  * built-in. A name is written bare when it is a plain word.
  */
-const functionName = (lexicon: MysqlLexicon): Codec<string> => {
+const functionName = (
+  lexicon: MysqlLexicon,
+  { lexeme, tokenStart }: MysqlSyntax,
+): Codec<string> => {
   const excluded = new Set(
     [...lexicon.reserved].filter((name) => !reservedFunctionNames.has(name)),
   );
@@ -399,7 +400,10 @@ export const mysqlExpressionMembers = (
   subqueries: SubqueryMembers<Expression>,
 ): ExpressionMembers<Expression> & MysqlExpressionMembers => {
   const { at, expression } = context;
-  const { castType, names } = lexical;
+  const { castType, names, syntax } = lexical;
+  const { callee, integer, keyword, numberValue, operator, rejectAt, stringValue, tokenStart } =
+    syntax;
+  const { closeParen, comma, dot, openParen, star, words } = expressionTokens(syntax);
   const atCollate = at(precedence.collate);
   const atUnary = at(precedence.unary);
   // The operands of comparisons, IS, IN, LIKE and BETWEEN: a `bit_expr`, tighter than level 11.
@@ -585,7 +589,7 @@ export const mysqlExpressionMembers = (
     precedence: precedence.primary,
   };
 
-  const unqualifiedCallee = callee(functionName(lexical.lexicon));
+  const unqualifiedCallee = callee(functionName(lexical.lexicon, syntax));
   const qualifiedCallee = callee(names.memberIdentifier);
   const functionHead = (cursor: Cursor) =>
     Effect.gen(function* () {
@@ -631,7 +635,7 @@ export const mysqlExpressionMembers = (
           }
           const distinctWord = yield* attempt(words.distinct, next);
           distinct = distinctWord !== undefined;
-          const list = yield* decodeList(expression, distinctWord?.next ?? next);
+          const list = yield* decodeList(comma, expression, distinctWord?.next ?? next);
           args = list.value;
           nodes = list.nodes;
           next = list.next;
@@ -738,7 +742,7 @@ export const mysqlExpressionMembers = (
   ];
   const binaryOperator = alternatives(binaryOperators[0]!, ...binaryOperators.slice(1));
   const BinaryExpression: InfixMember<BinaryExpression, Expression> = {
-    continuation: infix<Expression, BinaryOperator>({
+    continuation: infix<Expression, BinaryOperator>(syntax, {
       operator: binaryOperator,
       read: (start, left, found) =>
         Effect.map(expect(rightOperand(binaryPrecedence[found.value]), found.next), (right) =>
@@ -781,12 +785,12 @@ export const mysqlExpressionMembers = (
   }
 
   const logicalOperator = alternatives(
-    word<LogicalOperator>("AND"),
-    word<LogicalOperator>("XOR"),
-    word<LogicalOperator>("OR"),
+    word<LogicalOperator>(keyword, "AND"),
+    word<LogicalOperator>(keyword, "XOR"),
+    word<LogicalOperator>(keyword, "OR"),
   );
   const LogicalExpression: InfixMember<LogicalExpression, Expression> = {
-    continuation: infix<Expression, LogicalOperator>({
+    continuation: infix<Expression, LogicalOperator>(syntax, {
       operator: logicalOperator,
       read: (start, left, found) =>
         Effect.map(expect(rightOperand(logicalPrecedence[found.value]), found.next), (right) =>
@@ -845,7 +849,7 @@ export const mysqlExpressionMembers = (
     encode: unwritten,
   });
   const IsExpression: InfixMember<IsExpression, Expression> = {
-    continuation: infix<Expression, IsTest>({
+    continuation: infix<Expression, IsTest>(syntax, {
       operator: isTest,
       read: (start, left, found) =>
         Effect.succeed(
@@ -893,12 +897,12 @@ export const mysqlExpressionMembers = (
   });
 
   const InExpression: InfixMember<InExpression, Expression> = {
-    continuation: infix<Expression, Negated<"IN">>({
-      operator: negatable([[words.in, "IN"]]),
+    continuation: infix<Expression, Negated<"IN">>(syntax, {
+      operator: negatable(words.not, [[words.in, "IN"]]),
       read: (start, left, found) =>
         Effect.gen(function* () {
           const open = yield* expect(openParen, found.next);
-          const list = yield* decodeList(expression, open.next);
+          const list = yield* decodeList(comma, expression, open.next);
           const close = yield* expect(closeParen, list.next);
           return built(
             "InExpression",
@@ -928,8 +932,8 @@ export const mysqlExpressionMembers = (
   // The pattern and the escape are `simple_expr`s in MySQL: read and written at the unary level,
   // so `a LIKE b + c` is an error rather than `a LIKE (b + c)`.
   const LikeExpression: InfixMember<LikeExpression, Expression> = {
-    continuation: infix<Expression, Negated<"LIKE">>({
-      operator: negatable([[words.like, "LIKE"]]),
+    continuation: infix<Expression, Negated<"LIKE">>(syntax, {
+      operator: negatable(words.not, [[words.like, "LIKE"]]),
       read: (start, left, found) =>
         Effect.gen(function* () {
           const pattern = yield* expect(atUnary, found.next);
@@ -965,8 +969,8 @@ export const mysqlExpressionMembers = (
   };
 
   const BetweenExpression: InfixMember<BetweenExpression, Expression> = {
-    continuation: infix<Expression, Negated<"BETWEEN">>({
-      operator: negatable([[words.between, "BETWEEN"]]),
+    continuation: infix<Expression, Negated<"BETWEEN">>(syntax, {
+      operator: negatable(words.not, [[words.between, "BETWEEN"]]),
       read: (start, left, found) =>
         Effect.gen(function* () {
           const low = yield* expect(atBitExpression, found.next);
@@ -1002,7 +1006,7 @@ export const mysqlExpressionMembers = (
   // A collation is a name or a string, folded to lower case.
   const collationName = alternatives(names.memberIdentifier, stringValue);
   const CollateExpression: InfixMember<CollateExpression, Expression> = {
-    continuation: infix<Expression, void>({
+    continuation: infix<Expression, void>(syntax, {
       operator: words.collate,
       read: (start, left, found) =>
         Effect.gen(function* () {
@@ -1181,7 +1185,7 @@ export const mysqlExpressionMembers = (
   };
 
   // `?`, and the words that start an out-of-scope form (`INTERVAL`, `BINARY`, `EXTRACT(`…).
-  const RejectedSyntax = primaryRejection((cursor) =>
+  const RejectedSyntax = primaryRejection(tokenStart, (cursor) =>
     Effect.gen(function* () {
       const start = yield* tokenStart(cursor);
       const { offset, source } = start;
@@ -1203,7 +1207,7 @@ export const mysqlExpressionMembers = (
   );
 
   const rejection = (operatorCodec: Codec<void>, expected: string): ExpressionForm<Expression> => ({
-    continuation: rejectedInfix(operatorCodec, expected),
+    continuation: rejectedInfix(syntax, operatorCodec, expected),
     decode: undefined,
     encode: absurd,
     precedence: precedence.primary,
@@ -1258,7 +1262,7 @@ export const mysqlExpressionMembers = (
     MemberOf: rejection(voided(words.member), unsupportedMessages.memberOf),
     Regexp: rejection(
       voided(
-        negatable([
+        negatable(words.not, [
           [words.regexp, "REGEXP"],
           [words.rlike, "RLIKE"],
         ]),

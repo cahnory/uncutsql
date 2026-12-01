@@ -1,9 +1,9 @@
 import { Effect, Result } from "effect";
 
-import { EncodeError, parseError, read } from "@uncutsql/codec";
+import { EncodeError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
-import { trivia } from "../../lexer/trivia.ts";
+import type { MysqlTokens } from "../lexical.ts";
 import type { ExpressionNode } from "./types.ts";
 
 /** The decoding half of a codec. */
@@ -121,13 +121,8 @@ export const attempt = <A>(
 export const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
   Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
 
-/** The cursor of the next token, after trivia. */
-export const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>
-  Effect.map(trivia.decode(cursor), (result) => result.next);
-
-/** A committed error at the next token. */
-export const rejectAt = (cursor: Cursor, expected: string): Effect.Effect<never, ParseError> =>
-  Effect.flatMap(tokenStart(cursor), (at) => Effect.fail(parseError(at, expected, true)));
+/** The trivia helpers of one assembly's tokens, which locate operators and errors. */
+export type TokenPositions = Pick<MysqlTokens, "rejectAt" | "tokenStart">;
 
 /** A read of `value` with one source node spanning `start` to `next`. */
 export const built = <A>(
@@ -140,17 +135,20 @@ export const built = <A>(
 
 /**
  * Builds an infix continuation from its operator codec. `shape` gives the levels of the step,
- * and `read` reads the rest of the node after the operator.
+ * and `read` reads the rest of the node after the operator. `tokens` locate the operator.
  */
-export const infix = <Self, Operator>(spec: {
-  readonly operator: Codec<Operator>;
-  readonly read: (
-    start: Cursor,
-    left: Read<Self>,
-    operator: Read<Operator>,
-  ) => Effect.Effect<Read<Self>, ParseError>;
-  readonly shape: (operator: Operator) => InfixShape;
-}): InfixContinuation<Self> => ({
+export const infix = <Self, Operator>(
+  tokens: TokenPositions,
+  spec: {
+    readonly operator: Codec<Operator>;
+    readonly read: (
+      start: Cursor,
+      left: Read<Self>,
+      operator: Read<Operator>,
+    ) => Effect.Effect<Read<Self>, ParseError>;
+    readonly shape: (operator: Operator) => InfixShape;
+  },
+): InfixContinuation<Self> => ({
   match: (left) =>
     Effect.gen(function* () {
       const operator = yield* attempt(spec.operator, left.next);
@@ -159,7 +157,7 @@ export const infix = <Self, Operator>(spec: {
       }
       return {
         ...spec.shape(operator.value),
-        operatorStart: yield* tokenStart(left.next),
+        operatorStart: yield* tokens.tokenStart(left.next),
         read: (start: Cursor) => spec.read(start, left, operator),
       };
     }),
@@ -167,11 +165,12 @@ export const infix = <Self, Operator>(spec: {
 
 /** A continuation that never applies: it rejects its operator with a committed error. */
 export const rejectedInfix = <Self>(
+  tokens: TokenPositions,
   operator: Codec<void>,
   expected: string,
 ): InfixContinuation<Self> => ({
   match: (left) =>
     Effect.flatMap(attempt(operator, left.next), (found) =>
-      found === undefined ? Effect.succeed(undefined) : rejectAt(left.next, expected),
+      found === undefined ? Effect.succeed(undefined) : tokens.rejectAt(left.next, expected),
     ),
 });

@@ -4,26 +4,21 @@ import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
-  closeParen,
-  comma,
-  dot,
   encodeTableName,
   finish,
   need,
   nonEmpty,
-  openParen,
   outOfScope,
   peek,
   reader,
-  rejectForms,
   take,
   unsupported,
 } from "../create-table/clauses.ts";
 import type { Reader, RejectedForm } from "../create-table/clauses.ts";
-import { encodeError, rejectAt } from "../expression/members.ts";
+import { encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword } from "../lexical.ts";
 import type { MysqlNames } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { FromItem, Join, JoinKind, TableReference } from "./types.ts";
 
 /** The codecs FROM is built from. */
@@ -31,62 +26,66 @@ export interface FromRules {
   /** The expression of `ON`. */
   readonly expression: Codec<Expression>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  as: keyword("AS"),
-  join: keyword("JOIN"),
-  on: keyword("ON"),
-  outer: keyword("OUTER"),
-  using: keyword("USING"),
-};
-
-/** The starts of a parenthesized query, which makes `( … )` in FROM a derived table. */
-const queryStarts: readonly Codec<void>[] = [
-  keyword("SELECT"),
-  keyword("VALUES"),
-  keyword("WITH"),
-  keyword("TABLE"),
-  openParen,
-];
-
-/** Forms at the start of a FROM item, outside the subset. */
-const rejectedItemStarts: readonly RejectedForm[] = [
-  outOfScope(keyword("LATERAL"), "LATERAL"),
-  outOfScope(keyword("DUAL"), "FROM DUAL"),
-  outOfScope(keyword("JSON_TABLE"), "JSON_TABLE"),
-];
-
-/** Forms after a table name, outside the subset. */
-const rejectedPartitions: readonly RejectedForm[] = [
-  outOfScope(keyword("PARTITION"), "PARTITION selection"),
-];
-
-/** Forms after a table and its alias, outside the subset. */
-const rejectedItemEnds: readonly RejectedForm[] = [
-  outOfScope(keyword("USE"), "an index hint"),
-  outOfScope(keyword("FORCE"), "an index hint"),
-  outOfScope(keyword("IGNORE"), "an index hint"),
-];
-
-/** Forms between FROM items, outside the subset. */
-const rejectedJoins: readonly RejectedForm[] = [
-  outOfScope(keyword("NATURAL"), "NATURAL JOIN"),
-  outOfScope(keyword("STRAIGHT_JOIN"), "STRAIGHT_JOIN"),
-  outOfScope(comma, "a comma-separated FROM list"),
-];
 
 /** What follows a join head: nothing, `JOIN`, or `[OUTER] JOIN`. */
 type JoinRest = "join" | "none" | "outer join";
 
-/** The join heads, in the order they are tried. */
-const joinHeads: readonly (readonly [Codec<void>, JoinKind, JoinRest])[] = [
-  [keyword("JOIN"), "INNER", "none"],
-  [keyword("INNER"), "INNER", "join"],
-  [keyword("CROSS"), "CROSS", "join"],
-  [keyword("LEFT"), "LEFT", "outer join"],
-  [keyword("RIGHT"), "RIGHT", "outer join"],
-];
+/** The keywords and rejected forms of FROM, built once per syntax record. */
+const fromTokens = ({ comma, keyword, openParen }: MysqlSyntax) => ({
+  /** The join heads, in the order they are tried. */
+  joinHeads: [
+    [keyword("JOIN"), "INNER", "none"],
+    [keyword("INNER"), "INNER", "join"],
+    [keyword("CROSS"), "CROSS", "join"],
+    [keyword("LEFT"), "LEFT", "outer join"],
+    [keyword("RIGHT"), "RIGHT", "outer join"],
+  ] satisfies readonly (readonly [Codec<void>, JoinKind, JoinRest])[] as readonly (readonly [
+    Codec<void>,
+    JoinKind,
+    JoinRest,
+  ])[],
+  /** The starts of a parenthesized query, which makes `( … )` in FROM a derived table. */
+  queryStarts: [
+    keyword("SELECT"),
+    keyword("VALUES"),
+    keyword("WITH"),
+    keyword("TABLE"),
+    openParen,
+  ] as readonly Codec<void>[],
+  /** Forms after a table and its alias, outside the subset. */
+  rejectedItemEnds: [
+    outOfScope(keyword("USE"), "an index hint"),
+    outOfScope(keyword("FORCE"), "an index hint"),
+    outOfScope(keyword("IGNORE"), "an index hint"),
+  ] as readonly RejectedForm[],
+  /** Forms at the start of a FROM item, outside the subset. */
+  rejectedItemStarts: [
+    outOfScope(keyword("LATERAL"), "LATERAL"),
+    outOfScope(keyword("DUAL"), "FROM DUAL"),
+    outOfScope(keyword("JSON_TABLE"), "JSON_TABLE"),
+  ] as readonly RejectedForm[],
+  /** Forms between FROM items, outside the subset. */
+  rejectedJoins: [
+    outOfScope(keyword("NATURAL"), "NATURAL JOIN"),
+    outOfScope(keyword("STRAIGHT_JOIN"), "STRAIGHT_JOIN"),
+    outOfScope(comma, "a comma-separated FROM list"),
+  ] as readonly RejectedForm[],
+  /** Forms after a table name, outside the subset. */
+  rejectedPartitions: [
+    outOfScope(keyword("PARTITION"), "PARTITION selection"),
+  ] as readonly RejectedForm[],
+  words: {
+    as: keyword("AS"),
+    join: keyword("JOIN"),
+    on: keyword("ON"),
+    outer: keyword("OUTER"),
+    using: keyword("USING"),
+  },
+});
+
+type FromTokens = ReturnType<typeof fromTokens>;
 
 const joinText: Readonly<Record<JoinKind, string>> = {
   CROSS: "CROSS JOIN",
@@ -106,8 +105,14 @@ const nestedJoin = unsupported("a join after a JOIN without ON or USING");
  * `JSON_TABLE`, partition selection and index hints are committed errors; anything else that is
  * not a name fails uncommitted.
  */
-export const tableReferenceRule = (names: MysqlNames): Codec<TableReference> =>
-  located(
+export const tableReferenceRule = (
+  names: MysqlNames,
+  syntax: MysqlSyntax,
+): Codec<TableReference> => {
+  const { dot, openParen, rejectAt, rejectForms } = syntax;
+  const { queryStarts, rejectedItemEnds, rejectedItemStarts, rejectedPartitions, words } =
+    fromTokens(syntax);
+  return located(
     "TableReference",
     make<TableReference>({
       decode: (cursor) =>
@@ -166,9 +171,11 @@ export const tableReferenceRule = (names: MysqlNames): Codec<TableReference> =>
         }),
     }),
   );
+};
 
 /** `( column [, …] )` after USING. */
 const decodeUsing = (
+  { closeParen, comma, openParen }: MysqlSyntax,
   names: MysqlNames,
   state: Reader,
 ): Effect.Effect<readonly string[], ParseError> =>
@@ -183,7 +190,10 @@ const decodeUsing = (
   });
 
 /** The join kind at the reader, with its `[OUTER] JOIN`; `undefined` when no join starts. */
-const decodeJoinKind = (state: Reader): Effect.Effect<JoinKind | undefined, ParseError> =>
+const decodeJoinKind = (
+  { joinHeads, words }: FromTokens,
+  state: Reader,
+): Effect.Effect<JoinKind | undefined, ParseError> =>
   Effect.gen(function* () {
     for (const [codec, kind, rest] of joinHeads) {
       if ((yield* take(state, codec)) === undefined) {
@@ -249,8 +259,12 @@ const encodeFromItem = (
  * `INNER` or `CROSS` join without `ON` or `USING` (which MySQL nests to the right) are committed
  * errors.
  */
-export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Codec<FromItem> =>
-  make<FromItem>({
+export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Codec<FromItem> => {
+  const { syntax } = rules;
+  const { rejectAt, rejectForms } = syntax;
+  const tokens = fromTokens(syntax);
+  const { rejectedJoins, words } = tokens;
+  return make<FromItem>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
@@ -263,7 +277,7 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
         while (true) {
           yield* rejectForms(state, rejectedJoins);
           const start = state.cursor;
-          const kind = yield* decodeJoinKind(state);
+          const kind = yield* decodeJoinKind(tokens, state);
           if (kind === undefined) {
             break;
           }
@@ -285,7 +299,7 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
               kind,
               left: item,
               right,
-              using: yield* decodeUsing(rules.names, state),
+              using: yield* decodeUsing(syntax, rules.names, state),
             };
           } else if (conditionless(kind)) {
             item = { _tag: "Join", kind, left: item, right };
@@ -298,3 +312,4 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
       }),
     encode: (value) => encodeFromItem(table, rules, value, true),
   });
+};

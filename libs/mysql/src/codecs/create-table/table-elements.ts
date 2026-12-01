@@ -3,27 +3,19 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
-import { attempt, encodeError, rejectAt } from "../expression/members.ts";
-import { keyword } from "../lexical.ts";
-import { integer } from "../type-name.ts";
+import { attempt, encodeError } from "../expression/members.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import {
   anyOf,
-  closeParen,
-  comma,
-  decodeTableName,
   encodeTableName,
   finish,
   member,
   memberUnion,
-  nameList,
   need,
   nonEmpty,
-  openParen,
   outOfScope,
   peek,
-  phrase,
   reader,
-  rejectForms,
   take,
   unsupported,
 } from "./clauses.ts";
@@ -53,7 +45,7 @@ export interface MysqlTableElementMembers {
   readonly Unique: Codec<UniqueElement>;
 }
 
-const words = {
+const elementWords = ({ keyword, phrase }: MysqlSyntax) => ({
   asc: keyword("ASC"),
   check: keyword("CHECK"),
   constraint: keyword("CONSTRAINT"),
@@ -66,58 +58,71 @@ const words = {
   primaryKey: phrase("PRIMARY KEY"),
   references: keyword("REFERENCES"),
   unique: keyword("UNIQUE"),
+});
+
+/** The index forms outside the subset, shared with CREATE INDEX. */
+export interface IndexForms {
+  /** Index options after the key parts. */
+  readonly rejectedIndexOptions: readonly RejectedForm[];
+  /** `USING BTREE | HASH` before the key parts. */
+  readonly rejectedIndexType: readonly RejectedForm[];
+}
+
+/** Builds the rejected index forms of a syntax record. */
+export const indexForms = ({ keyword, phrase }: MysqlSyntax): IndexForms => {
+  const rejectedIndexType = [outOfScope(keyword("USING"), "USING BTREE | HASH")];
+  return {
+    rejectedIndexOptions: [
+      ...rejectedIndexType,
+      outOfScope(keyword("KEY_BLOCK_SIZE"), "KEY_BLOCK_SIZE"),
+      outOfScope(phrase("WITH PARSER"), "WITH PARSER"),
+      outOfScope(keyword("COMMENT"), "COMMENT"),
+      outOfScope(keyword("VISIBLE"), "VISIBLE"),
+      outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
+      outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
+      outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
+    ],
+    rejectedIndexType,
+  };
 };
 
-/** `USING BTREE | HASH` before the key parts. */
-export const rejectedIndexType: readonly RejectedForm[] = [
-  outOfScope(keyword("USING"), "USING BTREE | HASH"),
-];
-
-/** Index options after the key parts. */
-export const rejectedIndexOptions: readonly RejectedForm[] = [
-  ...rejectedIndexType,
-  outOfScope(keyword("KEY_BLOCK_SIZE"), "KEY_BLOCK_SIZE"),
-  outOfScope(phrase("WITH PARSER"), "WITH PARSER"),
-  outOfScope(keyword("COMMENT"), "COMMENT"),
-  outOfScope(keyword("VISIBLE"), "VISIBLE"),
-  outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
-  outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
-  outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
-];
-
 /** Elements outside the subset. */
-const rejectedElements: readonly RejectedForm[] = [
+const rejectedElements = ({ keyword }: MysqlSyntax): readonly RejectedForm[] => [
   outOfScope(keyword("FULLTEXT"), "FULLTEXT"),
   outOfScope(keyword("SPATIAL"), "SPATIAL"),
   outOfScope(keyword("LIKE"), "LIKE"),
 ];
 
-const actions: readonly (readonly [Codec<void>, ReferentialAction])[] = [
-  [keyword("RESTRICT"), "RESTRICT"],
-  [keyword("CASCADE"), "CASCADE"],
-  [phrase("SET NULL"), "SET NULL"],
-  [phrase("NO ACTION"), "NO ACTION"],
-];
-const referentialActions: ReadonlySet<string> = new Set(actions.map(([, action]) => action));
+const referentialActions: ReadonlySet<string> = new Set<ReferentialAction>([
+  "RESTRICT",
+  "CASCADE",
+  "SET NULL",
+  "NO ACTION",
+]);
 
-const rejectedActions: readonly RejectedForm[] = [
-  outOfScope(phrase("SET DEFAULT"), "SET DEFAULT (InnoDB rejects it)"),
-];
-
-const rejectedMatch: readonly RejectedForm[] = [
-  outOfScope(words.match, "MATCH (InnoDB ignores it)"),
-];
-
-const decodeAction = (state: Reader): Effect.Effect<ReferentialAction, ParseError> =>
-  Effect.gen(function* () {
-    yield* rejectForms(state, rejectedActions);
-    for (const [codec, action] of actions) {
-      if ((yield* take(state, codec)) !== undefined) {
-        return action;
+/** Reads a referential action with the tokens of `syntax`. */
+const actionDecoder = (syntax: MysqlSyntax) => {
+  const { keyword, phrase, rejectAt, rejectForms } = syntax;
+  const actions: readonly (readonly [Codec<void>, ReferentialAction])[] = [
+    [keyword("RESTRICT"), "RESTRICT"],
+    [keyword("CASCADE"), "CASCADE"],
+    [phrase("SET NULL"), "SET NULL"],
+    [phrase("NO ACTION"), "NO ACTION"],
+  ];
+  const rejectedActions: readonly RejectedForm[] = [
+    outOfScope(phrase("SET DEFAULT"), "SET DEFAULT (InnoDB rejects it)"),
+  ];
+  return (state: Reader): Effect.Effect<ReferentialAction, ParseError> =>
+    Effect.gen(function* () {
+      yield* rejectForms(state, rejectedActions);
+      for (const [codec, action] of actions) {
+        if ((yield* take(state, codec)) !== undefined) {
+          return action;
+        }
       }
-    }
-    return yield* rejectAt(state.cursor, "RESTRICT, CASCADE, SET NULL or NO ACTION");
-  });
+      return yield* rejectAt(state.cursor, "RESTRICT, CASCADE, SET NULL or NO ACTION");
+    });
+};
 
 const encodeAction = (action: ReferentialAction | undefined, clause: string) =>
   action === undefined
@@ -127,8 +132,10 @@ const encodeAction = (action: ReferentialAction | undefined, clause: string) =>
       : encodeError(`Unknown referential action ${String(action)}`);
 
 /** `column [(length)] [ASC | DESC]` or `(expr) [ASC | DESC]`. */
-const keyPart = ({ expression, names }: ElementLexical): Codec<KeyPart> =>
-  make<KeyPart>({
+const keyPart = ({ expression, names, syntax }: ElementLexical): Codec<KeyPart> => {
+  const { closeParen, integer, openParen } = syntax;
+  const words = elementWords(syntax);
+  return make<KeyPart>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
@@ -180,9 +187,11 @@ const keyPart = ({ expression, names }: ElementLexical): Codec<KeyPart> =>
           : yield* encodeError(`Unknown key order ${String(part.order)}`);
       }),
   });
+};
 
 /** `( key_part [, …] )`, at least one. */
 export const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> => {
+  const { closeParen, comma, openParen } = lexical.syntax;
   const part = keyPart(lexical);
   return make<readonly KeyPart[]>({
     decode: (cursor) =>
@@ -211,7 +220,15 @@ export const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> 
  * full expression. Forms are tried in record order.
  */
 export const mysqlTableElementMembers = (lexical: ElementLexical): MysqlTableElementMembers => {
-  const { expression, names } = lexical;
+  const { expression, names, syntax } = lexical;
+  const { decodeTableName, nameList, openParen, rejectAt, rejectForms } = syntax;
+  const words = elementWords(syntax);
+  const { rejectedIndexOptions, rejectedIndexType } = indexForms(syntax);
+  const enforcement = rejectedEnforcement(syntax);
+  const rejectedMatch: readonly RejectedForm[] = [
+    outOfScope(words.match, "MATCH (InnoDB ignores it)"),
+  ];
+  const decodeAction = actionDecoder(syntax);
   const keyParts = keyPartList(lexical);
   const columns = nameList(names);
   const optionalName = (value: string | undefined) =>
@@ -232,8 +249,8 @@ export const mysqlTableElementMembers = (lexical: ElementLexical): MysqlTableEle
       words.check,
       (state) =>
         Effect.gen(function* () {
-          const value = yield* decodeParenthesized(expression, state);
-          yield* rejectForms(state, rejectedEnforcement);
+          const value = yield* decodeParenthesized(syntax, expression, state);
+          yield* rejectForms(state, enforcement);
           return { _tag: "Check" as const, expression: value };
         }),
       (value: CheckElement) =>
@@ -363,6 +380,7 @@ export const tableElementRule = (
   members: MysqlTableElementMembers,
   columnDefinition: Codec<ColumnDefinition>,
   names: ElementLexical["names"],
+  syntax: MysqlSyntax,
 ): Codec<TableElement> => {
   const record = members as unknown as Readonly<Record<string, Codec<TableConstraint>>>;
   const union = memberUnion<TableConstraint>(
@@ -371,13 +389,16 @@ export const tableElementRule = (
   );
   const named = Object.entries(record).filter(([tag]) => !unnamed.has(tag));
   const namedExpected = "PRIMARY KEY, UNIQUE, FOREIGN KEY or CHECK after CONSTRAINT";
+  const { rejectAt, rejectForms } = syntax;
+  const elements = rejectedElements(syntax);
+  const words = elementWords(syntax);
   return located(
     "TableElement",
     make<TableElement>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          yield* rejectForms(state, rejectedElements);
+          yield* rejectForms(state, elements);
           if ((yield* take(state, words.constraint)) !== undefined) {
             const symbol = (yield* take(state, names.identifier))?.value;
             for (const [, codec] of named) {

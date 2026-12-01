@@ -4,7 +4,6 @@ import { EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
-import { trivia } from "../lexer/trivia.ts";
 import type { CreateDatabase } from "./create-database.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
@@ -101,7 +100,10 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
  * errors keep their positions. An unknown keyword is a committed error, and a value whose
  * `_tag` no member claims fails to encode. A tag or keyword claimed twice throws a `TypeError`.
  */
-export const statementRule = (members: MysqlStatementMembers): Codec<Statement> => {
+export const statementRule = (
+  members: MysqlStatementMembers,
+  trivia: Codec<void>,
+): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const readers = new Map<string, AnyStatementMember["codec"]>();
@@ -159,7 +161,10 @@ export const statementRule = (members: MysqlStatementMembers): Codec<Statement> 
  * Builds a schema document: statements separated by `;`, with an optional final `;` and empty
  * statements. Each statement is written followed by `;`, one per line.
  */
-export const schemaRule = (statement: Codec<Statement>): Codec<readonly Statement[]> =>
+export const schemaRule = (
+  statement: Codec<Statement>,
+  trivia: Codec<void>,
+): Codec<readonly Statement[]> =>
   make<readonly Statement[]>({
     decode: (cursor) =>
       Effect.gen(function* () {

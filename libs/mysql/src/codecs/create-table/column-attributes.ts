@@ -3,24 +3,19 @@ import { Effect } from "effect";
 import { located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
-import { encodeError, rejectAt } from "../expression/members.ts";
+import { encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword, numberValue, operator, stringValue } from "../lexical.ts";
 import type { MysqlNames } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { TypeName } from "../type-name.ts";
 import {
   anyOf,
-  closeParen,
   finish,
   member,
   memberUnion,
   need,
-  now,
-  openParen,
   outOfScope,
-  phrase,
   reader,
-  rejectForms,
   sequence,
   take,
 } from "./clauses.ts";
@@ -44,6 +39,8 @@ import type {
 export interface ElementLexical {
   readonly expression: Codec<Expression>;
   readonly names: MysqlNames;
+  /** The assembly's tokens and token-built clauses. */
+  readonly syntax: MysqlSyntax;
 }
 
 /** The MySQL column attribute forms, each under the `_tag` it reads and writes. */
@@ -64,25 +61,9 @@ export const inlineReferencesMessage =
   "MySQL 8.4 parses and ignores inline REFERENCES; use a FOREIGN KEY table constraint";
 
 /** `[NOT] ENFORCED`, after any CHECK. */
-export const rejectedEnforcement: readonly RejectedForm[] = [
+export const rejectedEnforcement = ({ keyword, phrase }: MysqlSyntax): readonly RejectedForm[] => [
   outOfScope(keyword("ENFORCED"), "ENFORCED"),
   outOfScope(phrase("NOT ENFORCED"), "NOT ENFORCED"),
-];
-
-/** Column attributes outside the subset, rejected wherever an attribute can stand. */
-const rejectedAttributes: readonly RejectedForm[] = [
-  [keyword("REFERENCES"), inlineReferencesMessage],
-  ...rejectedEnforcement,
-  outOfScope(keyword("VISIBLE"), "VISIBLE"),
-  outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
-  outOfScope(keyword("COMMENT"), "COMMENT"),
-  outOfScope(keyword("COLUMN_FORMAT"), "COLUMN_FORMAT"),
-  outOfScope(keyword("STORAGE"), "STORAGE"),
-  outOfScope(keyword("SRID"), "SRID"),
-  outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
-  outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
-  outOfScope(phrase("SERIAL DEFAULT VALUE"), "SERIAL DEFAULT VALUE"),
-  outOfScope(keyword("COLLATE"), "COLLATE after a column attribute (write it after the type)"),
 ];
 
 const ignored = <A>(codec: Codec<A>): Codec<void> =>
@@ -91,38 +72,63 @@ const ignored = <A>(codec: Codec<A>): Codec<void> =>
     encode: () => Effect.succeed(""),
   });
 
-/** Typed literals after DEFAULT: MySQL accepts them, the subset writes the string. */
-const rejectedDefaults: readonly RejectedForm[] = ["DATE", "TIME", "TIMESTAMP"].map((type) =>
-  outOfScope(
-    sequence(type, [keyword(type), ignored(stringValue)]),
-    `a typed literal default (${type} '…')`,
-  ),
-);
-
-const words = {
-  autoIncrement: keyword("AUTO_INCREMENT"),
-  check: keyword("CHECK"),
-  constraint: keyword("CONSTRAINT"),
-  default: keyword("DEFAULT"),
-  false: keyword("FALSE"),
-  generated: anyOf(phrase("GENERATED ALWAYS AS"), keyword("AS")),
-  notNull: phrase("NOT NULL"),
-  null: keyword("NULL"),
-  onUpdate: phrase("ON UPDATE"),
-  primaryKey: anyOf(phrase("PRIMARY KEY"), keyword("KEY")),
-  stored: keyword("STORED"),
-  true: keyword("TRUE"),
-  unique: keyword("UNIQUE"),
-  uniqueKey: keyword("KEY"),
-  virtual: keyword("VIRTUAL"),
+/** The tokens and rejected forms of the column attributes, built once per syntax record. */
+const attributeTokens = (syntax: MysqlSyntax) => {
+  const { keyword, operator, phrase, stringValue } = syntax;
+  const enforcement = rejectedEnforcement(syntax);
+  return {
+    enforcement,
+    minus: operator("-"),
+    plus: operator("+"),
+    /** Column attributes outside the subset, rejected wherever an attribute can stand. */
+    rejectedAttributes: [
+      [keyword("REFERENCES"), inlineReferencesMessage],
+      ...enforcement,
+      outOfScope(keyword("VISIBLE"), "VISIBLE"),
+      outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
+      outOfScope(keyword("COMMENT"), "COMMENT"),
+      outOfScope(keyword("COLUMN_FORMAT"), "COLUMN_FORMAT"),
+      outOfScope(keyword("STORAGE"), "STORAGE"),
+      outOfScope(keyword("SRID"), "SRID"),
+      outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
+      outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
+      outOfScope(phrase("SERIAL DEFAULT VALUE"), "SERIAL DEFAULT VALUE"),
+      outOfScope(keyword("COLLATE"), "COLLATE after a column attribute (write it after the type)"),
+    ] satisfies readonly RejectedForm[] as readonly RejectedForm[],
+    /** Typed literals after DEFAULT: MySQL accepts them, the subset writes the string. */
+    rejectedDefaults: ["DATE", "TIME", "TIMESTAMP"].map((type) =>
+      outOfScope(
+        sequence(type, [keyword(type), ignored(stringValue)]),
+        `a typed literal default (${type} '…')`,
+      ),
+    ),
+    words: {
+      autoIncrement: keyword("AUTO_INCREMENT"),
+      check: keyword("CHECK"),
+      constraint: keyword("CONSTRAINT"),
+      default: keyword("DEFAULT"),
+      false: keyword("FALSE"),
+      generated: anyOf(phrase("GENERATED ALWAYS AS"), keyword("AS")),
+      notNull: phrase("NOT NULL"),
+      null: keyword("NULL"),
+      onUpdate: phrase("ON UPDATE"),
+      primaryKey: anyOf(phrase("PRIMARY KEY"), keyword("KEY")),
+      stored: keyword("STORED"),
+      true: keyword("TRUE"),
+      unique: keyword("UNIQUE"),
+      uniqueKey: keyword("KEY"),
+      virtual: keyword("VIRTUAL"),
+    },
+  };
 };
 
-const minus = operator("-");
-const plus = operator("+");
+type AttributeTokens = ReturnType<typeof attributeTokens>;
+
 const numberText = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** `( expression )`. */
 export const decodeParenthesized = (
+  { closeParen, openParen }: MysqlSyntax,
   expression: Codec<Expression>,
   state: Reader,
 ): Effect.Effect<Expression, ParseError> =>
@@ -134,7 +140,11 @@ export const decodeParenthesized = (
   });
 
 /** A literal default: a signed number, a string, `TRUE`, `FALSE` or `NULL`. */
-const decodeLiteral = (state: Reader): Effect.Effect<DefaultLiteral | undefined, ParseError> =>
+const decodeLiteral = (
+  { numberValue, rejectAt, stringValue }: MysqlSyntax,
+  { minus, plus, words }: AttributeTokens,
+  state: Reader,
+): Effect.Effect<DefaultLiteral | undefined, ParseError> =>
   Effect.gen(function* () {
     const negative = (yield* take(state, minus)) !== undefined;
     const signed = negative || (yield* take(state, plus)) !== undefined;
@@ -161,7 +171,7 @@ const decodeLiteral = (state: Reader): Effect.Effect<DefaultLiteral | undefined,
     return undefined;
   });
 
-const encodeLiteral = (literal: DefaultLiteral) => {
+const encodeLiteral = (stringValue: Codec<string>, literal: DefaultLiteral) => {
   switch (literal?._tag) {
     case "NumericLiteral":
       return typeof literal.value === "string" && numberText.test(literal.value)
@@ -192,101 +202,108 @@ const fixed = <A>(expected: string, leading: Codec<void>, value: A, text: string
  */
 export const mysqlColumnAttributeMembers = ({
   expression,
-}: ElementLexical): MysqlColumnAttributeMembers => ({
-  AutoIncrement: fixed(
-    "AUTO_INCREMENT",
-    words.autoIncrement,
-    { _tag: "AutoIncrement" as const },
-    "AUTO_INCREMENT",
-  ),
-  Check: member(
-    "CHECK",
-    words.check,
-    (state) =>
-      Effect.gen(function* () {
-        const value = yield* decodeParenthesized(expression, state);
-        yield* rejectForms(state, rejectedEnforcement);
-        return { _tag: "Check" as const, expression: value };
-      }),
-    (value: CheckAttribute) =>
-      Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
-  ),
-  Default: member(
-    "DEFAULT",
-    words.default,
-    (state) =>
-      Effect.gen(function* () {
-        if ((yield* take(state, openParen)) !== undefined) {
-          const value = yield* need(state, expression);
-          yield* need(state, closeParen);
-          return { _tag: "Default" as const, expression: value };
-        }
-        const fsp = yield* take(state, now);
-        if (fsp !== undefined) {
-          return { _tag: "Default" as const, now: fsp.value };
-        }
-        yield* rejectForms(state, rejectedDefaults);
-        const literal = yield* decodeLiteral(state);
-        if (literal === undefined) {
-          return yield* rejectAt(state.cursor, "a literal, CURRENT_TIMESTAMP or (expression)");
-        }
-        return { _tag: "Default" as const, literal };
-      }),
-    (value: DefaultAttribute) =>
-      Effect.gen(function* () {
-        if ("expression" in value) {
-          return `DEFAULT (${yield* expression.encode(value.expression)})`;
-        }
-        if ("now" in value) {
-          return `DEFAULT ${yield* now.encode(value.now)}`;
-        }
-        if ("literal" in value) {
-          return `DEFAULT ${yield* encodeLiteral(value.literal)}`;
-        }
-        return yield* encodeError("A default needs a literal, now or an expression");
-      }),
-  ),
-  Generated: member(
-    "GENERATED ALWAYS AS (expression)",
-    words.generated,
-    (state) =>
-      Effect.gen(function* () {
-        const value = yield* decodeParenthesized(expression, state);
-        const storage =
-          (yield* take(state, words.stored)) !== undefined
-            ? ("STORED" as const)
-            : (yield* take(state, words.virtual), "VIRTUAL" as const);
-        return { _tag: "Generated" as const, expression: value, storage };
-      }),
-    (value: GeneratedAttribute) =>
-      Effect.gen(function* () {
-        if (value.storage !== "STORED" && value.storage !== "VIRTUAL") {
-          return yield* encodeError(`Unknown generated column storage ${String(value.storage)}`);
-        }
-        return `GENERATED ALWAYS AS (${yield* expression.encode(value.expression)}) ${value.storage}`;
-      }),
-  ),
-  NotNull: fixed("NOT NULL", words.notNull, { _tag: "NotNull" as const }, "NOT NULL"),
-  Null: fixed("NULL", words.null, { _tag: "Null" as const }, "NULL"),
-  OnUpdate: member(
-    "ON UPDATE",
-    words.onUpdate,
-    (state) => Effect.map(need(state, now), (fsp) => ({ _tag: "OnUpdate" as const, now: fsp })),
-    (value: OnUpdateAttribute) => Effect.map(now.encode(value.now), (text) => `ON UPDATE ${text}`),
-  ),
-  PrimaryKey: fixed(
-    "PRIMARY KEY",
-    words.primaryKey,
-    { _tag: "PrimaryKey" as const },
-    "PRIMARY KEY",
-  ),
-  Unique: member(
-    "UNIQUE",
-    words.unique,
-    (state) => Effect.as(take(state, words.uniqueKey), { _tag: "Unique" as const }),
-    () => Effect.succeed("UNIQUE"),
-  ),
-});
+  syntax,
+}: ElementLexical): MysqlColumnAttributeMembers => {
+  const { closeParen, now, openParen, rejectAt, rejectForms, stringValue } = syntax;
+  const tokens = attributeTokens(syntax);
+  const { enforcement, rejectedDefaults, words } = tokens;
+  return {
+    AutoIncrement: fixed(
+      "AUTO_INCREMENT",
+      words.autoIncrement,
+      { _tag: "AutoIncrement" as const },
+      "AUTO_INCREMENT",
+    ),
+    Check: member(
+      "CHECK",
+      words.check,
+      (state) =>
+        Effect.gen(function* () {
+          const value = yield* decodeParenthesized(syntax, expression, state);
+          yield* rejectForms(state, enforcement);
+          return { _tag: "Check" as const, expression: value };
+        }),
+      (value: CheckAttribute) =>
+        Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
+    ),
+    Default: member(
+      "DEFAULT",
+      words.default,
+      (state) =>
+        Effect.gen(function* () {
+          if ((yield* take(state, openParen)) !== undefined) {
+            const value = yield* need(state, expression);
+            yield* need(state, closeParen);
+            return { _tag: "Default" as const, expression: value };
+          }
+          const fsp = yield* take(state, now);
+          if (fsp !== undefined) {
+            return { _tag: "Default" as const, now: fsp.value };
+          }
+          yield* rejectForms(state, rejectedDefaults);
+          const literal = yield* decodeLiteral(syntax, tokens, state);
+          if (literal === undefined) {
+            return yield* rejectAt(state.cursor, "a literal, CURRENT_TIMESTAMP or (expression)");
+          }
+          return { _tag: "Default" as const, literal };
+        }),
+      (value: DefaultAttribute) =>
+        Effect.gen(function* () {
+          if ("expression" in value) {
+            return `DEFAULT (${yield* expression.encode(value.expression)})`;
+          }
+          if ("now" in value) {
+            return `DEFAULT ${yield* now.encode(value.now)}`;
+          }
+          if ("literal" in value) {
+            return `DEFAULT ${yield* encodeLiteral(stringValue, value.literal)}`;
+          }
+          return yield* encodeError("A default needs a literal, now or an expression");
+        }),
+    ),
+    Generated: member(
+      "GENERATED ALWAYS AS (expression)",
+      words.generated,
+      (state) =>
+        Effect.gen(function* () {
+          const value = yield* decodeParenthesized(syntax, expression, state);
+          const storage =
+            (yield* take(state, words.stored)) !== undefined
+              ? ("STORED" as const)
+              : (yield* take(state, words.virtual), "VIRTUAL" as const);
+          return { _tag: "Generated" as const, expression: value, storage };
+        }),
+      (value: GeneratedAttribute) =>
+        Effect.gen(function* () {
+          if (value.storage !== "STORED" && value.storage !== "VIRTUAL") {
+            return yield* encodeError(`Unknown generated column storage ${String(value.storage)}`);
+          }
+          return `GENERATED ALWAYS AS (${yield* expression.encode(value.expression)}) ${value.storage}`;
+        }),
+    ),
+    NotNull: fixed("NOT NULL", words.notNull, { _tag: "NotNull" as const }, "NOT NULL"),
+    Null: fixed("NULL", words.null, { _tag: "Null" as const }, "NULL"),
+    OnUpdate: member(
+      "ON UPDATE",
+      words.onUpdate,
+      (state) => Effect.map(need(state, now), (fsp) => ({ _tag: "OnUpdate" as const, now: fsp })),
+      (value: OnUpdateAttribute) =>
+        Effect.map(now.encode(value.now), (text) => `ON UPDATE ${text}`),
+    ),
+    PrimaryKey: fixed(
+      "PRIMARY KEY",
+      words.primaryKey,
+      { _tag: "PrimaryKey" as const },
+      "PRIMARY KEY",
+    ),
+    Unique: member(
+      "UNIQUE",
+      words.unique,
+      (state) => Effect.as(take(state, words.uniqueKey), { _tag: "Unique" as const }),
+      () => Effect.succeed("UNIQUE"),
+    ),
+  };
+};
 
 /**
  * Builds the column attribute codec over a member record: `CONSTRAINT [symbol]` before CHECK,
@@ -296,7 +313,10 @@ export const mysqlColumnAttributeMembers = ({
 export const columnAttributeRule = (
   members: MysqlColumnAttributeMembers,
   names: MysqlNames,
+  syntax: MysqlSyntax,
 ): Codec<ColumnAttribute> => {
+  const { rejectForms } = syntax;
+  const { rejectedAttributes, words } = attributeTokens(syntax);
   const union = memberUnion<ColumnAttribute>(
     members as unknown as Readonly<Record<string, Codec<never>>>,
     "column attribute",
@@ -333,6 +353,7 @@ export const columnAttributeRule = (
 export interface ColumnDefinitionRules {
   readonly columnAttribute: Codec<ColumnAttribute>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
   readonly typeName: Codec<TypeName>;
 }
 
@@ -345,6 +366,7 @@ const generatedPosition = "GENERATED ALWAYS AS directly after the type";
 export const columnDefinitionRule = ({
   columnAttribute,
   names,
+  syntax: { rejectAt },
   typeName,
 }: ColumnDefinitionRules): Codec<ColumnDefinition> =>
   located(

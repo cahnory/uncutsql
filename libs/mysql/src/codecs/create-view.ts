@@ -3,23 +3,12 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import {
-  decodeTableName,
-  encodeTableName,
-  finish,
-  nameList,
-  need,
-  outOfScope,
-  phrase,
-  reader,
-  rejectForms,
-  take,
-} from "./create-table/clauses.ts";
+import { encodeTableName, finish, need, outOfScope, reader, take } from "./create-table/clauses.ts";
 import type { RejectedForm } from "./create-table/clauses.ts";
-import { encodeError, rejectAt } from "./expression/members.ts";
-import { keyword } from "./lexical.ts";
+import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { Query, QueryBody } from "./query/types.ts";
+import type { MysqlSyntax } from "./syntax.ts";
 
 /**
  * `CREATE VIEW [db.]name [(column [, …])] AS query`. Optional fields are omitted when absent,
@@ -39,26 +28,8 @@ export interface CreateView {
 export interface CreateViewRules {
   readonly names: MysqlNames;
   readonly query: Codec<Query>;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  as: keyword("AS"),
-  create: keyword("CREATE"),
-  view: keyword("VIEW"),
-};
-
-/** Forms between CREATE and VIEW, outside the subset. */
-const rejectedModifiers: readonly RejectedForm[] = [
-  outOfScope(phrase("OR REPLACE"), "OR REPLACE"),
-  outOfScope(keyword("ALGORITHM"), "ALGORITHM"),
-  outOfScope(keyword("DEFINER"), "DEFINER"),
-  outOfScope(phrase("SQL SECURITY"), "SQL SECURITY"),
-];
-
-/** Clauses after the query, outside the subset. */
-const rejectedTails: readonly RejectedForm[] = [
-  outOfScope(keyword("WITH"), "WITH [CASCADED | LOCAL] CHECK OPTION"),
-];
 
 /**
  * The words the statement dispatch reads after `CREATE` for this codec, which rejects each of
@@ -106,7 +77,24 @@ const columnCountError = (columns: readonly string[], query: Query): string | un
  * OPTION` are committed errors. A column list whose length differs from the query's result
  * columns is a committed error too, as in MySQL.
  */
-export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateView> => {
+export const createViewRule = ({ names, query, syntax }: CreateViewRules): Codec<CreateView> => {
+  const { decodeTableName, keyword, nameList, phrase, rejectAt, rejectForms } = syntax;
+  const words = {
+    as: keyword("AS"),
+    create: keyword("CREATE"),
+    view: keyword("VIEW"),
+  };
+  /** Forms between CREATE and VIEW, outside the subset. */
+  const rejectedModifiers: readonly RejectedForm[] = [
+    outOfScope(phrase("OR REPLACE"), "OR REPLACE"),
+    outOfScope(keyword("ALGORITHM"), "ALGORITHM"),
+    outOfScope(keyword("DEFINER"), "DEFINER"),
+    outOfScope(phrase("SQL SECURITY"), "SQL SECURITY"),
+  ];
+  /** Clauses after the query, outside the subset. */
+  const rejectedTails: readonly RejectedForm[] = [
+    outOfScope(keyword("WITH"), "WITH [CASCADED | LOCAL] CHECK OPTION"),
+  ];
   const columns = nameList(names);
   return located(
     "CreateView",

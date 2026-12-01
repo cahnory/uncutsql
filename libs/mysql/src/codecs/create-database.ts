@@ -3,21 +3,12 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import {
-  finish,
-  memberUnion,
-  need,
-  outOfScope,
-  phrase,
-  reader,
-  rejectForms,
-  take,
-} from "./create-table/clauses.ts";
+import { finish, memberUnion, need, outOfScope, reader, take } from "./create-table/clauses.ts";
 import type { RejectedForm } from "./create-table/clauses.ts";
 import type { CharacterSetOption, CollateOption } from "./create-table/types.ts";
 import { encodeError } from "./expression/members.ts";
-import { keyword } from "./lexical.ts";
 import type { MysqlNames } from "./lexical.ts";
+import type { MysqlSyntax } from "./syntax.ts";
 
 /** A CREATE DATABASE option: the charset or collation table options. */
 export type DatabaseOption = CharacterSetOption | CollateOption;
@@ -39,27 +30,27 @@ export interface CreateDatabaseRules {
   readonly characterSet: Codec<CharacterSetOption>;
   readonly collate: Codec<CollateOption>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  create: keyword("CREATE"),
-  database: keyword("DATABASE"),
-  ifNotExists: phrase("IF NOT EXISTS"),
-  schema: keyword("SCHEMA"),
-};
-
-const rejectedOptions: readonly RejectedForm[] = [
-  outOfScope(keyword("ENCRYPTION"), "ENCRYPTION"),
-  outOfScope(phrase("DEFAULT ENCRYPTION"), "ENCRYPTION"),
-  outOfScope(phrase("READ ONLY"), "READ ONLY"),
-];
 
 /** Builds `CREATE {DATABASE | SCHEMA} [IF NOT EXISTS] name [charset and collation options]`. */
 export const createDatabaseRule = ({
   characterSet,
   collate,
   names,
+  syntax: { keyword, phrase, rejectForms },
 }: CreateDatabaseRules): Codec<CreateDatabase> => {
+  const words = {
+    create: keyword("CREATE"),
+    database: keyword("DATABASE"),
+    ifNotExists: phrase("IF NOT EXISTS"),
+    schema: keyword("SCHEMA"),
+  };
+  const rejectedOptions: readonly RejectedForm[] = [
+    outOfScope(keyword("ENCRYPTION"), "ENCRYPTION"),
+    outOfScope(phrase("DEFAULT ENCRYPTION"), "ENCRYPTION"),
+    outOfScope(phrase("READ ONLY"), "READ ONLY"),
+  ];
   const option = memberUnion<DatabaseOption>(
     { CharacterSet: characterSet, Collate: collate } as unknown as Readonly<
       Record<string, Codec<never>>

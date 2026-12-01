@@ -35,15 +35,18 @@ import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import { mysqlExpressionMembers, rejectedSubqueries } from "./codecs/expression/mysql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
-import { mysqlNames } from "./codecs/lexical.ts";
+import { mysqlNames, mysqlTokens } from "./codecs/lexical.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
+import { mysqlSyntax } from "./codecs/syntax.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, mysqlLexicon } from "./lexer/lexicon.ts";
 import type { MysqlLexicon } from "./lexer/lexicon.ts";
+import { copyTrivia, mysqlTrivia } from "./lexer/trivia.ts";
+import type { MysqlTrivia } from "./lexer/trivia.ts";
 
 /** The codecs of one MySQL grammar. Each `mysqlGrammar()` call builds its own. */
 export interface MysqlGrammar {
@@ -92,7 +95,20 @@ export interface MysqlGrammar {
   readonly typeName: Codec<TypeName>;
 }
 
-/** The factories an assembly calls. Internal: tests instrument them; there is no override. */
+/**
+ * The hooks of a derived grammar. Each receives MySQL's data and returns the replacement; the
+ * assembly builds every rule that depends on it from the replacement. Nothing is mutated or
+ * registered, so grammars built with and without a hook coexist.
+ */
+export interface MysqlGrammarOverrides {
+  /**
+   * The comment rules. Every token, the expression, the statement dispatch and the schema
+   * document read the returned trivia.
+   */
+  readonly trivia?: (base: MysqlTrivia) => MysqlTrivia;
+}
+
+/** The factories an assembly calls. Internal: tests instrument them; hooks are overrides. */
 export interface MysqlGrammarRules {
   readonly castType: typeof castTypeRule;
   readonly expressionFamily: typeof expressionFamily;
@@ -112,47 +128,55 @@ export const mysqlGrammarRules: MysqlGrammarRules = Object.freeze({
 });
 
 /**
- * Assembles a grammar from its factories: the composition root of the dialect. It copies the
- * lexicon, builds the names, the type name and the cast type once, then the expression. Member
- * records are plain frozen records built here. The expression's self-reference is tied once with
- * `lazy`; decoding and encoding build nothing.
+ * Assembles a grammar from its factories and hooks: the composition root of the dialect. It
+ * builds the tokens from the trivia (MySQL's, or the `trivia` hook's), then copies the lexicon,
+ * builds the names, the type name and the cast type once, then the expression. Every factory
+ * receives the assembly's tokens. Member records are plain frozen records built here. The
+ * expression's self-reference is tied once with `lazy`; decoding and encoding build nothing.
  */
-export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => {
+export const assembleMysqlGrammar = (
+  rules: MysqlGrammarRules,
+  overrides: MysqlGrammarOverrides = {},
+): MysqlGrammar => {
+  const tokens = mysqlTokens(copyTrivia(overrides.trivia?.(mysqlTrivia) ?? mysqlTrivia));
+  const syntax = mysqlSyntax(tokens);
   const lexicon = copyLexicon(mysqlLexicon);
-  const names = rules.mysqlNames(lexicon);
-  const type = rules.typeName();
-  const castType = rules.castType(Object.freeze(mysqlCastTypes()));
+  const names = rules.mysqlNames(lexicon, tokens);
+  const type = rules.typeName(syntax);
+  const castType = rules.castType(Object.freeze(mysqlCastTypes()), syntax);
   const expression: Codec<Expression> = lazy(() => family.expression);
   // No subquery in the subset: the record rejects them, and a later task ties a query knot here.
-  const subqueries = Object.freeze(rejectedSubqueries());
-  const lexical = { castType, lexicon, names };
+  const subqueries = Object.freeze(rejectedSubqueries(syntax));
+  const lexical = { castType, lexicon, names, syntax };
   const family: ExpressionFamily<Expression> = rules.expressionFamily({
     expression,
     members: (context) => Object.freeze(rules.expressionMembers(context, lexical, subqueries)),
+    trivia: tokens.trivia,
   });
   // Statements: each member record is built once, a plain frozen record inside the assembly.
-  const elementLexical = { expression, names };
+  const elementLexical = { expression, names, syntax };
   const columnAttributes = Object.freeze(mysqlColumnAttributeMembers(elementLexical));
-  const columnAttribute = columnAttributeRule(columnAttributes, names);
-  const columnDefinition = columnDefinitionRule({ columnAttribute, names, typeName: type });
+  const columnAttribute = columnAttributeRule(columnAttributes, names, syntax);
+  const columnDefinition = columnDefinitionRule({ columnAttribute, names, syntax, typeName: type });
   const tableElements = Object.freeze(mysqlTableElementMembers(elementLexical));
-  const tableElement = tableElementRule(tableElements, columnDefinition, names);
-  const tableOptions = Object.freeze(mysqlTableOptionMembers());
-  const tableOption = tableOptionRule(tableOptions);
+  const tableElement = tableElementRule(tableElements, columnDefinition, names, syntax);
+  const tableOptions = Object.freeze(mysqlTableOptionMembers(syntax));
+  const tableOption = tableOptionRule(tableOptions, syntax);
   const createDatabase = createDatabaseRule({
     characterSet: tableOptions.CharacterSet,
     collate: tableOptions.Collate,
     names,
+    syntax,
   });
-  const createTable = createTableRule({ names, tableElement, tableOption });
-  const createIndex = createIndexRule({ keyParts: keyPartList(elementLexical), names });
+  const createTable = createTableRule({ names, syntax, tableElement, tableOption });
+  const createIndex = createIndexRule({ keyParts: keyPartList(elementLexical), names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
-  const query = rules.query({ expression, names });
-  const createView = createViewRule({ names, query });
+  const query = rules.query({ expression, names, syntax });
+  const createView = createViewRule({ names, query, syntax });
   const statements = Object.freeze(
     mysqlStatementMembers({ createDatabase, createIndex, createTable, createView }),
   );
-  const statement = statementRule(statements);
+  const statement = statementRule(statements, tokens.trivia);
   return Object.freeze({
     castType,
     columnAttribute,
@@ -166,7 +190,7 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
     identifier: names.identifier,
     lexicon: freezeLexicon(lexicon),
     query,
-    schema: schemaRule(statement),
+    schema: schemaRule(statement, tokens.trivia),
     statement,
     statements,
     tableElement,
@@ -178,11 +202,12 @@ export const assembleMysqlGrammar = (rules: MysqlGrammarRules): MysqlGrammar => 
 };
 
 /**
- * Builds an independent MySQL grammar: a frozen record of codecs, built once per call. It takes
- * no argument and has no override hook (ADR 0009 Decision 9). Nothing is registered or shared,
- * so grammars coexist.
+ * Builds an independent MySQL grammar: a frozen record of codecs, built once per call. Without
+ * overrides it is MySQL 8.4's; each hook of `overrides` replaces the data it names and every rule
+ * that reads it. Nothing is registered or shared, so grammars coexist.
  */
-export const mysqlGrammar = (): MysqlGrammar => assembleMysqlGrammar(mysqlGrammarRules);
+export const mysqlGrammar = (overrides?: MysqlGrammarOverrides): MysqlGrammar =>
+  assembleMysqlGrammar(mysqlGrammarRules, overrides);
 
 /** The default grammar. The published codecs are its fields. */
 export const grammar: MysqlGrammar = mysqlGrammar();

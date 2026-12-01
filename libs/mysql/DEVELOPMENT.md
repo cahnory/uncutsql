@@ -139,6 +139,64 @@ Decision 8.
       and Effect SQL models with the unchanged mapper and generators, and the four invariant-9
       proofs hold ([record](../../docs/dialects-poc.md#dia-10-23-codegen-demo-and-closure)).
 
+Family hooks follow the slices of [ADR 0012](../../docs/adr-0012-mariadb-target.md) Decision 8.
+
+- [x] 3. DIA-11-4, per-assembly trivia and tokens: the `trivia` hook of `mysqlGrammar`, below
+      ([record](../../docs/dialects-poc.md#dia-11-4-per-assembly-trivia-and-tokens)).
+
+## Grammar hooks
+
+`mysqlGrammar(overrides?)`, exported from `.`, builds MySQL 8.4's grammar without overrides.
+Each hook receives MySQL's data and returns the replacement; the assembly
+(`assembleMysqlGrammar(rules, overrides)`) builds every rule that reads the data from the
+replacement. Nothing is mutated or registered, and hooks never name a target.
+
+- `trivia: (base: MysqlTrivia) => MysqlTrivia`. `MysqlTrivia` is `{ rejected: { prefix, message }[] }`:
+  openings that are not skipped but rejected with a committed error carrying `message`, checked
+  in order before the other rules. `#`, `-- `, non-nesting block comments and the unterminated
+  block-comment error are fixed. `mysqlTrivia` rejects `/*!` and `/*+`. The result is copied
+  and frozen when the grammar is built; an empty prefix throws a `TypeError`.
+
+How the trivia reaches every token:
+
+- `mysqlTokens(trivia)` (`codecs/lexical.ts`) builds the token record: `trivia`, `lexeme`,
+  `keyword`, `punctuation`, `operator`, `stringValue`, `numberValue`, `quotedName`, `callee`,
+  `tokenStart` and `rejectAt`.
+- `mysqlSyntax(tokens)` (`codecs/syntax.ts`) adds the clauses built from tokens: parentheses,
+  `phrase`, `rejectForms`, `integer`, `charsetName`, `optionName`, `now`, `decodeTableName`
+  and `nameList`.
+- The assembly builds one syntax record and passes it to every factory: in the `lexical`
+  records of the expression members and elements, in the rule records of statements and
+  queries, and as a parameter elsewhere. `expressionFamily`, `statementRule` and `schemaRule`
+  take the trivia codec.
+- No codec under `src/codecs` is built at module level from tokens. The token-free helpers stay
+  in `create-table/clauses.ts` and `expression/members.ts`.
+
+The `./tokens` exports keep their names, types and behavior as MySQL's default instances
+(`trivia`, `skipMysqlTrivia`, `lexeme`, `keyword`, …). The entry point adds `mysqlTrivia`,
+`triviaCodec`, `triviaSkipper`, `copyTrivia`, `mysqlTokens` and the `MysqlTrivia`,
+`MysqlTriviaRejection` and `MysqlTokens` types. `mysqlNames(lexicon, tokens?)` takes MySQL's
+tokens by default. Tests: `tests/trivia-hook.test.ts`, with a neutral derivation that rejects
+`/*X!`.
+
+**Breaking changes (internal modules only).** No package entry point lost an export or changed
+a type incompatibly; `.` adds `mysqlGrammar` and the `MysqlGrammarOverrides`, `MysqlTrivia` and
+`MysqlTriviaRejection` types. Inside `src/codecs`:
+
+- `type-name.ts` no longer exports `integer` or `charsetName`, which are fields of the syntax record;
+- `typeName(syntax?)`, `castTypeRule(castTypes, syntax?)` and `mysqlNames` default to MySQL's
+  tokens, and `rejectedSubqueries(syntax)` requires them;
+- `expression/members.ts` no longer exports `tokenStart` or `rejectAt`, and `infix` and
+  `rejectedInfix` take the tokens first;
+- `ExpressionRules` gains `trivia`. `ExpressionLexical`, `ElementLexical` and the rule records
+  of statements and queries gain `syntax`. `columnAttributeRule`, `tableElementRule`,
+  `tableOptionRule`, `mysqlTableOptionMembers`, `tableReferenceRule`, `queryBodyRule` and
+  `orderTermRule` take it as a parameter;
+- `rowCount` became `rowCountRule(syntax)`, and `rejectedIndexType` and `rejectedIndexOptions`
+  became `indexForms(syntax)`, `rejectedEnforcement` a function of the syntax record.
+
+Messages are unchanged.
+
 ## Dialect record
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema

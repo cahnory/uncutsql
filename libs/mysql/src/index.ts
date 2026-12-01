@@ -12,7 +12,9 @@ export {
   schema,
   tableElement,
 } from "./grammar.ts";
-export type { MysqlGrammar } from "./grammar.ts";
+export { mysqlGrammar } from "./grammar.ts";
+export type { MysqlGrammar, MysqlGrammarOverrides } from "./grammar.ts";
+export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { lowerMigration } from "./migration/lower.ts";

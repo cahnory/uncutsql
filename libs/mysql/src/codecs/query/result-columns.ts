@@ -3,21 +3,19 @@ import { Effect } from "effect";
 import { located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
-import { dot, finish, need, peek, reader, take, unsupported } from "../create-table/clauses.ts";
-import { attempt, encodeError, rejectAt } from "../expression/members.ts";
+import { finish, need, peek, reader, take, unsupported } from "../create-table/clauses.ts";
+import { attempt, encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword, operator, stringValue } from "../lexical.ts";
 import type { MysqlNames } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { ResultColumn } from "./types.ts";
 
 /** The codecs a result column is built from. */
 export interface ResultColumnRules {
   readonly expression: Codec<Expression>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
-
-const star = operator("*");
-const as = keyword("AS");
 
 /**
  * MySQL names a result column without alias after its source text (`a+1`), which formatting
@@ -33,6 +31,8 @@ const unaliased = unsupported(
  * names are tried before the expression, which leaves `t.*` to the result column.
  */
 const decodeTableStar = (
+  dot: Codec<void>,
+  star: Codec<void>,
   names: MysqlNames,
   cursor: Cursor,
 ): Effect.Effect<Read<readonly string[]> | undefined, ParseError> =>
@@ -62,8 +62,14 @@ const decodeTableStar = (
  * Builds one result column: `*`, `table.*` or `expr [[AS] alias]`. `db.table.*`, string aliases
  * and an expression other than a column reference without alias are committed errors.
  */
-export const resultColumnRule = ({ expression, names }: ResultColumnRules): Codec<ResultColumn> =>
-  located(
+export const resultColumnRule = ({
+  expression,
+  names,
+  syntax: { dot, keyword, operator, rejectAt, stringValue },
+}: ResultColumnRules): Codec<ResultColumn> => {
+  const star = operator("*");
+  const as = keyword("AS");
+  return located(
     "ResultColumn",
     make<ResultColumn>({
       decode: (cursor) =>
@@ -72,7 +78,7 @@ export const resultColumnRule = ({ expression, names }: ResultColumnRules): Code
           if ((yield* take(state, star)) !== undefined) {
             return finish(state, { _tag: "AllColumns" as const });
           }
-          const tableStar = yield* decodeTableStar(names, cursor);
+          const tableStar = yield* decodeTableStar(dot, star, names, cursor);
           if (tableStar !== undefined) {
             const [table, other] = tableStar.value;
             if (other !== undefined || table === undefined) {
@@ -129,3 +135,4 @@ export const resultColumnRule = ({ expression, names }: ResultColumnRules): Code
         }),
     }),
   );
+};

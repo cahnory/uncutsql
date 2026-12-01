@@ -6,37 +6,16 @@ import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import {
   finish,
   need,
-  openParen,
   outOfScope,
   peek,
   reader,
-  rejectForms,
   take,
   unsupported,
 } from "../create-table/clauses.ts";
 import type { Reader, RejectedForm } from "../create-table/clauses.ts";
-import { encodeError, rejectAt } from "../expression/members.ts";
-import { keyword } from "../lexical.ts";
+import { encodeError } from "../expression/members.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { QueryBody, SelectCore, SetOperator } from "./types.ts";
-
-const all = keyword("ALL");
-const distinct = keyword("DISTINCT");
-
-/** Query starts outside the subset, rejected wherever a core can start. */
-const rejectedOperands: readonly RejectedForm[] = [
-  outOfScope(keyword("WITH"), "WITH"),
-  outOfScope(keyword("VALUES"), "a VALUES statement"),
-  outOfScope(keyword("TABLE"), "a TABLE statement"),
-];
-
-/** The operators of each level, loosest first. INTERSECT binds tighter than UNION and EXCEPT. */
-const levels: readonly (readonly (readonly [Codec<void>, SetOperator])[])[] = [
-  [
-    [keyword("UNION"), "UNION"],
-    [keyword("EXCEPT"), "EXCEPT"],
-  ],
-  [[keyword("INTERSECT"), "INTERSECT"]],
-];
 
 /** The level of an operator in `levels`. */
 const levelOf = (operator: SetOperator): number => (operator === "INTERSECT" ? 1 : 0);
@@ -50,7 +29,26 @@ const isOperator = (value: unknown): value is SetOperator =>
  * operands and the query starts `WITH`, `VALUES` and `TABLE` are committed errors; a text that
  * starts with nothing of a query fails uncommitted.
  */
-export const queryBodyRule = (core: Codec<SelectCore>): Codec<QueryBody> => {
+export const queryBodyRule = (
+  core: Codec<SelectCore>,
+  { keyword, openParen, rejectAt, rejectForms }: MysqlSyntax,
+): Codec<QueryBody> => {
+  const all = keyword("ALL");
+  const distinct = keyword("DISTINCT");
+  /** Query starts outside the subset, rejected wherever a core can start. */
+  const rejectedOperands: readonly RejectedForm[] = [
+    outOfScope(keyword("WITH"), "WITH"),
+    outOfScope(keyword("VALUES"), "a VALUES statement"),
+    outOfScope(keyword("TABLE"), "a TABLE statement"),
+  ];
+  /** The operators of each level, loosest first. INTERSECT binds tighter than UNION and EXCEPT. */
+  const levels: readonly (readonly (readonly [Codec<void>, SetOperator])[])[] = [
+    [
+      [keyword("UNION"), "UNION"],
+      [keyword("EXCEPT"), "EXCEPT"],
+    ],
+    [[keyword("INTERSECT"), "INTERSECT"]],
+  ];
   /** One core; `first` says whether a missing core fails uncommitted. */
   const decodeOperand = (
     state: Reader,

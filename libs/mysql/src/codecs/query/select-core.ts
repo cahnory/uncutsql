@@ -3,21 +3,11 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import {
-  comma,
-  finish,
-  need,
-  nonEmpty,
-  outOfScope,
-  phrase,
-  reader,
-  rejectForms,
-  take,
-} from "../create-table/clauses.ts";
+import { finish, need, nonEmpty, outOfScope, reader, take } from "../create-table/clauses.ts";
 import type { RejectedForm } from "../create-table/clauses.ts";
 import { encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { FromItem, ResultColumn, SelectCore } from "./types.ts";
 
 /** The codecs a SELECT core is built from. */
@@ -25,41 +15,8 @@ export interface SelectCoreRules {
   readonly expression: Codec<Expression>;
   readonly from: Codec<FromItem>;
   readonly resultColumn: Codec<ResultColumn>;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  all: keyword("ALL"),
-  distinct: keyword("DISTINCT"),
-  from: keyword("FROM"),
-  groupBy: phrase("GROUP BY"),
-  having: keyword("HAVING"),
-  select: keyword("SELECT"),
-  where: keyword("WHERE"),
-};
-
-/** SELECT modifiers outside the subset, rejected before and after `ALL | DISTINCT`. */
-const rejectedModifiers: readonly RejectedForm[] = [
-  outOfScope(keyword("DISTINCTROW"), "DISTINCTROW"),
-  outOfScope(keyword("HIGH_PRIORITY"), "HIGH_PRIORITY"),
-  outOfScope(keyword("STRAIGHT_JOIN"), "STRAIGHT_JOIN"),
-  ...[
-    "SQL_SMALL_RESULT",
-    "SQL_BIG_RESULT",
-    "SQL_BUFFER_RESULT",
-    "SQL_NO_CACHE",
-    "SQL_CALC_FOUND_ROWS",
-  ].map((word) => outOfScope(keyword(word), word)),
-];
-
-const into = outOfScope(keyword("INTO"), "SELECT … INTO");
-
-/** After GROUP BY. */
-const rejectedGroupings: readonly RejectedForm[] = [
-  outOfScope(phrase("WITH ROLLUP"), "WITH ROLLUP"),
-];
-
-/** Clauses after a core, outside the subset. */
-const rejectedClauses: readonly RejectedForm[] = [into, outOfScope(keyword("WINDOW"), "WINDOW")];
 
 /**
  * Builds `SELECT [ALL | DISTINCT] column [, …] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
@@ -71,8 +28,38 @@ export const selectCoreRule = ({
   expression,
   from,
   resultColumn,
-}: SelectCoreRules): Codec<SelectCore> =>
-  located(
+  syntax: { comma, keyword, phrase, rejectForms },
+}: SelectCoreRules): Codec<SelectCore> => {
+  const words = {
+    all: keyword("ALL"),
+    distinct: keyword("DISTINCT"),
+    from: keyword("FROM"),
+    groupBy: phrase("GROUP BY"),
+    having: keyword("HAVING"),
+    select: keyword("SELECT"),
+    where: keyword("WHERE"),
+  };
+  /** SELECT modifiers outside the subset, rejected before and after `ALL | DISTINCT`. */
+  const rejectedModifiers: readonly RejectedForm[] = [
+    outOfScope(keyword("DISTINCTROW"), "DISTINCTROW"),
+    outOfScope(keyword("HIGH_PRIORITY"), "HIGH_PRIORITY"),
+    outOfScope(keyword("STRAIGHT_JOIN"), "STRAIGHT_JOIN"),
+    ...[
+      "SQL_SMALL_RESULT",
+      "SQL_BIG_RESULT",
+      "SQL_BUFFER_RESULT",
+      "SQL_NO_CACHE",
+      "SQL_CALC_FOUND_ROWS",
+    ].map((word) => outOfScope(keyword(word), word)),
+  ];
+  const into = outOfScope(keyword("INTO"), "SELECT … INTO");
+  /** After GROUP BY. */
+  const rejectedGroupings: readonly RejectedForm[] = [
+    outOfScope(phrase("WITH ROLLUP"), "WITH ROLLUP"),
+  ];
+  /** Clauses after a core, outside the subset. */
+  const rejectedClauses: readonly RejectedForm[] = [into, outOfScope(keyword("WINDOW"), "WINDOW")];
+  return located(
     "SelectCore",
     make<SelectCore>({
       decode: (cursor) =>
@@ -153,3 +140,4 @@ export const selectCoreRule = ({
         }),
     }),
   );
+};

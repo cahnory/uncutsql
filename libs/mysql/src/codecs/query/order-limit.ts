@@ -4,19 +4,21 @@ import { located, make } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { finish, reader, take } from "../create-table/clauses.ts";
-import { encodeError, rejectAt } from "../expression/members.ts";
+import { encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword, numberValue } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import type { OrderTerm } from "./types.ts";
 
-const words = {
-  asc: keyword("ASC"),
-  desc: keyword("DESC"),
-};
-
 /** Builds one ORDER BY term: `expr [ASC | DESC]`. */
-export const orderTermRule = (expression: Codec<Expression>): Codec<OrderTerm> =>
-  located(
+export const orderTermRule = (
+  expression: Codec<Expression>,
+  { keyword, rejectAt }: MysqlSyntax,
+): Codec<OrderTerm> => {
+  const words = {
+    asc: keyword("ASC"),
+    desc: keyword("DESC"),
+  };
+  return located(
     "OrderTerm",
     make<OrderTerm>({
       decode: (cursor) =>
@@ -53,20 +55,22 @@ export const orderTermRule = (expression: Codec<Expression>): Codec<OrderTerm> =
         }),
     }),
   );
+};
 
-/** An unsigned integer constant for LIMIT and OFFSET, kept as its source text. */
-export const rowCount: Codec<string> = make<string>({
-  decode: (cursor) =>
-    Effect.gen(function* () {
-      const state = reader(cursor);
-      const digits = yield* take(state, numberValue);
-      if (digits === undefined || !/^[0-9]+$/.test(digits.value)) {
-        return yield* rejectAt(cursor, "an integer");
-      }
-      return finish(state, digits.value);
-    }),
-  encode: (value) =>
-    typeof value === "string" && /^[0-9]+$/.test(value)
-      ? Effect.succeed(value)
-      : encodeError(`${String(value)} is not an unsigned integer`),
-});
+/** Builds the unsigned integer constant of LIMIT and OFFSET, kept as its source text. */
+export const rowCountRule = ({ numberValue, rejectAt }: MysqlSyntax): Codec<string> =>
+  make<string>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        const digits = yield* take(state, numberValue);
+        if (digits === undefined || !/^[0-9]+$/.test(digits.value)) {
+          return yield* rejectAt(cursor, "an integer");
+        }
+        return finish(state, digits.value);
+      }),
+    encode: (value) =>
+      typeof value === "string" && /^[0-9]+$/.test(value)
+        ? Effect.succeed(value)
+        : encodeError(`${String(value)} is not an unsigned integer`),
+  });

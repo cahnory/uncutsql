@@ -3,7 +3,6 @@ import { Effect, Result } from "effect";
 import { EncodeError, make, memoizeByPrecedence, mergeErrors, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
-import { trivia } from "../../lexer/trivia.ts";
 import type {
   ExpressionContext,
   ExpressionDecoder,
@@ -24,6 +23,8 @@ export interface ExpressionRules<Self extends ExpressionNode> {
   readonly expression: Codec<Self>;
   /** Builds the member record. It runs once per factory call. */
   readonly members: (context: ExpressionContext<Self>) => ExpressionMembers<Self>;
+  /** The assembly's trivia, skipped before an expression so that its start is the first token. */
+  readonly trivia: Codec<void>;
 }
 
 export interface ExpressionFamily<Self extends ExpressionNode> {
@@ -85,7 +86,7 @@ export const expressionFamily = <Self extends ExpressionNode>(
     make<Self>({
       decode: (cursor) =>
         Effect.gen(function* () {
-          const start = (yield* trivia.decode(cursor)).next;
+          const start = (yield* rules.trivia.decode(cursor)).next;
           let left = yield* readPrimary(start);
           // The level the node read so far counts as. A prefix form absorbs every operator its
           // operand admits, so what follows a primary never needs a tighter left operand.

@@ -3,48 +3,26 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import {
-  comma,
-  finish,
-  need,
-  nonEmpty,
-  outOfScope,
-  phrase,
-  reader,
-  rejectForms,
-  take,
-} from "../create-table/clauses.ts";
+import { finish, need, nonEmpty, outOfScope, reader, take } from "../create-table/clauses.ts";
 import type { RejectedForm } from "../create-table/clauses.ts";
 import { encodeError } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword } from "../lexical.ts";
 import type { MysqlNames } from "../lexical.ts";
+import type { MysqlSyntax } from "../syntax.ts";
 import { queryBodyRule } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
-import { orderTermRule, rowCount } from "./order-limit.ts";
+import { orderTermRule, rowCountRule } from "./order-limit.ts";
 import { resultColumnRule } from "./result-columns.ts";
 import { selectCoreRule } from "./select-core.ts";
 import type { OrderTerm, Query } from "./types.ts";
 
-/** What the query is built from: the grammar's expression and names. */
+/** What the query is built from: the grammar's expression, names and syntax. */
 export interface QueryRules {
   /** The full expression. It never reads a query: the subset has no subquery. */
   readonly expression: Codec<Expression>;
   readonly names: MysqlNames;
+  readonly syntax: MysqlSyntax;
 }
-
-const words = {
-  limit: keyword("LIMIT"),
-  offset: keyword("OFFSET"),
-  orderBy: phrase("ORDER BY"),
-};
-
-/** Clauses after a query, outside the subset. */
-const rejectedTails: readonly RejectedForm[] = [
-  outOfScope(keyword("INTO"), "SELECT … INTO"),
-  outOfScope(keyword("FOR"), "a locking clause"),
-  outOfScope(keyword("LOCK"), "a locking clause"),
-];
 
 /**
  * Builds the query of ADR 0009 Decision 4: a body of SELECT cores and set operators, then
@@ -52,11 +30,24 @@ const rejectedTails: readonly RejectedForm[] = [
  * is how it is written. Every sub-rule is built once here, over the expression passed in;
  * reading and writing build nothing.
  */
-export const queryRule = ({ expression, names }: QueryRules): Codec<Query> => {
-  const resultColumn = resultColumnRule({ expression, names });
-  const from = fromItemRule({ expression, names }, tableReferenceRule(names));
-  const body = queryBodyRule(selectCoreRule({ expression, from, resultColumn }));
-  const orderTerm = orderTermRule(expression);
+export const queryRule = ({ expression, names, syntax }: QueryRules): Codec<Query> => {
+  const { comma, keyword, phrase, rejectForms } = syntax;
+  const words = {
+    limit: keyword("LIMIT"),
+    offset: keyword("OFFSET"),
+    orderBy: phrase("ORDER BY"),
+  };
+  /** Clauses after a query, outside the subset. */
+  const rejectedTails: readonly RejectedForm[] = [
+    outOfScope(keyword("INTO"), "SELECT … INTO"),
+    outOfScope(keyword("FOR"), "a locking clause"),
+    outOfScope(keyword("LOCK"), "a locking clause"),
+  ];
+  const resultColumn = resultColumnRule({ expression, names, syntax });
+  const from = fromItemRule({ expression, names, syntax }, tableReferenceRule(names, syntax));
+  const body = queryBodyRule(selectCoreRule({ expression, from, resultColumn, syntax }), syntax);
+  const orderTerm = orderTermRule(expression, syntax);
+  const rowCount = rowCountRule(syntax);
   return located(
     "Query",
     make<Query>({
