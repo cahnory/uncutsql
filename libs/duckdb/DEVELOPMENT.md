@@ -7,8 +7,8 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 
 **Scope.** The schema subset of DuckDB 2.0.1, as decided in
 [ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
-dependency and no `dialect` record yet. Its `.` entry point exports nothing; `./tokens` exports
-the lexical layer.
+dependency and no `dialect` record yet. Its `.` entry point exports `duckdbGrammar`, the default
+`grammar` and its `typeName` codec; `./tokens` exports the lexical layer.
 
 ## Progress at a glance
 
@@ -24,7 +24,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-3-native-harness-and-probes).
 - [x] 3. DIA-14-4, lexical layer: bare and quoted names, keywords, strings, numbers and operators.
       Record in [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-4-lexical-layer).
-- [ ] 4. DIA-14-5, type names, nested types included.
+- [x] 4. DIA-14-5, type names, nested types included, the first `duckdbGrammar()` assembly and
+      the `DuckdbDataType` conversion; probes P8 and P16. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-5-type-names-and-the-first-grammar-assembly).
 - [ ] 5. DIA-14-6, expressions.
 - [ ] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar conformance.
 - [ ] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types.
@@ -77,6 +79,27 @@ and are not on this checklist.
   its quote. Numbers keep their source text; a word character after one is a committed error at
   that character.
 
+## Type names and the grammar
+
+- **Assembly.** `duckdbGrammar()` copies the lexicon, builds the name codecs, ties the type-name
+  knot (`const typeName = lazy(() => type)`) and returns a frozen `{ lexical, lexicon, typeName }`.
+  No callback builds a codec. Two calls share nothing.
+- **AST** (`src/codecs/type-name.ts`). `TypeName` is a union of explicit interfaces keyed by the
+  lower-case canonical `name`: primitives, `decimal` (precision and scale filled in), `enum`,
+  `list`, `array` (`length` 1–100000), `struct`/`union` (ordered `{ name, type }` arrays) and
+  `map`. Aliases never reach it. `typeNameProblem` checks one node, ignoring nested types; the
+  encoder and the model share it.
+- **Decoding.** One lower-cased first word, then the parameters, then `[]`/`[n]` suffixes left to
+  right. Every refusal after the first word is committed; only a missing word fails uncommitted.
+  Folded-duplicate STRUCT/UNION names fail at the second name.
+- **Field names.** Read bare unless the word is `reserved`; written bare iff
+  `[A-Za-z_][A-Za-z0-9_]*` and not a keyword of any category, as `data_type` writes them (P8).
+- **Model** (`src/model/data-type.ts`, not exported until the model slice). `toDataType` adds the
+  folded `key` to fields and members. `fromDataType` refuses, with an `EncodeError`, an unknown
+  name, missing or extra keys, field objects instead of arrays, a `key` that is not the folded
+  `name`, and anything `typeNameProblem` refuses. `formatDataType` writes the canonical spelling
+  through the default grammar.
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
@@ -84,13 +107,18 @@ and are not on this checklist.
 - `tests/lexical.test.ts`: names in each quote form and class, non-ASCII and `$`, case
   preservation, encoding per keyword category, round trips, keywords after `.`, lexicon copy
   isolation and freezing, and every rejected string, number and operator form (committed).
+- `tests/type-name.test.ts`: every alias, the DECIMAL defaults and bounds, refused `VARCHAR(n)`,
+  suffix order, STRUCT/MAP/UNION/ENUM, deep nesting, folded duplicates, every out-of-scope type,
+  round trips, the assembly's freezing and independence, and the model conversion both ways.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
-  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, and the absence
-  of a `dialect` export.
+  (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports
+  (`duckdbGrammar`, `grammar`, `typeName`) and the absence of a `dialect` export.
 - `tests/native.test.ts`: native item 1 (`version()` is `v2.0.1`, `preserve_identifier_case` is
   `preserve_case`, `enable_legacy_parser` is false or absent), native item 2
   (`duckdb_keywords()` equals `src/lexer/keywords.ts` per category), a check that instances are not
-  shared, probes P1–P6, P13 and P15 (`tests/native/probes.ts`), and the configuration paths.
+  shared, probes P1–P6, P8, P13, P15 and P16 (`tests/native/probes.ts`; P8 compares
+  `duckdb_columns().data_type` with the codec's spelling for 34 types), and the configuration
+  paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

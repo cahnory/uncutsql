@@ -18,8 +18,47 @@ The first release is planned to read and write this subset of a DuckDB schema:
 - **`CREATE INDEX`** and **`CREATE VIEW`**.
 
 **Not supported yet**, and rejected with a message naming the form when the package reads
-schemas: sequences, `CREATE TYPE` (including `ENUM` and `UNION` types), macros, triggers,
-procedures and temporary objects. Comments are not kept, and a DuckDB `#` is not a comment.
+schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
+objects. Comments are not kept, and a DuckDB `#` is not a comment.
+
+## Column types
+
+The `typeName` codec (and `duckdbGrammar().typeName`) reads these types and writes them in the
+canonical upper-case spelling, which is the spelling DuckDB reports in
+`duckdb_columns().data_type`:
+
+| Written as                                                                  | Also accepted                                                        |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `BOOLEAN`                                                                   | `BOOL`, `LOGICAL`                                                    |
+| `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `HUGEINT`                       | `INT1`; `INT2`, `SHORT`; `INT`, `INT4`, `SIGNED`; `INT8`, `LONG`     |
+| `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`, `UHUGEINT`                  |                                                                      |
+| `FLOAT`, `DOUBLE`                                                           | `FLOAT4`, `REAL`; `FLOAT8`                                           |
+| `DECIMAL(p,s)`                                                              | `NUMERIC`; `DECIMAL` is `DECIMAL(18,3)` and `DECIMAL(p)` is `(p,0)`  |
+| `VARCHAR`                                                                   | `CHAR`, `BPCHAR`, `TEXT`, `STRING`                                   |
+| `BLOB`                                                                      | `BYTEA`, `BINARY`, `VARBINARY`                                       |
+| `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, `INTERVAL`, `UUID` | `DATETIME` → `TIMESTAMP`; `TIMESTAMPTZ` → `TIMESTAMP WITH TIME ZONE` |
+| `T[]` (list) and `T[n]` (array, 1 ≤ n ≤ 100000)                             |                                                                      |
+| `STRUCT(name T, …)`, `MAP(K, V)`, `UNION(tag T, …)`, `ENUM('a', …)`         |                                                                      |
+
+- Nested types nest to any depth. Suffixes apply left to right: `INTEGER[3][]` is a list of
+  `INTEGER[3]`.
+- Struct field and union tag names keep their spelling. They are written in double quotes when
+  they are DuckDB keywords or not plain ASCII words, as DuckDB does. Two names that differ only by
+  case are an error, as in DuckDB.
+- `ENUM` values are kept in order and must be distinct.
+
+**Rejected**, each with a message naming the form:
+
+- `VARCHAR(n)` and its aliases with a length: DuckDB ignores the length, so use
+  `CHECK (length(column) <= n)`;
+- `LIST(T)` and `ARRAY(T)`: write `T[]`;
+- `DECIMAL(p,)`, the empty `STRUCT()`, and parameters on other types, such as `TIMESTAMP(3)`;
+- `DOUBLE PRECISION`, `CHAR VARYING` and `TIMESTAMP WITHOUT TIME ZONE`, with the spelling to use
+  instead;
+- quoted and schema-qualified type names, and names DuckDB does not define (`unknown type`).
+
+**Not supported yet:** `TUPLE`, `VARIANT`, `BIT`/`BITSTRING`, `BIGNUM`, `TIME WITH TIME ZONE`
+(`TIMETZ`), `TIMESTAMP_S`/`_MS`/`_NS`, `JSON`, `GEOMETRY` and named types from `CREATE TYPE`.
 
 ## Lexical rules
 

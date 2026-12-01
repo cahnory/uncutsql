@@ -1,6 +1,7 @@
-// Native probes P1–P6, P13 and P15 of ADR 0013, Decision 7. Each probe returns an observation as
-// plain data, which `tests/native.test.ts` compares with the expected value recorded here, so an
-// engine change fails the test. The results are recorded in docs/dialects-poc.md (DIA-14-3).
+// Native probes P1–P6, P8, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
+// observation as plain data, which `tests/native.test.ts` compares with the expected value
+// recorded here, so an engine change fails the test. The results are recorded in
+// docs/dialects-poc.md (DIA-14-3 and DIA-14-5).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -214,4 +215,106 @@ export const extensionCases: readonly Case[] = [
   ],
   ["CREATE TABLE j (x JSON)", "ok"],
   ["CREATE TABLE g (x GEOMETRY)", "ok"],
+];
+
+// ---------------------------------------------------------------------------
+// P8: nested types. An inline ENUM is accepted; LIST(T) and ARRAY(T) are rejected by the server;
+// T[3][] is a LIST of T[3]. The canonical `data_type` texts are compared with the type-name
+// codec's formatting in `tests/native.test.ts`.
+
+export const nestedTypeCases: readonly Case[] = [
+  ["CREATE TABLE e (x ENUM('a', 'b'))", "ok"],
+  ["SELECT data_type FROM duckdb_columns() WHERE table_name = 'e'", "ENUM('a', 'b')"],
+  ["CREATE TABLE l (x LIST(INTEGER))", "error Parser Error: Expected a constant as type modifier"],
+  ["CREATE TABLE a (x ARRAY(INTEGER))", 'error Parser Error: syntax error at or near "ARRAY"'],
+  ["CREATE TABLE s (x INTEGER[3][])", "ok"],
+  ["INSERT INTO s VALUES ([[1, 2, 3]])", "1"],
+  ["SELECT typeof(x) FROM s", "INTEGER[3][]"],
+  ["SELECT typeof(x[1]) FROM s", "INTEGER[3]"],
+  ["CREATE TABLE z (x INTEGER[0])", "error Binder Error: ARRAY type size must be at least 1"],
+  ["CREATE TABLE es (x STRUCT())", 'error Parser Error: syntax error at or near ")"'],
+  [
+    "CREATE TABLE ee (x ENUM('a', 'a'))",
+    "error Invalid Input Error: Attempted to create ENUM type with duplicate value a",
+  ],
+  ["CREATE TABLE ev (x VARCHAR(10))", "ok"],
+  ["SELECT data_type FROM duckdb_columns() WHERE table_name = 'ev'", "VARCHAR"],
+];
+
+/**
+ * Column types, aliases included, whose `duckdb_columns().data_type` must equal the type-name
+ * codec's canonical spelling.
+ */
+export const dataTypeSources: readonly string[] = [
+  "bool",
+  "int1",
+  "short",
+  "signed",
+  "long",
+  "hugeint",
+  "utinyint",
+  "usmallint",
+  "uinteger",
+  "ubigint",
+  "uhugeint",
+  "real",
+  "float8",
+  "text",
+  "varbinary",
+  "date",
+  "time",
+  "datetime",
+  "timestamptz",
+  "timestamp with time zone",
+  "interval",
+  "uuid",
+  "numeric",
+  "decimal(10)",
+  "decimal(38, 38)",
+  "enum('it''s', 'A', 'a')",
+  "int[3][]",
+  "int[][3]",
+  "enum('x')[]",
+  'struct(MyField int, "b q" text, "select" int, key int, "1a" int, _x int)',
+  "map(text, int[])",
+  "union(n int, s text)",
+  "struct(a struct(b map(int, union(c int[2], d text[]))))",
+  "map(int[], struct(x union(l struct(y decimal(5)[])[], e enum('a'))))[][4]",
+];
+
+/** The `data_type` of a column of each type, in order. */
+export const dataTypeProbe = async (
+  connection: DuckDBConnection,
+  sources: readonly string[],
+): Promise<string[]> => {
+  const result: string[] = [];
+  for (const [index, source] of sources.entries()) {
+    await connection.run(`CREATE TABLE t${index} (x ${source})`);
+    result.push(
+      await outcome(
+        connection,
+        `SELECT data_type FROM duckdb_columns() WHERE table_name = 't${index}'`,
+      ),
+    );
+  }
+  return result;
+};
+
+// ---------------------------------------------------------------------------
+// P16: struct field and union tag names that differ only by case are rejected.
+
+export const foldedNameCases: readonly Case[] = [
+  [
+    "CREATE TABLE f (x STRUCT(a INTEGER, A VARCHAR))",
+    'error Binder Error: Duplicate type parameter A for type "STRUCT"',
+  ],
+  [
+    'CREATE TABLE g (x STRUCT("Ab" INTEGER, aB VARCHAR))',
+    'error Binder Error: Duplicate type parameter aB for type "STRUCT"',
+  ],
+  [
+    "CREATE TABLE u (x UNION(a INTEGER, A VARCHAR))",
+    'error Binder Error: Duplicate type parameter A for type "UNION"',
+  ],
+  ["CREATE TABLE n (x STRUCT(a STRUCT(a INTEGER)))", "ok"],
 ];

@@ -44,9 +44,9 @@ test("no other package, driver or DuckDB client is declared in any dependency fi
   }
 });
 
-test("the root entry point exports nothing: no grammar and no dialect record yet", async () => {
+test("the root entry point exports the grammar and its type name, and no dialect record yet", async () => {
   const root = await import("@uncutsql/duckdb");
-  assert.deepEqual(Object.keys(root), []);
+  assert.deepEqual(Object.keys(root).sort(), ["duckdbGrammar", "grammar", "typeName"]);
   assert.equal("dialect" in root, false);
 });
 

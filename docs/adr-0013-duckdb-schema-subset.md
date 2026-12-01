@@ -474,6 +474,12 @@ type DuckdbDataType =
 - **P15, `JSON`.** With autoloading disabled, `JSON` does not fail. The bindings link `json` statically (with `autocomplete`, `core_functions`, `icu` and `parquet`), and `GEOMETRY` is a core type in 2.0, so fact 15 does not hold for this build. A type from a separate extension does fail: `INET` gives "Type with name "INET" is not in the catalog, but it exists in the inet extension". P15 now asserts this. `JSON` and `GEOMETRY` stay out of the subset (Decision 4). Because the engine accepts them, their fixtures go to `rejected/out-of-scope/`, and their diagnostic must not say that they need an extension.
 - **P3.** Block comments nest (`/* /* */ */` and three levels execute), and `/* /* */` is unterminated. Decision 3's inner-`/*` error stays, as Decision 3 allows.
 
+**Revision note (2026-12-01, DIA-14-5).** P8 confirms the inline `ENUM`, the suffix order and the canonical `data_type` text of Decisions 4 and 5, with three precisions. None changes the model. The results are in [docs/dialects-poc.md](dialects-poc.md#dia-14-5-type-names-and-the-first-grammar-assembly).
+
+- **`LIST(T)` and `ARRAY(T)`.** The server rejects both, so their fixtures go to `rejected/invalid/`. The parser keeps the committed "write T[]" error.
+- **`ENUM` values.** "Non-empty" applies to the list: the server rejects `ENUM()` and accepts the value `''`, so the codec does too. Duplicate values compare case-sensitively (`ENUM('a', 'A')` is valid).
+- **Field and tag names.** `data_type` quotes every keyword, unreserved ones included (`"key"`, `"name"`). Bare, it reads any keyword except reserved ones. The type-name codec writes field and tag names that way, rather than with the column-name rule.
+
 The snapshot is test code, not `src`, because live introspection belongs to the driver (ADR 0009 Decision 7).
 
 ## Decision 8 — Conformance and type cost

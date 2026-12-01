@@ -1488,3 +1488,35 @@ Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is m
 **Tests.** `tests/lexical.test.ts` (25 tests) and native item 2. The package has 71 tests, all passing.
 
 **Type cost.** `libs/duckdb` (src and tests): 8,808 instantiations, 6,036 types, 0.48 s.
+
+### DIA-14-5: type names and the first grammar assembly
+
+**Files.** `src/codecs/type-name.ts` (`typeNameRule`), `src/grammar.ts` (`duckdbGrammar`, `grammar`, `typeName`, exported from `.`) and `src/model/data-type.ts` (`DuckdbDataType`, `toDataType`, `fromDataType`, `formatDataType`; not exported yet). `duckdbGrammar()` copies the lexicon, ties the type-name knot with `lazy` and returns a frozen `{ lexical, lexicon, typeName }`.
+
+**Codec.** It reads the closed list of ADR 0013 Decision 4 and writes the `duckdb_columns().data_type` spelling: `DECIMAL(p,s)` without a space, `ENUM('a', 'b')`, `STRUCT(a T, …)`, `MAP(K, V)`, `UNION(t T, …)`, suffixes as written. It also refuses, with committed errors, forms that the ADR's list does not name but the server accepts: `DOUBLE PRECISION`, `CHAR VARYING`, `TIME`/`TIMESTAMP WITHOUT TIME ZONE` ("write …"), parameters on a parameterless type (`TIMESTAMP(3)` is `TIMESTAMP_MS` for DuckDB), quoted and schema-qualified type names, and a trailing comma in `STRUCT`/`UNION`. Server-side bounds are committed errors too: DECIMAL width 1–38 and scale ≤ width, ARRAY length 1–100000, and duplicate ENUM values.
+
+**P8** (inline ENUM, `LIST(T)`, suffix order, canonical text):
+
+| Check                                     | Observation                                                                                                                                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ENUM('a', 'b')` column                   | Accepted; `data_type` is `ENUM('a', 'b')`. `ENUM()` and duplicate values are rejected, `''` and `ENUM('a', 'A')` are accepted.                                                           |
+| `LIST(INTEGER)`, `ARRAY(INTEGER)`         | Rejected (`Expected a constant as type modifier`; `syntax error at or near "ARRAY"`).                                                                                                    |
+| `INTEGER[3][]`                            | `typeof(x)` is `INTEGER[3][]` and `typeof(x[1])` is `INTEGER[3]`: a LIST of `INTEGER[3]`.                                                                                                |
+| `VARCHAR(10)`, `DECIMAL(18,)`             | Both accepted (`VARCHAR`, `DECIMAL(18,0)`), so the committed errors stand.                                                                                                               |
+| `data_type` of 34 types, aliases included | Equal to `format(parse(source))` for each, nested to depth 5. Field names are quoted for every keyword (`"key"`, `"map"`, `"select"`) and otherwise kept bare in their case (`MyField`). |
+
+**P16.** `STRUCT(a INTEGER, A VARCHAR)`, `STRUCT("Ab" …, aB …)` and `UNION(a …, A …)` fail with `Binder Error: Duplicate type parameter … for type "STRUCT"`/`"UNION"`. Nested structs have their own name spaces. The codec rejects these duplicates with a committed error at the second name.
+
+P8 gave an ADR 0013 revision note (2026-12-01): `LIST(T)` is server-invalid, `''` is a valid ENUM value, and field names quote every keyword. Decisions 4 and 5 are unchanged.
+
+**Tests.** `tests/type-name.test.ts` (19 tests) and native P8 and P16. The package has 92 tests, all passing.
+
+**Type cost.**
+
+| Measurement                                                        | Instantiations | Types | Check time |
+| ------------------------------------------------------------------ | -------------: | ----: | ---------: |
+| `libs/duckdb` (src and tests)                                      |         11,810 | 8,220 |     0.30 s |
+| `src/codecs/lexical.ts` alone (with its imports)                   |          6,894 | 4,062 |     0.23 s |
+| `src/codecs/type-name.ts` alone (recursive AST, codec and lexical) |          9,222 | 5,025 |     0.22 s |
+
+The recursive AST and its codec add 2,328 instantiations over the lexical layer, and the package grows by 3,002. That is far below the 46,584 threshold (twice MySQL's 23,292 at DIA-10-4). The AST is already stated as interfaces (`TypeName` is a union of eight), so no fallback was needed. The single-file measurements use a temporary tsconfig that extends `tsconfig.node.json` with only that file in `files`.

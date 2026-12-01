@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
+import { typeName } from "../src/index.ts";
 import {
   columnNameKeywords,
   reservedKeywords,
@@ -21,14 +24,18 @@ import type { BindingsLoader } from "./native/engine.ts";
 import type { Case } from "./native/probes.ts";
 import {
   commentCases,
+  dataTypeProbe,
+  dataTypeSources,
   defaultAutoloadProbe,
   expectedDefaultAutoload,
   expectedKeywordCounts,
   expectedSettings,
   extensionCases,
+  foldedNameCases,
   identityCases,
   keywordLists,
   keywordProbe,
+  nestedTypeCases,
   outcome,
   outcomes,
   quotingCases,
@@ -133,6 +140,25 @@ native(
 
 native("P13: GENERATED … AS IDENTITY is rejected", async () => {
   assert.deepEqual(await observe(identityCases), identityCases);
+});
+
+native(
+  "P8: inline ENUM is accepted, LIST(T) is not, T[3][] is a LIST of T[3], and data_type is the canonical spelling",
+  async () => {
+    assert.deepEqual(await observe(nestedTypeCases), nestedTypeCases);
+    const observed = await engine.withInstance((connection) =>
+      dataTypeProbe(connection, dataTypeSources),
+    );
+    const canonical = dataTypeSources.map((source) => {
+      const decoded = Effect.runSync(typeName.decode({ offset: 0, source }));
+      return Effect.runSync(typeName.encode(decoded.value));
+    });
+    assert.deepEqual(observed, canonical);
+  },
+);
+
+native("P16: struct field and union tag names differing only by case are rejected", async () => {
+  assert.deepEqual(await observe(foldedNameCases), foldedNameCases);
 });
 
 native(
