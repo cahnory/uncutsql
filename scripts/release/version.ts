@@ -43,3 +43,5 @@ for (const name of readdirSync(changesetDir).filter(
 }
 
 execFileSync("pnpm", ["exec", "changeset", "version"], { cwd: root, stdio: "inherit" });
+// Changesets writes the changelogs and manifests in its own style; keep them as `pnpm check:format` wants.
+execFileSync("pnpm", ["fix:format"], { cwd: root, stdio: "inherit" });

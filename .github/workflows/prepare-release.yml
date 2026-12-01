@@ -1,0 +1,55 @@
+name: Prepare release
+
+# Started by hand (Actions → Prepare release → Run workflow) when you want to release. It turns the
+# pending changesets into version bumps and changelogs, and opens or updates the release pull request.
+# Merging that pull request publishes (release.yml).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: prepare-release
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-pull-request:
+    name: Open the release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Open or update the release pull request
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          version: pnpm release:version
+          commit: "release: Version packages"
+          title: "Release packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summary
+        env:
+          HAS_CHANGESETS: ${{ steps.changesets.outputs.hasChangesets }}
+          PULL_REQUEST: ${{ steps.changesets.outputs.pullRequestNumber }}
+        run: |
+          if [ "$HAS_CHANGESETS" = "true" ]; then
+            echo "Release pull request: #$PULL_REQUEST. Review it, then merge it to publish." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nothing to release: there are no pending changesets on main." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,6 +1,7 @@
 {
   "name": "@uncutsql/demo",
   "version": "0.1.0",
+  "private": true,
   "files": [
     "dist/index.js",
     "examples"
