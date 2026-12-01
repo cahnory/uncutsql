@@ -111,6 +111,12 @@ if (extensionRegistries.length) {
 }
 lines.push(
   "",
+  "## After merging",
+  "",
+  "Merging starts the **Release** workflow: open its run in the Actions tab and approve the `release` environment (**Review deployments**). It publishes the versions below, pushes their tags and creates their GitHub releases.",
+  "",
+  "Delete the `changeset-release/main` branch whenever you like once this pull request is merged: Release publishes from `main`, and the next Prepare release recreates the branch.",
+  "",
   `_Written by the Prepare release workflow ([docs/releasing.md](https://github.com/${repository}/blob/main/docs/releasing.md))._`,
 );
 console.log(lines.join("\n"));

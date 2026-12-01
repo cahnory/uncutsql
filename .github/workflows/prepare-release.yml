@@ -56,8 +56,9 @@ jobs:
           git fetch origin changeset-release/main
           git checkout --detach FETCH_HEAD
           checklist="$(node scripts/release/checklist.ts)"
-          # Replace the checklist of a previous run, keep the release notes written by Changesets.
-          notes="$(gh pr view "$PULL_REQUEST" --json body --jq .body | sed '/<!-- release-checklist -->/,/<!-- \/release-checklist -->/d')"
+          # Replace the checklist of a previous run, keep the release notes written by Changesets, minus
+          # its "merge this and publish to npm yourself" paragraph: here, merging publishes.
+          notes="$(gh pr view "$PULL_REQUEST" --json body --jq .body | sed -e '/<!-- release-checklist -->/,/<!-- \/release-checklist -->/d' -e '/^This PR was opened by the \[Changesets release\]/d')"
           printf '<!-- release-checklist -->\n%s\n<!-- /release-checklist -->\n\n%s\n' "$checklist" "$notes" > "$RUNNER_TEMP/body.md"
           gh pr edit "$PULL_REQUEST" --body-file "$RUNNER_TEMP/body.md"
           gh workflow run ci.yml --ref changeset-release/main
