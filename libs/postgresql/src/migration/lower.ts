@@ -276,6 +276,19 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           table: { name: procedure.before.name },
         },
       ];
+    case "CreateSequence":
+    case "DropSequence":
+    case "AlterSequence":
+    case "RenameSequence": {
+      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+      return [
+        {
+          code: "UnsupportedSequence",
+          message: `Sequence ${label(sequence.identity)} cannot be written: PostgreSQL migrations do not lower sequences yet; remove the sequence`,
+          table: qualified(sequence.identity),
+        },
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {

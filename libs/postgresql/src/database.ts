@@ -481,6 +481,19 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
+    // ADR 0022: sequences are refused by name until the PostgreSQL model writes them.
+    if (model.sequences?.length) {
+      return yield* refuse(
+        model.sequences
+          .map(
+            (item) =>
+              `Sequence ${[item.identity.schema, item.identity.name]
+                .filter((part) => part !== undefined)
+                .join(".")} cannot be written: the PostgreSQL model does not write sequences yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.triggers?.length) {
       return yield* refuse(
         "Database model contains triggers, which the PostgreSQL model does not support",

@@ -167,6 +167,19 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           `Schema ${procedure.before.name} changes options, which DuckDB cannot alter; drop and recreate the schema`,
         ),
       ];
+    case "CreateSequence":
+    case "DropSequence":
+    case "AlterSequence":
+    case "RenameSequence": {
+      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+      return [
+        diagnostic(
+          "UnsupportedSequence",
+          identityOf(sequence.identity),
+          `Sequence ${[sequence.identity.schema, sequence.identity.name].filter((part) => part !== undefined).join(".")} cannot be written: the DuckDB subset has no sequences yet; remove the sequence`,
+        ),
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {

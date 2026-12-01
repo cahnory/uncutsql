@@ -82,6 +82,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "UnresolvedCharset",
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",
+  "UnsupportedSequence",
   "UnsupportedTableOption",
   "UnsupportedTrigger",
   "ViewCycle",

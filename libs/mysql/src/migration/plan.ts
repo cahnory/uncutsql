@@ -103,6 +103,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedCharset"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
+  | "UnsupportedSequence"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "ViewCycle"

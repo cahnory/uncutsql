@@ -71,6 +71,24 @@ export interface DatabaseTrigger {
   readonly target: TableIdentity;
 }
 
+export interface SequenceOwner {
+  /** A column key of `table`. */
+  readonly column: string;
+  readonly table: TableIdentity;
+}
+
+export interface DatabaseSequence {
+  /**
+   * Dialect-normalized data type and parameters. Core compares it with `schemaValueEqual`
+   * and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** The column whose removal drops the sequence. */
+  readonly owner?: SequenceOwner;
+}
+
 /** A container of named objects one level below an optional catalog. Keys are already normalized by the dialect. */
 export interface NamespaceIdentity {
   readonly catalog?: string;
@@ -87,6 +105,8 @@ export interface DatabaseNamespace {
 export interface DatabaseSchema {
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly sequences?: readonly DatabaseSequence[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
   readonly views?: readonly DatabaseView[];

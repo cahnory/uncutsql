@@ -123,7 +123,9 @@ export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, l
                 ? change.trigger.identity
                 : "namespace" in change
                   ? change.namespace.identity
-                  : change.after.identity;
+                  : "sequence" in change
+                    ? change.sequence.identity
+                    : change.after.identity;
         return `${change._tag} ${JSON.stringify(identity)}`;
       });
       return yield* Effect.fail(

@@ -319,3 +319,12 @@ Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (
 - Slices: PGA-03-4 core, -5 syntax and model, -6 `OWNED BY` folding, -7 migrations, -8 driver and drift, -9 semantic and codegen.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-03-4 — Core sequences
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 1: `DatabaseSchema.sequences`, `DuplicateSequence`, `UndeclaredNamespace` and `UndeclaredSequenceOwner`, the four sequence changes and procedures. Maintainer notes are in [`libs/core/DEVELOPMENT.md`](../libs/core/DEVELOPMENT.md#sequences).
+
+- Table and column renames exist only after `resolveMigrationDecisions`, so `diffDatabases` compares owners without them and `resolveMigrationDecisions` recomputes the sequence changes with the decided renames.
+- Refusals: SQLite, MySQL, MariaDB and DuckDB refuse sequences by name in `fromDatabaseSchema` and in lowering (`UnsupportedSequence`). PostgreSQL does the same until PGA-03-5-a (model) and PGA-03-7 (lowering).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

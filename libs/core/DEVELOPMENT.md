@@ -37,6 +37,29 @@ semantic equivalence is not inferred: adapters must agree on normalized values
 before comparison. Views carry a query, and triggers carry a target identity and a
 dialect-normalized definition. Changes to either trigger field produce a ReplaceTrigger procedure.
 
+### Sequences
+
+`DatabaseSchema.sequences` is optional; absent and `[]` are the same value, so existing models,
+snapshots and locks decode unchanged (the CLI lock keeps `formatVersion: 2`). A `DatabaseSequence`
+has a `TableIdentity` (sequences share the relation namespace), a dialect-normalized `definition`
+compared with `schemaValueEqual` (core never reads its keys, as for `DatabaseTrigger.definition`)
+and an optional typed `owner { table, column }`.
+
+- `validateDatabase`: `DuplicateSequence`, `UndeclaredNamespace` (the sequence and its owner table)
+  and `UndeclaredSequenceOwner` (owner table or column not in the model). Same-schema ownership is
+  a dialect rule.
+- Diff: `SequenceAdded`, `SequenceRemoved`, `SequenceChanged` (definition differs, or owner differs
+  after renames) and `SequenceRenamed`. Core emits a rename without a decision when exactly one
+  removed and one added sequence share a namespace and an owner after renames; the definition may
+  change too. Unowned sequences and ambiguous groups stay a drop and a create.
+- Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
+  compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
+  with `diffSequences(before, after, sequenceRenames(changes))`.
+- Procedures: `CreateSequence`, `DropSequence`, `AlterSequence` and `RenameSequence`, one per change.
+  `planDownMigration` swaps them.
+- Dialects without sequences refuse them by name in `fromDatabaseSchema` and in lowering
+  (`UnsupportedSequence`). PostgreSQL does the same until its model and migrations write them.
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build
@@ -159,5 +182,6 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 
 - [x] Represent views in serializable database snapshots, validate restored snapshots, and describe view changes in the diff and logical plan.
 - [x] Represent trigger snapshots, validate restored models and lower trigger diffs to logical procedures.
+- [x] Represent sequences with an owner, validate them, diff and rename them through their owner, and lower them to logical procedures (ADR 0022).
 
 See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.

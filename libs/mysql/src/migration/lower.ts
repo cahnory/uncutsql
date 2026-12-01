@@ -214,6 +214,19 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           ]
         : [];
     }
+    case "CreateSequence":
+    case "DropSequence":
+    case "AlterSequence":
+    case "RenameSequence": {
+      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+      return [
+        {
+          code: "UnsupportedSequence",
+          message: `Sequence ${relationLabel(sequence.identity)} cannot be written: the subset has no sequences; remove the sequence`,
+          table: sequence.identity,
+        },
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {

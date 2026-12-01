@@ -1,5 +1,11 @@
 import type { DatabaseDiff, DropGuard, TableAlteration } from "./diff.ts";
-import type { DatabaseNamespace, DatabaseTable, DatabaseTrigger, DatabaseView } from "./model.ts";
+import type {
+  DatabaseNamespace,
+  DatabaseSequence,
+  DatabaseTable,
+  DatabaseTrigger,
+  DatabaseView,
+} from "./model.ts";
 
 interface TableProcedure {
   readonly after: DatabaseTable;
@@ -13,6 +19,12 @@ export type MigrationProcedure =
       readonly _tag: "AlterNamespace";
       readonly after: DatabaseNamespace;
       readonly before: DatabaseNamespace;
+    }
+  | { readonly _tag: "CreateSequence" | "DropSequence"; readonly sequence: DatabaseSequence }
+  | {
+      readonly _tag: "AlterSequence" | "RenameSequence";
+      readonly after: DatabaseSequence;
+      readonly before: DatabaseSequence;
     }
   | { readonly _tag: "CreateTrigger" | "DropTrigger"; readonly trigger: DatabaseTrigger }
   | {
@@ -44,6 +56,16 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "NamespaceChanged":
         return { _tag: "AlterNamespace", after: change.after, before: change.before };
+      case "SequenceAdded":
+      case "SequenceRemoved":
+        return {
+          _tag: change._tag === "SequenceAdded" ? "CreateSequence" : "DropSequence",
+          sequence: change.sequence,
+        };
+      case "SequenceChanged":
+        return { _tag: "AlterSequence", after: change.after, before: change.before };
+      case "SequenceRenamed":
+        return { _tag: "RenameSequence", after: change.after, before: change.before };
       case "TriggerAdded":
       case "TriggerRemoved":
         return {
@@ -84,6 +106,17 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       case "CreateTable":
         dropGuards.push({ table: step.table.identity });
         procedures.push({ ...step, _tag: "DropTable" });
+        break;
+      case "CreateSequence":
+      case "DropSequence":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateSequence" ? "DropSequence" : "CreateSequence",
+        });
+        break;
+      case "AlterSequence":
+      case "RenameSequence":
+        procedures.push(swap(step));
         break;
       case "CreateTrigger":
       case "DropTrigger":

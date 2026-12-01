@@ -80,6 +80,7 @@ export type MigrationDiagnosticCode =
   | "RetainedForeignKey"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
+  | "UnsupportedSequence"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"

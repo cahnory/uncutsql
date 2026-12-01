@@ -57,6 +57,10 @@ export const resolveProcedures = (
       if ("namespace" in procedure || procedure._tag === "AlterNamespace") {
         continue;
       }
+      // Refused by `lowerMigration` before procedures are resolved.
+      if ("sequence" in procedure || ("after" in procedure && !("changes" in procedure))) {
+        continue;
+      }
       const identity = "after" in procedure ? procedure.after.identity : procedure.table.identity;
       const table = { name: identity.name, schema: identity.catalog ?? "" };
       const source = procedure._tag === "RenameTable" ? procedure.before.identity : identity;

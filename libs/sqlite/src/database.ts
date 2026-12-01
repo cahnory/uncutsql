@@ -308,6 +308,21 @@ const fromDatabaseSchemaOf = (
   database: DatabaseSchema,
 ): Effect.Effect<SqliteModelObject[], SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
+    // ADR 0022: a model with sequences is refused by name, never written without them.
+    if (database.sequences?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.sequences
+            .map(
+              (item) =>
+                `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
+                  .filter((part) => part !== undefined)
+                  .join(".")} cannot be written: SQLite has no sequences`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     const tables = yield* tablesFromDatabaseSchema(codecs, tableOptions, database);
     const indexes = yield* indexesFromDatabaseSchema(database, codecs.createIndex);
     return [

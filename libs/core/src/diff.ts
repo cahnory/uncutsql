@@ -7,6 +7,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
@@ -93,6 +94,14 @@ export type TriggerChange =
       readonly before: DatabaseTrigger;
     };
 
+export type SequenceChange =
+  | { readonly _tag: "SequenceAdded" | "SequenceRemoved"; readonly sequence: DatabaseSequence }
+  | {
+      readonly _tag: "SequenceChanged" | "SequenceRenamed";
+      readonly after: DatabaseSequence;
+      readonly before: DatabaseSequence;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -108,7 +117,13 @@ export interface DropGuard {
   readonly table: TableIdentity;
 }
 export interface DatabaseDiff {
-  readonly changes: readonly (NamespaceChange | TableChange | ViewChange | TriggerChange)[];
+  readonly changes: readonly (
+    | NamespaceChange
+    | TableChange
+    | ViewChange
+    | TriggerChange
+    | SequenceChange
+  )[];
   readonly dropGuards?: readonly DropGuard[];
 }
 
@@ -192,6 +207,34 @@ export const validateDatabase = (
     }
     triggers.add(id);
   }
+  const sequences = new Set<string>();
+  for (const sequence of database.sequences ?? []) {
+    const id = tableKey(sequence.identity);
+    if (sequences.has(id)) {
+      diagnostics.push({
+        code: "DuplicateSequence",
+        message: `Duplicate sequence ${id}`,
+        side,
+        table: sequence.identity,
+      });
+    }
+    sequences.add(id);
+    const owner = sequence.owner;
+    if (owner) {
+      const ownerTable = database.tables.find(
+        (table) => tableKey(table.identity) === tableKey(owner.table),
+      );
+      if (!ownerTable?.columns.some((column) => column.key === owner.column)) {
+        diagnostics.push({
+          code: "UndeclaredSequenceOwner",
+          column: owner.column,
+          message: `Sequence ${id} is owned by ${tableKey(owner.table)} column ${JSON.stringify(owner.column)}, which is not in the model`,
+          side,
+          table: sequence.identity,
+        });
+      }
+    }
+  }
   const namespaces = new Set<string>();
   for (const namespace of database.namespaces ?? []) {
     const id = namespaceKey(namespace.identity);
@@ -226,6 +269,12 @@ export const validateDatabase = (
     for (const trigger of database.triggers ?? []) {
       undeclared(trigger.identity, trigger.identity, "Trigger");
       undeclared(trigger.target, trigger.identity, "Target of trigger");
+    }
+    for (const sequence of database.sequences ?? []) {
+      undeclared(sequence.identity, sequence.identity, "Sequence");
+      if (sequence.owner) {
+        undeclared(sequence.owner.table, sequence.identity, "Owner table of sequence");
+      }
     }
   }
   return diagnostics;
@@ -309,6 +358,124 @@ export const compareTable = (
   return changes;
 };
 
+/** Table and column renames of a migration, keyed by the table's key before the rename. */
+export interface SequenceRenames {
+  readonly columns: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly tables: ReadonlyMap<string, TableIdentity>;
+}
+
+/** Collect the table and column renames that a list of changes carries. */
+export const sequenceRenames = (changes: DatabaseDiff["changes"]): SequenceRenames => {
+  const tables = new Map<string, TableIdentity>();
+  const columns = new Map<string, Map<string, string>>();
+  for (const change of changes) {
+    if (change._tag !== "TableChanged" && change._tag !== "TableRenamed") {
+      continue;
+    }
+    const key = tableKey(change.before.identity);
+    if (change._tag === "TableRenamed") {
+      tables.set(key, change.after.identity);
+    }
+    for (const item of change.changes) {
+      if (item._tag === "ColumnRenamed") {
+        const renamed = columns.get(key) ?? new Map<string, string>();
+        renamed.set(item.before.key, item.after.key);
+        columns.set(key, renamed);
+      }
+    }
+  }
+  return { columns, tables };
+};
+
+/** The owner of a `before` sequence expressed in the `after` model, or its key when unowned. */
+const ownerAfterRenames = (sequence: DatabaseSequence, renames: SequenceRenames) => {
+  const owner = sequence.owner;
+  if (!owner) {
+    return undefined;
+  }
+  const source = tableKey(owner.table);
+  return {
+    column: renames.columns.get(source)?.get(owner.column) ?? owner.column,
+    table: renames.tables.get(source) ?? owner.table,
+  };
+};
+const ownerKey = (owner: { column: string; table: TableIdentity } | undefined) =>
+  owner ? JSON.stringify([tableKey(owner.table), owner.column]) : null;
+
+/** Sequence changes. `renames` are the table and column renames the migration applies. */
+export const diffSequences = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+): readonly SequenceChange[] => {
+  const changes: SequenceChange[] = [];
+  const oldSequences = new Map(
+    (before.sequences ?? []).map((item) => [tableKey(item.identity), item]),
+  );
+  const newSequences = new Map(
+    (after.sequences ?? []).map((item) => [tableKey(item.identity), item]),
+  );
+  const removed: DatabaseSequence[] = [];
+  const added: DatabaseSequence[] = [];
+  for (const [key, sequence] of oldSequences) {
+    if (!newSequences.has(key)) {
+      removed.push(sequence);
+    }
+  }
+  for (const [key, sequence] of newSequences) {
+    const old = oldSequences.get(key);
+    if (!old) {
+      added.push(sequence);
+    } else if (
+      !schemaValueEqual(old.definition, sequence.definition) ||
+      ownerKey(ownerAfterRenames(old, renames)) !== ownerKey(sequence.owner)
+    ) {
+      changes.push({ _tag: "SequenceChanged", after: sequence, before: old });
+    }
+  }
+  const groupKey = (sequence: DatabaseSequence, owner: string) =>
+    JSON.stringify([namespaceOf(sequence.identity) ?? null, owner]);
+  const groups = new Map<string, { added: DatabaseSequence[]; removed: DatabaseSequence[] }>();
+  const group = (key: string) => {
+    const found = groups.get(key) ?? { added: [], removed: [] };
+    groups.set(key, found);
+    return found;
+  };
+  for (const sequence of removed) {
+    const owner = ownerKey(ownerAfterRenames(sequence, renames));
+    if (owner !== null) {
+      group(groupKey(sequence, owner)).removed.push(sequence);
+    }
+  }
+  for (const sequence of added) {
+    const owner = ownerKey(sequence.owner);
+    if (owner !== null) {
+      group(groupKey(sequence, owner)).added.push(sequence);
+    }
+  }
+  const paired = new Set<DatabaseSequence>();
+  for (const found of groups.values()) {
+    if (found.removed.length === 1 && found.added.length === 1) {
+      const [old] = found.removed;
+      const [next] = found.added;
+      paired.add(old!);
+      paired.add(next!);
+      changes.push({ _tag: "SequenceRenamed", after: next!, before: old! });
+    }
+  }
+  for (const sequence of removed) {
+    if (!paired.has(sequence)) {
+      changes.push({ _tag: "SequenceRemoved", sequence });
+    }
+  }
+  for (const sequence of added) {
+    if (!paired.has(sequence)) {
+      changes.push({ _tag: "SequenceAdded", sequence });
+    }
+  }
+  return changes;
+};
+
 /** Compare normalized relational models without parsing SQL or consulting a dialect. */
 export const diffDatabases = (
   before: DatabaseSchema,
@@ -322,7 +489,7 @@ export const diffDatabases = (
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    const changes: (NamespaceChange | TableChange | ViewChange | TriggerChange)[] = [];
+    const changes: DatabaseDiff["changes"][number][] = [];
     const oldNamespaces = new Map(
       (before.namespaces ?? []).map((namespace) => [namespaceKey(namespace.identity), namespace]),
     );
@@ -407,5 +574,6 @@ export const diffDatabases = (
         changes.push({ _tag: "TriggerChanged", after: trigger, before: old });
       }
     }
+    changes.push(...diffSequences(before, after));
     return { changes };
   });

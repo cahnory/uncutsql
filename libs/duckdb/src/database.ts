@@ -352,6 +352,19 @@ export const fromDatabaseSchema = (
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    // ADR 0022: sequences are refused by name, never written without them.
+    if (model.sequences?.length) {
+      return yield* refuse(
+        model.sequences
+          .map(
+            (item) =>
+              `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
+                .filter((part) => part !== undefined)
+                .join(".")} cannot be written: the DuckDB subset has no sequences yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.triggers?.length) {
       return yield* refuse(
         "Database model contains triggers, which the DuckDB subset does not support",
