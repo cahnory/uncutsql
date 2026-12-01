@@ -24,7 +24,7 @@ A pull request that changes what users of a published package see adds a changes
 
 1. Run **Prepare release** in GitHub Actions. It opens (or updates) the **Release packages** pull request with the new versions and changelogs, and starts CI on it.
 2. Do the npm steps listed under **Before merging** at the top of the pull request, if any: packages to create, trusted publishers to set up, with the values to enter. Review the rest. Run Prepare release again to include changesets merged since; it rewrites the list.
-3. Merge it. **Release** runs the checks, then publishes. Approve the `release` environment if it asks.
+3. Merge it. **Release** runs the checks, then publishes. Approve the `release` environment if it asks. The `changeset-release/main` branch can be deleted as soon as the pull request is merged: Release publishes from `main`, and the next Prepare release recreates the branch.
 
 ## Unreleased packages stay private
 
