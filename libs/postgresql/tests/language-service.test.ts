@@ -307,3 +307,178 @@ test("analyze is total on malformed input", () => {
     assert.doesNotThrow(() => analyze(chars.join("")));
   }
 });
+
+/** The text, key and selection text of each occurrence, in document order. */
+const sites = (source: string) =>
+  (analyze(source).occurrences ?? []).map((site) => [
+    text(source, site),
+    JSON.parse(site.key) as string[],
+    text(source, site.selection),
+  ]);
+
+test("table constraints report PRIMARY KEY, UNIQUE and local FOREIGN KEY columns as occurrences", () => {
+  const source =
+    'CREATE TABLE App.T (A integer, "B" text, PRIMARY KEY (a, "B"), UNIQUE (A), ' +
+    "FOREIGN KEY (a) REFERENCES u (x));";
+  assert.deepEqual(sites(source), [
+    ["a", ["app", "t", "a"], undefined],
+    ['"B"', ["app", "t", "B"], undefined],
+    ["A", ["app", "t", "a"], undefined],
+    ["a", ["app", "t", "a"], undefined],
+  ]);
+  // Referenced columns stay references only; the sites never become references.
+  assert.deepEqual(
+    analyze(source).references.map((reference) => text(source, reference)),
+    ["u", "x"],
+  );
+  assert.deepEqual(sites("CREATE TABLE t (a integer PRIMARY KEY UNIQUE REFERENCES u);"), []);
+});
+
+test("CREATE INDEX reports its target and bare columns, not expression terms", () => {
+  const source =
+    'CREATE INDEX i ON App.T (A, "b" COLLATE "C" DESC, (c), lower(d)); ' +
+    "CREATE INDEX j ON t (e) WHERE f > 0;";
+  assert.deepEqual(sites(source), [
+    ["App.T", ["app", "t"], "T"],
+    ["A", ["app", "t", "a"], undefined],
+    ['"b"', ["app", "t", "b"], undefined],
+    ["t", ["public", "t"], "t"],
+    ["e", ["public", "t", "e"], undefined],
+  ]);
+  assert.deepEqual(analyze(source).references, []);
+});
+
+test("table references set a selection on the last identifier, qualified or not", () => {
+  const source = "CREATE TABLE o (a integer REFERENCES App.U (x), b integer REFERENCES v);";
+  const { references } = analyze(source);
+  assert.deepEqual(
+    references.map((reference) => [text(source, reference), text(source, reference.selection)]),
+    [
+      ["App.U", "U"],
+      ["x", undefined],
+      ["v", "v"],
+    ],
+  );
+});
+
+test("declarations carry nameKey and scope", () => {
+  const analysis = analyze(
+    'CREATE TABLE App.T (A integer, "B" text); CREATE TABLE "U" (c integer);',
+  );
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      declaration.nameKey,
+      JSON.parse(declaration.scope!) as string[],
+    ]),
+    [
+      ["t", ["app"]],
+      ["a", ["app", "t"]],
+      ["B", ["app", "t"]],
+      ["U", ["public"]],
+      ["c", ["public", "U"]],
+    ],
+  );
+  // The occurrence keys equal the declaration keys.
+  const source = 'CREATE TABLE "U" (c integer, PRIMARY KEY (c)); CREATE INDEX i ON "U" (c);';
+  const { declarations, occurrences } = analyze(source);
+  assert.deepEqual(
+    occurrences!.map((site) => site.key),
+    [declarations[1]!.key, declarations[0]!.key, declarations[1]!.key],
+  );
+});
+
+/** The unresolved names of `source` as `[context, token text, nameKey]`. */
+const unresolved = (source: string) =>
+  (analyze(source).unresolvedNames ?? []).map((use) => [
+    use.context,
+    source.slice(use.start, use.end),
+    use.nameKey,
+  ]);
+
+test("unresolvedNames reports CHECK, DEFAULT and generated expressions with their context", () => {
+  assert.deepEqual(
+    unresolved(
+      [
+        "CREATE TABLE Users (",
+        "  a integer CONSTRAINT ck CHECK (a > 0 AND Users.a < 9),",
+        "  b integer DEFAULT (b + 1),",
+        '  c integer GENERATED ALWAYS AS ("C" + a) STORED,',
+        "  CONSTRAINT tk CHECK (a < length(b))",
+        ");",
+      ].join("\n"),
+    ),
+    [
+      ["check", "a", "a"],
+      ["check", "Users", "users"],
+      ["check", "a", "a"],
+      ["default", "b", "b"],
+      ["generated", '"C"', "C"],
+      ["generated", "a", "a"],
+      ["check", "a", "a"],
+      ["check", "b", "b"],
+    ],
+  );
+});
+
+test("unresolvedNames reports views and index expressions, not names being declared or resolved", () => {
+  assert.deepEqual(
+    unresolved("CREATE VIEW V (x, Y) AS SELECT t.a, b FROM users t WHERE c = 'users';"),
+    [
+      ["view", "x", "x"],
+      ["view", "Y", "y"],
+      ["view", "t", "t"],
+      ["view", "a", "a"],
+      ["view", "b", "b"],
+      ["view", "users", "users"],
+      ["view", "t", "t"],
+      ["view", "c", "c"],
+    ],
+  );
+  assert.deepEqual(unresolved("CREATE INDEX i ON users (a, lower(b), (c), (d + 1)) WHERE e > 0;"), [
+    ["index", "b", "b"],
+    ["index", "c", "c"],
+    ["index", "d", "d"],
+    ["index", "e", "e"],
+  ]);
+});
+
+test("unresolvedNames ignores string literals, function and type names, and key clauses", () => {
+  const source = [
+    "CREATE TABLE t (",
+    "  a varchar(5) DEFAULT 'users',",
+    "  b integer DEFAULT length('b'),",
+    "  c integer CHECK (c::numeric > 0),",
+    "  PRIMARY KEY (a), UNIQUE (b), FOREIGN KEY (c) REFERENCES u (id)",
+    ");",
+  ].join("\n");
+  assert.deepEqual(unresolved(source), [["check", "c", "c"]]);
+  assert.equal(analyze("CREATE TABLE t (a integer);").unresolvedNames, undefined);
+});
+
+test("name() keeps a plain identifier as written and folds only its key", () => {
+  assert.deepEqual(languageService.name!("users"), { nameKey: "users", text: "users" });
+  assert.deepEqual(languageService.name!("  Users "), { nameKey: "users", text: "Users" });
+  assert.deepEqual(languageService.name!('"Users"'), { nameKey: "Users", text: '"Users"' });
+});
+
+test("name() quotes anything that is not exactly one ColId token", () => {
+  const { name } = languageService;
+  assert.deepEqual(name!("order"), { nameKey: "order", text: '"order"' });
+  assert.deepEqual(name!("first name"), { nameKey: "first name", text: '"first name"' });
+  assert.deepEqual(name!('a"b'), { nameKey: 'a"b', text: '"a""b"' });
+  assert.deepEqual(name!("a -- x"), { nameKey: "a -- x", text: '"a -- x"' });
+  assert.deepEqual(name!("1a"), { nameKey: "1a", text: '"1a"' });
+});
+
+test("name() limits names to 63 UTF-8 bytes and refuses empty or NUL", () => {
+  const { name } = languageService;
+  assert.ok(name!("a".repeat(63)));
+  assert.equal(name!("a".repeat(64)), undefined);
+  // 31 two-byte characters and one ASCII are 63 bytes; one more character is 65.
+  assert.ok(name!("é".repeat(31) + "a"));
+  assert.equal(name!("é".repeat(32) + "a"), undefined);
+  assert.equal(name!('"' + "a".repeat(64) + '"'), undefined);
+  assert.equal(name!(""), undefined);
+  assert.equal(name!("   "), undefined);
+  assert.equal(name!("a\u0000b"), undefined);
+});

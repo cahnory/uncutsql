@@ -370,6 +370,49 @@ contract of `@uncutsql/core`
   fields are replaced by `declarations` and `references` with opaque keys.
 - Added: `languageService` is also exported from `@uncutsql/sqlite`.
 
+### Rename sites in the language service (ED-05-2b, additive)
+
+[ADR 0018](../../docs/adr/0018-language-service-rename.md) Decisions 2, 3 and 6.
+Decoded values, encoding and fixtures are unchanged.
+
+- New source nodes: `ConstraintColumns` (the parenthesized list of a `PRIMARY KEY`,
+  `UNIQUE` or `FOREIGN KEY` table constraint), `IndexedColumn` (each `PRIMARY
+  KEY`/`UNIQUE` item; first `Identifier` child is the column, a `COLLATE` name is
+  a later one) and `IndexTerm` (each `CREATE INDEX` term). The index target is the
+  only direct `Identifier` child of `CreateIndex`.
+- `analyze` returns `occurrences` (omitted when empty, so existing shapes hold),
+  keyed like declarations: key and local foreign key columns, the `ON` table
+  (index schema or `main`), and index terms that are exactly one bare column,
+  optionally under `COLLATE`. Parenthesized, qualified, quoted-string and
+  expression terms, and `WHERE`, are not occurrences. `references` stays
+  foreign-key-only.
+- Table and column declarations carry `nameKey` (`uppercaseAscii` of the name) and
+  `scope` (namespace key for a table, table key for a column). `TEMP` tables and
+  their columns have neither. `CREATE TABLE … AS` declares a table only.
+
+### Unresolved names and name validation (ED-05-2c, additive)
+
+ADR 0018 Decisions 4, 5 and the `TEMP` rule of 6. No new source nodes: every name
+in these regions is already an `Identifier` node.
+
+- `analyze` returns `unresolvedNames` (omitted when empty, sorted by position): one
+  entry per `Identifier` node, `nameKey` = `uppercaseAscii` of its semantic name.
+  Regions and contexts: `view` (after the view name), `trigger` (after the trigger
+  name), `query` (`CREATE TABLE … AS`), `check`, `default`, `generated`, `index`
+  (non-column terms and `WHERE`), `table` (name of a `TEMP` table, which has no
+  `nameKey`).
+- Constraint contexts come from the AST `_tag` of `columns[i].constraints[j]` and
+  `tableConstraints[k]`, matched in order to the `ColumnConstraint` and
+  `TableConstraint` nodes. Constraint labels are not reported.
+- Function names are `Identifier` nodes (first child of `FunctionCall`) and are
+  skipped. Collation names, aliases and window names are reported. String literals
+  and type names are not identifier nodes.
+- `name(input)`: trims; a single identifier token that the column-definition,
+  table-name and key-column codecs all accept (`nameIdentifier`,
+  `tableKeyColumnName`, `qualifierName`) is kept as written, checked by re-spelling
+  its decoded name so comments and trailing text are refused; anything else is
+  wrapped in double quotes with `"` doubled. Empty input or U+0000 gives `undefined`.
+
 ### `TriggerAction` and `CreateTrigger` are explicit read-only interfaces (DIA-03-4)
 
 - **Export:** `TriggerAction<Self>` and `CreateTrigger<Self>` from `index.ts`.

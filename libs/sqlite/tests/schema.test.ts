@@ -129,3 +129,19 @@ test("a trailing /* needs a third character to start a SQLite comment", () => {
     database.close();
   }
 });
+
+test("source maps locate constraint columns, indexed columns and index terms", () => {
+  const sql =
+    "CREATE TABLE t (a, b, PRIMARY KEY (a COLLATE nocase DESC, b), FOREIGN KEY (b) REFERENCES u (x));\n" +
+    "CREATE INDEX i ON t (a COLLATE nocase DESC, b + 1);";
+  const parsed = Effect.runSync(schema.decodeWithSourceMap(sql));
+  const flatten = (nodes: readonly SourceNode[]): readonly SourceNode[] =>
+    nodes.flatMap((node) => [node, ...flatten(node.children)]);
+  const texts = (kind: string) =>
+    flatten(parsed.sourceMap)
+      .filter((node) => node.kind === kind)
+      .map((node) => sql.slice(node.start, node.end).trim());
+  assert.deepEqual(texts("ConstraintColumns"), ["(a COLLATE nocase DESC, b)", "(b)"]);
+  assert.deepEqual(texts("IndexedColumn"), ["a COLLATE nocase DESC", "b"]);
+  assert.deepEqual(texts("IndexTerm"), ["a COLLATE nocase DESC", "b + 1"]);
+});

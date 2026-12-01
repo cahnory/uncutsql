@@ -1,0 +1,167 @@
+import { readFile, stat } from "node:fs/promises";
+
+import * as vscode from "vscode";
+
+import { schemaFiles } from "@uncutsql/cli";
+import type { LanguageService, SchemaAnalysis } from "@uncutsql/core";
+
+export interface IndexEntry {
+  readonly analysis: SchemaAnalysis;
+  /** The text of a zero-based line, without its terminator. */
+  lineText(line: number): string;
+  readonly path: string;
+  /** Maps a UTF-16 offset of the analyzed text to an editor position. */
+  positionAt(offset: number): vscode.Position;
+  /** The analyzed text between two UTF-16 offsets. */
+  textBetween(start: number, end: number): string;
+  readonly uri: vscode.Uri;
+}
+
+interface DiskEntry {
+  readonly entry: IndexEntry;
+  readonly mtimeMs: number;
+  readonly service: LanguageService;
+}
+
+interface ProjectIndex {
+  readonly disk: Map<string, DiskEntry>;
+  files: Promise<readonly string[]> | undefined;
+  readonly service: LanguageService;
+}
+
+function textEntry(path: string, text: string, analysis: SchemaAnalysis): IndexEntry {
+  const starts = [0];
+  for (const match of text.matchAll(/\r\n|\r|\n/g)) {
+    starts.push(match.index + match[0].length);
+  }
+  const end = (line: number) => {
+    let stop = line + 1 < starts.length ? starts[line + 1]! : text.length;
+    while (stop > starts[line]! && (text[stop - 1] === "\n" || text[stop - 1] === "\r")) {
+      stop--;
+    }
+    return stop;
+  };
+  return {
+    analysis,
+    lineText: (line) => text.slice(starts[line] ?? text.length, end(line)),
+    path,
+    positionAt(offset) {
+      let low = 0;
+      let high = starts.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (starts[middle]! <= offset) {
+          low = middle;
+        } else {
+          high = middle - 1;
+        }
+      }
+      return new vscode.Position(low, offset - starts[low]!);
+    },
+    textBetween: (start, end) => text.slice(start, end),
+    uri: vscode.Uri.file(path),
+  };
+}
+
+/**
+ * One index per project (schema path and language service). Open buffers are
+ * analyzed from their current text (cached by document version through
+ * `analyze`); closed files are read from disk and re-analyzed only when their
+ * modification time changes. Nothing is persisted.
+ */
+export function createIndex(
+  analyze: (doc: vscode.TextDocument, service: LanguageService) => SchemaAnalysis,
+) {
+  const projects = new Map<string, ProjectIndex>();
+  const changed = new vscode.EventEmitter<void>();
+
+  function project(path: string, service: LanguageService) {
+    let found = projects.get(path);
+    if (!found || found.service !== service) {
+      found = { disk: new Map(), files: undefined, service };
+      projects.set(path, found);
+    }
+    return found;
+  }
+
+  async function diskEntry(index: ProjectIndex, file: string) {
+    const { mtimeMs } = await stat(file);
+    const cached = index.disk.get(file);
+    if (cached && cached.mtimeMs === mtimeMs && cached.service === index.service) {
+      return cached.entry;
+    }
+    const text = await readFile(file, "utf8");
+    const entry = textEntry(file, text, index.service.analyze(text));
+    index.disk.set(file, { entry, mtimeMs, service: index.service });
+    return entry;
+  }
+
+  return {
+    /** Configuration changed: drop everything. */
+    clear() {
+      projects.clear();
+      changed.fire();
+    },
+    contentChanged(path?: string) {
+      if (path) {
+        for (const index of projects.values()) {
+          index.disk.delete(path);
+        }
+      }
+      changed.fire();
+    },
+    dispose() {
+      projects.clear();
+      changed.dispose();
+    },
+    /** Every schema file of the project, open buffers first-class, closed files from disk. */
+    async entries(
+      path: string,
+      service: LanguageService,
+      token?: vscode.CancellationToken,
+    ): Promise<IndexEntry[]> {
+      const index = project(path, service);
+      const files = (index.files ??= schemaFiles(path).catch((error) => {
+        index.files = undefined;
+        throw error;
+      }));
+      const result: IndexEntry[] = [];
+      for (const file of await files) {
+        if (token?.isCancellationRequested) {
+          break;
+        }
+        const open = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
+        if (open) {
+          result.push({
+            analysis: analyze(open, service),
+            lineText: (line) => (line < open.lineCount ? open.lineAt(line).text : ""),
+            path: file,
+            positionAt: (offset) => open.positionAt(offset),
+            textBetween: (start, end) => open.getText().slice(start, end),
+            uri: open.uri,
+          });
+          continue;
+        }
+        try {
+          result.push(await diskEntry(index, file));
+        } catch {
+          // Deleted since the file list was read; the watcher refreshes the list.
+          index.disk.delete(file);
+        }
+      }
+      return result;
+    },
+    /** A `*.uncut.sql` file was created or deleted: file lists and its entry are stale. */
+    membershipChanged(path: string) {
+      for (const index of projects.values()) {
+        index.files = undefined;
+        index.disk.delete(path);
+      }
+      changed.fire();
+    },
+    /** Fires when a project file changes on disk or an open SQL buffer is edited. */
+    onDidChange: changed.event,
+  };
+}
+
+export type ProjectIndexApi = ReturnType<typeof createIndex>;

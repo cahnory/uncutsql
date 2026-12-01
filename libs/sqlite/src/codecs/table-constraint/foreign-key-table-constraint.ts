@@ -1,4 +1,4 @@
-import { prefixed, repeat, struct, transform } from "@uncutsql/codec";
+import { located, prefixed, repeat, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
@@ -22,8 +22,11 @@ export const foreignKeyTableConstraint = (
     transform(
       struct(
         {
-          columns: parenthesized(
-            repeat(lexical.names.nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
+          columns: located(
+            "ConstraintColumns",
+            parenthesized(
+              repeat(lexical.names.nameIdentifier, { min: 1, separator: punctuation(",", ", ") }),
+            ),
           ),
           references: lexical.foreignKeyClause,
         },

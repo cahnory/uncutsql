@@ -1,11 +1,18 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 
 import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { loadLanguageService, resolveConfig, schemaFiles } from "@uncutsql/cli";
-import { definitions, referenceAt } from "@uncutsql/core";
+import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
+import {
+  declarationAt,
+  definitions,
+  referenceAt,
+  referencesTo,
+  renameSiteAt,
+  renameSpans,
+} from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
@@ -16,6 +23,9 @@ import type {
 // The bundled default for files without a configured dialect. No code compares
 // a configured specifier with it: a configured dialect is always loaded.
 import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
+
+import { createIndex } from "./index.ts";
+import type { IndexEntry } from "./index.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -122,6 +132,87 @@ function outline(doc: vscode.TextDocument, symbol: SchemaSymbol): vscode.Documen
   return entry;
 }
 
+function make(range: vscode.Range, message: string, severity: vscode.DiagnosticSeverity) {
+  const diagnostic = new vscode.Diagnostic(range, message, severity);
+  diagnostic.source = "UncutSQL";
+  return diagnostic;
+}
+
+const locationOf = (entry: IndexEntry, span: SourceSpan) =>
+  new vscode.Location(
+    entry.uri,
+    new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
+  );
+
+/**
+ * Project-wide findings for the entry of `doc`. Keys are compared exactly and
+ * never interpreted. A file with a parser error contributes nothing, so while
+ * any file fails to parse the whole project is suspended and only a notice is
+ * reported (invariant 5).
+ */
+function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[]) {
+  const self = entries.find((entry) => entry.path === doc.uri.fsPath);
+  if (!self) {
+    return [];
+  }
+  const failing = entries.find(
+    (entry) => entry.path !== self.path && entry.analysis.diagnostics.length > 0,
+  );
+  if (self.analysis.diagnostics.length > 0 || failing) {
+    // A failing file already shows its own parser errors; it is named in the others.
+    return failing
+      ? [
+          make(
+            new vscode.Range(0, 0, 0, 0),
+            `Project checks are suspended because ${vscode.workspace.asRelativePath(failing.uri, false)} fails to parse`,
+            vscode.DiagnosticSeverity.Information,
+          ),
+        ]
+      : [];
+  }
+  const declared = new Map<string, { entry: IndexEntry; span: SourceSpan }[]>();
+  for (const entry of entries) {
+    for (const declaration of entry.analysis.declarations) {
+      const list = declared.get(declaration.key) ?? [];
+      list.push({ entry, span: declaration.selection });
+      declared.set(declaration.key, list);
+    }
+  }
+  const found: vscode.Diagnostic[] = [];
+  for (const reference of self.analysis.references) {
+    if (!declared.has(reference.key)) {
+      found.push(
+        make(
+          range(doc, reference),
+          `Unresolved reference ${self.textBetween(reference.start, reference.end)}: not declared in the project`,
+          vscode.DiagnosticSeverity.Warning,
+        ),
+      );
+    }
+  }
+  for (const declaration of self.analysis.declarations) {
+    const all = declared.get(declaration.key) ?? [];
+    if (all.length > 1) {
+      const diagnostic = make(
+        range(doc, declaration.selection),
+        `${self.textBetween(declaration.selection.start, declaration.selection.end)} is declared more than once in the project`,
+        vscode.DiagnosticSeverity.Error,
+      );
+      diagnostic.relatedInformation = all
+        .filter((other) => other.entry !== self || other.span !== declaration.selection)
+        .map(
+          (other) =>
+            new vscode.DiagnosticRelatedInformation(
+              locationOf(other.entry, other.span),
+              "Also declared here",
+            ),
+        );
+      found.push(diagnostic);
+    }
+  }
+  return found;
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
   const cache = new WeakMap<
@@ -137,6 +228,108 @@ export function activate(context: vscode.ExtensionContext) {
     cache.set(doc, { parsed, service, version: doc.version });
     return parsed;
   }
+  /**
+   * Validates a rename at `position` and, with `newName`, builds the edit. Every refusal
+   * throws a message; nothing is edited unless the whole project is understood (invariant 4).
+   * Keys, name keys and scopes are compared exactly and never interpreted.
+   */
+  async function renamePlan(
+    doc: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+    newName?: string,
+  ) {
+    const project = await projectFor(doc);
+    if (!project) {
+      throw new Error("This file is not part of an UncutSQL project");
+    }
+    const { path, service } = project;
+    if (!service.name) {
+      throw new Error("This dialect does not support rename");
+    }
+    const entries = await index.entries(path, service, token);
+    const rel = (entry: IndexEntry) => vscode.workspace.asRelativePath(entry.uri, false);
+    const failing = entries.find((entry) => entry.analysis.diagnostics.length > 0);
+    if (failing) {
+      throw new Error(`Cannot rename: ${rel(failing)} fails to parse`);
+    }
+    const self = entries.find((entry) => entry.path === doc.uri.fsPath);
+    if (!self) {
+      throw new Error("This file is not part of the project schema");
+    }
+    const site = renameSiteAt(self.analysis, doc.offsetAt(position));
+    if (!site) {
+      throw new Error("Only a table or column name can be renamed");
+    }
+    const declared = entries.flatMap((entry) =>
+      entry.analysis.declarations.filter((declaration) => declaration.key === site.key),
+    );
+    const declaration = declared[0];
+    if (declared.length !== 1 || declaration?.nameKey === undefined) {
+      throw new Error(
+        declared.length === 0
+          ? "Cannot rename: this name is not declared in the project"
+          : declared.length > 1
+            ? "Cannot rename: this name is declared more than once in the project"
+            : "This name cannot be renamed",
+      );
+    }
+    const target = service.name(newName ?? "");
+    if (newName !== undefined && !target) {
+      throw new Error(`${newName} is not a valid name`);
+    }
+    // A case-only change keeps every token denoting the same object.
+    if (!target || target.nameKey !== declaration.nameKey) {
+      for (const entry of entries) {
+        const use = entry.analysis.unresolvedNames?.find(
+          (candidate) => candidate.nameKey === declaration.nameKey,
+        );
+        if (use) {
+          throw new Error(
+            `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
+              {
+                check: "a CHECK constraint",
+                default: "a DEFAULT expression",
+                generated: "a generated column expression",
+                index: "an index expression",
+                query: "a CREATE TABLE AS query",
+                table: "a TEMP table",
+                trigger: "a trigger",
+                view: "a view",
+              }[use.context]
+            }, which rename cannot update`,
+          );
+        }
+      }
+    }
+    const span = new vscode.Range(doc.positionAt(site.span.start), doc.positionAt(site.span.end));
+    const edit = new vscode.WorkspaceEdit();
+    if (target) {
+      if (declaration.scope !== undefined) {
+        const clash = entries.some((entry) =>
+          entry.analysis.declarations.some(
+            (other) =>
+              other.key !== declaration.key &&
+              other.scope === declaration.scope &&
+              other.nameKey === target.nameKey,
+          ),
+        );
+        if (clash) {
+          throw new Error(`Cannot rename: ${newName} already exists in this scope`);
+        }
+      }
+      for (const entry of entries) {
+        for (const found of renameSpans(site.key, entry.analysis)) {
+          edit.replace(
+            entry.uri,
+            new vscode.Range(entry.positionAt(found.start), entry.positionAt(found.end)),
+            target.text,
+          );
+        }
+      }
+    }
+    return { edit, placeholder: doc.getText(span), range: span };
+  }
   const pending = new WeakMap<vscode.TextDocument, object>();
   async function refresh(doc: vscode.TextDocument) {
     if (!matches(doc)) {
@@ -149,20 +342,24 @@ export function activate(context: vscode.ExtensionContext) {
       if (pending.get(doc) !== request || doc.isClosed) {
         return;
       }
-      diagnostics.set(
-        doc.uri,
-        project
-          ? analysis(doc, project.service).diagnostics.map((error) => {
-              const diagnostic = new vscode.Diagnostic(
-                range(doc, error),
-                error.message,
-                vscode.DiagnosticSeverity.Error,
-              );
-              diagnostic.source = "UncutSQL";
-              return diagnostic;
-            })
-          : [],
+      if (!project) {
+        diagnostics.set(doc.uri, []);
+        return;
+      }
+      const found: vscode.Diagnostic[] = analysis(doc, project.service).diagnostics.map((error) =>
+        make(range(doc, error), error.message, vscode.DiagnosticSeverity.Error),
       );
+      let entries: IndexEntry[] = [];
+      try {
+        entries = await index.entries(project.path, project.service);
+      } catch (error) {
+        console.error(error);
+      }
+      if (pending.get(doc) !== request || doc.isClosed) {
+        return;
+      }
+      found.push(...projectFindings(doc, entries));
+      diagnostics.set(doc.uri, found);
     } catch (error) {
       if (pending.get(doc) === request && !doc.isClosed) {
         diagnostics.delete(doc.uri);
@@ -171,22 +368,35 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
   const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
+  const index = createIndex(analysis);
   const reload = () => {
     services.clear();
-    refreshAll();
+    index.clear();
   };
   const configs = vscode.workspace.createFileSystemWatcher(
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
   );
+  const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
   context.subscriptions.push(
     diagnostics,
+    index,
+    // Every project change (edit, watcher event, config reload) refreshes all open files.
+    index.onDidChange(refreshAll),
+    sources,
+    sources.onDidCreate((uri) => index.membershipChanged(uri.fsPath)),
+    sources.onDidDelete((uri) => index.membershipChanged(uri.fsPath)),
+    sources.onDidChange((uri) => index.contentChanged(uri.fsPath)),
     configs,
     configs.onDidCreate(reload),
     configs.onDidChange(reload),
     configs.onDidDelete(reload),
     vscode.workspace.onDidChangeWorkspaceFolders(refreshAll),
     vscode.workspace.onDidOpenTextDocument(refresh),
-    vscode.workspace.onDidChangeTextDocument((event) => refresh(event.document)),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (matches(event.document)) {
+        index.contentChanged();
+      }
+    }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       pending.delete(doc);
       diagnostics.delete(doc.uri);
@@ -212,34 +422,107 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
         const locations: vscode.Location[] = [];
-        for (const file of await schemaFiles(path)) {
-          if (token.isCancellationRequested) {
-            return;
-          }
-          const uri = vscode.Uri.file(file);
-          const target = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
-          if (target) {
-            for (const span of definitions(reference, analysis(target, service))) {
-              locations.push(new vscode.Location(uri, range(target, span)));
-            }
-            continue;
-          }
-          const diskText = await readFile(file, "utf8");
-          const parsed = service.analyze(diskText);
-          const positionAt = (offset: number) => {
-            const lines = diskText.slice(0, offset).split(/\r\n|\r|\n/);
-            return new vscode.Position(lines.length - 1, lines.at(-1)!.length);
-          };
-          for (const span of definitions(reference, parsed)) {
+        for (const entry of await index.entries(path, service, token)) {
+          for (const span of definitions(reference, entry.analysis)) {
             locations.push(
               new vscode.Location(
-                uri,
-                new vscode.Range(positionAt(span.start), positionAt(span.end)),
+                entry.uri,
+                new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
               ),
             );
           }
         }
-        return locations;
+        return token.isCancellationRequested ? undefined : locations;
+      },
+    }),
+    vscode.languages.registerHoverProvider(selector, {
+      async provideHover(doc, position, token) {
+        const project = await projectFor(doc);
+        if (!project) {
+          return;
+        }
+        const { path, service } = project;
+        const parsed = analysis(doc, service);
+        const reference = referenceAt(parsed, doc.offsetAt(position));
+        if (reference) {
+          const targets: { line: number; relative: string; text: string }[] = [];
+          for (const entry of await index.entries(path, service, token)) {
+            for (const span of definitions(reference, entry.analysis)) {
+              const line = entry.positionAt(span.start).line;
+              targets.push({
+                line: line + 1,
+                relative: vscode.workspace.asRelativePath(entry.uri, false),
+                text: entry.lineText(line).trim().replace(/,$/, ""),
+              });
+            }
+          }
+          if (token.isCancellationRequested || targets.length === 0) {
+            return undefined;
+          }
+          const markdown = new vscode.MarkdownString();
+          targets.forEach((target, i) => {
+            if (i > 0) {
+              markdown.appendMarkdown("\n\n");
+            }
+            markdown.appendText(`${target.relative}:${target.line}`);
+            markdown.appendCodeblock(target.text, "sql");
+          });
+          return new vscode.Hover(markdown, range(doc, reference));
+        }
+        const declaration = declarationAt(parsed, doc.offsetAt(position));
+        if (!declaration) {
+          return;
+        }
+        let count = 0;
+        for (const entry of await index.entries(path, service, token)) {
+          count += entry.analysis.references.filter(
+            (other) => other.key === declaration.key,
+          ).length;
+        }
+        if (token.isCancellationRequested) {
+          return undefined;
+        }
+        return new vscode.Hover(
+          `${count} foreign key reference${count === 1 ? "" : "s"}`,
+          range(doc, declaration.selection),
+        );
+      },
+    }),
+    vscode.languages.registerRenameProvider(selector, {
+      async prepareRename(doc, position, token) {
+        const plan = await renamePlan(doc, position, token);
+        return { placeholder: plan.placeholder, range: plan.range };
+      },
+      async provideRenameEdits(doc, position, newName, token) {
+        const plan = await renamePlan(doc, position, token, newName);
+        return plan.edit;
+      },
+    }),
+    vscode.languages.registerReferenceProvider(selector, {
+      async provideReferences(doc, position, context, token) {
+        const project = await projectFor(doc);
+        if (!project) {
+          return;
+        }
+        const { path, service } = project;
+        const parsed = analysis(doc, service);
+        const offset = doc.offsetAt(position);
+        const found = referenceAt(parsed, offset) ?? declarationAt(parsed, offset);
+        if (!found) {
+          return;
+        }
+        const locations: vscode.Location[] = [];
+        for (const entry of await index.entries(path, service, token)) {
+          for (const span of referencesTo(found.key, entry.analysis, context.includeDeclaration)) {
+            locations.push(
+              new vscode.Location(
+                entry.uri,
+                new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
+              ),
+            );
+          }
+        }
+        return token.isCancellationRequested ? undefined : locations;
       },
     }),
   );

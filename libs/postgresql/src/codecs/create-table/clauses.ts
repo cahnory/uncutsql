@@ -142,6 +142,20 @@ export const decodeQualifiedName = (
     return { name: second, schema: first };
   });
 
+/** Reads a required `codec` and emits its nodes inside one `kind` node (the list is not renamed). */
+export const needWrapped = <A>(
+  state: Reader,
+  codec: Codec<A>,
+  kind: string,
+): Effect.Effect<A, ParseError> =>
+  Effect.gen(function* () {
+    const from = state.nodes.length;
+    const start = yield* tokenStart(state);
+    const value = yield* need(state, codec);
+    wrapNodes(state, from, kind, start);
+    return value;
+  });
+
 export const encodeQualifiedName = (
   names: PostgresNames,
   value: QualifiedName,

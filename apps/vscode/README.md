@@ -2,11 +2,32 @@
 
 Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema files.
 
-- **Problems**: syntax errors in your schema appear as you type, at the exact position.
+- **Problems**: syntax errors in your schema appear as you type, at the exact position. Across
+  the project, a `REFERENCES` target that no file declares is a **warning** (SQLite accepts it,
+  and your migrations remain the authority), and a table or column declared more than once is an
+  **error** that links to the other declarations. While any project file has a syntax error,
+  these two checks are suspended and each open file says which file fails to parse.
 - **Outline**: tables and their columns, indexes, views (and, for PostgreSQL, schemas) in the
   Outline view and breadcrumbs.
 - **Go to Definition** (F12): from a table or column in a `REFERENCES` clause to its
   declaration, even in another schema file.
+- **Hover**: over a `REFERENCES` target, the declaration it resolves to, with its file, line and
+  source line. Over a table or column declaration, how many foreign key references in the project
+  point to it. An unresolved reference shows no hover.
+- **Find references** (Shift+F12): on a table or column declaration, or on a reference to it, lists
+  every foreign key reference to it in the project, and the declaration when the request includes
+  it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not
+  listed yet.
+- **Rename** (F2): on a table or column declaration or reference, renames it in every project file,
+  open or not, quoting the new name when the dialect requires it (`order` becomes `"order"`). A
+  qualifier such as `public.` is never edited. Rename is all or nothing and is refused, with a
+  message naming the file, when a project file fails to parse; when a view, trigger, `CHECK`
+  constraint, `DEFAULT` or generated column expression, or index expression contains the same name
+  (even if it denotes another table or column); for SQLite `TEMP` tables; and for an invalid name
+  (in PostgreSQL, longer than 63 bytes). Dialects without a language service rename support, such
+  as a custom one, do not offer rename.
+
+Completion is not available yet.
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 

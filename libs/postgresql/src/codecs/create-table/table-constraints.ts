@@ -13,6 +13,7 @@ import {
   encodeReferences,
   finish,
   need,
+  needWrapped,
   openParen,
   phrase,
   reader,
@@ -109,7 +110,7 @@ export const postgresqlTableConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const nulls = yield* decodeNulls(state);
-          const keys = yield* need(state, columns);
+          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
           yield* rejectForms(state, rejectedIndexParameters);
           return {
             _tag: "Unique" as const,
@@ -130,7 +131,7 @@ export const postgresqlTableConstraintMembers = ({
       words.primaryKey,
       (state) =>
         Effect.gen(function* () {
-          const keys = yield* need(state, columns);
+          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
           yield* rejectForms(state, rejectedIndexParameters);
           return {
             _tag: "PrimaryKey" as const,
@@ -150,7 +151,7 @@ export const postgresqlTableConstraintMembers = ({
       words.foreignKey,
       (state) =>
         Effect.gen(function* () {
-          const keys = yield* need(state, columns);
+          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
           yield* need(state, words.references);
           const { columns: referenced, ...clause } = yield* decodeReferences(names, state, columns);
           return {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
+import type { SourceNode } from "@uncutsql/codec";
 
 import { createIndex, grammar, schema } from "../src/index.ts";
 import type { CreateIndex } from "../src/index.ts";
@@ -201,4 +202,42 @@ test("CREATE INDEX wraps its ON target in a QualifiedName node", () => {
     kind: "QualifiedName",
     start: 19,
   });
+});
+
+test("CREATE INDEX wraps an unparenthesized bare column in an IndexColumn node", () => {
+  const found = (nodes: readonly SourceNode[]): SourceNode[] =>
+    nodes.flatMap((node) => (node.kind === "IndexColumn" ? [node] : found(node.children)));
+  const columns = (source: string) =>
+    found(run(indexes.decodeWithSourceMap(source)).sourceMap).map((node) => [
+      node.start,
+      node.end,
+      node.children.map((child) => [child.kind, child.start, child.end]),
+    ]);
+  // Collation, ordering and quoting keep the column; the node covers the Identifier alone.
+  assert.deepEqual(columns('CREATE INDEX i ON t (a, b COLLATE "C" DESC, "q")'), [
+    [21, 22, [["Identifier", 21, 22]]],
+    [24, 25, [["Identifier", 24, 25]]],
+    [44, 47, [["Identifier", 44, 47]]],
+  ]);
+  // Parenthesized and function terms are not columns.
+  assert.deepEqual(columns("CREATE INDEX i ON t ((d), lower(e))"), []);
+});
+
+test("a column reference expression has its Identifier nodes as children", () => {
+  const found = (nodes: readonly SourceNode[]): SourceNode[] =>
+    nodes.flatMap((node) => (node.kind === "ColumnReference" ? [node] : found(node.children)));
+  const source = "CREATE INDEX i ON t ((d), lower(e)) WHERE s.f > 0";
+  assert.deepEqual(
+    found(run(indexes.decodeWithSourceMap(source)).sourceMap).map((node) =>
+      node.children.map((child) => [child.kind, source.slice(child.start, child.end)]),
+    ),
+    [
+      [["Identifier", "d"]],
+      [["Identifier", "e"]],
+      [
+        ["Identifier", "s"],
+        ["Identifier", "f"],
+      ],
+    ],
+  );
 });

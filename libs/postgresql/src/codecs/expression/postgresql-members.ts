@@ -1145,6 +1145,8 @@ export const postgresqlExpressionMembers = (
       Effect.gen(function* () {
         const first = yield* names.columnId.decode(cursor);
         const parts = [first.value];
+        // The name tokens are the node's children, so rename can find every use of a name.
+        const tokens: SourceNode[] = [...first.nodes];
         let next = first.next;
         while (true) {
           const separator = yield* attempt(dot, next);
@@ -1160,6 +1162,7 @@ export const postgresqlExpressionMembers = (
           }
           const part = yield* expect(names.columnLabel, separator.next);
           parts.push(part.value);
+          tokens.push(...part.nodes);
           next = part.next;
         }
         const [column, table, schema] = parts.reverse() as [string, string?, string?];
@@ -1173,7 +1176,7 @@ export const postgresqlExpressionMembers = (
           },
           cursor,
           next,
-          [],
+          tokens,
         );
       }),
     encode: (value) =>
