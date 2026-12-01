@@ -77,13 +77,25 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
       [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`, `USING`, operator classes, `INCLUDE`,
+      unqualified. `CONCURRENTLY`, `ONLY`, operator classes, `INCLUDE`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+- [x] 9a. Index access methods (PGA-08-3, ADR 0019 Decisions 1, 2 and 5): `USING method` between
+      the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
+      written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
+      `codecs/create-index.ts`) parse; any other name, quoted `"GIN"` included, is a committed
+      error `(index access method <name> is not supported)`, keyed by the corpus as such. The model
+      stores a non-btree method as `options["postgresql:method"]` and never stores btree;
+      `indexSyntax` refuses `btree`, unknown values and keys of other dialects. The
+      `UnsupportedIndexMethodOption` diagnostic reports `UNIQUE`, several terms or a written
+      `ASC | DESC | NULLS` that the method's `pg_am` properties forbid (`methodCapabilities`, checked
+      against `pg_indexam_has_property` in the native suite). `sameIndexDefinition` and
+      `canonicalIndex` keep the options, so a method change is a drop and a create. The driver
+      reads `pg_am.amname`, omits btree and refuses other methods by name.
 - [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
       `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
       `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,

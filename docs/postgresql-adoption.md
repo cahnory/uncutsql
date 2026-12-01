@@ -51,3 +51,31 @@ Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinn
 
 - Refusals: SQLite `indexesFromDatabaseSchema`, MySQL/MariaDB and DuckDB `indexSyntax`, and PostgreSQL `indexSyntax` (every key, until PGA-08-3) refuse a non-empty map with `Index <name> of <table> has option <key>, which <dialect> cannot write`. `fromDatabaseSchema`, `planMigration` and PostgreSQL's canonical form all reach these writers; each dialect's `tests/index-options.test.ts` covers both paths. The round-trip checks of MySQL, DuckDB and PostgreSQL `fromDatabaseSchema` treat `options: {}` as absent.
 - No coverage change: PostgreSQL parsing is unchanged, so corpus acceptance stays at the PGA-01 baseline.
+
+## PGA-08-3 — Index access methods
+
+`CREATE INDEX … USING method` parses for the six built-in methods. A non-btree method is the `postgresql:method` index option. `USING btree` and no `USING` give the same model, and the driver introspects `pg_am.amname` the same way. Other methods (`hnsw`, quoted `"GIN"`) fail with `(index access method <name> is not supported)`. See [ADR 0019](adr-0019-postgresql-index-methods-and-materialized-views.md) and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
+
+- `pg_am` with `amtype = 'i'` holds exactly `brin`, `btree`, `gin`, `gist`, `hash` and `spgist`.
+- `pg_get_indexdef` writes `USING btree` for an index created without `USING`.
+- `USING GIN` folds to `gin`. `USING "GIN"`, `USING hnsw` (no such method without the extension) and `USING heap` (a table method) are rejected.
+- `pg_indexam_has_property` capabilities:
+
+  | Method | `can_unique` | `can_multi_col` | `can_order` | `can_include` |
+  | ------ | ------------ | --------------- | ----------- | ------------- |
+  | btree  | yes          | yes             | yes         | yes           |
+  | hash   | no           | no              | no          | no            |
+  | gin    | no           | yes             | no          | no            |
+  | gist   | no           | yes             | no          | yes           |
+  | spgist | no           | no              | no          | yes           |
+  | brin   | no           | yes             | no          | no            |
+
+  This corrects ADR 0019's hypothesis: `spgist`, not only `hash`, is single-column. An explicit `ASC` is refused too (`brin (a ASC)`), so the `UnsupportedIndexMethodOption` diagnostic reads the written ordering, not the model.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `USING method` before: rank 1, 10 schemas, 605 occurrences. After: gone. The 557 `btree`, 74 `gin` and 3 `gist` uses parse.
+- Newly exposed forms (overall table): `operator class` (5 schemas, 46), `regconfig` (1, 21, `to_tsvector('…'::regconfig, …)` in gin terms), `index access method hnsw` (1, 1), `ANY, ALL and SOME` (1, 3), `bit` (1, 1), and `CREATE INDEX` (1, 2: `WITH (fastupdate=off)` and a `::bpchar` cast, which the classifier keys by keyword). `INCLUDE` grows to 2 schemas and 4 occurrences, `operator ->` to 2 and 3. `model: UndeclaredTable` grows from 5 schemas (252) to 9 (366), because pg_dump indexes now parse and then reference tables that earlier rejected statements left undeclared.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5). Every schema that used `USING` is still blocked by other forms.

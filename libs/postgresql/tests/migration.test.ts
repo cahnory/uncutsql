@@ -394,6 +394,55 @@ test("an index equal modulo column renames is kept", () => {
   assert.deepEqual(statements(sql), ["ALTER TABLE public.t RENAME COLUMN a TO b;"]);
 });
 
+test("a changed access method drops and creates the index, a btree spelling changes nothing", () => {
+  const table = "CREATE TABLE t (a integer)";
+  assert.deepEqual(
+    statements(
+      sqlOf(`${table}; CREATE INDEX i ON t (a)`, `${table}; CREATE INDEX i ON t USING hash (a)`),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t USING hash (a);"],
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        `${table}; CREATE INDEX i ON t USING brin (a)`,
+      ),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t USING brin (a);"],
+  );
+  assert.equal(
+    sqlOf(`${table}; CREATE INDEX i ON t (a)`, `${table}; CREATE INDEX i ON t USING btree (a)`),
+    "",
+  );
+  // A column rename keeps an index whose method is unchanged, and recreates one whose method changes.
+  const rename = { "public.t.a": { action: "rename", target: "b" } } as const;
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        "CREATE TABLE t (b integer); CREATE INDEX i ON t USING hash (b)",
+        rename,
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN a TO b;"],
+  );
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        "CREATE TABLE t (b integer); CREATE INDEX i ON t (b)",
+        rename,
+      ).sql,
+    ),
+    [
+      "DROP INDEX public.i;",
+      "ALTER TABLE public.t RENAME COLUMN a TO b;",
+      "CREATE INDEX i ON public.t (b);",
+    ],
+  );
+});
+
 test("names of DEFAULT and NULL only change nothing", () => {
   assert.equal(
     sqlOf(

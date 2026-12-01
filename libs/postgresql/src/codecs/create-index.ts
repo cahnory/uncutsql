@@ -40,12 +40,15 @@ export interface IndexTerm {
 }
 
 /**
- * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] ) [WHERE predicate]`.
- * The index name is unqualified: the index lives in its table's schema.
+ * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
+ * [WHERE predicate]`. The index name is unqualified: the index lives in its table's schema.
+ * `method` is the folded access method name, present exactly when `USING` was written (ADR 0019
+ * Decision 1), so `USING btree` formats back as written.
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
   readonly ifNotExists: boolean;
+  readonly method?: IndexMethod;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
@@ -71,6 +74,7 @@ const words = {
   nullsLast: phrase("NULLS LAST"),
   on: keyword("ON"),
   unique: keyword("UNIQUE"),
+  using: keyword("USING"),
   where: keyword("WHERE"),
 };
 
@@ -82,10 +86,17 @@ const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
 /** Forms after ON, outside the subset. */
 const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
 
-/** Forms between the table and the term list, outside the subset. */
-const rejectedMethods: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("USING"), "USING method"],
-];
+/**
+ * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0019
+ * Decision 2). Methods from extensions (`hnsw`, `ivfflat`, `bloom`, …) wait for PGA-05.
+ */
+export const indexMethods = ["brin", "btree", "gin", "gist", "hash", "spgist"] as const;
+
+/** A built-in index access method. */
+export type IndexMethod = (typeof indexMethods)[number];
+
+const isIndexMethod = (name: unknown): name is IndexMethod =>
+  (indexMethods as readonly unknown[]).includes(name);
 
 /** Index options after the term list, outside the subset. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -258,10 +269,11 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
   });
 
 /**
- * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
- * [WHERE predicate]`. The predicate and parenthesized terms read the full `expression`. The forms
- * of ADR 0003 Decision 3's Out list, and an unnamed index, are rejected with committed errors; a
- * qualified index name is a committed error too, as in PostgreSQL.
+ * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method]
+ * ( term [, …] ) [WHERE predicate]`. The predicate and parenthesized terms read the full
+ * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method outside
+ * `indexMethods` are rejected with committed errors; a qualified index name is a committed error
+ * too, as in PostgreSQL.
  */
 export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
   const { expression, names } = rules;
@@ -294,7 +306,16 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           yield* need(state, words.on);
           yield* rejectForms(state, rejectedTargets);
           const target = yield* decodeQualifiedName(names, state);
-          yield* rejectForms(state, rejectedMethods);
+          let method: IndexMethod | undefined;
+          if ((yield* take(state, words.using)) !== undefined) {
+            const start = state.cursor;
+            const found = yield* need(state, names.columnId);
+            if (!isIndexMethod(found)) {
+              // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
+              return yield* rejectAt(start, unsupported(`index access method ${found}`));
+            }
+            method = found;
+          }
           yield* need(state, openParen);
           const terms: IndexTerm[] = [];
           do {
@@ -309,6 +330,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           return finish(state, {
             _tag: "CreateIndex" as const,
             ifNotExists,
+            ...(method === undefined ? {} : { method }),
             name,
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             table: target.name,
@@ -329,10 +351,15 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
+          if (value.method !== undefined && !isIndexMethod(value.method)) {
+            return yield* encodeError(`Unknown index access method ${String(value.method)}`);
+          }
           return [
             `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
-            `${yield* names.columnId.encode(value.name)} ON ${target} (${parts.join(", ")})`,
+            `${yield* names.columnId.encode(value.name)} ON ${target} `,
+            value.method === undefined ? "" : `USING ${value.method} `,
+            `(${parts.join(", ")})`,
             value.where === undefined ? "" : ` WHERE ${yield* expression.encode(value.where)}`,
           ].join("");
         }),

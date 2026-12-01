@@ -370,11 +370,14 @@ const withoutName = (item: Constraint): SchemaValue => {
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
   schemaValueEqual(withoutName(left), withoutName(right));
 
-/** Whether two indexes have the same definition, whatever their names. */
+/**
+ * Whether two indexes have the same definition, whatever their names. Options take part, an
+ * absent map being `{}` (ADR 0019 Decision 5), so a change of access method is not a rename.
+ */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { terms: left.terms, unique: left.unique, where: left.where },
-    { terms: right.terms, unique: right.unique, where: right.where },
+    { options: left.options ?? {}, terms: left.terms, unique: left.unique, where: left.where },
+    { options: right.options ?? {}, terms: right.terms, unique: right.unique, where: right.where },
   );
 
 // ---------------------------------------------------------------------------
@@ -536,6 +539,10 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
 const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   key: index.name,
   name: index.name,
+  // The access method; an empty map stays absent, as live introspection omits btree.
+  ...(index.options === undefined || Object.keys(index.options).length === 0
+    ? {}
+    : { options: index.options }),
   terms: index.terms.map(canonicalTerm),
   unique: index.unique,
   where: index.where === null ? null : true,
@@ -585,7 +592,8 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - the physical constraint set as table constraints sorted by resolved name, with `Check`
  *   reduced to its name;
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
- *   order, nulls and collation, and `where` reduced to `true` or `null`;
+ *   order, nulls and collation, `where` reduced to `true` or `null`, and non-empty options (the
+ *   `postgresql:method` of a non-btree index) kept;
  * - views reduced to their identity and name, with `query: null`.
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset

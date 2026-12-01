@@ -104,6 +104,24 @@ test("expression and function terms: parentheses are written only where needed",
   );
 });
 
+test("USING keeps the folded built-in method, and btree is written back as written", () => {
+  for (const method of ["btree", "hash", "gin", "gist", "spgist", "brin"]) {
+    const value = roundTrip(
+      `create unique index if not exists i on s.t using ${method.toUpperCase()} (a desc) where a > 0`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS i ON s.t USING ${method} (a DESC) WHERE a > 0`,
+    );
+    assert.equal(value.method, method);
+  }
+  assert.equal(
+    roundTrip(`CREATE INDEX i ON t USING "gin" (a)`, "CREATE INDEX i ON t USING gin (a)").method,
+    "gin",
+  );
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "method"),
+  );
+  assert.match(failure("CREATE INDEX i ON t USING (a)"), /Expected/);
+});
+
 test("a partial index reads the full expression after WHERE", () => {
   const value = roundTrip(
     "create index i on t (a) where a > 0 and b is not null or c in (1, 2)",
@@ -117,7 +135,9 @@ test("out-of-scope forms are committed errors naming the form", () => {
   unsupported("CREATE INDEX ON t (a)", "an unnamed index");
   unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
   unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
-  unsupported("CREATE INDEX i ON t USING btree (a)", "USING method");
+  unsupported("CREATE INDEX i ON t USING hnsw (a)", "index access method hnsw");
+  unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
+  unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
   unsupported("CREATE INDEX i ON t (a text_pattern_ops)", "an operator class");
   unsupported(`CREATE INDEX i ON t (a COLLATE "C" text_pattern_ops DESC)`, "an operator class");
   unsupported("CREATE INDEX i ON t (a) INCLUDE (b)", "INCLUDE");

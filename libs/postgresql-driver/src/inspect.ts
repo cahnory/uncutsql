@@ -431,18 +431,33 @@ interface TermRow {
 }
 
 /**
+ * The built-in index access methods the dialect models (ADR 0019 Decision 2). An index of another
+ * method (one from an extension) is refused by name.
+ */
+const indexMethods: ReadonlySet<unknown> = new Set([
+  "brin",
+  "btree",
+  "gin",
+  "gist",
+  "hash",
+  "spgist",
+]);
+
+/**
  * The canonical model of an index. The explicit collation of each term, which only the
  * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), and the
  * absence of an operator class, `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read
- * by matching `pg_get_indexdef` against the text of each term.
+ * by matching `pg_get_indexdef` against the text of each term. The access method is kept as
+ * `postgresql:method`, except btree, the default, which a parsed model never stores either.
  */
 const indexModel = (row: Row): DatabaseIndex => {
   const name = text(row["name"]);
   const refuse = () => unsupported("index", row["schema"], name);
   const definition = text(row["definition"]);
   const header = text(row["header"]);
+  const method = row["method"];
   if (
-    row["method"] !== "btree" ||
+    !indexMethods.has(method) ||
     row["keyCount"] !== row["count"] ||
     row["nullsNotDistinct"] === true ||
     !definition.startsWith(header)
@@ -494,6 +509,7 @@ const indexModel = (row: Row): DatabaseIndex => {
   return {
     key: name,
     name,
+    ...(method === "btree" ? {} : { options: { "postgresql:method": text(method) } }),
     terms,
     unique: row["unique"] === true,
     where: predicate === null ? null : true,

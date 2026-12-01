@@ -38,7 +38,7 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel } from "./model/indexes.ts";
+import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { tableStatements } from "./model/tables.ts";
 import { viewModel, viewSyntax } from "./model/views.ts";
@@ -207,6 +207,13 @@ export const toDatabaseSchema = (
           `Index ${identity.schema}.${identity.name} is on table ${target.schema}.${target.name}, which no earlier CREATE TABLE declares`,
         );
         return;
+      }
+      for (const violation of methodViolations(statement)) {
+        report(
+          identity,
+          "UnsupportedIndexMethodOption",
+          `Index ${identity.schema}.${identity.name}: ${violation}`,
+        );
       }
       const index = indexModel(statement);
       const key = tableKey(identity);

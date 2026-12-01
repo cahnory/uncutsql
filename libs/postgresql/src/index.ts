@@ -47,7 +47,7 @@ export type {
   MigrationWarning,
 } from "./migration/plan.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
-export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
+export type { CreateIndex, IndexMethod, IndexTerm } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";

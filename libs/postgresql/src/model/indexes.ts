@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 
-import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
+import { indexMethods } from "../codecs/create-index.ts";
+import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 
 /*
@@ -31,10 +32,54 @@ const termModel = (term: IndexTerm): SchemaValue => {
   return properties;
 };
 
-/** The model of a `CREATE INDEX` statement, attached to its table by the caller. */
+/** The index option that holds a non-default access method (ADR 0019 Decision 2). */
+export const methodOption = "postgresql:method";
+
+/**
+ * What each built-in access method allows, from `pg_indexam_has_property` on PostgreSQL 18.7
+ * (`can_unique`, `can_multi_col`, `can_order`; see docs/postgresql-adoption.md, PGA-08-3).
+ */
+export const methodCapabilities: Readonly<
+  Record<
+    IndexMethod,
+    { readonly multiColumn: boolean; readonly ordered: boolean; readonly unique: boolean }
+  >
+> = {
+  brin: { multiColumn: true, ordered: false, unique: false },
+  btree: { multiColumn: true, ordered: true, unique: true },
+  gin: { multiColumn: true, ordered: false, unique: false },
+  gist: { multiColumn: true, ordered: false, unique: false },
+  hash: { multiColumn: false, ordered: false, unique: false },
+  spgist: { multiColumn: false, ordered: false, unique: false },
+};
+
+/**
+ * The combinations of `statement` that its access method forbids, as PostgreSQL would refuse them
+ * when the migration runs: `UNIQUE`, several terms, or a written `ASC`, `DESC` or `NULLS`.
+ */
+export const methodViolations = (statement: CreateIndex): readonly string[] => {
+  const method = statement.method ?? "btree";
+  const allowed = methodCapabilities[method];
+  return [
+    ...(statement.unique && !allowed.unique ? ["unique indexes"] : []),
+    ...(statement.terms.length > 1 && !allowed.multiColumn ? ["multicolumn indexes"] : []),
+    ...(!allowed.ordered &&
+    statement.terms.some((term) => term.order !== undefined || term.nulls !== undefined)
+      ? ["ASC, DESC and NULLS options"]
+      : []),
+  ].map((what) => `access method ${method} does not support ${what}`);
+};
+
+/**
+ * The model of a `CREATE INDEX` statement, attached to its table by the caller. `USING btree` and
+ * no `USING` give the same model: btree is the default and is never stored.
+ */
 export const indexModel = (statement: CreateIndex): DatabaseIndex => ({
   key: statement.name,
   name: statement.name,
+  ...(statement.method === undefined || statement.method === "btree"
+    ? {}
+    : { options: { [methodOption]: statement.method } }),
   terms: statement.terms.map(termModel),
   unique: statement.unique,
   where: statement.where === undefined ? null : value(statement.where),
@@ -90,22 +135,35 @@ export const indexSyntax = (
       );
     }
     const options: unknown = index.options;
+    let method: IndexMethod | undefined;
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
       }
-      // No index option is written yet (PGA-08-3 adds postgresql:method and postgresql:include).
-      const [option] = Object.keys(options).sort();
+      const [option] = Object.keys(options)
+        .filter((key) => key !== methodOption)
+        .sort();
       if (option !== undefined) {
         return yield* refuse(
           `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,
         );
+      }
+      const written = options[methodOption];
+      if (written !== undefined) {
+        // btree is the default and is never stored, so that equal indexes have equal models.
+        if (written === "btree" || !(indexMethods as readonly unknown[]).includes(written)) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not a non-default built-in access method (${indexMethods.filter((name) => name !== "btree").join(", ")})`,
+          );
+        }
+        method = written as IndexMethod;
       }
     }
     const terms = yield* Effect.forEach(index.terms, (term) => termSyntax(label, term));
     return {
       _tag: "CreateIndex" as const,
       ifNotExists: false,
+      ...(method === undefined ? {} : { method }),
       name: index.name,
       schema,
       table,

@@ -13,8 +13,10 @@ import { document } from "@uncutsql/codec";
 
 import { typeNames } from "../src/codecs/type-name.ts";
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import type { IndexMethod } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
+import { methodCapabilities } from "../src/model/indexes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
@@ -325,6 +327,47 @@ for (const file of valid) {
     await assertDerivedNames(source(file));
   });
 }
+
+native("the index access methods and their capabilities match pg_am (ADR 0019)", async () => {
+  const rows = await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer); CREATE INDEX i ON t (a)");
+    const definition = (
+      await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d")
+    ).rows[0]!.d;
+    // A btree index is always written with USING btree.
+    assert.equal(definition, "CREATE INDEX i ON public.t USING btree (a)");
+    return (
+      await client.query<{
+        amname: IndexMethod;
+        multiColumn: boolean;
+        ordered: boolean;
+        unique: boolean;
+      }>(`SELECT amname,
+          pg_indexam_has_property(oid, 'can_multi_col') AS "multiColumn",
+          pg_indexam_has_property(oid, 'can_order') AS ordered,
+          pg_indexam_has_property(oid, 'can_unique') AS "unique"
+        FROM pg_am WHERE amtype = 'i' ORDER BY amname`)
+    ).rows;
+  });
+  assert.deepEqual(
+    Object.fromEntries(rows.map(({ amname, ...capabilities }) => [amname, capabilities])),
+    methodCapabilities,
+  );
+});
+
+native("PostgreSQL rejects what the index method capability diagnostics report", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer, b integer, j jsonb)");
+    for (const sql of [
+      "CREATE UNIQUE INDEX i ON t USING hash (a)",
+      "CREATE INDEX i ON t USING spgist (a, b)",
+      "CREATE INDEX i ON t USING brin (a ASC)",
+      "CREATE INDEX i ON t USING gin (j NULLS FIRST)",
+    ]) {
+      await assert.rejects(client.query(sql), /does not support/, sql);
+    }
+  });
+});
 
 native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary", async () => {
   const table = `"${"日".repeat(20)}"`;

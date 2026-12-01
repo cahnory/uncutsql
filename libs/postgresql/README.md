@@ -26,8 +26,12 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
-- **`CREATE [UNIQUE] INDEX name ON table (…) [WHERE …]`** on columns or expressions, with
-  `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [WHERE …]`** on columns or
+  expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+  `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
+  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`. A changed method
+  recreates the index. `UNIQUE`, several columns or an ordering that the method does not support
+  (for example `UNIQUE` with `hash`) are reported before any migration runs.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`.
 
@@ -39,7 +43,8 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 **Not supported yet** (rejected with a message naming the form): `serial` types (use an
 identity column), enums, domains and other user-defined types, sequences, functions,
 triggers, materialized views, partitioned, inherited, temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, `USING` and `INCLUDE` on indexes, and expression forms
+`EXCLUDE` constraints, `CONCURRENTLY`, operator classes, `INCLUDE` and access methods from
+extensions (such as `hnsw`) on indexes, and expression forms
 such as subqueries, `ANY` / `ALL`, regular expressions and JSON operators.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to

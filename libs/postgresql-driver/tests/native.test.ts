@@ -194,7 +194,14 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
   ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
   ["CREATE TABLE t (a interval year)", "column type interval year public.t.a"],
-  [`${table} CREATE INDEX h ON t USING hash (a)`, "index public.h"],
+  [
+    // An access method outside the six built-in ones, as an extension would add.
+    `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
+      CREATE OPERATOR CLASS int4_hash2 DEFAULT FOR TYPE integer USING hash2 AS
+        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
+      CREATE INDEX h ON t USING hash2 (a)`,
+    "index public.h",
+  ],
   [`CREATE TABLE t (a text); CREATE INDEX o ON t (a text_pattern_ops)`, "index public.o"],
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
@@ -612,6 +619,29 @@ native(
     });
   },
 );
+
+native("drift: a non-btree index matches its declaration, a changed method differs", async () => {
+  const schema = "CREATE TABLE d (a integer, b jsonb)";
+  const text = `${schema}; CREATE INDEX d_b ON d USING gin (b); CREATE INDEX d_a ON d USING hash (a)`;
+  const { model } = await live(text);
+  assert.deepEqual(model.tables[0]!.indexes, declared(text).tables[0]!.indexes);
+  assert.deepEqual(model.tables[0]!.indexes![0]!.options, { "postgresql:method": "hash" });
+  // USING btree is introspected without options, like an index declared without USING.
+  assert.deepEqual(
+    (await live(`${schema}; CREATE INDEX d_a ON d USING btree (a)`)).model,
+    declared(`${schema}; CREATE INDEX d_a ON d (a)`),
+  );
+  const changed = declared(
+    `${schema}; CREATE INDEX d_b ON d USING gin (b); CREATE INDEX d_a ON d USING brin (a)`,
+  );
+  const diff = Effect.runSync(diffDatabases(changed, model));
+  assert.deepEqual(
+    diff.changes.flatMap((change) =>
+      change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+    ),
+    ["IndexChanged"],
+  );
+});
 
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
