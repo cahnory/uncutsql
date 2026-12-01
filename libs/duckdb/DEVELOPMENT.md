@@ -93,6 +93,10 @@ and the TypeScript packages.
       loads it by path and reports `duckdb.foreign-key.ineligible-target` for a permuted composite
       foreign key. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-31-resolvesemanticschema-on-the-dialect-record).
+- [x] 19. DIA-14-32, ADR 0015 slice 8: the codegen demo `apps/demo/examples/codegen-duckdb/` with
+      its native round trip, the `docs/codegen.md` DuckDB section and the five unchanged-output
+      proofs. `libs/duckdb` unchanged at 57,223 instantiations. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-32-duckdb-codegen-demo-and-unchanged-outputs).
 
 ## Trivia
 

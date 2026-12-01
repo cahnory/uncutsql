@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/@uncutsql/cli/schemas/config.schema.json",
+  "dialect": "@uncutsql/duckdb",
+  "schema": "./schema",
+  "mappers": {
+    "application": {
+      "plugin": "@uncutsql/typescript",
+      "options": {
+        "types": {
+          "byKind": {
+            "date": { "value": "Date" },
+            "decimal": { "value": "number" },
+            "timestamp": { "value": "Date" }
+          }
+        }
+      }
+    }
+  },
+  "generators": {
+    "effect": {
+      "plugin": "@uncutsql/generator-effect",
+      "mapper": "application",
+      "output": "./generated"
+    },
+    "db": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "application",
+      "output": "./generated"
+    }
+  }
+}

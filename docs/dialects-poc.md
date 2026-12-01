@@ -2380,3 +2380,17 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 **CLI failure case.** The CLI test runs `CREATE TABLE p (a, b, PRIMARY KEY (a, b))` and `CREATE TABLE c (x, y, FOREIGN KEY (x, y) REFERENCES p (b, a))`. `toDatabaseSchema` accepts the permuted list, and the resolver fails it with `duckdb.foreign-key.ineligible-target` before any generator call. The ADR 0015 Decision 12 test now uses this code, not `.missing-target`: from SQL the model refuses a missing target first (`UnknownTable` or `ReferencedColumnsNotKey`), so `.missing-target` is covered only by `tests/semantic-schema.test.ts` on hand-built models.
 
 **Type cost.** `libs/duckdb` (src and tests): 57,223 instantiations, +54 over DIA-14-30 (57,169).
+
+### DIA-14-32: DuckDB codegen demo and unchanged outputs
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 8 (Decision 10). `apps/demo/examples/codegen-duckdb/` holds the ADR's schema, an `application` profile (`date` and `timestamp` → `Date`, `decimal` → `number`) and the `db` and `effect` outputs, which match the ADR outline. `apps/demo/tests/codegen-duckdb.test.ts` checks `codegen --check`, byte-identical regeneration with `duckdb.view.unsupported` for `order_totals`, `tsc --strict` on `queries.ts` and `effect-sql.ts`, and a native round trip: one full row per table read with `getRowObjectsJS()` decodes with `Accounts` and `Orders` (UUID, ENUM, list with a NULL element, struct with a NULL field, map with a NULL value, fixed-length list, decimal, `Date`). `docs/codegen.md` has a `## DuckDB` section. The root `.oxfmtrc.json` and `.oxlintrc.json` ignore the generated directory, as for the other examples.
+
+**Proofs of Decision 10**, against the ADR 0015 commit `db51292`; all pass:
+
+1. `git diff --stat db51292..HEAD -- libs/sqlite libs/mysql libs/mariadb libs/postgresql` is empty.
+2. The same diff over `apps/demo/examples/{codegen,codegen-postgresql,codegen-mysql}/generated` is empty, and `codegen.test.ts`, `codegen-postgresql.test.ts` and `codegen-mysql.test.ts` pass with `codegen --check`.
+3. In `libs/typescript/tests`, `libs/generator-kysely/tests` and `libs/generator-effect/tests`, the only edited existing lines are the contract-version assertions (`schema.typecheck.ts` 1 → 2, the incompatible version in `generator.test.ts` 2 → 3) and one widened type import in `value-mapping.test.ts`. No expected TypeScript text changed; the rest are added tests.
+4. `node scripts/check-codegen-boundaries.ts` passes. Its only change since `db51292` adds the `duckdb-driver` entry (DIA-14-20, ADR 0014); existing entries are unchanged.
+5. `rg -il "duckdb|hugeint|uhugeint|node-api"` over `libs/core/src`, `libs/typescript/src`, `libs/generator-kysely/src` and `libs/generator-effect/src` finds nothing.
+
+**Type cost.** `apps/demo` (src and tests): 218,233 instantiations, +25,336 over the last recorded figure (DIA-14-23, 192,897). `libs/duckdb` is unchanged (57,223).
