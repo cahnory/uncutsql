@@ -24,7 +24,7 @@ Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, refer
 | ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done |
 | ED-02 | VS Code                       | ED-01               | Hover                       | Low             | ✅ Done |
 | ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | Pending |
-| ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | Pending |
+| ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | ✅ Done |
 | ED-05 | VS Code / SQLite / PostgreSQL | ED-04               | Safe rename                 | Medium          | Pending |
 | ED-06 | VS Code                       | ED-02, ED-03, ED-04 | Release                     | Low             | Pending |
 
@@ -39,7 +39,7 @@ flowchart TD
     E4 --> E6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2 done
+    class E1,E2,E4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -75,8 +75,10 @@ Done: `declarationAt` in `@uncutsql/core`; hover provider in `apps/vscode`, chec
 
 ### ED-04 — Find foreign key references
 
-- [ ] Shift+F12 on a table or column declaration, or on a reference to it, lists every foreign key reference to it in the project, plus the declaration when the request includes it.
-- [ ] Document in the README that only foreign key clauses are indexed. Uses in indexes, constraints, views and triggers are not listed yet.
+Done: `referencesTo` in `@uncutsql/core`; reference provider in `apps/vscode`, checked on both fixtures.
+
+- [x] Shift+F12 on a table or column declaration, or on a reference to it, lists every foreign key reference to it in the project, plus the declaration when the request includes it.
+- [x] Document in the README that only foreign key clauses are indexed. Uses in indexes, constraints, views and triggers are not listed yet.
 
 **Acceptance:** extension-host checks on a table and a column referenced from two files.
 

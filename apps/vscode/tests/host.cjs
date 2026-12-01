@@ -30,6 +30,39 @@ async function symbols(uri) {
 const hoverAt = (doc, offset) =>
   vscode.commands.executeCommand("vscode.executeHoverProvider", doc.uri, doc.positionAt(offset));
 
+/** `path:line:character` of a location, with the path relative to its workspace folder. */
+const spotOf = (location) =>
+  `${vscode.workspace.asRelativePath(location.uri, false)}:${location.range.start.line}:${location.range.start.character}`;
+
+/** `path:line:character` of `offset` in `text`, the contents of the file at `path`. */
+function spot(path, text, offset) {
+  const before = text.slice(0, offset).split("\n");
+  return `${path}:${before.length - 1}:${before.at(-1).length}`;
+}
+
+/** Shift+F12 at `offset` lists exactly the `expected` spots, each once, as the index settles. */
+async function expectReferences(doc, offset, expected) {
+  const sorted = [...expected].sort();
+  let found = [];
+  // The index may lag a file system change by a moment: poll, then compare the last result.
+  for (let i = 0; i < 100; i++) {
+    found = (
+      await vscode.commands.executeCommand(
+        "vscode.executeReferenceProvider",
+        doc.uri,
+        doc.positionAt(offset),
+      )
+    )
+      .map(spotOf)
+      .sort();
+    if (JSON.stringify(found) === JSON.stringify(sorted)) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(found, sorted, `references at ${offset} in ${doc.uri.fsPath}`);
+}
+
 /** Markdown escapes are removed, so assertions compare the text the user reads. */
 const hoverText = (hover) =>
   hover.contents
@@ -141,6 +174,94 @@ async function postgresqlHovers(root, app, pub) {
   assert.deepEqual(await hoverAt(tags, nowhere), []);
 }
 
+/**
+ * Shift+F12 on a table and a column, from a reference and from the declaration.
+ * A second referencing file is created for the check and removed after it.
+ * The request includes the declaration, so each declaration must appear once.
+ */
+async function sqliteReferences(root) {
+  const posts = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/blog/posts.uncut.sql"),
+  );
+  const users = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/users.uncut.sql"),
+  );
+  const comments = vscode.Uri.joinPath(root, "schema/blog/comments.uncut.sql");
+  const commentsText =
+    "CREATE TABLE comments (\n  id INTEGER PRIMARY KEY,\n  user_id INTEGER REFERENCES users(id)\n);\n";
+  const postsPath = "schema/blog/posts.uncut.sql";
+  const commentsPath = "schema/blog/comments.uncut.sql";
+  const usersPath = "schema/users.uncut.sql";
+  const postsText = posts.getText();
+  const usersText = users.getText();
+  const fk = postsText.indexOf("REFERENCES users(id)") + "REFERENCES ".length;
+  const cut = commentsText.indexOf("users(id)");
+  const table = usersText.indexOf("users");
+  const column = usersText.indexOf("\n  id") + 3;
+  const tableSpots = [
+    spot(postsPath, postsText, fk),
+    spot(commentsPath, commentsText, cut),
+    spot(usersPath, usersText, table),
+  ];
+  const columnSpots = [
+    spot(postsPath, postsText, fk + 6),
+    spot(commentsPath, commentsText, cut + 6),
+    spot(usersPath, usersText, column),
+  ];
+  await vscode.workspace.fs.writeFile(comments, new TextEncoder().encode(commentsText));
+  try {
+    await expectReferences(posts, fk, tableSpots);
+    await expectReferences(users, table, tableSpots);
+    await expectReferences(posts, fk + 6, columnSpots);
+    await expectReferences(users, column, columnSpots);
+  } finally {
+    await vscode.workspace.fs.delete(comments).then(undefined, () => undefined);
+  }
+  // Once the file is gone, its references leave the list.
+  await expectReferences(posts, fk, [tableSpots[0], tableSpots[2]]);
+}
+
+/** The PostgreSQL fixture: a table and a column referenced from app and from a second file. */
+async function postgresqlReferences(root) {
+  const app = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/app.uncut.sql"),
+  );
+  const pub = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/public.uncut.sql"),
+  );
+  const reports = vscode.Uri.joinPath(root, "schema/reports.uncut.sql");
+  const reportsText =
+    "CREATE TABLE reports (\n  user_id integer REFERENCES public.users (id)\n);\n";
+  const appPath = "schema/app.uncut.sql";
+  const pubPath = "schema/public.uncut.sql";
+  const reportsPath = "schema/reports.uncut.sql";
+  const appText = app.getText();
+  const pubText = pub.getText();
+  const fk = appText.indexOf("public.users (id)");
+  const cut = reportsText.indexOf("public.users (id)");
+  const tableSpots = [
+    // A qualified reference spans `public.users`, so its span starts at `public`.
+    spot(appPath, appText, fk),
+    spot(reportsPath, reportsText, cut),
+    spot(pubPath, pubText, pubText.indexOf("Users")),
+  ];
+  const columnSpots = [
+    spot(appPath, appText, fk + "public.users (".length),
+    spot(reportsPath, reportsText, cut + "public.users (".length),
+    spot(pubPath, pubText, pubText.indexOf("ID integer")),
+  ];
+  await vscode.workspace.fs.writeFile(reports, new TextEncoder().encode(reportsText));
+  try {
+    await expectReferences(app, fk + "public.".length, tableSpots);
+    await expectReferences(pub, pubText.indexOf("Users"), tableSpots);
+    await expectReferences(app, fk + "public.users (".length, columnSpots);
+    await expectReferences(pub, pubText.indexOf("ID integer"), columnSpots);
+  } finally {
+    await vscode.workspace.fs.delete(reports).then(undefined, () => undefined);
+  }
+  await expectReferences(app, fk + "public.".length, [tableSpots[0], tableSpots[2]]);
+}
+
 async function hasOutline(name) {
   const outline = await waitFor(
     () => symbols(vscode.Uri.joinPath(folder(name), "users.uncut.sql")),
@@ -230,6 +351,7 @@ async function sqliteFolder() {
   await navigate(0);
   assert.ok(!vscode.workspace.textDocuments.some((doc) => doc.uri.fsPath === users.fsPath));
   await sqliteHovers(root, posts);
+  await sqliteReferences(root);
   const target = await vscode.workspace.openTextDocument(users);
   const insert = new vscode.WorkspaceEdit();
   insert.insert(users, new vscode.Position(0, 0), "-- unsaved\n\n");
@@ -378,5 +500,6 @@ async function postgresqlFolder() {
   await navigate(app, "public.users", pub, "Users");
   await navigate(app, "id)", pub, "ID");
   await postgresqlHovers(root, app, pub);
+  await postgresqlReferences(root);
   await diagnosticClears(pub);
 }

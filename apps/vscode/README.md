@@ -10,6 +10,10 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
 - **Hover**: over a `REFERENCES` target, the declaration it resolves to, with its file, line and
   source line. Over a table or column declaration, how many foreign key references in the project
   point to it. An unresolved reference shows no hover.
+- **Find references** (Shift+F12): on a table or column declaration, or on a reference to it, lists
+  every foreign key reference to it in the project, and the declaration when the request includes
+  it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not
+  listed yet.
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 

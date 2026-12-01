@@ -58,6 +58,22 @@ export const declarationAt = (
     (declaration) => declaration.selection.start <= offset && offset < declaration.selection.end,
   );
 
+/** Returns the spans of the references whose key equals `key`, then the declaration selections with that key when `includeDeclaration` is set. */
+export const referencesTo = (
+  key: string,
+  analysis: SchemaAnalysis,
+  includeDeclaration: boolean,
+): SourceSpan[] => [
+  ...analysis.references
+    .filter((reference) => reference.key === key)
+    .map(({ end, start }) => ({ end, start })),
+  ...(includeDeclaration
+    ? analysis.declarations
+        .filter((declaration) => declaration.key === key)
+        .map((declaration) => declaration.selection)
+    : []),
+];
+
 /** Returns the selections of the declarations whose key equals the reference key, in declaration order. */
 export const definitions = (reference: SchemaReference, analysis: SchemaAnalysis): SourceSpan[] =>
   analysis.declarations

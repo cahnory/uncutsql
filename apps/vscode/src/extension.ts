@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import * as vscode from "vscode";
 
 import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
-import { declarationAt, definitions, referenceAt } from "@uncutsql/core";
+import { declarationAt, definitions, referenceAt, referencesTo } from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
@@ -291,6 +291,33 @@ export function activate(context: vscode.ExtensionContext) {
           `${count} foreign key reference${count === 1 ? "" : "s"}`,
           range(doc, declaration.selection),
         );
+      },
+    }),
+    vscode.languages.registerReferenceProvider(selector, {
+      async provideReferences(doc, position, context, token) {
+        const project = await projectFor(doc);
+        if (!project) {
+          return;
+        }
+        const { path, service } = project;
+        const parsed = analysis(doc, service);
+        const offset = doc.offsetAt(position);
+        const found = referenceAt(parsed, offset) ?? declarationAt(parsed, offset);
+        if (!found) {
+          return;
+        }
+        const locations: vscode.Location[] = [];
+        for (const entry of await index.entries(path, service, token)) {
+          for (const span of referencesTo(found.key, entry.analysis, context.includeDeclaration)) {
+            locations.push(
+              new vscode.Location(
+                entry.uri,
+                new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
+              ),
+            );
+          }
+        }
+        return token.isCancellationRequested ? undefined : locations;
       },
     }),
   );

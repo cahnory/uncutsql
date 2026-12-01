@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { declarationAt, definitions, referenceAt } from "../src/index.ts";
+import { declarationAt, definitions, referenceAt, referencesTo } from "../src/index.ts";
 import type { SchemaAnalysis, SchemaReference } from "../src/index.ts";
 
 const analysis: SchemaAnalysis = {
@@ -85,4 +85,19 @@ test("declarationAt returns the first declaration when selections overlap", () =
 
 test("declarationAt returns undefined when no declaration covers the offset", () => {
   assert.equal(declarationAt({ ...analysis, declarations: [] }, 12), undefined);
+});
+
+test("referencesTo lists the references with the key, and the declarations only when requested", () => {
+  assert.deepEqual(referencesTo("users", analysis, false), [
+    { end: 10, start: 5 },
+    { end: 20, start: 15 },
+  ]);
+  assert.deepEqual(referencesTo("users", analysis, true), [
+    { end: 10, start: 5 },
+    { end: 20, start: 15 },
+    { end: 17, start: 12 },
+    { end: 60, start: 55 },
+  ]);
+  assert.deepEqual(referencesTo("Users", analysis, true), [{ end: 50, start: 45 }]);
+  assert.deepEqual(referencesTo("missing", analysis, true), []);
 });
