@@ -49,6 +49,15 @@ export const referenceAt = (
 ): SchemaReference | undefined =>
   analysis.references.find((reference) => reference.start <= offset && offset < reference.end);
 
+/** Returns the first declaration whose half-open selection contains `offset`. */
+export const declarationAt = (
+  analysis: SchemaAnalysis,
+  offset: number,
+): SchemaDeclaration | undefined =>
+  analysis.declarations.find(
+    (declaration) => declaration.selection.start <= offset && offset < declaration.selection.end,
+  );
+
 /** Returns the selections of the declarations whose key equals the reference key, in declaration order. */
 export const definitions = (reference: SchemaReference, analysis: SchemaAnalysis): SourceSpan[] =>
   analysis.declarations

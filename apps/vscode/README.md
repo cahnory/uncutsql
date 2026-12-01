@@ -7,6 +7,9 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   Outline view and breadcrumbs.
 - **Go to Definition** (F12): from a table or column in a `REFERENCES` clause to its
   declaration, even in another schema file.
+- **Hover**: over a `REFERENCES` target, the declaration it resolves to, with its file, line and
+  source line. Over a table or column declaration, how many foreign key references in the project
+  point to it. An unresolved reference shows no hover.
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 

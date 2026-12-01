@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { definitions, referenceAt } from "../src/index.ts";
+import { declarationAt, definitions, referenceAt } from "../src/index.ts";
 import type { SchemaAnalysis, SchemaReference } from "../src/index.ts";
 
 const analysis: SchemaAnalysis = {
@@ -63,4 +63,26 @@ test("definitions returns an empty list when no declaration has the key", () => 
 
 test("definitions compares keys exactly, so keys differing only in case do not match", () => {
   assert.deepEqual(definitions(reference(4), analysis), []);
+});
+
+test("declarationAt uses half-open selections", () => {
+  assert.equal(declarationAt(analysis, 12), analysis.declarations[0]);
+  assert.equal(declarationAt(analysis, 16), analysis.declarations[0]);
+  assert.equal(declarationAt(analysis, 17), undefined);
+  assert.equal(declarationAt(analysis, 11), undefined);
+});
+
+test("declarationAt returns the first declaration when selections overlap", () => {
+  const overlapping: SchemaAnalysis = {
+    ...analysis,
+    declarations: [
+      { key: "users", selection: { end: 20, start: 10 } },
+      { key: "orders", selection: { end: 15, start: 12 } },
+    ],
+  };
+  assert.equal(declarationAt(overlapping, 13), overlapping.declarations[0]);
+});
+
+test("declarationAt returns undefined when no declaration covers the offset", () => {
+  assert.equal(declarationAt({ ...analysis, declarations: [] }, 12), undefined);
 });

@@ -37,7 +37,7 @@ In this repository, `@uncutsql/*` packages resolve to their TypeScript sources. 
 
 ## Project index
 
-`src/index.ts` keeps one index per project (schema path and language service), in memory only. It caches the schema file list and one analysis per file. Open buffers are analyzed from their current text, cached by document version, and win over disk. Closed files are re-read and analyzed only when their modification time changes. Entries expose the path, URI, analysis, offset-to-position mapping and line text; `onDidChange` fires on any project file or open buffer change. A watcher on `**/*.uncut.sql` drops file lists on create and delete and the file's entry on create, change and delete. A configuration change clears the whole index with the loaded services. F12 reads from this index.
+`src/index.ts` keeps one index per project (schema path and language service), in memory only. It caches the schema file list and one analysis per file. Open buffers are analyzed from their current text, cached by document version, and win over disk. Closed files are re-read and analyzed only when their modification time changes. Entries expose the path, URI, analysis, offset-to-position mapping and line text; `onDidChange` fires on any project file or open buffer change. A watcher on `**/*.uncut.sql` drops file lists on create and delete and the file's entry on create, change and delete. A configuration change clears the whole index with the loaded services. F12 and hover read from this index; hover on a reference lists its target declarations, hover on a declaration counts the references with its key, and an unresolved reference returns no hover.
 
 ## Verification
 

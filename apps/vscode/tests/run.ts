@@ -46,6 +46,11 @@ try {
   }
   // A same-named declaration outside config.schema must never become an F12 target.
   await folder("sqlite", { "decoy.uncut.sql": "CREATE TABLE users (id INT);" });
+  // A same-file reference (and an unresolved one) for the hover checks; the demo itself is untouched.
+  await writeFile(
+    join(sqlite, "schema/blog/tags.uncut.sql"),
+    "CREATE TABLE tags (\n  id INTEGER PRIMARY KEY,\n  parent INTEGER REFERENCES tags(id),\n  owner INTEGER REFERENCES nowhere(id)\n);\n",
+  );
   await standIn(directory, "@uncutsql/postgresql", "../../libs/postgresql/src/index.ts");
   await cp("tests/fixtures/postgresql", join(directory, "postgresql"), { recursive: true });
   const table = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n";
@@ -98,7 +103,7 @@ try {
   }
   const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
   console.log(
-    "VS Code verified navigation, Outline and diagnostics in the sqlite, postgresql, loose," +
+    "VS Code verified navigation, hover, Outline and diagnostics in the sqlite, postgresql, loose," +
       " relative and no-service folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);

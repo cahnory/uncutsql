@@ -22,7 +22,7 @@ Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, refer
 | ID    | Owner                         | Depends on          | Deliverable                 | Relative effort | Status  |
 | ----- | ----------------------------- | ------------------- | --------------------------- | --------------- | ------- |
 | ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done |
-| ED-02 | VS Code                       | ED-01               | Hover                       | Low             | Pending |
+| ED-02 | VS Code                       | ED-01               | Hover                       | Low             | ✅ Done |
 | ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | Pending |
 | ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | Pending |
 | ED-05 | VS Code / SQLite / PostgreSQL | ED-04               | Safe rename                 | Medium          | Pending |
@@ -39,7 +39,7 @@ flowchart TD
     E4 --> E6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1 done
+    class E1,E2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -56,9 +56,11 @@ ED-05 is optional and not a prerequisite of ED-06. The release can ship without 
 
 ### ED-02 — Hover
 
-- [ ] Hovering a foreign key reference (table or column) shows each target declaration: its path relative to the workspace folder, its line, and the declaration's source line (for example `id integer PRIMARY KEY`).
-- [ ] Hovering a table or column declaration shows how many foreign key references in the project point to it.
-- [ ] An unresolved reference shows no hover, so it does not compete with the ED-03 diagnostic.
+Done: `declarationAt` in `@uncutsql/core`, and a hover provider in `apps/vscode` checked on both fixtures.
+
+- [x] Hovering a foreign key reference (table or column) shows each target declaration: its path relative to the workspace folder, its line, and the declaration's source line (for example `id integer PRIMARY KEY`).
+- [x] Hovering a table or column declaration shows how many foreign key references in the project point to it.
+- [x] An unresolved reference shows no hover, so it does not compete with the ED-03 diagnostic.
 
 **Acceptance:** extension-host checks for a cross-file reference, a same-file reference and a declaration, on both fixtures.
 

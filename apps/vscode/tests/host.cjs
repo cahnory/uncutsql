@@ -27,6 +27,120 @@ async function symbols(uri) {
   return vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", uri);
 }
 
+const hoverAt = (doc, offset) =>
+  vscode.commands.executeCommand("vscode.executeHoverProvider", doc.uri, doc.positionAt(offset));
+
+/** Markdown escapes are removed, so assertions compare the text the user reads. */
+const hoverText = (hover) =>
+  hover.contents
+    .map((item) => (typeof item === "string" ? item : item.value))
+    .join("\n")
+    .replace(/\\(.)/g, "$1");
+
+/** One hover at `offset` whose range is `[start, end)` and whose text contains each expected part. */
+async function expectHover(doc, offset, [start, end], expected) {
+  const hovers = await waitFor(
+    () => hoverAt(doc, offset),
+    (result) => result.length > 0,
+    `Timed out waiting for a hover at ${offset} in ${doc.uri.fsPath}`,
+  );
+  assert.equal(hovers.length, 1, `one hover at ${offset} in ${doc.uri.fsPath}`);
+  assert.ok(
+    hovers[0].range.isEqual(new vscode.Range(doc.positionAt(start), doc.positionAt(end))),
+    `hover range at ${offset} in ${doc.uri.fsPath}`,
+  );
+  const text = hoverText(hovers[0]);
+  for (const part of expected) {
+    assert.ok(text.includes(part), `hover at ${offset} shows ${part}; got ${text}`);
+  }
+  return text;
+}
+
+async function sqliteHovers(root, posts) {
+  const users = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/users.uncut.sql"),
+  );
+  const tags = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/blog/tags.uncut.sql"),
+  );
+  // Cross-file: the table, then its column. The decoy outside the schema is no target.
+  const fk = posts.getText().indexOf("REFERENCES users(id)") + "REFERENCES ".length;
+  const table = await expectHover(
+    posts,
+    fk,
+    [fk, fk + 5],
+    ["schema/users.uncut.sql:1", "create table users ("],
+  );
+  assert.ok(!table.includes("decoy"), "the decoy outside the schema is not a target");
+  await expectHover(
+    posts,
+    fk + 6,
+    [fk + 6, fk + 8],
+    ["schema/users.uncut.sql:2", "id INTEGER PRIMARY KEY"],
+  );
+  // Same file.
+  const self = tags.getText().indexOf("REFERENCES tags(id)") + "REFERENCES ".length;
+  await expectHover(
+    tags,
+    self,
+    [self, self + 4],
+    ["schema/blog/tags.uncut.sql:1", "CREATE TABLE tags ("],
+  );
+  await expectHover(
+    tags,
+    self + 5,
+    [self + 5, self + 7],
+    ["schema/blog/tags.uncut.sql:2", "id INTEGER PRIMARY KEY"],
+  );
+  // Declarations count the references that point to them.
+  const usersName = users.getText().indexOf("users");
+  await expectHover(users, usersName, [usersName, usersName + 5], ["1 foreign key reference"]);
+  const tagsName = tags.getText().indexOf("tags");
+  await expectHover(tags, tagsName, [tagsName, tagsName + 4], ["1 foreign key reference"]);
+  const postsName = posts.getText().indexOf("posts");
+  await expectHover(posts, postsName, [postsName, postsName + 5], ["0 foreign key references"]);
+  // Unresolved: no hover. Checked last, after the provider is known to be active.
+  const nowhere = tags.getText().indexOf("nowhere");
+  assert.deepEqual(await hoverAt(tags, nowhere), []);
+}
+
+async function postgresqlHovers(root, app, pub) {
+  const tags = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
+  );
+  // Cross-file: `public.users` skips app.users, so only the public table is a target.
+  const qualified = app.getText().indexOf("public.users (id)");
+  const table = qualified + "public.".length;
+  const text = await expectHover(
+    app,
+    table,
+    [qualified, qualified + "public.users".length],
+    ["schema/public.uncut.sql:1", "CREATE TABLE Users ("],
+  );
+  assert.ok(!text.includes("app.uncut.sql"), "app.users is not a target of public.users");
+  const column = app.getText().indexOf("public.users (id)") + "public.users (".length;
+  await expectHover(
+    app,
+    column,
+    [column, column + 2],
+    ["schema/public.uncut.sql:2", "ID integer PRIMARY KEY"],
+  );
+  // Same file.
+  const self = tags.getText().indexOf("REFERENCES tags (id)") + "REFERENCES ".length;
+  await expectHover(
+    tags,
+    self,
+    [self, self + 4],
+    ["schema/tags.uncut.sql:1", "CREATE TABLE tags ("],
+  );
+  // Declarations count the references that point to them.
+  const usersName = pub.getText().indexOf("Users");
+  await expectHover(pub, usersName, [usersName, usersName + 5], ["1 foreign key reference"]);
+  // Unresolved: no hover.
+  const nowhere = tags.getText().indexOf("nowhere");
+  assert.deepEqual(await hoverAt(tags, nowhere), []);
+}
+
 async function hasOutline(name) {
   const outline = await waitFor(
     () => symbols(vscode.Uri.joinPath(folder(name), "users.uncut.sql")),
@@ -115,6 +229,7 @@ async function sqliteFolder() {
   }
   await navigate(0);
   assert.ok(!vscode.workspace.textDocuments.some((doc) => doc.uri.fsPath === users.fsPath));
+  await sqliteHovers(root, posts);
   const target = await vscode.workspace.openTextDocument(users);
   const insert = new vscode.WorkspaceEdit();
   insert.insert(users, new vscode.Position(0, 0), "-- unsaved\n\n");
@@ -262,5 +377,6 @@ async function postgresqlFolder() {
   await navigate(pub, "Id)", app, "ID");
   await navigate(app, "public.users", pub, "Users");
   await navigate(app, "id)", pub, "ID");
+  await postgresqlHovers(root, app, pub);
   await diagnosticClears(pub);
 }

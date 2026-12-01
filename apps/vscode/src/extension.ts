@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import * as vscode from "vscode";
 
 import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
-import { definitions, referenceAt } from "@uncutsql/core";
+import { declarationAt, definitions, referenceAt } from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
@@ -238,6 +238,59 @@ export function activate(context: vscode.ExtensionContext) {
           }
         }
         return token.isCancellationRequested ? undefined : locations;
+      },
+    }),
+    vscode.languages.registerHoverProvider(selector, {
+      async provideHover(doc, position, token) {
+        const project = await projectFor(doc);
+        if (!project) {
+          return;
+        }
+        const { path, service } = project;
+        const parsed = analysis(doc, service);
+        const reference = referenceAt(parsed, doc.offsetAt(position));
+        if (reference) {
+          const targets: { line: number; relative: string; text: string }[] = [];
+          for (const entry of await index.entries(path, service, token)) {
+            for (const span of definitions(reference, entry.analysis)) {
+              const line = entry.positionAt(span.start).line;
+              targets.push({
+                line: line + 1,
+                relative: vscode.workspace.asRelativePath(entry.uri, false),
+                text: entry.lineText(line).trim().replace(/,$/, ""),
+              });
+            }
+          }
+          if (token.isCancellationRequested || targets.length === 0) {
+            return undefined;
+          }
+          const markdown = new vscode.MarkdownString();
+          targets.forEach((target, i) => {
+            if (i > 0) {
+              markdown.appendMarkdown("\n\n");
+            }
+            markdown.appendText(`${target.relative}:${target.line}`);
+            markdown.appendCodeblock(target.text, "sql");
+          });
+          return new vscode.Hover(markdown, range(doc, reference));
+        }
+        const declaration = declarationAt(parsed, doc.offsetAt(position));
+        if (!declaration) {
+          return;
+        }
+        let count = 0;
+        for (const entry of await index.entries(path, service, token)) {
+          count += entry.analysis.references.filter(
+            (other) => other.key === declaration.key,
+          ).length;
+        }
+        if (token.isCancellationRequested) {
+          return undefined;
+        }
+        return new vscode.Hover(
+          `${count} foreign key reference${count === 1 ? "" : "s"}`,
+          range(doc, declaration.selection),
+        );
       },
     }),
   );
