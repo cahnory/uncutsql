@@ -2424,3 +2424,22 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 **Open point for slice 4.** The D1 scripts' guards still read `temp.sqlite_schema` (to refuse undeclared `temp` triggers and views); the local probes should confirm D1 accepts that read.
 
 **Type cost.** `libs/d1` (`tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests): 69,710 instantiations, 30,180 types, check time 0.63 s. `libs/sqlite` is unchanged.
+
+### DIA-12-5: `@uncutsql/d1-driver` skeleton
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 4 (Decisions 4 and 6). `libs/d1-driver` exports `parseTarget`, `redactTarget` (identity), `defaultPersistDirectory`, `splitScript` and `D1ExecutionError`; the internal transport is `batch(statements)` over Miniflare's D1 binding, with `miniflare` imported dynamically. Details in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Install.** `miniflare` `4.20260730.0` is an exact devDependency (workerd `1.20260730.1`) and an optional peer (`^4.20260730.0`). Under pnpm 12.4.2, workerd runs from `@cloudflare/workerd-darwin-arm64` without its postinstall script, but pnpm fails the install with `ERR_PNPM_IGNORED_BUILDS` for an unlisted script: `pnpm-workspace.yaml` gets `allowBuilds: workerd: false` (deny, not allow).
+
+**Wrangler's local layout (Decision 4 hypothesis).** Checked in Wrangler 4.169.1's bundle and the Miniflare `5.20261127.1-beta` it bundles. Confirmed with two precisions:
+
+- the state root is `.wrangler/state` beside the Wrangler configuration file (not the working directory), then `v3/d1`; `--persist-to <dir>` gives `<dir>/v3/d1`;
+- the local id is `preview_database_id ?? database_id`, so a target must name the preview id when one is set.
+
+Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id>.sqlite`; the native transport test checks that file.
+
+**Splitter.** `node:sqlite` cannot prepare a statement that references a missing table, so the in-memory database mirrors the schema: `splitScript(script, schema)` loads existing `sqlite_schema` SQL and runs schema-changing statements (empty tables), only preparing the others. Two authorizer details: a table-valued pragma is authorized as a read of `pragma_<name>` (refused like the pragma), and `ALTER TABLE … RENAME` writes `sqlite_temp_master` (not a temp object).
+
+**Probes** (`libs/d1-driver/tests/native/probes.test.ts`, 28 checks, about 12 s, 7 of them for the 2,000-statement batch of D1-7). All local facts of D1-1, D1-3 to D1-5, D1-7 to D1-12 and D1-15 to D1-17 hold on the pin, including the D1-16 table (8 cases) and the D1-17 closure (6 cases). One precision on D1-11: `_cf_METADATA` appears once the database has served its first request; a first read of `sqlite_schema` on a fresh database returns no rows. D1-9 also closes DIA-12-4's open point: reading `temp.sqlite_schema` is accepted and empty. `UNCUTSQL_D1=off` skips all 30 native checks.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 46,905 instantiations, 21,909 types, check time 0.46 s.
