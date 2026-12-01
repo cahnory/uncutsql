@@ -15,7 +15,11 @@ test("dependencies are core, d1, sqlite and effect; miniflare is an optional pee
   assert.deepEqual(manifest.peerDependencies, { miniflare: "^4.20260730.0" });
   assert.deepEqual(manifest.peerDependenciesMeta, { miniflare: { optional: true } });
   // ADR 0016 Decision 6: the local harness pins miniflare exactly.
-  assert.deepEqual(manifest.devDependencies, { miniflare: "4.20260730.0", tsdown: "^0.23.2" });
+  assert.deepEqual(manifest.devDependencies, {
+    "@uncutsql/conformance": "workspace:*",
+    miniflare: "4.20260730.0",
+    tsdown: "^0.23.2",
+  });
 });
 
 test("the driver depends on no other driver, the CLI or Wrangler", () => {
@@ -26,11 +30,12 @@ test("the driver depends on no other driver, the CLI or Wrangler", () => {
   }
 });
 
-test("the entry point exports the targets, the splitter and the error", async () => {
+test("the entry point exports the executor, the targets, the splitter and the error", async () => {
   const driver = await import("@uncutsql/d1-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "D1ExecutionError",
     "defaultPersistDirectory",
+    "executor",
     "parseTarget",
     "redactTarget",
     "splitScript",

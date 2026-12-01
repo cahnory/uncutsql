@@ -15,7 +15,8 @@ optional peer dependency, imported only for local targets. No other driver, no W
 
 - [x] 4. DIA-12-5: package, [targets](#targets), [local transport](#transport),
       [splitter](#statement-splitter) and [local harness and probes](#testing).
-- [ ] 5. Apply, rollback and checkpoint; `migrationConformance` and rebuild acceptance on local D1.
+- [x] 5. DIA-12-6: the [executor](#executor) (`apply`, `rollback`, `checkpoint`, `extract`),
+      `migrationConformance` and rebuild acceptance on local D1.
 - [ ] 6. Remote transport (`d1://`) and the remote probe subset.
 - [ ] 7. CLI entry, demo and closure.
 
@@ -82,6 +83,56 @@ Reads of `temp.sqlite_schema`, used by the D1 scripts' guards, pass (and D1 acce
 A statement SQLite cannot read fails with `SQLite cannot read the statement: <cause>` and its text
 up to the next `;` or line end.
 
+## Executor
+
+`src/executor.ts`: `executor` is `makeExecutor(openTarget)`; `openTarget` opens a `d1-local://`
+transport per operation and refuses `d1://` until the remote transport exists. `makeExecutor(open)`
+lets the tests share one in-memory D1 between operations. `dialect` is `"d1"`; no `adopt` (slice 7
+decides) and no `compact` (ADR 0016 Decision 4).
+
+The history is `main."__uncutsql_migrations"`, with the SQLite driver's columns and checks, and
+`dialect = 'd1'`. Reserved names: the history and `__uncutsql_apply_guard`; a desired model outside
+`main` is refused.
+
+**Per migration** ([ADR 0016 Decision 5](../../docs/adr-0016-cloudflare-d1-target.md#decision-5--history-verification-and-resumption-without-spanning-transactions)):
+
+1. **Read.** `sqlite_schema` (`main`, without `sqlite_…`, `_cf_…` in any case, and the history),
+   ordered tables, views, indexes, triggers, then by name. A batch cannot read a missing table, so
+   a first batch reads `sqlite_schema` alone; when the history exists, a second batch reads
+   `sqlite_schema`, `pragma_table_xinfo` of the history and its last one (two for rollback) rows.
+   Then `continuesRun`, the refusal of a nonempty database without history, the live model
+   (SQLite's grammar, `toDatabaseSchema`) and the `"applied"` verification.
+2. **Replay.** `splitScript(sql, live SQL)`, then the live SQL and the statements on an in-memory
+   `node:sqlite` database with foreign keys on; its decoded schema is the snapshot. At the last
+   migration it is verified against `desired`; a rollback verifies it against the previous snapshot
+   (`"applied"`). A statement failing there (`Replay migration N: …`) is never sent.
+3. **Write batch:** `CREATE TABLE IF NOT EXISTS` history (only when it did not exist at the read);
+   `CREATE TABLE main."__uncutsql_apply_guard" (tip … CONSTRAINT uncutsql_history_tip_moved CHECK
+   (tip = 0), violations … CONSTRAINT uncutsql_foreign_key_violations CHECK (violations = 0))`; the
+   tip guard (`tip` is 0 when the last history row's `id || ' ' || sha256` `IS` the value read, or
+   `NULL` for an empty history); the statements; `count(*)` of
+   `pragma_foreign_key_check(NULL, 'main')` into `violations`; the history insert (or, for a
+   rollback, the delete) with bound parameters; the guard table's drop.
+4. **Read-back.** Step 1 again; a difference from the snapshot fails with `Migration N committed,
+   but the live schema differs from the replayed model: <objects>`. The read-back is the next
+   migration's read.
+
+**Errors.** `D1ExecutionError` carries `migrationId` and `appliedIds` as the SQLite driver's error
+does, and its message appends "migrations … were committed before this failure". `batchFailure(id,
+cause)` writes `Migration N was not applied: …` from D1's message:
+
+| D1's message                                                       | Report                                    |
+| ------------------------------------------------------------------ | ----------------------------------------- |
+| `uncutsql_history_tip_moved`                                       | history changed after the read: run again |
+| `uncutsql_foreign_key_violations`, `FOREIGN KEY constraint failed` | foreign-key violations                    |
+| `SQLITE_TOOBIG`, `too big`                                         | 2 MB row / 100,000-byte statement: split  |
+| `timeout`, `timed out`, `took too long`                            | 30-second limit: split the migration      |
+| `not authorized`, `SQLITE_AUTH`                                    | refused operation or function: replace it |
+| anything else                                                      | D1's message                              |
+
+**Transport parameters.** A batch statement is a string or `{ sql, params }` (`prepare(sql).bind(...)`),
+so the snapshot JSON does not count toward the statement limit.
+
 ## Testing
 
 `pnpm --filter @uncutsql/d1-driver check:test` runs `tests/*.test.ts` and
@@ -100,6 +151,15 @@ up to the next `;` or line end.
   D1-12 and D1-15 to D1-17 of ADR 0016 (D1-2, D1-6, D1-13 and D1-14 are documentation or remote
   facts). D1-16 runs the four `ON DELETE` actions with and without `defer_foreign_keys`; D1-17 the
   closure for `CASCADE`, `SET NULL` and `NO ACTION`, parent/child and self-referencing.
+- `tests/executor.test.ts`: the messages of failed write batches.
+- `tests/native/executor.test.ts`: `migrationConformance("D1", …)` over
+  `@uncutsql/sqlite/conformance`, each fixture on a fresh in-memory D1 shared through
+  `makeExecutor`; the rebuild acceptance (child, parent with `CASCADE`, `SET NULL` and `NO ACTION`
+  children holding rows, grandchild, self-reference; rows and acting links preserved) and the
+  `ForeignKeyCycle` refusal; two appliers held until both read the tip, exactly one failing on the
+  tip guard; history, checkpoint, extract, rollback; drift; a nonempty database without history; a
+  read-back divergence; replay and foreign-key-guard refusals; a statement over the size limit; the
+  exported executor on a `d1-local://` directory.
 - `tests/native/transport.test.ts`: a `d1-local://` target in a temporary working directory runs a
   split script, the file lands where Wrangler looks, and a second Miniflare sees the data; a failing
   batch changes nothing.

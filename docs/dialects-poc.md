@@ -2443,3 +2443,20 @@ Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id
 **Probes** (`libs/d1-driver/tests/native/probes.test.ts`, 28 checks, about 12 s, 7 of them for the 2,000-statement batch of D1-7). All local facts of D1-1, D1-3 to D1-5, D1-7 to D1-12 and D1-15 to D1-17 hold on the pin, including the D1-16 table (8 cases) and the D1-17 closure (6 cases). One precision on D1-11: `_cf_METADATA` appears once the database has served its first request; a first read of `sqlite_schema` on a fresh database returns no rows. D1-9 also closes DIA-12-4's open point: reading `temp.sqlite_schema` is accepted and empty. `UNCUTSQL_D1=off` skips all 30 native checks.
 
 **Type cost.** `libs/d1-driver` (src and tests, same command): 46,905 instantiations, 21,909 types, check time 0.46 s.
+
+### DIA-12-6: D1 executor
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 5 (Decision 5, Decision 3's execution-time errors, Decision 7's native conformance). `libs/d1-driver` exports `executor` (`dialect: "d1"`): `apply`, `rollback`, `checkpoint` and `extract`; no `adopt` (closure task) and no `compact`. Protocol details in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Decisions taken in the slice.**
+
+- **Read request.** A batch cannot read a table that may not exist, so the read is a `sqlite_schema` probe, then, when the history exists, one batch of `sqlite_schema`, `pragma_table_xinfo('__uncutsql_migrations')` (D1 authorizes it) and the last history rows. The read-back after a commit is also the next migration's read.
+- **History creation.** The write batch of the first migration starts with `CREATE TABLE IF NOT EXISTS` for the history, so a refused run (a nonempty database without history) leaves nothing behind; the tip guard then requires an empty history.
+- **Guards.** One `main."__uncutsql_apply_guard"` table with two named `CHECK` constraints, `uncutsql_history_tip_moved` and `uncutsql_foreign_key_violations`, so D1's "CHECK constraint failed: <name>" tells the guards apart.
+- **Bound parameters.** The transport accepts `{ sql, params }`; the history insert binds its snapshot JSON, which would otherwise count toward the 100,000-byte statement limit (D1-7).
+
+**Execution-time errors.** `Migration N was not applied: …` with D1's message and a remedy: the tip guard (run again), foreign-key violations, `SQLITE_TOOBIG`/"too big" (2 MB row or 100,000-byte statement: split the migration), timeouts (30-second limit: split), `not authorized`/`SQLITE_AUTH` (replace the function). The local engine does not enforce the 2 MB row limit, and the timeout wording is D1's documented one (`exceeded timeout`); both mappings are unit-tested on messages, and the size mapping natively on a 150,000-byte statement.
+
+**Tests** (`libs/d1-driver`, 77 in total, about 20 s). `tests/native/executor.test.ts` (24): `migrationConformance("D1", …)` over SQLite's 11 fixtures, each on a fresh in-memory local D1; the rebuild acceptance (a child, a parent with `CASCADE`, `SET NULL` and `NO ACTION` children holding rows, a grandchild, a self-reference) keeps every row and link, and the links still act afterward; a two-table cycle fails with `ForeignKeyCycle`; two appliers released together after reading the same tip, exactly one failing on the tip guard; history, checkpoint, extract and rollback; drift; a nonempty database without history; a read-back divergence (an injected table) naming the object; replay and foreign-key-guard refusals leaving the database unchanged; the exported executor on a `d1-local://` directory and the `d1://` refusal. `tests/executor.test.ts` (7): the error messages.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 75,026 instantiations, 34,520 types, check time 0.74 s (the conformance and `@uncutsql/d1` imports of the tests).

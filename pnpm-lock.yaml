@@ -382,6 +382,9 @@ importers:
         specifier: 4.1.4
         version: 4.1.4
     devDependencies:
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../conformance
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0

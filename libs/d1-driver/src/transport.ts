@@ -11,10 +11,16 @@ export interface D1StatementResult {
   readonly rows: readonly Readonly<Record<string, unknown>>[];
 }
 
+/**
+ * A statement of a batch: SQL text, or SQL with `?` parameters. Parameters keep large values (the
+ * history's snapshot) out of the statement text, which D1 limits to 100,000 bytes (D1-7).
+ */
+export type D1Statement = string | { readonly params: readonly unknown[]; readonly sql: string };
+
 /** A connection to one D1 database. `batch` runs its statements in order, in one transaction. */
 export interface D1Transport {
   readonly batch: (
-    statements: readonly string[],
+    statements: readonly D1Statement[],
   ) => Effect.Effect<readonly D1StatementResult[], D1ExecutionError>;
   readonly close: () => Effect.Effect<void>;
 }
@@ -26,6 +32,7 @@ export interface D1Binding {
 }
 
 export interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
   run(): Promise<D1BindingResult>;
 }
 
@@ -56,7 +63,14 @@ export const bindingTransport = (
     statements.length
       ? Effect.tryPromise({
           catch: (cause) => new D1ExecutionError({ message: describeCause(cause) }),
-          try: () => binding.batch(statements.map((sql) => binding.prepare(sql))),
+          try: () =>
+            binding.batch(
+              statements.map((statement) =>
+                typeof statement === "string"
+                  ? binding.prepare(statement)
+                  : binding.prepare(statement.sql).bind(...statement.params),
+              ),
+            ),
         }).pipe(
           Effect.map((results) =>
             results.map((result) => ({

@@ -4,9 +4,38 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 [UncutSQL](../../README.md), for migrations written by [@uncutsql/d1](../d1/README.md).
 
 > [!NOTE]
-> This package is not published on npm yet, and it cannot apply migrations yet: it parses D1
-> targets, opens local databases and splits scripts into the statements it will send. Applying,
-> rolling back and remote databases come next.
+> This package is not published on npm yet. It applies migrations to local D1 databases; remote
+> databases (`d1://`) and the CLI entry come next.
+
+## Operations
+
+| Operation    | Support                                                   |
+| ------------ | --------------------------------------------------------- |
+| `apply`      | Yes                                                       |
+| `rollback`   | Yes, with the migration's down script                     |
+| `checkpoint` | Yes                                                       |
+| `extract`    | Yes: the schema SQL of the database, grouped by table     |
+| `adopt`      | Not yet                                                   |
+| `compact`    | No: it would need to replay migrations on D1's own engine |
+
+Each migration is sent as one batch, which D1 runs as one transaction: it is applied completely,
+with its history row in `__uncutsql_migrations`, or not at all. Before sending it, the driver checks
+the database against the recorded history and replays the migration on a local SQLite database to
+know the expected schema. After the commit, it reads the schema back and compares it.
+
+A migration is not applied, and the run stops with the migration number, when:
+
+- another run applied or rolled back a migration since this one read the history: run the command
+  again;
+- it leaves rows violating a foreign key;
+- a row exceeds 2 MB, a statement exceeds 100,000 bytes, or the batch exceeds D1's 30-second
+  limit: split the migration;
+- D1 refuses a function or operation: replace it.
+
+"Migration N committed, but the live schema differs from the replayed model" means D1 stored a
+schema different from the local replay; the next run reports the difference.
+The tables `__uncutsql_migrations` and `__uncutsql_apply_guard` are reserved, and a database with
+tables but no migration history is refused.
 
 ## Targets
 
