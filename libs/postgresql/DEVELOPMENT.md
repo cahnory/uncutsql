@@ -41,7 +41,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       only where the table requires them. `grammar.defaultExpression` is the `b_expr` that
       `DEFAULT` reads, so `1 NOT NULL` stops before `NOT NULL`, and its encoder parenthesizes
       predicates, boolean operators and `COLLATE`. Subqueries (until 10b), row constructors, subscripts,
-      `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators, `ISNULL`/`NOTNULL`,
+      `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators other than `->` and `->>` (10c),
+      `ISNULL`/`NOTNULL`,
       `AT TIME ZONE`, `EXTRACT`-style syntax, `FILTER`/`OVER`/aggregate `ORDER BY` and parameters are
       rejected. `postgresqlGrammar()` assembles a frozen record of codecs.
 - [x] 6. CREATE SCHEMA, CREATE TABLE and the schema document, with the conformance harness.
@@ -167,6 +168,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `viewReferences` walks the whole query, so tables read only in subqueries order view drops
       and creates. AST change: `Expression` has the four new tags. `ANY`/`ALL`/`SOME`, derived
       tables and `LATERAL` keep their messages inside subqueries.
+- [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0018 Decision 2 step 5): both are in
+      `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
+      binary operator codec reads them as tokens and the encoder parenthesizes them only where the
+      table requires. AST change: `BinaryExpression.operator` includes `->` and `->>`. The other
+      JSON operators keep their `operator … is not supported` message. Fixture:
+      `valid/json-operators.sql`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 

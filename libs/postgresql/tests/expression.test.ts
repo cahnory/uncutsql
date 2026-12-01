@@ -240,6 +240,55 @@ test("precedence follows PostgreSQL's table, not SQLite's", () => {
   assert.equal(format("a = (b = c)"), "a = (b = c)");
 });
 
+test("JSON operators -> and ->> bind at the other-operator level", () => {
+  // ->> is one token, and binds tighter than the comparison.
+  assert.deepEqual(
+    decode("data->>'kind' = 'a'"),
+    binary("=", binary("->>", column("data"), { _tag: "StringLiteral", value: "kind" }), {
+      _tag: "StringLiteral",
+      value: "a",
+    }),
+  );
+  roundTrip("data ->> 'kind' = 'a'");
+  roundTrip("data->>'kind'", "data ->> 'kind'");
+  // Left associative, like `||`: `a || b -> 'k'` is `(a || b) -> 'k'`.
+  assert.deepEqual(
+    decode("a || b -> 'k'"),
+    binary("->", binary("||", column("a"), column("b")), { _tag: "StringLiteral", value: "k" }),
+  );
+  roundTrip("a || b -> 'k'");
+  // `->` chains: `data->'a'->>'b'` is `(data -> 'a') ->> 'b'`.
+  roundTrip("data -> 'a' ->> 'b'", "data -> 'a' ->> 'b'");
+  assert.deepEqual(
+    decode("data->'a'->>'b'"),
+    binary("->>", binary("->", column("data"), { _tag: "StringLiteral", value: "a" }), {
+      _tag: "StringLiteral",
+      value: "b",
+    }),
+  );
+  // Operators of the same level take parentheses only on the right.
+  roundTrip("a -> (b || c)", "a -> (b || c)");
+  assert.equal(
+    encode(binary("->", column("a"), binary("->", column("b"), column("c")))),
+    "a -> (b -> c)",
+  );
+  assert.equal(
+    encode(binary("->", binary("->", column("a"), column("b")), column("c"))),
+    "a -> b -> c",
+  );
+  // Tighter operators need no parentheses on either side.
+  assert.equal(
+    encode(binary("->", binary("+", column("a"), column("b")), column("c"))),
+    "a + b -> c",
+  );
+  assert.equal(
+    encode(binary("+", binary("->", column("a"), column("b")), column("c"))),
+    "(a -> b) + c",
+  );
+  // Other JSON operators stay rejected.
+  assert.match(failure("data @> '{}'").message, /operator @> is not supported/);
+});
+
 test("non-associative operators cannot follow one another", () => {
   for (const source of ["a = b = c", "a < b = c", "a LIKE b IN (c)", "a LIKE b LIKE c"]) {
     assert.ok(failure(source).committed, source);
@@ -387,8 +436,9 @@ test("out-of-scope syntax is rejected", () => {
     ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
     ["a ~ 'x'", /operator ~ is not supported/],
     ["a !~* 'x'", /operator !~\* is not supported/],
-    ["a ->> 'k'", /operator ->> is not supported/],
     ["a @> b", /operator @> is not supported/],
+    ["a ? 'k'", /operator \? is not supported/],
+    ["a #>> '{k}'", /operator #>> is not supported/],
     ["a ISNULL", /ISNULL and NOTNULL/],
     ["a notnull", /ISNULL and NOTNULL/],
     ["a AT TIME ZONE 'UTC'", /AT TIME ZONE/],

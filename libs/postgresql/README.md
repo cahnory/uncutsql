@@ -62,7 +62,7 @@ index storage parameters `WITH (…)`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` (with a list or a subquery), aggregate `FILTER`, regular expressions and
-JSON operators.
+JSON operators other than `->` and `->>`, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.

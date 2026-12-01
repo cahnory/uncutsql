@@ -135,3 +135,14 @@ Corpus (`pnpm corpus:postgresql`):
 
 - `INCLUDE` (ddl 1 schema, 3; pg_dump 1 schema, 1) is gone and no new form replaces it: rejected statements fall from 351 to 348 (hatchet) and 193 to 192 (feedbin).
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-8 — JSON operators -> and ->>
+
+`->` and `->>` are binary operators at PostgreSQL's other-operator level, with `||`, left associative, wherever an expression is read: index terms, CHECK, DEFAULT and view queries. The other JSON and jsonb operators (`@>`, `?`, `#>`, `#>>`, `<@`, `?|`, `?&`) stay rejected with their current message, as ADR 0018 Decision 2 requires until the report shows them blocking. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10c).
+
+Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
+
+- `operator ->` and `operator ->>` are gone from the blocking forms. Behind them, `tsvector` (ddl 1 schema, 1 occurrence) is newly exposed.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+Native: `valid/json-operators.sql` (a CHECK with `->>` and an expression index on `((payload ->> 'kind'))`) passes the native oracle and the formatting fidelity tests.
