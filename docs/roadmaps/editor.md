@@ -21,7 +21,7 @@ Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, refer
 
 | ID    | Owner                         | Depends on          | Deliverable                 | Relative effort | Status  |
 | ----- | ----------------------------- | ------------------- | --------------------------- | --------------- | ------- |
-| ED-01 | VS Code                       | —                   | Project index               | Low–medium      | Pending |
+| ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done |
 | ED-02 | VS Code                       | ED-01               | Hover                       | Low             | Pending |
 | ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | Pending |
 | ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | Pending |
@@ -39,6 +39,7 @@ flowchart TD
     E4 --> E6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class E1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -47,9 +48,9 @@ ED-05 is optional and not a prerequisite of ED-06. The release can ship without 
 
 ### ED-01 — Project index
 
-- [ ] Keep one index per project (configured schema path and language service): each schema file's analysis, cached by document version for open buffers and by modification time for files on disk.
-- [ ] Invalidate it with a file system watcher on the project's `*.uncut.sql` files (create, change, delete) and on configuration changes, which already reload services.
-- [ ] Make go-to-definition use the index instead of reading and parsing every file on each call. Keep its current results, including unsaved buffers and closed targets.
+- [x] Keep one index per project (configured schema path and language service): each schema file's analysis, cached by document version for open buffers and by modification time for files on disk.
+- [x] Invalidate it with a file system watcher on the project's `*.uncut.sql` files (create, change, delete) and on configuration changes, which already reload services.
+- [x] Make go-to-definition use the index instead of reading and parsing every file on each call. Keep its current results, including unsaved buffers and closed targets.
 
 **Acceptance:** the existing extension-host checks pass unchanged. A check proves that a file created, edited or deleted on disk while closed is reflected by F12 without a restart.
 

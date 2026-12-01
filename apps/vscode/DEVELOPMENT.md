@@ -35,6 +35,10 @@ Loaded services are cached until a configuration file changes. Node never reload
 
 In this repository, `@uncutsql/*` packages resolve to their TypeScript sources. The development command above still works because VS Code's Electron runtime (verified with Electron 43, Node 24.22) strips TypeScript types when it imports them.
 
+## Project index
+
+`src/index.ts` keeps one index per project (schema path and language service), in memory only. It caches the schema file list and one analysis per file. Open buffers are analyzed from their current text, cached by document version, and win over disk. Closed files are re-read and analyzed only when their modification time changes. Entries expose the path, URI, analysis, offset-to-position mapping and line text; `onDidChange` fires on any project file or open buffer change. A watcher on `**/*.uncut.sql` drops file lists on create and delete and the file's entry on create, change and delete. A configuration change clears the whole index with the loaded services. F12 reads from this index.
+
 ## Verification
 
 Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` and `@uncutsql/postgresql` into self-contained stand-in packages and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, the PostgreSQL schema in `tests/fixtures/postgresql`, a file without configuration, a relative dialect module and a module without a language service. If a check fails, the command prints the extension-host error. It uses `code` on PATH or the executable named by `VSCODE_CLI`.

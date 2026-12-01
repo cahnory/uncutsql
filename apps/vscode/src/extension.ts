@@ -1,10 +1,10 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 
 import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { loadLanguageService, resolveConfig, schemaFiles } from "@uncutsql/cli";
+import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
 import { definitions, referenceAt } from "@uncutsql/core";
 import type {
   LanguageService,
@@ -16,6 +16,8 @@ import type {
 // The bundled default for files without a configured dialect. No code compares
 // a configured specifier with it: a configured dialect is always loaded.
 import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
+
+import { createIndex } from "./index.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -171,22 +173,35 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
   const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
+  const index = createIndex(analysis);
   const reload = () => {
     services.clear();
+    index.clear();
     refreshAll();
   };
   const configs = vscode.workspace.createFileSystemWatcher(
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
   );
+  const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
   context.subscriptions.push(
     diagnostics,
+    index,
+    sources,
+    sources.onDidCreate((uri) => index.membershipChanged(uri.fsPath)),
+    sources.onDidDelete((uri) => index.membershipChanged(uri.fsPath)),
+    sources.onDidChange((uri) => index.contentChanged(uri.fsPath)),
     configs,
     configs.onDidCreate(reload),
     configs.onDidChange(reload),
     configs.onDidDelete(reload),
     vscode.workspace.onDidChangeWorkspaceFolders(refreshAll),
     vscode.workspace.onDidOpenTextDocument(refresh),
-    vscode.workspace.onDidChangeTextDocument((event) => refresh(event.document)),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (matches(event.document)) {
+        index.contentChanged();
+      }
+      return refresh(event.document);
+    }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       pending.delete(doc);
       diagnostics.delete(doc.uri);
@@ -212,34 +227,17 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
         const locations: vscode.Location[] = [];
-        for (const file of await schemaFiles(path)) {
-          if (token.isCancellationRequested) {
-            return;
-          }
-          const uri = vscode.Uri.file(file);
-          const target = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
-          if (target) {
-            for (const span of definitions(reference, analysis(target, service))) {
-              locations.push(new vscode.Location(uri, range(target, span)));
-            }
-            continue;
-          }
-          const diskText = await readFile(file, "utf8");
-          const parsed = service.analyze(diskText);
-          const positionAt = (offset: number) => {
-            const lines = diskText.slice(0, offset).split(/\r\n|\r|\n/);
-            return new vscode.Position(lines.length - 1, lines.at(-1)!.length);
-          };
-          for (const span of definitions(reference, parsed)) {
+        for (const entry of await index.entries(path, service, token)) {
+          for (const span of definitions(reference, entry.analysis)) {
             locations.push(
               new vscode.Location(
-                uri,
-                new vscode.Range(positionAt(span.start), positionAt(span.end)),
+                entry.uri,
+                new vscode.Range(entry.positionAt(span.start), entry.positionAt(span.end)),
               ),
             );
           }
         }
-        return locations;
+        return token.isCancellationRequested ? undefined : locations;
       },
     }),
   );

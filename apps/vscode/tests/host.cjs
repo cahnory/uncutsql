@@ -131,6 +131,48 @@ async function sqliteFolder() {
     ["id", "name", "status"],
   );
   await diagnosticClears(target);
+  await closedFileLifecycle(root);
+}
+
+/** A closed schema file created, edited, then deleted on disk is reflected by F12. */
+async function closedFileLifecycle(root) {
+  const encode = (text) => new TextEncoder().encode(text);
+  const extra = vscode.Uri.joinPath(root, "schema/extra.uncut.sql");
+  const ref = vscode.Uri.joinPath(root, "schema/ref.uncut.sql");
+  const refText = "CREATE TABLE ref (\n  extra_id INTEGER REFERENCES extra(id)\n);\n";
+  await vscode.workspace.fs.writeFile(ref, encode(refText));
+  const doc = await vscode.workspace.openTextDocument(ref);
+  const at = doc.positionAt(refText.indexOf("extra(id)"));
+  const definitions = () =>
+    vscode.commands.executeCommand("vscode.executeDefinitionProvider", ref, at);
+  const waitForLine = (line, message) =>
+    waitFor(
+      definitions,
+      (result) =>
+        result.length === 1 &&
+        result[0].uri.fsPath === extra.fsPath &&
+        result[0].range.start.line === line &&
+        result[0].range.start.character === 13,
+      message,
+    );
+  assert.deepEqual(await definitions(), []);
+  try {
+    const declaration = "CREATE TABLE extra (id INTEGER);\n";
+    await vscode.workspace.fs.writeFile(extra, encode(declaration));
+    await waitForLine(0, "Timed out waiting for a created file to resolve");
+    assert.ok(!vscode.workspace.textDocuments.some((d) => d.uri.fsPath === extra.fsPath));
+    await vscode.workspace.fs.writeFile(extra, encode("-- moved\n\n" + declaration));
+    await waitForLine(2, "Timed out waiting for an edited file to move the declaration");
+    await vscode.workspace.fs.delete(extra);
+    await waitFor(
+      definitions,
+      (result) => result.length === 0,
+      "Timed out waiting for a deleted file to disappear",
+    );
+  } finally {
+    await vscode.workspace.fs.delete(extra).then(undefined, () => undefined);
+    await vscode.workspace.fs.delete(ref).then(undefined, () => undefined);
+  }
 }
 
 /** Appends an incomplete statement, expects one diagnostic at EOF, then removes it. */
