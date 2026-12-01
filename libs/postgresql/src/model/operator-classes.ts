@@ -8,7 +8,7 @@ import type { DataType } from "./data-type.ts";
 export type OperatorClass = readonly [input: string, isDefault: boolean];
 
 /**
- * The operator classes of the six built-in index access methods (ADR 0019 Decision 3), all in
+ * The operator classes of the six built-in index access methods (ADR 0020 Decision 3), all in
  * `pg_catalog`, from `pg_opclass` on PostgreSQL 18.7. The native suite checks this table against
  * the server. Classes from extensions (`gin_trgm_ops`, `vector_cosine_ops`, …) wait for PGA-05.
  */
@@ -249,7 +249,7 @@ export const defaultOperatorClass = (method: IndexMethod, type: DataType): strin
 
 /**
  * Whether a written class is the one PostgreSQL would pick anyway, so `pg_get_indexdef` omits it
- * (ADR 0019 Decision 3): for a column term, the default for the column's type; for an expression
+ * (ADR 0020 Decision 3): for a column term, the default for the column's type; for an expression
  * term (`type` undefined), a default class outside `ambiguousDefaults`.
  */
 export const isDefaultOperatorClass = (

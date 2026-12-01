@@ -1,4 +1,4 @@
-// ADR 0019 Decision 2 and ADR 0020: MariaDB writes mysql:using HASH and refuses every other index
+// ADR 0020 Decision 2 and ADR 0021: MariaDB writes mysql:using HASH and refuses every other index
 // option, naming the index.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -64,7 +64,7 @@ test("planned migrations refuse an added or changed index option", () => {
   );
 });
 
-// ADR 0020 Decisions 1 to 3: MariaDB keeps USING HASH as mysql:using; BTREE has no model value.
+// ADR 0021 Decisions 1 to 3: MariaDB keeps USING HASH as mysql:using; BTREE has no model value.
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const hashed = { "mysql:using": "HASH" };

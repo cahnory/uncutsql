@@ -85,7 +85,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
-- [x] 9a. Index access methods (PGA-08-3, ADR 0019 Decisions 1, 2 and 5): `USING method` between
+- [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
       the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
       written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
       `codecs/create-index.ts`) parse; any other name, quoted `"GIN"` included, is a committed
@@ -97,7 +97,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       against `pg_indexam_has_property` in the native suite). `sameIndexDefinition` and
       `canonicalIndex` keep the options, so a method change is a drop and a create. The driver
       reads `pg_am.amname`, omits btree and refuses other methods by name.
-- [x] 9b. Operator classes (PGA-08-4, ADR 0019 Decision 3): `IndexTerm.opclass` (`{ name,
+- [x] 9b. Operator classes (PGA-08-4, ADR 0020 Decision 3): `IndexTerm.opclass` (`{ name,
       schema? }`, `schema` only `pg_catalog`, kept as written) after `COLLATE`. Names come from
       `operatorClasses` in `model/operator-classes.ts`, the `pg_catalog` classes of the six methods
       with input type and `opcdefault`, checked against `pg_opclass` in the native suite. Another
@@ -116,7 +116,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       Remaining gap: an expression of an unsupported type (such as `oid`) with a default class
       whose input differs (`int4_ops`) is written by PostgreSQL but omitted by the model, so it
       shows as drift.
-- [x] 9c. `INCLUDE` (PGA-08-7, ADR 0019 Decision 4): `CreateIndex.include`, the column names in
+- [x] 9c. `INCLUDE` (PGA-08-7, ADR 0020 Decision 4): `CreateIndex.include`, the column names in
       written order, present exactly when `INCLUDE (…)` was written, read after the terms and
       before `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` (still rejected) and `WHERE`. Only
       plain column names parse. The model stores them as `options["postgresql:include"]` (an
@@ -137,7 +137,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       semantic query, where FROM tables always carry their schema. View names share the
       relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
       after the tables; native tests compare `pg_get_viewdef`.
-- [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0018 Decision 2):
+- [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0019 Decision 2):
       `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
       `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
       join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
@@ -149,7 +149,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
       `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
       `LATERAL` and table functions keep their messages, inside parentheses too.
-- [x] 10b. Subqueries (PGA-08-6, ADR 0018 Decision 2, ADR 0003 Decision 4): the expression ↔
+- [x] 10b. Subqueries (PGA-08-6, ADR 0019 Decision 2, ADR 0003 Decision 4): the expression ↔
       query knot is tied once in `assemblePostgresqlGrammar` with `lazy(() => query)`, passed to
       `postgresqlExpressionMembers` as its third argument (replacing the `rejectedSubqueries`
       record), and the query still takes the expression as a parameter. `postgresqlSubqueryMembers`
@@ -174,13 +174,13 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `Query` operand, always parenthesized in a compound. `rewriteReferences`
       (`model/views.ts`) tracks the CTE scope: a schema-less `TableReference` to a name in scope
       stays unqualified in the model and is skipped by `viewReferences`. AST change: `Query.with`.
-- [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0018 Decision 2 step 5): both are in
+- [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0019 Decision 2 step 5): both are in
       `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
       binary operator codec reads them as tokens and the encoder parenthesizes them only where the
       table requires. AST change: `BinaryExpression.operator` includes `->` and `->>`. The other
       JSON operators keep their `operator … is not supported` message. Fixture:
       `valid/json-operators.sql`.
-- [x] 10d. Materialized views, syntax and model (PGA-08-9, ADR 0019 Decision 6):
+- [x] 10d. Materialized views, syntax and model (PGA-08-9, ADR 0020 Decision 6):
       `CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]`.
       AST change: `CreateView` gains `materialized?: true`, `ifNotExists?: true` and
       `withData?: boolean` (`WITH DATA` true, `WITH NO DATA` false), the last two on materialized
@@ -193,7 +193,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
       MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
       The Outline lists a materialized view as a view.
-- [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0019 Decision 6): the
+- [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0020 Decision 6): the
       PGA-08-9 refusal is gone. Materialized views share the view dependency graph; `DropView`
       gains `materialized?: true` (`DROP MATERIALIZED VIEW`), and `CreateView` writes no DATA
       clause, so PostgreSQL populates the view. Every create of a materialized view adds the
@@ -202,7 +202,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
       reads relkind `m` as that view and refuses an index on it as `index on materialized view
       s.v.i`. Pair case: `migrations/materialized-views`.
-- [x] 12. Out-of-line constraints (PGA-03-1, ADR 0018 Decision 3): `alterTable` reads
+- [x] 12. Out-of-line constraints (PGA-03-1, ADR 0019 Decision 3): `alterTable` reads
       `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
       (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
       `statementRule` dispatches `ALTER_<WORD>` members on `ALTER <word>` next to `CREATE <word>`;
@@ -301,7 +301,7 @@ to it is a breaking change of this package and must be recorded in its README.
 Breaking changes:
 
 - PGA-08-10 adds the leading keywords `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW`
-  (ADR 0019 Decision 6). An older driver refuses scripts that contain them, so the dialect and
+  (ADR 0020 Decision 6). An older driver refuses scripts that contain them, so the dialect and
   the driver move together. `REFRESH MATERIALIZED VIEW` is not accepted. Plans also gain the
   `MaterializedViewComputed` warning code and the `DropView.materialized` field.
 

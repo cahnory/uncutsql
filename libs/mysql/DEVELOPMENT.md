@@ -210,7 +210,7 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   committed error at the attribute, and encoding fails with `Expected <text>`. MySQL's list
   holds one rule, `GENERATED ALWAYS AS directly after the type`. The result is copied and
   frozen.
-- `indexTypes: (base: MysqlIndexTypes) => MysqlIndexTypes` (PGA-08-11-b, ADR 0020). Maps
+- `indexTypes: (base: MysqlIndexTypes) => MysqlIndexTypes` (PGA-08-11-b, ADR 0021). Maps
   `BTREE` and `HASH` to `{ _tag: "Accepted" }` or `{ _tag: "Rejected", message }`. Every
   `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX` reads it; MySQL's refuses `HASH` with
   `USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)`, and encoding a
@@ -337,7 +337,7 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
   term counts when a key covers a foreign key's generated key. `tableIndexes`, `withIndex`,
   `checkFormDependence` and `supportIndexes` take it; `supportIndexes(table, usable?)` keeps
   MySQL's rule by default, so the lowering is unchanged.
-- **Index types (PGA-08-11-b, ADR 0020).** `using: { type, position }` is on `IndexElement`,
+- **Index types (PGA-08-11-b, ADR 0021).** `using: { type, position }` is on `IndexElement`,
   `UniqueElement`, `PrimaryKeyElement` and `CreateIndex` exactly when written, and formats back
   where it was. One `USING` per index; `USING RTREE`, a quoted type and `PRIMARY KEY … USING
   HASH` are committed errors. `indexModel` writes a type other than `BTREE` as `options:
@@ -352,7 +352,7 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
   change stays `RENAME INDEX`. Changed message: "`USING BTREE | HASH` is not supported" is
   gone; `USING BTREE` parses and `USING HASH` gets the `indexTypes` hook's message. Breaking: `ModelProfile`
   has the two new fields (`mysqlModel` still takes a partial profile).
-- **View characteristics (PGA-08-11-c, ADR 0020 Decisions 4 and 5).** `CreateView` has
+- **View characteristics (PGA-08-11-c, ADR 0021 Decisions 4 and 5).** `CreateView` has
   `security: "DEFINER" | "INVOKER"` and `checkOption: { level?: "CASCADED" | "LOCAL" }` exactly
   when written, formatted back as written. `viewModel` writes `options` with
   `mysql:sqlSecurity: "INVOKER"` and `mysql:checkOption: "CASCADED" | "LOCAL"` (a bare `WITH

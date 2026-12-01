@@ -135,7 +135,7 @@ export type KeyPart = ColumnKeyPart | ExpressionKeyPart;
 export type IndexType = "BTREE" | "HASH";
 
 /**
- * `USING BTREE | HASH`, kept as written (ADR 0020 Decision 1): `before` the key parts (in CREATE
+ * `USING BTREE | HASH`, kept as written (ADR 0021 Decision 1): `before` the key parts (in CREATE
  * INDEX, between the name and `ON`) or `after` them, among the index options.
  */
 export interface IndexUsing {

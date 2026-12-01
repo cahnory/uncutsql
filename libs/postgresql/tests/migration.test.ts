@@ -952,7 +952,7 @@ test("ALTER TABLE actions are written by the dialect's encoders", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Materialized views (ADR 0019 Decision 6).
+// Materialized views (ADR 0020 Decision 6).
 
 const computed = (view: string) =>
   `-- WARNING: Materialized view ${view} is created: its contents are computed by its query inside the migration transaction`;

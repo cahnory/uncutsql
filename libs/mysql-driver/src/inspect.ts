@@ -247,7 +247,7 @@ const mysqlInspectionQueries: InspectionQueries = (databases) => {
 };
 
 /**
- * The `DatabaseView.options` of a `VIEWS` row (ADR 0020 Decision 5): `INVOKER` and a `LOCAL` or
+ * The `DatabaseView.options` of a `VIEWS` row (ADR 0021 Decision 5): `INVOKER` and a `LOCAL` or
  * `CASCADED` check option, the defaults `DEFINER` and `NONE` omitted.
  */
 const viewOptions = (row: Row | undefined): { readonly [key: string]: SchemaValue } => {
@@ -292,7 +292,7 @@ export interface MysqlIntrospection {
   readonly columnDefault: ColumnDefaultReader;
   /**
    * The `INDEX_TYPE`s besides `BTREE` that the server keeps (none when absent), read as `mysql:using` on an index
-   * that is not the primary key (ADR 0020 Decision 2). Any other type is refused by name.
+   * that is not the primary key (ADR 0021 Decision 2). Any other type is refused by name.
    */
   readonly indexTypes?: readonly string[];
   /** The model data type of a `COLUMN_TYPE`, or `undefined` for an unsupported type. */
@@ -305,7 +305,7 @@ export interface MysqlIntrospection {
 /** MySQL 8.4's introspection. */
 export const mysqlIntrospection: MysqlIntrospection = Object.freeze({
   columnDefault: mysqlColumnDefault,
-  // InnoDB in MySQL builds every index as BTREE and keeps no other type (ADR 0020, I1).
+  // InnoDB in MySQL builds every index as BTREE and keeps no other type (ADR 0021, I1).
   indexTypes: Object.freeze([]),
   parseColumnType,
   queries: mysqlInspectionQueries,
@@ -397,7 +397,7 @@ const tableKey = (db: unknown, name: unknown): string => JSON.stringify([text(db
  * Other databases are ignored, and so are the history tables. An unsupported live object fails
  * with "Unsupported live schema object <kind> <db.name>". `CHECK` names come from
  * `TABLE_CONSTRAINTS`, view identities from `TABLES` and view characteristics from `VIEWS`
- * (ADR 0020 Decision 5); the check clauses and view definitions
+ * (ADR 0021 Decision 5); the check clauses and view definitions
  * belong to `catalogFingerprint`. Requires a session set up by the driver. `introspection`
  * replaces the statements, the `COLUMN_TYPE` parser and the `COLUMN_DEFAULT` reader.
  */

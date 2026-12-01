@@ -1,4 +1,4 @@
-// ADR 0019 Decision 6 and ADR 0020 Decisions 4 and 5: MySQL writes mysql:sqlSecurity and
+// ADR 0020 Decision 6 and ADR 0021 Decisions 4 and 5: MySQL writes mysql:sqlSecurity and
 // mysql:checkOption, refuses any other view option by name, and replaces a view whose
 // characteristics change.
 import assert from "node:assert/strict";

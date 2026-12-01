@@ -207,7 +207,7 @@ test("a column list is at most as long as the query's result columns", () => {
   );
 });
 
-// ADR 0019 Decision 6.
+// ADR 0020 Decision 6.
 test("CREATE MATERIALIZED VIEW keeps IF NOT EXISTS and WITH [NO] DATA as written", () => {
   assert.deepEqual(
     roundTrip(

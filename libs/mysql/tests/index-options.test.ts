@@ -1,4 +1,4 @@
-// ADR 0019 Decision 2: MySQL writes no index option, so it refuses any, naming the index.
+// ADR 0020 Decision 2: MySQL writes no index option, so it refuses any, naming the index.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -61,7 +61,7 @@ test("planned migrations refuse an added or changed index option", () => {
   );
 });
 
-// ADR 0020 Decisions 1 and 2: USING BTREE is kept as written with no model value; MySQL is not a
+// ADR 0021 Decisions 1 and 2: USING BTREE is kept as written with no model value; MySQL is not a
 // consumer of mysql:using and keeps refusing it.
 
 test("USING BTREE at either position models as no option and formats as written", () => {

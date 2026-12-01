@@ -1,4 +1,4 @@
-// ALTER TABLE … ADD [CONSTRAINT] of ADR 0018 Decision 3: forms, canonical formatting, statement
+// ALTER TABLE … ADD [CONSTRAINT] of ADR 0019 Decision 3: forms, canonical formatting, statement
 // dispatch and the rejection of every other action, each named as the corpus classifier names it.
 import assert from "node:assert/strict";
 import { test } from "node:test";

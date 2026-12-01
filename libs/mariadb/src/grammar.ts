@@ -76,7 +76,7 @@ const castTypes = ({ json, real, year, ...rest }: MysqlCastTypes): MysqlCastType
   return { ...rest, float: "none" };
 };
 
-/** ADR 0020 Decision 2: MariaDB keeps `USING HASH` (probes I1, I2, I4). */
+/** ADR 0021 Decision 2: MariaDB keeps `USING HASH` (probes I1, I2, I4). */
 const indexTypes = (base: MysqlIndexTypes): MysqlIndexTypes => ({
   ...base,
   HASH: { _tag: "Accepted" },

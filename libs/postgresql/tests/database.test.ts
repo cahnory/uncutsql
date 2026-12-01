@@ -425,7 +425,7 @@ test("fromDatabaseSchema writes views after the tables with qualified names", ()
   }
 });
 
-// ADR 0019 Decision 6.
+// ADR 0020 Decision 6.
 test("a materialized view is a view with postgresql:materialized; DATA clauses have no model value", () => {
   const base = "CREATE TABLE t (a integer)";
   const model = convert(`${base}; CREATE MATERIALIZED VIEW m (x) AS SELECT a FROM t WITH NO DATA`);
@@ -478,7 +478,7 @@ test("materialized view diagnostics: IF NOT EXISTS, collisions and indexes", () 
   ]) {
     assert.deepEqual(codes(`${base}; ${sql}`), ["RelationNameCollision"], sql);
   }
-  // ADR 0019: indexes on materialized views are a named diagnostic, not UndeclaredTable.
+  // ADR 0020: indexes on materialized views are a named diagnostic, not UndeclaredTable.
   const result = Effect.runSync(
     Effect.result(toDatabaseSchema(parse(`${base}; CREATE UNIQUE INDEX i ON m (a)`))),
   );

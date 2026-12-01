@@ -200,7 +200,7 @@ export const viewSyntax = (
       }
       const [option] = Object.keys(options).sort();
       if (option !== undefined) {
-        // ADR 0019 Decision 6: an option DuckDB cannot write is refused, never dropped.
+        // ADR 0020 Decision 6: an option DuckDB cannot write is refused, never dropped.
         return yield* refuse(`${label} has option ${option}, which DuckDB cannot write`);
       }
     }

@@ -13,12 +13,12 @@ import { relationIdentity, relationLabel } from "./identity.ts";
  * table name space. `query` is the query AST, which holds no source positions, kept as written:
  * an unqualified table in FROM is in the database the migration targets, as an unqualified view
  * is, whatever the view's own database. `DEFINER` is server-derived and not modeled. The
- * characteristics of ADR 0020 Decision 4 are `options`, defaults omitted: `SQL SECURITY INVOKER`
+ * characteristics of ADR 0021 Decision 4 are `options`, defaults omitted: `SQL SECURITY INVOKER`
  * is `mysql:sqlSecurity: "INVOKER"`, `WITH [CASCADED] CHECK OPTION` is `mysql:checkOption:
  * "CASCADED"` and `WITH LOCAL CHECK OPTION` is `mysql:checkOption: "LOCAL"`.
  */
 
-/** The view option keys this family writes (ADR 0020 Decision 4). */
+/** The view option keys this family writes (ADR 0021 Decision 4). */
 export const viewOptionKeys = Object.freeze({
   checkOption: "mysql:checkOption",
   sqlSecurity: "mysql:sqlSecurity",
@@ -97,7 +97,7 @@ export const viewSyntax = (
       .filter((key) => !known.has(key))
       .sort();
     if (option !== undefined) {
-      // ADR 0019 Decision 6: an option this subset cannot write is refused, never dropped.
+      // ADR 0020 Decision 6: an option this subset cannot write is refused, never dropped.
       return yield* refuse(`${label} has option ${option}, which the subset cannot write`);
     }
     const security = options[viewOptionKeys.sqlSecurity];
@@ -126,7 +126,7 @@ export const viewSyntax = (
     if (!isRecord(view.query) || view.query["_tag"] !== "Query") {
       return yield* refuse(`${label} has a query unsupported by the subset`);
     }
-    // ADR 0020 Decision 4: the level is always written, as SHOW CREATE VIEW does.
+    // ADR 0021 Decision 4: the level is always written, as SHOW CREATE VIEW does.
     return {
       _tag: "CreateView" as const,
       ...(level === undefined ? {} : { checkOption: { level } }),

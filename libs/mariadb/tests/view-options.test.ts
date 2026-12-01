@@ -1,4 +1,4 @@
-// ADR 0019 Decision 6 and ADR 0020 Decisions 4 and 5: MariaDB, through the shared MySQL code,
+// ADR 0020 Decision 6 and ADR 0021 Decisions 4 and 5: MariaDB, through the shared MySQL code,
 // writes mysql:sqlSecurity and mysql:checkOption, refuses any other view option by name, and
 // replaces a view whose characteristics change.
 import assert from "node:assert/strict";
@@ -45,7 +45,7 @@ test("views without characteristics carry no options and an empty map writes as 
   );
 });
 
-test("parsed characteristics model as the ADR 0020 keys, defaults omitted", () => {
+test("parsed characteristics model as the ADR 0021 keys, defaults omitted", () => {
   const optionsOf = (view: string) => model(`${table}; ${view}`).views![0]!.options;
   assert.equal(optionsOf("CREATE SQL SECURITY DEFINER VIEW v AS SELECT x FROM t"), undefined);
   assert.deepEqual(

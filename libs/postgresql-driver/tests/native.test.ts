@@ -216,7 +216,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
     "index public.o",
   ],
-  // INCLUDE is modelled (ADR 0019 Decision 4); what follows it still is not.
+  // INCLUDE is modelled (ADR 0020 Decision 4); what follows it still is not.
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],

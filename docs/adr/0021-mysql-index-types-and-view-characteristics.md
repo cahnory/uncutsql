@@ -1,6 +1,6 @@
-# ADR 0020 — MySQL and MariaDB index types and view characteristics as model options
+# ADR 0021 — MySQL and MariaDB index types and view characteristics as model options
 
-**Accepted (PGA-08-11-a, 2026-12-01).** This ADR adds the two second consumers that [ADR 0019](0019-postgresql-index-methods-and-materialized-views.md) requires before PGA-08 closes. ADR 0019 calls them "Second consumer" (Decision 2), "Second consumer of the view map" (Decision 6) and "Slices outside this list" (Decision 7). The first is `USING BTREE | HASH`, recorded as `mysql:using` in `DatabaseIndex.options`. The second is the view characteristics `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`, recorded in `DatabaseView.options`. Server claims come from native probes on the pinned servers, MySQL 8.4.13 (archive 8.4.13.1) and MariaDB 12.3.4, listed under [Probe results](#probe-results). The few that remain hypotheses are labelled as such.
+**Accepted (PGA-08-11-a, 2026-12-01).** This ADR adds the two second consumers that [ADR 0020](0020-postgresql-index-methods-and-materialized-views.md) requires before PGA-08 closes. ADR 0020 calls them "Second consumer" (Decision 2), "Second consumer of the view map" (Decision 6) and "Slices outside this list" (Decision 7). The first is `USING BTREE | HASH`, recorded as `mysql:using` in `DatabaseIndex.options`. The second is the view characteristics `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`, recorded in `DatabaseView.options`. Server claims come from native probes on the pinned servers, MySQL 8.4.13 (archive 8.4.13.1) and MariaDB 12.3.4, listed under [Probe results](#probe-results). The few that remain hypotheses are labelled as such.
 
 ## Context
 
@@ -48,8 +48,8 @@ Each probe ran on a fresh database through the native harness of `libs/mysql/tes
 
 - **AST.** `IndexElement`, `UniqueElement`, `PrimaryKeyElement` and `CreateIndex` gain an optional `using: { type: "BTREE" | "HASH"; position: "before" | "after" }`. It is present exactly when `USING` was written. `position` records whether it came before the key parts (in CREATE INDEX, between the name and `ON`) or among the index options after them. Formatting writes it back where it was, so `format(parse(x))` stays a fixed point. The type is a bare keyword, case-insensitive (I2). A quoted type is a parse error on both servers (I5) and stays one. `RTREE` stays rejected with `SPATIAL`.
 - **One `USING` per index.** A second `USING` on the same index is a committed error naming it. Both servers accept two and keep the last (I3/I8), but a schema file that writes two types is ambiguous to a reader.
-- **Model.** `BTREE` is the InnoDB default on both servers (I1: `INDEX_TYPE` is `BTREE` with and without `USING BTREE`) and is never stored, as ADR 0019 Decision 1 does for PostgreSQL's `btree`. `fromDatabaseSchema` writes no `USING` for it.
-- **Rejected: storing `"BTREE"`.** It has the same reasons as in ADR 0019 Decision 1.
+- **Model.** `BTREE` is the InnoDB default on both servers (I1: `INDEX_TYPE` is `BTREE` with and without `USING BTREE`) and is never stored, as ADR 0020 Decision 1 does for PostgreSQL's `btree`. `fromDatabaseSchema` writes no `USING` for it.
+- **Rejected: storing `"BTREE"`.** It has the same reasons as in ADR 0020 Decision 1.
 
 ## Decision 2 — `USING HASH`: rejected on MySQL, `mysql:using` on MariaDB
 
@@ -80,7 +80,7 @@ Each probe ran on a fresh database through the native harness of `libs/mysql/tes
 
 ## Decision 3 — Index drift and migration
 
-- A change of `mysql:using` makes core report `IndexChanged` (ADR 0019 Decision 2, `options ?? {}`).
+- A change of `mysql:using` makes core report `IndexChanged` (ADR 0020 Decision 2, `options ?? {}`).
 - The rename check in `alterActions` also compares `options ?? {}` (`alter.ts:466-467`). A rename-only change stays a `RENAME INDEX`, which keeps the type (I11). A type change is dropped and added in the table's `ALTER TABLE`, as any changed index is today (I6 confirms that MariaDB keeps the new type).
 - `canonicalIndex` keeps `options`, so live and declared models compare their type. MariaDB's canonical profile adds server-chosen HASH (Decision 2).
 - One case costs an extra drop and add: a long unique key changing between an implied and a written `USING HASH`. Both models give the same server state, but model-to-model planning has no server defaults. The case is accepted and documented, because the migration is correct and the planner would otherwise need the canonical profile.
@@ -109,13 +109,13 @@ Each probe ran on a fresh database through the native harness of `libs/mysql/tes
 
 **`DEFINER` stays rejected.** It names an account, and accounts are environment outside the managed scope (invariant 3). The server sets it to the account that runs the migration (V1). It stays outside the model and ignored by drift, as today. With the default `SQL SECURITY DEFINER`, a view therefore runs with that account's privileges. The MySQL and MariaDB READMEs state this.
 
-**Supersedes ADR 0009 in part.** ADR 0009's sentence "The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled" (`:219`) no longer holds for `SQL SECURITY`. A written `SQL SECURITY INVOKER` is modelled, and `DEFINER` remains server-derived and not modelled. `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION` leave ADR 0009's out-of-scope list (`:220`), while `OR REPLACE`, `ALGORITHM` and `DEFINER` stay on it. For indexes, `USING BTREE` (both servers) and `USING HASH` (MariaDB, outside `PRIMARY KEY`) leave the lists at `:178` and `:215`. Each slice adds a "superseded in part by ADR 0020" note at the lines it changes.
+**Supersedes ADR 0009 in part.** ADR 0009's sentence "The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled" (`:219`) no longer holds for `SQL SECURITY`. A written `SQL SECURITY INVOKER` is modelled, and `DEFINER` remains server-derived and not modelled. `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION` leave ADR 0009's out-of-scope list (`:220`), while `OR REPLACE`, `ALGORITHM` and `DEFINER` stay on it. For indexes, `USING BTREE` (both servers) and `USING HASH` (MariaDB, outside `PRIMARY KEY`) leave the lists at `:178` and `:215`. Each slice adds a "superseded in part by ADR 0021" note at the lines it changes.
 
 ## Decision 5 — View introspection, drift and migration
 
 - **Introspection.** The driver reads `information_schema.VIEWS.SECURITY_TYPE` and `CHECK_OPTION`, which both servers have (V7), alongside the `TABLES` rows it builds views from (`inspect.ts:427-435`). `INVOKER` gives `mysql:sqlSecurity`, `LOCAL`/`CASCADED` give `mysql:checkOption`, and `DEFINER`/`NONE` give nothing. The query stays `null`.
 - **Drift.** `canonicalView` keeps `options` beside the identity, so a live characteristic that differs from the declared one is structural drift. The catalog fingerprint keeps excluding `DEFINER`. `SECURITY_TYPE` is now covered by the canonical model, and the comment at `catalog.ts:67` says so.
-- **Migration.** A characteristics-only change is a `ViewChanged` (ADR 0019 Decision 6, `options ?? {}`). Core turns it into `ReplaceView`. MySQL lowering drops the view and its readers and creates them again in dependency order, as for a query change today (`lower.ts:585-600`, `:869-885`). The new `CREATE VIEW` writes the new characteristics.
+- **Migration.** A characteristics-only change is a `ViewChanged` (ADR 0020 Decision 6, `options ?? {}`). Core turns it into `ReplaceView`. MySQL lowering drops the view and its readers and creates them again in dependency order, as for a query change today (`lower.ts:585-600`, `:869-885`). The new `CREATE VIEW` writes the new characteristics.
 - **Rejected: `ALTER VIEW`.** Neither server accepts `ALTER … VIEW` without `AS query` (V4), so the statement would repeat the whole definition anyway. It would also add a statement kind to MySQL lowering and encoding for no gain over the existing replacement.
 - **Rejected: `CREATE OR REPLACE VIEW`.** It also needs the full query and resets every characteristic it does not write (V4). Planning a separate path for it would split the uniform `ReplaceView` lowering. `OR REPLACE` stays rejected in schema files.
 
@@ -128,7 +128,7 @@ Exactly two slices, independent of each other. Both depend on PGA-08-2 (index ma
 | Index types          | Decisions 1–3: `using` in the AST at both positions, the MySQL `USING HASH` rejection, MariaDB `mysql:using`, the primary-key and `DESC` refusals, HASH not covering foreign keys, the server-chosen HASH rule, the rename comparison, introspection | `libs/mysql/src/codecs/create-table/table-elements.ts`, `types.ts`, `src/codecs/create-index.ts`, `src/model/constraints.ts` (`indexSyntax`, key parts), `src/model/profile.ts`, `src/model/names.ts` (`supportIndexes`), `src/migration/canonical.ts`, `src/migration/profile.ts`, `src/migration/alter.ts`; `libs/mariadb/src/grammar.ts`, `model.ts`, `lowering.ts`; `libs/mysql-driver/src/inspect.ts`; grammar, `index-options`, migration and native tests in `libs/mysql` and `libs/mariadb`, driver native tests; README and DEVELOPMENT.md of the three packages; ADR 0009 note |
 | View characteristics | Decisions 4–5: `security` and `checkOption` in the AST, `mysql:sqlSecurity` and `mysql:checkOption`, extraction, `canonicalView`, introspection from `VIEWS`, replacement on a characteristics-only change                                           | `libs/mysql/src/codecs/create-view.ts`, `src/model/views.ts`, `src/migration/canonical.ts`; `libs/mariadb` tests (`view-options.test.ts`, native); `libs/mysql-driver/src/inspect.ts`, `src/catalog.ts` (comment); grammar, `view-options`, migration and native tests in `libs/mysql` and `libs/mariadb`, driver native tests; README and DEVELOPMENT.md of the three packages; ADR 0009 and ADR 0010 notes                                                                                                                                                                             |
 
-Each slice turns its probes above into native tests on both pinned servers. Each slice also confirms, or narrows with a recorded probe, the hypotheses it inherits. For the index slice, that is the long-unique rule in Decision 2. Once both slices are done, ADR 0019's second-consumer requirement is met, and PGA-08 can close when its other items are done.
+Each slice turns its probes above into native tests on both pinned servers. Each slice also confirms, or narrows with a recorded probe, the hypotheses it inherits. For the index slice, that is the long-unique rule in Decision 2. Once both slices are done, ADR 0020's second-consumer requirement is met, and PGA-08 can close when its other items are done.
 
 ## Consequences
 

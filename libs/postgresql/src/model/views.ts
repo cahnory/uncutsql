@@ -79,7 +79,7 @@ const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
 /**
- * The option of a materialized view (ADR 0019 Decision 6). `IF NOT EXISTS` and `WITH [NO] DATA`
+ * The option of a materialized view (ADR 0020 Decision 6). `IF NOT EXISTS` and `WITH [NO] DATA`
  * have no model value.
  */
 export const materializedOption = "postgresql:materialized";

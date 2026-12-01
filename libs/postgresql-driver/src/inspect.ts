@@ -446,7 +446,7 @@ interface TermRow {
 }
 
 /**
- * The built-in index access methods the dialect models (ADR 0019 Decision 2). An index of another
+ * The built-in index access methods the dialect models (ADR 0020 Decision 2). An index of another
  * method (one from an extension) is refused by name.
  */
 const indexMethods: ReadonlySet<unknown> = new Set([
@@ -461,7 +461,7 @@ const indexMethods: ReadonlySet<unknown> = new Set([
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
  * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), the
- * operator class of each term (written only when it is not the default, ADR 0019 Decision 3), the
+ * operator class of each term (written only when it is not the default, ADR 0020 Decision 3), the
  * `INCLUDE` list and the absence of storage parameters and `NULLS NOT DISTINCT` are read by
  * matching `pg_get_indexdef` against the text of each term and included column. The access method
  * is kept as `postgresql:method`, except btree, the default, which a parsed model never stores
@@ -600,7 +600,7 @@ const refuseUnsupported = (rows: Rows): void => {
       unsupported(kind, row["schema"], row["table"], row["name"]);
     }
   }
-  // ADR 0019 Decision 6: a materialized view has no indexes in the model yet.
+  // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
   const viewIndex = rows.indexes.find((row) => row["tableKind"] === "m");
   if (viewIndex !== undefined) {
     unsupported(

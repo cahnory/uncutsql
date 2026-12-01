@@ -662,7 +662,7 @@ const pairCase = async (
 };
 
 native(
-  "view characteristics: a characteristics-only change replaces the view (ADR 0020)",
+  "view characteristics: a characteristics-only change replaces the view (ADR 0021)",
   async () => {
     const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL);";
     const reader = "CREATE VIEW small AS SELECT id, qty FROM positive WHERE qty < 100";

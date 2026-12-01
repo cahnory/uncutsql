@@ -218,7 +218,7 @@ for (const fixture of schemas) {
 }
 
 native(
-  "USING HASH written to MySQL reads back as the BTREE of the model (ADR 0020, I1)",
+  "USING HASH written to MySQL reads back as the BTREE of the model (ADR 0021, I1)",
   async () => {
     // InnoDB builds a BTREE and keeps no type, which is why the grammar refuses USING HASH.
     const sql =
@@ -1183,7 +1183,7 @@ native(
 native(
   "view characteristics: replaced on change, introspected without drift, drift detected",
   async () => {
-    // ADR 0020 Decisions 4 and 5 (probes V2, V4).
+    // ADR 0021 Decisions 4 and 5 (probes V2, V4).
     const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL)";
     const view = (head: string, tail: string) =>
       `${table}; ${head} VIEW positive AS SELECT id, qty FROM items WHERE qty > 0${tail}`;

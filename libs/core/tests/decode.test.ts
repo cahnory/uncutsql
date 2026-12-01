@@ -59,7 +59,7 @@ test("non-JSON values and cycles cannot enter a serialized baseline", () => {
   }
 });
 
-// ADR 0019 Decision 2: an index carries an optional namespaced options map.
+// ADR 0020 Decision 2: an index carries an optional namespaced options map.
 const withIndexOptions = (options: unknown) => ({
   tables: [
     {
@@ -98,7 +98,7 @@ test("malformed index options fail at their path", () => {
   }
 });
 
-// ADR 0019 Decision 6: a view carries an optional namespaced options map.
+// ADR 0020 Decision 6: a view carries an optional namespaced options map.
 const withViewOptions = (options: unknown) => ({
   tables: [],
   views: [{ identity: { name: "v", schema: "s" }, name: "v", options, query: { select: 1 } }],

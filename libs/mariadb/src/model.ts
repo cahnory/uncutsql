@@ -108,7 +108,7 @@ const partBytes = (
 };
 
 /**
- * ADR 0020 Decision 2, confirmed by the PGA-08-11-b probes: MariaDB stores a `UNIQUE` key as
+ * ADR 0021 Decision 2, confirmed by the PGA-08-11-b probes: MariaDB stores a `UNIQUE` key as
  * `HASH` when a part is a TEXT or BLOB column without a prefix, or when its key bytes (characters
  * × the charset's most bytes, binary lengths, integer sizes) exceed 3072. A key whose bytes cannot
  * be told (an unresolved charset, a decimal or temporal part) is implied only by the first rule.

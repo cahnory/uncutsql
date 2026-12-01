@@ -223,7 +223,7 @@ const canonicalTable = (
   );
   const columns = table.columns.map((column) => canonicalColumn(column, pair, keyColumns));
   const byKey = new Map(columns.map((column) => [column.key, column]));
-  // ADR 0020 Decision 2: the type the server chooses for an index declared without one.
+  // ADR 0021 Decision 2: the type the server chooses for an index declared without one.
   const indexes = physical.indexes.map((index) => {
     const implied =
       indexTypeOf(index) === undefined
@@ -276,7 +276,7 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`,
  *   their `mysql:using` kept and, under a profile with `impliedIndexType`, the type the server
  *   chooses added to an index declared without one;
- * - views reduced to their identity, name and non-empty `options` (ADR 0020 Decision 5), with
+ * - views reduced to their identity, name and non-empty `options` (ADR 0021 Decision 5), with
  *   `query: null`.
  *
  * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,

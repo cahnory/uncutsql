@@ -1,4 +1,4 @@
-// ADR 0019 Decisions 1, 2 and 5: index options. PostgreSQL writes `postgresql:method` for a
+// ADR 0020 Decisions 1, 2 and 5: index options. PostgreSQL writes `postgresql:method` for a
 // non-default access method and refuses keys of other dialects, naming the index; method
 // capabilities are model diagnostics.
 import assert from "node:assert/strict";
@@ -147,7 +147,7 @@ test("combinations the access method forbids are model diagnostics", () => {
   );
 });
 
-// ADR 0019 Decision 3: operator classes.
+// ADR 0020 Decision 3: operator classes.
 
 const classes = `CREATE TABLE c (u uuid, v varchar(9), t text, b character(2), n integer,
   j jsonb, a integer[])`;
@@ -215,7 +215,7 @@ test("a written operator class is kept by fromDatabaseSchema and the canonical f
   }
 });
 
-// ADR 0019 Decision 4: INCLUDE.
+// ADR 0020 Decision 4: INCLUDE.
 
 test("INCLUDE is the postgresql:include option, in written order, kept by every form", () => {
   const sql = `CREATE TABLE t (a integer, b integer, "C" text);

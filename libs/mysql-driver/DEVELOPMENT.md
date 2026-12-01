@@ -170,13 +170,13 @@ than InnoDB, partitioned tables, triggers, procedures, functions, events, `FULLT
 indexes, invisible columns and indexes, `NOT ENFORCED` checks and a `COLUMN_TYPE` outside ADR
 0009's closed list (`tinyint(1)` reads as `boolean`; display widths and `zerofill` are refused).
 
-Index types (PGA-08-11-b, ADR 0020 Decision 2): `STATISTICS.INDEX_TYPE` `BTREE` gives no option.
+Index types (PGA-08-11-b, ADR 0021 Decision 2): `STATISTICS.INDEX_TYPE` `BTREE` gives no option.
 A type listed in the optional `MysqlIntrospection.indexTypes` (MariaDB's profile: `HASH`) gives
 `options: { "mysql:using": type }` on an index other than `PRIMARY`. Any other type is refused
 as `<TYPE> index`, and a primary key that is not `BTREE` as `<TYPE> primary key`. MySQL's
 profile lists none: InnoDB reports `BTREE` even for a written `USING HASH`.
 
-View characteristics (PGA-08-11-c, ADR 0020 Decision 5): the `views` statement reads
+View characteristics (PGA-08-11-c, ADR 0021 Decision 5): the `views` statement reads
 `VIEWS.SECURITY_TYPE` and `CHECK_OPTION`. `INVOKER` gives `mysql:sqlSecurity`, `CASCADED` and
 `LOCAL` give `mysql:checkOption`; `DEFINER` and `NONE` give nothing, and a view without options
 has none. MariaDB's profile inherits the statement. Breaking: `InspectionQuery` has `views`, so a

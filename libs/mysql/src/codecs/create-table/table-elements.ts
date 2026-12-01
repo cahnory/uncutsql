@@ -69,15 +69,15 @@ export type IndexTypeRule =
   | { readonly _tag: "Accepted" }
   | { readonly _tag: "Rejected"; readonly message: string };
 
-/** The index types of `USING`, each with its rule (ADR 0020 Decisions 1 and 2). */
+/** The index types of `USING`, each with its rule (ADR 0021 Decisions 1 and 2). */
 export type MysqlIndexTypes = Readonly<Record<IndexType, IndexTypeRule>>;
 
-/** MySQL's `USING HASH`: InnoDB builds a BTREE and keeps no type (ADR 0020 Decision 2). */
+/** MySQL's `USING HASH`: InnoDB builds a BTREE and keeps no type (ADR 0021 Decision 2). */
 export const hashIndexMessage = unsupported(
   "USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)",
 );
 
-/** A primary key is not a model index, so it has no index type to keep (ADR 0020 Decision 2). */
+/** A primary key is not a model index, so it has no index type to keep (ADR 0021 Decision 2). */
 export const hashPrimaryKeyMessage = unsupported(
   "PRIMARY KEY … USING HASH (the primary key has no index type in the model)",
 );

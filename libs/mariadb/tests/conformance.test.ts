@@ -559,7 +559,7 @@ test("MariaDB grammars are independent of each other and of MySQL's grammar", ()
       assert.equal(formatted, isolation.corpus.get(key), file);
       assert.deepEqual(run(writer.decode(formatted)), run(reader.decode(formatted)), file);
       // MySQL's grammar reads every corpus file but those with `USING HASH`, which it refuses
-      // (ADR 0020 Decision 2); it skips `/*m!` as a plain comment too.
+      // (ADR 0021 Decision 2); it skips `/*m!` as a plain comment too.
       assert.equal(
         Result.isSuccess(run(Effect.result(mysqlRule.decode(text)))),
         !/USING HASH/i.test(text),

@@ -22,7 +22,7 @@ import type { Query } from "./query/types.ts";
 
 /**
  * `CREATE VIEW [schema.]name [(column [, …])] AS query`, or `CREATE MATERIALIZED VIEW [IF NOT
- * EXISTS] [schema.]name [(column [, …])] AS query [WITH [NO] DATA]` (ADR 0019 Decision 6).
+ * EXISTS] [schema.]name [(column [, …])] AS query [WITH [NO] DATA]` (ADR 0020 Decision 6).
  * Optional fields are omitted when absent, never `undefined`, so the AST survives a JSON round
  * trip unchanged.
  */

@@ -123,7 +123,7 @@ test("index options compare by value, with an absent map equal to an empty one",
 });
 
 test("an existing SQLite model JSON without index options decodes and diffs unchanged", () => {
-  // `toDatabaseSchema` output of the SQLite dialect before ADR 0019, kept verbatim.
+  // `toDatabaseSchema` output of the SQLite dialect before ADR 0020, kept verbatim.
   const json =
     '{"tables":[{"identity":{"catalog":"main","name":"users"},"name":"users","indexes":[{"key":"users_email","name":"users_email","terms":[{"expression":{"kind":"ColumnReference","parts":["email"]}}],"unique":true,"where":{"kind":"BinaryExpression","left":{"kind":"ColumnReference","parts":["email"]},"operator":"!=","right":{"kind":"NumericLiteral","value":"1"}}}],"columns":[{"constraints":[{"kind":"PrimaryKey","properties":{}}],"dataType":"INTEGER","key":"id","name":"id"},{"constraints":[{"kind":"NotNull","properties":{}}],"dataType":"TEXT","key":"email","name":"email"}],"constraints":[],"options":{"sqlite:STRICT":true}}]}';
   const model = Effect.runSync(decodeDatabaseSchema(JSON.parse(json)));

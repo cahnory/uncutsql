@@ -32,7 +32,7 @@ import type { PostgresNames } from "./lexical.ts";
  * [ASC | DESC] [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function
  * call a `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
  * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term. `opclass` is a
- * built-in operator class (ADR 0019 Decision 3), qualified only by `pg_catalog`, as written.
+ * built-in operator class (ADR 0020 Decision 3), qualified only by `pg_catalog`, as written.
  */
 export interface IndexTerm {
   readonly collation?: string;
@@ -52,7 +52,7 @@ export interface OperatorClassName {
  * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
  * [INCLUDE ( column [, …] )] [WHERE predicate]`. The index name is unqualified: the index lives in
  * its table's schema. `method` is the folded access method name, present exactly when `USING` was
- * written (ADR 0019 Decision 1), so `USING btree` formats back as written. `include` holds the
+ * written (ADR 0020 Decision 1), so `USING btree` formats back as written. `include` holds the
  * included columns in written order, present exactly when `INCLUDE` was written (Decision 4).
  */
 export interface CreateIndex {
@@ -102,7 +102,7 @@ const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
 const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
 
 /**
- * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0019
+ * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0020
  * Decision 2). Methods from extensions (`hnsw`, `ivfflat`, `bloom`, …) wait for PGA-05.
  */
 export const indexMethods = ["brin", "btree", "gin", "gist", "hash", "spgist"] as const;
@@ -288,7 +288,7 @@ const decodeCollation = (
 /**
  * `[pg_catalog.]opclass` after a term. A class outside the built-in table (one from an extension),
  * a class qualified by another schema (a user-defined one) and class parameters `(…)` are
- * rejected with their name (ADR 0019 Decision 3).
+ * rejected with their name (ADR 0020 Decision 3).
  */
 const decodeOperatorClass = (
   names: PostgresNames,

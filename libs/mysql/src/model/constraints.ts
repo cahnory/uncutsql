@@ -123,7 +123,7 @@ export const foreignKeyModel = (
 
 /**
  * The model of an index with its resolved name. A written type other than `BTREE` is
- * `mysql:using` (ADR 0020 Decisions 1 and 2); `BTREE`, the default, has no model value.
+ * `mysql:using` (ADR 0021 Decisions 1 and 2); `BTREE`, the default, has no model value.
  */
 export const indexModel = (
   name: string,

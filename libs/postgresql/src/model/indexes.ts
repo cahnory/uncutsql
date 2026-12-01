@@ -37,7 +37,7 @@ const termColumn = (expression: Expression): string | undefined => {
 
 /**
  * Whether the written operator class of `term` is the one PostgreSQL picks without it, so that
- * the model omits it (ADR 0019 Decision 3). A column of unknown type keeps its class.
+ * the model omits it (ADR 0020 Decision 3). A column of unknown type keeps its class.
  */
 const defaultClass = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
   if (term.opclass === undefined) {
@@ -67,10 +67,10 @@ const termModel = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnType
   return properties;
 };
 
-/** The index option that holds a non-default access method (ADR 0019 Decision 2). */
+/** The index option that holds a non-default access method (ADR 0020 Decision 2). */
 export const methodOption = "postgresql:method";
 
-/** The index option that holds the `INCLUDE` columns in written order (ADR 0019 Decision 4). */
+/** The index option that holds the `INCLUDE` columns in written order (ADR 0020 Decision 4). */
 export const includeOption = "postgresql:include";
 
 /**

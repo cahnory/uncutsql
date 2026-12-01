@@ -1,4 +1,4 @@
-// ADR 0019 Decision 2: SQLite writes no index option, so it refuses any, naming the index.
+// ADR 0020 Decision 2: SQLite writes no index option, so it refuses any, naming the index.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

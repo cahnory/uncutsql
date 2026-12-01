@@ -1316,7 +1316,7 @@ export const lowerMigration = (
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
         operations.push({ _tag: "CreateView", definition: yield* viewSyntax(view, declared) });
-        // ADR 0019 Decision 6: created WITH DATA, so the query runs inside the transaction.
+        // ADR 0020 Decision 6: created WITH DATA, so the query runs inside the transaction.
         if (isMaterialized(view)) {
           const previous = viewDrops.includes(key) ? beforeViews.get(key) : undefined;
           const recreated = previous !== undefined && isMaterialized(previous);

@@ -86,7 +86,7 @@ test("CREATE VIEW [db.]name [(columns)] AS query", () => {
 });
 
 test("SQL SECURITY and WITH [CASCADED | LOCAL] CHECK OPTION are kept as written", () => {
-  // ADR 0020 Decision 4: keywords are case-insensitive and the written form is a fixed point.
+  // ADR 0021 Decision 4: keywords are case-insensitive and the written form is a fixed point.
   for (const [source, expected, security, checkOption] of [
     [
       "create sql security invoker view v as select a from t",

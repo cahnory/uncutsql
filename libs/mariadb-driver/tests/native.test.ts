@@ -623,7 +623,7 @@ native(
 native(
   "index types: a HASH change recreates, a rename keeps the type, nothing drifts",
   async () => {
-    // ADR 0020 Decisions 2 and 3 (probes I6, I9, I11): ub is HASH by the server's choice; the
+    // ADR 0021 Decisions 2 and 3 (probes I6, I9, I11): ub is HASH by the server's choice; the
     // unrelated ADD COLUMN of step 4 keeps both HASH keys.
     const base = "id INT PRIMARY KEY, x INT, body TEXT, UNIQUE KEY ub (body) USING HASH";
     const { files, models } = migrationFiles([
@@ -665,7 +665,7 @@ native(
 native(
   "view characteristics: replaced on change, introspected without drift, drift detected",
   async () => {
-    // ADR 0020 Decisions 4 and 5 (probes V2, V4).
+    // ADR 0021 Decisions 4 and 5 (probes V2, V4).
     const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL)";
     const view = (head: string, tail: string) =>
       `${table}; ${head} VIEW positive AS SELECT id, qty FROM items WHERE qty > 0${tail}`;

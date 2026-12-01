@@ -396,7 +396,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * are written in dependency order. An empty index list is none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
-  // ADR 0019: an absent index options map and `{}` are the same value.
+  // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
     return (indexes?.length
@@ -412,7 +412,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   };
   const viewsOf = (schema: DatabaseSchema) =>
     (schema.views ?? [])
-      // ADR 0019: an absent view options map and `{}` are the same value.
+      // ADR 0020: an absent view options map and `{}` are the same value.
       .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
   return (

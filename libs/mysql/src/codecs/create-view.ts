@@ -17,7 +17,7 @@ export interface ViewCheckOption {
 
 /**
  * `CREATE [SQL SECURITY {DEFINER | INVOKER}] VIEW [db.]name [(column [, …])] AS query
- * [WITH [CASCADED | LOCAL] CHECK OPTION]` (ADR 0020 Decision 4). Optional fields are omitted when
+ * [WITH [CASCADED | LOCAL] CHECK OPTION]` (ADR 0021 Decision 4). Optional fields are omitted when
  * absent, never `undefined`, so the AST survives a JSON round trip unchanged.
  */
 export interface CreateView {

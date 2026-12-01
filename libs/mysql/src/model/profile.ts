@@ -41,7 +41,7 @@ export type UsableKeyPart = (term: ColumnTerm) => boolean;
 
 /**
  * The index type the server gives an index declared without one, other than `BTREE`, or
- * `undefined` (ADR 0020 Decision 2, server-chosen HASH). `column` gives a column of the index's
+ * `undefined` (ADR 0021 Decision 2, server-chosen HASH). `column` gives a column of the index's
  * table by key, with its charset pair completed where the caller knows it.
  */
 export type ImpliedIndexType = (
@@ -58,7 +58,7 @@ export interface ModelProfile {
   /** The index type the server chooses for an index declared without `USING` (none on MySQL). */
   readonly impliedIndexType: ImpliedIndexType;
   /**
-   * The index types besides `BTREE` that the server keeps, modelled as `mysql:using` (ADR 0020
+   * The index types besides `BTREE` that the server keeps, modelled as `mysql:using` (ADR 0021
    * Decision 2): none on MySQL.
    */
   readonly indexTypes: readonly IndexType[];
@@ -66,7 +66,7 @@ export interface ModelProfile {
   readonly usableKeyPart: UsableKeyPart;
 }
 
-/** The model option of an index type other than `BTREE` (ADR 0020 Decision 2). */
+/** The model option of an index type other than `BTREE` (ADR 0021 Decision 2). */
 export const usingOption = "mysql:using";
 
 /** The `mysql:using` value of an index model, or `undefined`. */

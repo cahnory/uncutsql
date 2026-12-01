@@ -29,7 +29,7 @@ export interface DeclaredKey {
 
 /**
  * The terms of the keys that can cover a foreign key: a `HASH` index covers none, since the
- * server adds its own supporting index next to it (ADR 0020 Decision 2, probe I15).
+ * server adds its own supporting index next to it (ADR 0021 Decision 2, probe I15).
  */
 const coveringTerms = (indexes: readonly DatabaseIndex[]): readonly (readonly SchemaValue[])[] =>
   indexes.filter((index) => indexTypeOf(index) === undefined).map((index) => index.terms);
@@ -305,7 +305,7 @@ export const supportIndexes = (
 /**
  * Reports the index types a table's indexes use that the profile does not keep, and a `DESC` key
  * part in an index the server stores as `HASH`, written or chosen by the server: the server drops
- * the order, so the model would not read back (ADR 0020 Decision 2).
+ * the order, so the model would not read back (ADR 0021 Decision 2).
  */
 export const checkIndexTypes = (
   table: DatabaseTable,

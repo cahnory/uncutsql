@@ -1,4 +1,4 @@
-# ADR 0018 — PostgreSQL adoption priorities from the corpus report
+# ADR 0019 — PostgreSQL adoption priorities from the corpus report
 
 **Accepted (PGA-01-5, 2026-12-01).** This ADR turns the PGA-01 [corpus report](../postgresql-corpus-report.md) into the order of PGA-02 to PGA-10 of the [PostgreSQL adoption roadmap](../roadmaps/postgresql-adoption.md), decides where out-of-line constraints belong, and fixes how later milestones record the corpus acceptance rate. Figures are the report's at `7ca5ec5` unless marked as corpus inspection (a `rg` count over `apps/postgresql-corpus/corpus`). Statements about PostgreSQL behavior are hypotheses that the milestone implementing them confirms with native probes.
 

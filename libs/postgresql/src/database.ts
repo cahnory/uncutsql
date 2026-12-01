@@ -204,7 +204,7 @@ export const toDatabaseSchema = (
       const owner = tableKey(target);
       const ownerView = views.get(owner);
       if (ownerView !== undefined && isMaterialized(ownerView)) {
-        // ADR 0019 Decision 6: a materialized view has no indexes in the model yet.
+        // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
         report(
           identity,
           "UnsupportedMaterializedViewIndex",
@@ -427,12 +427,12 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * index list is the same as none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
-  // ADR 0019: an absent view options map and `{}` are the same value.
+  // ADR 0020: an absent view options map and `{}` are the same value.
   const comparableView = ({ options, ...view }: DatabaseView) =>
     (options === undefined || Object.keys(options).length === 0
       ? view
       : { ...view, options }) as unknown as SchemaValue;
-  // ADR 0019: an absent index options map and `{}` are the same value.
+  // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
     return (indexes?.length

@@ -1,4 +1,4 @@
-// ADR 0019 Decision 6: DuckDB writes no view option, so it refuses any, naming the view.
+// ADR 0020 Decision 6: DuckDB writes no view option, so it refuses any, naming the view.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

@@ -1,6 +1,6 @@
-# ADR 0019 — PostgreSQL index methods, operator classes, INCLUDE and materialized views in the model
+# ADR 0020 — PostgreSQL index methods, operator classes, INCLUDE and materialized views in the model
 
-**Accepted (PGA-08-1, 2026-12-01).** This ADR makes the model decisions that [ADR 0018](0018-postgresql-adoption-priorities.md) Decision 2 and its Consequences defer to PGA-08: `USING` access methods, operator classes, `INCLUDE` and materialized views. It also fixes their migrations, drift and implementation slices. Statements about PostgreSQL behavior are hypotheses. The slice that implements each one confirms it with native probes on the pinned PostgreSQL 18.7 server. Corpus counts come from the [corpus report](../postgresql-corpus-report.md) or from corpus inspection (an `rg` count over `apps/postgresql-corpus/corpus`).
+**Accepted (PGA-08-1, 2026-12-01).** This ADR makes the model decisions that [ADR 0019](0019-postgresql-adoption-priorities.md) Decision 2 and its Consequences defer to PGA-08: `USING` access methods, operator classes, `INCLUDE` and materialized views. It also fixes their migrations, drift and implementation slices. Statements about PostgreSQL behavior are hypotheses. The slice that implements each one confirms it with native probes on the pinned PostgreSQL 18.7 server. Corpus counts come from the [corpus report](../postgresql-corpus-report.md) or from corpus inspection (an `rg` count over `apps/postgresql-corpus/corpus`).
 
 ## Context
 
@@ -20,7 +20,7 @@
 - **AST.** `CreateIndex` gains an optional `method`: the folded access method name, present exactly when `USING` was written (`USING btree`, `USING GIN` → `gin`). Formatting writes `USING method` when it is present and nothing when it is absent. `format(parse(x))` stays a fixed point, and pg_dump files keep `USING btree`. `IF NOT EXISTS` sets the precedent: it is kept in the AST and has no model meaning (ADR 0003 Decision 3).
 - **Model.** `btree` is the default and is never stored. `USING btree` and no `USING` give the same `DatabaseIndex`, without the `postgresql:method` option of Decision 2. Live introspection also omits `btree`, so drift and `pg_get_indexdef` agree. `fromDatabaseSchema` writes no `USING` for a btree index, so extracted files have one deterministic spelling (invariant 7).
 - **Rejected: store `"btree"` in the model.** Every model would then need an explicit default, or the diff would have to equate absence with `btree`. Core would then know a PostgreSQL default.
-- **Rejected: drop `USING btree` from the AST.** Formatting would rewrite 557 corpus lines that it parsed, which is against ADR 0018 Decision 3 ("the formatter encodes the AST it parsed").
+- **Rejected: drop `USING btree` from the AST.** Formatting would rewrite 557 corpus lines that it parsed, which is against ADR 0019 Decision 3 ("the formatter encodes the AST it parsed").
 
 ## Decision 2 — Non-default access methods and the index options map
 
@@ -137,7 +137,7 @@ PGA-08 does not close before the first two are done.
 
 - Core gains two optional maps, `DatabaseIndex.options` and `DatabaseView.options`, with the contract of `DatabaseTable.options`. Existing models, snapshots and locks stay valid, and the lock format version does not change.
 - Every other dialect now refuses index and view options by name. SQLite's index writer gains a check that it lacks today.
-- `USING btree`, the most blocking form of the corpus, is accepted with no model change. Its slice should move the report the most. The forms behind it (operator classes, `INCLUDE`, extension methods) then become visible in the re-run report, as ADR 0018 Decision 2 expects.
+- `USING btree`, the most blocking form of the corpus, is accepted with no model change. Its slice should move the report the most. The forms behind it (operator classes, `INCLUDE`, extension methods) then become visible in the re-run report, as ADR 0019 Decision 2 expects.
 - `gin_trgm_ops`, `vector_cosine_ops`, `hnsw` and `enum_ops` stay rejected by name until PGA-05 and PGA-04. Indexes on materialized views, `NULLS NOT DISTINCT` and storage parameters stay rejected.
 - The PostgreSQL migration script format gains two leading keywords, a recorded breaking change for drivers that read scripts.
 - Migrations populate materialized views inside the transaction. On large tables, a create or recreate costs the time of the query, and the warning says so.

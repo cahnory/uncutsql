@@ -46,7 +46,7 @@ export const viewsFromDatabaseSchema = (
               ? Object.keys(options).sort()
               : ["(malformed)"];
           if (option !== undefined) {
-            // ADR 0019 Decision 6: an option SQLite cannot write is refused, never dropped.
+            // ADR 0020 Decision 6: an option SQLite cannot write is refused, never dropped.
             return yield* Effect.fail(
               new EncodeError({
                 message: `View ${identity.catalog}.${view.name} has option ${option}, which SQLite cannot write`,

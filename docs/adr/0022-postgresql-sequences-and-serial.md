@@ -1,4 +1,4 @@
-# ADR 0021 — PostgreSQL sequences, serial types, nextval defaults and OWNED BY in the model
+# ADR 0022 — PostgreSQL sequences, serial types, nextval defaults and OWNED BY in the model
 
 **Accepted (PGA-03-3, 2026-12-01).** This ADR decides how PGA-03 adds sequences: the core object kind, `CREATE SEQUENCE`, `ALTER SEQUENCE … OWNED BY`, `smallserial`/`serial`/`bigserial`, `nextval` defaults, migrations, introspection, code generation and the implementation slices. Statements marked P*n* come from the native probes on PostgreSQL 18.7 recorded in [Native probes](#native-probes). Others are hypotheses that the slice implementing them confirms natively.
 
@@ -12,7 +12,7 @@
 - **Current `nextval` behavior** (checked for this ADR). `CREATE TABLE t (id integer DEFAULT nextval('s'))` parses and maps without any `s` being declared: the default is an ordinary `FunctionCall`. `currval('s')` maps the same way. The semantic resolver treats such a default as not usable (`libs/postgresql/src/semantic/columns.ts:200-207`), so a `NOT NULL` column gets `conditional` omission, which the TypeScript mapper reports as an error. `nextval('s'::regclass)` fails to parse at `regclass`. This silent acceptance of an undeclared sequence is against invariant 2 and ADR 0003 Decision 3 ("`nextval` defaults that refer to undeclared sequences are out of scope").
 - **Out-of-line folding.** PGA-03-1 and PGA-03-2 added `ALTER TABLE [ONLY] … ADD [CONSTRAINT …]` and `… ALTER [COLUMN] … SET DEFAULT`, folded by `toDatabaseSchema` in document order (`libs/postgresql/src/codecs/alter-table.ts`, `libs/postgresql/src/database.ts:300-386`). The `ALTER TABLE` dispatch names rejected actions with the corpus classifier's keys.
 - **Migrations and driver.** [ADR 0004](0004-postgresql-migrations-and-driver.md) Decision 2, phase 9 says that identity columns replace standalone sequences, so no sequence operation exists. Identity sequences are not in the model (`ImplicitSequenceNameCollision`, Decision 1). The driver skips sequences with an internal (`deptype 'i'`) dependency on an identity column (`identityOwned`, `inspect.ts:34-39`), and refuses every other sequence as `sequence` (`inspect.ts:560-577`). The script format accepts `CREATE`/`DROP` of schemas, tables, views, materialized views and indexes (`libs/postgresql-driver/src/script.ts:175`).
-- **Corpus** ([ADR 0018](0018-postgresql-adoption-priorities.md) Decision 1, [record](../postgresql-adoption.md#pga-03-2--out-of-line-defaults)).
+- **Corpus** ([ADR 0019](0019-postgresql-adoption-priorities.md) Decision 1, [record](../postgresql-adoption.md#pga-03-2--out-of-line-defaults)).
   - `CREATE SEQUENCE`: 1 ddl and 4 pg_dump schemas, 113 occurrences.
   - `ALTER SEQUENCE … OWNED BY`: 3 pg_dump schemas, 99.
   - `bigserial` (4 ddl, 27) and `serial` (2 ddl, 64).
@@ -51,7 +51,7 @@ export interface DatabaseSchema {
 - **Identity.** A sequence uses `TableIdentity`, because in PostgreSQL sequences share the relation namespace with tables, views and indexes (P11). The dialect diagnoses collisions (`RelationNameCollision`), as it does for the other relations.
 - **Definition, not typed fields.** Defaults depend on the dialect, the type and the direction. PostgreSQL's descending default minimum is the type minimum (P7). MariaDB's defaults differ. Bounds exceed JavaScript's safe integers. Core therefore compares `definition` with `schemaValueEqual`, as for `DatabaseTrigger.definition`. Numbers are canonical decimal strings, as in the identity model. The PostgreSQL normalization is shared with identity columns, so an identity and a sequence with the same parameters have equal property values.
 - **Owner as a typed field.** Core needs it in two places: to validate that the owner exists, and to follow table and column renames in the diff (below). Same-schema ownership (P5) is a PostgreSQL rule. The dialect checks it, not core.
-- **Optional.** Absent and `[]` are the same value. Dialects omit the field when empty. Existing models, snapshots and locks do not change. `decodeDatabaseSchema` adds `sequences` with strict fields. The CLI lock keeps `formatVersion: 2`: an older CLI fails on the unknown field instead of misreading it, as in [ADR 0019](0019-postgresql-index-methods-and-materialized-views.md) Decision 2.
+- **Optional.** Absent and `[]` are the same value. Dialects omit the field when empty. Existing models, snapshots and locks do not change. `decodeDatabaseSchema` adds `sequences` with strict fields. The CLI lock keeps `formatVersion: 2`: an older CLI fails on the unknown field instead of misreading it, as in [ADR 0020](0020-postgresql-index-methods-and-materialized-views.md) Decision 2.
 - **Validation** (`validateDatabase`):
   - `DuplicateSequence`;
   - `UndeclaredNamespace` for the sequence and for its owner table, as for triggers;
@@ -88,7 +88,7 @@ They reuse the identity `sequenceOptions` codec, extended with `AS` and `OWNED B
 - **`IF NOT EXISTS`** follows `CREATE MATERIALIZED VIEW`: it is kept in the AST and has no model value. A second, different declaration gives `IgnoredIfNotExists`, because PostgreSQL silently keeps the first one (P7).
 - **Names.** `NameTooLong` and `RelationNameCollision` as for tables.
 
-**`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, folded as [ADR 0018](0018-postgresql-adoption-priorities.md) Decision 3 requires.
+**`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, folded as [ADR 0019](0019-postgresql-adoption-priorities.md) Decision 3 requires.
 
 - **Dispatch.** A statement member `ALTER_SEQUENCE` sits next to PGA-03-1's `ALTER_TABLE`. It reuses its `tokensAt`/`rejectAt` action naming, so every rejected action carries the corpus classifier's key:
   - `ALTER SEQUENCE … RESTART`, `… RENAME TO`, `… SET SCHEMA`, `… OWNER TO`;

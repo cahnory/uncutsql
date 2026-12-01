@@ -42,7 +42,7 @@ export interface AlterTableSetDefault {
 export type AlterTableStatementAction = AlterTableAddConstraint | AlterTableSetDefault;
 
 /**
- * `ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` (ADR 0018 Decision 3).
+ * `ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` (ADR 0019 Decision 3).
  * `only` is present exactly when `ONLY` was written, so formatting keeps it. Exactly one action.
  */
 export interface AlterTable {

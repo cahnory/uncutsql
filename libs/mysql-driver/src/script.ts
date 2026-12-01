@@ -265,7 +265,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "database" ||
         second === "view" ||
         (second === "table" && !copiesTable(tokens)) ||
-        // `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` (ADR 0020 Decision 4).
+        // `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` (ADR 0021 Decision 4).
         (second === "sql" &&
           wordAt(tokens, 2) === "security" &&
           ["definer", "invoker"].includes(wordAt(tokens, 3) ?? "") &&

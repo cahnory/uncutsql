@@ -268,7 +268,7 @@ native(
   },
 );
 
-// ADR 0018 Decision 3 hypothesis: ONLY changes nothing on a table without inheritance or partitions.
+// ADR 0019 Decision 3 hypothesis: ONLY changes nothing on a table without inheritance or partitions.
 native("ALTER TABLE ONLY and ALTER TABLE give equal catalogs on a plain table", async () => {
   const table = "CREATE TABLE t (a integer NOT NULL, b integer); CREATE TABLE u (a integer);";
   const constraints = [
@@ -369,7 +369,7 @@ for (const file of valid) {
   });
 }
 
-native("the index access methods and their capabilities match pg_am (ADR 0019)", async () => {
+native("the index access methods and their capabilities match pg_am (ADR 0020)", async () => {
   const rows = await server.withDatabase(async (client) => {
     await client.query("CREATE TABLE t (a integer); CREATE INDEX i ON t (a)");
     const definition = (
@@ -398,7 +398,7 @@ native("the index access methods and their capabilities match pg_am (ADR 0019)",
   );
 });
 
-native("the built-in operator classes match pg_opclass (ADR 0019 Decision 3)", async () => {
+native("the built-in operator classes match pg_opclass (ADR 0020 Decision 3)", async () => {
   const rows = await server.withDatabase(
     async (client) =>
       (

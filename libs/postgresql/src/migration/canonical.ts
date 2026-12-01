@@ -314,7 +314,7 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
 
 const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({
   ...index,
-  // ADR 0019 Decision 4: the INCLUDE columns are renamed with the table's columns.
+  // ADR 0020 Decision 4: the INCLUDE columns are renamed with the table's columns.
   ...(index.options?.[includeOption] === undefined
     ? {}
     : {
@@ -385,7 +385,7 @@ export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
 
 /**
  * Whether two indexes have the same definition, whatever their names. Options take part, an
- * absent map being `{}` (ADR 0019 Decision 5), so a change of access method is not a rename.
+ * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename.
  */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
@@ -586,7 +586,7 @@ const canonicalTable = (
   };
 };
 
-// The kind stays, so drift sees a change between plain and materialized (ADR 0019 Decision 6).
+// The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
