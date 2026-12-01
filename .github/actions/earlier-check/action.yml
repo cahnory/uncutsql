@@ -1,0 +1,119 @@
+name: Earlier check
+description: >
+  Looks for an earlier run in which the same check passed on the same sources in the same
+  environment, so the check can be skipped. Its outputs also name the record to upload after the
+  check passes, for later runs to find.
+
+# A record is an artifact named check-<tree hash>-<environment hash>:
+# - the tree hash identifies the checked sources, byte for byte: the code, the lockfile, the
+#   workflows and this action, the pinned test servers (their downloaders hold the SHA-256 of each
+#   archive). A merge commit keeps the tree of the pull request's merge ref it was checked as when
+#   main did not move in between, and the release pull request's tree is the one Release publishes.
+# - the environment hash covers what the outcome can depend on outside the tree: the check command,
+#   the runner image, Node and pnpm, the system libraries the native tests load, and the
+#   UNCUTSQL_* variables the tests read.
+# Records expire with their artifact (retention-days at the upload), so storage stays bounded:
+# one small file per checked state. Artifacts are looked up repository-wide by name, unlike caches,
+# which a branch cannot read from another branch.
+
+inputs:
+  command:
+    description: The check command. Part of the environment hash.
+    required: true
+  force:
+    description: "'true' to run the check even if an earlier run passed it."
+    default: "false"
+  token:
+    description: A token that can read the repository's Actions artifacts (actions read).
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "'true' when an earlier run passed this check on the same sources and environment."
+    value: ${{ steps.look.outputs.skip }}
+  key:
+    description: The record to upload once the check passes; empty when there is nothing to record.
+    value: ${{ steps.look.outputs.key }}
+  path:
+    description: The file to upload as the record.
+    value: ${{ steps.look.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - id: look
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        FORCE: ${{ inputs.force }}
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY_ID: ${{ github.repository_id }}
+      run: |
+        set -euo pipefail
+        record="$RUNNER_TEMP/check-record/record.txt"
+        mkdir -p "$(dirname "$record")"
+
+        # Sources: the checked-out tree, which must be what is on disk. A step that changed a tracked
+        # file or left an untracked one would make the tree hash lie: check without recording.
+        tree="$(git rev-parse 'HEAD^{tree}')"
+        changes="$(git status --porcelain)"
+
+        # Environment: everything outside the tree the outcome may depend on.
+        uncutsql_variables="$(env | grep '^UNCUTSQL_' | LC_ALL=C sort || true)"
+        environment="$(
+          echo "command: $COMMAND"
+          echo "runner: $RUNNER_OS $RUNNER_ARCH ${ImageOS:-unknown-image} ${ImageVersion:-unknown-version}"
+          echo "node: $(node --version)"
+          echo "pnpm: $(pnpm --version)"
+          dpkg-query --show --showformat='library: ${Package} ${Version}\n' libaio1t64 libnuma1
+          # Hashed: a variable may hold a secret, such as a remote D1 token.
+          echo "UNCUTSQL_* variables: $(printf '%s' "$uncutsql_variables" | sha256sum | cut -c1-16)"
+        )"
+        key="check-$tree-$(printf '%s' "$environment" | sha256sum | cut -c1-16)"
+        {
+          echo "key: $key"
+          echo "tree: $tree"
+          echo "$environment"
+          echo "checked in: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "commit: $GITHUB_SHA ($GITHUB_EVENT_NAME on $GITHUB_REF)"
+        } > "$record"
+        echo "path=$record" >> "$GITHUB_OUTPUT"
+        echo "::group::Sources and environment"
+        cat "$record"
+        echo "::endgroup::"
+
+        check() {
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "key=$2" >> "$GITHUB_OUTPUT"
+          echo "$1"
+          echo "$1" >> "$GITHUB_STEP_SUMMARY"
+        }
+
+        if [ -n "$changes" ]; then
+          echo "::warning::The working tree differs from the commit, so the check runs and is not recorded:%0A${changes//$'\n'/%0A}"
+          check "Check runs: the working tree differs from the commit." ""
+          exit 0
+        fi
+        if [ "$FORCE" = "true" ]; then
+          check "Check runs: forced." "$key"
+          exit 0
+        fi
+        if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+          check "Check runs: this is a re-run (attempt $GITHUB_RUN_ATTEMPT)." "$key"
+          exit 0
+        fi
+
+        # Only records uploaded by runs of this repository count, not by pull requests from forks:
+        # their workflow is theirs to change, and could upload a record without checking anything.
+        earlier_run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+          -f name="$key" -f per_page=100 \
+          --jq '[.artifacts[] | select(.expired == false and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID)] | first | .workflow_run.id // empty')"
+        if [ -z "$earlier_run" ]; then
+          check "Check runs: no earlier run passed it on these sources in this environment." "$key"
+          exit 0
+        fi
+        echo "skip=true" >> "$GITHUB_OUTPUT"
+        echo "key=" >> "$GITHUB_OUTPUT"
+        message="Check skipped: run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$earlier_run passed it on the same sources (tree $tree) in the same environment. Re-run this job to check anyway."
+        echo "::notice::$message"
+        echo "$message" >> "$GITHUB_STEP_SUMMARY"

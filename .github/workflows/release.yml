@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 30
     environment: release
     permissions:
+      # Find the records of earlier passing checks (artifacts).
+      actions: read
       contents: write
       id-token: write
     steps:
@@ -47,7 +49,16 @@ jobs:
           sudo apt-get install -y -qq libaio1t64 libnuma1
           sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
 
+      # The merged release pull request usually has the tree its CI run already checked: the check
+      # is then skipped (.github/actions/earlier-check). Re-running the job checks anyway.
+      - name: Look for an earlier passing check
+        id: earlier
+        uses: ./.github/actions/earlier-check
+        with:
+          command: pnpm check
+
       - name: Cache the native test servers
+        if: steps.earlier.outputs.skip != 'true'
         uses: actions/cache@v6
         with:
           path: |
@@ -56,7 +67,16 @@ jobs:
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
       - name: Check (format, lint, tests, types)
+        if: steps.earlier.outputs.skip != 'true'
         run: pnpm check
+
+      - name: Record the passing check
+        if: steps.earlier.outputs.key != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.key }}
+          path: ${{ steps.earlier.outputs.path }}
+          retention-days: 30
 
       - name: Publish to npm and the extension registries, tag and create the GitHub releases
         run: |

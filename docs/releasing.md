@@ -8,6 +8,12 @@ Releases go through [Changesets](https://github.com/changesets/changesets) and t
 | [Prepare release](../.github/workflows/prepare-release.yml) | By hand: Actions → Prepare release → Run workflow                                             | Applies the pending changesets (version bumps, changelogs), opens or updates the **Release packages** pull request with the npm steps it needs at the top, and runs CI on it; does nothing without changesets |
 | [Release](../.github/workflows/release.yml)                 | When a push to `main` changes a package's `CHANGELOG.md` (a merged release PR)                | Checks, builds, publishes the new versions to npm and the extension's to its registries, pushes their tags and creates their GitHub releases                                                                  |
 
+### Checks are not repeated
+
+CI and Release skip `pnpm check` when an earlier run already passed it on the same sources in the same environment. This is the usual case when a pull request is merged into an unchanged `main`, and for a merged release pull request. The sources are identified by the commit's tree hash, so a merge commit that leaves the files unchanged matches. The environment covers the check command, the runner image, Node, pnpm, the system libraries of the native tests and the `UNCUTSQL_*` variables. Each passing check leaves a small artifact named `check-<tree>-<environment>` that later runs look up. It expires after 30 days, and only runs of this repository count, not pull requests from forks. The build and the publication always run.
+
+To check anyway, re-run the job: a re-run never skips. CI started by hand (Actions → CI → Run workflow) also has a **force-check** option. The logic is in [.github/actions/earlier-check](../.github/actions/earlier-check/action.yml), and the run's summary says why the check ran or which run it reused.
+
 ## Recording a change
 
 A pull request that changes what users of a published package see adds a changeset: `pnpm changeset`, pick the packages and the bump, and write the entry for users (what changed and what to do), not the implementation steps. Internal changes (refactors, tests, tooling, docs for maintainers) need none. A task that delivers part of a milestone can leave the changeset to the task that closes it.
