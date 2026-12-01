@@ -56,7 +56,7 @@ ED-05 is optional and not a prerequisite of ED-06. The release can ship without 
 
 ### ED-02 — Hover
 
-Done: `declarationAt` in `@uncutsql/core`, and a hover provider in `apps/vscode` checked on both fixtures.
+Done: `declarationAt` in `@uncutsql/core`; hover provider in `apps/vscode`, checked on both fixtures.
 
 - [x] Hovering a foreign key reference (table or column) shows each target declaration: its path relative to the workspace folder, its line, and the declaration's source line (for example `id integer PRIMARY KEY`).
 - [x] Hovering a table or column declaration shows how many foreign key references in the project point to it.
