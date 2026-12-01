@@ -2162,3 +2162,17 @@ Slice 4, part 2, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), closin
 **Checks.** `node --test tests/*.test.ts` in `libs/duckdb`: 405 tests, all passing. `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb` (src and tests): 53,679 instantiations, 36,085 types, 0.89 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 134 instantiations over DIA-14-18 (53,545).
+
+### DIA-14-20: driver scaffold, target, locking and the script protocol
+
+Slice 5 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md). `libs/duckdb-driver` exists, with `@duckdb/node-api` `2.0.1-r.1` as a runtime dependency and the `duckdb-driver: [conformance, core, duckdb]` boundary edge. Its entry point exports `parseTarget`, `splitScript`, `checkScript` and `DuckdbExecutionError`; the executor comes with later slices.
+
+- **Target.** `parseTarget` refuses `:memory:`, empty targets and `scheme:` prefixes other than a drive letter, and returns the real path (of the directory for a missing file).
+- **Opening.** `DuckDBInstance.create` with the four instance options, read back from `duckdb_settings()` with the `enable_legacy_parser` and `version()` checks. Only a lock conflict is retried (every 50 ms, up to 5 s). A per-path promise queue serializes operations in one process.
+- **Script.** The scanner and checks of Decision 3, with errors naming the statement number and an 80-character excerpt.
+- **Harness.** `libs/duckdb/tests/native/engine.ts` gains `target(directory)` and `withTarget(body)`.
+- **Native.** The settings read back as set and `version()` is `v2.0.1`. A child process's lock fails a 200 ms retry with the ADR message and the engine's PID message, and the default retry succeeds once the child releases the file. A read-only open is refused while another process writes. Two serialized operations on one path run in order, and the second sees the first's table.
+
+**Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 28 tests passing; 5 skipped under `UNCUTSQL_DUCKDB=off`. The boundary script, `oxlint` and `oxfmt` pass on the changed files, and `tsdown` builds the package.
+
+**Type cost.** `libs/duckdb-driver`: 11,641 instantiations, 7,428 types, 0.22 s check time. `libs/duckdb`: 53,698 instantiations (+19, the harness helpers).

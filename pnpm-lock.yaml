@@ -358,6 +358,28 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/duckdb-driver:
+    dependencies:
+      '@duckdb/node-api':
+        specifier: 2.0.1-r.1
+        version: 2.0.1-r.1
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/duckdb':
+        specifier: workspace:*
+        version: link:../duckdb
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../conformance
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/generator-effect:
     dependencies:
       '@uncutsql/core':

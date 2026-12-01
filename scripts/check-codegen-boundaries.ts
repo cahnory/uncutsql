@@ -10,6 +10,7 @@ const boundaries = {
   conformance: ["codec", "core"],
   core: [],
   duckdb: ["codec", "conformance", "core"],
+  "duckdb-driver": ["conformance", "core", "duckdb"],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
   // The conformance edges are test-only, checked below.

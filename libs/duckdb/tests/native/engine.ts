@@ -2,6 +2,10 @@
 // opens its own in-memory instance with extension autoloading and autoinstalling disabled, and
 // closes it afterward, so two checks never share an instance. There is no server, port or URL
 // mode. `src/` never imports this file or `@duckdb/node-api`.
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 /** `version()` of the pinned engine. Change it together with the `@duckdb/node-api` pin. */
@@ -93,6 +97,22 @@ export const withInstance = async <A>(
     }
   } finally {
     instance.closeSync();
+  }
+};
+
+/** The database file a driver test uses in `directory`. */
+export const target = (directory: string): string => join(directory, "target.duckdb");
+
+/**
+ * Runs `body` with `target(directory)` of a fresh directory under the system temporary directory,
+ * then removes the directory. The directory is a real path, as DuckDB reports paths resolved.
+ */
+export const withTarget = async <A>(body: (path: string) => Promise<A>): Promise<A> => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "uncutsql-duckdb-target-")));
+  try {
+    return await body(target(directory));
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
   }
 };
 
