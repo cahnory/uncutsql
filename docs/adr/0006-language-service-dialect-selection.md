@@ -1,6 +1,6 @@
 # ADR 0006 — Language service contract and dialect selection in the VS Code extension
 
-**Accepted (DIA-09-1, 2026-11-30).** This ADR records the design decisions that DIA-09 needs before implementation starts. The [multi-dialect roadmap](../roadmaps/dialects.md#dia-09--language-service-selects-the-dialect) tracks implementation status. The decisions are based on the source at `8775d07`, the [integration-boundary audit](../dialects-audit.md#5-language-service-and-vs-code-extension) and [ADR 0003](0003-postgresql-schema-subset.md), which assigns `./language-service` to DIA-09 (`docs/adr/0003-postgresql-schema-subset.md:32`). Paths are relative to the repository root.
+**Accepted (DIA-09-1, 2026-11-30).** This ADR records the design decisions that DIA-09 needs before implementation starts. The [multi-dialect roadmap](../roadmaps/dialects.md#dia-09--language-service-selects-the-dialect) tracks implementation status. The decisions are based on the source at `8775d07`, the [integration-boundary audit](../dialects-audit.md#5-language-service-and-vs-code-extension) and [ADR 0003](0003-postgresql-schema-subset.md), which assigns `./language-service` to DIA-09 (`docs/adr/0003-postgresql-schema-subset.md:32`). Paths are relative to the repository root. [ADR 0018](0018-language-service-rename.md) extends the contract with optional rename support.
 
 ## Context
 

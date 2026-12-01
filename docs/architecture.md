@@ -13,6 +13,7 @@ Decisions that span several packages are recorded as standalone ADRs:
 - [ADR 0009 — MySQL schema subset](adr/0009-mysql-schema-subset.md)
 - [ADR 0012 — MariaDB as a composed MySQL-family target](adr/0012-mariadb-target.md)
 - [ADR 0013 — DuckDB schema subset](adr/0013-duckdb-schema-subset.md)
+- [ADR 0018 — Safe rename in the language service contract](adr/0018-language-service-rename.md)
 
 ## What carries forward
 
@@ -513,7 +514,8 @@ a `languageService` that parses its own SQL and folds names into those keys. The
 extension loads the service from the project's configured `dialect`, with the bundled SQLite
 service as the default when no dialect is configured. The contract, the loading rules and the
 PostgreSQL service are recorded in
-[ADR 0006](adr/0006-language-service-dialect-selection.md).
+[ADR 0006](adr/0006-language-service-dialect-selection.md); the optional rename additions in
+[ADR 0018](adr/0018-language-service-rename.md).
 
 The MySQL 8.4 subset (`libs/mysql`) follows [ADR 0009](adr/0009-mysql-schema-subset.md): its own
 lexer, databases as namespaces of the shared model, and charsets and collations in the existing

@@ -19,14 +19,14 @@ Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, refer
 
 ## Milestones
 
-| ID    | Owner                         | Depends on          | Deliverable                 | Relative effort | Status  |
-| ----- | ----------------------------- | ------------------- | --------------------------- | --------------- | ------- |
-| ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done |
-| ED-02 | VS Code                       | ED-01               | Hover                       | Low             | ✅ Done |
-| ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | ✅ Done |
-| ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | ✅ Done |
-| ED-05 | VS Code / SQLite / PostgreSQL | ED-04               | Safe rename                 | Medium          | Pending |
-| ED-06 | VS Code                       | ED-02, ED-03, ED-04 | Release                     | Low             | ✅ Done |
+| ID    | Owner                         | Depends on          | Deliverable                 | Relative effort | Status         |
+| ----- | ----------------------------- | ------------------- | --------------------------- | --------------- | -------------- |
+| ED-01 | VS Code                       | —                   | Project index               | Low–medium      | ✅ Done        |
+| ED-02 | VS Code                       | ED-01               | Hover                       | Low             | ✅ Done        |
+| ED-03 | VS Code                       | ED-01               | Project diagnostics         | Low–medium      | ✅ Done        |
+| ED-04 | VS Code                       | ED-01               | Find foreign key references | Low             | ✅ Done        |
+| ED-05 | VS Code / SQLite / PostgreSQL | ED-04               | Safe rename                 | Medium          | 🟡 In progress |
+| ED-06 | VS Code                       | ED-02, ED-03, ED-04 | Release                     | Low             | ✅ Done        |
 
 ```mermaid
 flowchart TD
@@ -40,6 +40,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E6 done
+    class E5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -85,6 +86,8 @@ Done: `referencesTo` in `@uncutsql/core`, reference provider in `apps/vscode`.
 **Acceptance:** extension-host checks on a table and a column referenced from two files.
 
 ### ED-05 — Safe rename (optional)
+
+Design: [ADR 0018](../adr/0018-language-service-rename.md). New sites go in a separate optional `occurrences` array, so ED-02 to ED-04 stay foreign-key-only; the services validate and quote new names and report unresolved identifier tokens for refusal.
 
 - [ ] Extend the SQLite and PostgreSQL language services to report references in table-level `PRIMARY KEY` and `UNIQUE` column lists, local `FOREIGN KEY (…)` columns and `CREATE INDEX … ON table (…)` columns. Other dialects keep the contract unchanged.
 - [ ] Add rename for tables and columns: `prepareRename` validates the position, and the edit covers every declaration and reference in the project, quoting the new name when the dialect requires it.
