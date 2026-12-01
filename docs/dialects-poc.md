@@ -2544,3 +2544,20 @@ Within the slice budget (+2,500 instantiations, +10 % check time). No "excessive
   No divergence: no accepted parser input uses a form SQLite added after 3.45.1, so `expectedDivergences` is empty and no Decision 3 refusal was added. The reverse check found an over-refusal: `RAISE(FAIL,"err")` (`previous/raise-function/edge`) runs on libSQL, whose 3.45.1 grammar reads `RAISE(action, nm)` with a string or a name token as the message. The `RaiseExpression` refusal now also accepts a one-part `ColumnReference` and a `KeywordLiteral` (`CURRENT_TIME`, `TRUE`, which libSQL also runs), through the same `primaryExpressions` hook; ADR 0017 Decision 3's "must be a string literal" row is read as "a string or a name". Known limit kept: `RAISE(ABORT, ('x'))` is read (parentheses are not in the AST) though libSQL refuses that text; the formatter writes `RAISE(ABORT, 'x')`.
 
 **Type cost.** `libs/libsql` (src and tests): 71,144 instantiations (+1,300), 31,643 types, check time 0.65 s.
+
+### DIA-13-5: model, lowering, semantics and dialect record
+
+[ADR 0017](adr-0017-libsql-target.md) slice 3 (Decision 4).
+
+- `libs/sqlite`: `sqliteModel(profile?)` with `grammar` and `tableOptions` (option word → model key), replacing the `STRICT`/`WITHOUT ROWID` lists of `database.ts`; `sqliteLowering` takes `model` and `grammar` besides the script fields, replacing the codec imports of `migration.ts` and `rebuild.ts` (`src/profile-codecs.ts`). The lowering reads both models through `model.fromDatabaseSchema`, split by kind. `indexesFromDatabaseSchema`, `viewsFromDatabaseSchema` and `triggersFromDatabaseSchema` take the codec as an optional parameter. The default instances are the exports; the 1,107 existing SQLite tests pass unchanged, and `tests/profiles.test.ts` (6 tests) proves each field with a made-up `FOO BAR` option. D1's isolation tests pass.
+- `@uncutsql/libsql`: the model, libSQL diagnostics (9 codes), lowering, semantic wrapper and `dialect` record ([development notes](../libs/libsql/DEVELOPMENT.md#model-lowering-and-semantics)). `modelConformance` passes over SQLite's 12 schemas and 2 libSQL fixtures. The native lowering tests pass on libsql 0.5.29: `RANDOM ROWID` added and removed with explicit rowids preserved, and a vector-indexed table rebuilt with `vector_top_k` answering.
+- A probe run found that `libsql_vector_idx()` without arguments crashes the pinned engine (exit 139); `VectorIndexColumn` refuses it statically.
+
+**Type cost** (`tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run each):
+
+| Package       | Instantiations before |   After |  Delta | Types before → after | Check time      |
+| ------------- | --------------------: | ------: | -----: | -------------------- | --------------- |
+| `libs/sqlite` |                99,557 | 100,662 | +1,105 | 50,010 → 50,414      | 1.02 s → 1.00 s |
+| `libs/libsql` |                71,144 |  73,911 | +2,767 | 31,643 → 33,136      | 0.63 s → 0.76 s |
+
+`libs/sqlite` stays within the +2,500 slice budget. `libs/libsql` grows by 2,767, mostly from its five new test files and their imports of `@uncutsql/conformance` and core; a src-only measurement was not taken (a temporary tsconfig outside the package does not resolve `@types/node`).

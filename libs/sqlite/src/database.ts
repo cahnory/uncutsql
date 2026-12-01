@@ -4,16 +4,59 @@ import { EncodeError } from "@uncutsql/codec";
 import { SchemaDiffError, validateDatabase } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
-import { createIndex } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
-import { createTable } from "./create-table.ts";
-import type { CreateTable } from "./create-table.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { CreateView } from "./codecs/create-view.ts";
+import type { Expression } from "./codecs/expression/types.ts";
+import type { TableDefinition } from "./codecs/table-definition.ts";
+import type { TableOption } from "./codecs/table-options.ts";
+import type { CreateTable, CreateTableStatement } from "./create-table.ts";
+import { grammar as defaultGrammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema, indexModel } from "./indexes.ts";
+import { codecsOf } from "./profile-codecs.ts";
+import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
 import { triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
 import { viewsFromDatabaseSchema } from "./views.ts";
+
+/**
+ * The fields of `sqliteModel` (ADR 0017 Decision 4). `tableOptions` maps each option word of
+ * the grammar to its key in the model's table options; every word must be mapped.
+ */
+export interface SqliteModelProfile<Option extends string = TableOption> {
+  readonly grammar: SqliteProfileGrammar<Option>;
+  readonly tableOptions: { readonly [Word in Option]: string };
+}
+
+/** The schema statements of a model whose grammar has the option words `Option`. */
+export type SqliteModelStatement<Option extends string = TableOption> = Statement<
+  CreateTableStatement<TableDefinition, Expression, Option>
+>;
+
+/** The statements that `fromDatabaseSchema` returns: tables, indexes, views, then triggers. */
+export type SqliteModelObject<Option extends string = TableOption> =
+  | CreateTable<TableDefinition, Option>
+  | CreateIndex
+  | CreateView
+  | CreateTrigger;
+
+/** A model: the database model of statements, and back (ADR 0017 Decision 4). */
+export interface SqliteModel<Option extends string = TableOption> {
+  /** Materializes a supported model, including a JSON-restored baseline, as statements. */
+  readonly fromDatabaseSchema: (
+    database: DatabaseSchema,
+  ) => Effect.Effect<SqliteModelObject<Option>[], SchemaDiffError | EncodeError>;
+  /** Resolves identifiers, placement and vendor options; core receives normalized keys. */
+  readonly toDatabaseSchema: (
+    statements: readonly SqliteModelStatement<Option>[],
+    side?: DiffDiagnostic["side"],
+  ) => Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError>;
+}
+
+/** Option words by model key, of a complete profile. */
+type OptionKeys = Readonly<Record<string, string>>;
 
 /** Structural semantic values, not source text or a parser AST. */
 const constraint = (value: { readonly _tag: string }): Constraint => ({
@@ -26,10 +69,12 @@ const constraint = (value: { readonly _tag: string }): Constraint => ({
 });
 
 /** SQLite resolves identifiers, placement and vendor options; core receives normalized keys. */
-export const toDatabaseSchema = (
+const toDatabaseSchemaOf = (
+  codecs: ProfileCodecs,
+  tableOptions: OptionKeys,
   statements: readonly Statement[],
   side: DiffDiagnostic["side"] = "after",
-) =>
+): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
     const unsupported = statements.filter((statement) => statement._tag === "CreateTableAs");
     if (unsupported.length) {
@@ -134,9 +179,11 @@ export const toDatabaseSchema = (
           })),
           constraints: table.tableConstraints.map(constraint),
           options: Object.fromEntries(
-            (["STRICT", "WITHOUT ROWID"] as const)
-              .filter((option) => table.options?.includes(option))
-              .map((option) => [`sqlite:${option}`, true]),
+            Object.entries(tableOptions)
+              .filter(([option]) =>
+                (table.options as readonly string[] | undefined)?.includes(option),
+              )
+              .map(([, key]) => [key, true]),
           ),
         };
       }),
@@ -161,14 +208,14 @@ export const toDatabaseSchema = (
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    yield* Effect.forEach(tables, createTable.encode, { discard: true });
+    yield* Effect.forEach(tables, codecs.createTable.encode, { discard: true });
     yield* Effect.forEach(
       statements.filter((statement) => statement._tag === "CreateIndex"),
-      createIndex.encode,
+      codecs.createIndex.encode,
       { discard: true },
     );
-    yield* viewsFromDatabaseSchema(database);
-    yield* triggersFromDatabaseSchema(database);
+    yield* viewsFromDatabaseSchema(database, codecs.createView);
+    yield* triggersFromDatabaseSchema(database, codecs.createTrigger);
     return database;
   });
 
@@ -180,10 +227,13 @@ const syntaxConstraint = (value: Constraint) => ({
 });
 
 /** Materialize SQLite-supported semantic models, including a JSON-restored baseline. */
-export const tablesFromDatabaseSchema = (
+const tablesFromDatabaseSchema = (
+  codecs: ProfileCodecs,
+  tableOptions: OptionKeys,
   database: DatabaseSchema,
 ): Effect.Effect<readonly CreateTable[], SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
+    const keys = Object.values(tableOptions);
     if (database.namespaces?.length) {
       return yield* Effect.fail(
         new EncodeError({ message: "Database model declares namespaces unsupported by SQLite" }),
@@ -201,8 +251,7 @@ export const tablesFromDatabaseSchema = (
           table.identity.name !== foldIdentifier(table.name) ||
           table.columns.some((column) => column.key !== foldIdentifier(column.name)) ||
           Object.entries(table.options).some(
-            ([key, value]) =>
-              !["sqlite:STRICT", "sqlite:WITHOUT ROWID"].includes(key) || value !== true,
+            ([key, value]) => !keys.includes(key) || value !== true,
           ) ||
           table.columns.some(
             (column) => column.dataType !== null && typeof column.dataType !== "string",
@@ -231,13 +280,13 @@ export const tablesFromDatabaseSchema = (
           temporary: false,
           ...(Object.keys(table.options).length
             ? {
-                options: (["STRICT", "WITHOUT ROWID"] as const).filter(
-                  (option) => table.options[`sqlite:${option}`],
-                ),
+                options: Object.entries(tableOptions)
+                  .filter(([, key]) => table.options[key])
+                  .map(([option]) => option),
               }
             : {}),
         } as unknown as CreateTable;
-        const encoded = yield* createTable.encode(ast).pipe(
+        const encoded = yield* codecs.createTable.encode(ast).pipe(
           Effect.catchDefect(() =>
             Effect.fail(
               new EncodeError({
@@ -246,21 +295,77 @@ export const tablesFromDatabaseSchema = (
             ),
           ),
         );
-        return yield* createTable
+        return yield* codecs.createTable
           .decode(encoded)
           .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
       }),
     );
   });
 
-export const fromDatabaseSchema = (database: DatabaseSchema) =>
+const fromDatabaseSchemaOf = (
+  codecs: ProfileCodecs,
+  tableOptions: OptionKeys,
+  database: DatabaseSchema,
+): Effect.Effect<SqliteModelObject[], SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
-    const tables = yield* tablesFromDatabaseSchema(database);
-    const indexes = yield* indexesFromDatabaseSchema(database);
+    const tables = yield* tablesFromDatabaseSchema(codecs, tableOptions, database);
+    const indexes = yield* indexesFromDatabaseSchema(database, codecs.createIndex);
     return [
       ...tables,
       ...indexes,
-      ...(yield* viewsFromDatabaseSchema(database)),
-      ...(yield* triggersFromDatabaseSchema(database)),
+      ...(yield* viewsFromDatabaseSchema(database, codecs.createView)),
+      ...(yield* triggersFromDatabaseSchema(database, codecs.createTrigger)),
     ];
   });
+
+/** The default fields: the default grammar, with `STRICT` and `WITHOUT ROWID` as `sqlite:` keys. */
+export const sqliteModelProfile: SqliteModelProfile = {
+  grammar: defaultGrammar,
+  tableOptions: { STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" },
+};
+
+/**
+ * The model of a profile: each field given replaces the default of `sqliteModelProfile`. A grammar
+ * with other option words passes `tableOptions` for all of them. Throws a `TypeError` for an
+ * option word of the grammar without a key, and for a key given twice.
+ */
+export function sqliteModel(profile?: Partial<SqliteModelProfile>): SqliteModel;
+export function sqliteModel<Option extends string>(
+  profile: SqliteModelProfile<Option>,
+): SqliteModel<Option>;
+export function sqliteModel(
+  profile: {
+    readonly grammar?: object;
+    readonly tableOptions?: OptionKeys;
+  } = {},
+): unknown {
+  // Option words are opaque strings at run time: the grammar is read as the default one's type.
+  const grammar = (profile.grammar ?? sqliteModelProfile.grammar) as SqliteProfileGrammar;
+  const tableOptions: OptionKeys = {
+    ...(profile.tableOptions ?? sqliteModelProfile.tableOptions),
+  };
+  const missing = grammar.tableOptions.filter((option) => tableOptions[option] === undefined);
+  if (missing.length) {
+    throw new TypeError(`SQLite model tableOptions has no key for ${missing.join(", ")}`);
+  }
+  const keys = Object.values(tableOptions);
+  if (new Set(keys).size !== keys.length) {
+    throw new TypeError("SQLite model tableOptions maps two option words to one key");
+  }
+  const codecs = codecsOf(grammar);
+  const model: SqliteModel<string> = {
+    fromDatabaseSchema: (database) => fromDatabaseSchemaOf(codecs, tableOptions, database),
+    toDatabaseSchema: (statements, side) =>
+      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side),
+  };
+  return model;
+}
+
+const defaultModel = sqliteModel();
+
+/** Resolves identifiers, placement and vendor options with the default model. */
+export const toDatabaseSchema: SqliteModel["toDatabaseSchema"] = defaultModel.toDatabaseSchema;
+
+/** Materializes a model with the default model, including a JSON-restored baseline. */
+export const fromDatabaseSchema: SqliteModel["fromDatabaseSchema"] =
+  defaultModel.fromDatabaseSchema;

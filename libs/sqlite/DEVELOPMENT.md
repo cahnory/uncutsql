@@ -234,6 +234,24 @@ DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
 
+### Model profile
+
+`sqliteModel(profile?)` (`src/database.ts`, ADR 0017 Decision 4) returns
+`{ toDatabaseSchema, fromDatabaseSchema }`; the exported functions are `sqliteModel()`'s.
+
+| Field          | Default (`sqliteModelProfile`)                                         | Use                                                                                           |
+| -------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `grammar`      | the default grammar                                                    | Encodes each table, index, view and trigger for validation, and rereads restored models.      |
+| `tableOptions` | `{ STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" }` | Option word → model key, in this order in both directions. Other keys are refused on restore. |
+
+A grammar with other option words passes `SqliteModelProfile<Option>`, which types
+`tableOptions` with one key per word; `sqliteModel` throws a `TypeError` for an unmapped word
+and for two words on one key. `tests/profiles.test.ts` proves both fields with a made-up
+`FOO BAR` option. Codecs come from `src/profile-codecs.ts`: the default grammar maps to the
+published codecs, any other grammar to its `createTable`, `columnDefinition`, statement members
+(INDEX, VIEW, TRIGGER) and `lexical.names.identifier`. Past the profile boundary, option words
+are opaque strings: `MigrationPlan` keeps SQLite's types.
+
 ### Lowering profile
 
 `sqliteLowering(profile?)` (`src/migration.ts`, ADR 0016 Decision 2) returns
@@ -257,6 +275,11 @@ compares the default instance with scripts recorded before profiles existed
 `sqliteLowering` throws a `TypeError` for a value outside these sets, and for `envelope: "none"`
 without `referencedRebuild: "closure"`: nothing else keeps foreign keys valid around a rebuild.
 The internal `loweringOf` skips these checks; tests use it to show the `"none"` format.
+
+Two more fields (ADR 0017 Decision 4), outside `SqliteLoweringProfile` and its checks:
+`model` (default `sqliteModel()`), whose `fromDatabaseSchema` reads both database models back as
+statements, split by kind; and `grammar` (default: the default grammar), whose codecs write every
+statement and name of the script. A grammar with other option words needs both.
 
 #### Closure rebuild
 
@@ -294,6 +317,15 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Model and lowering profiles (DIA-13-5, additive)
+
+- `toDatabaseSchema` and `fromDatabaseSchema` are typed by `SqliteModel`: the success type of
+  `toDatabaseSchema` is `DatabaseSchema` and its error `SchemaDiffError | EncodeError`, where both
+  were inferred; `fromDatabaseSchema` returns `SqliteModelObject[]`, the same union as before.
+- `sqliteLowering` takes `SqliteLoweringOptions` (adds `model` and `grammar`);
+  `SqliteLoweringProfile` and `sqliteLoweringProfile` are unchanged.
+- Outputs are byte-identical: the SQLite test suite is unchanged.
 
 ### Table options are a grammar hook (DIA-13-2)
 

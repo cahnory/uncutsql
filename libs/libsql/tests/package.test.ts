@@ -22,15 +22,27 @@ test("the native tests run with the unit tests", () => {
   assert.match(manifest.scripts["check:test"], / tests\/\*\.test\.ts tests\/native\/\*\.test\.ts$/);
 });
 
-test("the root entry point exports the grammar and its published codecs", async () => {
+test("the root entry point exports the grammar, its codecs, the model and the dialect", async () => {
   const root = await import("@uncutsql/libsql");
   assert.deepEqual(Object.keys(root).sort(), [
     "createTable",
+    "dialect",
+    "encodeMigration",
     "expression",
+    "fromDatabaseSchema",
     "grammar",
+    "isVectorIndex",
+    "isVectorType",
+    "libsqlDiagnostics",
     "libsqlGrammar",
+    "lowerMigration",
+    "model",
+    "resolveSemanticSchema",
     "schema",
+    "toDatabaseSchema",
+    "vectorTypeNames",
   ]);
+  assert.equal(root.dialect.name, "libsql");
   assert.equal(root.createTable, root.grammar.createTable);
   assert.equal(root.expression, root.grammar.expression);
   assert.equal(root.schema, root.grammar.schema);

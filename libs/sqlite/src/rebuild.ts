@@ -4,14 +4,11 @@ import { EncodeError } from "@uncutsql/codec";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { stringLiteral } from "./codecs/string-literal.ts";
-import { createTable } from "./create-table.ts";
 import type { CreateTable } from "./create-table.ts";
-import { grammar } from "./grammar.ts";
+import { defaultCodecs } from "./profile-codecs.ts";
+import type { ProfileCodecs } from "./profile-codecs.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier } from "./schema-identity.ts";
-
-/** Writes names as the default grammar does. */
-const { identifier } = grammar.lexical.names;
 
 export interface RebuildTableOperation {
   readonly _tag: "RebuildTable";
@@ -58,7 +55,11 @@ const replacementOf = (operation: RebuildTableOperation): CreateTable => {
   };
 };
 
-export const qualifiedTable = (table: TableIdentity) =>
+/** `schema.name`, quoted as `codecs` writes names. */
+export const qualifiedTable = (
+  table: TableIdentity,
+  { identifier }: ProfileCodecs = defaultCodecs,
+) =>
   Effect.gen(function* () {
     const schema = yield* identifier.encode(table.schema);
     const name = yield* identifier.encode(table.name);
@@ -166,30 +167,36 @@ export interface RebuildSteps {
   readonly rename: string;
 }
 
-/** `abortStatement` is the verb of the row-copy insert (a lowering profile field). */
+/**
+ * `abortStatement` is the verb of the row-copy insert (a lowering profile field), and `codecs`
+ * write the replacement and the names (the profile grammar's).
+ */
 export const encodeRebuild = (
   operation: RebuildTableOperation,
   abortStatement: "INSERT OR ROLLBACK" | "INSERT" = "INSERT OR ROLLBACK",
+  codecs: ProfileCodecs = defaultCodecs,
 ): Effect.Effect<string, EncodeError> =>
-  Effect.map(rebuildSteps(operation, abortStatement), (steps) =>
+  Effect.map(rebuildSteps(operation, abortStatement, codecs), (steps) =>
     [...steps.copy, steps.drop, steps.rename].join("\n"),
   );
 
 export const rebuildSteps = (
   operation: RebuildTableOperation,
   abortStatement: "INSERT OR ROLLBACK" | "INSERT",
+  codecs: ProfileCodecs = defaultCodecs,
 ): Effect.Effect<RebuildSteps, EncodeError> =>
   Effect.gen(function* () {
+    const { identifier } = codecs;
     const copy = rebuildCopy(operation.before, operation.after, operation.renames);
     if (typeof copy === "string") {
       return yield* Effect.fail(new EncodeError({ message: copy }));
     }
-    const table = yield* qualifiedTable(operation.table);
-    const replacement = yield* qualifiedTable({
-      ...operation.table,
-      name: operation.temporaryName,
-    });
-    const definition = yield* createTable.encode({
+    const table = yield* qualifiedTable(operation.table, codecs);
+    const replacement = yield* qualifiedTable(
+      { ...operation.table, name: operation.temporaryName },
+      codecs,
+    );
+    const definition = yield* codecs.createTable.encode({
       ...replacementOf(operation),
       ifNotExists: false,
       name: operation.temporaryName,
@@ -203,7 +210,10 @@ export const rebuildSteps = (
       `${abortStatement} INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
     ];
     if (autoincrement(operation.before) && autoincrement(operation.after)) {
-      const sequence = yield* qualifiedTable({ ...operation.table, name: "sqlite_sequence" });
+      const sequence = yield* qualifiedTable(
+        { ...operation.table, name: "sqlite_sequence" },
+        codecs,
+      );
       const old = yield* sqlString(operation.after.name);
       const fresh = yield* sqlString(operation.temporaryName);
       statements.push(

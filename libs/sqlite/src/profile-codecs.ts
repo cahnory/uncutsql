@@ -1,0 +1,76 @@
+import { document, followedBy } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+
+import type { SqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
+import { columnDefinition } from "./codecs/column-definition.ts";
+import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import { createIndex } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
+import { createTable } from "./codecs/create-table-statement.ts";
+import type { CreateTable, StatementDocument } from "./codecs/create-table-statement.ts";
+import { createTrigger } from "./codecs/create-trigger.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import { createView } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view.ts";
+import type { Expression } from "./codecs/expression/types.ts";
+import type { SqliteTableConstraintMembers } from "./codecs/table-constraint.ts";
+import type { TableOption } from "./codecs/table-options.ts";
+import { grammar as defaultGrammar } from "./grammar.ts";
+import type { SqliteGrammar } from "./grammar.ts";
+import { terminator } from "./operators/terminator.ts";
+import { trivia } from "./operators/trivia.ts";
+
+/**
+ * The grammar of a model or lowering profile: SQLite's constraint forms over `Expression`, with
+ * the option words `Option` (ADR 0017 Decision 4).
+ */
+export type SqliteProfileGrammar<Option extends string = TableOption> = SqliteGrammar<
+  Expression,
+  SqliteColumnConstraintMembers,
+  SqliteTableConstraintMembers,
+  Option
+>;
+
+/**
+ * The codecs that a model and a lowering read and write with. Option words are opaque strings
+ * past the profile boundary, so the records are typed with SQLite's defaults.
+ */
+export interface ProfileCodecs {
+  readonly columnDefinition: Codec<ColumnDefinition>;
+  readonly createIndex: StatementDocument<CreateIndex>;
+  readonly createTable: StatementDocument<CreateTable>;
+  readonly createTrigger: StatementDocument<CreateTrigger>;
+  readonly createView: StatementDocument<CreateView>;
+  /** Writes names as the grammar quotes them. */
+  readonly identifier: Codec<string>;
+}
+
+/** The default grammar's codecs: the published ones. */
+export const defaultCodecs: ProfileCodecs = {
+  columnDefinition,
+  createIndex,
+  createTable,
+  createTrigger,
+  createView,
+  identifier: defaultGrammar.lexical.names.identifier,
+};
+
+/** A statement member's codec, read from CREATE, as a whole-source statement with terminator. */
+const statement = <A>(codec: unknown): StatementDocument<A> =>
+  document(followedBy(codec as Codec<A>, terminator), trivia);
+
+/** The codecs of a grammar. The default grammar gives `defaultCodecs`. */
+export const codecsOf = <Option extends string>(
+  grammar: SqliteProfileGrammar<Option>,
+): ProfileCodecs =>
+  (grammar as unknown) === defaultGrammar
+    ? defaultCodecs
+    : {
+        columnDefinition: grammar.columnDefinition,
+        createIndex: statement(grammar.statements["INDEX"]!.codec),
+        // Option words pass through as strings (see `ProfileCodecs`).
+        createTable: grammar.createTable as unknown as StatementDocument<CreateTable>,
+        createTrigger: statement(grammar.statements["TRIGGER"]!.codec),
+        createView: statement(grammar.statements["VIEW"]!.codec),
+        identifier: grammar.lexical.names.identifier,
+      };

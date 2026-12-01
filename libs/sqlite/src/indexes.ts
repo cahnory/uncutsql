@@ -20,8 +20,10 @@ export const indexModel = (index: CreateIndex): DatabaseIndex => ({
   unique: index.unique,
   where: index.where === undefined ? null : semanticValue(index.where),
 });
+/** `codec` writes and rereads each index: the profile grammar's, the default one's by default. */
 export const indexesFromDatabaseSchema = (
   database: DatabaseSchema,
+  codec: Pick<typeof createIndex, "decode" | "encode"> = createIndex,
 ): Effect.Effect<readonly CreateIndex[], EncodeError> =>
   Effect.gen(function* () {
     const results: CreateIndex[] = [];
@@ -55,7 +57,7 @@ export const indexesFromDatabaseSchema = (
           unique: index.unique,
           ...(index.where === null ? {} : { where: syntaxValue(index.where) }),
         } as CreateIndex;
-        const sql = yield* createIndex
+        const sql = yield* codec
           .encode(ast)
           .pipe(
             Effect.catchDefect(() =>
@@ -63,7 +65,7 @@ export const indexesFromDatabaseSchema = (
             ),
           );
         results.push(
-          yield* createIndex
+          yield* codec
             .decode(sql)
             .pipe(Effect.mapError((error) => new EncodeError({ message: error.message }))),
         );

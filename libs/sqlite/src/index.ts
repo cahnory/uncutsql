@@ -162,12 +162,26 @@ export type {
   MigrationPlan,
   MigrationWarning,
   SqliteLowering,
+  SqliteLoweringOptions,
   SqliteLoweringProfile,
+  SqliteLoweringSources,
 } from "./migration.ts";
 
 export type { RebuildTableOperation } from "./rebuild.ts";
 
-export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export {
+  fromDatabaseSchema,
+  sqliteModel,
+  sqliteModelProfile,
+  toDatabaseSchema,
+} from "./database.ts";
+export type {
+  SqliteModel,
+  SqliteModelObject,
+  SqliteModelProfile,
+  SqliteModelStatement,
+} from "./database.ts";
+export type { SqliteProfileGrammar } from "./profile-codecs.ts";
 
 export { dialect } from "./dialect.ts";
 export { languageService } from "./language-service.ts";

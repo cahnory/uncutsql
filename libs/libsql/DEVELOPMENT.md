@@ -20,8 +20,9 @@ devDependency of the [native tests](#native-testing) only).
 - [x] 2. Native harness and probes: DIA-13-4, `libsql` 0.5.29 as a devDependency,
       `UNCUTSQL_LIBSQL=off`, the probes of Decision 6 and the differential check of SQLite's
       parser inputs ([native testing](#native-testing)).
-- [ ] 3. Model, lowering and semantics: `sqliteModel(profile)`, the libSQL model, its
-      diagnostics, the semantic wrapper, the `dialect` record and `modelConformance`.
+- [x] 3. Model, lowering and semantics: DIA-13-5, `sqliteModel(profile)` and the `model` and
+      `grammar` fields of `sqliteLowering` ([SQLite notes](../sqlite/DEVELOPMENT.md#model-profile)),
+      and this package's [model, lowering and semantics](#model-lowering-and-semantics).
 - [ ] 4. Executor seam: `sqliteExecutor(profile)` in `libs/sqlite-driver`.
 - [ ] 5. `@uncutsql/libsql-driver`.
 - [ ] 6. CLI, demo and closure.
@@ -58,8 +59,45 @@ message and written as `RAISE(ABORT, 'x')`; libSQL refuses the parenthesized tex
 written one. Removing both refusals is the
 pin move to libSQL's `0.10` line (ADR 0017 Decision 1).
 
+## Model, lowering and semantics
+
+ADR 0017 Decision 4. `src/model.ts`: `sqliteModel({ grammar, tableOptions })` with SQLite's
+options plus `"RANDOM ROWID": "sqlite:RANDOM ROWID"`; `toDatabaseSchema` runs it, then
+`libsqlDiagnostics` (`src/diagnostics.ts`) over the statements, and fails with a
+`SchemaDiffError` of libSQL's diagnostics. `lowerMigration` and `encodeMigration` are
+`sqliteLowering({ grammar, model })`'s: every script field at SQLite's default (L10).
+
+- **Diagnostics** (codes in the README): from the probes (`tests/native/probes.test.ts`, L4, L6,
+  L7) and a probe run for DIA-13-5 on the pinned engine: parameter keys and words compare in any
+  case; `'metric = cosine'` and `'insert_l= 5'` are refused; `'search_l=1.5'`, `'alpha=1e1'` and
+  `'max_neighbors=0x10'` are accepted, so numbers are checked by form only; `COLLATE` on the
+  key part is refused; a qualified column is refused ("the "." operator prohibited");
+  `libsql_vector_idx()` without arguments crashes the engine (exit 139). A user table named
+  `<index>_shadow` (any case) or `libsql_vector_meta_shadow` makes creation fail; an index named
+  `<index>_shadow_idx` and a trigger named `<index>_shadow` do not, but the first is refused
+  anyway (ADR 0017 Decision 2) and triggers are not checked.
+- **Formatting.** The formatter quotes the function name (`"libsql_vector_idx"("e", …)`); the
+  engine recognizes it (native lowering test).
+- **Semantics** (`src/semantics.ts`): SQLite's resolution, then `declared` set to `binary` for
+  columns whose model `dataType` matches `isVectorType` (`src/vector.ts`). Possible values,
+  enforcement, diagnostics and views stay SQLite's.
+- **Dialect record** (`src/dialect.ts`): `name: "libsql"`, `parse`/`format` from the default
+  `libsqlGrammar()` instance's `schema`, SQLite's `combineSchemas`, `supportsDropGuards: true`,
+  no `languageService`.
+- **Typing.** `SqliteModel<LibsqlTableOption>` types the model; the lowering's `MigrationPlan`
+  keeps SQLite's option type, so a plan's `CreateTable.options` may hold `"RANDOM ROWID"` at run
+  time.
+
 ## Testing
 
+- `tests/model.test.ts`: `modelConformance("libSQL", …)` over SQLite's `schemas` and the libSQL
+  fixtures (`RANDOM ROWID`, vector columns and indexes); the dialect record; `captureIsolation`
+  of SQLite's default model and creation scripts, taken before the libSQL model loads.
+- `tests/diagnostics.test.ts`: one test per rule, with the accepted forms.
+- `tests/semantics.test.ts`: vector columns declare `binary`; everything else equals SQLite's.
+- `tests/native/lowering.test.ts`: a `RANDOM ROWID` add and remove executed on libSQL, keeping
+  explicit rowids (including 7,000,000,000); a vector-indexed table rebuilt, then answering
+  `vector_top_k`, and its index dropped with the shadow objects.
 - `tests/conformance.test.ts`: `captureIsolation` of SQLite's `schema` output over
   `@uncutsql/sqlite/conformance`'s `schemas` and the libSQL inputs, taken before the libSQL grammar
   loads; `grammarConformance("libSQL", …)` over SQLite's `sqliteCorpus` extended with libSQL inputs

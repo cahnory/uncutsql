@@ -3,32 +3,23 @@ import { Data, Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { createIndex } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
-import { createTrigger } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Expression } from "./codecs/expression.ts";
-import { columnDefinition, createTable } from "./create-table.ts";
+import type { TableOption } from "./codecs/table-options.ts";
 import type { ColumnDefinition, CreateTable } from "./create-table.ts";
-import { tablesFromDatabaseSchema } from "./database.ts";
-import { grammar } from "./grammar.ts";
-import { indexesFromDatabaseSchema } from "./indexes.ts";
+import { sqliteModel } from "./database.ts";
+import type { SqliteModel, SqliteModelObject } from "./database.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
-import {
-  encodeRebuild,
-  qualifiedTable as qualified,
-  rebuildCopy,
-  rebuildSteps,
-  sqlString,
-} from "./rebuild.ts";
+import { codecsOf, defaultCodecs } from "./profile-codecs.ts";
+import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
+import { encodeRebuild, qualifiedTable, rebuildCopy, rebuildSteps, sqlString } from "./rebuild.ts";
 import type { RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
-import { triggersFromDatabaseSchema } from "./triggers.ts";
-import { planViewOperations, viewsFromDatabaseSchema } from "./views.ts";
+import { planViewOperations } from "./views.ts";
 
 export type MigrationOperation =
   | { readonly _tag: "DropTrigger"; readonly owner: TableIdentity; readonly table: TableIdentity }
@@ -93,9 +84,6 @@ export interface MigrationPlan {
   readonly operations: readonly MigrationOperation[];
   readonly warnings: readonly MigrationWarning[];
 }
-
-/** Writes names as the default grammar does. */
-const { identifier } = grammar.lexical.names;
 
 const references = (table: CreateTable): readonly TableIdentity[] => {
   const schema = tableIdentity(table).schema;
@@ -204,20 +192,49 @@ const allowed: { readonly [K in keyof SqliteLoweringProfile]: readonly string[] 
   scratchSchema: ["temp", "main"],
 };
 
+/**
+ * The model and grammar fields of `sqliteLowering` (ADR 0017 Decision 4): the model reads the
+ * previous and desired database models back as statements, and the grammar's codecs write the
+ * script. Give both for a grammar with other option words; the defaults are SQLite's.
+ */
+export interface SqliteLoweringSources<Option extends string = TableOption> {
+  readonly grammar: SqliteProfileGrammar<Option>;
+  readonly model: SqliteModel<Option>;
+}
+
+/** The fields of `sqliteLowering`: the script fields and the model and grammar, each optional. */
+export type SqliteLoweringOptions<Option extends string = TableOption> =
+  Partial<SqliteLoweringProfile> & Partial<SqliteLoweringSources<Option>>;
+
+/** What the planner and the writer read with, once the profile is resolved. */
+interface Sources {
+  readonly codecs: ProfileCodecs;
+  readonly model: Pick<SqliteModel<string>, "fromDatabaseSchema">;
+}
+
+const defaultSources: Sources = { codecs: defaultCodecs, model: sqliteModel() };
+
 /** The lowering of a complete profile, without the profile checks of `sqliteLowering`. */
-export const loweringOf = (profile: SqliteLoweringProfile): SqliteLowering => ({
-  encodeMigration: (plan) => encodeMigrationOf(profile, plan),
+export const loweringOf = (
+  profile: SqliteLoweringProfile,
+  sources: Sources = defaultSources,
+): SqliteLowering => ({
+  encodeMigration: (plan) => encodeMigrationOf(profile, sources.codecs, plan),
   lowerMigration: (procedures, previous, next) =>
-    lowerMigrationOf(profile, procedures, previous, next),
+    lowerMigrationOf(profile, sources.model, procedures, previous, next),
 });
 
 /**
- * The lowering of a profile: each field given replaces the default of `sqliteLoweringProfile`.
- * The exported `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Throws a
- * `TypeError` for an unknown field value, and for `envelope: "none"` without
- * `referencedRebuild: "closure"`, the rebuild strategy that keeps foreign keys enabled.
+ * The lowering of a profile: each field given replaces the default of `sqliteLoweringProfile`,
+ * and `model` and `grammar` replace SQLite's default model and grammar. The exported
+ * `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Throws a `TypeError` for an
+ * unknown field value, and for `envelope: "none"` without `referencedRebuild: "closure"`, the
+ * rebuild strategy that keeps foreign keys enabled.
  */
-export const sqliteLowering = (profile: Partial<SqliteLoweringProfile> = {}): SqliteLowering => {
+export const sqliteLowering = <Option extends string = TableOption>(
+  options: SqliteLoweringOptions<Option> = {},
+): SqliteLowering => {
+  const { grammar, model, ...profile } = options;
   const complete = { ...sqliteLoweringProfile, ...profile };
   for (const key of Object.keys(allowed) as (keyof SqliteLoweringProfile)[]) {
     if (!allowed[key].includes(complete[key])) {
@@ -229,7 +246,11 @@ export const sqliteLowering = (profile: Partial<SqliteLoweringProfile> = {}): Sq
       'SQLite lowering envelope "none" requires referencedRebuild "closure": without the envelope, nothing disables foreign keys around a rebuild',
     );
   }
-  return loweringOf(complete);
+  return loweringOf(complete, {
+    codecs: grammar === undefined ? defaultCodecs : codecsOf(grammar),
+    // Past the profile boundary, option words are opaque strings.
+    model: (model as Sources["model"] | undefined) ?? defaultSources.model,
+  });
 };
 
 /**
@@ -327,8 +348,18 @@ const orderClosure = (
   });
 };
 
+/** The statements of a model by kind, in the order `fromDatabaseSchema` returns them. */
+const statementsOf = (statements: readonly SqliteModelObject<string>[]) => ({
+  // Option words pass through as strings (see `SqliteLoweringSources`).
+  indexes: statements.filter((statement) => statement._tag === "CreateIndex"),
+  tables: statements.filter((statement) => statement._tag === "CreateTable") as CreateTable[],
+  triggers: statements.filter((statement) => statement._tag === "CreateTrigger"),
+  views: statements.filter((statement) => statement._tag === "CreateView"),
+});
+
 const lowerMigrationOf = (
   profile: SqliteLoweringProfile,
+  model: Sources["model"],
   procedures: DatabaseMigration,
   previous: DatabaseSchema,
   next: DatabaseSchema,
@@ -352,14 +383,18 @@ const lowerMigrationOf = (
     if (namespaceDiagnostics.length) {
       return yield* Effect.fail(new MigrationPlanError({ diagnostics: namespaceDiagnostics }));
     }
-    const beforeTriggers = yield* triggersFromDatabaseSchema(previous);
-    const afterTriggers = yield* triggersFromDatabaseSchema(next);
-    const before = yield* tablesFromDatabaseSchema(previous);
-    const after = yield* tablesFromDatabaseSchema(next);
-    const beforeViews = yield* viewsFromDatabaseSchema(previous);
-    const afterViews = yield* viewsFromDatabaseSchema(next);
-    const beforeIndexes = yield* indexesFromDatabaseSchema(previous);
-    const afterIndexes = yield* indexesFromDatabaseSchema(next);
+    const {
+      indexes: beforeIndexes,
+      tables: before,
+      triggers: beforeTriggers,
+      views: beforeViews,
+    } = statementsOf(yield* model.fromDatabaseSchema(previous));
+    const {
+      indexes: afterIndexes,
+      tables: after,
+      triggers: afterTriggers,
+      views: afterViews,
+    } = statementsOf(yield* model.fromDatabaseSchema(next));
     const indexesFor = (indexes: readonly CreateIndex[], table: TableIdentity) =>
       indexes.filter(
         (index) =>
@@ -743,9 +778,12 @@ const lowerMigrationOf = (
 /** Render a plan without executing it. In a transaction envelope, rebuilds disable foreign keys. */
 const encodeMigrationOf = (
   profile: SqliteLoweringProfile,
+  codecs: ProfileCodecs,
   plan: MigrationPlan,
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
+    const { identifier } = codecs;
+    const qualified = (table: TableIdentity) => qualifiedTable(table, codecs);
     const abort = profile.abortStatement;
     const enveloped = profile.envelope === "transaction";
     const closure = profile.referencedRebuild === "closure";
@@ -754,7 +792,7 @@ const encodeMigrationOf = (
     // parents first, the tables are dropped children first, and the replacements renamed
     // parents first.
     const closureSteps = closure
-      ? yield* Effect.forEach(rebuilds, (operation) => rebuildSteps(operation, abort))
+      ? yield* Effect.forEach(rebuilds, (operation) => rebuildSteps(operation, abort, codecs))
       : [];
     const closureScript = [
       ...closureSteps.flatMap((steps) => steps.copy),
@@ -781,26 +819,26 @@ const encodeMigrationOf = (
             ].join("\n");
           }
           case "CreateTrigger":
-            return yield* createTrigger.encode(operation.definition);
+            return yield* codecs.createTrigger.encode(operation.definition);
           case "DropTrigger":
             return `DROP TRIGGER ${yield* qualified(operation.table)};`;
           case "CreateView":
-            return yield* createView.encode(operation.definition);
+            return yield* codecs.createView.encode(operation.definition);
           case "DropView":
             return `DROP VIEW ${yield* qualified(operation.table)};`;
           case "VerifyView":
             return `SELECT * FROM ${yield* qualified(operation.table)} LIMIT 0;`;
           case "CreateIndex":
-            return yield* createIndex.encode(operation.definition);
+            return yield* codecs.createIndex.encode(operation.definition);
           case "DropIndex":
             return `DROP INDEX ${yield* qualified(operation.index)};`;
           case "RebuildTable":
             if (closure) {
               return operation === rebuilds[0] ? closureScript : "";
             }
-            return yield* encodeRebuild(operation, abort);
+            return yield* encodeRebuild(operation, abort, codecs);
           case "CreateTable":
-            return yield* createTable.encode(operation.definition);
+            return yield* codecs.createTable.encode(operation.definition);
           case "RenameTable":
             return `ALTER TABLE ${yield* qualified(operation.table)} RENAME TO ${yield* identifier.encode(operation.target)};`;
           case "DropTable":
@@ -810,7 +848,7 @@ const encodeMigrationOf = (
             if (reason) {
               return yield* Effect.fail(new EncodeError({ message: reason }));
             }
-            return `ALTER TABLE ${yield* qualified(operation.table)} ADD COLUMN ${yield* columnDefinition.encode(operation.column)};`;
+            return `ALTER TABLE ${yield* qualified(operation.table)} ADD COLUMN ${yield* codecs.columnDefinition.encode(operation.column)};`;
           }
           default:
             return yield* Effect.fail(
