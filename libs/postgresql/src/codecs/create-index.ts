@@ -68,8 +68,11 @@ export interface CreateIndex {
 
 /** The codecs CREATE INDEX is built from. */
 export interface CreateIndexRules {
+  /** The expression of index terms. */
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
+  /** The expression of the `WHERE` predicate. */
+  readonly predicate: Codec<Expression>;
 }
 
 const words = {
@@ -327,7 +330,7 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
  * too, as in PostgreSQL.
  */
 export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
-  const { expression, names } = rules;
+  const { names, predicate } = rules;
   const term = indexTermRule(rules);
   return located(
     "CreateIndex",
@@ -377,7 +380,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           const where =
             (yield* take(state, words.where)) === undefined
               ? undefined
-              : yield* need(state, expression);
+              : yield* need(state, predicate);
           return finish(state, {
             _tag: "CreateIndex" as const,
             ifNotExists,
@@ -411,7 +414,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             `${yield* names.columnId.encode(value.name)} ON ${target} `,
             value.method === undefined ? "" : `USING ${value.method} `,
             `(${parts.join(", ")})`,
-            value.where === undefined ? "" : ` WHERE ${yield* expression.encode(value.where)}`,
+            value.where === undefined ? "" : ` WHERE ${yield* predicate.encode(value.where)}`,
           ].join("");
         }),
     }),

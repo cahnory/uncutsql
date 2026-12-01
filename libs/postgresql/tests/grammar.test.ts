@@ -55,14 +55,19 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       called("expressionFamily");
       return postgresqlGrammarRules.expressionFamily(rules);
     },
-    expressionMembers: (context, lexical, subqueries) => {
+    expressionMembers: (context, lexical, subquery) => {
       called("expressionMembers");
       // Every operand codec a member requests goes through here.
       const at = (minimum: number) => {
         requested++;
         return counted(context.at(minimum));
       };
-      return postgresqlGrammarRules.expressionMembers({ ...context, at }, lexical, subqueries);
+      // Subqueries read the query through this wrapper, so their reads are counted too.
+      return postgresqlGrammarRules.expressionMembers(
+        { ...context, at },
+        lexical,
+        counted(subquery),
+      );
     },
     postgresNames: (lexicon) => {
       called("postgresNames");
@@ -99,12 +104,17 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
     "CAST(DATE '2026-01-01' AS timestamp) IS DISTINCT FROM now()",
     'a COLLATE "C" || s.t.b',
   ];
+  // DEFAULT forbids subqueries, so these round-trip through the full expression only.
+  const subqueries = [
+    "NOT EXISTS (SELECT 1 FROM t WHERE t.a IN (SELECT b FROM u)) = (SELECT ARRAY(SELECT 1))",
+  ];
   const codec = document(instance.expression);
   const restricted = document(instance.defaultExpression);
   const queries = [
     "SELECT DISTINCT t.*, a + 1 AS b FROM s.t JOIN u USING (id) LEFT JOIN v ON v.x = t.x WHERE a > 0",
     "SELECT a, count(*) FROM t GROUP BY a HAVING count(*) > 1 UNION ALL SELECT b, 1 FROM u",
     "SELECT a INTERSECT SELECT b EXCEPT SELECT c ORDER BY 1 DESC NULLS LAST LIMIT 1 OFFSET 2",
+    "SELECT (SELECT max(b) FROM u WHERE u.a = t.a) FROM t WHERE EXISTS (SELECT 1 FROM v)",
   ];
   const queryCodec = document(instance.query);
   const roundTrip = () => {
@@ -119,6 +129,11 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       const rendered = run(codec.encode(value));
       assert.deepEqual(run(codec.decode(rendered)), value, source);
       assert.deepEqual(run(restricted.decode(run(restricted.encode(value)))), value, source);
+    }
+    for (const source of subqueries) {
+      const value = run(codec.decode(source));
+      assert.deepEqual(value, run(document(expression).decode(source)), source);
+      assert.equal(run(codec.encode(value)), source);
     }
   };
   roundTrip();

@@ -16,7 +16,7 @@ import type { Query } from "./types.ts";
 
 /** What the query is built from: the grammar's expression, names and key words. */
 export interface QueryRules {
-  /** The full expression. It never reads a query: the subset has no subquery. */
+  /** The full expression. Its subqueries read this query through the assembly's `lazy` knot. */
   readonly expression: Codec<Expression>;
   /** The assembly's key words, for the bare labels of result columns. */
   readonly lexicon: PostgresLexicon;

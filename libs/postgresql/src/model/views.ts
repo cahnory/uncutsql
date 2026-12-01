@@ -4,40 +4,38 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CreateView } from "../codecs/create-view.ts";
-import type { FromItem, Query, QueryBody, QueryOperand } from "../codecs/query/types.ts";
+import type { Query } from "../codecs/query/types.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*
  * Views of ADR 0003 Decision 5. `query` is the semantic value of the query AST, which holds no
- * source positions. As for referenced tables of constraints, a table read in FROM always carries
+ * source positions. As for referenced tables of constraints, a table read in FROM (of the query or
+ * of a subquery in its expressions) always carries
  * its schema: an unqualified reference resolves to `public`, so the qualified output of
  * `fromDatabaseSchema` maps back to an equal model. Column qualifiers and aliases stay as written.
  */
 
-const resolveFrom = (item: FromItem): FromItem =>
-  item._tag === "Join"
-    ? { ...item, left: resolveFrom(item.left), right: resolveFrom(item.right) }
-    : { ...item, schema: item.schema ?? defaultNamespace };
+/**
+ * The node with every `TableReference` qualified, at any depth: FROM items of the query, of its
+ * compound operands, and of the subqueries in its expressions. Only FROM reads a
+ * `TableReference`.
+ */
+const resolve = (node: unknown): unknown => {
+  if (Array.isArray(node)) {
+    return node.map(resolve);
+  }
+  if (typeof node !== "object" || node === null) {
+    return node;
+  }
+  const entries = Object.entries(node).map(([key, value]) => [key, resolve(value)] as const);
+  const record = Object.fromEntries(entries) as Record<string, unknown>;
+  return record["_tag"] === "TableReference" && record["schema"] === undefined
+    ? { ...record, schema: defaultNamespace }
+    : record;
+};
 
-const resolveOperand = (operand: QueryOperand): QueryOperand =>
-  operand._tag === "Query" ? resolveQuery(operand) : resolveBody(operand);
-
-const resolveBody = (body: QueryBody): QueryBody =>
-  body._tag === "CompoundSelect"
-    ? {
-        ...body,
-        left: resolveOperand(body.left),
-        right: resolveOperand(body.right),
-      }
-    : body.from === undefined
-      ? body
-      : { ...body, from: resolveFrom(body.from) };
-
-/** The query with every FROM table reference qualified. */
-export const resolveQuery = (query: Query): Query => ({
-  ...query,
-  body: resolveBody(query.body),
-});
+/** The query with every FROM table reference qualified, subqueries included. */
+export const resolveQuery = (query: Query): Query => resolve(query) as Query;
 
 /** The model of a `CREATE VIEW` statement with its resolved identity. */
 export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({

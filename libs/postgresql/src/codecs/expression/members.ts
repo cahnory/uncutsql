@@ -72,15 +72,6 @@ export type ExpressionMembers<Self extends ExpressionNode> = TaggedExpressionMem
   readonly [form: string]: ExpressionForm<Self>;
 };
 
-/**
- * The forms that read a query: scalar subqueries, `EXISTS` and `ARRAY(…)`. They are tried before
- * every other primary form. The subset has no subquery, so the default record holds rejections;
- * the task that adds subqueries passes members that read a `lazy` query instead.
- */
-export type SubqueryMembers<Self extends ExpressionNode> = Readonly<
-  Record<string, ExpressionForm<Self>>
->;
-
 /** What a member record is built from. */
 export interface ExpressionContext<Self> {
   /**

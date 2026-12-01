@@ -101,12 +101,12 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 28   | `CREATE PUBLICATION`                          | 1       | 1           |
 | 29   | `CREATE TABLE`                                | 1       | 1           |
 | 30   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
-| 31   | `INCLUDE`                                     | 1       | 1           |
-| 32   | `MATERIALIZED VIEW`                           | 1       | 1           |
-| 33   | `UNLOGGED`                                    | 1       | 1           |
-| 34   | `bit`                                         | 1       | 1           |
-| 35   | `index access method hnsw`                    | 1       | 1           |
-| 36   | `subquery`                                    | 1       | 1           |
+| 31   | `FILTER`                                      | 1       | 1           |
+| 32   | `INCLUDE`                                     | 1       | 1           |
+| 33   | `MATERIALIZED VIEW`                           | 1       | 1           |
+| 34   | `UNLOGGED`                                    | 1       | 1           |
+| 35   | `bit`                                         | 1       | 1           |
+| 36   | `index access method hnsw`                    | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -178,13 +178,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 62   | `CREATE PUBLICATION`                          | 1       | 1           |
 | 63   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
 | 64   | `DROP FUNCTION`                               | 1       | 1           |
-| 65   | `MATERIALIZED VIEW`                           | 1       | 1           |
-| 66   | `UNLOGGED`                                    | 1       | 1           |
-| 67   | `bit`                                         | 1       | 1           |
-| 68   | `index access method hnsw`                    | 1       | 1           |
-| 69   | `model: NameTooLong`                          | 1       | 1           |
-| 70   | `operator ->>`                                | 1       | 1           |
-| 71   | `subquery`                                    | 1       | 1           |
+| 65   | `FILTER`                                      | 1       | 1           |
+| 66   | `MATERIALIZED VIEW`                           | 1       | 1           |
+| 67   | `UNLOGGED`                                    | 1       | 1           |
+| 68   | `bit`                                         | 1       | 1           |
+| 69   | `index access method hnsw`                    | 1       | 1           |
+| 70   | `model: NameTooLong`                          | 1       | 1           |
+| 71   | `operator ->>`                                | 1       | 1           |
 
 ## Environment forms
 

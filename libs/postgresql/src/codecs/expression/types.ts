@@ -1,3 +1,4 @@
+import type { Query } from "../query/types.ts";
 import type { TypeName } from "../type-name.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
 
@@ -197,9 +198,47 @@ export interface ArrayExpression {
   readonly elements: readonly Expression[];
 }
 
+/** `(query)`: a scalar subquery. */
+export interface ScalarSubquery {
+  readonly _tag: "ScalarSubquery";
+  readonly query: Query;
+}
+
+/** `EXISTS (query)`. `NOT EXISTS` is a `NotExpression` around it. */
+export interface ExistsExpression {
+  readonly _tag: "ExistsExpression";
+  readonly query: Query;
+}
+
+/** `ARRAY(query)`. */
+export interface ArraySubquery {
+  readonly _tag: "ArraySubquery";
+  readonly query: Query;
+}
+
+/** `expr [NOT] IN (query)`. */
+export interface InSubquery {
+  readonly _tag: "InSubquery";
+  readonly expression: Expression;
+  readonly negated: boolean;
+  readonly query: Query;
+}
+
+/**
+ * The tags of the nodes that read a query. PostgreSQL accepts them in view queries only: CHECK,
+ * DEFAULT, generated columns and index expressions and predicates reject them.
+ */
+export const subqueryTags: ReadonlySet<string> = new Set([
+  "ArraySubquery",
+  "ExistsExpression",
+  "InSubquery",
+  "ScalarSubquery",
+]);
+
 /** A PostgreSQL expression of the ADR 0003 subset. */
 export type Expression =
   | ArrayExpression
+  | ArraySubquery
   | BetweenExpression
   | BinaryExpression
   | BooleanLiteral
@@ -209,14 +248,17 @@ export type Expression =
   | ColumnReference
   | ConditionalExpression
   | DistinctExpression
+  | ExistsExpression
   | FunctionCall
   | InExpression
+  | InSubquery
   | IsExpression
   | LogicalExpression
   | NotExpression
   | NullLiteral
   | NumericLiteral
   | PatternExpression
+  | ScalarSubquery
   | SqlValueFunction
   | StringLiteral
   | TypedLiteral

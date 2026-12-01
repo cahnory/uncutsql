@@ -256,11 +256,16 @@ const postgresqlCorpus: RuleCorpus = {
   },
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
-    rejected: ["a AND b", "a IS NULL", "1 +"],
+    rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
   expression: {
-    accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
-    rejected: ["a AND", "(SELECT 1)", "1 +"],
+    accepted: [
+      "a AND b OR NOT c",
+      "a BETWEEN 1 AND 2",
+      "CASE WHEN a THEN 1 END",
+      "NOT EXISTS (SELECT 1) AND a IN (SELECT b FROM t)",
+    ],
+    rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1)"],
   },
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],
@@ -283,6 +288,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM a FULL JOIN b ON a.x = b.x RIGHT JOIN c ON TRUE OFFSET 1 LIMIT 2",
       "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE",
       "SELECT 1 UNION (SELECT 2 LIMIT 1)",
+      "SELECT (SELECT 1), ARRAY(SELECT a FROM t) FROM u WHERE EXISTS (SELECT 1)",
     ],
     rejected: [
       "SELECT",
@@ -293,7 +299,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT DISTINCT ON (a) a",
       "SELECT a FROM t FOR UPDATE",
       "SELECT * FROM (a JOIN b ON TRUE) AS j",
-      "SELECT (SELECT 1)",
+      "SELECT * FROM LATERAL (SELECT 1) x",
     ],
   },
   schema: {

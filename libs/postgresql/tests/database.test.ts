@@ -293,6 +293,30 @@ test("views have schema-qualified identities, optional columns and a resolved se
   assert.ok(!("views" in convert("CREATE TABLE t ()")));
 });
 
+test("FROM tables inside subqueries carry their schema, and the model round-trips", () => {
+  const model =
+    convert(`CREATE SCHEMA app; CREATE TABLE app.t (a integer); CREATE TABLE u (b integer);
+    CREATE VIEW v AS SELECT (SELECT max(a) FROM app.t) AS m, ARRAY(SELECT b FROM u) AS bs FROM u
+    WHERE EXISTS (SELECT 1 FROM app.t WHERE t.a IN (SELECT b FROM public.u))`);
+  const text = JSON.stringify(model.views![0]!.query);
+  const references = [...text.matchAll(/\{"_tag":"TableReference",[^}]*\}/g)].map(([found]) =>
+    JSON.parse(found),
+  );
+  assert.deepEqual(references, [
+    { _tag: "TableReference", schema: "app", table: "t" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+    { _tag: "TableReference", schema: "app", table: "t" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+  ]);
+  const written = write(model);
+  assert.match(
+    written,
+    /CREATE VIEW public\.v AS SELECT \(SELECT max\(a\) FROM app\.t\) AS m, ARRAY\(SELECT b FROM public\.u\) AS bs FROM public\.u WHERE EXISTS \(SELECT 1 FROM app\.t WHERE t\.a IN \(SELECT b FROM public\.u\)\);/,
+  );
+  assert.deepEqual(convert(written), model);
+});
+
 test("view diagnostics: undeclared schemas, long names and relation-name collisions", () => {
   assert.deepEqual(codes("CREATE VIEW app.v AS SELECT 1"), ["UndeclaredNamespace"]);
   // Statements are read in order: the schema must exist before its view.

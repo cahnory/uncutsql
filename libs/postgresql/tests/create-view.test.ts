@@ -128,6 +128,51 @@ test("parenthesized joins and compound operands keep only the parentheses struct
   unsupported("CREATE VIEW v AS SELECT * FROM (a CROSS JOIN LATERAL f())", "LATERAL");
 });
 
+test("view queries read subqueries, as pg_get_viewdef writes them", () => {
+  roundTrip(
+    `CREATE VIEW v AS SELECT c.id, ( SELECT sum(o.total) AS sum FROM orders o WHERE (o.customer_id = c.id)) AS total, ARRAY( SELECT o.id FROM orders o ORDER BY o.id) AS ids FROM customers c WHERE ((EXISTS ( SELECT 1 FROM orders o WHERE (o.customer_id = c.id))) AND (NOT (c.id IN ( SELECT banned.id FROM banned))))`,
+    "CREATE VIEW v AS SELECT c.id, (SELECT sum(o.total) AS sum FROM orders AS o WHERE o.customer_id = c.id) AS total, ARRAY(SELECT o.id FROM orders AS o ORDER BY o.id) AS ids FROM customers AS c WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.id) AND NOT c.id IN (SELECT banned.id FROM banned)",
+  );
+  roundTrip(
+    "create view v as select a from t where not exists (select 1 from u) and a not in (select b from w)",
+    "CREATE VIEW v AS SELECT a FROM t WHERE NOT EXISTS (SELECT 1 FROM u) AND a NOT IN (SELECT b FROM w)",
+  );
+  unsupported("CREATE VIEW v AS SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
+  unsupported("CREATE VIEW v AS SELECT a FROM t WHERE a = ANY (SELECT 1)", "ANY, ALL and SOME");
+});
+
+test("subqueries outside views are committed errors naming the position", () => {
+  for (const [source, position] of [
+    ["CREATE TABLE t (a integer CHECK (a IN (SELECT 1)))", "CHECK constraints"],
+    ["CREATE TABLE t (a integer, CHECK (EXISTS (SELECT 1)))", "CHECK constraints"],
+    ["CREATE TABLE t (a integer DEFAULT (SELECT 1))", "DEFAULT expressions"],
+    ["CREATE TABLE t (a integer DEFAULT 1 + (SELECT 1))", "DEFAULT expressions"],
+    [
+      "CREATE TABLE t (a integer, b integer[] GENERATED ALWAYS AS (ARRAY(SELECT a)) STORED)",
+      "generated column expressions",
+    ],
+    ["CREATE INDEX i ON t (((SELECT 1) + a))", "index expressions"],
+    ["CREATE INDEX i ON t (a) WHERE a NOT IN (SELECT 1)", "index predicates"],
+  ] as const) {
+    const result = run(Effect.result(schemaDocument.decode(source)));
+    assert.ok(Result.isFailure(result), source);
+    assert.ok(result.failure.committed, source);
+    assert.match(
+      result.failure.message,
+      new RegExp(`does not allow subqueries in ${position}.* at 1:\\d+, found "SELECT`),
+      source,
+    );
+  }
+  // Encoding a subquery in those positions fails too.
+  const check = {
+    _tag: "Check",
+    expression: { _tag: "ScalarSubquery", query: one },
+  } as const;
+  const encoded = run(Effect.result(grammar.tableConstraint.encode(check)));
+  assert.ok(Result.isFailure(encoded));
+  assert.match(encoded.failure.message, /subqueries in CHECK constraints/);
+});
+
 test("a column list is at most as long as the query's result columns", () => {
   roundTrip("CREATE VIEW v (a) AS SELECT 1, 2", "CREATE VIEW v (a) AS SELECT 1, 2");
   roundTrip(

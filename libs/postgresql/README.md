@@ -39,8 +39,12 @@ To apply those migrations, also install
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
-  only the parentheses that change the meaning. Derived tables `(SELECT …)`, `LATERAL`, table
-  functions and an alias on a parenthesized join are not supported yet.
+  only the parentheses that change the meaning. Expressions in view queries can use subqueries:
+  scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)` and `x [NOT] IN (SELECT …)`.
+  As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
+  expressions and predicates, with a message naming the position. Derived tables in `FROM`
+  (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
+  supported yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
@@ -53,7 +57,8 @@ triggers, materialized views, partitioned, inherited, temporary or unlogged tabl
 `EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
-such as subqueries, `ANY` / `ALL`, regular expressions and JSON operators.
+such as `ANY` / `ALL` (with a list or a subquery), aggregate `FILTER`, regular expressions and
+JSON operators.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.

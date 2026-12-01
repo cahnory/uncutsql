@@ -28,7 +28,7 @@ import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
   postgresqlExpressionMembers,
-  rejectedSubqueries,
+  withoutSubqueries,
 } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
@@ -64,17 +64,18 @@ export interface PostgresqlGrammar {
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
-   * `NOT NULL`. Its encoder parenthesizes any node outside `b_expr`.
+   * `NOT NULL`. Its encoder parenthesizes any node outside `b_expr`. It rejects subqueries, as
+   * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
-  /** The full expression of ADR 0003 Decision 4. */
+  /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
   /**
    * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
-   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions; expressions never read it.
+   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
@@ -109,22 +110,34 @@ export const postgresqlGrammarRules: PostgresqlGrammarRules = Object.freeze({
 
 /**
  * Assembles a grammar from its factories: the composition root of the dialect. It copies the
- * lexicon, builds the names and the type name once, then the expression. The expression's
- * self-reference is tied once here with `lazy`; decoding and encoding build nothing.
+ * lexicon, builds the names and the type name once, then the expression and the query. The
+ * expression's self-reference and the expression ↔ query knot are tied once here with `lazy`;
+ * decoding and encoding build nothing.
  */
 export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): PostgresqlGrammar => {
   const lexicon = copyLexicon(postgresLexicon);
   const names = rules.postgresNames(lexicon);
   const type = rules.typeName();
   const expression: Codec<Expression> = lazy(() => family.expression);
-  const subqueries = rejectedSubqueries();
+  // The expression ↔ query knot: subquery members read the query through this reference, tied
+  // here once; the query takes the expression as a parameter.
+  const subquery: Codec<Query> = lazy(() => query);
   const lexical = { columnNameKeywords: lexicon.columnName, names, typeName: type };
   const family: ExpressionFamily<Expression> = rules.expressionFamily({
     expression,
-    members: (context) => rules.expressionMembers(context, lexical, subqueries),
+    members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
-  // Statements: each member record is built once, a plain record inside the assembly.
-  const constraintLexical = { defaultExpression: family.defaultExpression, expression, names };
+  const query = rules.query({ expression, lexicon, names });
+  // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
+  // forbids subqueries outside views, so every DDL position reads a guarded expression.
+  const checkExpression = withoutSubqueries(expression, "CHECK constraints");
+  const defaultExpression = withoutSubqueries(family.defaultExpression, "DEFAULT expressions");
+  const constraintLexical = {
+    checkExpression,
+    defaultExpression,
+    generatedExpression: withoutSubqueries(expression, "generated column expressions"),
+    names,
+  };
   const columnConstraints = Object.freeze(postgresqlColumnConstraintMembers(constraintLexical));
   const columnConstraint = columnConstraintRule(columnConstraints, names);
   const tableConstraints = Object.freeze(postgresqlTableConstraintMembers(constraintLexical));
@@ -132,9 +145,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
-  const createIndex = createIndexRule({ expression, names });
-  // Queries take the expression as a parameter; the subset has no subquery, so no knot.
-  const query = rules.query({ expression, lexicon, names });
+  const createIndex = createIndexRule({
+    expression: withoutSubqueries(expression, "index expressions"),
+    names,
+    predicate: withoutSubqueries(expression, "index predicates"),
+  });
   const createView = createViewRule({ names, query });
   const statements = Object.freeze(
     postgresqlStatementMembers({ createIndex, createSchema, createTable, createView }),
@@ -148,7 +163,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createTable,
     createView,
-    defaultExpression: family.defaultExpression,
+    defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
     names,

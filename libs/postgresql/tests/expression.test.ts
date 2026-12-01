@@ -289,19 +289,88 @@ test("the b_expr variant stops before predicates and boolean operators", () => {
   writes("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP");
 });
 
-test("subqueries are rejected", () => {
-  for (const source of [
-    "(SELECT 1)",
-    "(select a from t)",
-    "(VALUES (1))",
-    "EXISTS (SELECT 1)",
-    "a IN (SELECT 1)",
-    "ARRAY(SELECT 1)",
-    "1 + (WITH x AS (SELECT 1) SELECT 1)",
-  ]) {
+test("subqueries read the grammar's query", () => {
+  const one = run(document(grammar.query).decode("SELECT 1"));
+  assert.deepEqual(decode("(SELECT 1)"), { _tag: "ScalarSubquery", query: one });
+  assert.deepEqual(decode("EXISTS (SELECT 1)"), { _tag: "ExistsExpression", query: one });
+  assert.deepEqual(decode("ARRAY(SELECT 1)"), { _tag: "ArraySubquery", query: one });
+  assert.deepEqual(decode("a NOT IN (SELECT 1)"), {
+    _tag: "InSubquery",
+    expression: column("a"),
+    negated: true,
+    query: one,
+  });
+  roundTrip("(SELECT 1)");
+  roundTrip(
+    "(select a from t where b > 0 order by a limit 1)",
+    "(SELECT a FROM t WHERE b > 0 ORDER BY a LIMIT 1)",
+  );
+  roundTrip("EXISTS (SELECT 1 FROM t WHERE t.a = u.a)");
+  roundTrip("ARRAY(SELECT a FROM t ORDER BY a)");
+  roundTrip("a IN (SELECT b FROM t UNION SELECT c FROM u)");
+  roundTrip("((SELECT 1))", "(SELECT 1)");
+  roundTrip("(SELECT (SELECT 1) + 1)");
+  // A list stays a list, including a parenthesized subquery inside it.
+  assert.equal(decode("a IN ((SELECT 1), 2)")._tag, "InExpression");
+  roundTrip("a IN ((SELECT 1), 2)");
+  roundTrip("a IN ((SELECT 1))");
+});
+
+test("subqueries take their place in the precedence table", () => {
+  // EXISTS and scalar subqueries are primary; IN (query) is a predicate.
+  assert.deepEqual(decode("NOT EXISTS (SELECT 1)"), {
+    _tag: "NotExpression",
+    operand: decode("EXISTS (SELECT 1)"),
+  });
+  roundTrip("NOT EXISTS (SELECT 1)");
+  roundTrip("NOT EXISTS (SELECT 1) AND a");
+  const conjunction = decode("x IN (SELECT a FROM t) AND y");
+  assert.equal(conjunction._tag, "LogicalExpression");
+  roundTrip("x IN (SELECT a FROM t) AND y");
+  roundTrip("x NOT IN (SELECT a FROM t) OR y IS NULL");
+  roundTrip("(SELECT 1) + 2 * (SELECT 3)");
+  roundTrip("-(SELECT 1)");
+  roundTrip("(SELECT 1)::TEXT");
+  roundTrip("a + b IN (SELECT 1)");
+  roundTrip("(a = b) IN (SELECT TRUE)");
+  roundTrip("(a IN (SELECT 1)) = b", "a IN (SELECT 1) = b");
+  roundTrip("(a IN (SELECT 1)) IS NULL", "a IN (SELECT 1) IS NULL");
+  roundTrip("a = b IN (SELECT 1)");
+  assert.ok(failure("a LIKE b IN (SELECT 1)").committed);
+  // b_expr: subqueries are c_expr, IN (query) is not.
+  const restricted = document(grammar.defaultExpression);
+  const writes = (source: string) => run(restricted.encode(decode(source)));
+  assert.throws(() => writes("(SELECT 1)"), /subqueries in DEFAULT/);
+  assert.throws(() => writes("a IN (SELECT 1)"), /subqueries in DEFAULT/);
+});
+
+test("a malformed or unsupported subquery is a committed error", () => {
+  const cases: readonly (readonly [string, RegExp])[] = [
+    ["(SELECT 1", /\)/],
+    ["EXISTS (1)", /SELECT/],
+    ["(VALUES (1))", /VALUES/],
+    ["1 + (WITH x AS (SELECT 1) SELECT 1)", /WITH/],
+    ["a IN (TABLE t)", /TABLE/],
+    ["a = ANY (SELECT 1)", /ANY, ALL and SOME/],
+    ["a > ALL (SELECT 1)", /ANY, ALL and SOME/],
+    ["a = SOME (SELECT 1)", /ANY, ALL and SOME/],
+    ["EXISTS (SELECT 1 FROM (SELECT 1) x)", /derived table/],
+    ["(SELECT 1 FROM LATERAL (SELECT 1) x)", /LATERAL/],
+  ];
+  for (const [source, message] of cases) {
     const error = failure(source);
-    assert.ok(error.committed, source);
-    assert.match(error.message, /subquery is not supported/, source);
+    assert.ok(error.committed, `${source}: ${error.message}`);
+    assert.match(error.message, message, source);
+  }
+});
+
+test("encoding a subquery needs a query", () => {
+  for (const value of [
+    { _tag: "ScalarSubquery" },
+    { _tag: "ExistsExpression", query: { _tag: "SelectCore" } },
+    { _tag: "InSubquery", expression: column("a"), negated: false, query: null },
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(full.encode(value as Expression)))));
   }
 });
 

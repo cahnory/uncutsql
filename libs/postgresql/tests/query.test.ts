@@ -371,18 +371,29 @@ test("invalid queries are rejected", () => {
   }
 });
 
-test("subqueries stay out of expressions, in every position of a query", () => {
+test("subqueries read in every expression position of a query", () => {
   for (const source of [
-    "SELECT (SELECT 1)",
-    "SELECT a FROM t WHERE EXISTS (SELECT 1)",
-    "SELECT a FROM t WHERE a IN (SELECT b FROM u)",
-    "SELECT a FROM t JOIN u ON a = (SELECT 1)",
-    "SELECT ARRAY(SELECT 1)",
+    "SELECT (SELECT 1) AS one",
+    "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+    "SELECT a FROM t WHERE a NOT IN (SELECT b FROM u) AND a > 0",
+    "SELECT a FROM t JOIN u ON a = (SELECT max(c) FROM v)",
+    "SELECT ARRAY(SELECT b FROM u ORDER BY b) FROM t",
+    "SELECT a, count(*) FROM t GROUP BY a HAVING count(*) > (SELECT 1)",
+    "SELECT a FROM t ORDER BY (SELECT 1) DESC",
+    "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.b IN (SELECT c FROM v))",
   ]) {
-    assert.ok(failure(source).includes("a subquery is not supported"), source);
+    roundTrip(source);
   }
-  const result = run(Effect.result(document(expression).decode("(SELECT 1)")));
-  assert.ok(Result.isFailure(result));
+  assert.deepEqual(run(document(expression).decode("(SELECT 1)")), {
+    _tag: "ScalarSubquery",
+    query: decode("SELECT 1"),
+  });
+});
+
+test("derived tables and LATERAL stay rejected inside subqueries", () => {
+  unsupported("SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
+  assert.match(failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"), /LATERAL/);
+  unsupported("SELECT a FROM t WHERE a = ANY (SELECT 1)", "ANY, ALL and SOME");
 });
 
 test("query is a field of every grammar and reads alike in each", () => {

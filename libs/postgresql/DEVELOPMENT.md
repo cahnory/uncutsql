@@ -40,7 +40,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       a member record that carries PostgreSQL's precedence table. The encoder adds parentheses
       only where the table requires them. `grammar.defaultExpression` is the `b_expr` that
       `DEFAULT` reads, so `1 NOT NULL` stops before `NOT NULL`, and its encoder parenthesizes
-      predicates, boolean operators and `COLLATE`. Subqueries, row constructors, subscripts,
+      predicates, boolean operators and `COLLATE`. Subqueries (until 10b), row constructors, subscripts,
       `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators, `ISNULL`/`NOTNULL`,
       `AT TIME ZONE`, `EXTRACT`-style syntax, `FILTER`/`OVER`/aggregate `ORDER BY` and parameters are
       rejected. `postgresqlGrammar()` assembles a frozen record of codecs.
@@ -136,6 +136,25 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
       `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
       `LATERAL` and table functions keep their messages, inside parentheses too.
+- [x] 10b. Subqueries (PGA-08-6, ADR 0018 Decision 2, ADR 0003 Decision 4): the expression ↔
+      query knot is tied once in `assemblePostgresqlGrammar` with `lazy(() => query)`, passed to
+      `postgresqlExpressionMembers` as its third argument (replacing the `rejectedSubqueries`
+      record), and the query still takes the expression as a parameter. `postgresqlSubqueryMembers`
+      builds `ScalarSubquery` `(query)`, `ExistsExpression` `EXISTS (query)`, `ArraySubquery`
+      `ARRAY(query)` (primary, `b_expr`) and `InSubquery` `expr [NOT] IN (query)` (predicate,
+      postfix, not `b_expr`), tried before every other form. `(` and `IN (` commit only before
+      `SELECT`/`VALUES`/`WITH`/`TABLE`, so `((SELECT 1))` is a parenthesized scalar subquery and
+      `IN ((SELECT 1), 2)` a list; `NOT EXISTS` is a `NotExpression`. DDL positions read
+      `withoutSubqueries(codec, position)`: a decoded `Query` source node is a committed error at
+      that query, `(PostgreSQL does not allow subqueries in <position>)`, for `CHECK constraints`,
+      `DEFAULT expressions`, `generated column expressions`, `index expressions` and
+      `index predicates`, and a subquery node fails encoding. So `ConstraintLexical` now has
+      `checkExpression`, `defaultExpression` and `generatedExpression`, `CreateIndexRules` a
+      `predicate`, and `grammar.defaultExpression` rejects subqueries while `grammar.expression`
+      accepts them. `resolveQuery` qualifies every `TableReference` at any depth, and
+      `viewReferences` walks the whole query, so tables read only in subqueries order view drops
+      and creates. AST change: `Expression` has the four new tags. `ANY`/`ALL`/`SOME`, derived
+      tables and `LATERAL` keep their messages inside subqueries.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 

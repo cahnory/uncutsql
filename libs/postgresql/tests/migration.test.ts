@@ -213,6 +213,30 @@ test("views read the tables inside nested joins", () => {
   assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE s.t"]);
 });
 
+test("views read the tables inside subqueries", () => {
+  const tables =
+    "CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer); CREATE TABLE x (a integer);";
+  const view = `CREATE VIEW v AS SELECT (SELECT max(a) FROM s.t) AS m FROM u
+    WHERE EXISTS (SELECT 1 FROM w WHERE w.a IN (SELECT a FROM x))`;
+  const source = `CREATE SCHEMA s; ${tables} ${view}`;
+  const model = modelOf(source);
+  const found = model.views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.u", "public.w", "public.x", "s.t"],
+  );
+  // Dropping a table read only inside a nested subquery drops the view first.
+  const { sql } = dropCase(
+    source,
+    "CREATE SCHEMA s; CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer)",
+    ["public.x"],
+  );
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE public.x"]);
+});
+
 test("all dropped tables go in one DROP TABLE, cycles and self-references included", () => {
   const { plan, sql } = dropCase(
     `CREATE TABLE a (id integer PRIMARY KEY, b integer REFERENCES b, parent integer REFERENCES a);

@@ -108,3 +108,14 @@ Corpus (`pnpm corpus:postgresql`):
 
 - `parenthesized join` (pg_dump, 1 schema, 6) and `parenthesized compound operand` (1 schema, 2) are gone. Rejected statements fall by 7 (pagila 6, danbooru 1). One pagila view now stops at `ANY, ALL and SOME` (3 → 4 occurrences).
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-6 — Subqueries
+
+Expressions read scalar subqueries `(query)`, `[NOT] EXISTS (query)`, `ARRAY(query)` and `expr [NOT] IN (query)`, correlated or not, at any depth. The subquery members read the grammar's query through one `lazy` reference tied in `postgresqlGrammar()`; the grammar test still finds no codec built and no operand requested during round trips. View models qualify FROM tables inside subqueries, and `viewReferences` finds them, so view drops and creates follow tables read only in subqueries. CHECK, DEFAULT, generated columns and index expressions and predicates reject subqueries with a committed parse error `(PostgreSQL does not allow subqueries in <position>)` at the query. `ANY`/`ALL`/`SOME`, derived tables and `LATERAL` keep their messages inside subqueries. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10b, with the AST and rule changes).
+
+Native checks on PostgreSQL 18.7: `valid/views-subqueries.sql` (pg_get_viewdef layout and plain text) is accepted, and its formatted form gives equal `pg_get_viewdef` snapshots. The corpus migrations from and to an empty database pass for it. The `invalid/subquery-{check,table-check,default,generated,index-expression,index-predicate}.sql` fixtures are rejected by PostgreSQL and by the parser. The `migrations/subquery-views` pair changes a column type of a table read only in a `NOT IN` subquery: it drops and recreates that view and the view reading it from a scalar subquery, and the rows survive.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `subquery` (pg_dump, 1 schema, 1) is gone; that statement now stops at aggregate `FILTER` (1 schema, 1). Rejected statement counts are unchanged.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
