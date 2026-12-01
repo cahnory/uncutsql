@@ -1,6 +1,6 @@
 # ADR 0015 — DuckDB semantic resolution and the general list/struct/map vocabulary
 
-**Accepted (DIA-14-13, 2026-12-01).** This ADR is the second follow-up ADR of [ADR 0013](adr-0013-duckdb-schema-subset.md) Decision 9. It records the decisions that DuckDB semantic resolution and the code generation of nested types need before implementation starts: the general `list`, `struct` and `map` domains, the DuckDB type mapping and column facts, the TypeScript application contract, the mapper and the two generators, PostgreSQL arrays, native probes, the DuckDB codegen demo and the implementation slices. It is the DuckDB counterpart of [ADR 0005](adr-0005-postgresql-semantic-resolution.md) and [ADR 0011](adr-0011-mysql-semantic-resolution.md). The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `54554f3`, on ADRs 0005, 0011, 0013 and [0014](adr-0014-duckdb-migrations-and-driver.md), and on native experiments. Paths are relative to the repository root.
+**Accepted (DIA-14-13, 2026-12-01).** This ADR is the second follow-up ADR of [ADR 0013](adr-0013-duckdb-schema-subset.md) Decision 9. It records the decisions that DuckDB semantic resolution and the code generation of nested types need before implementation starts: the general `list`, `struct` and `map` domains, the DuckDB type mapping and column facts, the TypeScript application contract, the mapper and the two generators, PostgreSQL arrays, native probes, the DuckDB codegen demo and the implementation slices. It is the DuckDB counterpart of [ADR 0005](adr-0005-postgresql-semantic-resolution.md) and [ADR 0011](adr-0011-mysql-semantic-resolution.md). The [multi-dialect roadmap](roadmaps/dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `54554f3`, on ADRs 0005, 0011, 0013 and [0014](adr-0014-duckdb-migrations-and-driver.md), and on native experiments. Paths are relative to the repository root.
 
 ## Context
 
@@ -399,7 +399,7 @@ If a probe contradicts a claim, the slice that owns it returns `rescope` with th
 
 ## Decision 12 — Implementation slices
 
-Each slice fits one session and ends with `pnpm check` green. It updates the DIA-14 progress in `ROADMAP.dialects.md` and adds a subsection to a new "DIA-14: DuckDB semantic resolution" section of `docs/dialects-poc.md`. Slices 4 to 8 also update the `libs/duckdb/DEVELOPMENT.md` checklist and record the `libs/duckdb` type-check instantiation count. Slices 1 to 3 record the instantiation counts of the packages they change.
+Each slice fits one session and ends with `pnpm check` green. It updates the DIA-14 progress in `docs/roadmaps/dialects.md` and adds a subsection to a new "DIA-14: DuckDB semantic resolution" section of `docs/dialects-poc.md`. Slices 4 to 8 also update the `libs/duckdb/DEVELOPMENT.md` checklist and record the `libs/duckdb` type-check instantiation count. Slices 1 to 3 record the instantiation counts of the packages they change.
 
 1. **Vocabulary and mapper input.**
    - Files: `libs/core/src/semantic.ts` (Decision 1), `libs/typescript/src/mapper.ts` (decoder), `libs/typescript/src/profile.ts` (`byKind` keys), `libs/typescript/README.md` (the keys).
@@ -423,7 +423,7 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
    - Files: `libs/duckdb/src/dialect.ts`, `tests/package.test.ts`, `libs/cli/tests/codegen.test.ts`.
    - Tests: the record has `resolveSemanticSchema`. A CLI test loads `libs/duckdb/src/index.ts` by path, as the PostgreSQL test does, reaches the generators with a nested column, and fails with `duckdb.foreign-key.ineligible-target` on a permuted reference to a composite primary key. The model refuses a missing target before the resolver (UnknownTable / ReferencedColumnsNotKey), so `.missing-target` is covered by the package's semantic-schema tests on hand-built models.
 8. **Demo, documentation and closure.** Depends on slices 3 and 7.
-   - Files: `apps/demo/examples/codegen-duckdb/`, `apps/demo/tests/codegen-duckdb.test.ts`, `apps/demo/package.json` and `pnpm-lock.yaml` (`@uncutsql/duckdb` as a dev dependency, if ADR 0014 slice 8 has not added it), `docs/codegen.md`, `ROADMAP.dialects.md`.
+   - Files: `apps/demo/examples/codegen-duckdb/`, `apps/demo/tests/codegen-duckdb.test.ts`, `apps/demo/package.json` and `pnpm-lock.yaml` (`@uncutsql/duckdb` as a dev dependency, if ADR 0014 slice 8 has not added it), `docs/codegen.md`, `docs/roadmaps/dialects.md`.
    - Checks: the demo test, the five proofs of Decision 10 and the full `pnpm check`. The second DIA-14 checkbox is ticked here. The first also needs ADR 0014's slices.
 
 Slices 1 to 3 do not depend on DuckDB, and slice 4 needs only slice 1. If slice 5 does not fit one session, it returns `rescope`, and the nested-constructor rows split from the scalar rows.

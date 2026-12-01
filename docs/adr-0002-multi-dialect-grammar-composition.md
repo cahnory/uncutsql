@@ -1,6 +1,6 @@
 # ADR 0002 — Multi-dialect grammar composition
 
-**Accepted. The DIA-02 decision gate passed on 2026-11-29** (all of G1–G7 hold; measurements and pass/fail table in the [DIA-02 notes](dialects-poc.md#dia-02-decision-gate)). The [multi-dialect roadmap](../ROADMAP.dialects.md) owns implementation status. This decision is based on the source at `d9e2ab3`, the [dialect source audit](dialects-audit.md) and the [performance baseline](dialects-baseline.md). Effect stays the runtime foundation. This ADR does not reopen that decision. The [DIA-03 conversion plan](#dia-03-conversion-plan) (Decisions 7–11) was added by DIA-03-3.
+**Accepted. The DIA-02 decision gate passed on 2026-11-29** (all of G1–G7 hold; measurements and pass/fail table in the [DIA-02 notes](dialects-poc.md#dia-02-decision-gate)). The [multi-dialect roadmap](roadmaps/dialects.md) owns implementation status. This decision is based on the source at `d9e2ab3`, the [dialect source audit](dialects-audit.md) and the [performance baseline](dialects-baseline.md). Effect stays the runtime foundation. This ADR does not reopen that decision. The [DIA-03 conversion plan](#dia-03-conversion-plan) (Decisions 7–11) was added by DIA-03-3.
 
 ## Context
 
@@ -314,11 +314,11 @@ Each slice fits one session and ends with `pnpm check` green. It records its Dec
    - Savings, tried before any rescope: the `statements` field typed cheaply, and the dispatch chain kept linear. If slice 8 is still over the ceiling after F2 typing and these savings, it returns `rescope`, and F3 is next.
 9. **Dropped under F2 (DIA-03-11-a).** The `statements` hook is not added while statement kinds stay internal, as Decision 9's Hook bullet and Decision 10 foresee. The mini's `CREATE SEQUENCE` fixture and its tests are not written. A later decision that reopens the hook writes its own slice.
 
-10. **Benchmarks and closure.** Files: `docs/dialects-poc.md`, `ROADMAP.dialects.md`, `libs/sqlite/README.md`. Run `pnpm bench:dialects` (full run, about 40 s), `node scripts/bench/grammar-assembly.ts` and the Decision 10 type-check measurement with the hover check. Compare each figure with [dialects-baseline.md](dialects-baseline.md) and with the DIA-02 gate: demo sums at most +10 %, no single demo median above +25 %, synthetic medians at most +15 %, assembly at most 10 ms. Explain every regression. Check the README's breaking-change section against the entry-point diff from `4fc9be5`, and close the three DIA-03 roadmap items.
+10. **Benchmarks and closure.** Files: `docs/dialects-poc.md`, `docs/roadmaps/dialects.md`, `libs/sqlite/README.md`. Run `pnpm bench:dialects` (full run, about 40 s), `node scripts/bench/grammar-assembly.ts` and the Decision 10 type-check measurement with the hover check. Compare each figure with [dialects-baseline.md](dialects-baseline.md) and with the DIA-02 gate: demo sums at most +10 %, no single demo median above +25 %, synthetic medians at most +15 %, assembly at most 10 ms. Explain every regression. Check the README's breaking-change section against the entry-point diff from `4fc9be5`, and close the three DIA-03 roadmap items.
 
 ## Roadmap validation
 
-Where the audit gives evidence, the provisional ordering and relative effort figures in the [roadmap](../ROADMAP.dialects.md#milestones) are confirmed or qualified as follows:
+Where the audit gives evidence, the provisional ordering and relative effort figures in the [roadmap](roadmaps/dialects.md#milestones) are confirmed or qualified as follows:
 
 - **DIA-02, medium–high: confirmed.** Every step of the PoC chain is a constant with a hand-written parent type (audit §1.8, §4). The expression internals are private, and three tag switches need to become member data. Making the expression and query types generic in `Self` is the largest single item.
 - **DIA-03, high: confirmed.** Identifier, keyword, trivia and operator override points each reach 49–52 grammar modules plus 13 others (audit §3). The `operators/` layer depends on identifiers, and the keyword `Set`s are module-level inputs.

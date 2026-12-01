@@ -1,6 +1,6 @@
 # ADR 0013 — DuckDB schema subset
 
-**Accepted (DIA-14-1, 2026-11-30).** This ADR records the design decisions that the DuckDB schema subset needs before implementation starts. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `4a9a449` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0005](adr-0005-postgresql-semantic-resolution.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md) and [0009](adr-0009-mysql-schema-subset.md). Paths are relative to the repository root. DuckDB behavior refers to the [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/); pages are cited by their path under that URL (for example `sql/data_types/struct`).
+**Accepted (DIA-14-1, 2026-11-30).** This ADR records the design decisions that the DuckDB schema subset needs before implementation starts. The [multi-dialect roadmap](roadmaps/dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `4a9a449` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0005](adr-0005-postgresql-semantic-resolution.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md) and [0009](adr-0009-mysql-schema-subset.md). Paths are relative to the repository root. DuckDB behavior refers to the [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/); pages are cited by their path under that URL (for example `sql/data_types/struct`).
 
 This ADR covers parsing, formatting, the model and native verification of schema documents, including the nested types. Migration lowering, the driver, semantic resolution and the code generation of nested types are follow-up ADRs (Decision 9).
 
@@ -541,7 +541,7 @@ ADR 0009 left lowering, the driver and semantic resolution to ADRs 0010 and 0011
 
 Each slice fits one session and ends with `pnpm check` green. Each updates:
 
-- the DIA-14 progress in `ROADMAP.dialects.md`;
+- the DIA-14 progress in `docs/roadmaps/dialects.md`;
 - the checklist in `libs/duckdb/DEVELOPMENT.md`;
 - a subsection of "DIA-14: DuckDB schema subset" in `docs/dialects-poc.md`, with the instantiation count (Decision 8).
 
@@ -595,7 +595,7 @@ In the slices below, "README" and "driver README" mean the package's maintainer 
    - If the slice does not fit, return `rescope`: views move to a follow-up task.
    - Docs: README.
 10. **DIA-14-11 — Closure of the schema subset.**
-    - Files: `ROADMAP.dialects.md` (progress only: no DIA-14 checkbox is ticked, since both need the follow-up ADRs), `libs/duckdb/README.md` and `libs/duckdb/DEVELOPMENT.md`, and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
+    - Files: `docs/roadmaps/dialects.md` (progress only: no DIA-14 checkbox is ticked, since both need the follow-up ADRs), `libs/duckdb/README.md` and `libs/duckdb/DEVELOPMENT.md`, and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
     - Checks: the full `pnpm check`, the native suite timing, and greps confirming that:
       - `libs/core/src` gained no `duckdb` token;
       - `libs/duckdb` imports no `@uncutsql/postgresql`, `@uncutsql/mysql` or `@uncutsql/sqlite`;

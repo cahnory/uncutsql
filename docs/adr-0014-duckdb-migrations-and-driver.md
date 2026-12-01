@@ -1,6 +1,6 @@
 # ADR 0014 — DuckDB migration lowering, transactional DDL and the driver package
 
-**Accepted (DIA-14-12, 2026-12-01).** This ADR is the first follow-up ADR of [ADR 0013](adr-0013-duckdb-schema-subset.md) Decision 9. It records the decisions that DuckDB migrations need before implementation starts: lowering, in-place alteration versus table rebuild, statement ordering, the transaction envelope, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/duckdb-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `f08810f`, on ADRs [0004](adr-0004-postgresql-migrations-and-driver.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0010](adr-0010-mysql-migrations-and-driver.md) and [0013](adr-0013-duckdb-schema-subset.md), and on native experiments. Paths are relative to the repository root.
+**Accepted (DIA-14-12, 2026-12-01).** This ADR is the first follow-up ADR of [ADR 0013](adr-0013-duckdb-schema-subset.md) Decision 9. It records the decisions that DuckDB migrations need before implementation starts: lowering, in-place alteration versus table rebuild, statement ordering, the transaction envelope, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/duckdb-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](roadmaps/dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `f08810f`, on ADRs [0004](adr-0004-postgresql-migrations-and-driver.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0010](adr-0010-mysql-migrations-and-driver.md) and [0013](adr-0013-duckdb-schema-subset.md), and on native experiments. Paths are relative to the repository root.
 
 **Revised (DIA-14-14-a, 2026-12-01).** The probes corrected facts 1, 9, 10 and 11; no decision changes. See the revision note before Rejected alternatives.
 
@@ -505,7 +505,7 @@ The harness keeps loading `@duckdb/node-api` lazily from `libs/duckdb`, and `UNC
 
 Each slice fits one session and ends with `pnpm check` green. It updates:
 
-- the DIA-14 progress in `ROADMAP.dialects.md`;
+- the DIA-14 progress in `docs/roadmaps/dialects.md`;
 - the checklists in `libs/duckdb/DEVELOPMENT.md` and, from slice 5, `libs/duckdb-driver/DEVELOPMENT.md`, and the `README.md` files when users see the change;
 - a subsection of a "DIA-14: DuckDB migrations and driver" section in `docs/dialects-poc.md`, with the `libs/duckdb` type-check instantiation count.
 
@@ -547,7 +547,7 @@ Paths are relative to the repository root. No slice changes `libs/core`, `libs/c
    - Files: `libs/cli/src/official-plugins.json` and its init tests, `apps/demo/package.json`, `apps/demo/tests/duckdb.test.ts`, `apps/demo/tests/coexistence.test.ts`, `pnpm-lock.yaml`, and `docs/architecture.md` (one paragraph under "Migration execution" on rebuilds and the file lock).
    - Tests: Decision 8's end-to-end sequence and coexistence, and a check that `libs/cli/package.json` has no DuckDB dependency.
 9. **Closure.**
-   - Files: `ROADMAP.dialects.md` (the first DIA-14 item can be ticked; the second needs semantic resolution), `docs/architecture.md` ("Portable engine and dialect adapters").
+   - Files: `docs/roadmaps/dialects.md` (the first DIA-14 item can be ticked; the second needs semantic resolution), `docs/architecture.md` ("Portable engine and dialect adapters").
    - Checks: the full `pnpm check` and native timings, plus greps confirming that:
      - `libs/core/src` contains no `duckdb` token;
      - `libs/duckdb/src` imports no `@duckdb/` package;

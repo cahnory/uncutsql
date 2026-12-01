@@ -1,6 +1,6 @@
 # ADR 0005 — PostgreSQL semantic resolution and the PostgreSQL codegen demo
 
-**Accepted (DIA-06-1, 2026-11-30).** This ADR records the design decisions that DIA-06 needs before implementation starts. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-06--postgresql-semantic-resolution-and-code-generation) tracks implementation status. The decisions are based on the source at `03a5404`, [ADR 0001](adr-0001-schema-code-generation.md), [ADR 0003](adr-0003-postgresql-schema-subset.md), [ADR 0004](adr-0004-postgresql-migrations-and-driver.md) and the [integration-boundary audit](dialects-audit.md#4-the-semantic-contract-consumed-by-codegen). Paths are relative to the repository root. PostgreSQL behavior refers to the PostgreSQL 18 documentation ("Data Types", `CREATE TABLE` on `DEFAULT`, `GENERATED … AS IDENTITY` and generated columns, "Constraints — Foreign Keys") and to the pinned 18.7 server.
+**Accepted (DIA-06-1, 2026-11-30).** This ADR records the design decisions that DIA-06 needs before implementation starts. The [multi-dialect roadmap](roadmaps/dialects.md#dia-06--postgresql-semantic-resolution-and-code-generation) tracks implementation status. The decisions are based on the source at `03a5404`, [ADR 0001](adr-0001-schema-code-generation.md), [ADR 0003](adr-0003-postgresql-schema-subset.md), [ADR 0004](adr-0004-postgresql-migrations-and-driver.md) and the [integration-boundary audit](dialects-audit.md#4-the-semantic-contract-consumed-by-codegen). Paths are relative to the repository root. PostgreSQL behavior refers to the PostgreSQL 18 documentation ("Data Types", `CREATE TABLE` on `DEFAULT`, `GENERATED … AS IDENTITY` and generated columns, "Constraints — Foreign Keys") and to the pinned 18.7 server.
 
 ## Context
 
@@ -225,7 +225,7 @@ Each slice fits one session, updates the DIA-06 roadmap status and ends with `pn
    - Files: `src/dialect.ts` (add the member and narrow its type), `tests/package.test.ts`.
    - Tests: the `dialect` record has `resolveSemanticSchema`. Running `codegen` from `libs/cli` tests with a temporary PostgreSQL config, as the CLI's SQLite codegen tests do, reaches the mapper, and an error diagnostic (a missing foreign-key target) fails with the `postgresql.foreign-key.missing-target` code.
 5. **DIA-06-6 — Demo, documentation and closure.**
-   - Files: `apps/demo/examples/codegen-postgresql/` (Decision 6), `apps/demo/package.json` (`@uncutsql/postgresql`, if DIA-05-9 has not added it), `pnpm-lock.yaml`, `apps/demo/tests/codegen-postgresql.test.ts`, `docs/codegen.md` (a short PostgreSQL section: the profile entries and the search-path note), `ROADMAP.dialects.md` (DIA-06 ticks and Outcome).
+   - Files: `apps/demo/examples/codegen-postgresql/` (Decision 6), `apps/demo/package.json` (`@uncutsql/postgresql`, if DIA-05-9 has not added it), `pnpm-lock.yaml`, `apps/demo/tests/codegen-postgresql.test.ts`, `docs/codegen.md` (a short PostgreSQL section: the profile entries and the search-path note), `docs/roadmaps/dialects.md` (DIA-06 ticks and Outcome).
    - Checks: the demo test, the four conformance proofs of Decision 6, and the full `pnpm check`.
 
 If DIA-06-4 does not fit, it returns `rescope`, and foreign keys split from keys and views.

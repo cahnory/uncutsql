@@ -2,7 +2,7 @@
 
 **Amended (DIA-11-3, 2026-12-01).** The probes ran on the pinned server. Their results change the handling of rows 14, 19, 22–25, 29, 34 and 35 within Decision 4's rules, and the re-evaluation trigger is not met. See [Probe results (DIA-11-3)](#probe-results-dia-11-3-2026-12-01).
 
-**Accepted (DIA-11-1, 2026-11-30).** MariaDB publishes no macOS binary (fact M3), so Decision 2, how the native harness obtains the pinned server on macOS, was left to the operator, who chose option A: a checksum-pinned source build on darwin-arm64 and the official tarball on linux-x64, with B then C as fallbacks. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-11--mariadb) tracks the status.
+**Accepted (DIA-11-1, 2026-11-30).** MariaDB publishes no macOS binary (fact M3), so Decision 2, how the native harness obtains the pinned server on macOS, was left to the operator, who chose option A: a checksum-pinned source build on darwin-arm64 and the official tarball on linux-x64, with B then C as fallbacks. The [multi-dialect roadmap](roadmaps/dialects.md#dia-11--mariadb) tracks the status.
 
 This ADR is based on the source at `90d15c8` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0009](adr-0009-mysql-schema-subset.md), [0010](adr-0010-mysql-migrations-and-driver.md) and [0011](adr-0011-mysql-semantic-resolution.md). Paths are relative to the repository root.
 
@@ -377,7 +377,7 @@ A probe that contradicts a row changes only that row's handling within Decision 
 
 Each slice fits one session and ends with `pnpm check` green. It updates:
 
-- the DIA-11 progress in `ROADMAP.dialects.md`;
+- the DIA-11 progress in `docs/roadmaps/dialects.md`;
 - the checklist in `libs/mariadb/DEVELOPMENT.md`;
 - a subsection of a "DIA-11: MariaDB" section in `docs/dialects-poc.md`, with the type-check instantiation counts of `libs/mysql`, and of `libs/mariadb` and the drivers when they change.
 
@@ -436,7 +436,7 @@ In the slices below, "README" and "driver README" mean the package's maintainer 
     - Files: `libs/cli/src/official-plugins.json` and its init tests, `apps/demo/package.json`, `apps/demo/tests/mariadb.test.ts`, `apps/demo/tests/coexistence.test.ts` and `pnpm-lock.yaml`.
     - Tests: ADR 0010 Decision 8's end-to-end sequence against MariaDB, and the "does not support" messages.
 12. **Closure.**
-    - Files: `ROADMAP.dialects.md` (both DIA-11 items), and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters").
+    - Files: `docs/roadmaps/dialects.md` (both DIA-11 items), and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters").
     - Checks: the full `pnpm check` with native timings, plus greps confirming that:
       - `libs/mysql` and `libs/mysql-driver` contain no `mariadb` (the boundary gate);
       - `libs/core/src` contains no `mariadb`;

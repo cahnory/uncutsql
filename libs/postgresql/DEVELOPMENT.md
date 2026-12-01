@@ -176,5 +176,5 @@ is not published (absent from `publishConfig.exports`; `files` is `dist`).
 
 ## Roadmap
 
-See [ROADMAP.dialects.md](../../ROADMAP.dialects.md), section DIA-04, for the status of the
+See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
 PostgreSQL schema subset.

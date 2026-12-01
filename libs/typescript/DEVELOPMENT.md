@@ -7,7 +7,7 @@ This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its current version is
 `2` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
-Implementation status lives in the [codegen roadmap](../../ROADMAP.codegen.md).
+Implementation status lives in the [codegen roadmap](../../docs/roadmaps/codegen.md).
 
 ## Mapped schemas
 
@@ -185,4 +185,4 @@ without arrays or objects renders unchanged.
 
 ## Roadmap
 
-- [x] TypeScript mapping profiles, operation types and canonical key brands. See the [code generation milestones](../../ROADMAP.codegen.md).
+- [x] TypeScript mapping profiles, operation types and canonical key brands. See the [code generation milestones](../../docs/roadmaps/codegen.md).

@@ -881,7 +881,7 @@ Fixtures are now 10 valid, 10 `rejected/invalid` and 22 `rejected/out-of-scope` 
 
 ### DIA-10-11: closure of the schema subset
 
-**Scope.** Documentation and checks only: no code changed, so the type cost is that of DIA-10-10. [ADR 0009](adr-0009-mysql-schema-subset.md) Decision 10 is complete; `ROADMAP.dialects.md` keeps DIA-10 in progress.
+**Scope.** Documentation and checks only: no code changed, so the type cost is that of DIA-10-10. [ADR 0009](adr-0009-mysql-schema-subset.md) Decision 10 is complete; `docs/roadmaps/dialects.md` keeps DIA-10 in progress.
 
 **Native suite.** `tests/native.test.ts` on the cached MySQL 8.4.13.1 server: 100 pass, 0 fail, 0 skipped. Wall time 8.6 s (test duration 8.5 s), with the archive already in the cache (the first run downloads about 165 MB).
 
@@ -1181,7 +1181,7 @@ Slices of [ADR 0010](adr-0010-mysql-migrations-and-driver.md) Decision 10.
 
 ### DIA-10-30: closure
 
-**Files.** Documentation only: `ROADMAP.dialects.md`, `docs/architecture.md`, `libs/mysql/README.md`, `docs/dialects-poc.md`. No source, test or package file changed. Core and the CLI are unchanged apart from the `supportsDropGuards` doc comment (DIA-10-18).
+**Files.** Documentation only: `docs/roadmaps/dialects.md`, `docs/architecture.md`, `libs/mysql/README.md`, `docs/dialects-poc.md`. No source, test or package file changed. Core and the CLI are unchanged apart from the `supportsDropGuards` doc comment (DIA-10-18).
 
 **Greps (ADR 0010 slice 10).** All four are empty:
 

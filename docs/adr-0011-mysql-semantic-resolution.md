@@ -1,6 +1,6 @@
 # ADR 0011 — MySQL semantic resolution and the MySQL codegen demo
 
-**Accepted (DIA-10-13, 2026-11-30).** This ADR records the design decisions that MySQL semantic resolution and code generation need before implementation starts. It is the MySQL counterpart of [ADR 0005](adr-0005-postgresql-semantic-resolution.md), as [ADR 0009](adr-0009-mysql-schema-subset.md) Consequences requires. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `b674267`, on ADRs 0005, 0009 and [0010](adr-0010-mysql-migrations-and-driver.md), and on the MySQL 8.4 Reference Manual, cited by page file name as in ADR 0009. Paths are relative to the repository root.
+**Accepted (DIA-10-13, 2026-11-30).** This ADR records the design decisions that MySQL semantic resolution and code generation need before implementation starts. It is the MySQL counterpart of [ADR 0005](adr-0005-postgresql-semantic-resolution.md), as [ADR 0009](adr-0009-mysql-schema-subset.md) Consequences requires. The [multi-dialect roadmap](roadmaps/dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `b674267`, on ADRs 0005, 0009 and [0010](adr-0010-mysql-migrations-and-driver.md), and on the MySQL 8.4 Reference Manual, cited by page file name as in ADR 0009. Paths are relative to the repository root.
 
 **Amended (DIA-10-20-a, 2026-11-30).** Probe 10 showed that the pinned server stores every `AUTO_INCREMENT` column NOT NULL, which contradicted Decision 2's nullability and policy rules. Those rules, Decision 7's probes and the server facts now follow the server. See Server behavior and Consequences.
 
@@ -323,7 +323,7 @@ If a probe contradicts a claim, the slice that owns it returns `rescope` with th
 
 ## Decision 8 — Implementation slices
 
-Each slice fits one session and ends with `pnpm check` green. It updates the DIA-10 progress in `ROADMAP.dialects.md`, the checklist in `libs/mysql/README.md`, and a subsection of a new "DIA-10: MySQL semantic resolution" section in `docs/dialects-poc.md`, with the `libs/mysql` type-check instantiation count. Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `libs/core`, `libs/typescript`, the generators, `libs/sqlite` or `libs/postgresql`.
+Each slice fits one session and ends with `pnpm check` green. It updates the DIA-10 progress in `docs/roadmaps/dialects.md`, the checklist in `libs/mysql/README.md`, and a subsection of a new "DIA-10: MySQL semantic resolution" section in `docs/dialects-poc.md`, with the `libs/mysql` type-check instantiation count. Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `libs/core`, `libs/typescript`, the generators, `libs/sqlite` or `libs/postgresql`.
 
 1. **Column types.**
    - Files: `src/semantic/column-type.ts`.
@@ -342,7 +342,7 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
    - Tests: the record has `resolveSemanticSchema`. A CLI test loads `libs/mysql/src/index.ts` by path, as the PostgreSQL test does (`libs/cli/tests/codegen.test.ts:499-521`), reaches the mapper, and fails with `mysql.foreign-key.missing-target` on a missing target.
    - Docs: README, `docs/dialects-poc.md`.
 5. **Demo, documentation and closure.** Depends on slice 4.
-   - Files: `apps/demo/examples/codegen-mysql/` (Decision 6); `apps/demo/package.json` (`@uncutsql/mysql` as a dev dependency, if ADR 0010 slice 9 has not added it) and `pnpm-lock.yaml`; `apps/demo/tests/codegen-mysql.test.ts`; `docs/codegen.md` (the MySQL section); `ROADMAP.dialects.md`.
+   - Files: `apps/demo/examples/codegen-mysql/` (Decision 6); `apps/demo/package.json` (`@uncutsql/mysql` as a dev dependency, if ADR 0010 slice 9 has not added it) and `pnpm-lock.yaml`; `apps/demo/tests/codegen-mysql.test.ts`; `docs/codegen.md` (the MySQL section); `docs/roadmaps/dialects.md`.
    - Checks: the demo test, the four proofs of Decision 6, and the full `pnpm check`. The first DIA-10 checkbox is ticked only if ADR 0010's slices are also done.
 
 If slice 2 does not fit, it returns `rescope`, and the usable-default tables split from the nullability, policies and conflicts.

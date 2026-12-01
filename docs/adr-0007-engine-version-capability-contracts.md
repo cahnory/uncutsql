@@ -1,6 +1,6 @@
 # ADR 0007 — Engine, version, capability and provider contracts
 
-**Accepted (DIA-07-1, 2026-11-30).** This ADR records which engine, version, capability and provider contracts SQLite and PostgreSQL justify before MySQL (DIA-10), Cloudflare D1 (DIA-12) and libSQL (DIA-13). The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-07--engine-version-and-capability-contracts) tracks implementation status. The decisions are based on the source at `31b77a8`, the [integration-boundary audit](dialects-audit.md#integration-boundaries) §1–§3, and ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md) and [0004](adr-0004-postgresql-migrations-and-driver.md). Paths are relative to the repository root.
+**Accepted (DIA-07-1, 2026-11-30).** This ADR records which engine, version, capability and provider contracts SQLite and PostgreSQL justify before MySQL (DIA-10), Cloudflare D1 (DIA-12) and libSQL (DIA-13). The [multi-dialect roadmap](roadmaps/dialects.md#dia-07--engine-version-and-capability-contracts) tracks implementation status. The decisions are based on the source at `31b77a8`, the [integration-boundary audit](dialects-audit.md#integration-boundaries) §1–§3, and ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md) and [0004](adr-0004-postgresql-migrations-and-driver.md). Paths are relative to the repository root.
 
 The acceptance rule is the roadmap's: every contract has at least two real consumers or one scheduled consumer. The outcome is that **no new core type is justified**. Every difference the two engines actually exhibit is either already carried by an existing member, or is read only inside the package that owns it. The decisions below record each case, the conventions that stay documented rather than typed, and the seam DIA-12 starts from.
 
@@ -116,7 +116,7 @@ DIA-13 (libSQL) is an engine target, not a provider. It composes its grammar thr
 
 ## Decision 6 — Implementation slices
 
-Each slice fits one session and ends with `pnpm check` green. It updates the DIA-07 status in `ROADMAP.dialects.md`. No slice adds a core type or changes a public signature.
+Each slice fits one session and ends with `pnpm check` green. It updates the DIA-07 status in `docs/roadmaps/dialects.md`. No slice adds a core type or changes a public signature.
 
 1. **DIA-07-2 — Drop-guard contract and CLI conventions.**
    - Files: `libs/core/src/dialect.ts` and `libs/core/src/executor.ts`, doc comments only:
@@ -135,7 +135,7 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
      - `libs/sqlite-driver/tests/executor.test.ts`: a migration whose text carries the chain, decisions and `down v1` header lines is applied, and its rollback executes the down body;
      - `libs/postgresql-driver/tests/script.test.ts`, without a server: `scriptBody` accepts the same header set and returns only the body statements.
 3. **DIA-07-4 — Closure.**
-   - Files: `ROADMAP.dialects.md`, with the DIA-07 items, Outcome and Status, and the Engine and Version rows of the Concepts table pointing to this ADR.
+   - Files: `docs/roadmaps/dialects.md`, with the DIA-07 items, Outcome and Status, and the Engine and Version rows of the Concepts table pointing to this ADR.
    - Files: `docs/architecture.md`, one paragraph under "Portable engine and dialect adapters" that points to this ADR.
    - Checks: the full `pnpm check`, and greps confirming that `libs/core/src` gained no exported type and still contains no `sqlite`, `postgres`, `pg_` or `public` token.
 

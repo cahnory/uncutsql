@@ -247,7 +247,7 @@ including quoted names containing dots and tables with namesakes in other schema
 
 ## Original implementation sequence
 
-The following list records the plan at the table-reference milestone. For current priorities and dependencies, see the [workspace roadmap](../ROADMAP.md).
+The following list records the plan at the table-reference milestone. For current priorities and dependencies, see the [workspace roadmap](roadmaps/workspace.md).
 
 1. Extend expressions with the remaining SQLite operator families.
 2. Add further DDL variants to the schema statement union.

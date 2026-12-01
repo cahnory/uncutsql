@@ -192,8 +192,8 @@ flowchart TD
 ### GEN-01 — Source audit and ADR
 
 - [x] Inspect structural types, normalized constraints, dialect conversion, plugin exports and loading, Effect services, config decoding, workspace discovery, diagnostics and packaging.
-- [x] Trace inline and table PKs, rowid exceptions, STRICT, WITHOUT ROWID, generated and defaulted columns, qualified references and views through JSON restoration. The [audit](docs/adr-0001-schema-code-generation.md#structural-schema-audit) verifies that the required facts survive and records the effects on equality, planning and lock compatibility.
-- [x] Record the [ADR](docs/adr-0001-schema-code-generation.md) for dependency directions, semantic facts and runtime policy, contract identity and version, canonical branding, diagnostics, CLI composition and safe publication.
+- [x] Trace inline and table PKs, rowid exceptions, STRICT, WITHOUT ROWID, generated and defaulted columns, qualified references and views through JSON restoration. The [audit](../adr-0001-schema-code-generation.md#structural-schema-audit) verifies that the required facts survive and records the effects on equality, planning and lock compatibility.
+- [x] Record the [ADR](../adr-0001-schema-code-generation.md) for dependency directions, semantic facts and runtime policy, contract identity and version, canonical branding, diagnostics, CLI composition and safe publication.
 - [x] Record GEN-01 and link the ADR in this standalone roadmap.
 
 **Acceptance:** the design is grounded in source, dependencies are acyclic, there is one canonical task status per milestone, and any required structural changes are justified. No new dependence on editor milestones or another dialect.
@@ -377,7 +377,7 @@ Identity strings here are simplified; the canonical scheme must handle qualifica
 
 ## Roadmap integration and planning rules
 
-Keep this file at repository root as `ROADMAP.codegen.md` and reference it from `ROADMAP.md` under the code generation initiative. Before integration, it may be discovered as a root `ROADMAP.*.md` file by the planner; GEN-01 is the entry milestone, subject to existing workspace priorities. The root workspace roadmap controls cross-project scheduling. Package `DEVELOPMENT.md` Roadmap sections may hold detailed task/status ownership, with links rather than duplicate actionable entries. Do not mark work done merely because this roadmap exists. Update any new package `DEVELOPMENT.md` roadmap as part of scaffolding; use workspace discovery rather than hardcoding package lists in runner prompts.
+This file lives in `docs/roadmaps/` with the other roadmaps, and the [workspace roadmap](workspace.md) references it under the code generation initiative. GEN-01 is the entry milestone, subject to existing workspace priorities. The workspace roadmap controls cross-project scheduling. Package `DEVELOPMENT.md` Roadmap sections may hold detailed task/status ownership, with links rather than duplicate actionable entries. Do not mark work done merely because this roadmap exists. Update any new package `DEVELOPMENT.md` roadmap as part of scaffolding; use workspace discovery rather than hardcoding package lists in runner prompts.
 
 GEN-03, GEN-04 can proceed after GEN-02. GEN-05 and GEN-08 are independent after GEN-04. GEN-06 and GEN-07 can proceed independently after GEN-05. GEN-09 follows GEN-08. Only conformance requires all branches. The planner must not infer that existing editor feedback gates have been satisfied or supersede existing priorities simply because codegen is new.
 
@@ -390,7 +390,7 @@ GEN-03, GEN-04 can proceed after GEN-02. GEN-05 and GEN-08 are independent after
 
 ## Verification limits and references
 
-The initial proposal was audited against the repository in GEN-01. The implementation supports SQLite, the TypeScript application contract v1, and the Kysely and Effect SQL generators. The [quick start](docs/codegen.md) documents the tested configuration and supported runtime assumptions.
+The initial proposal was audited against the repository in GEN-01. The implementation supports SQLite, the TypeScript application contract v1, and the Kysely and Effect SQL generators. The [quick start](../codegen.md) documents the tested configuration and supported runtime assumptions.
 
 - [UncutSQL repository](https://github.com/cahnory/uncutsql)
 - [SQLite CREATE TABLE](https://www.sqlite.org/lang_createtable.html), [typing and affinity](https://www.sqlite.org/datatype3.html), [STRICT tables](https://www.sqlite.org/stricttables.html), [generated columns](https://www.sqlite.org/gencol.html)

@@ -565,12 +565,12 @@ contract of `@uncutsql/core`
 
 ## Roadmap
 
-- [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../ROADMAP.codegen.md).
+- [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../docs/roadmaps/codegen.md).
 
 1. Trigger snapshots and migration lowering now cover table and view owners, including partial logical plans.
 2. Extend contextual keyword and legacy quoting compatibility. The lexical and query checklists track individual syntax features.
 
-See the [workspace roadmap](../../ROADMAP.md) for the core and executor dependencies.
+See the [workspace roadmap](../../docs/roadmaps/workspace.md) for the core and executor dependencies.
 
 ### Completed work
 

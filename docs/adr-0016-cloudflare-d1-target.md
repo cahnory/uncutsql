@@ -1,6 +1,6 @@
 # ADR 0016 — Cloudflare D1 as a SQLite provider target
 
-**Accepted (DIA-12-1, 2026-12-01).** This ADR records what D1 accepts, verified against Cloudflare's documentation and a local D1, and how the D1 target composes SQLite with a provider under [ADR 0007 Decision 5](adr-0007-engine-version-capability-contracts.md#decision-5--the-provider-seam-for-dia-12). The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-12--cloudflare-d1-provider-target) tracks the status.
+**Accepted (DIA-12-1, 2026-12-01).** This ADR records what D1 accepts, verified against Cloudflare's documentation and a local D1, and how the D1 target composes SQLite with a provider under [ADR 0007 Decision 5](adr-0007-engine-version-capability-contracts.md#decision-5--the-provider-seam-for-dia-12). The [multi-dialect roadmap](roadmaps/dialects.md#dia-12--cloudflare-d1-provider-target) tracks the status.
 
 The ADR is based on the source at `db51292` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0006](adr-0006-language-service-dialect-selection.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0012](adr-0012-mariadb-target.md) and [0014](adr-0014-duckdb-migrations-and-driver.md). Paths are relative to the repository root.
 

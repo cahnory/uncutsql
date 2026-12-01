@@ -1,6 +1,6 @@
 # ADR 0009 — MySQL schema subset
 
-**Accepted (DIA-10-1, 2026-11-30).** This ADR records the design decisions that the MySQL schema subset needs before implementation starts. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `d7b2d49` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0007](adr-0007-engine-version-capability-contracts.md) and [0008](adr-0008-shared-components-and-conformance-suite.md). Paths are relative to the repository root. MySQL behavior refers to the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/); pages are cited by their file name under that URL (for example `comments.html`).
+**Accepted (DIA-10-1, 2026-11-30).** This ADR records the design decisions that the MySQL schema subset needs before implementation starts. The [multi-dialect roadmap](roadmaps/dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `d7b2d49` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0007](adr-0007-engine-version-capability-contracts.md) and [0008](adr-0008-shared-components-and-conformance-suite.md). Paths are relative to the repository root. MySQL behavior refers to the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/); pages are cited by their file name under that URL (for example `comments.html`).
 
 **Revised (DIA-10-14-a, 2026-11-30).** In Decision 4, "Keys in the model" previously derived unnamed `UNIQUE` names without regard to foreign keys. The server also gives names to the generated keys of foreign keys, so `FOREIGN KEY (a, b) …, UNIQUE (a)` names the `UNIQUE` `a_2`, not `a` (ADR 0010 fact 5). Derived names now follow the server's order, generated keys included. The generated keys stay unmodeled. `toDatabaseSchema` reports the colliding names that the server refuses.
 
@@ -424,7 +424,7 @@ The snapshot is test code, not `src`, because live introspection belongs to the 
 
 Each slice fits one session and ends with `pnpm check` green. It updates:
 
-- the DIA-10 progress in `ROADMAP.dialects.md`;
+- the DIA-10 progress in `docs/roadmaps/dialects.md`;
 - the checklist in `libs/mysql/README.md`, in the format of `libs/postgresql/README.md`;
 - a subsection of a "DIA-10: MySQL schema subset" section in `docs/dialects-poc.md`, with the `libs/mysql` type-check instantiation count, measured as in the DIA-03 sections.
 
@@ -471,7 +471,7 @@ Paths are relative to `libs/mysql` unless stated otherwise. No slice changes `li
    - Docs: README.
    - If the slice does not fit, return `rescope`: views move to a follow-up task.
 10. **DIA-10-11 — Closure of the schema subset.**
-    - Files: `ROADMAP.dialects.md` (progress only: no DIA-10 checkbox is ticked, since both items need lowering, the driver or implicit commits), `libs/mysql/README.md` (final checklist), and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
+    - Files: `docs/roadmaps/dialects.md` (progress only: no DIA-10 checkbox is ticked, since both items need lowering, the driver or implicit commits), `libs/mysql/README.md` (final checklist), and `docs/architecture.md` (a paragraph under "Portable engine and dialect adapters" pointing to this ADR).
     - Checks: the full `pnpm check`, the native suite timing, and greps confirming that:
       - `libs/core/src` gained no `mysql`, `charset` or `collation` token;
       - `libs/mysql` contains no `mariadb`;

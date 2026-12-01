@@ -1,6 +1,6 @@
 # ADR 0017 — libSQL as an engine target composed from SQLite
 
-**Accepted (DIA-13-1, 2026-12-01).** This ADR pins a libSQL version, lists its differences from the SQLite that `libs/sqlite` targets, and decides how `@uncutsql/libsql` and `@uncutsql/libsql-driver` compose over the SQLite packages without those packages knowing libSQL (invariant 1). The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-13--libsql-engine-target) tracks the status.
+**Accepted (DIA-13-1, 2026-12-01).** This ADR pins a libSQL version, lists its differences from the SQLite that `libs/sqlite` targets, and decides how `@uncutsql/libsql` and `@uncutsql/libsql-driver` compose over the SQLite packages without those packages knowing libSQL (invariant 1). The [multi-dialect roadmap](roadmaps/dialects.md#dia-13--libsql-engine-target) tracks the status.
 
 The ADR is based on the source at `94e9fac` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0012](adr-0012-mariadb-target.md) and [0016](adr-0016-cloudflare-d1-target.md). Paths without a host are relative to the repository root.
 

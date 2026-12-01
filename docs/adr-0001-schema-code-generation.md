@@ -1,6 +1,6 @@
 # ADR 0001 — Schema-driven TypeScript and Kysely generation
 
-**Accepted for design.** The [codegen roadmap](../ROADMAP.codegen.md) owns implementation status. This decision is based on the source at `efa214e3dc1bbff12f8f6ffe62a4281fbc15df31`.
+**Accepted for design.** The [codegen roadmap](roadmaps/codegen.md) owns implementation status. This decision is based on the source at `efa214e3dc1bbff12f8f6ffe62a4281fbc15df31`.
 
 ## Structural schema audit
 

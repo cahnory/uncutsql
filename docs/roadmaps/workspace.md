@@ -68,13 +68,13 @@ SQLite rebuilds now recognize single-quoted `INTEGER` rowid aliases regardless o
 
 ## Code generation
 
-SQLite schema-only generation for Kysely and Effect SQL is complete. The TypeScript mapper resolves operation types and key brands, and the CLI publishes or checks generated files. The [code generation roadmap](ROADMAP.codegen.md) records the milestones and release verification. See the [quick start](docs/codegen.md) to run the multipart example.
+SQLite schema-only generation for Kysely and Effect SQL is complete. The TypeScript mapper resolves operation types and key brands, and the CLI publishes or checks generated files. The [code generation roadmap](codegen.md) records the milestones and release verification. See the [quick start](../codegen.md) to run the multipart example.
 
 ## VS Code support
 
-The [VS Code extension](apps/vscode/DEVELOPMENT.md) reports parser errors, shows declarations and explicit columns in Outline, and resolves foreign key table and column definitions across the configured SQLite schema. The providers use an editor-independent language service.
+The [VS Code extension](../../apps/vscode/DEVELOPMENT.md) reports parser errors, shows declarations and explicit columns in Outline, and resolves foreign key table and column definitions across the configured SQLite schema. The providers use an editor-independent language service.
 
-The extension-host test exercises F12 on both names in `REFERENCES users(id)` in the [multipart demo](apps/demo/examples/multipart/schema/blog/posts.uncut.sql). It checks the closed target on disk, then moves the declaration in an unsaved buffer and verifies the new positions. It also checks Outline, syntax diagnostics and recovery after a correction.
+The extension-host test exercises F12 on both names in `REFERENCES users(id)` in the [multipart demo](../../apps/demo/examples/multipart/schema/blog/posts.uncut.sql). It checks the closed target on disk, then moves the declaration in an unsaved buffer and verifies the new positions. It also checks Outline, syntax diagnostics and recovery after a correction.
 
 Use feedback from this milestone to decide whether to index references next. Revisit project-wide rename and completion inside views after assessing name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
 
@@ -82,10 +82,17 @@ Use feedback from this milestone to decide whether to index references next. Rev
 
 Each project maintains its priorities and completion status in its `DEVELOPMENT.md` (the demo in its README). Update this file when a workspace milestone, its order, or a dependency between projects changes.
 
-- [Codec](libs/codec/DEVELOPMENT.md#roadmap)
-- [Core](libs/core/DEVELOPMENT.md#roadmap)
-- [SQLite dialect](libs/sqlite/DEVELOPMENT.md#roadmap)
-- [SQLite driver](libs/sqlite-driver/DEVELOPMENT.md#roadmap)
-- [CLI](libs/cli/DEVELOPMENT.md#roadmap)
-- [Demo](apps/demo/README.md#roadmap)
-- [VS Code extension](apps/vscode/DEVELOPMENT.md#roadmap)
+- [Codec](../../libs/codec/DEVELOPMENT.md#roadmap)
+- [Core](../../libs/core/DEVELOPMENT.md#roadmap)
+- [SQLite dialect](../../libs/sqlite/DEVELOPMENT.md#roadmap)
+- [SQLite driver](../../libs/sqlite-driver/DEVELOPMENT.md#roadmap)
+- [CLI](../../libs/cli/DEVELOPMENT.md#roadmap)
+- [Demo](../../apps/demo/README.md#roadmap)
+- [VS Code extension](../../apps/vscode/DEVELOPMENT.md#roadmap)
+
+## Initiative roadmaps
+
+Initiatives that span several packages keep their milestones beside this file:
+
+- [Code generation](codegen.md)
+- [Multi-dialect support](dialects.md)

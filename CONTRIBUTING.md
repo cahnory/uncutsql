@@ -56,18 +56,18 @@ A pull request that changes what users of a published package see adds a changes
 
 ## Where the documentation lives
 
-| Audience    | Location                                                           | Content                                                           |
-| ----------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| Users       | `README.md` in the root and in each package                        | Installation, usage, configuration, limits. Published to npm.     |
-| Users       | [docs/codegen.md](docs/codegen.md)                                 | Code generation guide.                                            |
-| Users       | [apps/demo/README.md](apps/demo/README.md)                         | Hands-on walkthrough from this repository.                        |
-| Maintainers | `DEVELOPMENT.md` beside each README                                | Internals, contracts, test setup, package roadmap. Not published. |
-| Maintainers | [DEVELOPMENT.md](DEVELOPMENT.md)                                   | Workspace-level internals: dialect boundaries, migration engine.  |
-| Maintainers | [docs/architecture.md](docs/architecture.md)                       | Codec contracts and implementation history.                       |
-| Maintainers | [docs/releasing.md](docs/releasing.md)                             | Changesets, the release workflows, publishing a new package.      |
-| Maintainers | `docs/adr-*.md`                                                    | Architecture decision records.                                    |
-| Maintainers | `docs/dialects-*.md`                                               | Dialect research, audits and benchmarks.                          |
-| Maintainers | [ROADMAP.md](ROADMAP.md), [ROADMAP.codegen.md](ROADMAP.codegen.md) | Milestones and sequencing.                                        |
+| Audience    | Location                                                                                                       | Content                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Users       | `README.md` in the root and in each package                                                                    | Installation, usage, configuration, limits. Published to npm.     |
+| Users       | [docs/codegen.md](docs/codegen.md)                                                                             | Code generation guide.                                            |
+| Users       | [apps/demo/README.md](apps/demo/README.md)                                                                     | Hands-on walkthrough from this repository.                        |
+| Maintainers | `DEVELOPMENT.md` beside each README                                                                            | Internals, contracts, test setup, package roadmap. Not published. |
+| Maintainers | [DEVELOPMENT.md](DEVELOPMENT.md)                                                                               | Workspace-level internals: dialect boundaries, migration engine.  |
+| Maintainers | [docs/architecture.md](docs/architecture.md)                                                                   | Codec contracts and implementation history.                       |
+| Maintainers | [docs/releasing.md](docs/releasing.md)                                                                         | Changesets, the release workflows, publishing a new package.      |
+| Maintainers | `docs/adr-*.md`                                                                                                | Architecture decision records.                                    |
+| Maintainers | `docs/dialects-*.md`                                                                                           | Dialect research, audits and benchmarks.                          |
+| Maintainers | [docs/roadmaps/workspace.md](docs/roadmaps/workspace.md), [docs/roadmaps/codegen.md](docs/roadmaps/codegen.md) | Milestones and sequencing.                                        |
 
 Package `files` fields only include `dist` (and the CLI's `schemas`), so `DEVELOPMENT.md` never
 ships to npm, while `README.md` always does.
