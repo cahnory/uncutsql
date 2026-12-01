@@ -217,6 +217,30 @@ DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
 
+### Lowering profile
+
+`sqliteLowering(profile?)` (`src/migration.ts`, ADR 0016 Decision 2) returns
+`{ lowerMigration, encodeMigration }`. Each field given replaces the default of
+`sqliteLoweringProfile`; the exported `lowerMigration` and `encodeMigration` are
+`sqliteLowering()`'s, and the format above is the default profile's. `tests/lowering.test.ts`
+compares the default instance with scripts recorded before profiles existed
+(`tests/fixtures/migration/default-scripts.json`, scenarios in `tests/lowering-corpus.ts`).
+
+| Field               | Value                            | Script                                                                                                                                                                 |
+| ------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `envelope`          | `"transaction"` (default)        | Items 2–4 above: `BEGIN`/`COMMIT`, and for a rebuild the comment and the `foreign_keys` pragmas.                                                                       |
+|                     | `"none"`                         | Only the `-- WARNING:` lines, then the body: no comment, pragma, `BEGIN` or `COMMIT`. The executor owns atomicity. Refused for now (below).                            |
+| `scratchSchema`     | `"temp"` (default)               | `temp.__uncutsql_migration_guard` and `temp.__uncutsql_drop_guard`.                                                                                                    |
+|                     | `"main"`                         | The same tables in `main`, under names that avoid every table, view and index of both schemas (`_1`, `_2`… suffixes). Each is dropped in the same script.              |
+| `abortStatement`    | `"INSERT OR ROLLBACK"` (default) | The verb of the guard inserts (drop guards, preflight counts, `foreign_key_check` counts) and of the rebuild row copy. A failure rolls the transaction back.           |
+|                     | `"INSERT"`                       | `INSERT INTO` in the same places. A failure aborts the statement and leaves the transaction open; the executor rolls back. `sqlite_sequence` inserts are always plain. |
+| `referencedRebuild` | `"disableForeignKeys"` (only)    | Foreign keys are disabled around a rebuild by the envelope's pragmas.                                                                                                  |
+
+`sqliteLowering` throws a `TypeError` for a value outside these sets, and for `envelope: "none"`:
+nothing else disables foreign keys around a rebuild until `referencedRebuild: "closure"` exists
+(ADR 0016 slice 2). The internal `loweringOf` skips these checks; tests use it to show the
+`"none"` format.
+
 ## Breaking changes
 
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,

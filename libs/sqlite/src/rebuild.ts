@@ -124,8 +124,10 @@ const autoincrement = (table: CreateTable) =>
     column.constraints.some((item) => item._tag === "PrimaryKey" && item.autoIncrement),
   );
 
+/** `abortStatement` is the verb of the row-copy insert (a lowering profile field). */
 export const encodeRebuild = (
   operation: RebuildTableOperation,
+  abortStatement: "INSERT OR ROLLBACK" | "INSERT" = "INSERT OR ROLLBACK",
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     const copy = rebuildCopy(operation.before, operation.after, operation.renames);
@@ -148,7 +150,7 @@ export const encodeRebuild = (
     const sources = yield* Effect.forEach(copy, (column) => identifier.encode(column.source));
     const statements = [
       definition,
-      `INSERT OR ROLLBACK INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
+      `${abortStatement} INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
     ];
     if (autoincrement(operation.before) && autoincrement(operation.after)) {
       const sequence = yield* qualifiedTable({ ...operation.table, name: "sqlite_sequence" });

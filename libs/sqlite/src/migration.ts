@@ -149,8 +149,80 @@ const unsupportedColumn = (column: ColumnDefinition): string | undefined => {
   return undefined;
 };
 
-/** Lower caller-supplied logical procedures; comparison and logical planning belong to the caller. */
-export const lowerMigration = (
+/**
+ * The script fields of `sqliteLowering` (ADR 0016 Decision 2). Each is named after what it
+ * controls; the defaults give SQLite's script.
+ */
+export interface SqliteLoweringProfile {
+  /** The verb of the guard and row-copy inserts. A plain `INSERT` aborts only the statement. */
+  readonly abortStatement: "INSERT OR ROLLBACK" | "INSERT";
+  /**
+   * `"transaction"` wraps the body in `BEGIN`/`COMMIT`, plus the `foreign_keys` pragmas around
+   * rebuilds. `"none"` writes only the warning lines and the body; the executor owns atomicity.
+   */
+  readonly envelope: "transaction" | "none";
+  /** How a rebuild keeps referencing tables valid: foreign keys are disabled around it. */
+  readonly referencedRebuild: "disableForeignKeys";
+  /** The schema of the scratch tables (`__uncutsql_migration_guard`, `__uncutsql_drop_guard`). */
+  readonly scratchSchema: "temp" | "main";
+}
+
+/** The functions of a lowering profile. */
+export interface SqliteLowering {
+  /** Writes a plan as a script in the profile's format. */
+  readonly encodeMigration: (plan: MigrationPlan) => Effect.Effect<string, EncodeError>;
+  /** Lowers caller-supplied logical procedures; comparison and planning belong to the caller. */
+  readonly lowerMigration: (
+    procedures: DatabaseMigration,
+    previous: DatabaseSchema,
+    next: DatabaseSchema,
+  ) => Effect.Effect<MigrationPlan, SchemaDiffError | EncodeError | MigrationPlanError>;
+}
+
+export const sqliteLoweringProfile: SqliteLoweringProfile = {
+  abortStatement: "INSERT OR ROLLBACK",
+  envelope: "transaction",
+  referencedRebuild: "disableForeignKeys",
+  scratchSchema: "temp",
+};
+
+const allowed: { readonly [K in keyof SqliteLoweringProfile]: readonly string[] } = {
+  abortStatement: ["INSERT OR ROLLBACK", "INSERT"],
+  envelope: ["transaction", "none"],
+  referencedRebuild: ["disableForeignKeys"],
+  scratchSchema: ["temp", "main"],
+};
+
+/** The lowering of a complete profile, without the profile checks of `sqliteLowering`. */
+export const loweringOf = (profile: SqliteLoweringProfile): SqliteLowering => ({
+  encodeMigration: (plan) => encodeMigrationOf(profile, plan),
+  lowerMigration: (procedures, previous, next) =>
+    lowerMigrationOf(profile, procedures, previous, next),
+});
+
+/**
+ * The lowering of a profile: each field given replaces the default of `sqliteLoweringProfile`.
+ * The exported `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Throws a
+ * `TypeError` for an unknown field value, and for `envelope: "none"`, which needs a rebuild
+ * strategy that keeps foreign keys enabled.
+ */
+export const sqliteLowering = (profile: Partial<SqliteLoweringProfile> = {}): SqliteLowering => {
+  const complete = { ...sqliteLoweringProfile, ...profile };
+  for (const key of Object.keys(allowed) as (keyof SqliteLoweringProfile)[]) {
+    if (!allowed[key].includes(complete[key])) {
+      throw new TypeError(`Unknown SQLite lowering ${key}: ${JSON.stringify(complete[key])}`);
+    }
+  }
+  if (complete.envelope === "none") {
+    throw new TypeError(
+      'SQLite lowering envelope "none" requires referencedRebuild "closure", which is not available yet: without the envelope, nothing disables foreign keys around a rebuild',
+    );
+  }
+  return loweringOf(complete);
+};
+
+const lowerMigrationOf = (
+  profile: SqliteLoweringProfile,
   procedures: DatabaseMigration,
   previous: DatabaseSchema,
   next: DatabaseSchema,
@@ -452,7 +524,10 @@ export const lowerMigration = (
       _tag: "CheckDrop",
       table: { name: guard.table.name, schema: guard.table.catalog ?? "main" },
       ...(guard.column !== undefined ? { column: guard.column } : {}),
-      scratch: { name: allocate("temp", "__uncutsql_drop_guard"), schema: "temp" },
+      scratch: {
+        name: allocate(profile.scratchSchema, "__uncutsql_drop_guard"),
+        schema: profile.scratchSchema,
+      },
     }));
     operations.unshift(...guards, ...triggerDrops, ...viewSteps.drops, ...indexDrops.values());
     operations.push(...indexCreates.values(), ...viewSteps.creates, ...triggerCreates);
@@ -467,14 +542,22 @@ export const lowerMigration = (
     const guardTable = operations.some(
       (operation) => operation._tag === "RebuildTable" || operation._tag === "DropView",
     )
-      ? { name: allocate("temp", "__uncutsql_migration_guard"), schema: "temp" }
+      ? {
+          name: allocate(profile.scratchSchema, "__uncutsql_migration_guard"),
+          schema: profile.scratchSchema,
+        }
       : undefined;
     return { operations, warnings, ...(guardTable ? { guardTable } : {}) };
   });
 
-/** Render a plan without executing it. Rebuilds temporarily disable foreign keys. */
-export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+/** Render a plan without executing it. In a transaction envelope, rebuilds disable foreign keys. */
+const encodeMigrationOf = (
+  profile: SqliteLoweringProfile,
+  plan: MigrationPlan,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
+    const abort = profile.abortStatement;
+    const enveloped = profile.envelope === "transaction";
     const statements = yield* Effect.forEach(plan.operations, (operation) =>
       Effect.gen(function* () {
         switch (operation._tag) {
@@ -490,7 +573,7 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
             const predicate = column === undefined ? "" : ` WHERE ${source} IS NOT NULL`;
             return [
               `CREATE TABLE ${scratch} (violation INTEGER CONSTRAINT ${constraint} CHECK (violation = 0));`,
-              `INSERT OR ROLLBACK INTO ${scratch} SELECT 1 FROM ${table}${predicate} LIMIT 1;`,
+              `${abort} INTO ${scratch} SELECT 1 FROM ${table}${predicate} LIMIT 1;`,
               `DROP TABLE ${scratch};`,
             ].join("\n");
           }
@@ -509,7 +592,7 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
           case "DropIndex":
             return `DROP INDEX ${yield* qualified(operation.index)};`;
           case "RebuildTable":
-            return yield* encodeRebuild(operation);
+            return yield* encodeRebuild(operation, abort);
           case "CreateTable":
             return yield* createTable.encode(operation.definition);
           case "RenameTable":
@@ -540,9 +623,12 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     const begin = plan.operations.some((operation) => operation._tag === "CheckDrop")
       ? "BEGIN IMMEDIATE;"
       : "BEGIN;";
+    // Without an envelope, the script is its warning lines and the body.
+    const script = (open: readonly string[], body: readonly string[], close: readonly string[]) =>
+      (enveloped ? [...warnings, ...open, ...body, ...close] : [...warnings, ...body]).join("\n");
     const droppedViews = plan.operations.filter((op) => op._tag === "DropView");
     if (!rebuilds.length && !droppedViews.length) {
-      return [...warnings, begin, ...statements, "COMMIT;"].join("\n");
+      return script([begin], statements, ["COMMIT;"]);
     }
     if (!plan.guardTable) {
       return yield* Effect.fail(
@@ -569,7 +655,7 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       for (const schema of new Set([view.table.schema, "temp"])) {
         const catalog = yield* qualified({ name: "sqlite_schema", schema });
         preflight.push(
-          `INSERT OR ROLLBACK INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownTrigger(schema, view.table)} AND tbl_name = ${name} COLLATE NOCASE;`,
+          `${abort} INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownTrigger(schema, view.table)} AND tbl_name = ${name} COLLATE NOCASE;`,
         );
       }
     }
@@ -593,27 +679,24 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
         ? ` AND name COLLATE NOCASE NOT IN (${known.join(", ")})`
         : "";
       preflight.push(
-        `INSERT OR ROLLBACK INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownViews(operation.table.schema)} OR (tbl_name = ${name} COLLATE NOCASE AND (${yield* unknownTrigger(operation.table.schema, operation.table)} OR (type = 'index' AND sql IS NOT NULL${unknownIndex})));`,
+        `${abort} INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownViews(operation.table.schema)} OR (tbl_name = ${name} COLLATE NOCASE AND (${yield* unknownTrigger(operation.table.schema, operation.table)} OR (type = 'index' AND sql IS NOT NULL${unknownIndex})));`,
       );
       if (known.length) {
         preflight.push(
-          `INSERT OR ROLLBACK INTO ${guard} SELECT abs(count(*) - ${known.length}) FROM ${catalog} WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = ${name} COLLATE NOCASE AND name COLLATE NOCASE IN (${known.join(", ")});`,
+          `${abort} INTO ${guard} SELECT abs(count(*) - ${known.length}) FROM ${catalog} WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = ${name} COLLATE NOCASE AND name COLLATE NOCASE IN (${known.join(", ")});`,
         );
       }
       preflight.push(
-        `INSERT OR ROLLBACK INTO ${guard} SELECT count(*) FROM temp.sqlite_schema WHERE ${yield* unknownViews("temp")} OR (${yield* unknownTrigger("temp", operation.table)} AND tbl_name = ${name} COLLATE NOCASE);`,
+        `${abort} INTO ${guard} SELECT count(*) FROM temp.sqlite_schema WHERE ${yield* unknownViews("temp")} OR (${yield* unknownTrigger("temp", operation.table)} AND tbl_name = ${name} COLLATE NOCASE);`,
       );
     }
+    const createGuard = `CREATE TABLE ${guard} (violations INTEGER CHECK (violations = 0));`;
     if (!rebuilds.length) {
-      return [
-        ...warnings,
-        begin,
-        `CREATE TABLE ${guard} (violations INTEGER CHECK (violations = 0));`,
-        ...preflight,
-        ...statements,
-        `DROP TABLE ${guard};`,
-        "COMMIT;",
-      ].join("\n");
+      return script(
+        [begin],
+        [createGuard, ...preflight, ...statements, `DROP TABLE ${guard};`],
+        ["COMMIT;"],
+      );
     }
     const schemas = new Set(
       plan.operations.map((operation) =>
@@ -626,20 +709,24 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       Effect.map(
         sqlString(schema),
         (name) =>
-          `INSERT OR ROLLBACK INTO ${guard} SELECT count(*) FROM pragma_foreign_key_check(NULL, ${name});`,
+          `${abort} INTO ${guard} SELECT count(*) FROM pragma_foreign_key_check(NULL, ${name});`,
       ),
     );
-    return [
-      ...warnings,
-      "-- Rebuild: run outside a transaction; stop on error, roll back and restore foreign_keys=ON.",
-      "PRAGMA foreign_keys=OFF;",
-      begin,
-      `CREATE TABLE ${guard} (violations INTEGER CHECK (violations = 0));`,
-      ...preflight,
-      ...statements,
-      ...checks,
-      `DROP TABLE ${guard};`,
-      "COMMIT;",
-      "PRAGMA foreign_keys=ON;",
-    ].join("\n");
+    return script(
+      [
+        "-- Rebuild: run outside a transaction; stop on error, roll back and restore foreign_keys=ON.",
+        "PRAGMA foreign_keys=OFF;",
+        begin,
+      ],
+      [createGuard, ...preflight, ...statements, ...checks, `DROP TABLE ${guard};`],
+      ["COMMIT;", "PRAGMA foreign_keys=ON;"],
+    );
   });
+
+const defaultLowering = sqliteLowering();
+
+/** Lower caller-supplied logical procedures; comparison and logical planning belong to the caller. */
+export const lowerMigration: SqliteLowering["lowerMigration"] = defaultLowering.lowerMigration;
+
+/** Render a plan without executing it. Rebuilds temporarily disable foreign keys. */
+export const encodeMigration: SqliteLowering["encodeMigration"] = defaultLowering.encodeMigration;

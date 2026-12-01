@@ -147,12 +147,20 @@ export type {
   StatementMembers,
   StatementOf,
 } from "./schema.ts";
-export { encodeMigration, lowerMigration, MigrationPlanError } from "./migration.ts";
+export {
+  encodeMigration,
+  lowerMigration,
+  MigrationPlanError,
+  sqliteLowering,
+  sqliteLoweringProfile,
+} from "./migration.ts";
 export type {
   MigrationDiagnostic,
   MigrationOperation,
   MigrationPlan,
   MigrationWarning,
+  SqliteLowering,
+  SqliteLoweringProfile,
 } from "./migration.ts";
 
 export type { RebuildTableOperation } from "./rebuild.ts";

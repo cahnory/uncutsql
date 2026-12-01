@@ -2394,3 +2394,13 @@ Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps
 5. `rg -il "duckdb|hugeint|uhugeint|node-api"` over `libs/core/src`, `libs/typescript/src`, `libs/generator-kysely/src` and `libs/generator-effect/src` finds nothing.
 
 **Type cost.** `apps/demo` (src and tests): 218,233 instantiations, +25,336 over the last recorded figure (DIA-14-23, 192,897). `libs/duckdb` is unchanged (57,223).
+
+## DIA-12: Cloudflare D1 target
+
+### DIA-12-2: SQLite lowering profile
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 1 (Decision 2). `libs/sqlite/src/migration.ts` exports `sqliteLowering(profile?)`, `sqliteLoweringProfile` and the `SqliteLowering` and `SqliteLoweringProfile` types; `lowerMigration` and `encodeMigration` are `sqliteLowering()`'s. Fields: `envelope` (`"transaction"` | `"none"`), `scratchSchema` (`"temp"` | `"main"`), `abortStatement` (`"INSERT OR ROLLBACK"` | `"INSERT"`) and `referencedRebuild` (`"disableForeignKeys"` only). `envelope: "none"` throws a `TypeError` until slice 2 adds `referencedRebuild: "closure"`. The script format per value is in `libs/sqlite/DEVELOPMENT.md` (Lowering profile).
+
+**Tests** (`libs/sqlite/tests/lowering.test.ts`, `node:sqlite`). Seven scenarios (`tests/lowering-corpus.ts`: create, add column, drop, drop guard, view drop, rebuild with index, trigger, view and `AUTOINCREMENT`, rebuild with a drop guard) cover each script shape. Their scripts, recorded before the change in `tests/fixtures/migration/default-scripts.json`, equal those of the exported functions, `sqliteLowering()` and an explicit default profile. Each field has a test that derives the expected script from the recorded one and executes it; `abortStatement: "INSERT"` also shows that a failing drop guard leaves the transaction open for the executor, and `envelope: "none"` (through the internal unchecked `loweringOf`) runs inside a caller transaction with foreign keys on.
+
+**Type cost.** `libs/sqlite` (src and tests, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, one run each): 96,258 instantiations and 48,295 types before, 96,692 and 48,717 after (+434, within the +2,500 slice budget of ADR 0002 Decision 10). Check time 0.99 s before, 0.97 s after.
