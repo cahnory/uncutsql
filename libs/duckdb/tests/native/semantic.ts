@@ -1,9 +1,12 @@
-// Native probes P33–P36 and P44 of ADR 0015, Decision 11 (DuckDB semantic resolution). Numbers
+// Native probes P33–P40 and P44 of ADR 0015, Decision 11 (DuckDB semantic resolution). Numbers
 // are read back as VARCHAR. `tests/native.test.ts` compares each observation with the expected
-// value recorded here. The results are recorded in docs/dialects-poc.md (DIA-14-28).
+// value recorded here. The results are recorded in docs/dialects-poc.md (DIA-14-28, DIA-14-29).
+// The default tables below are shared with tests/semantic-columns.test.ts, which checks that the
+// resolver calls each usable default usable and each counterpart not usable.
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { primitiveMappings } from "../../src/semantic/column-type.ts";
+import { usableDefaultFunctions } from "../../src/semantic/columns.ts";
 import type { Case } from "./probes.ts";
 
 // ---------------------------------------------------------------------------
@@ -178,6 +181,453 @@ export const enumCases: readonly Case[] = [
   [
     "INSERT INTO e VALUES ('A')",
     "error Conversion Error: Could not convert string 'A' to ENUM('a', 'b')",
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// P37: nullability and omission. Omission with and without NOT NULL, explicit NULL with a
+// default, a primary key updated to NULL, DEFAULT VALUES, and `is_nullable` per column.
+
+/** The `is_nullable` of each column of a table, as `name=YES|NO` in column order. */
+export const isNullable = (table: string): string =>
+  `SELECT string_agg(column_name || '=' || is_nullable, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = '${table}'`;
+
+export const nullabilityTable =
+  "CREATE TABLE o (id INTEGER PRIMARY KEY, a INTEGER NOT NULL, b INTEGER, c INTEGER DEFAULT 5, d INTEGER NOT NULL DEFAULT 7, u INTEGER UNIQUE)";
+
+const notNullFailed = (column: string): string =>
+  `error Constraint Error: NOT NULL constraint failed: o.${column}`;
+
+export const nullabilityCases: readonly Case[] = [
+  [nullabilityTable, "ok"],
+  [isNullable("o"), "id=NO,a=NO,b=YES,c=YES,d=NO,u=YES"],
+  ["INSERT INTO o (id) VALUES (1)", notNullFailed("a")],
+  ["INSERT INTO o (id, a) VALUES (1, 1)", "1"],
+  [
+    "SELECT (b IS NULL)::VARCHAR || ',' || c::VARCHAR || ',' || d::VARCHAR || ',' || (u IS NULL)::VARCHAR FROM o",
+    "true,5,7,true",
+  ],
+  ["INSERT INTO o (id, a, c) VALUES (2, 1, NULL)", "1"],
+  ["SELECT (c IS NULL)::VARCHAR FROM o WHERE id = 2", "true"],
+  ["INSERT INTO o (id, a, d) VALUES (3, 1, NULL)", notNullFailed("d")],
+  ["UPDATE o SET id = NULL WHERE id = 1", notNullFailed("id")],
+  ["UPDATE o SET a = NULL WHERE id = 1", notNullFailed("a")],
+  ["UPDATE o SET b = NULL, c = NULL WHERE id = 1", "1"],
+  ["CREATE TABLE dv (x INTEGER DEFAULT 1, y VARCHAR)", "ok"],
+  ["INSERT INTO dv DEFAULT VALUES", "1"],
+  ["SELECT x::VARCHAR || ',' || (y IS NULL)::VARCHAR FROM dv", "1,true"],
+];
+
+// ---------------------------------------------------------------------------
+// P38: the literal table of Decision 3. Each usable default stores its value on omission; each
+// non-usable counterpart creates and fails at insert. Conservative rows store a value, but the
+// resolver cannot prove it from the model, so they are not usable either.
+
+/** A row of the literal table: a column type, its usable defaults and its failing counterparts. */
+export interface LiteralRow {
+  /** Non-usable defaults that create and fail at insert, with the error. */
+  readonly failing: readonly (readonly [sql: string, error: string])[];
+  readonly type: string;
+  /** Usable defaults and the value each stores, read back as VARCHAR. */
+  readonly usable: readonly (readonly [sql: string, stored: string])[];
+}
+
+/**
+ * The literal type DuckDB gives an integer numeral, as its conversion errors name it: the
+ * smallest of INT32, INT64, INT128 and UINT128 that holds it, else BIGNUM. The parser folds a
+ * leading `-` into the numeral.
+ */
+const literalPhysical = (value: bigint): string =>
+  value >= -(2n ** 31n) && value < 2n ** 31n
+    ? "INT32"
+    : value >= -(2n ** 63n) && value < 2n ** 63n
+      ? "INT64"
+      : value >= -(2n ** 127n) && value < 2n ** 127n
+        ? "INT128"
+        : value >= 0n && value < 2n ** 128n
+          ? "UINT128"
+          : "BIGNUM";
+
+const integerOverflow = (name: (typeof integerNames)[number], value: bigint): string => {
+  const source = literalPhysical(value);
+  return source === "BIGNUM"
+    ? `error Conversion Error: BIGNUM value ${value} is out of range for type ${physicalNames[name]}`
+    : `error Conversion Error: Type ${source} with value ${value} can't be cast because the value is out of range for the destination type ${physicalNames[name]}`;
+};
+
+const integerRow = (name: (typeof integerNames)[number]): LiteralRow => {
+  const { maximum, minimum } = primitiveMappings[name].domain;
+  const above = BigInt(maximum) + 1n;
+  // Below an unsigned minimum, -1 is enough.
+  const below = BigInt(minimum) - 1n;
+  return {
+    failing: [
+      [String(above), integerOverflow(name, above)],
+      [String(below), integerOverflow(name, below)],
+    ],
+    type: name.toUpperCase(),
+    usable: [
+      [maximum, maximum],
+      [minimum, minimum],
+    ],
+  };
+};
+
+const uuidA = "00000000-0000-0000-0000-00000000000a";
+const uuidB = "00000000-0000-0000-0000-00000000000b";
+const repeatedKey = "error Invalid Input Error: Map keys must be unique.";
+
+export const literalRows: readonly LiteralRow[] = [
+  ...integerNames.map(integerRow),
+  {
+    failing: [
+      [
+        "999.995",
+        'error Conversion Error: Casting value "999.995" to type DECIMAL(5,2) failed: value is out of range!',
+      ],
+      ["1000", "error Conversion Error: Could not cast value 1000 to DECIMAL(5,2)"],
+    ],
+    type: "DECIMAL(5,2)",
+    usable: [
+      ["-999.994", "-999.99"],
+      ["+0.005", "0.01"],
+    ],
+  },
+  {
+    failing: [
+      [
+        "1e39",
+        "error Conversion Error: Type DOUBLE with value 1e+39 can't be cast because the value is out of range for the destination type FLOAT",
+      ],
+    ],
+    type: "FLOAT",
+    usable: [
+      ["3.4e38", "3.4e+38"],
+      ["-0", "0.0"],
+    ],
+  },
+  {
+    failing: [["'abc'", "error Conversion Error: Could not convert string 'abc' to DOUBLE"]],
+    type: "DOUBLE",
+    usable: [["1.5e300", "1.5e+300"]],
+  },
+  {
+    failing: [["'maybe'", "error Conversion Error: Could not convert string 'maybe' to BOOL"]],
+    type: "BOOLEAN",
+    usable: [["FALSE", "false"]],
+  },
+  {
+    failing: [
+      ["CAST('x' AS INTEGER)", "error Conversion Error: Could not convert string 'x' to INT32"],
+    ],
+    type: "VARCHAR",
+    usable: [
+      ["'abc'", "abc"],
+      ["''", ""],
+    ],
+  },
+  {
+    failing: [
+      [
+        "'\\xZZ'",
+        'error Conversion Error: Invalid hex escape code encountered in string -> blob conversion of string "\\xZZ": \\xZZ',
+      ],
+    ],
+    type: "BLOB",
+    usable: [["'ab'", "ab"]],
+  },
+  {
+    failing: [
+      ["'not-a-uuid'", "error Conversion Error: Could not convert string 'not-a-uuid' to UUID"],
+    ],
+    type: "UUID",
+    usable: [["'0123ABCD-0000-0000-0000-000000000001'", "0123abcd-0000-0000-0000-000000000001"]],
+  },
+  {
+    failing: [["'c'", "error Conversion Error: Could not convert string 'c' to ENUM('a', 'b')"]],
+    type: "ENUM('a', 'b')",
+    usable: [["'b'", "b"]],
+  },
+  {
+    failing: [
+      ["'2020-02-30'", 'error Conversion Error: date field value out of range: "2020-02-30"'],
+      ["'2021-02-29'", 'error Conversion Error: date field value out of range: "2021-02-29"'],
+    ],
+    type: "DATE",
+    usable: [
+      ["'2020-02-29'", "2020-02-29"],
+      ["DATE '0001-01-01'", "0001-01-01"],
+      ["'9999-12-31'", "9999-12-31"],
+    ],
+  },
+  {
+    failing: [
+      [
+        "'24:00:01'",
+        'error Conversion Error: time field value out of range: "24:00:01", expected format is ([YYYY-MM-DD ]HH:MM:SS[.MS])',
+      ],
+    ],
+    type: "TIME",
+    usable: [
+      ["'23:59:59.999999'", "23:59:59.999999"],
+      ["TIME '00:00:00'", "00:00:00"],
+    ],
+  },
+  {
+    failing: [
+      [
+        "'2020-02-29 24:00:01'",
+        'error Conversion Error: timestamp field value out of range: "2020-02-29 24:00:01"',
+      ],
+    ],
+    type: "TIMESTAMP",
+    usable: [
+      ["'2020-02-29 23:59:59.5'", "2020-02-29 23:59:59.5"],
+      ["TIMESTAMP '2020-01-01 00:00:00'", "2020-01-01 00:00:00"],
+    ],
+  },
+  {
+    failing: [
+      [
+        "'2020-02-30 00:00:00'",
+        'error Conversion Error: timestamp field value out of range: "2020-02-30 00:00:00"',
+      ],
+    ],
+    type: "TIMESTAMPTZ",
+    usable: [
+      ["'2020-02-29 01:02:03'", "2020-02-29 01:02:03+00"],
+      ["TIMESTAMPTZ '2020-02-29 01:02:03'", "2020-02-29 01:02:03+00"],
+    ],
+  },
+  {
+    failing: [["'abc'", "error Conversion Error: Could not convert string 'abc' to INTERVAL"]],
+    type: "INTERVAL",
+    usable: [],
+  },
+  {
+    failing: [
+      [
+        "[1]",
+        "error Conversion Error: Type INTEGER[] can't be cast as UNION(n INTEGER, s VARCHAR). INTEGER[] can't be implicitly cast to any of the union member types: INTEGER, VARCHAR",
+      ],
+    ],
+    type: "UNION(n INTEGER, s VARCHAR)",
+    usable: [],
+  },
+  {
+    failing: [
+      ["['a']", "error Conversion Error: Could not convert string 'a' to INT32"],
+      ["[1, 'a']", "error Conversion Error: Could not convert string 'a' to INT32"],
+    ],
+    type: "INTEGER[]",
+    usable: [
+      ["[1, NULL]", "[1, NULL]"],
+      ["[]", "[]"],
+    ],
+  },
+  {
+    failing: [
+      [
+        "[1, 2, 3]",
+        "error Conversion Error: Cannot cast list with length 3 to array with length 2",
+      ],
+      [
+        "[300, 1]",
+        "error Conversion Error: Type INT32 with value 300 can't be cast because the value is out of range for the destination type INT8",
+      ],
+    ],
+    type: "TINYINT[2]",
+    usable: [["[NULL, 2]", "[NULL, 2]"]],
+  },
+  {
+    failing: [["{'x': 'a'}", "error Conversion Error: Could not convert string 'a' to INT32"]],
+    type: "STRUCT(x INTEGER, y VARCHAR)",
+    usable: [
+      ["{'X': 1}", "{'x': 1, 'y': NULL}"],
+      ["{'y': 'b', 'x': NULL}", "{'x': NULL, 'y': b}"],
+    ],
+  },
+  {
+    failing: [
+      ["MAP {'k': 1, 'k': 2}", repeatedKey],
+      ["MAP {NULL: 1}", "error Invalid Input Error: Map keys can not be NULL."],
+      ["MAP {'k': 'v'}", "error Conversion Error: Could not convert string 'v' to INT32"],
+    ],
+    type: "MAP(VARCHAR, INTEGER)",
+    usable: [
+      ["MAP {'k': 1, 'K': NULL}", "{k=1, K=NULL}"],
+      ["MAP {}", "{}"],
+    ],
+  },
+  // Map keys compare as stored values.
+  {
+    failing: [[`MAP {'${uuidA}': 1, '${uuidA.toUpperCase()}': 2}`, repeatedKey]],
+    type: "MAP(UUID, INTEGER)",
+    usable: [[`MAP {'${uuidA}': 1, '${uuidB}': 2}`, `{${uuidA}=1, ${uuidB}=2}`]],
+  },
+  {
+    failing: [["MAP {1.001: 1, 1.002: 2}", repeatedKey]],
+    type: "MAP(DECIMAL(5,2), INTEGER)",
+    usable: [["MAP {1.01: 1, 1.02: 2}", "{1.01=1, 1.02=2}"]],
+  },
+  {
+    failing: [["MAP {1: 1, +1: 2}", repeatedKey]],
+    type: "MAP(INTEGER, INTEGER)",
+    usable: [["MAP {1: 1, -1: 2}", "{1=1, -1=2}"]],
+  },
+  {
+    failing: [["MAP {'00:00:00': 1, '00:00:00.000': 2}", repeatedKey]],
+    type: "MAP(TIME, INTEGER)",
+    usable: [["MAP {'00:00:00': 1, '00:00:00.5': 2}", "{'00:00:00'=1, '00:00:00.5'=2}"]],
+  },
+  {
+    failing: [
+      [
+        "[{'l': [1], 'm': MAP {}}]",
+        "error Conversion Error: Cannot cast list with length 1 to array with length 2",
+      ],
+    ],
+    type: "STRUCT(l INTEGER[2], m MAP(VARCHAR, DATE))[]",
+    usable: [
+      [
+        "[{'l': [1, NULL], 'm': MAP {'a': '2020-01-01'}}, NULL]",
+        "[{'l': [1, NULL], 'm': {a=2020-01-01}}, NULL]",
+      ],
+    ],
+  },
+];
+
+/** Defaults that store a value on omission but that the resolver does not prove: not usable. */
+export const conservativeDefaults: readonly (readonly [
+  type: string,
+  sql: string,
+  stored: string,
+])[] = [
+  ["INTEGER", "1.5", "2"],
+  ["INTEGER", "1e2", "100"],
+  ["INTEGER", "'1'", "1"],
+  ["INTEGER", "CAST(1 AS INTEGER)", "1"],
+  ["DECIMAL(5,2)", "1e2", "100.00"],
+  ["FLOAT", "1e-40", "1e-40"],
+  ["BOOLEAN", "1", "true"],
+  ["VARCHAR", "1", "1"],
+  ["BLOB", "'\\x41'", "A"],
+  ["UUID", "'0123abcd000000000000000000000001'", "0123abcd-0000-0000-0000-000000000001"],
+  ["DATE", "'infinity'", "infinity"],
+  ["TIME", "'24:00:00'", "24:00:00"],
+  ["TIMESTAMP", "DATE '2020-01-01'", "2020-01-01 00:00:00"],
+  ["TIMESTAMP", "'2020-01-01T00:00:00'", "2020-01-01 00:00:00"],
+  ["TIMESTAMPTZ", "'2020-01-01 00:00:00+00'", "2020-01-01 00:00:00+00"],
+  ["INTERVAL", "'1 day'", "1 day"],
+  ["STRUCT(x INTEGER)", "{'x': 1, 'z': 2}", "{'x': 1}"],
+  ["MAP(BOOLEAN, INTEGER)", "MAP {TRUE: 1}", "{true=1}"],
+  ["TINYINT[]", "[1.5]", "[2]"],
+];
+
+/**
+ * The P38 cases: each usable default and conservative default stores, each counterpart fails.
+ * `TIMESTAMPTZ` values read back in the session time zone, set to UTC.
+ */
+export const literalCases: readonly Case[] = [
+  ["SET TimeZone = 'UTC'", "ok"],
+  ...literalRows.flatMap(({ failing, type, usable }, row): Case[] => [
+    ...usable.flatMap(([sql, stored], index): Case[] => [
+      [`CREATE TABLE l${row}_${index} (k INTEGER, v ${type} DEFAULT ${sql})`, "ok"],
+      [`INSERT INTO l${row}_${index} (k) VALUES (1)`, "1"],
+      [`SELECT v::VARCHAR FROM l${row}_${index}`, stored],
+    ]),
+    ...failing.flatMap(([sql, error], index): Case[] => [
+      [`CREATE TABLE u${row}_${index} (k INTEGER, v ${type} DEFAULT ${sql})`, "ok"],
+      [`INSERT INTO u${row}_${index} (k) VALUES (1)`, error],
+    ]),
+  ]),
+  ...conservativeDefaults.flatMap(([type, sql, stored], index): Case[] => [
+    [`CREATE TABLE c${index} (k INTEGER, v ${type} DEFAULT ${sql})`, "ok"],
+    [`INSERT INTO c${index} (k) VALUES (1)`, "1"],
+    [`SELECT v::VARCHAR FROM c${index}`, stored],
+  ]),
+];
+
+// ---------------------------------------------------------------------------
+// P39: each pair of the function list stores a non-NULL value on omission.
+
+/** Each pair of `usableDefaultFunctions` as a column type and the default's SQL. */
+export const functionPairs: readonly (readonly [type: string, sql: string])[] = Object.entries(
+  usableDefaultFunctions,
+).flatMap(([type, { calls, keywords }]) => [
+  ...keywords.map((keyword) => [type.toUpperCase(), keyword] as const),
+  ...calls.map((call) => [type.toUpperCase(), `${call}()`] as const),
+]);
+
+export const functionCases: readonly Case[] = functionPairs.flatMap(
+  ([type, sql], index): Case[] => [
+    [`CREATE TABLE f${index} (k INTEGER, v ${type} NOT NULL DEFAULT ${sql})`, "ok"],
+    [`INSERT INTO f${index} (k) VALUES (1), (2)`, "2"],
+    [`SELECT count(v)::VARCHAR FROM f${index}`, "2"],
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// P40: generated columns. Insert and update refusals, refused constraints and DEFAULT, NULL
+// results, `is_nullable`, a value outside the type, and a unique index.
+
+export const generatedTable =
+  "CREATE TABLE g (v INTEGER, g INTEGER GENERATED ALWAYS AS (v + 1), n INTEGER GENERATED ALWAYS AS (NULL) VIRTUAL)";
+
+const generatedInsert = "error Binder Error: Cannot insert into a generated column";
+const generatedUpdate =
+  'error Binder Error: Cant update column "g" because it is a generated column!';
+const generatedConstraint =
+  "error Binder Error: Constraints on generated columns are not supported yet";
+
+export const generatedCases: readonly Case[] = [
+  [generatedTable, "ok"],
+  [isNullable("g"), "v=YES,g=YES,n=YES"],
+  ["INSERT INTO g (v) VALUES (1)", "1"],
+  ["SELECT g::VARCHAR || ',' || (n IS NULL)::VARCHAR FROM g", "2,true"],
+  ["INSERT INTO g (v, g) VALUES (1, 2)", generatedInsert],
+  ["INSERT INTO g (v, g) VALUES (1, NULL)", generatedInsert],
+  ["INSERT INTO g (v, g) VALUES (1, DEFAULT)", generatedInsert],
+  // A positional insert lists only the stored columns.
+  [
+    "INSERT INTO g VALUES (1, 2, 3)",
+    'error Binder Error: table "g" has 1 columns but 3 values were supplied',
+  ],
+  ["UPDATE g SET g = 5", generatedUpdate],
+  ["UPDATE g SET g = NULL", generatedUpdate],
+  ["CREATE UNIQUE INDEX gi ON g (g)", "ok"],
+  [
+    "INSERT INTO g (v) VALUES (1)",
+    'error Constraint Error: Duplicate key "g: 2" violates unique constraint.',
+  ],
+  ["CREATE TABLE r (id INTEGER PRIMARY KEY)", "ok"],
+  ["CREATE TABLE g1 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v) NOT NULL)", generatedConstraint],
+  ["CREATE TABLE g2 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v) UNIQUE)", generatedConstraint],
+  [
+    "CREATE TABLE g3 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v) PRIMARY KEY)",
+    generatedConstraint,
+  ],
+  // The refusal names the generated column as the referenced one.
+  [
+    "CREATE TABLE g4 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v) REFERENCES r (id))",
+    'error Binder Error: Failed to create foreign key: referenced column "g" is a generated column',
+  ],
+  [
+    "CREATE TABLE g5 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v), PRIMARY KEY (g))",
+    generatedConstraint,
+  ],
+  [
+    "CREATE TABLE g6 (v INTEGER, g INTEGER DEFAULT 1 GENERATED ALWAYS AS (v))",
+    'error Parser Error: syntax error at or near "GENERATED"',
+  ],
+  [
+    "CREATE TABLE g7 (v INTEGER, g INTEGER GENERATED ALWAYS AS (v) DEFAULT 1)",
+    "error Parser Error: Not allowed to set default on a generated column",
+  ],
+  ["CREATE TABLE gt (v INTEGER, g TINYINT GENERATED ALWAYS AS (v * 100))", "ok"],
+  [
+    "INSERT INTO gt (v) VALUES (2)",
+    "error Constraint Error: Incorrect value for generated column 'g TINYINT AS (CAST((v * 100) AS TINYINT))' : Type INT32 with value 200 can't be cast because the value is out of range for the destination type INT8",
   ],
 ];
 

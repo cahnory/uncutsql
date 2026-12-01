@@ -81,7 +81,10 @@ and the TypeScript packages.
       (Decision 2), with `duckdb.type.opaque` and `duckdb.type.invalid`; probes P33–P36 and P44 in
       `tests/native/semantic.ts`. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-28-duckdb-column-types).
-- [ ] 16. ADR 0015 slice 5: column facts (`src/semantic/columns.ts`), probes P37–P40.
+- [x] 16. DIA-14-29, ADR 0015 slice 5: `resolveTableColumns` in `src/semantic/columns.ts`
+      (Decision 3), with `usableDefaultFunctions` and `duckdb.column.conflicting-generation`;
+      probes P37–P40 in `tests/native/semantic.ts`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-29-duckdb-column-facts).
 - [ ] 17. ADR 0015 slice 6: keys, foreign keys, relations, views and the resolver, probes P41–P43.
 - [ ] 18. ADR 0015 slice 7: `resolveSemanticSchema` in the `dialect` record.
 
@@ -463,6 +466,11 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   decimals including `(38,0)` and `(38,38)`; `ENUM`; nested types to depth three with nullable
   elements; `duckdb.type.opaque` messages with Decision 6 paths in path order; and
   `duckdb.type.invalid` (unknown facts) for `null` and every refused value.
+- `tests/semantic-columns.test.ts`: from SQL through `toDatabaseSchema`, nullability, default
+  kinds, every row of the literal and function tables of `tests/native/semantic.ts` (usable, and a
+  counterpart that is not), defaults that store a value the model does not prove, literal and
+  map-key edge cases, the write-policy table, and `duckdb.column.conflicting-generation` on
+  hand-written models.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
   the `dialect` record's members (exactly Decision 6, no `resolveSemanticSchema`, only `main` in
@@ -525,7 +533,10 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   `tests/native/semantic.ts` adds ADR 0015 probes P33–P36 and P44: integer bounds taken from the
   resolver's table, decimal and real values, temporal infinities and `24:00:00`, nested NULLs,
   map keys, array length and struct fields, `ENUM` members (a case variant is refused), all read
-  back as `VARCHAR`, and the `getRowObjectsJS()` value of every Decision 2 type.
+  back as `VARCHAR`, and the `getRowObjectsJS()` value of every Decision 2 type. Probes P37–P40
+  check omission and explicit NULL, the literal table (each usable default stores its value, each
+  counterpart creates and fails at insert, and conservative defaults store), each function pair,
+  and generated-column refusals; P37 and P40 also compare `is_nullable` with the resolver.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native
