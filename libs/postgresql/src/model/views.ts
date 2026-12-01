@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { DatabaseSchema, DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
@@ -60,22 +60,6 @@ export const isMaterialized = (view: DatabaseView): boolean =>
   isRecord(view.options) && view.options[materializedOption] === true;
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-/**
- * Refuses a model with a materialized view, naming it: their migrations come with PGA-08-10, and
- * a materialized view must never be migrated as an ordinary view (invariant 2).
- */
-export const refuseMaterializedViews = (
-  model: DatabaseSchema,
-  task: string,
-): Effect.Effect<void, EncodeError> => {
-  const view = Array.isArray(model.views) ? model.views.find(isMaterialized) : undefined;
-  return view === undefined
-    ? Effect.void
-    : refuse(
-        `Materialized view ${view.identity.schema}.${view.name}: ${task} of materialized views is not supported yet`,
-      );
-};
 
 const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 

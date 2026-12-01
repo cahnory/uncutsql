@@ -52,9 +52,10 @@ To apply those migrations, also install
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
   `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
-  `REFRESH MATERIALIZED VIEW` stays your job. Migrations, drift checks and extraction refuse
-  materialized views by name for now; they come next. `USING`, `WITH (…)` storage parameters,
-  `TABLESPACE` and indexes on a materialized view are not supported yet.
+  Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
+  and drift checks compare them. `REFRESH MATERIALIZED VIEW` stays your job, and schema files
+  refuse it. `USING`, `WITH (…)` storage parameters, `TABLESPACE` and indexes on a materialized
+  view are not supported yet; a live database with such an index is refused by name.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
@@ -63,7 +64,7 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 
 **Not supported yet** (rejected with a message naming the form): `serial` types (use an
 identity column), enums, domains and other user-defined types, sequences, functions,
-triggers, migrations of materialized views and indexes on them, partitioned, inherited,
+triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes from
@@ -82,6 +83,13 @@ dropping and renaming columns, changing a type when PostgreSQL has an implicit o
 cast, setting or dropping `NOT NULL`, defaults, identity and generated expressions, and adding
 or dropping constraints and indexes. Constraint names are always written explicitly, so that
 they stay stable. Views that depend on a changed table are dropped and recreated.
+A materialized view has no `CREATE OR REPLACE`: a changed query, or a switch between plain and
+materialized, drops and creates it. Each create recomputes its contents inside the migration
+transaction, which takes as long as its query; the script says so in a `-- WARNING:` line.
+
+Scripts that create or drop materialized views need `@uncutsql/postgresql-driver` of the same
+release or later: older drivers refuse the `CREATE MATERIALIZED VIEW` and
+`DROP MATERIALIZED VIEW` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 

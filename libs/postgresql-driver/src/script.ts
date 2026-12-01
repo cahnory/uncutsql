@@ -180,6 +180,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "table" ||
         second === "view" ||
+        (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
       );
@@ -188,6 +189,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "table" ||
         second === "view" ||
+        (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
     case "alter":

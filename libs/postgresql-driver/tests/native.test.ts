@@ -82,8 +82,7 @@ migrationConformance("PostgreSQL", {
   dialect,
   executor,
   fromDatabaseSchema,
-  // Materialized views have no migrations before PGA-08-10: lowering refuses them.
-  schemas: conformanceSchemas.filter((fixture) => !/materialized view/i.test(fixture.text)),
+  schemas: conformanceSchemas,
   targets,
 });
 
@@ -114,10 +113,7 @@ native("a url() target connects, passes the version check and sets up a transact
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
-// Materialized views are introspected and compared from PGA-08-10 on.
-const valid = globSync("*.sql", { cwd: fixtures })
-  .toSorted()
-  .filter((file) => !/materialized view/i.test(source(file)));
+const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 
 const declared = (text: string) =>
   Effect.runSync(
@@ -177,7 +173,10 @@ native("an empty database has the canonical model of an empty schema", async () 
 
 const table = "CREATE TABLE t (a integer);";
 const unsupportedCases: readonly (readonly [string, string])[] = [
-  ["CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a", "materialized view public.mv"],
+  [
+    "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
+    "index on materialized view public.mv.i",
+  ],
   ["CREATE SEQUENCE s", "sequence public.s"],
   ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
   ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
@@ -631,6 +630,48 @@ native(
         /: columns\. The server changed from server_version_num 170004 to 180007: a server upgrade/,
       );
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
+    });
+  },
+);
+
+native(
+  "drift: an applied materialized view has none, a changed query or kind differs",
+  async () => {
+    const schema = `CREATE TABLE t (a integer, b integer);
+      CREATE MATERIALIZED VIEW m AS SELECT a FROM t WITH NO DATA;
+      CREATE VIEW v AS SELECT a FROM m`;
+    const { files, models } = migrationFiles([schema]);
+    assert.match(
+      files[0]!.sql,
+      /^CREATE MATERIALIZED VIEW public\.m AS SELECT a FROM public\.t;$/m,
+    );
+    await server.withDatabase(async (client) => {
+      const target = await urlOf(client);
+      await apply(target, files, models[1]!);
+      const { model } = await read(client);
+      assert.deepEqual(model, declared(schema));
+      assert.deepEqual(
+        model.views?.map((view) => view.options),
+        [{ "postgresql:materialized": true }, undefined],
+      );
+      // Created WITH DATA: the view can be read right after apply.
+      await client.query("SELECT a FROM m");
+      // Applying again with no new file finds no drift.
+      await apply(target, files, models[1]!);
+      // A changed query is expression-only: the catalog fingerprint reports it.
+      await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
+        CREATE MATERIALIZED VIEW m AS SELECT b AS a FROM t; CREATE VIEW v AS SELECT a FROM m`);
+      assert.equal(
+        (await applyFailure(target, files, models[1]!)).message,
+        "Database catalog differs from the last applied migration: views",
+      );
+      // A plain view in place of the materialized one is structural drift.
+      await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
+        CREATE VIEW m AS SELECT a FROM t; CREATE VIEW v AS SELECT a FROM m`);
+      assert.match(
+        (await applyFailure(target, files, models[1]!)).message,
+        /^Database schema differs \(applied\)/,
+      );
     });
   },
 );

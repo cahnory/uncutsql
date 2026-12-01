@@ -19,7 +19,7 @@ import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { tableStatements } from "../model/tables.ts";
-import { refuseMaterializedViews, viewSyntax } from "../model/views.ts";
+import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
   foreignKeyName,
@@ -586,9 +586,11 @@ const canonicalTable = (
   };
 };
 
+// The kind stays, so drift sees a change between plain and materialized (ADR 0019 Decision 6).
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
+  ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
   query: null,
 });
 
@@ -609,7 +611,8 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the
  *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
- * - views reduced to their identity and name, with `query: null`.
+ * - views reduced to their identity and name, with `query: null`, and the
+ *   `postgresql:materialized` option of a materialized view kept.
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -642,8 +645,6 @@ export const canonicalDatabaseSchema = (
     yield* Effect.forEach(model.namespaces, namespaceStatement);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
-    // Until PGA-08-10, never as an ordinary view (invariant 2).
-    yield* refuseMaterializedViews(model, "comparison");
     const tables = tablesByKey(model);
     const diagnostics: MigrationDiagnostic[] = [];
     const canonicalTables = model.tables

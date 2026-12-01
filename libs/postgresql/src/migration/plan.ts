@@ -46,7 +46,7 @@ export type MigrationOperation =
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
   | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
-  | { readonly _tag: "DropView"; readonly view: TableIdentity };
+  | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =
@@ -122,7 +122,12 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 
 /** A risk of a valid plan, rendered as a `-- WARNING:` line before the script. */
 export interface MigrationWarning {
-  readonly code: "ColumnDataLoss" | "RowsMayFail" | "TableDataLoss" | "TypeConversion";
+  readonly code:
+    | "ColumnDataLoss"
+    | "MaterializedViewComputed"
+    | "RowsMayFail"
+    | "TableDataLoss"
+    | "TypeConversion";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;

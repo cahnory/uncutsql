@@ -30,7 +30,7 @@ import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
-import { refuseMaterializedViews, viewSyntax } from "../model/views.ts";
+import { isMaterialized, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
   identitySequence,
@@ -454,9 +454,6 @@ export const lowerMigration = (
     // Lowering refuses exactly what materialization refuses.
     yield* fromDatabaseSchema(before);
     yield* fromDatabaseSchema(after);
-    // Until PGA-08-10, never as an ordinary view (invariant 2).
-    yield* refuseMaterializedViews(before, "migration");
-    yield* refuseMaterializedViews(after, "migration");
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const afterTables = new Map(
@@ -1259,7 +1256,12 @@ export const lowerMigration = (
     }
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
-      operations.push({ _tag: "DropView", view: qualified(beforeViews.get(key)!.identity) });
+      const view = beforeViews.get(key)!;
+      operations.push({
+        _tag: "DropView",
+        ...(isMaterialized(view) ? { materialized: true as const } : {}),
+        view: qualified(view.identity),
+      });
     }
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
     operations.push(...indexDrops, ...foreignKeyDrops, ...constraintDrops);
@@ -1317,10 +1319,20 @@ export const lowerMigration = (
     operations.push(...indexCreates);
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
-        operations.push({
-          _tag: "CreateView",
-          definition: yield* viewSyntax(afterViews.get(key)!, declared),
-        });
+        const view = afterViews.get(key)!;
+        operations.push({ _tag: "CreateView", definition: yield* viewSyntax(view, declared) });
+        // ADR 0019 Decision 6: created WITH DATA, so the query runs inside the transaction.
+        if (isMaterialized(view)) {
+          const previous = viewDrops.includes(key) ? beforeViews.get(key) : undefined;
+          const recreated = previous !== undefined && isMaterialized(previous);
+          warnings.push({
+            code: "MaterializedViewComputed",
+            message: recreated
+              ? `Materialized view ${label(view.identity)} is recreated: its contents are recomputed by the new query inside the migration transaction`
+              : `Materialized view ${label(view.identity)} is created: its contents are computed by its query inside the migration transaction`,
+            table: qualified(view.identity),
+          });
+        }
       }
     }
     // Phase 13: drop namespaces after every object they contained.

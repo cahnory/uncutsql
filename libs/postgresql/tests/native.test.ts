@@ -690,8 +690,5 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  // Materialized views have no migrations before PGA-08-10: lowering refuses them.
-  valid
-    .map((file) => ({ file, text: source(file) }))
-    .filter(({ text }) => !/materialized view/i.test(text)),
+  valid.map((file) => ({ file, text: source(file) })),
 );

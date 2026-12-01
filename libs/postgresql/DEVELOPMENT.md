@@ -186,10 +186,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is the
       `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
       MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
-      Until PGA-08-10, `lowerMigration` and `canonicalDatabaseSchema` fail with `EncodeError`
-      `Materialized view s.v: migration|comparison of materialized views is not supported yet`,
-      so the native migration corpus and the driver's live-model tests skip
-      `valid/views-materialized.sql`. The Outline lists a materialized view as a view.
+      The Outline lists a materialized view as a view.
+- [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0019 Decision 6): the
+      PGA-08-9 refusal is gone. Materialized views share the view dependency graph; `DropView`
+      gains `materialized?: true` (`DROP MATERIALIZED VIEW`), and `CreateView` writes no DATA
+      clause, so PostgreSQL populates the view. Every create of a materialized view adds the
+      `MaterializedViewComputed` warning, worded "is recreated … recomputed by the new query"
+      when a materialized view of that name was dropped first, "is created … computed by its
+      query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
+      reads relkind `m` as that view and refuses an index on it as `index on materialized view
+      s.v.i`. Pair case: `migrations/materialized-views`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -250,8 +256,9 @@ Nothing else appears outside the envelope, and an empty plan encodes to `""`.
 
 The driver accepts these body statements, matched on their leading keywords:
 
-- `CREATE SCHEMA`, `CREATE TABLE`, `CREATE VIEW`, `CREATE [UNIQUE] INDEX`;
-- `DROP SCHEMA`, `DROP TABLE`, `DROP VIEW`, `DROP INDEX`;
+- `CREATE SCHEMA`, `CREATE TABLE`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW`,
+  `CREATE [UNIQUE] INDEX`;
+- `DROP SCHEMA`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`, `DROP INDEX`;
 - `ALTER TABLE` and `LOCK TABLE`.
 
 `CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
@@ -268,6 +275,13 @@ Drop guards use three exact forms, all on `"__uncutsql_drop_guard"`:
 
 A failing check reports its reason in the server's `DETAIL`. This format is a contract: a change
 to it is a breaking change of this package and must be recorded in its README.
+
+Breaking changes:
+
+- PGA-08-10 adds the leading keywords `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW`
+  (ADR 0019 Decision 6). An older driver refuses scripts that contain them, so the dialect and
+  the driver move together. `REFRESH MATERIALIZED VIEW` is not accepted. Plans also gain the
+  `MaterializedViewComputed` warning code and the `DropView.materialized` field.
 
 ## Verification
 

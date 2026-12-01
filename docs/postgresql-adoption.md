@@ -157,3 +157,15 @@ Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
 
 Native (PostgreSQL 18.7): `valid/views-materialized.sql` (`WITH NO DATA`, `WITH DATA`, `IF NOT EXISTS`, column lists, plain and materialized views reading each other) passes the native oracle and the formatting fidelity test. A catalog snapshot test tells a materialized view from a plain one and compares its `pg_get_viewdef`. The `USING heap`, `WITH (fillfactor = 70)` and `TABLESPACE pg_default` out-of-scope fixtures are accepted by PostgreSQL; `WITH CHECK OPTION` on a materialized view and `CREATE VIEW IF NOT EXISTS` are rejected by it. The native migration corpus and the driver's live-model tests skip the fixture until PGA-08-10.
+
+## PGA-08-10 — Materialized views: migrations and drift
+
+Migrations create (`WITH DATA`, by omitting the clause), drop and recreate materialized views in the view dependency graph, with a `MaterializedViewComputed` warning on each create (ADR 0019 Decision 6). A query change or a switch between plain and materialized is a drop and a create; readers of a recreated view, or of a changed table, are dropped first and created after it. The driver introspects relkind `m` as a view with `postgresql:materialized`, refuses an index on one by name, and accepts the `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW` leading keywords (a script format break, recorded in the [package DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#migration-script-format)). `REFRESH` stays the user's job.
+
+Corpus (`pnpm corpus:postgresql`): the report is unchanged; acceptance stays at 1 of 15. `pagila` stays blocked by its index on a materialized view.
+
+Native (PostgreSQL 18.7):
+
+- `valid/views-materialized.sql` now runs in the native migration corpus (empty → schema → empty), the driver executor conformance, and the live canonical model and fingerprint tests.
+- Pair case `migrations/materialized-views`: a query change with a dependent plain view, a dropped materialized view, a plain view turned materialized and a new one apply in one transaction over seeded rows; `check.sql` reads the populated views; the down script restores the original catalog.
+- Driver drift: after apply, the live model equals the declared one and a second apply finds no drift. Recreating the view with another query is reported by the catalog fingerprint (`views`); replacing it with a plain view is structural drift.

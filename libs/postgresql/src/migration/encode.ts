@@ -138,7 +138,7 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
       case "DropView":
-        return `DROP VIEW ${yield* qualified(operation.view)}`;
+        return `DROP ${operation.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${yield* qualified(operation.view)}`;
       case "LockTable":
         return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
       case "CheckEmpty": {

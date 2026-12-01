@@ -884,29 +884,83 @@ test("ALTER TABLE actions are written by the dialect's encoders", () => {
   );
 });
 
-// ADR 0019 Decision 6: materialized-view migrations come with PGA-08-10; until then lowering
-// refuses them by name and never migrates one as an ordinary view.
-test("lowering refuses a model with a materialized view on either side", () => {
+// ---------------------------------------------------------------------------
+// Materialized views (ADR 0019 Decision 6).
+
+const computed = (view: string) =>
+  `-- WARNING: Materialized view ${view} is created: its contents are computed by its query inside the migration transaction`;
+const recomputed = (view: string) =>
+  `-- WARNING: Materialized view ${view} is recreated: its contents are recomputed by the new query inside the migration transaction`;
+
+test("a materialized view is created WITH DATA by default and dropped by its kind", () => {
   const table = "CREATE TABLE t (a integer)";
-  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t`;
+  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t WITH NO DATA`;
+  const created = sqlOf(table, materialized);
+  assert.deepEqual(statements(created), [
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+  assert.ok(created.startsWith(`${computed("public.m")}\n`), created);
+  const plan = planOf(table, materialized);
+  assert.equal(plan.warnings[0]?.code, "MaterializedViewComputed");
+  const dropped = sqlOf(materialized, table);
+  assert.deepEqual(statements(dropped), ["DROP MATERIALIZED VIEW public.m;"]);
+  assert.doesNotMatch(dropped, /WARNING/);
+  // WITH [NO] DATA and IF NOT EXISTS have no model value: nothing changes.
+  assert.equal(
+    sqlOf(materialized, `${table}; CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a FROM t`),
+    "",
+  );
+});
+
+test("a changed materialized view query is a drop and a create, with its readers", () => {
+  const sql = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m; CREATE MATERIALIZED VIEW n AS SELECT a FROM v`,
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t;
+     CREATE VIEW v AS SELECT a FROM m; CREATE MATERIALIZED VIEW n AS SELECT a FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "DROP MATERIALIZED VIEW public.n;",
+    "DROP VIEW public.v;",
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a, b FROM public.t;",
+    "CREATE VIEW public.v AS SELECT a FROM public.m;",
+    "CREATE MATERIALIZED VIEW public.n AS SELECT a FROM public.v;",
+  ]);
+  assert.match(sql, new RegExp(`^${recomputed("public.m")}$`, "m"));
+  assert.match(sql, new RegExp(`^${recomputed("public.n")}$`, "m"));
+  assert.doesNotMatch(sql, /CREATE OR REPLACE/);
+});
+
+test("a change between plain and materialized drops one kind and creates the other", () => {
+  const table = "CREATE TABLE t (a integer)";
   const plain = `${table}; CREATE VIEW m AS SELECT a FROM t`;
-  for (const [beforeSql, afterSql, side] of [
-    [table, materialized, "after"],
-    [materialized, table, "before"],
-    [plain, materialized, "kind change"],
-    [materialized, materialized, "unchanged"],
-  ] as const) {
-    const before = modelOf(beforeSql);
-    const after = modelOf(afterSql);
-    const result = lower(upMigration(before, after), before, after);
-    assert.ok(Result.isFailure(result), side);
-    assert.ok(result.failure instanceof EncodeError, side);
-    assert.equal(
-      result.failure.message,
-      "Materialized view public.m: migration of materialized views is not supported yet",
-      side,
-    );
-  }
+  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t`;
+  assert.deepEqual(statements(sqlOf(plain, materialized)), [
+    "DROP VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+  assert.deepEqual(statements(sqlOf(materialized, plain)), [
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+});
+
+test("a materialized view reading a changed table is dropped before and created after it", () => {
+  const sql = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m`,
+    `CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m`,
+  );
+  assertOrder(sql, [
+    "DROP VIEW public.v",
+    "DROP MATERIALIZED VIEW public.m",
+    "ALTER TABLE public.t DROP COLUMN b",
+    "CREATE MATERIALIZED VIEW public.m",
+    "CREATE VIEW public.v",
+  ]);
+  assert.match(sql, new RegExp(`^${recomputed("public.m")}$`, "m"));
 });
 
 test("the published codecs are the grammar's own", () => {

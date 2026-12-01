@@ -91,7 +91,7 @@ const queries = {
     ORDER BY n.nspname, p.proname`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
+      t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       pg_get_indexdef(x.indexrelid) AS definition,
       format('CREATE %sINDEX %I ON %I.%I USING %I (',
@@ -556,7 +556,6 @@ const relationKinds: Readonly<Record<string, string>> = {
   c: "composite type",
   f: "foreign table",
   I: "partitioned index",
-  m: "materialized view",
   p: "partitioned table",
   S: "sequence",
   t: "TOAST table",
@@ -574,7 +573,7 @@ const refuseUnsupported = (rows: Rows): void => {
     if (kind === "S" && row["identitySequence"] === true) {
       continue;
     }
-    if (!["r", "v", "i"].includes(kind)) {
+    if (!["r", "v", "m", "i"].includes(kind)) {
       unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
     }
     if (row["persistence"] !== "p") {
@@ -600,6 +599,16 @@ const refuseUnsupported = (rows: Rows): void => {
     if (row !== undefined) {
       unsupported(kind, row["schema"], row["table"], row["name"]);
     }
+  }
+  // ADR 0019 Decision 6: a materialized view has no indexes in the model yet.
+  const viewIndex = rows.indexes.find((row) => row["tableKind"] === "m");
+  if (viewIndex !== undefined) {
+    unsupported(
+      "index on materialized view",
+      viewIndex["schema"],
+      viewIndex["table"],
+      viewIndex["name"],
+    );
   }
   const secured = rows.relations.find((row) => row["rowSecurity"] === true);
   if (secured !== undefined) {
@@ -674,10 +683,11 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       };
     });
   const views = relations
-    .filter((row) => row["kind"] === "v")
+    .filter((row) => row["kind"] === "v" || row["kind"] === "m")
     .map((row): DatabaseView => ({
       identity: { name: text(row["name"]), schema: text(row["schema"]) },
       name: text(row["name"]),
+      ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
       query: null,
     }));
   const namespaces = rows.namespaces
