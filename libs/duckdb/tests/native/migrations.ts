@@ -359,19 +359,20 @@ export const migrationTests = (
       });
     }
 
-    // A down exists when core can reverse the up and lowering accepts it: drop guards wait for
-    // slice 4, part 2.
+    // A down exists when core can reverse the up and lowering accepts it. A down with drop guards
+    // runs without the seed, whose rows the up may carry into guarded tables and columns.
     const down = planDownMigration(up);
     const downSql =
       typeof down === "string"
         ? undefined
         : Effect.runSync(Effect.option(script(down, after, before))).pipe(Option.getOrUndefined);
     if (downSql !== undefined) {
+      const guarded = typeof down !== "string" && (down.dropGuards?.length ?? 0) > 0;
       native(`migrations/${name}: down restores the before state`, async () => {
         const fresh = await built(freshText(before));
         await engine.withInstance(async (connection) => {
           await connection.run(read("before.sql")!);
-          const seed = read("seed.sql");
+          const seed = guarded ? undefined : read("seed.sql");
           if (seed !== undefined) {
             await connection.run(seed);
           }
@@ -381,5 +382,62 @@ export const migrationTests = (
         });
       });
     }
+  }
+
+  // 3. Drop guards (Decision 4): a guard aborts the transaction with its message on a nonempty
+  // table or column, and passes on an empty one.
+  const guardBefore = `CREATE SCHEMA App; CREATE TABLE App."Audit" (id INTEGER); CREATE TABLE App.Account (id INTEGER, "Note" VARCHAR)`;
+  const guardCases = [
+    {
+      afterSql: `CREATE SCHEMA App; CREATE TABLE App.Account (id INTEGER, "Note" VARCHAR)`,
+      data: "INSERT INTO App.Audit VALUES (1)",
+      empty: undefined,
+      label: "table",
+      message: "drop_if_empty: App.Audit contains data",
+      resolutions: { "app.audit": { action: "drop_if_empty" } },
+    },
+    {
+      afterSql: `CREATE SCHEMA App; CREATE TABLE App."Audit" (id INTEGER); CREATE TABLE App.Account (id INTEGER)`,
+      data: "INSERT INTO App.Account VALUES (1, NULL), (2, 'x')",
+      // Rows with only NULL in the column count as empty.
+      empty: "INSERT INTO App.Account VALUES (1, NULL)",
+      label: "column",
+      message: "drop_if_empty: App.Account.Note contains data",
+      resolutions: { "app.account.note": { action: "drop_if_empty" } },
+    },
+  ] as const;
+  for (const { afterSql, data, empty, label, message, resolutions } of guardCases) {
+    const before = modelOf(guardBefore);
+    const after = modelOf(afterSql);
+    const sql = () =>
+      Effect.runSync(script(upMigration(before, after, resolutions), before, after));
+
+    native(
+      `a ${label} guard aborts the migration with its message when it holds data`,
+      async () => {
+        await engine.withInstance(async (connection) => {
+          await connection.run(guardBefore);
+          await connection.run(data);
+          const snapshot = await catalogSnapshot(connection);
+          await assert.rejects(runScript(connection, sql()), {
+            message: `Invalid Input Error: ${message}`,
+          });
+          await connection.run("ROLLBACK");
+          assert.deepEqual(await catalogSnapshot(connection), snapshot);
+        });
+      },
+    );
+
+    native(`a ${label} guard passes when it holds no data`, async () => {
+      const fresh = await built(freshText(after));
+      await engine.withInstance(async (connection) => {
+        await connection.run(guardBefore);
+        if (empty !== undefined) {
+          await connection.run(empty);
+        }
+        await runScript(connection, sql());
+        assert.deepEqual(await stateOf(connection), fresh);
+      });
+    });
   }
 };

@@ -1,0 +1,36 @@
+import { document } from "@uncutsql/codec";
+import type { EncodeError, ParseError } from "@uncutsql/codec";
+import type { Dialect, SchemaDiffError } from "@uncutsql/core";
+
+import type { Statement } from "./codecs/schema.ts";
+import { toDatabaseSchema } from "./database.ts";
+import { schema } from "./grammar.ts";
+import { encodeMigration } from "./migration/encode.ts";
+import { lowerMigration } from "./migration/lower.ts";
+import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
+import { defaultNamespace, namespaceModel } from "./model/identity.ts";
+import { trivia } from "./tokens.ts";
+
+/** The schema document with trivia: comments and whitespace between statements round-trip. */
+const schemaDocument = document(schema, trivia);
+
+/**
+ * The DuckDB dialect record of ADR 0014 Decision 6. Combined documents keep source order, which
+ * `CREATE SCHEMA` relies on. It has no `resolveSemanticSchema` yet.
+ */
+export const dialect: Dialect<
+  readonly Statement[],
+  MigrationPlan,
+  ParseError | EncodeError | SchemaDiffError | MigrationPlanError
+> = {
+  combineSchemas: (parts) => parts.flat(),
+  // An empty DuckDB database holds only `main`, which is predefined.
+  emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
+  encodeMigration,
+  format: schemaDocument.encode,
+  lowerMigration,
+  name: "duckdb",
+  parse: schemaDocument.decode,
+  supportsDropGuards: true,
+  toDatabaseSchema,
+};

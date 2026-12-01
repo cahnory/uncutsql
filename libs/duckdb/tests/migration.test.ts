@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { planDownMigration } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration, MigrationPlanError } from "../src/index.ts";
@@ -70,7 +71,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
-  UnsupportedDropGuard: true,
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
   UnsupportedTableOption: true,
@@ -121,7 +121,49 @@ test("values the subset cannot write fail as fromDatabaseSchema refuses them", (
 
 // ---------------------------------------------------------------------------
 // Ordering (Decision 2) for whole objects. Phases 4, 5, 7, 8 and 10 are covered with alterations
-// and rebuilds below; phase 1 has no statement until guards exist.
+// and rebuilds below.
+
+test("phase 1 guards each drop_if_empty table and column first, labelled in declared spellings", () => {
+  const sql = sqlOf(
+    `CREATE SCHEMA App; CREATE TABLE App."Audit" (id INTEGER); CREATE TABLE App.Account (id INTEGER, "Note" VARCHAR)`,
+    "CREATE SCHEMA App; CREATE TABLE App.Account (id INTEGER)",
+    {
+      "app.account.note": { action: "drop_if_empty" },
+      "app.audit": { action: "drop_if_empty" },
+    },
+  );
+  const lines = statements(sql);
+  assert.deepEqual(lines.slice(0, 2), [
+    `SELECT error('drop_if_empty: App.Audit contains data') FROM App.Audit LIMIT 1`,
+    `SELECT error('drop_if_empty: App.Account.Note contains data') FROM App.Account WHERE Note IS NOT NULL LIMIT 1`,
+  ]);
+  assertOrder(sql, ["SELECT error", "DROP TABLE App.Audit", "ALTER TABLE App.Account DROP COLUMN"]);
+});
+
+test("phase 1 guards a down migration's created tables and added columns", () => {
+  const before = modelOf("CREATE TABLE t (a INTEGER)");
+  const after = modelOf("CREATE TABLE t (a INTEGER, b INTEGER); CREATE TABLE u (a INTEGER)");
+  const down = planDownMigration(upMigration(before, after));
+  assert.ok(typeof down !== "string");
+  const result = lower(down, after, before);
+  assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
+  assert.deepEqual(
+    result.success.statements.filter((item) => item._tag === "Guard"),
+    [
+      {
+        _tag: "Guard",
+        column: "b",
+        message: "drop_if_empty: main.t.b contains data",
+        table: { name: "t", schema: "main" },
+      },
+      {
+        _tag: "Guard",
+        message: "drop_if_empty: main.u contains data",
+        table: { name: "u", schema: "main" },
+      },
+    ],
+  );
+});
 
 test("phase 2 creates schemas before their tables (phase 9)", () => {
   assertOrder(sqlOf("", "CREATE SCHEMA app; CREATE TABLE app.t (a INTEGER)"), [

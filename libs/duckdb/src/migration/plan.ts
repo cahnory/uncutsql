@@ -72,16 +72,12 @@ export type AlterAction =
   | { readonly _tag: "SetDefault"; readonly column: string; readonly value: Expression }
   | { readonly _tag: "AddPrimaryKey" | "AddUnique"; readonly columns: readonly string[] };
 
-/**
- * The diagnostic codes of ADR 0014 Decision 1 that lowering reports so far. `UnsupportedDropGuard`
- * is temporary: it refuses drop guards until slice 4, part 2 lowers them (Decision 4).
- */
+/** The diagnostic codes of ADR 0014 Decision 1. */
 export type MigrationDiagnosticCode =
   | "ForeignKeyCycle"
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
-  | "UnsupportedDropGuard"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
   | "UnsupportedTableOption"

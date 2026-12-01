@@ -2150,3 +2150,15 @@ Slice 4, part 1, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md). Nothin
 **Checks.** `pnpm -C libs/duckdb check`: 397 tests, all passing. `oxlint` and `oxfmt` pass on `libs/duckdb`.
 
 **Type cost.** `libs/duckdb` (src and tests): 53,545 instantiations, 35,917 types, 0.76 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 1,129 instantiations over DIA-14-17 (52,416).
+
+### DIA-14-19: drop guards and the dialect record
+
+Slice 4, part 2, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), closing slice 4. Nothing outside `libs/duckdb` changed.
+
+- **Guards.** Each `DropGuard` is a phase 1 `SELECT error('drop_if_empty: <label> contains data') FROM s.t [WHERE c IS NOT NULL] LIMIT 1`, labelled with the before table and column in declared spellings (`App.Account.Note`). A column guard naming a renamed table's after identity resolves to the before table. `UnsupportedDropGuard` and its fixture are gone.
+- **Record.** `src/dialect.ts` exports `dialect` with exactly the Decision 6 members and no `resolveSemanticSchema`; `emptyDatabaseSchema` holds only `main` with `duckdb:predefined`. `conformance.test.ts` runs `modelConformance` on it, and `package.test.ts` asserts its members.
+- **Native.** A table guard and a column guard abort the transaction with `Invalid Input Error: drop_if_empty: …` on data, leaving the catalog unchanged after `ROLLBACK`, and pass on an empty table or an all-`NULL` column. Downs now carry guards for added columns and created tables; the `add-column` and `rename-table` downs fail on their seeded rows as intended, so guarded downs run without `seed.sql`.
+
+**Checks.** `node --test tests/*.test.ts` in `libs/duckdb`: 405 tests, all passing. `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb` (src and tests): 53,679 instantiations, 36,085 types, 0.89 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 134 instantiations over DIA-14-18 (53,545).

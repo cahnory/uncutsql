@@ -1,7 +1,7 @@
-// The DuckDB dialect's public entry point. The grammar and model grow with the slices of ADR 0013
-// (Decision 10), lowering with those of ADR 0014; the `dialect` record arrives once lowering is
-// complete (ADR 0014 Decision 6).
+// The DuckDB dialect's public entry point: the grammar and model of ADR 0013, lowering and the
+// `dialect` record of ADR 0014 (Decision 6).
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { dialect } from "./dialect.ts";
 export { canonicalDatabaseSchema, liveDataType } from "./migration/canonical.ts";
 export { encodeMigration } from "./migration/encode.ts";
 export { lowerMigration } from "./migration/lower.ts";

@@ -57,7 +57,7 @@ test("no source or test file imports another dialect package", () => {
   }
 });
 
-test("the root entry point exports the grammar, its codecs, the model and lowering, and no dialect record yet", async () => {
+test("the root entry point exports the grammar, its codecs, the model, lowering and the dialect record", async () => {
   const root = await import("@uncutsql/duckdb");
   assert.deepEqual(Object.keys(root).sort(), [
     "MigrationPlanError",
@@ -66,6 +66,7 @@ test("the root entry point exports the grammar, its codecs, the model and loweri
     "createSchema",
     "createTable",
     "createView",
+    "dialect",
     "duckdbGrammar",
     "encodeMigration",
     "expression",
@@ -79,7 +80,35 @@ test("the root entry point exports the grammar, its codecs, the model and loweri
     "toDatabaseSchema",
     "typeName",
   ]);
-  assert.equal("dialect" in root, false);
+});
+
+test("the dialect record has exactly the ADR 0014 Decision 6 members", async () => {
+  const { dialect, encodeMigration, lowerMigration, toDatabaseSchema } =
+    await import("@uncutsql/duckdb");
+  assert.deepEqual(Object.keys(dialect).sort(), [
+    "combineSchemas",
+    "emptyDatabaseSchema",
+    "encodeMigration",
+    "format",
+    "lowerMigration",
+    "name",
+    "parse",
+    "supportsDropGuards",
+    "toDatabaseSchema",
+  ]);
+  assert.equal("resolveSemanticSchema" in dialect, false);
+  assert.equal(dialect.name, "duckdb");
+  assert.equal(dialect.supportsDropGuards, true);
+  assert.equal(dialect.encodeMigration, encodeMigration);
+  assert.equal(dialect.lowerMigration, lowerMigration);
+  assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
+  assert.deepEqual(dialect.emptyDatabaseSchema, {
+    namespaces: [
+      { identity: { name: "main" }, name: "main", options: { "duckdb:predefined": true } },
+    ],
+    tables: [],
+  });
+  assert.deepEqual(dialect.combineSchemas?.([[1, 2] as never, [3] as never]), [1, 2, 3]);
 });
 
 test("the development conformance entry point provides the valid fixtures as the corpus", async () => {

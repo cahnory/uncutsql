@@ -7,7 +7,7 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 
 **Scope.** The schema subset of DuckDB 2.0.1, as decided in
 [ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
-dependency and no `dialect` record yet. Its `.` entry point exports `duckdbGrammar`, the default
+dependency. Its `.` entry point exports the `dialect` record, `duckdbGrammar`, the default
 `grammar` and its `schema`, `statement`, `createSchema`, `createTable`, `createIndex`,
 `createView`, `query`, `expression` and `typeName` codecs with their AST types, `toDatabaseSchema`, `fromDatabaseSchema` and the
 `DuckdbDataType` types, `lowerMigration`, `encodeMigration`, `canonicalDatabaseSchema`,
@@ -63,13 +63,15 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
   - [x] DIA-14-17, part 2: nested type changes as `SET DATA TYPE` with the warnings of fact 5,
         and `UnsupportedTypeChange`. Record in
         [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-17-nested-type-changes-and-unsupportedtypechange).
-- [ ] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
+- [x] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
   - [x] DIA-14-18, part 1: table rebuilds with the referencing closure and the copy statements;
-        `UnsupportedAlteration` is gone, and drop guards give the temporary
-        `UnsupportedDropGuard`. Record in
+        `UnsupportedAlteration` is gone. Record in
         [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-18-table-rebuilds-and-the-referencing-closure).
+  - [x] DIA-14-19, part 2: `error()` drop guards in phase 1 and the exported `dialect` record
+        (Decision 6). Record in
+        [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-19-drop-guards-and-the-dialect-record).
 
-The `dialect` record and `@uncutsql/duckdb-driver` are designed in
+`@uncutsql/duckdb-driver` is designed in
 [ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
 on this checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
 [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices are not on this
@@ -298,7 +300,15 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.
   `UnsupportedTypeChange` refuses a column whose struct change keeps no field, at any depth
   (`s`, `l.element`, `s.f`), since the cast fails statically even on `NULL` rows.
-  `UnsupportedDropGuard` is temporary: it refuses drop guards until slice 4, part 2.
+- **Drop guards** (slice 4 part 2, Decision 4). Each `DropGuard` is one phase 1 `Guard` on the
+  before table, in core's order. A column guard of a renamed table may name the after table; it
+  resolves to the before table. The message is `drop_if_empty: <schema>.<table>[.<column>]
+  contains data` in declared spellings, and the guard reads the column only for `IS NOT NULL`, so
+  a column holding only `NULL` passes.
+- **The `dialect` record** (`src/dialect.ts`, Decision 6): `name: "duckdb"`, `parse` and `format`
+  over the schema document with trivia, `combineSchemas` as `parts.flat()`, `toDatabaseSchema`,
+  `lowerMigration`, `encodeMigration`, `supportsDropGuards: true`, and `emptyDatabaseSchema` with
+  only `main` (`duckdb:predefined`). It has no `resolveSemanticSchema` until ADR 0015.
 - **In-place alterations** (`alter.ts`, slice 3). Each `AlterTable` or `RenameTable` is
   decided per table by Decision 1's table. The physical set matches before and after
   `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
@@ -381,8 +391,17 @@ INSERT INTO s.t (c, …) SELECT <value>, … FROM temp."__uncutsql_copy_<n>"
 DROP TABLE temp."__uncutsql_copy_<n>"
 ```
 
-Lowering emits the guard, copy, rename and `ALTER TABLE` forms from slices 3 and 4; the encoder
-already writes them.
+Guards come first after `BEGIN;`. Each fails on its first row, which aborts the transaction; the
+message is a string literal written by the string codec, and DuckDB reports it after
+`Invalid Input Error: `:
+
+```sql
+SELECT error('drop_if_empty: main.audit contains data') FROM main.audit LIMIT 1;
+SELECT error('drop_if_empty: main.account.note contains data') FROM main.account WHERE note IS NOT NULL LIMIT 1;
+```
+
+A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SELECT` from
+`temp."__uncutsql_copy_<n>"`, casting retyped columns, and drops the copy before `COMMIT;`.
 
 ## Testing
 
@@ -420,8 +439,8 @@ already writes them.
   files fail; out-of-scope ones fail committed without mentioning an extension; invalid ones
   starting with `-- server-refused:` parse and map to the model instead), fixed-point
   formatting, `modelConformance` over the valid fixtures (`tests/conformance/corpus.ts`,
-  unpublished export `./conformance`) with a test-local dialect record whose lowering fails with
-  "DuckDB lowering is not implemented", and `assertIndependent` over `grammar` and two
+  unpublished export `./conformance`) with the exported `dialect` record, and
+  `assertIndependent` over `grammar` and two
   `duckdbGrammar()` instances.
 - `tests/database.test.ts`: `main` and declared schemas, reserved schema names, folded keys with
   kept names and case-only references, folded expression names, duplicates, primary-key
@@ -433,12 +452,12 @@ already writes them.
   and that the member records cover exactly their AST tags.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
-  the absence of a `dialect` export, the `./conformance` corpus, and no import of another dialect
-  package.
+  the `dialect` record's members (exactly Decision 6, no `resolveSemanticSchema`, only `main` in
+  `emptyDatabaseSchema`), the `./conformance` corpus, and no import of another dialect package.
 - `tests/migration.test.ts` (no engine): one `tests/fixtures/migrations/unsupported/<case>/`
   per diagnostic code (`before.sql`, `after.sql` or `after.json` with `{ sql, merge }`, optional
   `decisions.json`, `expected.json`), `EncodeError` for unwritable models, ordering assertions
-  for phases 2 to 13 but 1, each rebuild reason, the closure over a child, a grandchild and a
+  for phases 1 to 13, phase 1 guards of an up and a down with their labels, each rebuild reason, the closure over a child, a grandchild and a
   self-reference, renamed foreign-key holders, the copy columns and casts, the empty plan,
   warnings and the
   envelope, every statement kind of the encoder, and no forbidden form in the scripts of the
@@ -484,8 +503,11 @@ already writes them.
   seeded before database, compare the state with a fresh after build and run `check.sql`. Each
   `fails-*.sql` of a case adds rows that a data-dependent change refuses: the up script must
   fail, and after `ROLLBACK` the catalog snapshot is unchanged. When
-  core's `planDownMigration` reverses the up and lowering accepts the down (no drop guard), the
-  down runs after the up and must give the fresh before state. The test reads the
+  core's `planDownMigration` reverses the up and lowering accepts the down, the down runs after
+  the up and must give the fresh before state; a down with drop guards runs without `seed.sql`,
+  whose rows the up may carry into guarded columns. Native guard tests show that a table guard
+  and a column guard abort the transaction with their message on data, leaving the catalog
+  unchanged after `ROLLBACK`, and pass on an empty table or an all-`NULL` column. The test reads the
   live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB

@@ -1,9 +1,10 @@
 # @uncutsql/duckdb
 
-The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: the schema subset
-is complete. It parses and formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`,
-`CREATE INDEX` and `CREATE VIEW` and maps them to the schema model, but the migrations for DuckDB
-are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+The DuckDB dialect for [UncutSQL](../../README.md). It is under construction. It parses and
+formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`,
+maps them to the schema model and writes migration scripts between two schemas, and exports the
+`dialect` record. The DuckDB driver that applies migrations and the generated TypeScript types
+are not available yet. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the
@@ -140,6 +141,37 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
 ART indexes, and runs an `UPDATE` of a nested value (`STRUCT`, `LIST`, `MAP`, …) as a delete plus
 an insert. On a table with such a key, an update that changes no key value can still fail with a
 constraint error.
+
+## Migrations
+
+`dialect.lowerMigration` and `dialect.encodeMigration` write the script that moves a database
+from one schema to another.
+
+- **All or nothing.** A script is one transaction, `BEGIN;` to `COMMIT;`. If any statement
+  fails, nothing is applied.
+- **In place.** Adding a column at the end (with at most `DEFAULT` and `NOT NULL`), dropping or
+  renaming a column, changing a column's type (nested types included), its default or
+  `NOT NULL`, adding a primary key or unique key to a table without indexes, changing indexes and
+  renaming a table are `ALTER TABLE` statements, which DuckDB runs in place.
+- **Rebuilds.** Any other table change, such as a new or dropped `CHECK` or foreign key, a
+  reordered column or a changed generated column, rebuilds the table: its rows are copied to a
+  temporary table, the table is dropped and created again under its final name, and the rows
+  are copied back. Every table whose foreign key references a rebuilt table is rebuilt too, and
+  so is a table that references one whose change foreign keys block. A rebuild rewrites every
+  row and every index of the table, so it costs time and memory in proportion to the table.
+  A rebuilt table whose rows reference rows of the same table fails the migration, since DuckDB
+  checks those references against earlier statements only.
+- **Warnings.** The script starts with one `-- WARNING:` line per risk: data loss for a dropped
+  table or column, a rebuild and its reasons, a type conversion, and rows that may fail a new
+  `NOT NULL`, key, `CHECK` or foreign key, or a type change.
+- **Drop guards.** A table or column removed with `drop_if_empty` is checked first: if the table
+  has a row, or the column a non-`NULL` value, the migration stops with
+  `drop_if_empty: <schema>.<table>[.<column>] contains data`, and nothing is applied. The check
+  holds only while no other connection writes to the database during the migration.
+- **Refused changes** fail before any SQL is written, with a message naming the object and what
+  to do: triggers, schema options, a schema renamed or altered, a foreign-key or view cycle, a
+  view over a missing relation, a foreign key to a dropped table, a struct change that keeps no
+  field, and names starting with `__uncutsql_`.
 
 ## Column types
 

@@ -41,8 +41,7 @@ import { copyPrefix, rebuildCopy } from "./rebuild.ts";
 /*
  * Lowering of ADR 0014 Decisions 1 and 2: schemas, tables with their constraints inline and their
  * indexes, views with the affected-view closure, in-place alterations (`alter.ts`), nested types
- * included, and rebuilds with the referencing closure (`rebuild.ts`). Drop guards give the
- * temporary `UnsupportedDropGuard` until slice 4, part 2.
+ * included, rebuilds with the referencing closure (`rebuild.ts`), and drop guards (Decision 4).
  */
 
 /** Names reserved for the history table and the rebuild copies (Decision 1). */
@@ -245,15 +244,6 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
   return diagnostics;
 };
 
-/** Drop guards wait for slice 4, part 2, which also declares `supportsDropGuards`. */
-const guardDiagnostics = (migration: DatabaseMigration): readonly MigrationDiagnostic[] =>
-  (migration.dropGuards ?? []).map((guard) => ({
-    code: "UnsupportedDropGuard",
-    ...(guard.column === undefined ? {} : { column: guard.column }),
-    message: `A drop guard on ${guard.table.schema ?? defaultNamespace}.${guard.table.name}${guard.column === undefined ? "" : `.${guard.column}`} cannot be lowered: DuckDB drop guards are not supported yet; resolve the removal with drop instead of drop_if_empty`,
-    table: identityOf(guard.table),
-  }));
-
 /**
  * Visits `keys` depth first, each after its `edges`, and returns them in that order. A key met
  * again while it is being visited closes a cycle, which `cycle` receives as the path from that key.
@@ -382,11 +372,7 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const { procedures } = migration;
-    const early = [
-      ...procedures.flatMap(procedureDiagnostics),
-      ...guardDiagnostics(migration),
-      ...reservedNames(after),
-    ];
+    const early = [...procedures.flatMap(procedureDiagnostics), ...reservedNames(after)];
     if (early.length) {
       return yield* fail(early);
     }
@@ -545,6 +531,31 @@ export const lowerMigration = (
 
     const statements: PlannedStatement[] = [];
     const warnings: MigrationWarning[] = [];
+
+    // Phase 1: drop guards on the before state (Decision 4). A guard fails on the first row, which
+    // aborts the transaction with its message. A column guard of a renamed table may name it after
+    // the rename.
+    for (const guard of migration.dropGuards ?? []) {
+      const key = tableKey(identityOf(guard.table));
+      const table =
+        beforeTables.get(key) ??
+        altered.find((procedure) => tableKey(identityOf(procedure.after.identity)) === key)?.before;
+      const identity =
+        table === undefined
+          ? identityOf(guard.table)
+          : plannedIdentity(beforeNames, table.identity, table.name);
+      const column =
+        guard.column === undefined
+          ? undefined
+          : (table?.columns.find((item) => item.key === foldKey(guard.column!))?.name ??
+            guard.column);
+      statements.push({
+        _tag: "Guard",
+        ...(column === undefined ? {} : { column }),
+        message: `drop_if_empty: ${identity.schema}.${identity.name}${column === undefined ? "" : `.${column}`} contains data`,
+        table: identity,
+      });
+    }
 
     // Phase 2: create schemas; `main` is predefined and skipped.
     for (const procedure of procedures) {
