@@ -176,10 +176,18 @@ A type listed in the optional `MysqlIntrospection.indexTypes` (MariaDB's profile
 as `<TYPE> index`, and a primary key that is not `BTREE` as `<TYPE> primary key`. MySQL's
 profile lists none: InnoDB reports `BTREE` even for a written `USING HASH`.
 
+View characteristics (PGA-08-11-c, ADR 0020 Decision 5): the `views` statement reads
+`VIEWS.SECURITY_TYPE` and `CHECK_OPTION`. `INVOKER` gives `mysql:sqlSecurity`, `CASCADED` and
+`LOCAL` give `mysql:checkOption`; `DEFINER` and `NONE` give nothing, and a view without options
+has none. MariaDB's profile inherits the statement. Breaking: `InspectionQuery` has `views`, so a
+custom `InspectionQueries` must return it. `checkScript` also accepts `CREATE SQL SECURITY
+{DEFINER | INVOKER} VIEW`.
+
 `catalogFingerprint(session, databases)` maps entries such as `check <default>.t.t_chk_1`,
 `generated …`, `default …` (`COLUMN_DEFAULT` with `EXTRA`), `expression <db>.t.index#part` and
 `view …` to the server's text, with the connection's database renamed `<default>`. It omits the
-history tables and view `DEFINER`/`SECURITY_TYPE`. `fingerprintDifferences` lists the entries that
+history tables and view `DEFINER`/`SECURITY_TYPE` (`SECURITY_TYPE` and `CHECK_OPTION` are in the
+canonical model since PGA-08-11-c). `fingerprintDifferences` lists the entries that
 differ.
 
 Both expect a session set up by the driver (string literals use backslash escapes).
@@ -221,7 +229,8 @@ driver fails with "@uncutsql/mysql targets MySQL 8.4 LTS" (`src/connection.ts`,
 `` `…` `` identifiers and `#`, `-- ` and `/* */` comments. `"`, `/*!`, `/*+` and unterminated
 tokens are refused. Each statement must start with `CREATE DATABASE`, `ALTER DATABASE`,
 `DROP DATABASE`, `CREATE TABLE` (no `TEMPORARY`, `LIKE` or `SELECT`), `DROP TABLE`,
-`RENAME TABLE`, `ALTER TABLE`, `CREATE VIEW` or `DROP VIEW`, or be exactly a drop guard:
+`RENAME TABLE`, `ALTER TABLE`, `CREATE [SQL SECURITY {DEFINER | INVOKER}] VIEW` or `DROP VIEW`,
+or be exactly a drop guard:
 `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or `… CHECK (col IS NULL)`. No
 statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another `__uncutsql_`
 identifier outside a guard. This protocol targets trusted, generated migrations; it is not a

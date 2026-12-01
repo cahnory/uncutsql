@@ -208,3 +208,15 @@ Narrowing of ADR 0020 Decision 2: on MariaDB, a written short `UNIQUE … USING 
 Not covered: a non-unique key longer than 3072 bytes is cut to a prefix by MariaDB (note 1071, observed on `KEY k (varchar(1000)) USING HASH`, which reads back as `(a(768))`). This applies to BTREE keys too, and is outside this slice.
 
 Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
+
+## PGA-08-11-c — MySQL and MariaDB view characteristics
+
+The view slice of [ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) (Decisions 4 and 5). It makes MySQL and MariaDB the second consumer of `DatabaseView.options`. With PGA-08-11-b, ADR 0019's second-consumer requirement is met.
+
+- Syntax: `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` and `… WITH [CASCADED | LOCAL] CHECK OPTION`, kept in the AST as written (`security`, `checkOption: { level? }`) and formatted to a fixed point. `OR REPLACE`, `ALGORITHM` and `DEFINER` stay refused by name.
+- Model: `mysql:sqlSecurity: "INVOKER"` and `mysql:checkOption: "CASCADED" | "LOCAL"`, defaults omitted. `fromDatabaseSchema` writes `SQL SECURITY INVOKER` and always the level. Other keys (for example `postgresql:materialized`) and other values are refused by name. MariaDB uses the shared code.
+- Migration: a characteristics-only change is a `ReplaceView`: `DROP VIEW` of the view and its readers, then `CREATE VIEW` in dependency order (pair case `view-characteristics`).
+- Driver: `information_schema.VIEWS.SECURITY_TYPE` and `CHECK_OPTION`, read by a new `views` inspection statement. The migration script check accepts `CREATE SQL SECURITY … VIEW`.
+- Native tests on MySQL 8.4.13 and MariaDB 12.3.4: the `view-characteristics.sql` fixture parses, formats and restores to equal catalogs (the snapshot now compares `SECURITY_TYPE` and `CHECK_OPTION`), and the live model equals the parsed one on both drivers. The migration pair case runs on both servers. A driver sequence (plain, `INVOKER` + `LOCAL`, `DEFINER` + bare check option) shows no drift after each step, and an out-of-band `ALTER VIEW` that resets the characteristics is reported as drift.
+
+Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.

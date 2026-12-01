@@ -35,6 +35,13 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   HASH` is refused: InnoDB in MySQL builds a BTREE index anyway and does not keep the type.
 - **`CREATE VIEW`** with `SELECT` queries: `INNER`, `CROSS`, `LEFT` and `RIGHT` joins, `WHERE`,
   `GROUP BY`, `HAVING`, set operators, `ORDER BY` and `LIMIT`.
+- **View characteristics**: `CREATE SQL SECURITY DEFINER | INVOKER VIEW …` and `… WITH
+  [CASCADED | LOCAL] CHECK OPTION`. They are formatted as written. A change of either one
+  drops and recreates the view and the views that read it, and drift detection compares them.
+  `ALGORITHM`, `DEFINER` and `OR REPLACE` are refused. The server sets the definer to the
+  account that runs the migration, so a view with the default `SQL SECURITY DEFINER` runs with
+  that account's privileges. MySQL refuses `WITH CHECK OPTION` on a view it cannot update
+  (error 1368 at apply).
 
 **Types.** Integers (`tinyint` to `bigint`, optionally `UNSIGNED`), `boolean`, `decimal`,
 `float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,

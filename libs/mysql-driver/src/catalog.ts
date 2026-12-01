@@ -64,7 +64,8 @@ export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
 
 /**
  * Reads the fingerprint of the connection's database and `databases`, as `inspectDatabase` does,
- * without the history tables and without view `DEFINER` and `SECURITY_TYPE`. Requires a session
+ * without the history tables and without view `DEFINER` and `SECURITY_TYPE` (the canonical model
+ * covers `SECURITY_TYPE` and `CHECK_OPTION`, ADR 0020 Decision 5). Requires a session
  * set up by the driver. `queries` replace the statements.
  */
 export const catalogFingerprint = (

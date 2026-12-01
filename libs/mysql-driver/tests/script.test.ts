@@ -64,6 +64,9 @@ test("allows the statements of generated migrations", () => {
     "RENAME TABLE a TO b",
     "ALTER TABLE t ADD COLUMN b INT",
     "CREATE VIEW v AS SELECT a FROM t",
+    "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
+    "CREATE SQL SECURITY INVOKER VIEW v AS SELECT a FROM t",
+    "create sql security definer view v as select a from t",
     "DROP VIEW v",
   ];
   assert.deepEqual(
@@ -85,6 +88,8 @@ test("refuses every other statement", () => {
     "DROP TEMPORARY TABLE t",
     "CREATE OR REPLACE VIEW v AS SELECT 1",
     "CREATE ALGORITHM = MERGE VIEW v AS SELECT 1",
+    "CREATE SQL SECURITY OWNER VIEW v AS SELECT 1",
+    "CREATE SQL SECURITY INVOKER TABLE t (a INT)",
     "CREATE INDEX i ON t (a)",
     "DROP INDEX i ON t",
     "START TRANSACTION",

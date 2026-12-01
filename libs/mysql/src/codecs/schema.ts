@@ -62,8 +62,8 @@ export const mysqlStatementMembers = (codecs: {
   },
   VIEW: {
     codec: codecs.createView,
-    // ALGORITHM, DEFINER and SQL SECURITY may be followed by `=`, so they select the member;
-    // the CREATE VIEW codec rejects them and OR REPLACE with a message naming them.
+    // ALGORITHM and DEFINER may be followed by `=`, so they select the member, as SQL SECURITY
+    // does; the CREATE VIEW codec rejects them and OR REPLACE with a message naming them.
     keywords: [...createViewKeywords],
     modifiers: [...createViewModifiers],
     tags: { CreateView: true },

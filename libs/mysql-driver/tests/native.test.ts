@@ -1180,6 +1180,43 @@ native(
   },
 );
 
+native(
+  "view characteristics: replaced on change, introspected without drift, drift detected",
+  async () => {
+    // ADR 0020 Decisions 4 and 5 (probes V2, V4).
+    const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL)";
+    const view = (head: string, tail: string) =>
+      `${table}; ${head} VIEW positive AS SELECT id, qty FROM items WHERE qty > 0${tail}`;
+    const { files, models } = migrationFiles([
+      view("CREATE", ""),
+      view("CREATE SQL SECURITY INVOKER", " WITH LOCAL CHECK OPTION"),
+      view("CREATE SQL SECURITY DEFINER", " WITH CHECK OPTION"),
+    ]);
+    assert.match(
+      files[1]!.sql,
+      /DROP VIEW positive;\nCREATE SQL SECURITY INVOKER VIEW positive AS .* WITH LOCAL CHECK OPTION;/,
+    );
+    assert.match(files[2]!.sql, /\nCREATE VIEW positive AS .* WITH CASCADED CHECK OPTION;/);
+    await withTarget(async (client, target) => {
+      for (let step = 1; step <= files.length; step++) {
+        await apply(target, files.slice(0, step), models[step]!);
+        const { live } = await read(client);
+        assert.deepEqual(
+          live.schema,
+          canonicalDatabaseSchema(models[step]!, live.defaults),
+          `${step}`,
+        );
+      }
+      // ALTER VIEW resets the characteristics it does not write (V4).
+      await client.query("ALTER VIEW positive AS SELECT id, qty FROM items WHERE qty > 0");
+      assert.match(
+        (await applyFailure(target, files, models[3]!)).message,
+        /^Database schema differs/,
+      );
+    });
+  },
+);
+
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 2));
   const refusal =

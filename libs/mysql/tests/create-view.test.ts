@@ -85,6 +85,82 @@ test("CREATE VIEW [db.]name [(columns)] AS query", () => {
   );
 });
 
+test("SQL SECURITY and WITH [CASCADED | LOCAL] CHECK OPTION are kept as written", () => {
+  // ADR 0020 Decision 4: keywords are case-insensitive and the written form is a fixed point.
+  for (const [source, expected, security, checkOption] of [
+    [
+      "create sql security invoker view v as select a from t",
+      "CREATE SQL SECURITY INVOKER VIEW v AS SELECT a FROM t",
+      "INVOKER",
+      undefined,
+    ],
+    [
+      "CREATE SQL SECURITY DEFINER VIEW v AS SELECT a FROM t with check option",
+      "CREATE SQL SECURITY DEFINER VIEW v AS SELECT a FROM t WITH CHECK OPTION",
+      "DEFINER",
+      {},
+    ],
+    [
+      "CREATE VIEW v AS SELECT a FROM t WITH cascaded CHECK OPTION",
+      "CREATE VIEW v AS SELECT a FROM t WITH CASCADED CHECK OPTION",
+      undefined,
+      { level: "CASCADED" },
+    ],
+    [
+      "CREATE VIEW db.v (x) AS SELECT a FROM t WHERE a > 0 WITH LOCAL CHECK OPTION",
+      "CREATE VIEW db.v (x) AS SELECT a FROM t WHERE a > 0 WITH LOCAL CHECK OPTION",
+      undefined,
+      { level: "LOCAL" },
+    ],
+  ] as const) {
+    const value = roundTrip(source, expected);
+    assert.equal(value.security, security, source);
+    assert.deepEqual(value.checkOption, checkOption, source);
+    assert.equal(Object.hasOwn(value, "security"), security !== undefined, source);
+    assert.equal(Object.hasOwn(value, "checkOption"), checkOption !== undefined, source);
+  }
+  const base = run(views.decode("CREATE VIEW v AS SELECT a FROM t"));
+  for (const bad of [
+    { ...base, security: "OWNER" },
+    { ...base, checkOption: { level: "NESTED" } },
+    { ...base, checkOption: "LOCAL" },
+    { ...base, checkOption: { extra: true, level: "LOCAL" } },
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(views.encode(bad as CreateView)))));
+  }
+});
+
+test("view characteristics model as mysql:sqlSecurity and mysql:checkOption", () => {
+  const table = "CREATE TABLE t (a INT);";
+  const optionsOf = (view: string) => model(`${table} ${view}`).views![0]!.options;
+  assert.equal(optionsOf("CREATE VIEW v AS SELECT a FROM t"), undefined);
+  assert.equal(optionsOf("CREATE SQL SECURITY DEFINER VIEW v AS SELECT a FROM t"), undefined);
+  assert.deepEqual(optionsOf("CREATE SQL SECURITY INVOKER VIEW v AS SELECT a FROM t"), {
+    "mysql:sqlSecurity": "INVOKER",
+  });
+  for (const [tail, level] of [
+    ["WITH CHECK OPTION", "CASCADED"],
+    ["WITH CASCADED CHECK OPTION", "CASCADED"],
+    ["WITH LOCAL CHECK OPTION", "LOCAL"],
+  ] as const) {
+    assert.deepEqual(optionsOf(`CREATE VIEW v AS SELECT a FROM t ${tail}`), {
+      "mysql:checkOption": level,
+    });
+  }
+  // Extraction writes INVOKER only and always the level, as SHOW CREATE VIEW does.
+  assert.equal(
+    written(
+      model(
+        `${table} CREATE SQL SECURITY DEFINER VIEW v AS SELECT a FROM t WITH CHECK OPTION;
+        CREATE SQL SECURITY INVOKER VIEW w AS SELECT a FROM v WITH LOCAL CHECK OPTION`,
+      ),
+    ),
+    "CREATE TABLE t (\n  a INT\n);\n" +
+      "CREATE VIEW v AS SELECT a FROM t WITH CASCADED CHECK OPTION;\n" +
+      "CREATE SQL SECURITY INVOKER VIEW w AS SELECT a FROM v WITH LOCAL CHECK OPTION;",
+  );
+});
+
 test("out-of-scope CREATE VIEW forms are committed errors naming them", () => {
   for (const [source, what] of [
     ["CREATE OR REPLACE VIEW v AS SELECT a FROM t", "OR REPLACE"],
@@ -92,21 +168,17 @@ test("out-of-scope CREATE VIEW forms are committed errors naming them", () => {
     ["CREATE OR REPLACE ALGORITHM = TEMPTABLE VIEW v AS SELECT a FROM t", "OR REPLACE"],
     ["CREATE DEFINER = CURRENT_USER VIEW v AS SELECT a FROM t", "DEFINER"],
     ["CREATE DEFINER = `root`@`localhost` VIEW v AS SELECT a FROM t", "DEFINER"],
-    ["CREATE SQL SECURITY INVOKER VIEW v AS SELECT a FROM t", "SQL SECURITY"],
-    ["CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION", "WITH [CASCADED | LOCAL] CHECK OPTION"],
-    [
-      "CREATE VIEW v AS SELECT a FROM t WITH CASCADED CHECK OPTION",
-      "WITH [CASCADED | LOCAL] CHECK OPTION",
-    ],
-    [
-      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
-      "WITH [CASCADED | LOCAL] CHECK OPTION",
-    ],
+    ["CREATE DEFINER = CURRENT_USER SQL SECURITY INVOKER VIEW v AS SELECT a FROM t", "DEFINER"],
+    ["CREATE ALGORITHM = MERGE SQL SECURITY INVOKER VIEW v AS SELECT a FROM t", "ALGORITHM"],
     ["CREATE VIEW v AS WITH x AS (SELECT a FROM t) SELECT a FROM x", "WITH"],
   ] as const) {
     const message = failure(source);
     assert.ok(message.includes(`${what} is not supported`), `${source}: ${message}`);
   }
+  assert.match(failure("CREATE SQL SECURITY VIEW v AS SELECT a FROM t"), /DEFINER or INVOKER/);
+  assert.match(failure("CREATE SQL SECURITY INVOKER ALGORITHM = MERGE VIEW v AS SELECT 1"), /VIEW/);
+  assert.match(failure("CREATE VIEW v AS SELECT a FROM t WITH OPTION"), /CHECK/);
+  assert.match(failure("CREATE VIEW v AS SELECT a FROM t WITH CASCADED"), /CHECK/);
   assert.match(failure("CREATE VIEW v (x) AS SELECT a, b FROM t"), /2 view column names/);
   assert.match(failure("CREATE VIEW v (x, y) AS SELECT a FROM t"), /1 view column name \(/);
   assert.match(failure("CREATE VIEW v AS"), /SELECT/);

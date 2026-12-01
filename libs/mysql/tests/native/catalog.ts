@@ -47,7 +47,8 @@ const queries = {
       TABLE_COLLATION AS collation
     FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA IN (?)`,
   views: `
-    SELECT TABLE_SCHEMA AS \`schema\`, TABLE_NAME AS name, VIEW_DEFINITION AS definition
+    SELECT TABLE_SCHEMA AS \`schema\`, TABLE_NAME AS name, VIEW_DEFINITION AS definition,
+      SECURITY_TYPE AS security, CHECK_OPTION AS checkOption
     FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA IN (?)`,
 } as const;
 

@@ -661,6 +661,27 @@ const pairCase = async (
   return scriptStatements(script);
 };
 
+native(
+  "view characteristics: a characteristics-only change replaces the view (ADR 0020)",
+  async () => {
+    const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL);";
+    const reader = "CREATE VIEW small AS SELECT id, qty FROM positive WHERE qty < 100";
+    const plain = `${table} CREATE VIEW positive AS SELECT id, qty FROM items WHERE qty > 0; ${reader} WITH CHECK OPTION`;
+    const changed = `${table} CREATE SQL SECURITY INVOKER VIEW positive AS SELECT id, qty FROM items WHERE qty > 0; ${reader} WITH LOCAL CHECK OPTION`;
+    const seed = "INSERT INTO items (id, qty) VALUES (1, 5), (2, 200)";
+    assert.deepEqual(await pairCase(plain, changed, { seed }), [
+      "DROP VIEW small, positive",
+      "CREATE SQL SECURITY INVOKER VIEW positive AS SELECT id, qty FROM items WHERE qty > 0",
+      `${reader} WITH LOCAL CHECK OPTION`,
+    ]);
+    assert.deepEqual(await pairCase(changed, plain, { seed }), [
+      "DROP VIEW small, positive",
+      "CREATE VIEW positive AS SELECT id, qty FROM items WHERE qty > 0",
+      `${reader} WITH CASCADED CHECK OPTION`,
+    ]);
+  },
+);
+
 native("row 19: STORED → plain and plain → STORED migrate a table with rows", async () => {
   const seed = "INSERT INTO g (x, v) VALUES (1, DEFAULT)";
   assert.deepEqual(

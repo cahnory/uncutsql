@@ -335,6 +335,8 @@ native("catalog snapshots tell apart schemas that differ in any compared part", 
     ["b <> ''", "b <> 'z'"],
     ["ENGINE = InnoDB", "ENGINE = InnoDB COLLATE latin1_bin"],
     ["a > 1", "a > 2"],
+    ["CREATE VIEW v", "CREATE SQL SECURITY INVOKER VIEW v"],
+    ["a > 1", "a > 1 WITH LOCAL CHECK OPTION"],
   ] as const) {
     assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
   }

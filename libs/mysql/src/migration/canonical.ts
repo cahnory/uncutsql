@@ -252,6 +252,9 @@ const canonicalTable = (
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: view.identity,
   name: view.name,
+  ...(view.options !== undefined && Object.keys(view.options).length
+    ? { options: view.options }
+    : {}),
   query: null,
 });
 
@@ -273,7 +276,8 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`,
  *   their `mysql:using` kept and, under a profile with `impliedIndexType`, the type the server
  *   chooses added to an index declared without one;
- * - views reduced to their identity and name, with `query: null`.
+ * - views reduced to their identity, name and non-empty `options` (ADR 0020 Decision 5), with
+ *   `query: null`.
  *
  * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,
  * defaults, expression terms, named primary keys and views.

@@ -262,7 +262,14 @@ const allowed = (tokens: readonly Token[]): boolean => {
   switch (first) {
     case "create":
       return (
-        second === "database" || second === "view" || (second === "table" && !copiesTable(tokens))
+        second === "database" ||
+        second === "view" ||
+        (second === "table" && !copiesTable(tokens)) ||
+        // `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` (ADR 0020 Decision 4).
+        (second === "sql" &&
+          wordAt(tokens, 2) === "security" &&
+          ["definer", "invoker"].includes(wordAt(tokens, 3) ?? "") &&
+          wordAt(tokens, 4) === "view")
       );
     case "alter":
       return second === "database" || second === "table";

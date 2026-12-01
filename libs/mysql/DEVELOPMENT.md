@@ -73,6 +73,8 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr/0009-mysql-
       unaliased result expression (MySQL names it after its source text) and a join after a
       `JOIN` without `ON`/`USING` (MySQL nests it). Views share the table name space, may read
       any declared database, and `fromDatabaseSchema` writes them in dependency order.
+      (`SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION` superseded by PGA-08-11-c, see
+      "View characteristics".)
 - [x] 10. DIA-10-11, closure of the schema subset: the native suite passes (100 checks), and the
       core, package and client greps of ADR 0009 are empty. Lowering with implicit commits, the
       driver, semantic resolution and the language service need follow-up ADRs.
@@ -350,6 +352,21 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
   change stays `RENAME INDEX`. Changed message: "`USING BTREE | HASH` is not supported" is
   gone; `USING BTREE` parses and `USING HASH` gets the `indexTypes` hook's message. Breaking: `ModelProfile`
   has the two new fields (`mysqlModel` still takes a partial profile).
+- **View characteristics (PGA-08-11-c, ADR 0020 Decisions 4 and 5).** `CreateView` has
+  `security: "DEFINER" | "INVOKER"` and `checkOption: { level?: "CASCADED" | "LOCAL" }` exactly
+  when written, formatted back as written. `viewModel` writes `options` with
+  `mysql:sqlSecurity: "INVOKER"` and `mysql:checkOption: "CASCADED" | "LOCAL"` (a bare `WITH
+  CHECK OPTION` is `CASCADED`), omitting the defaults and an empty map. `viewSyntax` writes
+  `SQL SECURITY INVOKER` and always the check option level; it refuses other keys (`has option
+  <key>, which the subset cannot write`) and other values (`has mysql:sqlSecurity "<value>"; the
+  subset writes only "INVOKER"`, `has mysql:checkOption "<value>"; the subset writes only
+  "CASCADED" or "LOCAL"`). `canonicalView` keeps non-empty `options`. A characteristics-only
+  change is a `ReplaceView`, lowered as drop and create with the readers (pair case
+  `view-characteristics`). `ALGORITHM`, `DEFINER` and `OR REPLACE` stay committed errors.
+  Changed messages: "`SQL SECURITY` is not supported" and "`WITH [CASCADED | LOCAL] CHECK OPTION`
+  is not supported" are gone; `CREATE SQL SECURITY` without `DEFINER`/`INVOKER` expects
+  "DEFINER or INVOKER". The native catalog snapshot's `views` rows add `security` and
+  `checkOption`.
 
 Internal signatures: `tableModel` takes the `ModelRules` (the profile with its charset rules
 built); `toDataType`, `optionsPair`, `columnSyntax`, `tableSyntax` and `namespaceStatement` take

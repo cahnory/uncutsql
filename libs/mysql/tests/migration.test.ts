@@ -468,6 +468,7 @@ test("the pair cases cover whole objects, table renames and every column, index,
     "renumbering",
     "reorder-columns",
     "table-charset",
+    "view-characteristics",
   ]);
 });
 

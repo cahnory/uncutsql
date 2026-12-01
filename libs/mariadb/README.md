@@ -74,6 +74,12 @@ writes a model back as statements. They follow
   without `USING HASH`, and both spellings compare equal. To measure the length, the key's
   columns need a declared charset (`CHARACTER SET` on the column or the table). A HASH index does
   not serve a foreign key, so MariaDB adds its own index next to it.
+- **View characteristics**: `SQL SECURITY INVOKER` and `WITH [CASCADED | LOCAL] CHECK OPTION`
+  are kept in the model (`mysql:sqlSecurity`, `mysql:checkOption`), as in MySQL; `SQL SECURITY
+  DEFINER` and no check option are the defaults. A change of either one drops and recreates the
+  view and its readers. `ALGORITHM`, `DEFINER` and `OR REPLACE` are refused. MariaDB sets the
+  definer to the account that runs the migration, so a view with the default `SQL SECURITY
+  DEFINER` runs with that account's privileges.
 
 ## Migrations
 

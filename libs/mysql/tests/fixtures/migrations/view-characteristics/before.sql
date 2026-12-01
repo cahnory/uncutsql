@@ -1,0 +1,4 @@
+CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL);
+CREATE VIEW positive AS SELECT id, qty FROM items WHERE qty > 0;
+CREATE VIEW small AS SELECT id, qty FROM positive WHERE qty < 100 WITH CHECK OPTION;
+CREATE VIEW unrelated AS SELECT id FROM items;

@@ -217,8 +217,8 @@ Out:
 
 **Views: in scope, as the last grammar slice** (`create-view.html`). `CREATE VIEW [db.]name [(column, …)] AS query`.
 
-- The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled.
-- Out: `OR REPLACE`, `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`.
+- The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled. Superseded in part by ADR 0020 Decision 4: a written `SQL SECURITY INVOKER` is modelled; `DEFINER` is not.
+- Out: `OR REPLACE`, `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`. Superseded in part by ADR 0020 Decision 4: `SQL SECURITY` and the check option are in scope.
 - If the views slice does not fit one session, views move to a follow-up task. No earlier slice depends on them.
 
 **Out of scope, explicitly.**
