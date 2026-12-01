@@ -64,7 +64,11 @@ export type {
   TableReference,
 } from "./codecs/query/types.ts";
 export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
-export type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+export type {
+  MysqlColumnAttributeMembers,
+  MysqlColumnCombination,
+  MysqlColumnCombinations,
+} from "./codecs/create-table/column-attributes.ts";
 export { rejectingMember } from "./codecs/create-table/table-elements.ts";
 export type {
   MysqlKeyPartMembers,

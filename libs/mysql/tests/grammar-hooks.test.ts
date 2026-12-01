@@ -9,8 +9,15 @@ import { assertIndependent, captureIsolation } from "@uncutsql/conformance";
 
 import { grammar, mysqlGrammar, rejectingMember } from "../src/index.ts";
 import type {
+  CheckAttribute,
+  ColumnAttribute,
+  ColumnDefinition,
+  Expression,
   KeyPart,
   MysqlCastTypes,
+  MysqlColumnAttributeMembers,
+  MysqlColumnCombination,
+  MysqlColumnCombinations,
   MysqlGrammar,
   MysqlKeyPartMembers,
   MysqlLexicon,
@@ -21,7 +28,7 @@ import { mysqlLexicon } from "../src/tokens.ts";
 
 // Neutral derivations (ADR 0012 Decision 4), one per hook: a lexicon with one more reserved
 // word, type names without `json` and with a rejected made-up word, cast types without `json`
-// and with a bare `FLOAT`, and key parts that refuse expressions.
+// and with a bare `FLOAT`, key parts that refuse expressions, and the column derivations below.
 
 const reservedWord = "WIDGET";
 const withReservedWord = (base: MysqlLexicon): MysqlLexicon => ({
@@ -45,6 +52,63 @@ const columnsOnly = (base: MysqlKeyPartMembers): MysqlKeyPartMembers => ({
   ...base,
   Expression: rejectingMember(base.Expression, functionalMessage),
 });
+
+// Column attributes: a `CONSTRAINT` prefix refused before a column CHECK, generated columns
+// without NULL, NOT NULL or PRIMARY KEY, and at most one CHECK per column.
+const constraintMessage = "CONSTRAINT before a column CHECK is not supported";
+const unprefixedChecks = (base: MysqlColumnAttributeMembers): MysqlColumnAttributeMembers => ({
+  ...base,
+  ConstraintCheck: rejectingMember(base.ConstraintCheck, constraintMessage),
+});
+
+const generatedMessage = "NULL, NOT NULL or PRIMARY KEY on a generated column is not supported";
+const plainGenerated: MysqlColumnCombination = (preceding, next) =>
+  preceding.some(({ _tag }) => _tag === "Generated") &&
+  (next._tag === "Null" || next._tag === "NotNull" || next._tag === "PrimaryKey")
+    ? generatedMessage
+    : undefined;
+const withPlainGenerated = (base: MysqlColumnCombinations): MysqlColumnCombinations => [
+  ...base,
+  plainGenerated,
+];
+
+const checkMessage = "a column takes at most one CHECK";
+const oneCheck: MysqlColumnCombination = (preceding, next) =>
+  next._tag === "Check" && preceding.some(({ _tag }) => _tag === "Check")
+    ? checkMessage
+    : undefined;
+const withOneCheck = (base: MysqlColumnCombinations): MysqlColumnCombinations => [
+  ...base,
+  oneCheck,
+];
+
+/** Sources a column derivation refuses, with the grammar field and the offending attribute. */
+const columnCases = {
+  columnAttributes: [
+    ["createTable", "CREATE TABLE t (a INT CONSTRAINT c CHECK (a > 0))", "CONSTRAINT"],
+    ["columnDefinition", "a INT NOT NULL CONSTRAINT CHECK (a)", "CONSTRAINT"],
+    ["columnAttribute", "CONSTRAINT `c` CHECK (a)", "CONSTRAINT"],
+    ["tableElement", "a INT CONSTRAINT c CHECK (a > 0)", "CONSTRAINT"],
+    ["schema", "CREATE TABLE t (a INT /* c */ CONSTRAINT c CHECK (a > 0))", "CONSTRAINT"],
+  ],
+  columnChecks: [
+    ["createTable", "CREATE TABLE t (a INT CHECK (a > 0) CHECK (a < 9))", "CHECK (a <"],
+    ["columnDefinition", "a INT CHECK (a) NOT NULL check (a)", "check"],
+    ["schema", "CREATE TABLE t (a INT CHECK (a > 0) DEFAULT 1 /* c */ check (a < 9))", "check"],
+  ],
+  generatedColumns: [
+    ["createTable", "CREATE TABLE t (a INT, b INT AS (a) STORED NOT NULL)", "NOT NULL"],
+    ["columnDefinition", "b INT GENERATED ALWAYS AS (a) VIRTUAL NULL", "NULL"],
+    ["tableElement", "b INT AS (a) UNIQUE PRIMARY KEY", "PRIMARY"],
+    ["schema", "CREATE TABLE t (a INT, b INT AS (a) /* c */ KEY)", "KEY"],
+  ],
+} as const satisfies Readonly<Record<string, readonly (readonly [Field, string, string])[]>>;
+
+const columnMessages = {
+  columnAttributes: constraintMessage,
+  columnChecks: checkMessage,
+  generatedColumns: generatedMessage,
+} as const;
 
 const decode = <A>(codec: Codec<A>, source: string) =>
   Effect.runSync(Effect.result(document(codec).decode(source)));
@@ -97,6 +161,18 @@ const hooks: Readonly<Record<string, HookCase>> = {
       ["schema", "CREATE TABLE t (a INT, INDEX i ((CAST(a AS JSON))))"],
     ],
   },
+  columnAttributes: {
+    derived: () => mysqlGrammar({ columnAttributes: unprefixedChecks }),
+    refused: columnCases.columnAttributes.map(([field, source]) => [field, source] as const),
+  },
+  columnChecks: {
+    derived: () => mysqlGrammar({ columnCombinations: withOneCheck }),
+    refused: columnCases.columnChecks.map(([field, source]) => [field, source] as const),
+  },
+  generatedColumns: {
+    derived: () => mysqlGrammar({ columnCombinations: withPlainGenerated }),
+    refused: columnCases.generatedColumns.map(([field, source]) => [field, source] as const),
+  },
   keyParts: {
     derived: () => mysqlGrammar({ keyParts: columnsOnly }),
     refused: [
@@ -134,7 +210,7 @@ const hooks: Readonly<Record<string, HookCase>> = {
 };
 
 for (const [hook, { derived, refused: cases }] of Object.entries(hooks)) {
-  test(`the ${hook} hook propagates to every rule that reads it`, () => {
+  test(`the ${hook} derivation propagates to every rule that reads its hook`, () => {
     const instance = derived();
     for (const [field, source] of cases) {
       refused(instance[field] as Codec<unknown>, source);
@@ -189,6 +265,75 @@ test("a derived grammar refuses to write what it refuses to read", () => {
   }
   assert.ok(words.lexicon.reserved.has(reservedWord));
   assert.ok(!grammar.lexicon.reserved.has(reservedWord));
+});
+
+test("column attribute refusals are committed errors at the attribute", () => {
+  for (const [derivation, cases] of Object.entries(columnCases)) {
+    const instance = hooks[derivation]!.derived();
+    const message = columnMessages[derivation as keyof typeof columnMessages];
+    for (const [field, source, at] of cases) {
+      refusedAt(instance[field] as Codec<unknown>, source, at, message);
+    }
+  }
+  // MySQL's own rule still holds in a derivation that adds rules.
+  refusedAt(
+    mysqlGrammar({ columnCombinations: withOneCheck }).columnDefinition,
+    "a INT NOT NULL AS (1)",
+    "AS",
+    "GENERATED ALWAYS AS directly after the type",
+  );
+  // What each derivation keeps: an unprefixed column CHECK, a table CHECK, UNIQUE after AS (…).
+  const unprefixed = mysqlGrammar({ columnAttributes: unprefixedChecks });
+  const checked = accepted(unprefixed.createTable, "CREATE TABLE t (a INT CHECK (a > 0))");
+  assert.deepEqual(checked.elements[0], {
+    _tag: "ColumnDefinition",
+    attributes: [{ _tag: "Check", expression: accepted(grammar.expression, "a > 0") }],
+    name: "a",
+    type: { name: "int" },
+  });
+  const oneCheckEach = mysqlGrammar({ columnCombinations: withOneCheck });
+  accepted(oneCheckEach.createTable, "CREATE TABLE t (a INT CHECK (a > 0), CHECK (a < 9))");
+  accepted(oneCheckEach.createTable, "CREATE TABLE t (a INT CHECK (a > 0), b INT CHECK (b > 0))");
+  const generated = mysqlGrammar({ columnCombinations: withPlainGenerated });
+  accepted(generated.createTable, "CREATE TABLE t (a INT NOT NULL, b INT AS (a) UNIQUE CHECK (b))");
+});
+
+test("column attribute derivations refuse to write what they refuse to read", () => {
+  const expression: Expression = { _tag: "NullLiteral" };
+  const named: CheckAttribute = { _tag: "Check", constraint: "c", expression };
+  const unprefixed = mysqlGrammar({ columnAttributes: unprefixedChecks });
+  assert.ok(Result.isFailure(encode(unprefixed.columnAttribute, named)));
+  assert.ok(Result.isSuccess(encode(grammar.columnAttribute, named)));
+  const plain = encode(unprefixed.columnAttribute, { _tag: "Check", expression });
+  assert.ok(Result.isSuccess(plain));
+  assert.equal(plain.success, "CHECK (NULL)");
+
+  const column = (...attributes: ColumnAttribute[]): ColumnDefinition => ({
+    _tag: "ColumnDefinition",
+    attributes,
+    name: "b",
+    type: { name: "int" },
+  });
+  const stored: ColumnAttribute = { _tag: "Generated", expression, storage: "STORED" };
+  const check: ColumnAttribute = { _tag: "Check", expression };
+  for (const [codec, value, message] of [
+    [unprefixed.columnDefinition, column(named), constraintMessage],
+    [
+      mysqlGrammar({ columnCombinations: withPlainGenerated }).columnDefinition,
+      column(stored, { _tag: "NotNull" }),
+      `Expected ${generatedMessage}`,
+    ],
+    [
+      mysqlGrammar({ columnCombinations: withOneCheck }).columnDefinition,
+      column(check, { _tag: "Unique" }, named),
+      `Expected ${checkMessage}`,
+    ],
+  ] as const) {
+    const written = encode(codec, value);
+    assert.ok(Result.isFailure(written));
+    assert.equal(written.failure.message, message);
+    assert.ok(Result.isSuccess(encode(grammar.columnDefinition, value)));
+  }
 });
 
 test("a removed type that another spelling reads as is refused there too", () => {
@@ -252,6 +397,39 @@ test("each hook receives frozen base data, and later changes to its result have 
   refused(derived.typeName, "TEXT");
 });
 
+test("the column hooks receive frozen base data, and later changes to their result have no effect", () => {
+  let base: { attributes?: MysqlColumnAttributeMembers; combinations?: MysqlColumnCombinations } =
+    {};
+  const attributes: {
+    -readonly [Tag in keyof MysqlColumnAttributeMembers]?: MysqlColumnAttributeMembers[Tag];
+  } = {};
+  const combinations: MysqlColumnCombination[] = [];
+  const derived = mysqlGrammar({
+    columnAttributes: (members) => {
+      base = { ...base, attributes: members };
+      return Object.assign(attributes, unprefixedChecks(members)) as MysqlColumnAttributeMembers;
+    },
+    columnCombinations: (rules) => {
+      base = { ...base, combinations: rules };
+      combinations.push(...withPlainGenerated(withOneCheck(rules)));
+      return combinations;
+    },
+  });
+  assert.ok(Object.isFrozen(base.attributes) && Object.isFrozen(base.combinations));
+  assert.equal(base.combinations?.length, 1);
+  assert.notEqual(derived.columnAttributes, attributes);
+  assert.ok(Object.isFrozen(derived.columnAttributes));
+  attributes.ConstraintCheck = base.attributes!.ConstraintCheck;
+  combinations.length = 0;
+  for (const [derivation, cases] of Object.entries(columnCases)) {
+    const message = columnMessages[derivation as keyof typeof columnMessages];
+    for (const [field, source, at] of cases) {
+      refusedAt(derived[field] as Codec<unknown>, source, at, message);
+    }
+  }
+  refused(derived.columnDefinition, "a INT NOT NULL AS (1)");
+});
+
 test("derived grammars are independent of the default grammar and leave shared state untouched", () => {
   const sources = Object.values(hooks).flatMap(({ refused: cases }) => cases);
   const isolation = captureIsolation({
@@ -274,6 +452,8 @@ test("derived grammars are independent of the default grammar and leave shared s
   );
   const all = mysqlGrammar({
     castTypes: withoutJsonCast,
+    columnAttributes: unprefixedChecks,
+    columnCombinations: (base) => withPlainGenerated(withOneCheck(base)),
     keyParts: columnsOnly,
     lexicon: withReservedWord,
     typeNames: withoutJsonType,
@@ -281,6 +461,9 @@ test("derived grammars are independent of the default grammar and leave shared s
   assertIndependent({ ...instances, all, default: grammar, plain: mysqlGrammar() }, [
     "schema",
     "createTable",
+    "columnDefinition",
+    "columnAttribute",
+    "columnAttributes",
     "createIndex",
     "createView",
     "expression",

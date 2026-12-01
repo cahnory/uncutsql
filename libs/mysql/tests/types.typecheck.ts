@@ -6,6 +6,7 @@ import type { grammar, MysqlGrammarOverrides, MysqlTrivia } from "../src/index.t
 import { mysqlGrammar, rejectingMember } from "../src/index.ts";
 import type {
   CastType,
+  CheckAttribute,
   ColumnAttribute,
   ColumnDefinition,
   CreateDatabase,
@@ -25,6 +26,8 @@ import type {
   LiteralDefault,
   MysqlCastTypes,
   MysqlColumnAttributeMembers,
+  MysqlColumnCombination,
+  MysqlColumnCombinations,
   MysqlKeyPartMembers,
   MysqlLexicon,
   MysqlStatementMembers,
@@ -134,6 +137,40 @@ assertType<
 assertType<
   Equal<NonNullable<MysqlGrammarOverrides["castTypes"]>, (base: MysqlCastTypes) => MysqlCastTypes>
 >();
+// The column hooks: a member record and a list of combination rules over the AST.
+const columns = mysqlGrammar({
+  columnAttributes: (base) => ({
+    ...base,
+    ConstraintCheck: rejectingMember(base.ConstraintCheck, "refused"),
+  }),
+  columnCombinations: (base) => [
+    ...base,
+    (preceding, next) => (next._tag === "Check" && preceding.length > 0 ? "refused" : undefined),
+  ],
+});
+assertType<Equal<typeof columns, typeof grammar>>();
+assertType<Equal<typeof columns.columnDefinition, Codec<ColumnDefinition>>>();
+assertType<Equal<MysqlColumnAttributeMembers["ConstraintCheck"], Codec<CheckAttribute>>>();
+assertType<
+  Equal<
+    NonNullable<MysqlGrammarOverrides["columnAttributes"]>,
+    (base: MysqlColumnAttributeMembers) => MysqlColumnAttributeMembers
+  >
+>();
+assertType<
+  Equal<
+    NonNullable<MysqlGrammarOverrides["columnCombinations"]>,
+    (base: MysqlColumnCombinations) => MysqlColumnCombinations
+  >
+>();
+assertType<
+  Equal<
+    MysqlColumnCombination,
+    (preceding: readonly ColumnAttribute[], next: ColumnAttribute) => string | undefined
+  >
+>();
+// @ts-expect-error: a combination rule returns a message, not a boolean.
+mysqlGrammar({ columnCombinations: (base) => [...base, () => true] });
 // @ts-expect-error: a type-name member reads as a canonical type name.
 mysqlGrammar({ typeNames: (base) => ({ ...base, gadget: { _tag: "Type", name: "gadget" } }) });
 // @ts-expect-error: cast parameters are a closed list.

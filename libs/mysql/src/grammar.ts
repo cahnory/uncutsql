@@ -9,8 +9,12 @@ import {
   columnAttributeRule,
   columnDefinitionRule,
   mysqlColumnAttributeMembers,
+  mysqlColumnCombinations,
 } from "./codecs/create-table/column-attributes.ts";
-import type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
+import type {
+  MysqlColumnAttributeMembers,
+  MysqlColumnCombinations,
+} from "./codecs/create-table/column-attributes.ts";
 import { createTableRule } from "./codecs/create-table/create-table.ts";
 import {
   keyPartList,
@@ -60,7 +64,7 @@ import type { MysqlTrivia } from "./lexer/trivia.ts";
 export interface MysqlGrammar {
   /** The cast types of `CAST(expr AS type)`. */
   readonly castType: Codec<CastType>;
-  /** One column attribute, with `CONSTRAINT [symbol]` before CHECK. */
+  /** One column attribute, through the column attribute members. */
   readonly columnAttribute: Codec<ColumnAttribute>;
   /** The column attribute forms, by `_tag`. A frozen record. */
   readonly columnAttributes: MysqlColumnAttributeMembers;
@@ -114,6 +118,16 @@ export interface MysqlGrammarOverrides {
    * every `CAST`: in expressions, CHECK, defaults, generated columns, key parts and views.
    */
   readonly castTypes?: (base: MysqlCastTypes) => MysqlCastTypes;
+  /**
+   * The column attribute forms, by `_tag` (`ConstraintCheck` reads `CONSTRAINT [symbol] CHECK`),
+   * read by every column definition. `rejectingMember` refuses a form.
+   */
+  readonly columnAttributes?: (base: MysqlColumnAttributeMembers) => MysqlColumnAttributeMembers;
+  /**
+   * The combination rules every column definition applies to each attribute, on decode and
+   * encode. `base` holds MySQL's (`GENERATED ALWAYS AS` directly after the type).
+   */
+  readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
   /**
    * The key-part forms (`Column`, `Expression`), read by every PRIMARY KEY, UNIQUE, INDEX and
    * CREATE INDEX. `base` holds the grammar's own members; `rejectingMember` refuses a form.
@@ -191,9 +205,22 @@ export const assembleMysqlGrammar = (
   });
   // Statements: each member record is built once, a plain frozen record inside the assembly.
   const elementLexical = { expression, names, syntax };
-  const columnAttributes = Object.freeze(mysqlColumnAttributeMembers(elementLexical));
-  const columnAttribute = columnAttributeRule(columnAttributes, names, syntax);
-  const columnDefinition = columnDefinitionRule({ columnAttribute, names, syntax, typeName: type });
+  const baseAttributes = Object.freeze(mysqlColumnAttributeMembers(elementLexical));
+  const columnAttributes = Object.freeze({
+    ...(overrides.columnAttributes?.(baseAttributes) ?? baseAttributes),
+  });
+  const columnAttribute = columnAttributeRule(columnAttributes, syntax);
+  const baseCombinations = Object.freeze(mysqlColumnCombinations());
+  const combinations = Object.freeze([
+    ...(overrides.columnCombinations?.(baseCombinations) ?? baseCombinations),
+  ]);
+  const columnDefinition = columnDefinitionRule({
+    columnAttribute,
+    combinations,
+    names,
+    syntax,
+    typeName: type,
+  });
   const baseKeyParts = Object.freeze(mysqlKeyPartMembers(elementLexical));
   const keyPartMembers = Object.freeze({ ...(overrides.keyParts?.(baseKeyParts) ?? baseKeyParts) });
   const keyParts = keyPartList(keyPartMembers, syntax);

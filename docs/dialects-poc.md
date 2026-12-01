@@ -1432,6 +1432,35 @@ Each source is refused by its derivation and read by the default grammar and by 
 
 The figures include the new test file and the compile-only checks of the derived grammar. The `libs/mariadb` figure rises through its test imports of `@uncutsql/mysql`. No "excessively deep" or "possibly infinite" error was reported.
 
+### DIA-11-6: column-attribute hooks
+
+**Files.** `libs/mysql/src/grammar.ts` (the `columnAttributes` and `columnCombinations` hooks), `src/codecs/create-table/column-attributes.ts` (the `ConstraintCheck` member and the combination rules), `src/index.ts` (type additions), `tests/grammar-hooks.test.ts`, `tests/types.typecheck.ts`, and the `columnAttributes.ConstraintCheck` corpus entry in `tests/conformance.test.ts`. Hook shapes and internal signature changes are in [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#grammar-hooks).
+
+**Shape.** This is ADR 0012's "Column attributes (new)" row (P11, P12), which slice 4 left out.
+
+- `CONSTRAINT [symbol] CHECK` moved from the attribute rule into a `ConstraintCheck` member, which also writes every check that has a `constraint`. `rejectingMember` can therefore refuse the prefix on decode and on encode.
+- The rule "`GENERATED ALWAYS AS` directly after the type" became the only entry of a data list of combination rules, `(preceding, next) => message | undefined`. Column definitions apply every rule on decode (a committed error at the attribute) and on encode (`Expected <message>`).
+- Neither hook is a flag.
+
+**Propagation test.** There are three neutral derivations:
+
+- `ConstraintCheck` refused;
+- a rule that refuses `NULL`, `NOT NULL` and `PRIMARY KEY` after `Generated`;
+- a rule that refuses a second `Check`.
+
+Their 12 sources go through `createTable`, `columnDefinition`, `columnAttribute`, `tableElement` and `schema`. Each is refused with a committed error at the offending attribute, while the default and a plain grammar read it. Each derivation refuses to encode what it refuses to read. Mutating a hook's result after assembly changes nothing. `assertIndependent` and `captureIsolation` cover the new grammars and one grammar with every hook.
+
+**Commands.** `pnpm --filter @uncutsql/mysql --filter @uncutsql/mysql-driver --filter @uncutsql/mariadb run check:test`: 592 (584 plus 6 new and 2 conformance cases), 98 and 34 tests pass. `check:types` passes in all three packages. `node scripts/check-codegen-boundaries.ts` passes.
+
+**Type cost.** The command is the one of DIA-10-2, run from each package; check times are single runs.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql`   | 72,534 | 73,523 | +989 (+1.4 %) | 47,959 |     1.08 s |
+| `libs/mariadb` | 57,290 | 57,540 | +250 (+0.4 %) | 32,506 |     0.90 s |
+
+The `libs/mariadb` "before" is DIA-11-5's figure, since neither package has changed since then. No "excessively deep" or "possibly infinite" error was reported.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

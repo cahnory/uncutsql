@@ -182,12 +182,27 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   is read by `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX`.
   `rejectingMember(member, message)`, exported from `.`, reads what `member` reads and fails
   with a committed error at its start; writing it fails with `message`.
+- `columnAttributes: (base: MysqlColumnAttributeMembers) => MysqlColumnAttributeMembers`. The
+  column attribute members, tried in record order from the attribute's first token. `Check`
+  reads `CHECK (expr)`; `ConstraintCheck` reads `CONSTRAINT [symbol] CHECK (expr)` and writes
+  every check that has a `constraint`, so `rejectingMember(base.ConstraintCheck, …)` refuses
+  the prefix on decode and encode. The result is copied and frozen; `grammar.columnAttributes`
+  is that copy.
+- `columnCombinations: (base: MysqlColumnCombinations) => MysqlColumnCombinations`. A list of
+  `MysqlColumnCombination` functions, `(preceding, next) => string | undefined`: given the
+  attributes already read in one column definition and the next one, a refusal's expected-text
+  or `undefined`. Every column definition applies all of them to each attribute: a refusal is a
+  committed error at the attribute, and encoding fails with `Expected <text>`. MySQL's list
+  holds one rule, `GENERATED ALWAYS AS directly after the type`. The result is copied and
+  frozen.
 
 Tests: `tests/grammar-hooks.test.ts`. One neutral derivation per hook: a reserved `WIDGET`,
 type names without `json` and with a rejected `gadget`, cast types without `json` and with a
-bare `FLOAT`, and key parts that refuse expressions. It checks propagation into CREATE TABLE,
-CREATE INDEX, CAST, views and the document, encoding, frozen inputs and independence from the
-default grammar.
+bare `FLOAT`, key parts that refuse expressions, a refused `CONSTRAINT` before a column CHECK,
+and combination rules that refuse `NULL`, `NOT NULL` and `PRIMARY KEY` after a generated column
+or a second column CHECK. It checks propagation into CREATE TABLE, CREATE INDEX, CAST, views and
+the document, committed positions, encoding, frozen inputs and independence from the default
+grammar.
 
 How the trivia reaches every token:
 
@@ -237,6 +252,17 @@ Messages are unchanged.
 - `MysqlCastTypes` keys are optional, and `mysqlCastTypes()` returns the complete record;
 - `keyPartList(members, syntax)` takes the key-part members, and
   `mysqlTableElementMembers(lexical, keyParts)` the assembly's key-part list.
+
+**Breaking changes of DIA-11-6 (internal modules only).** `.` adds the
+`MysqlColumnCombination` and `MysqlColumnCombinations` types. `MysqlColumnAttributeMembers`
+gains `ConstraintCheck`, so a hand-built member record needs it. Inside
+`src/codecs/create-table/column-attributes.ts`:
+
+- `columnAttributeRule(members, syntax)` no longer takes `names`;
+- `ColumnDefinitionRules` gains `combinations`, and `mysqlColumnCombinations()` returns MySQL's
+  list.
+
+Messages are unchanged.
 
 **Changed messages (DIA-11-5).** Grammar messages name the subset or the server, not MySQL
 (ADR 0012 Decision 4). Model and lowering messages are unchanged.

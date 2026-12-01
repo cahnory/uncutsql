@@ -112,6 +112,15 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["CHECK (a > 0 AND b IN (1, 2))", "check (a is not null)"],
     rejected: ["CHECK a > 0", "CHECK ()", "CHECK (a) ENFORCED", "CHECK (a) NOT ENFORCED"],
   },
+  "columnAttributes.ConstraintCheck": {
+    accepted: ["CONSTRAINT c CHECK (a > 0)", "CONSTRAINT CHECK (a)", "constraint `c` check (a)"],
+    rejected: [
+      "CONSTRAINT c",
+      "CONSTRAINT c UNIQUE",
+      "CHECK (a)",
+      "CONSTRAINT c CHECK (a) ENFORCED",
+    ],
+  },
   "columnAttributes.Default": {
     accepted: [
       "DEFAULT 1",

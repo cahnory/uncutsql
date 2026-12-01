@@ -46,7 +46,10 @@ export interface ElementLexical {
 /** The MySQL column attribute forms, each under the `_tag` it reads and writes. */
 export interface MysqlColumnAttributeMembers {
   readonly AutoIncrement: Codec<AutoIncrementAttribute>;
+  /** `CHECK (expr)`: a check without `constraint`. */
   readonly Check: Codec<CheckAttribute>;
+  /** `CONSTRAINT [symbol] CHECK (expr)`; it writes every check with a `constraint`. */
+  readonly ConstraintCheck: Codec<CheckAttribute>;
   readonly Default: Codec<DefaultAttribute>;
   readonly Generated: Codec<GeneratedAttribute>;
   readonly NotNull: Codec<NotNullAttribute>;
@@ -202,11 +205,24 @@ const fixed = <A>(expected: string, leading: Codec<void>, value: A, text: string
  */
 export const mysqlColumnAttributeMembers = ({
   expression,
+  names,
   syntax,
 }: ElementLexical): MysqlColumnAttributeMembers => {
   const { closeParen, now, openParen, rejectAt, rejectForms, stringValue } = syntax;
   const tokens = attributeTokens(syntax);
   const { enforcement, rejectedDefaults, words } = tokens;
+  const check = member(
+    "CHECK",
+    words.check,
+    (state) =>
+      Effect.gen(function* () {
+        const value = yield* decodeParenthesized(syntax, expression, state);
+        yield* rejectForms(state, enforcement);
+        return { _tag: "Check" as const, expression: value };
+      }),
+    (value: CheckAttribute) =>
+      Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
+  );
   return {
     AutoIncrement: fixed(
       "AUTO_INCREMENT",
@@ -214,17 +230,23 @@ export const mysqlColumnAttributeMembers = ({
       { _tag: "AutoIncrement" as const },
       "AUTO_INCREMENT",
     ),
-    Check: member(
-      "CHECK",
-      words.check,
+    Check: check,
+    ConstraintCheck: member(
+      "CONSTRAINT",
+      words.constraint,
       (state) =>
         Effect.gen(function* () {
-          const value = yield* decodeParenthesized(syntax, expression, state);
-          yield* rejectForms(state, enforcement);
-          return { _tag: "Check" as const, expression: value };
+          const symbol = (yield* take(state, names.identifier))?.value;
+          const value = yield* need(state, check);
+          return symbol === undefined ? value : { ...value, constraint: symbol };
         }),
       (value: CheckAttribute) =>
-        Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
+        Effect.gen(function* () {
+          const body = yield* check.encode(value);
+          return value.constraint === undefined
+            ? `CONSTRAINT ${body}`
+            : `CONSTRAINT ${yield* names.identifier.encode(value.constraint)} ${body}`;
+        }),
     ),
     Default: member(
       "DEFAULT",
@@ -306,17 +328,17 @@ export const mysqlColumnAttributeMembers = ({
 };
 
 /**
- * Builds the column attribute codec over a member record: `CONSTRAINT [symbol]` before CHECK,
- * or one of the members, tried in record order and written by `_tag`. The forms outside the
- * subset are committed errors where an attribute could start.
+ * Builds the column attribute codec over a member record: the members, tried in record order
+ * from the attribute's first token. A check with a `constraint` is written by `ConstraintCheck`,
+ * any other value by the member under its `_tag`. The forms outside the subset are committed
+ * errors where an attribute could start.
  */
 export const columnAttributeRule = (
   members: MysqlColumnAttributeMembers,
-  names: MysqlNames,
   syntax: MysqlSyntax,
 ): Codec<ColumnAttribute> => {
-  const { rejectForms } = syntax;
-  const { rejectedAttributes, words } = attributeTokens(syntax);
+  const { rejectForms, tokenStart } = syntax;
+  const { rejectedAttributes } = attributeTokens(syntax);
   const union = memberUnion<ColumnAttribute>(
     members as unknown as Readonly<Record<string, Codec<never>>>,
     "column attribute",
@@ -328,43 +350,75 @@ export const columnAttributeRule = (
         Effect.gen(function* () {
           const state = reader(cursor);
           yield* rejectForms(state, rejectedAttributes);
-          if ((yield* take(state, words.constraint)) === undefined) {
-            const found = yield* take(state, union);
-            return found === undefined
-              ? yield* Effect.fail(parseError(cursor, "column attribute"))
-              : finish(state, found.value);
-          }
-          const symbol = (yield* take(state, names.identifier))?.value;
-          const check = yield* need(state, members.Check);
-          return finish(state, symbol === undefined ? check : { ...check, constraint: symbol });
+          // Trivia has no source nodes: members start, and refuse, at the attribute's token.
+          state.cursor = yield* tokenStart(state.cursor);
+          const found = yield* take(state, union);
+          return found === undefined
+            ? yield* Effect.fail(parseError(cursor, "column attribute"))
+            : finish(state, found.value);
         }),
       encode: (value) =>
-        Effect.gen(function* () {
-          const body = yield* union.encode(value);
-          return value._tag === "Check" && value.constraint !== undefined
-            ? `CONSTRAINT ${yield* names.identifier.encode(value.constraint)} ${body}`
-            : body;
-        }),
+        value?._tag === "Check" && value.constraint !== undefined
+          ? members.ConstraintCheck.encode(value)
+          : union.encode(value),
     }),
   );
 };
 
-/** The codecs a column definition is built from. */
+/**
+ * A column-definition combination rule: given the attributes read so far and the next one, the
+ * expected-text of a committed error at the next attribute, or `undefined` to accept it. Encoding
+ * applies the same rules and fails with `Expected <text>`.
+ */
+export type MysqlColumnCombination = (
+  preceding: readonly ColumnAttribute[],
+  next: ColumnAttribute,
+) => string | undefined;
+
+/** The combination rules of a column definition, all applied to every attribute. */
+export type MysqlColumnCombinations = readonly MysqlColumnCombination[];
+
+const generatedPosition = "GENERATED ALWAYS AS directly after the type";
+
+/**
+ * MySQL's combination rules: a generated column's `AS (…)` must follow the type, as MySQL's
+ * grammar requires.
+ */
+export const mysqlColumnCombinations = (): MysqlColumnCombinations => [
+  (preceding, next) =>
+    next._tag === "Generated" && preceding.length > 0 ? generatedPosition : undefined,
+];
+
+/** The codecs and rules a column definition is built from. */
 export interface ColumnDefinitionRules {
   readonly columnAttribute: Codec<ColumnAttribute>;
+  readonly combinations: MysqlColumnCombinations;
   readonly names: MysqlNames;
   readonly syntax: MysqlSyntax;
   readonly typeName: Codec<TypeName>;
 }
 
-const generatedPosition = "GENERATED ALWAYS AS directly after the type";
+const refusal = (
+  combinations: MysqlColumnCombinations,
+  preceding: readonly ColumnAttribute[],
+  next: ColumnAttribute,
+): string | undefined => {
+  for (const combination of combinations) {
+    const message = combination(preceding, next);
+    if (message !== undefined) {
+      return message;
+    }
+  }
+  return undefined;
+};
 
 /**
- * `name type [attribute …]`. A generated column's `AS (…)` must follow the type, as MySQL's
- * grammar requires; elsewhere it is a committed error.
+ * `name type [attribute …]`. Each attribute is checked against the combination rules: a
+ * refusal is a committed error at the attribute.
  */
 export const columnDefinitionRule = ({
   columnAttribute,
+  combinations,
   names,
   syntax: { rejectAt },
   typeName,
@@ -387,8 +441,9 @@ export const columnDefinitionRule = ({
             if (attribute === undefined) {
               break;
             }
-            if (attribute.value._tag === "Generated" && attributes.length > 0) {
-              return yield* rejectAt(at, generatedPosition);
+            const message = refusal(combinations, attributes, attribute.value);
+            if (message !== undefined) {
+              return yield* rejectAt(at, message);
             }
             attributes.push(attribute.value);
           }
@@ -403,9 +458,14 @@ export const columnDefinitionRule = ({
             yield* names.identifier.encode(value.name),
             yield* typeName.encode(value.type),
           ];
-          for (const [index, attribute] of value.attributes.entries()) {
-            if (attribute?._tag === "Generated" && index > 0) {
-              return yield* encodeError(`Expected ${generatedPosition}`);
+          const attributes = value.attributes as readonly ColumnAttribute[];
+          for (const [index, attribute] of attributes.entries()) {
+            const message =
+              typeof attribute === "object" && attribute !== null
+                ? refusal(combinations, attributes.slice(0, index), attribute)
+                : undefined;
+            if (message !== undefined) {
+              return yield* encodeError(`Expected ${message}`);
             }
             parts.push(yield* columnAttribute.encode(attribute));
           }
