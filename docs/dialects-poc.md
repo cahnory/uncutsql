@@ -2059,3 +2059,32 @@ No code changed in this slice; it runs the closing checks.
 | `libs/duckdb` (src and tests) |         46,025 | 28,766 |     0.62 s |
 
 The slice adds no instantiations over DIA-14-10 (46,025).
+
+## DIA-14: DuckDB migrations and driver
+
+### DIA-14-14: migration and driver probes
+
+Probes P17–P32 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decision 10, slice 1) in `libs/duckdb/tests/native/probes.ts`, run from `tests/native.test.ts` on `@duckdb/node-api` `2.0.1-r.1`. Four probes corrected facts of the ADR (P22, P29, P30 and P31), and the ADR gained a revision note. No code changed.
+
+| Probe | Result                                                                                                      |
+| ----- | ----------------------------------------------------------------------------------------------------------- |
+| P17   | Confirmed: one `ALTER` action per statement, and the forms of fact 1                                        |
+| P18   | Confirmed: `ADD COLUMN` constraints, `NOT NULL` on empty and nonempty tables                                |
+| P19   | Confirmed: key, `CHECK` and foreign-key `ALTER`s, and `DROP CONSTRAINT`                                     |
+| P20   | Confirmed: an explicit index blocks alterations of its table                                                |
+| P21   | Confirmed: a referencing foreign key blocks alterations and `DROP TABLE`                                    |
+| P22   | Corrected: a `CHECK` that reads only the dropped column does not block `DROP COLUMN` (fact 1)               |
+| P23   | Confirmed: views block nothing and go stale                                                                 |
+| P24   | Confirmed: foreign-key bookkeeping after renames, and a parent rebuilt with its children on a file          |
+| P25   | Confirmed: nested-type actions and casts                                                                    |
+| P26   | Confirmed: casts are checked against the data                                                               |
+| P27   | Confirmed: rollback, the aborted transaction, the silent `COMMIT`, and a process that exits mid-transaction |
+| P28   | Confirmed: the `error()` guard and the same-instance insert                                                 |
+| P29   | Corrected: the `.wal` file appears at the first write (fact 9)                                              |
+| P30   | Corrected: `preserve_identifier_case = false` reads back as `lowercase` (fact 10)                           |
+| P31   | Corrected: foreign-key names and `constraint_index` values (fact 11)                                        |
+| P32   | Measured: 6.9 ms on the first catalog read and 3.4 ms warm, for 30 tables, indexes and views; bound 1000 ms |
+
+**Native suite.** `tests/native.test.ts`: 44 tests, all passing, 4.5 s (`duration_ms` 4538.999). With `UNCUTSQL_DUCKDB=off`: 5 pass and 39 are skipped with their reason. `tsc --noEmit`, `oxlint` and `oxfmt --check` pass on the changed files.
+
+**Type cost.** `libs/duckdb` (src and tests): 46,763 instantiations, 30,526 types, 0.69 s check time (`tsc --noEmit --extendedDiagnostics`). The probes add 738 instantiations over DIA-14-11 (46,025).

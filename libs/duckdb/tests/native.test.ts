@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { Effect, Result } from "effect";
@@ -38,35 +39,71 @@ import {
 import type { BindingsLoader } from "./native/engine.ts";
 import type { Case } from "./native/probes.ts";
 import {
+  abortedTransactionCases,
+  addColumnCases,
+  alteredTable,
+  alterFormCases,
+  catalogLoad,
   chainingCases,
+  columnRefusalCases,
   commentCases,
+  constraintHistoryProbe,
+  crossProcessLockProbe,
+  dataCastCases,
   dataTypeProbe,
   dataTypeSources,
+  declaredTable,
   defaultAutoloadProbe,
   evaluate,
+  expectedAlteredHistory,
+  expectedCrossProcessLocks,
+  expectedDeclaredHistory,
   expectedDefaultAutoload,
+  expectedFiles,
+  expectedInProcessLocks,
   expectedKeywordCounts,
+  expectedOptions,
   expectedPlacementSql,
   expectedSettings,
   extensionCases,
+  fileProbe,
   foldedNameCases,
+  foreignKeyBlockingCases,
+  foreignKeyBookkeepingCases,
   foreignKeyCases,
+  guardCases,
   identityCases,
+  indexBlockingCases,
+  inProcessLockProbe,
+  interruptedProbe,
+  introspectionCases,
+  keyAlterCases,
   keyCases,
   keywordLists,
   keywordProbe,
   namedConstraintCases,
   nameSpaceCases,
+  nestedAlterCases,
   nestedKeyTable,
   nestedTypeCases,
+  optionProbe,
   outcome,
   outcomes,
   placementProbe,
   precedencePairs,
   quotingCases,
+  rebuildProbe,
+  rebuildSetup,
+  rebuildStatements,
+  rebuiltCases,
+  rollbackProbe,
   rows,
+  sameInstanceCases,
   settingsProbe,
+  staleViewCases,
   stringCases,
+  transactionalStatements,
+  twoConnectionOutcomes,
   versionProbe,
   viewSqlCases,
 } from "./native/probes.ts";
@@ -81,7 +118,7 @@ const keywordArrays: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** A check against the native engine, skipped with its reason under `UNCUTSQL_DUCKDB=off`. */
-const native = (name: string, body: () => Promise<void>): void => {
+const native = (name: string, body: (context: TestContext) => Promise<void>): void => {
   test(name, { skip: engine.skip }, body);
 };
 
@@ -429,6 +466,133 @@ native(
     assert.deepEqual(await observe(extensionCases), extensionCases);
   },
 );
+
+// ---------------------------------------------------------------------------
+// ADR 0014 probes P17–P32 (migrations and the driver).
+
+native("P17: ALTER TABLE forms, one action per statement", async () => {
+  assert.deepEqual(await observe(alterFormCases), alterFormCases);
+});
+
+native("P18: ADD COLUMN constraints, and NOT NULL on empty and nonempty tables", async () => {
+  assert.deepEqual(await observe(addColumnCases), addColumnCases);
+});
+
+native("P19: key, check and foreign-key ALTERs, and DROP CONSTRAINT", async () => {
+  assert.deepEqual(await observe(keyAlterCases), keyAlterCases);
+});
+
+native("P20: an explicit index blocks alterations of its table", async () => {
+  assert.deepEqual(await observe(indexBlockingCases), indexBlockingCases);
+});
+
+native("P21: a referencing foreign key blocks alterations and DROP TABLE", async () => {
+  assert.deepEqual(await observe(foreignKeyBlockingCases), foreignKeyBlockingCases);
+});
+
+native("P22: column-level refusals and the DROP COLUMN position rule", async () => {
+  assert.deepEqual(await observe(columnRefusalCases), columnRefusalCases);
+});
+
+native("P23: views block nothing and go stale", async () => {
+  assert.deepEqual(await observe(staleViewCases), staleViewCases);
+});
+
+native(
+  "P24: foreign-key bookkeeping after renames, and a parent rebuilt with its children on a file",
+  async () => {
+    assert.deepEqual(await observe(foreignKeyBookkeepingCases), foreignKeyBookkeepingCases);
+    assert.deepEqual(await rebuildProbe(), {
+      after: rebuiltCases,
+      rebuild: rebuildStatements,
+      setup: rebuildSetup,
+    });
+  },
+);
+
+native("P25: nested-type actions and casts", async () => {
+  assert.deepEqual(await observe(nestedAlterCases), nestedAlterCases);
+});
+
+native("P26: casts are checked against the data", async () => {
+  assert.deepEqual(await observe(dataCastCases), dataCastCases);
+});
+
+native(
+  "P27: ROLLBACK undoes every statement, a failure aborts the transaction and COMMIT commits nothing",
+  async () => {
+    assert.deepEqual(await engine.withInstance(rollbackProbe), {
+      changed: true,
+      restored: true,
+      rows: "{'a': 1, 'b': 1, 'c': 1, 'd': 1, 's': {'x': 1}}",
+      statements: transactionalStatements.map((sql): Case => [sql, "ok"]),
+    });
+    assert.deepEqual(await observe(abortedTransactionCases), abortedTransactionCases);
+    // A process that exits inside a transaction leaves a .wal; reopening keeps only the commit.
+    assert.deepEqual(await interruptedProbe(), {
+      status: 0,
+      tables: "committed",
+      values: "1",
+      wal: true,
+    });
+  },
+);
+
+native("P28: the error() guard, and an insert from a second connection", async () => {
+  assert.deepEqual(await observe(guardCases), guardCases);
+  assert.deepEqual(await twoConnectionOutcomes(sameInstanceCases), sameInstanceCases);
+});
+
+native("P29: file creation, open errors and locks across and within processes", async () => {
+  assert.deepEqual(await fileProbe(), expectedFiles);
+  assert.deepEqual(await crossProcessLockProbe(), expectedCrossProcessLocks);
+  assert.deepEqual(await inProcessLockProbe(), expectedInProcessLocks);
+});
+
+native("P30: instance options and the settings of a default instance", async () => {
+  assert.deepEqual(await optionProbe(), expectedOptions);
+});
+
+native("P31: duckdb_* columns, derived names and constraint_index", async () => {
+  assert.deepEqual(await observe(introspectionCases), introspectionCases);
+  // Fresh instances: constraint_index follows the table's history; sql does not.
+  assert.deepEqual(
+    await engine.withInstance((connection) => constraintHistoryProbe(connection, alteredTable)),
+    expectedAlteredHistory,
+  );
+  assert.deepEqual(
+    await engine.withInstance((connection) => constraintHistoryProbe(connection, declaredTable)),
+    expectedDeclaredHistory,
+  );
+});
+
+native("P32: the catalog snapshot over 30 tables, indexes and views", async (context) => {
+  const timings = await engine.withInstance(async (connection) => {
+    for (const sql of catalogLoad) {
+      await connection.run(sql);
+    }
+    const time = async () => {
+      const start = performance.now();
+      const snapshot = await catalogSnapshot(connection);
+      assert.equal(snapshot.tables.length, 30);
+      assert.equal(snapshot.views.length, 30);
+      assert.equal(snapshot.indexes.length, 30);
+      return performance.now() - start;
+    };
+    const first = await time();
+    const warm: number[] = [];
+    for (let run = 0; run < 5; run += 1) {
+      warm.push(await time());
+    }
+    return { first, warm: Math.min(...warm) };
+  });
+  context.diagnostic(
+    `catalog snapshot: first ${timings.first.toFixed(1)} ms, warm ${timings.warm.toFixed(1)} ms`,
+  );
+  // A generous bound: the ADR measured about 7 ms first and 3 ms warm.
+  assert.ok(timings.first < 1000, `first read took ${timings.first} ms`);
+  assert.ok(timings.warm < 1000, `warm read took ${timings.warm} ms`);
+});
 
 // ---------------------------------------------------------------------------
 // Configuration paths: these always run.

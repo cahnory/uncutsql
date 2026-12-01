@@ -2,6 +2,8 @@
 
 **Accepted (DIA-14-12, 2026-12-01).** This ADR is the first follow-up ADR of [ADR 0013](adr-0013-duckdb-schema-subset.md) Decision 9. It records the decisions that DuckDB migrations need before implementation starts: lowering, in-place alteration versus table rebuild, statement ordering, the transaction envelope, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/duckdb-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-14--duckdb) tracks implementation status. The decisions are based on the source at `f08810f`, on ADRs [0004](adr-0004-postgresql-migrations-and-driver.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0010](adr-0010-mysql-migrations-and-driver.md) and [0013](adr-0013-duckdb-schema-subset.md), and on native experiments. Paths are relative to the repository root.
 
+**Revised (DIA-14-14-a, 2026-12-01).** The probes corrected facts 1, 9, 10 and 11; no decision changes. See the revision note before Rejected alternatives.
+
 Semantic resolution and the nested-type vocabulary are the second follow-up ADR (ADR 0013 Decision 9, item 2) and are out of scope here.
 
 ## Context
@@ -31,7 +33,7 @@ Semantic resolution and the nested-type vocabulary are the second follow-up ADR 
    - `SET DEFAULT` and `DROP DEFAULT` succeed. `SET NOT NULL` fails on a `NULL` row. `DROP NOT NULL` on a primary-key column fails ("column "id" is in a primary key").
    - `SET DATA TYPE` (`TYPE`, optional `USING`) is refused for a column with a `CHECK` ("Cannot change the type of a column that has a CHECK constraint specified"), with a `UNIQUE` or primary key, with a foreign key, read by a generated column, or for a generated column.
    - `RENAME COLUMN` rewrites the `CHECK` and generation expressions that read the column (`CHECK((a2 > 0))`, `GENERATED ALWAYS AS((b2 + 1))`). A foreign-key column, on either side, fails with "Cannot rename column "d" because this is involved in the foreign key constraint".
-   - `DROP COLUMN` fails for a column in a primary key, `UNIQUE`, foreign key or `CHECK`, or read by a generated column. It also fails when any key or index covers a column placed after it ("Cannot drop this column: an index depends on a column after it!").
+   - `DROP COLUMN` fails for a column in a primary key, `UNIQUE` or foreign key, or read by a generated column, or read by a `CHECK` that also reads another column. A `CHECK` that reads only the dropped column is dropped with it, silently (corrected in the revision note). It also fails when any key or index covers a column placed after it ("Cannot drop this column: an index depends on a column after it!").
    - `RENAME TO` takes an unqualified name. There is no `SET SCHEMA`, no `ALTER INDEX`, and `DROP TABLE a, b` fails with "Can only drop one object at a time".
 2. **Dependents block alterations** with "Dependency Error: Cannot alter entry "t" because there are entries that depend on it." (P20, P21).
    - **An explicit index on the table** blocks `RENAME COLUMN`, `DROP COLUMN`, `SET`/`DROP NOT NULL`, `SET DATA TYPE`, `ADD PRIMARY KEY`, `ADD UNIQUE`, `ADD COLUMN … UNIQUE`, struct field changes and `RENAME TO`. `ADD COLUMN` without `UNIQUE`, `SET DEFAULT` and `DROP DEFAULT` still succeed. An index created earlier in the same transaction blocks too.
@@ -552,6 +554,14 @@ Paths are relative to the repository root. No slice changes `libs/core`, `libs/c
      - `libs/cli` depends on no DuckDB package.
 
 If a slice does not fit, it returns `rescope` with the split point. The natural splits are inside slices 3 (nested types) and 4 (guards and the export).
+
+**Revision note (2026-12-01, DIA-14-14-a).** The probes P17–P32 corrected facts 1, 9, 10 and 11. No decision changes. The results are in [docs/dialects-poc.md](dialects-poc.md#dia-14-14-migration-and-driver-probes).
+
+- **Fact 1, `DROP COLUMN` of a `CHECK` column.** A column read by a `CHECK` that reads only that column, at column or table level (`CHECK (c > 0)`), is dropped, and the `CHECK` disappears silently from `duckdb_tables().sql`. A `CHECK` that also reads another column still blocks the drop ("Cannot drop column "c" because there is a CHECK constraint that depends on it"). Decision 1 keeps its rule: a `ColumnRemoved` whose column a `CHECK` of the before table reads is rebuilt. That stays correct and keeps the physical-set rule, since an unmatched before `CHECK` means a rebuild. The in-place drop with a single-column `CHECK` is not used.
+- **Fact 9, `.wal` timing.** The `.wal` file appears at the first write, not when the file is opened. It is gone after a clean close.
+- **Fact 10, `preserve_identifier_case`.** Set to `false` at creation, it reads back as `lowercase`.
+- **Fact 11, names and `constraint_index`.** The derived foreign-key name is `<table>_<cols>_<refcols>_fkey`: `c2_x_id_fkey` is column `x` referencing `id`, in table `c2`. The `constraint_index` values are 0–4 in both histories of P31, in a different order, and they shift with the other tables of the same instance. The fingerprint already drops `constraint_index` (Decision 7), so nothing changes.
+- **P32, catalog read.** The snapshot of 30 tables, indexes and views took 6.9 ms on the first read and 3.4 ms warm, against a 1000 ms bound.
 
 ## Rejected alternatives
 

@@ -47,9 +47,11 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 10. DIA-14-11, closure of the schema subset: the greps are clean, the native suite runs
       and the schema subset is complete. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-11-closure-of-the-schema-subset).
+- [x] 11. DIA-14-14, ADR 0014 slice 1, probes: P17–P32 run in `tests/native/probes.ts`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-14-migration-and-driver-probes).
 
 Migration lowering, the `dialect` record and `@uncutsql/duckdb-driver` are designed in
-[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its slices are not on this
+[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its slices 2 to 9 are not on this
 checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
 [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices are not on this
 checklist yet.
