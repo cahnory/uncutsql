@@ -49,7 +49,7 @@ In this repository, `@uncutsql/*` packages resolve to their TypeScript sources. 
 
 ## Verification
 
-Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` and `@uncutsql/postgresql` into self-contained stand-in packages and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, the PostgreSQL schema in `tests/fixtures/postgresql`, a file without configuration, a relative dialect module and a module without a language service. If a check fails, the command prints the extension-host error. It uses `code` on PATH or the executable named by `VSCODE_CLI`.
+Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` and `@uncutsql/postgresql` into self-contained stand-in packages and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, the PostgreSQL schema in `tests/fixtures/postgresql`, a file without configuration, a relative dialect module and a module without a language service. If a check fails, the command prints the extension-host error. It uses `code` on PATH or the executable named by `VSCODE_CLI`. On macOS it starts the app bundle that holds that CLI through `open -n -g -j`, so the test instance runs hidden and does not take focus.
 
 ## Roadmap
 
