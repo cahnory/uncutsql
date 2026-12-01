@@ -1,5 +1,18 @@
 # uncutsql-vscode
 
+## 0.2.0
+
+### Minor Changes
+
+- 6acfbe7: Add editor features beyond parser errors and Outline:
+
+  - **Hover**: over a foreign key reference, the declaration it resolves to, with its file, line and source line. Over a table or column declaration, how many foreign key references point to it. Unresolved references show no hover.
+  - **Project diagnostics**: a warning on each foreign key reference to a table or column that no file declares, and an error on a table or column declared more than once in the project. While any project file has a syntax error, these project checks are suspended, and each open file says which file fails to parse.
+  - **Find references** (Shift+F12): lists the foreign key references to a table or column across the project. Uses in indexes, constraints, views and triggers are not listed yet.
+  - **Faster navigation**: Go to Definition, hover and references use an in-memory index of the project, kept current as you edit open files and as files change on disk. Nothing is stored between sessions.
+
+- 078bb23: Add **Rename** (F2) for tables and columns in SQLite and PostgreSQL projects. It edits every declaration and reference across project files, open or closed, and quotes the new name when the dialect requires it. Rename is refused, naming the file, while a project file fails to parse or when a view, trigger, `CHECK`, `DEFAULT` or generated expression, or an index expression, contains the same name.
+
 ## 0.1.0
 
 ### Minor Changes
