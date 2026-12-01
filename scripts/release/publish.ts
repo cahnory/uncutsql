@@ -1,10 +1,10 @@
 // pnpm release:publish (CI, on a merged release pull request): publishes the versions that are not on
 // npm yet, pushes their tags and creates their GitHub releases.
 //
-// Everything is checked before anything is published, so a release never stops halfway: a package that
-// does not exist on npm yet cannot be published by CI (npm trusted publishing is configured per existing
-// package), so its presence fails the release up front with what to do.
-import { execFileSync, spawnSync } from "node:child_process";
+// Everything is checked before anything is published, so a release never stops halfway: for each
+// package, npm must accept this workflow as its trusted publisher. A package that is not on npm yet, or
+// whose trusted publisher is missing or expired, fails the release up front with what to do.
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,20 +31,17 @@ if (!releases.length) {
   process.exit(0);
 }
 
-const brandNew = releases.filter((release) => {
-  const view = spawnSync("npm", ["view", release.name, "name"], { cwd: root, encoding: "utf8" });
-  if (view.status === 0) {
-    return false;
+const refused = [];
+for (const release of releases) {
+  const problem = await trustedPublishingProblem(release.name);
+  if (problem) {
+    refused.push(`  ${release.name}: ${problem}`);
   }
-  if (/E404|Not Found/.test(view.stderr)) {
-    return true;
-  }
-  throw Error(`Could not look up ${release.name} on npm:\n${view.stderr}`);
-});
-if (brandNew.length) {
+}
+if (refused.length) {
   console.error(
-    `These packages are not on npm yet, so CI cannot publish them:\n${brandNew.map((r) => `  ${r.name}`).join("\n")}\n` +
-      'Nothing was published. Publish each one once by hand, then set up its trusted publisher (docs/releasing.md, "Publishing a new package"), and rerun this workflow.',
+    `npm would refuse to publish these packages from this workflow:\n${refused.join("\n")}\n` +
+      'Nothing was published. Set them up as in docs/releasing.md ("Publishing a new package"), then rerun this workflow.',
   );
   process.exit(1);
 }
@@ -76,4 +73,38 @@ function changelogSection(dir: string, version: string): string {
   const body = changelog.slice(start + `\n## ${version}\n`.length);
   const end = body.search(/\n## /);
   return (end < 0 ? body : body.slice(0, end)).trim();
+}
+
+/**
+ * Asks npm for a publish token for `name` the way `npm publish` does with trusted publishing: the
+ * workflow's GitHub OIDC token, exchanged at the registry. Returns why npm refuses, or null. It cannot
+ * see whether direct publishing is allowed (a stage-only trusted publisher passes this check).
+ */
+async function trustedPublishingProblem(name: string): Promise<string | null> {
+  const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!requestUrl || !requestToken) {
+    return "no GitHub OIDC token here: release:publish runs in the Release workflow (permissions: id-token: write)";
+  }
+  const idResponse = await fetch(
+    `${requestUrl}&audience=${encodeURIComponent("npm:registry.npmjs.org")}`,
+    {
+      headers: { Authorization: `Bearer ${requestToken}` },
+    },
+  );
+  if (!idResponse.ok) {
+    throw Error(`GitHub refused the OIDC token request (${idResponse.status})`);
+  }
+  const { value: idToken } = (await idResponse.json()) as { value: string };
+  const exchange = await fetch(
+    `https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${name.replace("/", "%2F")}`,
+    { headers: { Authorization: `Bearer ${idToken}` }, method: "POST" },
+  );
+  if (exchange.status === 201) {
+    return null;
+  }
+  if (exchange.status === 404) {
+    return "not on npm yet (create it in the npm organization, with trusted publishing for this workflow)";
+  }
+  return `no trusted publisher for this workflow, or it expired (npm answered ${exchange.status})`;
 }

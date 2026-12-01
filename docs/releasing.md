@@ -34,25 +34,21 @@ A package that is not on npm yet is `"private": true` in its `package.json`. Cha
 
 ## Publishing a new package
 
-When a package's milestone closes:
+A package goes public in two steps, because npm only lets CI publish a package that exists and trusts this workflow, and that trust expires if nothing is published within 2 days.
 
-1. Remove `"private": true` from its `package.json`, and add its changeset.
-2. Publish it once by hand. npm trusted publishing can only be set up for a package that exists:
+1. **When its milestone closes**, in a pull request: remove `"private": true` from its `package.json` and add its changeset. Nothing happens on npm yet.
+2. **Right before the release** (at most 2 days ahead), on npmjs.com:
+   - in the `uncutsql` organization, create the package, empty;
+   - in the package's Settings → Trusted publishing, add GitHub Actions with owner `cahnory`, repository `uncutsql`, workflow `release.yml` and environment `release`, and allow **npm publish** (new settings only allow staged publishing by default).
+3. Run Prepare release, review and merge the release pull request.
 
-   ```sh
-   pnpm --filter <package> build
-   pnpm --filter <package> publish --access public
-   ```
-
-3. On npmjs.com, open the package's Settings → Trusted publishing, and add GitHub Actions with owner `cahnory`, repository `uncutsql`, workflow `release.yml` and environment `release`.
-
-Release checks this before publishing anything: if a package in the release has never been published, it stops with nothing published and names the package.
+Release checks every package before publishing any: it asks npm for a publish token with this workflow's identity. If a package does not exist on npm yet, or its trusted publisher is missing or expired, the release stops with nothing published and names the package; set it up and rerun the workflow. The check cannot see whether npm publish is allowed, so a trusted publisher left at staged publishing only still fails during the publication.
 
 ## One-time GitHub setup
 
 - Settings → Actions → General: allow GitHub Actions to create and approve pull requests (Prepare release needs it).
 - Settings → Environments: create `release`; add yourself as required reviewer to approve each publication.
-- For each package already on npm, set up its trusted publisher as in step 3 above: `@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver` and `uncutsql`.
+- Before the first release from CI, set up the trusted publisher of each package already on npm, as in step 2 above (within 2 days of that release): `@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver` and `uncutsql`.
 
 `uncutsql` (`libs/uncutsql`) only reserves the unscoped name: its command runs `@uncutsql/cli` when installed, and otherwise says what to install. `@uncutsql/demo` and `uncutsql-vscode` are private: the demo is not meant for npm, and the extension ships through the VS Code Marketplace.
 
