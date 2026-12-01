@@ -18,10 +18,9 @@
 - [x] 2. DIA-12-3, `referencedRebuild: "closure"` in `libs/sqlite`.
 - [x] 3. DIA-12-4, this package: the [record](#dialect-record), the [diagnostics](#diagnostics),
       the boundaries and the [conformance and isolation tests](#testing).
-- [ ] 4. Driver skeleton and local harness (`@uncutsql/d1-driver`, Miniflare).
-- [ ] 5. Apply, rollback and checkpoint; `migrationConformance` and rebuild acceptance on local D1.
-- [ ] 6. Remote transport (`d1://`).
-- [ ] 7. CLI entry, demo and closure.
+- [x] 4.–7. DIA-12-5 to DIA-12-8, in `@uncutsql/d1-driver`
+      ([progress](../d1-driver/DEVELOPMENT.md#progress-at-a-glance)): driver, executor, remote
+      transport, CLI entry, demo and closure.
 
 ## Dialect record
 

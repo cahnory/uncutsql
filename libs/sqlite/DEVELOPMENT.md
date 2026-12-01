@@ -243,7 +243,7 @@ The internal `loweringOf` skips these checks; tests use it to show the `"none"` 
 
 #### Closure rebuild
 
-With `referencedRebuild: "closure"` (ADR 0016 Decision 2, fact D1-17), rebuilding a table also
+With `referencedRebuild: "closure"` (ADR 0016 Decision 2), rebuilding a table also
 rebuilds every existing table whose desired definition references it, transitively. New tables
 are created as usual: they are empty and reference the final names. A closure table without
 changes of its own is rebuilt from its current definition. The plan holds one `RebuildTable`

@@ -38,6 +38,8 @@ export const guardName = "__uncutsql_apply_guard";
 const guardTable = `main."${guardName}"`;
 const tipConstraint = "uncutsql_history_tip_moved";
 const foreignKeyConstraint = "uncutsql_foreign_key_violations";
+const schemaConstraint = "uncutsql_schema_changed";
+const guardDdl = `CREATE TABLE ${guardTable} (tip INTEGER CONSTRAINT ${tipConstraint} CHECK (tip = 0), violations INTEGER CONSTRAINT ${foreignKeyConstraint} CHECK (violations = 0), schema INTEGER CONSTRAINT ${schemaConstraint} CHECK (schema = 0))`;
 
 const fail = (message: string) => Effect.fail(new D1ExecutionError({ message }));
 const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
@@ -270,7 +272,7 @@ const writeBatch = (
   down: boolean,
 ): D1Statement[] => [
   ...(state.hasHistory ? [] : [historyDdl.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS")]),
-  `CREATE TABLE ${guardTable} (tip INTEGER CONSTRAINT ${tipConstraint} CHECK (tip = 0), violations INTEGER CONSTRAINT ${foreignKeyConstraint} CHECK (violations = 0))`,
+  guardDdl,
   {
     params: [state.sha256 === null ? null : `${state.lastId} ${state.sha256}`],
     sql: `INSERT INTO ${guardTable} (tip) SELECT CASE WHEN (SELECT id || ' ' || sha256 FROM ${historyTable} ORDER BY id DESC LIMIT 1) IS ? THEN 0 ELSE 1 END`,
@@ -290,6 +292,75 @@ const writeBatch = (
       },
   `DROP TABLE ${guardTable}`,
 ];
+
+/** The `sqlite_schema` rows read in step 1, as one string the adoption guard compares. */
+const fingerprintQuery = `SELECT group_concat(type || ' ' || name || ' ' || coalesce(sql, ''), char(10)) FROM (${schemaQuery}) WHERE name NOT IN ('${historyName}', '${guardName}')`;
+const fingerprint = (objects: readonly Row[]) =>
+  objects.length
+    ? objects
+        .map((row) => `${String(row.type)} ${String(row.name)} ${String(row.sql ?? "")}`)
+        .join("\n")
+    : null;
+
+/** The message of a failed adoption batch. */
+export const adoptFailure = (cause: string): string => {
+  if (cause.includes(unknownOutcome)) {
+    return `The database may have been adopted: ${cause}. Run the checkpoint command to see its history.`;
+  }
+  if (cause.includes(schemaConstraint) || /already exists/i.test(cause)) {
+    return `The database was not adopted: its schema or history changed after it was read (another run applied a migration or changed the schema). Run the command again.`;
+  }
+  return `The database was not adopted: ${cause}`;
+};
+
+/**
+ * Replays an adoption prefix on an in-memory `node:sqlite` database with foreign keys on, and
+ * returns each migration with its replayed model.
+ */
+const replayPrefix = (prefix: readonly MigrationSource[]) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new DatabaseSync(":memory:", { enableForeignKeyConstraints: true })),
+    (scratch) =>
+      Effect.gen(function* () {
+        const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
+        for (const migration of prefix) {
+          const previous = snapshots.at(-1);
+          const validPosition =
+            migration.baselineCheckpoint !== undefined
+              ? !previous &&
+                Number.isSafeInteger(migration.id) &&
+                migration.id >= 2 &&
+                /^[a-f0-9]{64}$/.test(migration.baselineCheckpoint)
+              : migration.id === (previous?.migration.id ?? 0) + 1;
+          if (!validPosition || digest(migration.sql) !== migration.sha256) {
+            return yield* fail("Invalid migration IDs, SQL or checksums");
+          }
+          const current = scratch.prepare(schemaQuery).all() as Row[];
+          const statements = yield* splitScript(
+            migration.sql,
+            current.map((object) => String(object.sql)),
+          );
+          const objects = yield* Effect.try({
+            catch: (cause) =>
+              new D1ExecutionError({
+                message: `Replay migration ${migration.id}: ${describeCause(cause)}`,
+              }),
+            try: () => {
+              for (const statement of statements) {
+                scratch.exec(statement);
+              }
+              if (scratch.prepare("PRAGMA foreign_key_check").get()) {
+                throw new Error("foreign-key violation");
+              }
+              return scratch.prepare(schemaQuery).all() as Row[];
+            },
+          });
+          snapshots.push({ migration, schema: yield* decodeObjects(objects) });
+        }
+        return snapshots;
+      }),
+    (scratch) => Effect.sync(() => scratch.close()),
+  );
 
 /** How the executor reaches a target: a transport, closed after each operation. */
 export type OpenTarget = (target: string) => Effect.Effect<D1Transport, D1ExecutionError>;
@@ -357,7 +428,7 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
             }
             if (state.lastId === 0 && (state.live.tables.length || state.live.views?.length)) {
               return yield* fail(
-                "Refusing to adopt a nonempty database without applied migration history",
+                "Refusing to adopt a nonempty database without applied migration history. Use adopt <database> <migration-number> to verify and initialize its history.",
               );
             }
             yield* verifySchema(state.live, state.snapshot, "applied");
@@ -428,7 +499,80 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
       );
     });
 
+  /**
+   * Adoption, on the protocol of `apply`: the prefix is replayed on `node:sqlite`, one read
+   * verifies the live model against the replayed tip, and one batch creates the history and
+   * writes its rows, guarded by the schema read; a read-back checks the result.
+   */
+  const adopt: NonNullable<MigrationExecutor<D1ExecutionError>["adopt"]> = (
+    target,
+    prefix,
+    verify,
+    desired,
+  ) =>
+    Effect.gen(function* () {
+      const snapshots = yield* replayPrefix(prefix);
+      const tip = snapshots.at(-1);
+      if (!tip) {
+        return yield* fail("Expected a migration prefix");
+      }
+      if (desired) {
+        yield* verify(tip.schema, desired);
+      }
+      yield* withTransport(open, target, (transport) =>
+        Effect.gen(function* () {
+          const [probe] = yield* transport.batch([schemaQuery]);
+          const objects = probe!.rows;
+          if (
+            objects.some((row) => sameName(row.name, historyName) || sameName(row.name, guardName))
+          ) {
+            return yield* fail("Database already contains migration history or a reserved object");
+          }
+          yield* verify(yield* decodeObjects(objects), tip.schema);
+          // Without `IF NOT EXISTS`, the history's creation also fails if another run created it.
+          yield* transport
+            .batch([
+              historyDdl,
+              guardDdl,
+              {
+                params: [fingerprint(objects)],
+                sql: `INSERT INTO ${guardTable} (schema) SELECT CASE WHEN (${fingerprintQuery}) IS ? THEN 0 ELSE 1 END`,
+              },
+              ...snapshots.map(({ migration, schema }) => ({
+                params: [
+                  migration.id,
+                  migration.baselineCheckpoint ?? migration.sha256,
+                  JSON.stringify(schema),
+                  new Date().toISOString(),
+                ],
+                sql: `INSERT INTO ${historyTable} (id, sha256, dialect, format_version, database_json, applied_at) VALUES (?, ?, 'd1', 1, ?, ?)`,
+              })),
+              `DROP TABLE ${guardTable}`,
+            ])
+            .pipe(
+              Effect.mapError(
+                (error) => new D1ExecutionError({ message: adoptFailure(error.message) }),
+              ),
+            );
+          const state = yield* readState(transport, false);
+          const diff = yield* diffDatabases(tip.schema, state.live).pipe(
+            Effect.mapError((error) => new D1ExecutionError({ message: error.message })),
+          );
+          if (
+            state.lastId !== tip.migration.id ||
+            state.sha256 !== (tip.migration.baselineCheckpoint ?? tip.migration.sha256) ||
+            diff.changes.length
+          ) {
+            return yield* fail(
+              `Adoption committed, but the live history or schema differs from the replayed prefix${diff.changes.length ? `: ${changedObjects(diff.changes)}` : ""}`,
+            );
+          }
+        }),
+      );
+    });
+
   return {
+    adopt,
     apply: (...args) => runMigrations("up", ...args),
     checkpoint: (target) =>
       withTransport(open, target, (transport) =>

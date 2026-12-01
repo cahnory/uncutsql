@@ -29,6 +29,8 @@
     "@uncutsql/cli": "workspace:*",
     "@uncutsql/conformance": "workspace:*",
     "@uncutsql/core": "workspace:*",
+    "@uncutsql/d1": "workspace:*",
+    "@uncutsql/d1-driver": "workspace:*",
     "@uncutsql/duckdb": "workspace:*",
     "@uncutsql/duckdb-driver": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
@@ -41,7 +43,8 @@
     "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite-driver": "workspace:*",
     "@uncutsql/typescript": "workspace:*",
-    "kysely": "0.29.5"
+    "kysely": "0.29.5",
+    "miniflare": "4.20260730.0"
   },
   "engines": {
     "node": ">=24.11.0"

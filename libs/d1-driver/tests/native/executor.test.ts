@@ -382,6 +382,63 @@ test("a statement over D1's size limit is reported with the migration and a reme
 );
 
 // ---------------------------------------------------------------------------
+// Adoption
+
+const adoptVerify = (actual: DatabaseSchema, expected: DatabaseSchema) =>
+  verify(actual, expected, "adopted");
+
+test(
+  "adopt verifies the live schema, writes the prefix's history, and apply continues",
+  {
+    skip,
+  },
+  () =>
+    withTarget(async (target, db) => {
+      const { desired, first, initial, second } = await files(base, grown);
+      await db.batch([db.prepare(base), db.prepare("INSERT INTO t VALUES (1, 'kept')")]);
+      const mismatch = await failure(local.adopt!(target, [first, second], adoptVerify));
+      assert.match(mismatch.message, /live model differs from the adopted model/);
+      assert.ok(!(await tableNames(db)).includes("__uncutsql_migrations"));
+      await run(local.adopt!(target, [first], adoptVerify, initial));
+      assert.deepEqual(await run(local.checkpoint(target)), { id: 1, sha256: first.sha256 });
+      assert.ok(!(await tableNames(db)).includes("__uncutsql_apply_guard"));
+      const again = await failure(local.adopt!(target, [first], adoptVerify));
+      assert.match(again.message, /already contains migration history/);
+      assert.deepEqual(await run(apply(local, target, [first, second], desired)), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.deepEqual(await rows(db, "SELECT * FROM t"), [{ id: 1, v: "kept" }]);
+    }),
+);
+
+test("adopt fails without writing when the schema changes after its read", { skip }, () =>
+  withTarget(async (target, db) => {
+    const { first } = await files(base, grown);
+    await db.prepare(base).run();
+    const racing = testExecutor((transport) => ({
+      ...transport,
+      batch: (statements) =>
+        statements.some((item) => typeof item === "string" && /apply_guard/.test(item))
+          ? Effect.andThen(transport.batch(["CREATE TABLE late (a)"]), transport.batch(statements))
+          : transport.batch(statements),
+    }));
+    const error = await failure(racing.adopt!(target, [first], adoptVerify));
+    assert.match(error.message, /^The database was not adopted: its schema or history changed/);
+    assert.deepEqual(await tableNames(db), ["_cf_METADATA", "late", "t"]);
+  }),
+);
+
+test("adopt refuses an invalid prefix before reading the database", async () => {
+  const { first, second } = await files(base, grown);
+  const error = await failure(local.adopt!("d1-test://unused", [second], adoptVerify));
+  assert.equal(error.message, "Invalid migration IDs, SQL or checksums");
+  const tampered = { ...first, sha256: "0".repeat(64) };
+  const checksum = await failure(local.adopt!("d1-test://unused", [tampered], adoptVerify));
+  assert.equal(checksum.message, "Invalid migration IDs, SQL or checksums");
+});
+
+// ---------------------------------------------------------------------------
 // The exported executor on a d1-local:// target
 
 test("the exported executor applies to a d1-local target", { skip }, async () => {

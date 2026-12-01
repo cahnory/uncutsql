@@ -215,6 +215,12 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
+      '@uncutsql/d1':
+        specifier: workspace:*
+        version: link:../../libs/d1
+      '@uncutsql/d1-driver':
+        specifier: workspace:*
+        version: link:../../libs/d1-driver
       '@uncutsql/duckdb':
         specifier: workspace:*
         version: link:../../libs/duckdb
@@ -254,6 +260,9 @@ importers:
       kysely:
         specifier: 0.29.5
         version: 0.29.5
+      miniflare:
+        specifier: 4.20260730.0
+        version: 4.20260730.0
 
   apps/vscode:
     devDependencies:

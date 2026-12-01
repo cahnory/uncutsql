@@ -458,8 +458,16 @@ The engine, version and capability contracts are recorded in
 [ADR 0007](adr-0007-engine-version-capability-contracts.md). Core adds no capability
 profile and no version contract: `supportsDropGuards` remains a flag, and version checks stay in
 drivers. Header comments (`-- ` lines) and the transaction envelope are documented conventions
-of the migration scripts, not core types. The provider seam for DIA-12 is scheduled, not
-implemented.
+of the migration scripts, not core types.
+
+Cloudflare D1 is a provider target composed from SQLite ([ADR 0016](adr-0016-cloudflare-d1-target.md)).
+`@uncutsql/sqlite` exports a flavor-free `sqliteLowering(profile)`; `@uncutsql/d1` (name `"d1"`)
+reuses SQLite's grammar, models and conversion, and lowers with a profile that writes no
+transaction envelope, uses `main` scratch tables and rebuilds a referenced table together with the
+tables that reference it, plus D1's limit and reserved-name diagnostics. `@uncutsql/d1-driver`
+runs each migration as one atomic batch through Miniflare (`d1-local://`) or the D1 REST API
+(`d1://`), without Wrangler, after replaying it on `node:sqlite`, with a guard on the history tip.
+SQLite and its driver never name D1, and core gains no D1 code.
 
 Tests exercise core without importing SQLite or codecs, including case-sensitive
 keys, multiple namespace components, structured types and arbitrary vendor options.

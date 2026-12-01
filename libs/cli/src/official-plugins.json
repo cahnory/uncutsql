@@ -18,5 +18,9 @@
   {
     "dialect": "@uncutsql/duckdb",
     "drivers": ["@uncutsql/duckdb-driver"]
+  },
+  {
+    "dialect": "@uncutsql/d1",
+    "drivers": ["@uncutsql/d1-driver"]
   }
 ]

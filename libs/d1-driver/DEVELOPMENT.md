@@ -19,7 +19,8 @@ optional peer dependency, imported only for local targets. No other driver, no W
       `migrationConformance` and rebuild acceptance on local D1.
 - [x] 6. DIA-12-7: the [remote transport](#remote-transport) (`d1://`) and the
       [opt-in remote suite](#remote-suite); the remote run itself is pending an operator.
-- [ ] 7. CLI entry, demo and closure.
+- [x] 7. DIA-12-8: the CLI's official-plugins entry, [`adopt`](#adoption), and the demo sequence
+      on local D1 (`apps/demo/tests/d1.test.ts`).
 
 ## Targets
 
@@ -114,8 +115,8 @@ up to the next `;` or line end.
 
 `src/executor.ts`: `executor` is `makeExecutor(openTarget)`; `openTarget` opens a `d1-local://`
 or `d1://` transport per operation. `makeExecutor(open)`
-lets the tests share one in-memory D1 between operations. `dialect` is `"d1"`; no `adopt` (slice 7
-decides) and no `compact` (ADR 0016 Decision 4).
+lets the tests share one in-memory D1 between operations. `dialect` is `"d1"`; no `compact`
+(ADR 0016 Decision 4).
 
 The history is `main."__uncutsql_migrations"`, with the SQLite driver's columns and checks, and
 `dialect = 'd1'`. Reserved names: the history and `__uncutsql_apply_guard`; a desired model outside
@@ -135,7 +136,8 @@ The history is `main."__uncutsql_migrations"`, with the SQLite driver's columns 
    (`"applied"`). A statement failing there (`Replay migration N: …`) is never sent.
 3. **Write batch:** `CREATE TABLE IF NOT EXISTS` history (only when it did not exist at the read);
    `CREATE TABLE main."__uncutsql_apply_guard" (tip … CONSTRAINT uncutsql_history_tip_moved CHECK
-   (tip = 0), violations … CONSTRAINT uncutsql_foreign_key_violations CHECK (violations = 0))`; the
+   (tip = 0), violations … CONSTRAINT uncutsql_foreign_key_violations CHECK (violations = 0),
+   schema …)` (`schema` serves [adoption](#adoption)); the
    tip guard (`tip` is 0 when the last history row's `id || ' ' || sha256` `IS` the value read, or
    `NULL` for an empty history); the statements; `count(*)` of
    `pragma_foreign_key_check(NULL, 'main')` into `violations`; the history insert (or, for a
@@ -160,6 +162,31 @@ cause)` writes `Migration N was not applied: …` from D1's message:
 
 **Transport parameters.** A batch statement is a string or `{ sql, params }` (`prepare(sql).bind(...)`),
 so the snapshot JSON does not count toward the statement limit.
+
+### Adoption
+
+`adopt` fits the protocol above (ADR 0016 Decision 4 left it to slice 7), so it is implemented:
+
+1. **Replay.** The prefix's positions and checksums are checked as in the SQLite driver; each
+   migration is split with `splitScript` and run on one in-memory `node:sqlite` database with
+   foreign keys on, followed by `PRAGMA foreign_key_check`. Each decoded schema is that
+   migration's snapshot; the tip's is verified against `desired` when the CLI passes it.
+2. **Read.** One `sqlite_schema` read. A history or guard name in any case fails with "Database
+   already contains migration history or a reserved object"; the live model is verified against
+   the tip's snapshot.
+3. **Write batch:** `CREATE TABLE` history (without `IF NOT EXISTS`, so a concurrent creation
+   fails the batch); the guard table, whose `schema … CONSTRAINT uncutsql_schema_changed CHECK
+   (schema = 0)` column receives 0 only when the `main` objects (as read in step 2, without the
+   history and the guard) still concatenate to the value read; one history row per prefix
+   migration (`baselineCheckpoint ?? sha256`, the snapshot); the guard's drop.
+4. **Read-back.** The history tip must be the prefix's last migration and the live model its
+   snapshot, or "Adoption committed, but the live history or schema differs from the replayed
+   prefix".
+
+`adoptFailure(cause)`: an unknown remote outcome reports "may have been adopted"; the schema guard
+or `already exists` reports "its schema or history changed after it was read … Run the command
+again"; anything else "The database was not adopted: <D1's message>". The refusal of a nonempty
+database without history points to `adopt <database> <migration-number>`.
 
 ## Testing
 
@@ -186,8 +213,13 @@ and `tests/remote/*.test.ts` (skipped without its variables). No check needs the
   children holding rows, grandchild, self-reference; rows and acting links preserved) and the
   `ForeignKeyCycle` refusal; two appliers held until both read the tip, exactly one failing on the
   tip guard; history, checkpoint, extract, rollback; drift; a nonempty database without history; a
-  read-back divergence; replay and foreign-key-guard refusals; a statement over the size limit; the
-  exported executor on a `d1-local://` directory.
+  read-back divergence; replay and foreign-key-guard refusals; a statement over the size limit;
+  adoption (a mismatched prefix refused, history written, a second adoption refused, `apply`
+  continuing with rows kept), an adoption failing on the schema guard without writing, and an
+  invalid prefix refused; the exported executor on a `d1-local://` directory.
+- `apps/demo/tests/d1.test.ts` (CLI end to end on a temporary `d1-local://` directory, skipped
+  under `UNCUTSQL_D1=off`): `generate`, `apply`, the rebuild of a referenced table with child rows,
+  `down`/`up`, `adopt`, the `compact` refusal and `codegen`.
 - `tests/native/transport.test.ts`: a `d1-local://` target in a temporary working directory runs a
   split script, the file lands where Wrangler looks, and a second Miniflare sees the data; a failing
   batch changes nothing.

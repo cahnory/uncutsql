@@ -2476,3 +2476,20 @@ Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id
 **Remote run: pending.** This session had no Cloudflare account. The **(H)** facts (REST batch atomicity, the 30-second limit, a statement-count limit, the function allowlist, remote SQLite version and authorizer equal to local) stay hypotheses. ADR 0016 Decision 6 has the dated note and the command.
 
 **Type cost.** `libs/d1-driver` (src and tests, same command): 76,235 instantiations, 35,606 types, check time 0.87 s.
+
+### DIA-12-8: CLI, demo and closure
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 7.
+
+- **CLI.** `libs/cli/src/official-plugins.json` lists `@uncutsql/d1` with `@uncutsql/d1-driver` (6th entry); `plugins.test.ts` covers both prompts and that the CLI depends on no D1 package or `miniflare`. The CLI gains no code path.
+- **`adopt` is implemented**: it fits Decision 5. The prefix is replayed on `node:sqlite` (foreign keys on), one read verifies the live model against the replayed tip, and one batch creates the history (no `IF NOT EXISTS`, so a concurrent creation fails it), checks a fingerprint of the `main` objects read (new `uncutsql_schema_changed` guard column) and writes every history row; a read-back checks tip and schema. Details in `libs/d1-driver/DEVELOPMENT.md#adoption`. `compact` stays unsupported (Decision 4).
+- **Demo.** `apps/demo/tests/d1.test.ts` (devDependencies `@uncutsql/d1`, `@uncutsql/d1-driver`, `miniflare` 4.20260730.0; skipped under `UNCUTSQL_D1=off`), on `d1-local://` targets in a temporary directory: `generate`, `apply`, the rebuild of `parent` (referenced by `child`, which holds rows) with rows and the cascading link kept and no foreign-key violation, two `down` and an `up`, `adopt` (the untracked refusal's hint, a mismatch, success, a repeat refused, then `apply` continuing), the `compact` refusal, and `codegen` with `--check`. About 20 s.
+- **Closure greps** (2026-12-01):
+  - `rg -il '\bd1\b|cloudflare|miniflare|wrangler' libs/sqlite libs/sqlite-driver --glob '!node_modules'`: empty, after dropping a "fact D1-17" mention from `libs/sqlite/DEVELOPMENT.md` (the boundary gate covers only `src/` and `tests/`).
+  - `rg -iw 'd1|cloudflare' libs/core/src`: empty.
+  - `grep -iE 'd1|miniflare|cloudflare|wrangler' libs/cli/package.json`: empty.
+- **Pending.** The remote run of Decision 6; until it happens the (H) facts stay hypotheses.
+
+**Tests.** `libs/d1-driver`: 107 passing, 14 skipped (the remote suite); 3 new adoption tests in `tests/native/executor.test.ts`. `libs/cli/tests/plugins.test.ts`: 18 passing.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 77,129 instantiations, 35,974 types, check time 1.29 s.

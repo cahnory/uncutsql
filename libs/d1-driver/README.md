@@ -5,7 +5,7 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 
 > [!NOTE]
 > This package is not published on npm yet. It applies migrations to local and remote D1
-> databases; the CLI entry comes next.
+> databases, and `uncutsql init` offers it with `@uncutsql/d1`.
 
 ## Operations
 
@@ -15,7 +15,7 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 | `rollback`   | Yes, with the migration's down script                     |
 | `checkpoint` | Yes                                                       |
 | `extract`    | Yes: the schema SQL of the database, grouped by table     |
-| `adopt`      | Not yet                                                   |
+| `adopt`      | Yes: verifies the schema, then writes the history         |
 | `compact`    | No: it would need to replay migrations on D1's own engine |
 
 Each migration is sent as one batch, which D1 runs as one transaction: it is applied completely,
@@ -35,7 +35,9 @@ A migration is not applied, and the run stops with the migration number, when:
 "Migration N committed, but the live schema differs from the replayed model" means D1 stored a
 schema different from the local replay; the next run reports the difference.
 The tables `__uncutsql_migrations` and `__uncutsql_apply_guard` are reserved, and a database with
-tables but no migration history is refused.
+tables but no migration history is refused: `uncutsql adopt <database> <migration-number>` checks
+that its schema is the one after that migration, then records the history up to it in one batch.
+It fails without writing if the schema or history changes meanwhile; run it again.
 
 ## Targets
 

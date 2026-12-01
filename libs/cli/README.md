@@ -31,7 +31,8 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
 
 For PostgreSQL use `@uncutsql/postgresql` and `@uncutsql/postgresql-driver`; for MySQL,
 `@uncutsql/mysql` and `@uncutsql/mysql-driver`; for DuckDB, `@uncutsql/duckdb` and
-`@uncutsql/duckdb-driver`. The driver is only needed by the commands that
+`@uncutsql/duckdb-driver`; for Cloudflare D1 (not yet on npm), `@uncutsql/d1` and
+`@uncutsql/d1-driver`. The driver is only needed by the commands that
 open a database (`apply`, `up`, `down`, `adopt`, `extract`, `compact`).
 
 Then set up the project:

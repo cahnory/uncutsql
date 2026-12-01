@@ -200,6 +200,9 @@ test("package boundaries keep the CLI independent and the dialect driver-free", 
     "@uncutsql/duckdb",
     "@uncutsql/duckdb-driver",
     "@duckdb/node-api",
+    "@uncutsql/d1",
+    "@uncutsql/d1-driver",
+    "miniflare",
   ]) {
     assert.equal(cli.dependencies[name], undefined);
     assert.equal(cli.devDependencies?.[name], undefined);
@@ -324,6 +327,8 @@ test("init offers official plugins by number and accepts custom modules independ
     ["./dialect.mjs", "4", "./dialect.mjs", "@uncutsql/mariadb-driver"],
     ["5", "1", "@uncutsql/duckdb", "@uncutsql/duckdb-driver"],
     ["./dialect.mjs", "5", "./dialect.mjs", "@uncutsql/duckdb-driver"],
+    ["6", "1", "@uncutsql/d1", "@uncutsql/d1-driver"],
+    ["./dialect.mjs", "6", "./dialect.mjs", "@uncutsql/d1-driver"],
     ["", "", undefined, undefined],
   ] as const) {
     const f = fixture();
@@ -335,6 +340,7 @@ test("init offers official plugins by number and accepts custom modules independ
       assert.match(result.stderr, /3\) @uncutsql\/mysql\n/);
       assert.match(result.stderr, /4\) @uncutsql\/mariadb\n/);
       assert.match(result.stderr, /5\) @uncutsql\/duckdb\n/);
+      assert.match(result.stderr, /6\) @uncutsql\/d1\n/);
       if (dialect === "@uncutsql/postgresql") {
         assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
@@ -349,6 +355,10 @@ test("init offers official plugins by number and accepts custom modules independ
         assert.match(result.stderr, /1\) @uncutsql\/duckdb-driver\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
         assert.doesNotMatch(result.stderr, /mariadb-driver/);
+      } else if (dialect === "@uncutsql/d1") {
+        assert.match(result.stderr, /1\) @uncutsql\/d1-driver\n/);
+        assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
+        assert.doesNotMatch(result.stderr, /mariadb-driver|duckdb-driver/);
       } else {
         assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
       }
