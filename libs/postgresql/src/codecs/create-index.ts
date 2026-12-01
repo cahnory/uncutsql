@@ -21,7 +21,7 @@ import {
   unsupported,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
-import { encodeError, rejectAt } from "./expression/members.ts";
+import { attempt, encodeError, rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
@@ -127,11 +127,42 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
           collation = yield* decodeCollation(names, state);
         } else {
           const start = state.cursor;
+          const from = state.nodes.length;
           const found = yield* take(state, expression);
           if (found === undefined) {
             return yield* Effect.fail(parseError(start, termShape));
           }
           value = found.value;
+          // A bare column term: its `ColumnReference` node gets an `IndexColumn` child around the
+          // `Identifier`, so rename finds the column by kind.
+          const column = value._tag === "CollateExpression" ? value.expression : value;
+          const outer = state.nodes[from];
+          const holder = value._tag === "CollateExpression" ? outer?.children[0] : outer;
+          if (
+            holder?.kind === "ColumnReference" &&
+            column._tag === "ColumnReference" &&
+            column.table === undefined &&
+            column.schema === undefined
+          ) {
+            const identifier = (yield* attempt(names.columnId, start))?.nodes[0];
+            if (identifier !== undefined) {
+              const wrapped = {
+                ...holder,
+                children: [
+                  {
+                    children: [identifier],
+                    end: identifier.end,
+                    kind: "IndexColumn",
+                    start: identifier.start,
+                  },
+                ],
+              };
+              state.nodes[from] =
+                value._tag === "CollateExpression"
+                  ? { ...outer!, children: [wrapped, ...outer!.children.slice(1)] }
+                  : wrapped;
+            }
+          }
           // The expression reads a trailing COLLATE; it belongs to the term.
           if (value._tag === "CollateExpression" && bare(value.expression)) {
             if (value.schema !== undefined) {

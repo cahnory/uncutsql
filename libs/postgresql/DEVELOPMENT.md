@@ -115,6 +115,20 @@ is synchronous and total:
   reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
   View, index and query tables are not references, and model diagnostics (undeclared schema,
   name length) are not reported.
+- rename sites ([ADR 0018](../../docs/adr/0018-language-service-rename.md), Decisions 2, 3, 6):
+  - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
+    `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the
+    `CREATE INDEX` target (table key, written schema or `public`) and each unparenthesized bare
+    index column (keyed in the target table). Parenthesized, function and expression terms are
+    not sites. The array is omitted when empty.
+  - Sites are found by source node, not sibling order: `ConstraintColumns` wraps the local column
+    list of table constraints only (not view column lists), and `IndexColumn` wraps the
+    `Identifier` of a bare index column inside the term's `ColumnReference` node. Both are node
+    additions; the AST and encoding are unchanged.
+  - Table references and occurrences keep the whole `QualifiedName` span and set `selection` to its
+    last `Identifier`; column sites set none. Declarations set `nameKey` (the semantic name) and
+    `scope` (`keyOf(namespace)` for a table, the table key for a column).
+  - `unresolvedNames` and `name` are not provided yet, so rename stays disabled for this dialect.
 
 ## Migration script format
 

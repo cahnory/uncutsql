@@ -46,10 +46,17 @@ const span = ({ end, start }: { end: number; start: number }) => ({ end, start }
 const identifiers = (node: SourceNode) =>
   node.children.filter((child) => child.kind === "Identifier");
 
+/** Drops the empty `occurrences` array, so analyses without a rename site keep their shape. */
+const withoutOccurrences = ({
+  occurrences: _,
+  ...rest
+}: SchemaAnalysis & { occurrences: unknown }) => rest as SchemaAnalysis;
+
 const analyze = (source: string): SchemaAnalysis => {
   const analysis = {
     declarations: [] as SchemaDeclaration[],
     diagnostics: [] as SchemaDiagnostic[],
+    occurrences: [] as SchemaReference[],
     references: [] as SchemaReference[],
     symbols: [] as SchemaSymbol[],
   };
@@ -57,7 +64,7 @@ const analyze = (source: string): SchemaAnalysis => {
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     analysis.diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
-    return analysis;
+    return withoutOccurrences(analysis);
   }
   const nameOf = (node: SourceNode) =>
     Effect.runSync(grammar.names.columnLabel.decode({ offset: node.start, source })).value;
@@ -100,23 +107,52 @@ const analyze = (source: string): SchemaAnalysis => {
         });
       }
     }
+    if (outer.kind === "CreateIndex") {
+      // The target and bare index columns are occurrences, never references (ADR 0018 Decision 2).
+      const { name, schema } = qualified(target!);
+      const table = [schema ?? defaultNamespace, nameOf(name)];
+      analysis.occurrences.push({ ...span(target!), key: keyOf(...table), selection: span(name) });
+      for (const term of descendants(node, "IndexColumn")) {
+        const column = identifiers(term)[0]!;
+        analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+      }
+    }
     if (outer.kind !== "CreateTable") {
       continue;
     }
     const namespace = written ?? defaultNamespace;
-    analysis.declarations.push({ key: keyOf(namespace, symbol.name), selection: symbol.selection });
+    const tableKey = keyOf(namespace, symbol.name);
+    analysis.declarations.push({
+      key: tableKey,
+      nameKey: symbol.name,
+      scope: keyOf(namespace),
+      selection: symbol.selection,
+    });
     for (const column of descendants(node, "ColumnDefinition")) {
       const first = identifiers(column)[0]!;
       const name = nameOf(first);
       const selection = span(first);
       symbol.children.push({ children: [], kind: "column", name, range: span(column), selection });
-      analysis.declarations.push({ key: keyOf(namespace, symbol.name, name), selection });
+      analysis.declarations.push({
+        key: keyOf(namespace, symbol.name, name),
+        nameKey: name,
+        scope: tableKey,
+        selection,
+      });
+    }
+    for (const list of descendants(node, "ConstraintColumns")) {
+      for (const column of identifiers(list)) {
+        analysis.occurrences.push({
+          ...span(column),
+          key: keyOf(namespace, symbol.name, nameOf(column)),
+        });
+      }
     }
     for (const clause of descendants(node, "ReferencesClause")) {
       const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
       const { name, schema } = qualified(reference);
       const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.references.push({ ...span(reference), key: keyOf(...table) });
+      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
       for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
         for (const column of descendants(list, "Identifier")) {
           analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
@@ -124,7 +160,7 @@ const analyze = (source: string): SchemaAnalysis => {
       }
     }
   }
-  return analysis;
+  return analysis.occurrences.length === 0 ? withoutOccurrences(analysis) : analysis;
 };
 
 /** PostgreSQL schema language service: diagnostics, Outline symbols and foreign-key navigation. */

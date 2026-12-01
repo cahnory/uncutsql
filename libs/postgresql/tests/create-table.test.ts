@@ -550,7 +550,7 @@ test("CREATE TABLE emits QualifiedName, ReferencesClause and ReferencedColumns n
         "TableConstraint",
         16,
         66,
-        ["Identifier", 29, 30],
+        ["ConstraintColumns", 28, 31, ["Identifier", 29, 30]],
         [
           "ReferencesClause",
           43,
@@ -563,9 +563,25 @@ test("CREATE TABLE emits QualifiedName, ReferencesClause and ReferencedColumns n
         "TableConstraint",
         67,
         96,
-        ["Identifier", 81, 82],
+        ["ConstraintColumns", 80, 83, ["Identifier", 81, 82]],
         ["ReferencesClause", 95, 96, ["QualifiedName", 95, 96, ["Identifier", 95, 96]]],
       ],
+    ],
+  ]);
+  // PRIMARY KEY and UNIQUE lists get the same node.
+  assert.deepEqual(tableNodes("CREATE TABLE t (PRIMARY KEY (a, b), UNIQUE (c))"), [
+    [
+      "CreateTable",
+      0,
+      47,
+      ["QualifiedName", 13, 14, ["Identifier", 13, 14]],
+      [
+        "TableConstraint",
+        16,
+        34,
+        ["ConstraintColumns", 28, 34, ["Identifier", 29, 30], ["Identifier", 32, 33]],
+      ],
+      ["TableConstraint", 35, 46, ["ConstraintColumns", 43, 46, ["Identifier", 44, 45]]],
     ],
   ]);
   // The nodes change no AST value.
