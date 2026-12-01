@@ -1,0 +1,12 @@
+CREATE TABLE keep (a INTEGER);
+CREATE SCHEMA app;
+CREATE TABLE app.parent (id INTEGER PRIMARY KEY);
+CREATE TABLE app.child (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parent);
+CREATE TABLE app.grandchild (child INTEGER REFERENCES child, note VARCHAR);
+CREATE INDEX grandchild_note ON app.grandchild (note);
+CREATE TABLE audit (id INTEGER, logged TIMESTAMP);
+CREATE INDEX audit_at ON audit (logged);
+CREATE VIEW app.children AS SELECT id FROM app.child;
+CREATE VIEW child_ids AS SELECT id FROM app.children;
+CREATE VIEW kept AS SELECT a FROM keep;
+CREATE VIEW old_kept AS SELECT a FROM kept;

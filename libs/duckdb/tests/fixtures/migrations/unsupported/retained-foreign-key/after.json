@@ -1,0 +1,20 @@
+{
+  "sql": "CREATE TABLE child (parent INTEGER);",
+  "merge": {
+    "tables": [
+      {
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "columns": ["parent"],
+              "referencedColumns": ["id"],
+              "schema": "main",
+              "table": "parent"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

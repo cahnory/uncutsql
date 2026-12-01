@@ -10,7 +10,9 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 dependency and no `dialect` record yet. Its `.` entry point exports `duckdbGrammar`, the default
 `grammar` and its `schema`, `statement`, `createSchema`, `createTable`, `createIndex`,
 `createView`, `query`, `expression` and `typeName` codecs with their AST types, `toDatabaseSchema`, `fromDatabaseSchema` and the
-`DuckdbDataType` types; `./tokens` exports the lexical layer.
+`DuckdbDataType` types, `lowerMigration`, `encodeMigration`, `canonicalDatabaseSchema`,
+`liveDataType`, `MigrationPlanError` and the plan, diagnostic and warning types; `./tokens`
+exports the lexical layer.
 
 ## Progress at a glance
 
@@ -49,10 +51,17 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-11-closure-of-the-schema-subset).
 - [x] 11. DIA-14-14, ADR 0014 slice 1, probes: P17–P32 run in `tests/native/probes.ts`. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-14-migration-and-driver-probes).
+- [x] 12. DIA-14-15, ADR 0014 slice 2: the migration plan, the encoder, the canonical model with
+      `liveDataType`, and whole-object lowering (schemas, tables, indexes, views and their
+      closure). `AlterTable`, `RenameTable` and drop guards give the temporary
+      `UnsupportedAlteration`. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-15-migration-plan-encoder-canonical-form-and-whole-object-lowering).
+- [ ] 13. ADR 0014 slice 3: in-place alterations.
+- [ ] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
 
-Migration lowering, the `dialect` record and `@uncutsql/duckdb-driver` are designed in
-[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its slices 2 to 9 are not on this
-checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
+The `dialect` record and `@uncutsql/duckdb-driver` are designed in
+[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
+on this checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
 [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices are not on this
 checklist yet.
 
@@ -258,6 +267,76 @@ checklist yet.
   restored model compares views by identity. It refuses with an `EncodeError` what the subset
   cannot write (see its doc comment), and checks that the result reads back as the same model.
 
+## Migrations
+
+`src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), encoder
+(`encode.ts`) and canonical model (`canonical.ts`). It reuses the model helpers of `src/model/`
+(`namespaceStatement`, `tableSyntax`, `indexSyntax`, `viewSyntax`, `queryRelations`,
+`viewsInDependencyOrder`), so lowering refuses what `fromDatabaseSchema` refuses.
+
+- **Lowering so far** (slice 2). `CreateNamespace` writes `CREATE SCHEMA` except for `main`;
+  `DropNamespace` writes `DROP SCHEMA` last. `CreateTable` writes every key, check and foreign key
+  inline, then one `CREATE INDEX` per index, tables parents first. `DropTable` writes one
+  `DROP TABLE` per table, children first, with a `TableDataLoss` warning; the engine drops the
+  table's indexes with it. Views affected by a dropped or replaced view or a dropped table are
+  dropped readers first and created again, dependencies first, if the after model keeps them.
+  Unqualified view references resolve in the view's schema, then in `main` (P12).
+- **Diagnostics.** `UnsupportedNamespace`, `PredefinedNamespace`, `UnsupportedNamespaceChange`,
+  `UnsupportedTableOption`, `UnsupportedTrigger` and `ReservedName` (a schema, table, column,
+  index or view whose folded name starts with `__uncutsql_`) run first. `RetainedForeignKey`,
+  `ForeignKeyCycle`, `ViewReferencesMissingRelation` and `ViewCycle` run on the after model
+  before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.
+  `UnsupportedAlteration` is temporary: it refuses `AlterTable` (other than options alone),
+  `RenameTable` and drop guards until slices 3 and 4.
+- **Plan identities** carry declared spellings (`main.audit`, `app."Order"`): DuckDB resolves
+  names case-insensitively, and the script reads like the schema.
+- **Canonical model.** `canonicalDatabaseSchema` follows ADR 0014 Decision 7 item 1. A `Check`
+  keeps the set of columns it reads: `constraint_column_names` lists a column once per read, so a
+  live reader dedupes it. `fromDatabaseSchema` refuses canonical models. A reserved name fails
+  with `MigrationPlanError`.
+
+### Migration script format
+
+An empty plan encodes to `""`. Otherwise the script is:
+
+1. one `-- WARNING: <message>` line per warning, line breaks in the message replaced by spaces;
+2. `BEGIN;`;
+3. one statement per plan entry, starting on its own line and ending with `;` at the end of a
+   line. `CREATE TABLE` keeps the codec's layout, one element per line; every other statement is
+   one line;
+4. `COMMIT;`.
+
+Every relation is schema-qualified. Names use the bare-or-`"…"` codec, rebuild copies are always
+`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. The script never contains
+`SET`, `RESET`, `PRAGMA`, `ATTACH`, `DETACH`, `USE`, `INSTALL`, `LOAD`, `COPY`, `EXPORT`,
+`IMPORT`, `CHECKPOINT` or `CALL`, block comments, backticks, `e'…'` strings, dollar quotes,
+`IF NOT EXISTS`, `CASCADE` or `CONSTRAINT`. The migration-only forms are:
+
+```sql
+SELECT error('<message>') FROM s.t [WHERE c IS NOT NULL] LIMIT 1
+DROP SCHEMA s
+DROP VIEW s.v
+DROP INDEX s.i
+CREATE TEMPORARY TABLE "__uncutsql_copy_<n>" AS SELECT c, … FROM s.t
+DROP TABLE s.t
+ALTER TABLE s.t RENAME TO u
+ALTER TABLE s.t ADD COLUMN <column definition>
+ALTER TABLE s.t DROP COLUMN c
+ALTER TABLE s.t RENAME COLUMN c TO d
+ALTER TABLE s.t ALTER COLUMN c SET DATA TYPE <type>
+ALTER TABLE s.t ALTER COLUMN c SET DEFAULT <expression>
+ALTER TABLE s.t ALTER COLUMN c DROP DEFAULT
+ALTER TABLE s.t ALTER COLUMN c SET NOT NULL
+ALTER TABLE s.t ALTER COLUMN c DROP NOT NULL
+ALTER TABLE s.t ADD PRIMARY KEY (c, …)
+ALTER TABLE s.t ADD UNIQUE (c, …)
+INSERT INTO s.t (c, …) SELECT <value>, … FROM temp."__uncutsql_copy_<n>"
+DROP TABLE temp."__uncutsql_copy_<n>"
+```
+
+Lowering emits the guard, copy, rename and `ALTER TABLE` forms from slices 3 and 4; the encoder
+already writes them.
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
@@ -309,6 +388,14 @@ checklist yet.
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
   the absence of a `dialect` export, the `./conformance` corpus, and no import of another dialect
   package.
+- `tests/migration.test.ts` (no engine): one `tests/fixtures/migrations/unsupported/<case>/`
+  per diagnostic code (`before.sql`, `after.sql` or `after.json` with `{ sql, merge }`, optional
+  `decisions.json`, `expected.json`), drop guards refused, `EncodeError` for unwritable models,
+  ordering assertions for phases 2, 3, 6, 9, 11, 12 and 13, the empty plan, warnings and the
+  envelope, every statement kind of the encoder, and no forbidden form in the scripts of the
+  valid fixtures. `tests/workflow.ts` plans migrations as the CLI does.
+- `tests/canonical.test.ts`: the reductions of the canonical model, its refusals, stability
+  under JSON restoration for every valid fixture, and `liveDataType` both ways.
 - `tests/fixtures/schema/`: `valid/` (10 files: schemas, scalar and nested-type columns, keys,
   foreign keys, checks and generated columns, names and case, empty statements, indexes, views
   across schemas), `rejected/invalid/` (22, refused by DuckDB; the 4 marked `-- server-refused:`
@@ -331,6 +418,14 @@ checklist yet.
   declared constraint names, placement and the foreign-key outcomes; P10 the keys on nested types
   and expressions, and that the model accepts the server-refused ones; P14 the name spaces; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
   adjacent precedence pair in both groupings and 13 chaining cases), and the configuration paths.
+  `tests/native/migrations.ts` adds ADR 0014 Decision 8 items 1 and 2: each valid fixture
+  migrates empty → fixture → empty, statement by statement inside one transaction, and each state
+  has the catalog snapshot and live canonical model of a fresh build (`fromDatabaseSchema` of the
+  JSON-restored model) or of an empty database. Pair cases in `tests/fixtures/migrations/<case>/`
+  (`create-objects`, `drop-objects`, `replace-view`) compare the up script with the golden
+  `expected.sql` (written when missing; `UNCUTSQL_UPDATE_GOLDEN=1` rewrites it), run it on the
+  seeded before database, compare the state with a fresh after build and run `check.sql`. The
+  test reads the live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
 2.0.1 runs in-process through the `@duckdb/node-api` `2.0.1-r.1` devDependency. Its native

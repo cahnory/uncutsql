@@ -1,0 +1,10 @@
+{
+  "sql": "CREATE SCHEMA app; CREATE SCHEMA cold;",
+  "merge": {
+    "namespaces": [
+      {},
+      { "options": { "duckdb:compression": "zstd" } },
+      { "options": { "duckdb:predefined": true } }
+    ]
+  }
+}

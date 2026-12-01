@@ -1,0 +1,4 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER); CREATE VIEW v AS SELECT a FROM t;",
+  "merge": { "tables": [] }
+}

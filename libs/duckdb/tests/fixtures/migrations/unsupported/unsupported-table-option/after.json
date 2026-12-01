@@ -1,0 +1,9 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER); CREATE TABLE u (b INTEGER);",
+  "merge": {
+    "tables": [
+      { "options": { "duckdb:temporary": true } },
+      { "options": { "duckdb:temporary": true } }
+    ]
+  }
+}

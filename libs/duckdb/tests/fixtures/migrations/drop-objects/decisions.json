@@ -1,0 +1,6 @@
+{
+  "app.parent": { "action": "drop" },
+  "app.child": { "action": "drop" },
+  "app.grandchild": { "action": "drop" },
+  "main.audit": { "action": "drop" }
+}

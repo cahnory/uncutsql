@@ -1,6 +1,19 @@
 // The DuckDB dialect's public entry point. The grammar and model grow with the slices of ADR 0013
-// (Decision 10); the `dialect` record arrives with the lowering slice.
+// (Decision 10), lowering with those of ADR 0014; the `dialect` record arrives once lowering is
+// complete (ADR 0014 Decision 6).
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { canonicalDatabaseSchema, liveDataType } from "./migration/canonical.ts";
+export { encodeMigration } from "./migration/encode.ts";
+export { lowerMigration } from "./migration/lower.ts";
+export { MigrationPlanError } from "./migration/plan.ts";
+export type {
+  AlterAction,
+  MigrationDiagnostic,
+  MigrationDiagnosticCode,
+  MigrationPlan,
+  MigrationWarning,
+  PlannedStatement,
+} from "./migration/plan.ts";
 export type { DuckdbDataType, DuckdbDataTypeField } from "./model/data-type.ts";
 export {
   createIndex,

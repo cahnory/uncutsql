@@ -2088,3 +2088,21 @@ Probes P17–P32 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decisi
 **Native suite.** `tests/native.test.ts`: 44 tests, all passing, 4.5 s (`duration_ms` 4538.999). With `UNCUTSQL_DUCKDB=off`: 5 pass and 39 are skipped with their reason. `tsc --noEmit`, `oxlint` and `oxfmt --check` pass on the changed files.
 
 **Type cost.** `libs/duckdb` (src and tests): 46,763 instantiations, 30,526 types, 0.69 s check time (`tsc --noEmit --extendedDiagnostics`). The probes add 738 instantiations over DIA-14-11 (46,025).
+
+### DIA-14-15: migration plan, encoder, canonical form and whole-object lowering
+
+Slice 2 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (Decision 10) adds `libs/duckdb/src/migration/` (`plan.ts`, `lower.ts`, `encode.ts` and `canonical.ts`). `@uncutsql/duckdb` exports `lowerMigration`, `encodeMigration`, `canonicalDatabaseSchema`, `liveDataType`, `MigrationPlanError` and the plan types, and still no `dialect` record. `src` imports no `@duckdb/` package, and `libs/core`, `libs/codec` and the other dialects are unchanged.
+
+- **Lowered.** Schemas, tables with their constraints inline and their indexes, dropped tables one per statement with children first, and views with the affected-view closure. `AlterTable`, `RenameTable` and drop guards give the temporary `UnsupportedAlteration`.
+- **Diagnostics.** Each of the 11 codes has an `unsupported/<case>` fixture. Models that no DuckDB document can express (foreign-key and view cycles, references to missing relations, options, triggers) are written as `after.json`, a document's model with a merged patch.
+- **Ordering.** Phases 2, 3, 6, 9, 11, 12 and 13 have ordering assertions. Phases 1, 4, 5, 7, 8 and 10 emit nothing until slices 3 and 4. Lowering refuses the procedures that need them, and the encoder test covers their statements.
+- **Findings.**
+  - `DROP TABLE` drops the table's explicit indexes. Lowering writes no `DROP INDEX` for them, and the native drop case confirms this.
+  - `duckdb_constraints().constraint_column_names` lists a `CHECK` column once per read, so the canonical `Check` keeps a sorted set.
+  - `duckdb_indexes().expressions` is text that quotes expression terms and quoted names with `\` escapes.
+  - `CREATE TABLE` keeps the codec's multi-line layout in the script, so "one statement per line" means each statement starts on its own line and ends with `;` at a line end. The `libs/duckdb/DEVELOPMENT.md` "Migration script format" section records this.
+- **Native.** Each of the 10 valid fixtures migrates empty → fixture → empty, statement by statement in one transaction. The catalog snapshot and the live canonical model equal those of a fresh build, then of an empty database. Three pair cases (`create-objects`, `drop-objects`, `replace-view`) match their golden `expected.sql`, reach the fresh after state from seeded data and pass `check.sql`. The test reads the live canonical model itself, and the driver's `inspect.ts` replaces that reader in slice 6.
+
+**Checks.** `pnpm -C libs/duckdb check:test`: 325 tests, all passing. `tests/native.test.ts` alone: 61 tests, all passing, 5.6 s. `tsc --noEmit`, `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb` (src and tests): 50,879 instantiations, 34,017 types, 0.86 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 4,116 instantiations over DIA-14-14 (46,763).

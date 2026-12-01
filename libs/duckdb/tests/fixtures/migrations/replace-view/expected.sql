@@ -1,0 +1,6 @@
+BEGIN;
+DROP VIEW main.w;
+DROP VIEW main.v;
+CREATE VIEW main.v AS SELECT a, b FROM t WHERE a > 0;
+CREATE VIEW main.w AS SELECT a FROM v;
+COMMIT;

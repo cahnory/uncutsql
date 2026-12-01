@@ -26,6 +26,7 @@ import {
   typeFunctionKeywords,
   unreservedKeywords,
 } from "../src/tokens.ts";
+import { schemas } from "./conformance/corpus.ts";
 import { catalogSnapshot, columnTypes } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import {
@@ -37,6 +38,7 @@ import {
   resolveEngineConfig,
 } from "./native/engine.ts";
 import type { BindingsLoader } from "./native/engine.ts";
+import { migrationTests } from "./native/migrations.ts";
 import type { Case } from "./native/probes.ts";
 import {
   abortedTransactionCases,
@@ -299,6 +301,11 @@ native("two checks never share an instance", async () => {
   );
   assert.equal(tables, "0");
 });
+
+// ---------------------------------------------------------------------------
+// Migrations (ADR 0014 Decision 8, items 1 and 2): corpus migrations and pair cases.
+
+migrationTests(native, engine, schemas);
 
 // ---------------------------------------------------------------------------
 // Probes.

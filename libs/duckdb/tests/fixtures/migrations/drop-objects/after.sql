@@ -1,0 +1,2 @@
+CREATE TABLE keep (a INTEGER);
+CREATE VIEW kept AS SELECT a FROM keep;

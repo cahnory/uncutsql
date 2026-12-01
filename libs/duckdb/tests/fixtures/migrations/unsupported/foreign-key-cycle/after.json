@@ -1,0 +1,22 @@
+{
+  "sql": "CREATE TABLE a (id INTEGER PRIMARY KEY, b INTEGER); CREATE TABLE b (id INTEGER PRIMARY KEY, a INTEGER REFERENCES a);",
+  "merge": {
+    "tables": [
+      {
+        "constraints": [
+          {},
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "columns": ["b"],
+              "referencedColumns": ["id"],
+              "schema": "main",
+              "table": "b"
+            }
+          }
+        ]
+      },
+      {}
+    ]
+  }
+}
