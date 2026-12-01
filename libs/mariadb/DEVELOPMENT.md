@@ -28,7 +28,9 @@ database-driver dependency, and `libs/mysql` never names it.
       assembly ([Grammar](#grammar)), the fixtures and conformance corpus, and native items 2, 4
       and 5 ([Testing](#testing)). Native item 3 compares the charset table, so it lands with the
       model (slice 6).
-- [ ] 6. Model.
+- [x] 6. Model (DIA-11-9, DIA-11-10): `mysqlModel(profile)` in `libs/mysql`, then MariaDB's
+      profile, `toDatabaseSchema` and `fromDatabaseSchema` ([Model](#model)), `modelConformance`
+      and native items 3 and 6.
 - [ ] 7. Lowering and the `dialect` record.
 - [ ] 8. Driver hooks in `libs/mysql-driver`.
 - [ ] 9. MariaDB driver: connection, introspection and fingerprint.
@@ -56,6 +58,25 @@ the default instance and the published codecs are its fields.
 The messages are exported constants of `src/grammar.ts` and `src/lexer/trivia.ts`; each names
 MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `trivia` and
 `skipMariadbTrivia` with MySQL's `triviaCodec` and `triviaSkipper`.
+
+## Model
+
+`src/model.ts` builds `toDatabaseSchema` and `fromDatabaseSchema` with one
+`mysqlModel(mariadbModelProfile)` call; it copies no MySQL model code. Option keys stay
+`mysql:charset` and `mysql:collation`.
+
+| Profile field         | MariaDB value                                                                                                    | ADR 0012 row, probe |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `charsets`            | `src/charsets.ts`: the subset's collations by full name, the `0900` aliases as their own names, MariaDB defaults | Rows 14, 15, P9     |
+| `constraintNameScope` | Per table: `CHECK` names, and each foreign key's constraint name, else its `index_name`                          | Row 23, P12, P13    |
+| `usableKeyPart`       | No prefix length; a `DESC` part covers a foreign key                                                             | Row 24, P13         |
+
+The charset table is `COLLATION_CHARACTER_SET_APPLICABILITY`'s `FULL_COLLATION_NAME`s (4, 10,
+219 and 262 rows), not `COLLATIONS` (4, 10, 35 and 78): only the former lists the `uca1400`
+collations, the utf8 defaults among them. A charset declared without `COLLATE` takes that
+charset's default, whatever the table's or the database's collation. `utf8` and `utf8_…` mean
+`utf8mb3` (MySQL's charset rules). Derived constraint names (`CONSTRAINT_<n>`, column-named
+checks, numbered foreign keys) belong to lowering (slice 7).
 
 ## Testing
 
@@ -92,7 +113,23 @@ and `assertIndependent` over `grammar`, a second `mariadbGrammar()` and MySQL's 
 checks therefore run on `grammar` without that member, and a separate test checks its committed
 error and its encode refusal.
 
+`tests/database.test.ts` checks the charset table (counts, defaults, aliases, P9's
+declarations, rejections), the name scope (equal names in two tables, duplicates within one,
+`index_name` included) and the key-part rule. `tests/conformance.test.ts` also runs
+`modelConformance("MariaDB", …)` over the corpus with a test-local dialect record whose
+`lowerMigration` and `encodeMigration` fail with `MariaDB lowering is not implemented` until
+DIA-11-12.
+
 ### Native items
+
+Native item 3 (collation table): the subset's rows of `COLLATION_CHARACTER_SET_APPLICABILITY`
+equal `collationCharsets`, every `COLLATIONS` row (127) is in it under its own name, the
+`CHARACTER_SETS` defaults equal `defaultCollations`, and `utf8` and every `utf8_` name resolve to
+`utf8mb3`.
+
+Native item 6 (model fidelity): each `schemas` file and `fromDatabaseSchema` of its JSON-restored
+model give equal catalog snapshots, and every resolved column charset and collation equals the
+server's. A separate case covers P9's declarations, a `0900` alias and a `uca1400` full name.
 
 Native item 2 (word lists) runs two checks in `tests/native.test.ts`: the name-like `WORD` set
 of `INFORMATION_SCHEMA.KEYWORDS` equals `grammar.lexicon.keywords`, and the words for which
@@ -155,4 +192,4 @@ so a change of server behavior fails the run. On an external server, P18 does no
 account's authentication plugin, and P19 asserts only the four system databases. P13 compares the
 index names with those derived by `@uncutsql/mysql`'s exports (`toDatabaseSchema`, `supportIndexes`).
 P4 checks reserved-ness with `CREATE TEMPORARY TABLE`: it has the same grammar and runs in 0.1 s
-instead of 27 s. The native file (78 tests) takes about 53 s with a cached server.
+instead of 27 s. The native file has 94 tests.

@@ -27,7 +27,7 @@ test("devDependencies are exactly the conformance suite, the pinned mysql2 clien
   }
 });
 
-test("the root entry point exports the grammar, its codecs and the trivia", async () => {
+test("the root entry point exports the grammar, its codecs, the trivia and the model", async () => {
   const root = await import("@uncutsql/mariadb");
   assert.deepEqual(Object.keys(root).sort(), [
     "columnAttribute",
@@ -37,12 +37,14 @@ test("the root entry point exports the grammar, its codecs and the trivia", asyn
     "createTable",
     "createView",
     "expression",
+    "fromDatabaseSchema",
     "grammar",
     "mariadbGrammar",
     "query",
     "schema",
     "skipMariadbTrivia",
     "tableElement",
+    "toDatabaseSchema",
     "trivia",
   ]);
   assert.equal(root.schema, root.grammar.schema);

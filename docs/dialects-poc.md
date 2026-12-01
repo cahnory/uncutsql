@@ -1532,6 +1532,26 @@ The increase comes from the new source and its tests, which build the grammar th
 
 `libs/mariadb` is unchanged; its increase comes from `@uncutsql/mysql`'s new exported types. No "excessively deep" or "possibly infinite" error was reported.
 
+### DIA-11-10: MariaDB model
+
+**Files.** `libs/mariadb/src/charsets.ts`, `src/model.ts` and `src/index.ts`; `tests/database.test.ts` (new), `tests/conformance.test.ts`, `tests/native.test.ts` and `tests/package.test.ts`. `libs/mysql` is unchanged; no bug was found in it.
+
+**Shape.** This is the `libs/mariadb` half of ADR 0012 slice 6. `src/model.ts` calls `mysqlModel(mariadbModelProfile)` once; the profile is:
+
+- `charsets`: the `FULL_COLLATION_NAME`s of `COLLATION_CHARACTER_SET_APPLICABILITY` for ascii, latin1, utf8mb3 and utf8mb4 (4, 10, 219 and 262 rows). `COLLATIONS` alone (4, 10, 35, 78 rows, P9) lacks the 184 `uca1400` collations per utf8 charset, the defaults `utf8mb3_uca1400_ai_ci` and `utf8mb4_uca1400_ai_ci` among them, so it cannot be the table. The 44 `0900` aliases are collations of their own, with no canonicalization. `utf8` and `utf8_…` map to `utf8mb3` through MySQL's charset rules;
+- `constraintNameScope`: per table (`tableKey`), `CHECK` names and each foreign key's constraint name, else its `index_name`;
+- `usableKeyPart`: a key part without a prefix length, so `DESC` parts cover a foreign key.
+
+**Tests.** `tests/database.test.ts` (7 tests): table counts and defaults, P9's eight declarations resolved as the server does, aliases (`utf8`, `utf8_general_ci`, upper-case `0900`, `uca1400` full names), rejections (unknown charset and collation, MySQL-only `utf8mb4_ja_0900_as_cs`, `binary`, a mismatched pair, an unknown pair on write-back), equal names in two tables, duplicates within a table (index names included), and `DESC` versus prefix coverage. `modelConformance("MariaDB", …)` runs over the 14 corpus files with a test-local dialect record whose lowering fails with `MariaDB lowering is not implemented`. Native item 3 compares the applicability view, `COLLATIONS` (127 rows, all in the table), `CHARACTER_SETS` defaults and the `utf8_` aliases with `src/charsets.ts`. Native item 6 executes each corpus file and `fromDatabaseSchema` of its JSON-restored model and compares the catalog snapshots and resolved column charsets; one more case checks 11 columns covering P9's declarations, `0900` and `uca1400` names.
+
+**Commands.** `UNCUTSQL_MARIADB=off pnpm -C libs/mariadb check`: 147 tests pass, 82 native ones skipped. The native file passes in full (94 tests) against the embedded 12.3.4 server. `oxlint` and `oxfmt` are clean on the changed files.
+
+**Type cost.** Same command as DIA-11-9.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mariadb` | 62,488 | 63,198 | +710 (+1.1 %) | 36,465 |     0.84 s |
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

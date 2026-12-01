@@ -9,8 +9,14 @@ import { Effect, Result } from "effect";
 
 import { document, ParseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import {
+  assertIndependent,
+  captureIsolation,
+  grammarConformance,
+  modelConformance,
+} from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
+import type { Dialect } from "@uncutsql/core";
 import {
   excludedMysqlFixtures,
   mariadbSchemas,
@@ -18,11 +24,19 @@ import {
   schemas,
 } from "@uncutsql/mariadb/conformance";
 import { grammar as mysql } from "@uncutsql/mysql";
+import type { Statement } from "@uncutsql/mysql";
 import { schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
 import { mysqlLexicon, mysqlTrivia } from "@uncutsql/mysql/tokens";
 
 import { namedColumnCheckMessage } from "../src/grammar.ts";
-import { grammar, mariadbGrammar, schema, trivia } from "../src/index.ts";
+import {
+  fromDatabaseSchema,
+  grammar,
+  mariadbGrammar,
+  schema,
+  toDatabaseSchema,
+  trivia,
+} from "../src/index.ts";
 import { nonReservedKeywords, reservedKeywords } from "../src/lexer/keywords.ts";
 import { mariadbTrivia } from "../src/lexer/trivia.ts";
 
@@ -483,6 +497,34 @@ test("the ./conformance export is development-only", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
   assert.equal(manifest.publishConfig.exports["./conformance"], undefined);
+});
+
+// ---------------------------------------------------------------------------
+// Model checks (ADR 0012 slice 6): format and JSON restoration of every corpus file's model.
+
+const loweringMessage = "MariaDB lowering is not implemented";
+
+/** A test-local dialect record: its lowering fails until DIA-11-12. */
+const dialect: Dialect<readonly Statement[], never, Error> = {
+  combineSchemas: (parts) => parts.flat(),
+  encodeMigration: () => Effect.fail(new Error(loweringMessage)),
+  format: document(schema, trivia).encode,
+  lowerMigration: () => Effect.fail(new Error(loweringMessage)),
+  name: "mariadb",
+  parse: document(schema, trivia).decode,
+  toDatabaseSchema,
+};
+
+modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
+
+test("the test-local MariaDB dialect record refuses to lower", () => {
+  const result = run(
+    Effect.result(
+      dialect.lowerMigration({ dropGuards: [], procedures: [] } as never, {} as never, {} as never),
+    ),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.equal(result.failure.message, loweringMessage);
 });
 
 // ---------------------------------------------------------------------------

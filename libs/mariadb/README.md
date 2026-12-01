@@ -5,9 +5,9 @@ the migrations that take a database from one schema to the next. It targets **Ma
 tested against MariaDB 12.3.4.
 
 > [!NOTE]
-> This package is not usable from the CLI yet. Its grammar can be used as a library. The model,
-> migrations and driver are not supported yet; they arrive in the coming releases, built on
-> [@uncutsql/mysql](../mysql/README.md). It is not published on npm.
+> This package is not usable from the CLI yet. Its grammar and schema model can be used as a
+> library. Migrations and the driver are not supported yet; they arrive in the coming releases,
+> built on [@uncutsql/mysql](../mysql/README.md). It is not published on npm.
 
 Until then, `uncutsql init` does not offer it, and there is no MariaDB driver.
 
@@ -38,10 +38,28 @@ names that only MySQL reserves, such as `database` or `stored`, can be bare.
 the `/*! … */` version comments and `/*+ … */` hints that the MySQL dialect rejects. `/*m! … */`
 is an ordinary comment.
 
+## Schema model
+
+`toDatabaseSchema` maps a parsed schema to UncutSQL's database model, and `fromDatabaseSchema`
+writes a model back as statements. They follow
+[@uncutsql/mysql's model](../mysql/README.md), with MariaDB's rules:
+
+- **Charsets** `utf8mb4`, `utf8mb3` (`utf8`), `latin1` and `ascii`, with every MariaDB 12.3
+  collation of theirs, `uca1400` names included. A charset without `COLLATE` takes MariaDB's
+  default: `utf8mb4_uca1400_ai_ci`, `utf8mb3_uca1400_ai_ci`, `latin1_swedish_ci` or
+  `ascii_general_ci`, whatever the table's or the database's collation. A `0900` name such as
+  `utf8mb4_0900_ai_ci` is kept as written, as MariaDB reports it.
+- **Constraint names**: `CHECK` and foreign-key names are unique per table, not per database.
+  A foreign key without `CONSTRAINT name` is named by its index name (`FOREIGN KEY fx (…)`), so
+  that name counts too.
+- **Keys**: a `DESC` key part can serve a foreign key, so no extra key is created for it; a
+  prefix key part cannot.
+
 ## Use as a library
 
-The package exports `mariadbGrammar()`, its default instance `grammar`, and the codecs
-(`schema`, `createTable`, `createIndex`, `createView`, `expression`, `query`, …). The AST types
+The package exports `mariadbGrammar()`, its default instance `grammar`, the codecs
+(`schema`, `createTable`, `createIndex`, `createView`, `expression`, `query`, …), and
+`toDatabaseSchema` and `fromDatabaseSchema`. The AST types
 are those of `@uncutsql/mysql`. `@uncutsql/mariadb/tokens` exports the comment skipper
 `skipMariadbTrivia` and the `trivia` codec. All operations return
 [Effect](https://effect.website) values.

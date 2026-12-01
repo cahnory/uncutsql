@@ -14,10 +14,13 @@ import { Effect, Result } from "effect";
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
 import { document } from "@uncutsql/codec";
+import type { DatabaseSchema } from "@uncutsql/core";
 import { mariadbSchemas, schemas } from "@uncutsql/mariadb/conformance";
 
-import { grammar, schema, trivia } from "../src/index.ts";
+import { collationCharsets, defaultCollations } from "../src/charsets.ts";
+import { fromDatabaseSchema, grammar, schema, toDatabaseSchema, trivia } from "../src/index.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
+import type { CatalogSnapshot } from "./native/catalog.ts";
 import {
   atomicityProbe,
   castProbe,
@@ -227,6 +230,63 @@ native("a keyword is reserved iff CREATE TEMPORARY TABLE t (<word> INT) fails", 
 });
 
 // ---------------------------------------------------------------------------
+// 3. Collation table (ADR 0009 Decision 7 item 3, P9).
+
+native("the collations of the subset's charsets equal src/charsets.ts", async () => {
+  const charsets = Object.keys(defaultCollations);
+  const utf8Names = Object.keys(collationCharsets)
+    .filter((name) => name.startsWith("utf8mb3_"))
+    .map((name) => `utf8_${name.slice("utf8mb3_".length)}`);
+  const observed = await server.withDatabase(async (client) => {
+    const pairs = async (sql: string) => {
+      const [rows] = await client.query<RowDataPacket[]>(sql, [charsets]);
+      return rows.map((row) => [String(row["name"]), String(row["charset"])] as const);
+    };
+    const [aliasRows] = await client.query<RowDataPacket[]>(
+      [
+        "SELECT 'utf8' AS name, CHARSET(CONVERT('a' USING utf8)) AS resolved",
+        ...utf8Names.map(
+          (name) => `SELECT '${name}', COLLATION(CONVERT('a' USING utf8) COLLATE ${name})`,
+        ),
+      ].join(" UNION ALL "),
+    );
+    return {
+      aliases: aliasRows.map((row) => [String(row["name"]), String(row["resolved"])] as const),
+      applicability: await pairs(
+        `SELECT FULL_COLLATION_NAME AS name, CHARACTER_SET_NAME AS charset
+        FROM INFORMATION_SCHEMA.COLLATION_CHARACTER_SET_APPLICABILITY
+        WHERE CHARACTER_SET_NAME IN (?)`,
+      ),
+      collations: await pairs(
+        `SELECT COLLATION_NAME AS name, CHARACTER_SET_NAME AS charset
+        FROM INFORMATION_SCHEMA.COLLATIONS WHERE CHARACTER_SET_NAME IN (?)`,
+      ),
+      defaults: await pairs(
+        `SELECT CHARACTER_SET_NAME AS name, DEFAULT_COLLATE_NAME AS charset
+        FROM INFORMATION_SCHEMA.CHARACTER_SETS WHERE CHARACTER_SET_NAME IN (?)`,
+      ),
+    };
+  });
+  assert.deepEqual(Object.fromEntries(observed.defaults), defaultCollations);
+  assert.deepEqual(Object.fromEntries(observed.applicability), collationCharsets);
+  assert.equal(observed.applicability.length, Object.keys(collationCharsets).length);
+  // Every COLLATIONS row, the `0900` aliases included, is in the table under its own name.
+  assert.equal(observed.collations.length, 4 + 10 + 35 + 78);
+  for (const [name, charset] of observed.collations) {
+    assert.equal(collationCharsets[name], charset, name);
+  }
+  // `utf8` and every `utf8_` name resolve to `utf8mb3` and its `utf8mb3_` collation.
+  for (const [name, resolved] of observed.aliases) {
+    assert.equal(
+      resolved,
+      name === "utf8" ? "utf8mb3" : `utf8mb3_${name.slice("utf8_".length)}`,
+      name,
+    );
+  }
+  assert.equal(observed.aliases.length, utf8Names.length + 1);
+});
+
+// ---------------------------------------------------------------------------
 // 4. Acceptance oracle (ADR 0009 Decision 7 item 4): MariaDB's fixtures and the accepted MySQL
 // fixtures of the corpus.
 
@@ -360,6 +420,71 @@ for (const { file, text } of schemas) {
     assert.deepEqual(await snapshot(format(text)), before);
   });
 }
+
+// ---------------------------------------------------------------------------
+// 6. Model fidelity (ADR 0009 Decision 7 item 6).
+
+const modelOf = (text: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(schemaDocument.decode(text), (ast) => toDatabaseSchema(ast)));
+
+/** The text of `fromDatabaseSchema` over the JSON round trip of a document's model. */
+const restored = (text: string): string =>
+  Effect.runSync(
+    Effect.flatMap(
+      fromDatabaseSchema(JSON.parse(JSON.stringify(modelOf(text))) as DatabaseSchema),
+      (statements) => schemaDocument.encode(statements),
+    ),
+  );
+
+/** Every resolved column charset and collation of `model` equals the server's; returns their count. */
+const assertResolvedCharsets = (model: DatabaseSchema, catalog: CatalogSnapshot): number => {
+  let count = 0;
+  for (const table of model.tables) {
+    for (const column of table.columns) {
+      const type = column.dataType as { readonly charset?: string; readonly collation?: string };
+      if (type.charset === undefined) {
+        continue;
+      }
+      const row = catalog.columns.find(
+        (item) =>
+          item["schema"] === (table.identity.schema ?? defaultDatabase) &&
+          item["table"] === table.name &&
+          item["name"] === column.name,
+      );
+      assert.ok(row !== undefined, `${table.name}.${column.name} is in the catalog`);
+      assert.deepEqual(
+        [row["charset"], row["collation"]],
+        [type.charset, type.collation],
+        `${table.name}.${column.name}`,
+      );
+      count++;
+    }
+  }
+  return count;
+};
+
+for (const { file, text } of schemas) {
+  native(`${file} and its JSON-restored model give equal catalogs and charsets`, async () => {
+    const before = await snapshot(text);
+    assert.deepEqual(await snapshot(restored(text)), before);
+    assertResolvedCharsets(modelOf(text), before);
+  });
+}
+
+native("resolved charsets, aliases and defaults are the server's (P9's declarations)", async () => {
+  const text = `CREATE DATABASE uncutsql_charsets_d CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+    CREATE TABLE uncutsql_charsets_d.t1 (a VARCHAR(5), b TEXT CHARSET utf8mb4, c INT);
+    CREATE TABLE uncutsql_charsets_d.t2 (a VARCHAR(5) CHARACTER SET utf8mb4) COLLATE utf8mb4_bin;
+    CREATE TABLE uncutsql_charsets_d.t3 (a VARCHAR(5) COLLATE utf8mb4_0900_ai_ci,
+      b ENUM('x') CHARACTER SET utf8, c SET('y') COLLATE utf8_general_ci)
+      COLLATE utf8mb4_0900_as_cs;
+    CREATE TABLE uncutsql_charsets_d.t4 (a MEDIUMTEXT, b CHAR(2) CHARSET ascii) CHARACTER SET latin1;
+    CREATE TABLE t5 (a VARCHAR(3) COLLATE utf8mb4_uca1400_swedish_nopad_as_cs,
+      b TEXT CHARSET utf8mb3, c VARCHAR(4)) DEFAULT CHARSET = utf8mb4`;
+  const before = await snapshot(text);
+  assert.equal(assertResolvedCharsets(modelOf(text), before), 11);
+  assert.deepEqual(await snapshot(restored(text)), before);
+});
 
 // ---------------------------------------------------------------------------
 // Probes P2–P20 (ADR 0012, Decision 7), each in a fresh database. The expected values are the
