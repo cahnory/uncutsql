@@ -140,25 +140,25 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### PGA-08 — Expression, index and view coverage
 
-- PGA-08 closure: corpus acceptance 1 of 15 (6.7%); see [the milestone record](../postgresql-adoption.md#pga-08--expression-index-and-view-coverage-milestone).
+- PGA-08 closed: corpus acceptance 1 of 15 (6.7%); see [the milestone record](../postgresql-adoption.md#pga-08--expression-index-and-view-coverage-milestone).
 - [x] Add the expression forms ranked by PGA-01, in particular: `::` casts, subqueries, `ANY`/`ALL`, `IS [NOT] DISTINCT FROM`, regular expressions, `LIKE`/`ILIKE`, JSON operators (`->`, `->>`, `@>`, `?`, `#>`) and array constructors.
-  - PGA-08-12 done: `~`, `~*`, `!~`, `!~*`, `@>`, `?` and `#>` are binary operators at the `->` level; other operators stay rejected by name. Corpus acceptance stays at 1 of 15 (6.7%). See [the operator record](../postgresql-adoption.md#pga-08-12--regular-expression-and-json-containment-operators).
-  - PGA-08-11-d done: `expr op ANY | SOME | ALL (array | subquery)` with the comparison operators parses and formats to a fixed point (`SOME` kept as written); the subquery form is view-only. Corpus acceptance stays at 1 of 15 (6.7%). See [the quantified comparison record](../postgresql-adoption.md#pga-08-11-d--any-some-and-all-comparisons).
-  - PGA-08-8 done: `->` and `->>` are binary operators at the `||` level, left associative; the other JSON operators stay rejected. Corpus acceptance stays at 1 of 15. See [the JSON operator record](../postgresql-adoption.md#pga-08-8--json-operators---and--).
+  - PGA-08-12: `~`, `~*`, `!~`, `!~*`, `@>`, `?`, `#>` binary operators; [record](../postgresql-adoption.md#pga-08-12--regular-expression-and-json-containment-operators).
+  - PGA-08-11-d: `op ANY | SOME | ALL (array | subquery)`, subquery form view-only; [record](../postgresql-adoption.md#pga-08-11-d--any-some-and-all-comparisons).
+  - PGA-08-8: `->` and `->>` binary operators; [record](../postgresql-adoption.md#pga-08-8--json-operators---and--).
 - [x] Indexes: `USING` (btree, hash, gin, gist, brin, and access methods from declared extensions), operator classes, `INCLUDE`, and storage parameters if the corpus needs them.
-  - PGA-08-1 done: [ADR 0020](../adr/0020-postgresql-index-methods-and-materialized-views.md) decides the index and view options maps, access methods, operator classes, `INCLUDE` and materialized views, sliced into PGA-08-2 to -10. See [the model ADR record](../postgresql-adoption.md#pga-08-1--index-and-materialized-view-model-adr).
-  - PGA-08-2 done: core has the optional `DatabaseIndex.options` map, and every dialect writer refuses keys it cannot write, PostgreSQL included until PGA-08-3. See [the core index field record](../postgresql-adoption.md#pga-08-2--core-index-field).
-  - PGA-08-3 done: `CREATE INDEX … USING` accepts the six built-in methods, modelled as `postgresql:method` (btree omitted), with capability diagnostics, drift and drop-and-create migrations. Corpus acceptance stays at 1 of 15. See [the access method record](../postgresql-adoption.md#pga-08-3--index-access-methods).
-  - PGA-08-4 done: index terms accept built-in operator classes, with default classes normalized away in the model and the driver, and drop-and-create on a class change. Corpus acceptance stays at 1 of 15; `gin_trgm_ops` (extension) still blocks. See [the operator class record](../postgresql-adoption.md#pga-08-4--operator-classes).
-  - PGA-08-7 done: `CREATE INDEX … INCLUDE (columns)` is modelled as `postgresql:include`, renamed with its columns, introspected and recreated on change. Corpus acceptance stays at 1 of 15. See [the INCLUDE record](../postgresql-adoption.md#pga-08-7--include).
-  - PGA-08-11-b done: `USING BTREE | HASH` parses at both positions; MariaDB models `HASH` as `mysql:using` (introspected, recreated on change, kept by renames), MySQL refuses it by name, and a short `UNIQUE … USING HASH` is refused because MariaDB drops it at the next `ALTER TABLE`. Corpus acceptance stays at 1 of 15. See [the index types record](../postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types).
+  - PGA-08-1: [ADR 0020](../adr/0020-postgresql-index-methods-and-materialized-views.md) decides index/view options, sliced into PGA-08-2 to -10; [record](../postgresql-adoption.md#pga-08-1--index-and-materialized-view-model-adr).
+  - PGA-08-2: core `DatabaseIndex.options` map, writers refuse unknown keys; [record](../postgresql-adoption.md#pga-08-2--core-index-field).
+  - PGA-08-3: built-in access methods as `postgresql:method`; [record](../postgresql-adoption.md#pga-08-3--index-access-methods).
+  - PGA-08-4: built-in operator classes (extension classes like `gin_trgm_ops` still block); [record](../postgresql-adoption.md#pga-08-4--operator-classes).
+  - PGA-08-7: `INCLUDE` as `postgresql:include`; [record](../postgresql-adoption.md#pga-08-7--include).
+  - PGA-08-11-b: MySQL/MariaDB `USING BTREE | HASH`, MariaDB `mysql:using`; [record](../postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types).
 - [x] Views: the remaining query forms from the corpus, `WITH`, and materialized views with `REFRESH` left to the user.
-  - PGA-08-11-e done: view queries accept non-recursive `WITH name [(columns)] AS (query)`, also in subqueries; CTE references are not tables and add no view dependency. Corpus acceptance stays at 1 of 15 (6.7%). See [the view WITH record](../postgresql-adoption.md#pga-08-11-e--view-with-queries).
-  - PGA-08-5 done: view queries accept parenthesized joins and compound operands, keeping only the parentheses structure needs. Corpus acceptance stays at 1 of 15. See [the parenthesized query record](../postgresql-adoption.md#pga-08-5--parenthesized-joins-and-compound-operands).
-  - PGA-08-6 done: view expressions accept scalar, `EXISTS`, `ARRAY(…)` and `IN` subqueries; DDL positions reject them, naming the position. Corpus acceptance stays at 1 of 15. See [the subquery record](../postgresql-adoption.md#pga-08-6--subqueries).
-  - PGA-08-9 done: `CREATE MATERIALIZED VIEW … [WITH [NO] DATA]` parses and models as a view with `postgresql:materialized`; other dialects refuse view options, and migrations refuse materialized views until PGA-08-10. Corpus acceptance stays at 1 of 15. See [the materialized view record](../postgresql-adoption.md#pga-08-9--materialized-views-syntax-and-model).
-  - PGA-08-10 done: migrations create, drop and recreate materialized views in dependency order with a cost warning, and the driver introspects them and detects drift; `REFRESH` stays the user's job. Corpus acceptance stays at 1 of 15. See [the materialized view migration record](../postgresql-adoption.md#pga-08-10--materialized-views-migrations-and-drift).
-  - PGA-08-11-c done: MySQL and MariaDB model `SQL SECURITY INVOKER` and `WITH [CASCADED | LOCAL] CHECK OPTION` as `mysql:sqlSecurity` and `mysql:checkOption`, introspected from `VIEWS` and replaced on change, which meets ADR 0020's second-consumer requirement. Corpus acceptance stays at 1 of 15. See [the view characteristics record](../postgresql-adoption.md#pga-08-11-c--mysql-and-mariadb-view-characteristics).
+  - PGA-08-11-e: non-recursive `WITH` in view queries; [record](../postgresql-adoption.md#pga-08-11-e--view-with-queries).
+  - PGA-08-5: parenthesized joins and compound operands; [record](../postgresql-adoption.md#pga-08-5--parenthesized-joins-and-compound-operands).
+  - PGA-08-6: scalar, `EXISTS`, `ARRAY(…)`, `IN` subqueries in views, rejected in DDL; [record](../postgresql-adoption.md#pga-08-6--subqueries).
+  - PGA-08-9: `CREATE MATERIALIZED VIEW` as `postgresql:materialized`; [record](../postgresql-adoption.md#pga-08-9--materialized-views-syntax-and-model).
+  - PGA-08-10: materialized view migrations and drift, `REFRESH` left to the user; [record](../postgresql-adoption.md#pga-08-10--materialized-views-migrations-and-drift).
+  - PGA-08-11-c: MySQL/MariaDB `mysql:sqlSecurity` and `mysql:checkOption`; [record](../postgresql-adoption.md#pga-08-11-c--mysql-and-mariadb-view-characteristics).
 
 **Acceptance:** each new form has native round-trip and migration tests. The corpus acceptance rate is recorded.
 
