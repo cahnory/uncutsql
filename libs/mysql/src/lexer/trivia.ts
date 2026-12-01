@@ -26,11 +26,11 @@ export interface MysqlTrivia {
 export const mysqlTrivia: MysqlTrivia = Object.freeze({
   rejected: Object.freeze([
     Object.freeze({
-      message: "version comments are not supported: MySQL executes their content",
+      message: "version comments are not supported: the server executes their content",
       prefix: "/*!",
     }),
     Object.freeze({
-      message: "optimizer hints are not supported: MySQL applies their content",
+      message: "optimizer hints are not supported: the server applies their content",
       prefix: "/*+",
     }),
   ]),

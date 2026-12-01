@@ -160,7 +160,7 @@ test("ORDER BY expr [ASC | DESC]; LIMIT n [OFFSET m], and LIMIT m, n as LIMIT n 
   assert.match(failure("SELECT a FROM t LIMIT -1"), /an integer/);
   assert.match(
     refusal({ ...offset, limit: undefined, offset: "5" } as unknown as Query),
-    /no OFFSET without LIMIT/,
+    /OFFSET is not supported without LIMIT/,
   );
 });
 

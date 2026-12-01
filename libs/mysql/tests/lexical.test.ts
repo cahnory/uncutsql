@@ -64,7 +64,7 @@ const rejects = <A>(codec: Codec<A, unknown>, source: string, message: string, o
 };
 
 const ansiQuotes =
-  "double-quoted text is a string in MySQL's default sql_mode and an identifier under ANSI_QUOTES; write '…' or `…`";
+  "double-quoted text is a string or an identifier depending on the server's sql_mode (ANSI_QUOTES); write '…' or `…`";
 const digitLeading = "quote identifiers that start with a digit";
 const nonBmp = "characters outside the Basic Multilingual Plane";
 
@@ -344,7 +344,7 @@ test("5--1 reads minus twice, not a comment", () => {
 
 test("every rejected operator is a committed error naming it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["||", "deprecated logical OR in MySQL: use OR, or CONCAT for strings"],
+    ["||", "logical OR (||) is not supported: use OR, or CONCAT for strings"],
     ["&&", "(&&)"],
     ["!", "(!)"],
     [":=", "(:=)"],

@@ -173,7 +173,10 @@ test("column keys, AUTO_INCREMENT and CHECK", () => {
 });
 
 test("inline REFERENCES is rejected with its message", () => {
-  assert.match(failure("CREATE TABLE c (p_id INT REFERENCES p (id))"), /ignores inline REFERENCES/);
+  assert.match(
+    failure("CREATE TABLE c (p_id INT REFERENCES p (id))"),
+    /inline REFERENCES is not supported/,
+  );
   assert.ok(
     failure("CREATE TABLE c (p_id INT NOT NULL REFERENCES p (id) ON DELETE CASCADE)").includes(
       inlineReferencesMessage,

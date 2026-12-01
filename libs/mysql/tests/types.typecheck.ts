@@ -3,8 +3,9 @@ import type { Codec } from "@uncutsql/codec";
 
 import type { TypeNameKey } from "../src/codecs/type-name.ts";
 import type { grammar, MysqlGrammarOverrides, MysqlTrivia } from "../src/index.ts";
-import { mysqlGrammar } from "../src/index.ts";
+import { mysqlGrammar, rejectingMember } from "../src/index.ts";
 import type {
+  CastType,
   ColumnAttribute,
   ColumnDefinition,
   CreateDatabase,
@@ -19,12 +20,17 @@ import type {
   DefaultAttribute,
   Expression,
   ExpressionDefault,
+  ExpressionKeyPart,
   KeyPart,
   LiteralDefault,
+  MysqlCastTypes,
   MysqlColumnAttributeMembers,
+  MysqlKeyPartMembers,
+  MysqlLexicon,
   MysqlStatementMembers,
   MysqlTableElementMembers,
   MysqlTableOptionMembers,
+  MysqlTypeNameMembers,
   NowDefault,
   Query,
   query,
@@ -102,3 +108,33 @@ assertType<
 >();
 // @ts-expect-error: a rejection needs its message.
 mysqlGrammar({ trivia: () => ({ rejected: [{ prefix: "/*X!" }] }) });
+
+// The data and member hooks: a derived grammar keeps every field's type, without casts.
+const derived = mysqlGrammar({
+  castTypes: ({ json, ...rest }) => (void json, { ...rest, float: "none" }),
+  keyParts: (base) => ({ ...base, Expression: rejectingMember(base.Expression, "refused") }),
+  lexicon: (base) => ({ keywords: base.keywords, reserved: new Set([...base.reserved, "X"]) }),
+  typeNames: (base) => ({ ...base, gadget: { _tag: "Rejected", message: "refused" } }),
+});
+assertType<Equal<typeof derived, typeof grammar>>();
+assertType<Equal<typeof derived.createIndex, Codec<CreateIndex>>>();
+assertType<Equal<typeof derived.createTable, Codec<CreateTable>>>();
+assertType<Equal<typeof derived.typeName, Codec<TypeName>>>();
+assertType<Equal<typeof derived.castType, Codec<CastType>>>();
+assertType<Equal<MysqlKeyPartMembers["Expression"], Codec<ExpressionKeyPart>>>();
+assertType<
+  Equal<NonNullable<MysqlGrammarOverrides["lexicon"]>, (base: MysqlLexicon) => MysqlLexicon>
+>();
+assertType<
+  Equal<
+    NonNullable<MysqlGrammarOverrides["typeNames"]>,
+    (base: MysqlTypeNameMembers) => MysqlTypeNameMembers
+  >
+>();
+assertType<
+  Equal<NonNullable<MysqlGrammarOverrides["castTypes"]>, (base: MysqlCastTypes) => MysqlCastTypes>
+>();
+// @ts-expect-error: a type-name member reads as a canonical type name.
+mysqlGrammar({ typeNames: (base) => ({ ...base, gadget: { _tag: "Type", name: "gadget" } }) });
+// @ts-expect-error: cast parameters are a closed list.
+mysqlGrammar({ castTypes: (base) => ({ ...base, float: "length2" }) });

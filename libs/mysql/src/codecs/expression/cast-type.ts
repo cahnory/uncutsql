@@ -45,11 +45,15 @@ export interface CastType {
 /** What follows a cast type's name. */
 export type CastParameters = "fsp" | "integer" | "length" | "none" | "precision" | "precisionScale";
 
-/** The cast-type member record: the parameters of each name. */
-export type MysqlCastTypes = { readonly [Name in CastTypeName]: CastParameters };
+/** The cast-type member record: the parameters of each name. A name that is not a key is refused. */
+export type MysqlCastTypes = { readonly [Name in CastTypeName]?: CastParameters };
+
+/** A frozen copy of `castTypes`, so later changes to it have no effect. */
+export const copyCastTypes = (castTypes: MysqlCastTypes): MysqlCastTypes =>
+  Object.freeze({ ...castTypes });
 
 /** MySQL 8.4's cast types. `integer` is the optional `INTEGER` (or `INT`) word of `SIGNED`. */
-export const mysqlCastTypes = (): MysqlCastTypes => ({
+export const mysqlCastTypes = (): Record<CastTypeName, CastParameters> => ({
   binary: "length",
   char: "length",
   date: "none",
@@ -103,20 +107,24 @@ export const castTypeRule = (
 ): Codec<CastType> => {
   const { integer, keyword, tokenStart } = syntax;
   const integerWords = [keyword("INTEGER"), keyword("INT")];
-  const names = Object.keys(castTypes) as CastTypeName[];
-  const words = names.map((name) => [keyword(name.toUpperCase()), name] as const);
+  const entries = (
+    Object.entries(castTypes) as [CastTypeName, CastParameters | undefined][]
+  ).filter((entry): entry is [CastTypeName, CastParameters] => entry[1] !== undefined);
+  const names = entries.map(([name]) => name);
+  const words = entries.map(
+    ([name, parameters]) => [keyword(name.toUpperCase()), name, parameters] as const,
+  );
   const expected = `cast type (${names.map((name) => name.toUpperCase()).join(", ")})`;
   return located(
     "CastType",
     make<CastType>({
       decode: (cursor) =>
         Effect.gen(function* () {
-          for (const [word, name] of words) {
+          for (const [word, name, parameters] of words) {
             const found = yield* attempt(word, cursor);
             if (found === undefined) {
               continue;
             }
-            const parameters = castTypes[name];
             if (parameters === "integer") {
               for (const integerWord of integerWords) {
                 const suffix = yield* attempt(integerWord, found.next);
@@ -150,10 +158,14 @@ export const castTypeRule = (
       encode: (value) =>
         Effect.gen(function* () {
           const name = value?.name;
-          if (typeof name !== "string" || !Object.hasOwn(castTypes, name)) {
+          const parameters =
+            typeof name === "string" && Object.hasOwn(castTypes, name)
+              ? castTypes[name]
+              : undefined;
+          if (parameters === undefined) {
             return yield* encodeError(`Unknown cast type: ${String(name)}`);
           }
-          const allowed = ["name", ...parameterKeys[castTypes[name]]];
+          const allowed = ["name", ...parameterKeys[parameters]];
           const extra = Object.keys(value).find((key) => !allowed.includes(key));
           if (extra !== undefined) {
             return yield* encodeError(`Cast type ${name} has no ${extra}`);

@@ -413,7 +413,7 @@ test("out-of-scope forms are committed errors naming them", () => {
     ["@x + 1", "user (@) and system (@@) variables are not supported"],
     ["a = @@sql_mode", "user (@) and system (@@) variables are not supported"],
     ["a = ?", "parameters (?) are not supported"],
-    ["a || b", "deprecated logical OR"],
+    ["a || b", "logical OR (||) is not supported"],
     ["!a", "logical NOT (!) is not supported"],
     ['a = "x"', "double-quoted text"],
   ] as const) {

@@ -9,12 +9,13 @@ import { rejectedOperatorAt } from "./operators.ts";
 import { skipMysqlTrivia } from "./trivia.ts";
 
 export const ansiQuotesMessage =
-  "double-quoted text is a string in MySQL's default sql_mode and an identifier under ANSI_QUOTES; write '…' or `…`";
+  "double-quoted text is a string or an identifier depending on the server's sql_mode (ANSI_QUOTES); write '…' or `…`";
 export const variableMessage = "user (@) and system (@@) variables are not supported";
 export const nationalStringMessage = "national string literals (N'…') are not supported";
 export const introducerMessage = "charset introducers (_charset'…') are not supported";
 export const adjacentStringMessage = "adjacent string literals are not supported";
-export const dollarNameMessage = "names that start with $ are deprecated in MySQL 8.4: quote them";
+export const dollarNameMessage =
+  "names that start with $ are not supported unquoted in the subset: quote them";
 export const supplementaryCharacterMessage =
   "characters outside the Basic Multilingual Plane are not allowed in names";
 

@@ -14,10 +14,14 @@ import type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-a
 import { createTableRule } from "./codecs/create-table/create-table.ts";
 import {
   keyPartList,
+  mysqlKeyPartMembers,
   mysqlTableElementMembers,
   tableElementRule,
 } from "./codecs/create-table/table-elements.ts";
-import type { MysqlTableElementMembers } from "./codecs/create-table/table-elements.ts";
+import type {
+  MysqlKeyPartMembers,
+  MysqlTableElementMembers,
+} from "./codecs/create-table/table-elements.ts";
 import { mysqlTableOptionMembers, tableOptionRule } from "./codecs/create-table/table-options.ts";
 import type { MysqlTableOptionMembers } from "./codecs/create-table/table-options.ts";
 import type {
@@ -29,8 +33,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import { castTypeRule, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
-import type { CastType } from "./codecs/expression/cast-type.ts";
+import { castTypeRule, copyCastTypes, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
+import type { CastType, MysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import { mysqlExpressionMembers, rejectedSubqueries } from "./codecs/expression/mysql-members.ts";
@@ -41,8 +45,12 @@ import type { Query } from "./codecs/query/types.ts";
 import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { mysqlSyntax } from "./codecs/syntax.ts";
-import { typeName as typeNameRule } from "./codecs/type-name.ts";
-import type { TypeName } from "./codecs/type-name.ts";
+import {
+  copyTypeNameMembers,
+  mysqlTypeNameMembers,
+  typeName as typeNameRule,
+} from "./codecs/type-name.ts";
+import type { MysqlTypeNameMembers, TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, mysqlLexicon } from "./lexer/lexicon.ts";
 import type { MysqlLexicon } from "./lexer/lexicon.ts";
 import { copyTrivia, mysqlTrivia } from "./lexer/trivia.ts";
@@ -102,10 +110,30 @@ export interface MysqlGrammar {
  */
 export interface MysqlGrammarOverrides {
   /**
+   * The cast types of `CAST(expr AS type)`, with their parameters. A name left out is refused by
+   * every `CAST`: in expressions, CHECK, defaults, generated columns, key parts and views.
+   */
+  readonly castTypes?: (base: MysqlCastTypes) => MysqlCastTypes;
+  /**
+   * The key-part forms (`Column`, `Expression`), read by every PRIMARY KEY, UNIQUE, INDEX and
+   * CREATE INDEX. `base` holds the grammar's own members; `rejectingMember` refuses a form.
+   */
+  readonly keyParts?: (base: MysqlKeyPartMembers) => MysqlKeyPartMembers;
+  /**
+   * The keywords and reserved words. The result is folded to upper case and copied; every name
+   * of the grammar reads and writes it.
+   */
+  readonly lexicon?: (base: MysqlLexicon) => MysqlLexicon;
+  /**
    * The comment rules. Every token, the expression, the statement dispatch and the schema
    * document read the returned trivia.
    */
   readonly trivia?: (base: MysqlTrivia) => MysqlTrivia;
+  /**
+   * The type names of column definitions, by lower-case first word: a canonical type or a
+   * committed rejection. A word left out is not a type name.
+   */
+  readonly typeNames?: (base: MysqlTypeNameMembers) => MysqlTypeNameMembers;
 }
 
 /** The factories an assembly calls. Internal: tests instrument them; hooks are overrides. */
@@ -130,8 +158,10 @@ export const mysqlGrammarRules: MysqlGrammarRules = Object.freeze({
 /**
  * Assembles a grammar from its factories and hooks: the composition root of the dialect. It
  * builds the tokens from the trivia (MySQL's, or the `trivia` hook's), then copies the lexicon,
- * builds the names, the type name and the cast type once, then the expression. Every factory
- * receives the assembly's tokens. Member records are plain frozen records built here. The
+ * the type names and the cast types (each MySQL's or its hook's), builds the names, the type name
+ * and the cast type once, then the expression. The key-part list is built once from the key-part
+ * members and read by table elements and CREATE INDEX. Every factory receives the assembly's
+ * tokens. Member records are plain frozen records built here. The
  * expression's self-reference is tied once with `lazy`; decoding and encoding build nothing.
  */
 export const assembleMysqlGrammar = (
@@ -140,10 +170,16 @@ export const assembleMysqlGrammar = (
 ): MysqlGrammar => {
   const tokens = mysqlTokens(copyTrivia(overrides.trivia?.(mysqlTrivia) ?? mysqlTrivia));
   const syntax = mysqlSyntax(tokens);
-  const lexicon = copyLexicon(mysqlLexicon);
+  const lexicon = copyLexicon(overrides.lexicon?.(mysqlLexicon) ?? mysqlLexicon);
   const names = rules.mysqlNames(lexicon, tokens);
-  const type = rules.typeName(syntax);
-  const castType = rules.castType(Object.freeze(mysqlCastTypes()), syntax);
+  const baseTypeNames = Object.freeze(mysqlTypeNameMembers());
+  const typeNames = copyTypeNameMembers(overrides.typeNames?.(baseTypeNames) ?? baseTypeNames);
+  const type = rules.typeName(typeNames, syntax);
+  const baseCastTypes = Object.freeze(mysqlCastTypes());
+  const castType = rules.castType(
+    copyCastTypes(overrides.castTypes?.(baseCastTypes) ?? baseCastTypes),
+    syntax,
+  );
   const expression: Codec<Expression> = lazy(() => family.expression);
   // No subquery in the subset: the record rejects them, and a later task ties a query knot here.
   const subqueries = Object.freeze(rejectedSubqueries(syntax));
@@ -158,7 +194,10 @@ export const assembleMysqlGrammar = (
   const columnAttributes = Object.freeze(mysqlColumnAttributeMembers(elementLexical));
   const columnAttribute = columnAttributeRule(columnAttributes, names, syntax);
   const columnDefinition = columnDefinitionRule({ columnAttribute, names, syntax, typeName: type });
-  const tableElements = Object.freeze(mysqlTableElementMembers(elementLexical));
+  const baseKeyParts = Object.freeze(mysqlKeyPartMembers(elementLexical));
+  const keyPartMembers = Object.freeze({ ...(overrides.keyParts?.(baseKeyParts) ?? baseKeyParts) });
+  const keyParts = keyPartList(keyPartMembers, syntax);
+  const tableElements = Object.freeze(mysqlTableElementMembers(elementLexical, keyParts));
   const tableElement = tableElementRule(tableElements, columnDefinition, names, syntax);
   const tableOptions = Object.freeze(mysqlTableOptionMembers(syntax));
   const tableOption = tableOptionRule(tableOptions, syntax);
@@ -169,7 +208,7 @@ export const assembleMysqlGrammar = (
     syntax,
   });
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
-  const createIndex = createIndexRule({ keyParts: keyPartList(elementLexical), names, syntax });
+  const createIndex = createIndexRule({ keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });

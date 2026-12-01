@@ -21,7 +21,9 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 3. DIA-11-4, per-assembly trivia and tokens in `libs/mysql`: `mysqlGrammar({ trivia })`
       builds every token from the hook's comment rules
       ([MySQL notes](../mysql/DEVELOPMENT.md#grammar-hooks)).
-- [ ] 4. Grammar hooks in `libs/mysql`.
+- [x] 4. DIA-11-5, grammar hooks in `libs/mysql`: `mysqlGrammar` takes `lexicon`, `typeNames`,
+      `castTypes` and `keyParts`, and its grammar messages name the server, not MySQL
+      ([MySQL notes](../mysql/DEVELOPMENT.md#grammar-hooks)).
 - [ ] 5. MariaDB grammar.
 - [ ] 6. Model.
 - [ ] 7. Lowering and the `dialect` record.

@@ -1401,3 +1401,33 @@ Inside a multi-word phrase (`IF /*X!*/ NOT EXISTS`), a failure is uncommitted by
 | `libs/mariadb` | 55,392 |                   — | 55,889 | +497 (+0.9 %)   | 31,801 |     0.87 s |
 
 The source changes account for +501 instantiations, and the new tests and compile-only checks for +564. The `libs/mariadb` figure rises through its test imports of `@uncutsql/mysql`. No "excessively deep" or "possibly infinite" error was reported.
+
+### DIA-11-5: grammar hooks and neutral messages
+
+**Files.** `libs/mysql/src/grammar.ts` (the `lexicon`, `typeNames`, `castTypes` and `keyParts` hooks), `src/codecs/type-name.ts` (the type-name member record), `src/codecs/expression/cast-type.ts` (optional cast-type keys), `src/codecs/create-table/table-elements.ts` (the key-part members and `rejectingMember`), the reworded messages under `src/lexer` and `src/codecs`, `src/index.ts` (additions only), and `tests/grammar-hooks.test.ts`. The hook shapes, internal signature changes and the before/after message table are in [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#grammar-hooks).
+
+**Hooks kept.** The amendment keeps all four. `lexicon` serves row 4 (P4), `typeNames` rows 8 and 9 (P6), `castTypes` row 11 (P7: without `json`, `real` and `year`, and a bare `float`), and `keyParts` row 17 (no probe; M14). Each hook is plain data or a member record, never a flag.
+
+**Shape.**
+
+- The type names became a record keyed by first word, with `Type` members (the canonical name) and `Rejected` members (a committed message). The 24 out-of-scope words became `Rejected` members.
+- A form that reads as a name absent from the record is a committed error, so decoding and encoding agree: `FLOAT(30)` reads as `double`, and `CHAR VARYING` as `varchar`.
+- One key-part list is built from the `keyParts` result and is shared by table elements and `CREATE INDEX`.
+
+**Propagation test.** There is one neutral derivation per hook: a reserved `WIDGET`, type names without `json` plus a rejected `gadget`, cast types without `json` and with a bare `FLOAT`, and key parts whose `Expression` member is `rejectingMember(…)`. 28 sources reach the hooks through these fields:
+
+- `createTable`: elements, `CHECK`, `DEFAULT`, generated columns;
+- `createIndex`, `createView`, `expression`, `castType`, `typeName`, `columnDefinition`, `tableElement`, `identifier` and the `schema` document.
+
+Each source is refused by its derivation and read by the default grammar and by an underived `mysqlGrammar()`. Rejections are committed at the word or the key part's `(`, and each derived grammar refuses to encode what it refuses to read. `captureIsolation` and `assertIndependent` cover the four derived grammars, one grammar with all four hooks, the default grammar and a plain one.
+
+**Commands.** `pnpm --filter @uncutsql/mysql --filter @uncutsql/mysql-driver --filter @uncutsql/mariadb run check:test`: 584 (575 plus 9 new), 98 and 34 tests pass. `tsc --noEmit` passes in `libs/mysql-driver` and `libs/mariadb`. `node scripts/check-codegen-boundaries.ts` passes, and `libs/mysql` contains no `mariadb`.
+
+**Type cost.** The command is the one of DIA-10-2, run from each package; check times are single runs.
+
+| Project        | Before |  After | Change          |  Types | Check time |
+| -------------- | -----: | -----: | --------------- | -----: | ---------: |
+| `libs/mysql`   | 70,391 | 72,534 | +2,143 (+3.0 %) | 47,301 |     0.92 s |
+| `libs/mariadb` | 55,889 | 57,290 | +1,401 (+2.5 %) | 32,372 |     0.75 s |
+
+The figures include the new test file and the compile-only checks of the derived grammar. The `libs/mariadb` figure rises through its test imports of `@uncutsql/mysql`. No "excessively deep" or "possibly infinite" error was reported.

@@ -99,7 +99,7 @@ export const queryRule = ({ expression, names, syntax }: QueryRules): Codec<Quer
             parts.push(`ORDER BY ${terms.join(", ")}`);
           }
           if (query.offset !== undefined && query.limit === undefined) {
-            return yield* encodeError("MySQL has no OFFSET without LIMIT");
+            return yield* encodeError("OFFSET is not supported without LIMIT");
           }
           if (query.limit !== undefined) {
             parts.push(`LIMIT ${yield* rowCount.encode(query.limit)}`);

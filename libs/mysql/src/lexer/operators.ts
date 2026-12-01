@@ -22,8 +22,8 @@ export const operators: readonly string[] = Object.freeze([
 
 /** Operators that MySQL reads but the subset rejects, each with the message of its committed error. */
 export const rejectedOperators: ReadonlyMap<string, string> = new Map([
-  ["||", "deprecated logical OR in MySQL: use OR, or CONCAT for strings"],
-  ["&&", "deprecated logical AND (&&) in MySQL: use AND"],
+  ["||", "logical OR (||) is not supported: use OR, or CONCAT for strings"],
+  ["&&", "logical AND (&&) is not supported: use AND"],
   ["!", "logical NOT (!) is not supported: use NOT"],
   [":=", "assignment (:=) is not supported"],
   ["->>", "JSON operator ->> is not supported"],

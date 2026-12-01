@@ -58,7 +58,7 @@ export interface MysqlColumnAttributeMembers {
 
 /** The committed error of an inline `REFERENCES`, which MySQL 8.4 parses and ignores. */
 export const inlineReferencesMessage =
-  "MySQL 8.4 parses and ignores inline REFERENCES; use a FOREIGN KEY table constraint";
+  "inline REFERENCES is not supported (servers ignore or apply it differently): use a FOREIGN KEY table constraint";
 
 /** `[NOT] ENFORCED`, after any CHECK. */
 export const rejectedEnforcement = ({ keyword, phrase }: MysqlSyntax): readonly RejectedForm[] => [

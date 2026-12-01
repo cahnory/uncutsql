@@ -12,8 +12,8 @@ const skip = (source: string, offset = 0) => skipMysqlTrivia(source, offset);
 const decodeTrivia = (source: string, offset = 0) =>
   Effect.runSync(Effect.result(trivia.decode({ offset, source })));
 
-const versionMessage = "version comments are not supported: MySQL executes their content";
-const hintMessage = "optimizer hints are not supported: MySQL applies their content";
+const versionMessage = "version comments are not supported: the server executes their content";
+const hintMessage = "optimizer hints are not supported: the server applies their content";
 
 test("space, tab, line feed, carriage return, vertical tab and form feed are whitespace", () => {
   for (const char of [" ", "\t", "\n", "\r", "\v", "\f"]) {
@@ -120,7 +120,7 @@ test("a version comment fails with a committed ParseError at its opening /*!", (
   assert.equal(result.failure.committed, true);
   assert.equal(result.failure.offset, 9);
   assert.deepEqual(result.failure.expected, [versionMessage]);
-  assert.match(result.failure.message, /version comments are not supported: MySQL executes/);
+  assert.match(result.failure.message, /version comments are not supported: the server executes/);
 });
 
 test("a version comment without a version number is rejected with the same message", () => {

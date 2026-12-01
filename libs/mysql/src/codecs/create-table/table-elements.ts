@@ -25,6 +25,8 @@ import type { ElementLexical } from "./column-attributes.ts";
 import type {
   CheckElement,
   ColumnDefinition,
+  ColumnKeyPart,
+  ExpressionKeyPart,
   ForeignKeyElement,
   IndexElement,
   KeyOrder,
@@ -131,31 +133,93 @@ const encodeAction = (action: ReferentialAction | undefined, clause: string) =>
       ? Effect.succeed(` ${clause} ${action}`)
       : encodeError(`Unknown referential action ${String(action)}`);
 
-/** `column [(length)] [ASC | DESC]` or `(expr) [ASC | DESC]`. */
-const keyPart = ({ expression, names, syntax }: ElementLexical): Codec<KeyPart> => {
+/**
+ * The key-part forms before `[ASC | DESC]`, tried in record order. Each member reads from the
+ * start of the key part's first token; the key part reads and writes the order.
+ */
+export interface MysqlKeyPartMembers {
+  /** `column [(length)]`. */
+  readonly Column: Codec<ColumnKeyPart>;
+  /** `(expr)`: a functional key part. */
+  readonly Expression: Codec<ExpressionKeyPart>;
+}
+
+/** Builds MySQL's key-part forms: a column with an optional prefix length, or `(expr)`. */
+export const mysqlKeyPartMembers = ({
+  expression,
+  names,
+  syntax,
+}: ElementLexical): MysqlKeyPartMembers => {
   const { closeParen, integer, openParen } = syntax;
-  const words = elementWords(syntax);
-  return make<KeyPart>({
-    decode: (cursor) =>
-      Effect.gen(function* () {
-        const state = reader(cursor);
-        let part: KeyPart;
-        if ((yield* take(state, openParen)) !== undefined) {
-          const value = yield* need(state, expression);
-          yield* need(state, closeParen);
-          part = { expression: value };
-        } else {
+  return {
+    Column: make<ColumnKeyPart>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
           const column = (yield* take(state, names.identifier))?.value;
           if (column === undefined) {
             return yield* Effect.fail(parseError(cursor, "key part"));
           }
           if ((yield* take(state, openParen)) === undefined) {
-            part = { column };
-          } else {
-            const length = yield* need(state, integer);
-            yield* need(state, closeParen);
-            part = { column, length };
+            return finish(state, { column });
           }
+          const length = yield* need(state, integer);
+          yield* need(state, closeParen);
+          return finish(state, { column, length });
+        }),
+      encode: (part) =>
+        Effect.gen(function* () {
+          const text = yield* names.identifier.encode(part.column);
+          return part.length === undefined
+            ? text
+            : `${text}(${yield* integer.encode(part.length)})`;
+        }),
+    }),
+    Expression: make<ExpressionKeyPart>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, openParen)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "key part"));
+          }
+          const value = yield* need(state, expression);
+          yield* need(state, closeParen);
+          return finish(state, { expression: value });
+        }),
+      encode: (part) => Effect.map(expression.encode(part.expression), (text) => `(${text})`),
+    }),
+  };
+};
+
+/**
+ * A member that reads what `member` reads and refuses it: a committed error with `message` at the
+ * cursor it is given. Writing it fails with `message`.
+ */
+export const rejectingMember = <A>(member: Codec<A>, message: string): Codec<A> =>
+  make<A>({
+    decode: (cursor) =>
+      Effect.flatMap(member.decode(cursor), () => Effect.fail(parseError(cursor, message, true))),
+    encode: () => encodeError(message),
+  });
+
+/** `column [(length)] [ASC | DESC]` or `(expr) [ASC | DESC]`, through the key-part members. */
+const keyPart = (members: MysqlKeyPartMembers, syntax: MysqlSyntax): Codec<KeyPart> => {
+  const { tokenStart } = syntax;
+  const words = elementWords(syntax);
+  const forms: readonly Codec<KeyPart>[] = Object.values(members);
+  return make<KeyPart>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(yield* tokenStart(cursor));
+        let part: KeyPart | undefined;
+        for (const form of forms) {
+          part = (yield* take(state, form))?.value;
+          if (part !== undefined) {
+            break;
+          }
+        }
+        if (part === undefined) {
+          return yield* Effect.fail(parseError(cursor, "key part"));
         }
         const order: KeyOrder | undefined =
           (yield* take(state, words.asc)) !== undefined
@@ -170,15 +234,10 @@ const keyPart = ({ expression, names, syntax }: ElementLexical): Codec<KeyPart> 
         if (typeof part !== "object" || part === null) {
           return yield* encodeError("A key part is an object");
         }
-        let text: string;
-        if ("expression" in part) {
-          text = `(${yield* expression.encode(part.expression)})`;
-        } else {
-          text = yield* names.identifier.encode(part.column);
-          if (part.length !== undefined) {
-            text += `(${yield* integer.encode(part.length)})`;
-          }
-        }
+        const text =
+          "expression" in part
+            ? yield* members.Expression.encode(part)
+            : yield* members.Column.encode(part);
         if (part.order === undefined) {
           return text;
         }
@@ -189,10 +248,13 @@ const keyPart = ({ expression, names, syntax }: ElementLexical): Codec<KeyPart> 
   });
 };
 
-/** `( key_part [, …] )`, at least one. */
-export const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> => {
-  const { closeParen, comma, openParen } = lexical.syntax;
-  const part = keyPart(lexical);
+/** `( key_part [, …] )`, at least one, read through the key-part members. */
+export const keyPartList = (
+  members: MysqlKeyPartMembers,
+  syntax: MysqlSyntax,
+): Codec<readonly KeyPart[]> => {
+  const { closeParen, comma, openParen } = syntax;
+  const part = keyPart(members, syntax);
   return make<readonly KeyPart[]>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -216,10 +278,13 @@ export const keyPartList = (lexical: ElementLexical): Codec<readonly KeyPart[]> 
 };
 
 /**
- * Builds the MySQL table constraint and index forms: CHECK and functional key parts read the
- * full expression. Forms are tried in record order.
+ * Builds the MySQL table constraint and index forms over the assembly's key-part list: CHECK reads
+ * the full expression. Forms are tried in record order.
  */
-export const mysqlTableElementMembers = (lexical: ElementLexical): MysqlTableElementMembers => {
+export const mysqlTableElementMembers = (
+  lexical: ElementLexical,
+  keyParts: Codec<readonly KeyPart[]>,
+): MysqlTableElementMembers => {
   const { expression, names, syntax } = lexical;
   const { decodeTableName, nameList, openParen, rejectAt, rejectForms } = syntax;
   const words = elementWords(syntax);
@@ -229,7 +294,6 @@ export const mysqlTableElementMembers = (lexical: ElementLexical): MysqlTableEle
     outOfScope(words.match, "MATCH (InnoDB ignores it)"),
   ];
   const decodeAction = actionDecoder(syntax);
-  const keyParts = keyPartList(lexical);
   const columns = nameList(names);
   const optionalName = (value: string | undefined) =>
     value === undefined

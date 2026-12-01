@@ -113,19 +113,37 @@ const required: Partial<Record<TypeNameKey, Parameter>> = {
   varchar: "length",
 };
 
-/** Spellings that need no further word. */
-const singleWords: Readonly<Record<string, TypeNameKey>> = {
+/**
+ * One first word of a type name: the canonical type it reads as, or a committed rejection with
+ * its message.
+ */
+export type TypeNameMember =
+  | { readonly _tag: "Rejected"; readonly message: string }
+  | { readonly _tag: "Type"; readonly name: TypeNameKey };
+
+/**
+ * The type-name member record: each lower-case first word with its member. A word that is not a
+ * key is not a type name. The parameters a type reads follow from its canonical name.
+ */
+export type MysqlTypeNameMembers = Readonly<Record<string, TypeNameMember>>;
+
+/** The first word of each spelling, with its canonical name. */
+const spellings: Readonly<Record<string, TypeNameKey>> = {
   bigint: "bigint",
   binary: "binary",
   blob: "blob",
   bool: "boolean",
   boolean: "boolean",
+  char: "char",
+  character: "char",
   date: "date",
   datetime: "datetime",
   dec: "decimal",
   decimal: "decimal",
+  double: "double",
   enum: "enum",
   fixed: "decimal",
+  float: "float",
   int: "int",
   integer: "int",
   json: "json",
@@ -181,6 +199,36 @@ const outOfScope: Readonly<Record<string, string>> = {
   varcharacter: "VARCHARACTER is not supported: write VARCHAR",
 };
 
+/** MySQL 8.4's type names: a fresh record, its spellings then its rejected first words. */
+export const mysqlTypeNameMembers = (): Record<string, TypeNameMember> => ({
+  ...Object.fromEntries(
+    Object.entries(spellings).map(([word, name]) => [word, { _tag: "Type" as const, name }]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(outOfScope).map(([word, message]) => [
+      word,
+      { _tag: "Rejected" as const, message },
+    ]),
+  ),
+});
+
+/** A frozen copy of `members` with lower-case keys, so later changes to it have no effect. */
+export const copyTypeNameMembers = (members: MysqlTypeNameMembers): MysqlTypeNameMembers =>
+  Object.freeze(
+    Object.fromEntries(
+      Object.entries(members).map(([word, member]) => [
+        word.toLowerCase(),
+        Object.freeze(
+          member._tag === "Type"
+            ? { _tag: member._tag, name: member.name }
+            : { _tag: member._tag, message: member.message },
+        ),
+      ]),
+    ),
+  );
+
+const defaultTypeNameMembers = copyTypeNameMembers(mysqlTypeNameMembers());
+
 export const displayWidthMessage = (name: string): string =>
   `integer display widths are deprecated: write ${name.toUpperCase()} without (n)`;
 export const zerofillMessage = "ZEROFILL is deprecated: format numbers in queries";
@@ -219,14 +267,23 @@ type Base = Omit<TypeName, "charset" | "collation">;
 const charsetWord = /^[A-Za-z0-9_]+$/;
 
 const invalid = (message: string) =>
-  Effect.fail(new EncodeError({ message: `Invalid MySQL type name: ${message}` }));
+  Effect.fail(new EncodeError({ message: `Invalid type name: ${message}` }));
 
 /**
- * Builds the type-name codec of ADR 0009 Decision 4 over a syntax record (MySQL's by default): a
- * closed list of spellings, their parameters, `[UN]SIGNED` and `[CHARACTER SET …] [COLLATE …]`.
- * Formatting writes the canonical name in upper case and drops `SIGNED`.
+ * Builds the type-name codec of ADR 0009 Decision 4 over a type-name member record and a syntax
+ * record (MySQL's by default): the record's spellings, their parameters, `[UN]SIGNED` and
+ * `[CHARACTER SET …] [COLLATE …]`. Formatting writes the canonical name in upper case and drops
+ * `SIGNED`. Only the canonical names of the record's `Type` members are read and written: a form
+ * that reads as another name (`FLOAT(30)` as `double`, `CHAR VARYING` as `varchar`) is a committed
+ * error when the record has no member of that name.
  */
-export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> => {
+export const typeName = (
+  members: MysqlTypeNameMembers = defaultTypeNameMembers,
+  syntax: MysqlSyntax = defaultSyntax,
+): Codec<TypeName> => {
+  const supported: ReadonlySet<TypeNameKey> = new Set(
+    Object.values(members).flatMap((member) => (member._tag === "Type" ? [member.name] : [])),
+  );
   const {
     charsetName,
     closeParen,
@@ -391,10 +448,30 @@ export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> =
     cursor: Cursor,
   ): Effect.Effect<Read<Base>, ParseError> =>
     Effect.gen(function* () {
-      if (Object.hasOwn(outOfScope, first)) {
-        return yield* Effect.fail(parseError(start, outOfScope[first]!, true));
+      const member = Object.hasOwn(members, first) ? members[first] : undefined;
+      if (member === undefined) {
+        return yield* Effect.fail(parseError(start, "type name"));
       }
-      if (first === "float") {
+      if (member._tag === "Rejected") {
+        return yield* Effect.fail(parseError(start, member.message, true));
+      }
+      const base = yield* decodeMember(first, member.name, cursor, start);
+      return supported.has(base.value.name)
+        ? base
+        : yield* Effect.fail(
+            parseError(start, `${base.value.name.toUpperCase()} is not supported`, true),
+          );
+    });
+
+  /** The type after a first word that reads as `canonical`. */
+  const decodeMember = (
+    first: string,
+    canonical: TypeNameKey,
+    cursor: Cursor,
+    start: Cursor,
+  ): Effect.Effect<Read<Base>, ParseError> =>
+    Effect.gen(function* () {
+      if (canonical === "float") {
         const precision = yield* decodeSingle(cursor, floatScaleMessage("float"));
         const p = precision.value;
         if (p !== undefined && p > 53) {
@@ -406,14 +483,14 @@ export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> =
         const sign = yield* decodeSign(precision.next, "float");
         return read({ name }, sign.next);
       }
-      if (first === "double" || first === "real") {
+      if (canonical === "double") {
         const precision = first === "double" ? yield* attempt(precisionKeyword, cursor) : undefined;
         const after = precision?.next ?? cursor;
         yield* noParameters(after, floatScaleMessage(first));
         const sign = yield* decodeSign(after, "double");
         return read({ name: "double" }, sign.next);
       }
-      if (first === "char" || first === "character") {
+      if (canonical === "char") {
         const varying = yield* attempt(varyingKeyword, cursor);
         const name = varying === undefined ? "char" : "varchar";
         const length = yield* decodeSingle(varying?.next ?? cursor, `${name} length (n)`);
@@ -425,10 +502,7 @@ export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> =
           length.next,
         );
       }
-      const name = Object.hasOwn(singleWords, first) ? singleWords[first] : undefined;
-      if (name === undefined) {
-        return yield* Effect.fail(parseError(start, "type name"));
-      }
+      const name = canonical;
       if (integerNames.has(name)) {
         yield* noParameters(cursor, displayWidthMessage(name));
         const sign = yield* decodeSign(cursor, name);
@@ -512,7 +586,7 @@ export const typeName = (syntax: MysqlSyntax = defaultSyntax): Codec<TypeName> =
         return yield* invalid("expected an object");
       }
       const { name } = value;
-      if (!(typeNames as readonly unknown[]).includes(name)) {
+      if (!(supported as ReadonlySet<unknown>).has(name)) {
         return yield* invalid(`unknown name ${String(name)}`);
       }
       const allowed: readonly string[] = [...typeParameters(name), "charset", "collation", "name"];

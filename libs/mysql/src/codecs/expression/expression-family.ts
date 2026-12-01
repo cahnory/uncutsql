@@ -104,7 +104,7 @@ export const expressionFamily = <Self extends ExpressionNode>(
                 return yield* Effect.fail(
                   parseError(
                     step.operatorStart,
-                    "parentheses (MySQL does not apply this operator to the expression before it)",
+                    "parentheses (the server does not apply this operator to the expression before it)",
                     true,
                   ),
                 );

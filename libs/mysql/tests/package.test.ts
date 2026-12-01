@@ -78,6 +78,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "physicalTable",
     "primaryKeyName",
     "query",
+    "rejectingMember",
     "renamedConstraintName",
     "resolveSemanticSchema",
     "schema",

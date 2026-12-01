@@ -23,7 +23,7 @@ export interface ResultColumnRules {
  * name without an alias.
  */
 const unaliased = unsupported(
-  "an expression column without AS alias (MySQL names it after its source text)",
+  "an expression column without AS alias (the server names it after its source text)",
 );
 
 /**
@@ -124,7 +124,7 @@ export const resultColumnRule = ({
               return column.expression?._tag === "ColumnReference"
                 ? value
                 : yield* encodeError(
-                    "An expression column needs an alias: MySQL names it after its source text",
+                    "An expression column needs an alias: the server names it after its source text",
                   );
             }
             default:

@@ -143,6 +143,9 @@ Family hooks follow the slices of [ADR 0012](../../docs/adr-0012-mariadb-target.
 
 - [x] 3. DIA-11-4, per-assembly trivia and tokens: the `trivia` hook of `mysqlGrammar`, below
       ([record](../../docs/dialects-poc.md#dia-11-4-per-assembly-trivia-and-tokens)).
+- [x] 4. DIA-11-5, the `lexicon`, `typeNames`, `castTypes` and `keyParts` hooks, and
+      server-neutral grammar messages, below
+      ([record](../../docs/dialects-poc.md#dia-11-5-grammar-hooks-and-neutral-messages)).
 
 ## Grammar hooks
 
@@ -156,6 +159,35 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   in order before the other rules. `#`, `-- `, non-nesting block comments and the unterminated
   block-comment error are fixed. `mysqlTrivia` rejects `/*!` and `/*+`. The result is copied
   and frozen when the grammar is built; an empty prefix throws a `TypeError`.
+- `lexicon: (base: MysqlLexicon) => MysqlLexicon`. `base` is the frozen `mysqlLexicon`. The
+  result is folded to upper case and copied; every name of the grammar (`mysqlNames`) and the
+  expression members read the copy, and `grammar.lexicon` is its frozen copy.
+- `typeNames: (base: MysqlTypeNameMembers) => MysqlTypeNameMembers`. The record maps each
+  lower-case first word to `{ _tag: "Type", name }` (the canonical `TypeNameKey` it reads as)
+  or `{ _tag: "Rejected", message }` (a committed error at the word).
+  `mysqlTypeNameMembers()` holds MySQL's spellings and its rejected words (`bit`, `serial`,
+  spatial types, …). A word left out is not a type name (an uncommitted error). Parameters
+  follow from the canonical name. A form that reads as a name no `Type` member has
+  (`FLOAT(30)` as `double`, `CHAR VARYING` as `varchar`) is a committed error
+  "`NAME` is not supported", and encoding writes only those names. The result is copied and frozen.
+- `castTypes: (base: MysqlCastTypes) => MysqlCastTypes`. `MysqlCastTypes` maps each
+  `CastTypeName` to its parameters (`none`, `length`, `fsp`, `precision`, `precisionScale`,
+  `integer`); every key is optional, and a name left out is refused when read and written.
+  Every `CAST` reads the result: expressions, `CHECK`, defaults, generated columns, functional
+  key parts and views.
+- `keyParts: (base: MysqlKeyPartMembers) => MysqlKeyPartMembers`. The members are
+  `Column: Codec<ColumnKeyPart>` (`column [(length)]`) and `Expression:
+  Codec<ExpressionKeyPart>` (`(expr)`), tried in record order from the first token of the key
+  part; the key part reads and writes `ASC`/`DESC`. One key-part list, built from the result,
+  is read by `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX`.
+  `rejectingMember(member, message)`, exported from `.`, reads what `member` reads and fails
+  with a committed error at its start; writing it fails with `message`.
+
+Tests: `tests/grammar-hooks.test.ts`. One neutral derivation per hook: a reserved `WIDGET`,
+type names without `json` and with a rejected `gadget`, cast types without `json` and with a
+bare `FLOAT`, and key parts that refuse expressions. It checks propagation into CREATE TABLE,
+CREATE INDEX, CAST, views and the document, encoding, frozen inputs and independence from the
+default grammar.
 
 How the trivia reaches every token:
 
@@ -196,6 +228,37 @@ a type incompatibly; `.` adds `mysqlGrammar` and the `MysqlGrammarOverrides`, `M
   became `indexForms(syntax)`, `rejectedEnforcement` a function of the syntax record.
 
 Messages are unchanged.
+
+**Breaking changes of DIA-11-5 (internal modules only).** `.` adds `rejectingMember` and the
+`MysqlLexicon`, `MysqlTypeNameMembers`, `TypeNameMember`, `MysqlCastTypes`, `CastParameters` and
+`MysqlKeyPartMembers` types. Inside `src/codecs`:
+
+- `typeName(members?, syntax?)` takes the member record first;
+- `MysqlCastTypes` keys are optional, and `mysqlCastTypes()` returns the complete record;
+- `keyPartList(members, syntax)` takes the key-part members, and
+  `mysqlTableElementMembers(lexical, keyParts)` the assembly's key-part list.
+
+**Changed messages (DIA-11-5).** Grammar messages name the subset or the server, not MySQL
+(ADR 0012 Decision 4). Model and lowering messages are unchanged.
+
+| Where                                | Before                                                                                                             | After                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `lexer/trivia.ts`                    | version comments are not supported: MySQL executes their content                                                   | version comments are not supported: the server executes their content                                                |
+| `lexer/trivia.ts`                    | optimizer hints are not supported: MySQL applies their content                                                     | optimizer hints are not supported: the server applies their content                                                  |
+| `lexer/strings.ts`                   | double-quoted text is a string in MySQL's default sql_mode and an identifier under ANSI_QUOTES; write '…' or \`…\` | double-quoted text is a string or an identifier depending on the server's sql_mode (ANSI_QUOTES); write '…' or \`…\` |
+| `lexer/strings.ts`                   | names that start with $ are deprecated in MySQL 8.4: quote them                                                    | names that start with $ are not supported unquoted in the subset: quote them                                         |
+| `lexer/operators.ts`                 | deprecated logical OR in MySQL: use OR, or CONCAT for strings                                                      | logical OR (\|\|) is not supported: use OR, or CONCAT for strings                                                    |
+| `lexer/operators.ts`                 | deprecated logical AND (&&) in MySQL: use AND                                                                      | logical AND (&&) is not supported: use AND                                                                           |
+| `create-table/column-attributes.ts`  | MySQL 8.4 parses and ignores inline REFERENCES; use a FOREIGN KEY table constraint                                 | inline REFERENCES is not supported (servers ignore or apply it differently): use a FOREIGN KEY table constraint      |
+| `expression/expression-family.ts`    | parentheses (MySQL does not apply this operator to the expression before it)                                       | parentheses (the server does not apply this operator to the expression before it)                                    |
+| `query/from.ts` (encoding)           | A join without ON or USING must be the last join: MySQL nests a later join into it                                 | A join without ON or USING must be the last join: the server nests a later join into it                              |
+| `query/query.ts` (encoding)          | MySQL has no OFFSET without LIMIT                                                                                  | OFFSET is not supported without LIMIT                                                                                |
+| `query/result-columns.ts`            | … without AS alias (MySQL names it after its source text)                                                          | … without AS alias (the server names it after its source text)                                                       |
+| `query/result-columns.ts` (encoding) | An expression column needs an alias: MySQL names it after its source text                                          | An expression column needs an alias: the server names it after its source text                                       |
+| `type-name.ts` (encoding)            | Invalid MySQL type name: …                                                                                         | Invalid type name: …                                                                                                 |
+
+`@uncutsql/mysql-driver`'s script splitter keeps its own copies of the two comment messages; the
+driver-hook slice rewords them.
 
 ## Dialect record
 

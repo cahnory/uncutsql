@@ -65,7 +65,11 @@ export type {
 } from "./codecs/query/types.ts";
 export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { MysqlColumnAttributeMembers } from "./codecs/create-table/column-attributes.ts";
-export type { MysqlTableElementMembers } from "./codecs/create-table/table-elements.ts";
+export { rejectingMember } from "./codecs/create-table/table-elements.ts";
+export type {
+  MysqlKeyPartMembers,
+  MysqlTableElementMembers,
+} from "./codecs/create-table/table-elements.ts";
 export type { MysqlTableOptionMembers } from "./codecs/create-table/table-options.ts";
 export type {
   AutoIncrementAttribute,
@@ -102,8 +106,19 @@ export type {
   UniqueAttribute,
   UniqueElement,
 } from "./codecs/create-table/types.ts";
-export type { TypeName, TypeNameKey } from "./codecs/type-name.ts";
-export type { CastType, CastTypeName } from "./codecs/expression/cast-type.ts";
+export type {
+  MysqlTypeNameMembers,
+  TypeName,
+  TypeNameKey,
+  TypeNameMember,
+} from "./codecs/type-name.ts";
+export type {
+  CastParameters,
+  CastType,
+  CastTypeName,
+  MysqlCastTypes,
+} from "./codecs/expression/cast-type.ts";
+export type { MysqlLexicon } from "./tokens.ts";
 export type { BinaryOperator, LogicalOperator } from "./codecs/expression/precedence.ts";
 export type {
   BetweenExpression,

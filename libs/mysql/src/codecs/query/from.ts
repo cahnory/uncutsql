@@ -240,7 +240,7 @@ const encodeFromItem = (
       return last
         ? head
         : yield* encodeError(
-            "A join without ON or USING must be the last join: MySQL nests a later join into it",
+            "A join without ON or USING must be the last join: the server nests a later join into it",
           );
     }
     if (join.on !== undefined) {

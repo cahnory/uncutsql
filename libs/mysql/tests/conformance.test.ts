@@ -442,7 +442,7 @@ const mysqlCorpus: RuleCorpus = {
 // The lexicon is data; trivia surrounds every rule. The `schema` fixture holds every valid file.
 grammarConformance("MySQL", grammar, mysqlCorpus, { data: ["lexicon"], trivia });
 
-const supported = /is not supported|are not supported|ignores inline REFERENCES/;
+const supported = /is not supported|are not supported/;
 
 test("each fixture directory has five files; rejected ones fail, out-of-scope ones name the form", () => {
   const rule = textRule(schema);
