@@ -524,3 +524,38 @@ test("an out-of-line foreign key references its target table and columns; ALTER 
   assert.equal(referenceAt(result, valid.indexOf("account, code")), undefined);
   assert.equal(result.declarations.length, 3);
 });
+
+test("ALTER TABLE reports its target and constraint columns as occurrences, for rename", () => {
+  const source =
+    'ALTER TABLE ONLY App.T ADD CONSTRAINT pk PRIMARY KEY (A, "b");\n' +
+    "ALTER TABLE t ADD FOREIGN KEY (c) REFERENCES u (x);\n" +
+    "ALTER TABLE ONLY t ALTER COLUMN D SET DEFAULT 0;";
+  assert.deepEqual(sites(source), [
+    ["App.T", ["app", "t"], "T"],
+    ["A", ["app", "t", "a"], undefined],
+    ['"b"', ["app", "t", "b"], undefined],
+    ["t", ["public", "t"], "t"],
+    ["c", ["public", "t", "c"], undefined],
+    ["t", ["public", "t"], "t"],
+    ["D", ["public", "t", "d"], undefined],
+  ]);
+  // The referenced table and columns stay references.
+  assert.deepEqual(
+    analyze(source).references.map((reference) => text(source, reference)),
+    ["u", "x"],
+  );
+});
+
+test("ALTER TABLE reports CHECK and SET DEFAULT expressions as unresolved names", () => {
+  assert.deepEqual(
+    unresolved(
+      "ALTER TABLE t ADD CONSTRAINT ck CHECK (a > b);\n" +
+        "ALTER TABLE t ALTER COLUMN c SET DEFAULT (d + 1);",
+    ),
+    [
+      ["check", "a", "a"],
+      ["check", "b", "b"],
+      ["default", "d", "d"],
+    ],
+  );
+});

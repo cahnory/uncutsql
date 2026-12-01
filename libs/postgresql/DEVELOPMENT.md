@@ -230,7 +230,7 @@ is synchronous and total:
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
-  foreign key are references like inline ones;
+  foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
@@ -241,8 +241,10 @@ is synchronous and total:
   - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
     `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the
     `CREATE INDEX` target (table key, written schema or `public`) and each unparenthesized bare
-    index column (keyed in the target table). Parenthesized, function and expression terms are
-    not sites. The array is omitted when empty.
+    index column (keyed in the target table). `ALTER TABLE` adds its target (table key) and the
+    local columns of an added constraint or the `ALTER COLUMN` column (keyed in the altered
+    table). Parenthesized, function and expression terms are not sites. The array is omitted when
+    empty.
   - Sites are found by source node, not sibling order: `ConstraintColumns` wraps the local column
     list of table constraints only (not view column lists), and `IndexColumn` wraps the
     `Identifier` of a bare index column inside the term's `ColumnReference` node. Both are node
@@ -254,7 +256,8 @@ is synchronous and total:
   - `unresolvedNames` (omitted when empty, sorted by position) holds one entry per `Identifier`
     node, with `nameKey` the semantic name (bare folded, quoted verbatim). Contexts: `view`
     (everything after the view name), `check`, `default` and `generated` (column and table
-    constraints), `index` (expression terms, parenthesized terms, `WHERE`). The constraint
+    constraints, including those added by `ALTER TABLE`, and `ALTER COLUMN … SET DEFAULT`), `index`
+    (expression terms, parenthesized terms, `WHERE`). The constraint
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (no node) and type names (`TypeName` is not entered) are not

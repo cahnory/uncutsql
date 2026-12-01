@@ -148,8 +148,38 @@ const analyze = (source: string): SchemaAnalysis => {
   };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
     if (outer.kind === "AlterTable") {
-      // An out-of-line constraint declares and outlines nothing; its foreign key still references.
-      addReferences(outer);
+      // An out-of-line action declares and outlines nothing. Its foreign key still references, and
+      // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const target = node.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(target);
+      const table = [schema ?? defaultNamespace, nameOf(name)];
+      analysis.occurrences.push({ ...span(target), key: keyOf(...table), selection: span(name) });
+      const statement = parsed.success.value[position] as {
+        readonly action: {
+          readonly constraint?: { readonly _tag: string; readonly name?: string };
+        };
+      };
+      const constraint = node.children.find((child) => child.kind === "TableConstraint");
+      if (constraint === undefined) {
+        // `ALTER COLUMN column SET DEFAULT expression`: the column is the first direct identifier.
+        const column = identifiers(node)[0]!;
+        analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+        report("default", identifiersIn(node, new Set([target, column])));
+      } else {
+        const value = statement.action.constraint;
+        const context = constraintContexts[value?._tag ?? ""];
+        if (context !== undefined) {
+          const label = value?.name === undefined ? undefined : identifiers(constraint)[0];
+          report(context, identifiersIn(constraint, new Set(label === undefined ? [] : [label])));
+        }
+        for (const list of descendants(constraint, "ConstraintColumns")) {
+          for (const column of identifiers(list)) {
+            analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+          }
+        }
+      }
+      addReferences(node);
       continue;
     }
     const kind = kinds[outer.kind];
