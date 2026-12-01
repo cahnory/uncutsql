@@ -1923,3 +1923,39 @@ P7 confirms Decisions 4 and 6. P9 gave an ADR 0013 revision note (2026-12-01): t
 | `src/index.ts` alone (with imports) |         19,814 | 10,562 |          – |
 
 The slice adds 18,107 instantiations over DIA-14-6 (18,897); `src` alone accounts for 19,814 of the 37,004. The single-file measurement uses a temporary tsconfig that extends `tsconfig.node.json` with only `src/index.ts` in `files`.
+
+### DIA-14-8: the model
+
+**Files.** `src/database.ts` (`toDatabaseSchema`, `fromDatabaseSchema`) and `src/model/` (`names.ts`, `identity.ts`, `namespaces.ts`, `tables.ts`, `constraints.ts`, with `data-type.ts` now exported); `tests/conformance/corpus.ts` behind the unpublished `./conformance` export. `.` gains `toDatabaseSchema`, `fromDatabaseSchema` and the `DuckdbDataType` types, still with no `dialect`. Core is unchanged.
+
+**Decisions within the ADR.**
+
+- Constraint column lists and foreign-key targets hold folded keys. `fromDatabaseSchema` writes them back with the declared spellings it finds in the model, so a fixture's catalog text does not change.
+- A foreign key always carries `referencedColumns` (the target's primary key when none are written) and the table's `schema`, so `REFERENCES p` and `REFERENCES p (id)` give equal models.
+- `fromDatabaseSchema` writes every key and check at table level, and no `NOT NULL` on primary-key columns (the key implies it). `duckdb_tables().sql` keeps the placement of single-column keys (P7), so native item 5 compares snapshots without that column.
+- Expression name parts (`ColumnReference` paths, `FunctionCall` names) are folded, as Decision 6 says, so they are written in lower case. The valid fixtures already use lower case, so their `column_default` and `CHECK` texts are unchanged.
+- Extra diagnostics the ADR does not list: `MultiplePrimaryKeys`, `UnknownColumn` (a key column the table does not declare) and `ForeignKeyArity`.
+
+**P14** (name spaces per schema):
+
+| Check                                                     | Observation                                               |
+| --------------------------------------------------------- | --------------------------------------------------------- |
+| A view named like a table, or a table named like a view   | `Catalog Error: Table/View with name "…" already exists!` |
+| An index named like a table or a view of its schema       | Accepted.                                                 |
+| A second index `i` (or `I`) on another table, one schema  | `Catalog Error: Index with name "…" already exists!`      |
+| The same table, view or index name in another schema      | Accepted.                                                 |
+| Names differing only by case: table, view, schema, column | `… already exists!` for each.                             |
+
+Tables and views share one name space per schema, and indexes have another, as Decision 6 assumes. No revision note.
+
+**Native items.** Item 5 executes each of the 8 valid fixtures and the statements of its JSON-restored model on fresh instances, and their snapshots are equal without `duckdb_tables().sql`. All native checks pass.
+
+**Tests.** `tests/database.test.ts` (13), `modelConformance("DuckDB", …)` over the 8 valid fixtures with a test-local record whose lowering fails with "DuckDB lowering is not implemented" (17 tests, plus one for the record), `tests/package.test.ts` (the `./conformance` export and the root exports), native item 5 and P14. The package has 222 tests, all passing.
+
+**Type cost.**
+
+| Measurement                   | Instantiations |  Types | Check time |
+| ----------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests) |         40,350 | 24,391 |     0.59 s |
+
+The slice adds 3,346 instantiations over DIA-14-7 (37,004).

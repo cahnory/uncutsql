@@ -9,7 +9,13 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { expression, schema, typeName } from "../src/index.ts";
+import {
+  expression,
+  fromDatabaseSchema,
+  schema,
+  toDatabaseSchema,
+  typeName,
+} from "../src/index.ts";
 import type { Statement } from "../src/index.ts";
 import { formatDataType, toDataType } from "../src/model/data-type.ts";
 import {
@@ -20,6 +26,7 @@ import {
   unreservedKeywords,
 } from "../src/tokens.ts";
 import { catalogSnapshot, columnTypes } from "./native/catalog.ts";
+import type { CatalogSnapshot } from "./native/catalog.ts";
 import {
   bindingsUnavailable,
   instanceOptions,
@@ -48,6 +55,7 @@ import {
   keywordLists,
   keywordProbe,
   namedConstraintCases,
+  nameSpaceCases,
   nestedTypeCases,
   outcome,
   outcomes,
@@ -169,6 +177,39 @@ native("4: every valid fixture and its formatting give equal catalog snapshots",
 });
 
 // ---------------------------------------------------------------------------
+// 5. Model fidelity: a fixture and the statements of its JSON-restored model give equal catalogs.
+
+/**
+ * The snapshot without `duckdb_tables().sql`, which keeps the placement of single-column keys
+ * (P7). The model does not record placement (ADR 0013 Decision 6), and `fromDatabaseSchema`
+ * writes every key as a table constraint.
+ */
+const withoutPlacement = (snapshot: CatalogSnapshot): CatalogSnapshot => ({
+  ...snapshot,
+  tables: snapshot.tables.map(({ sql: _sql, ...rest }) => rest),
+});
+
+native("5: every valid fixture and its restored model give equal catalog snapshots", async () => {
+  for (const file of filesOf("valid")) {
+    const text = source(file);
+    const model = Effect.runSync(toDatabaseSchema(parseSchema(text)));
+    const restored = Effect.runSync(
+      Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), (statements) =>
+        schemaText.encode(statements),
+      ),
+    );
+    const snapshot = (sql: string) =>
+      engine.withInstance(async (connection) => {
+        assert.equal(await execute(connection, sql), "ok", `${file}: ${sql}`);
+        return withoutPlacement(await catalogSnapshot(connection));
+      });
+    const original = await snapshot(text);
+    assert.ok(original.tables.length > 0, file);
+    assert.deepEqual(await snapshot(restored), original, file);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 6. Type text: duckdb_columns().data_type is the model type as formatted.
 
 native(
@@ -262,6 +303,10 @@ native(
     assert.deepEqual(await observe(foreignKeyCases), foreignKeyCases);
   },
 );
+
+native("P14: tables and views share a name space per schema; indexes have their own", async () => {
+  assert.deepEqual(await observe(nameSpaceCases), nameSpaceCases);
+});
 
 native("P13: GENERATED … AS IDENTITY is rejected", async () => {
   assert.deepEqual(await observe(identityCases), identityCases);

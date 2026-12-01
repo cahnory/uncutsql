@@ -57,19 +57,34 @@ test("no source or test file imports another dialect package", () => {
   }
 });
 
-test("the root entry point exports the grammar and its codecs, and no dialect record yet", async () => {
+test("the root entry point exports the grammar, its codecs and the model, and no dialect record yet", async () => {
   const root = await import("@uncutsql/duckdb");
   assert.deepEqual(Object.keys(root).sort(), [
     "createSchema",
     "createTable",
     "duckdbGrammar",
     "expression",
+    "fromDatabaseSchema",
     "grammar",
     "schema",
     "statement",
+    "toDatabaseSchema",
     "typeName",
   ]);
   assert.equal("dialect" in root, false);
+});
+
+test("the development conformance entry point provides the valid fixtures as the corpus", async () => {
+  const { schemas } = await import("@uncutsql/duckdb/conformance");
+  const files = readdirSync(new URL("./fixtures/schema/valid/", import.meta.url))
+    .filter((file) => file.endsWith(".sql"))
+    .map((file) => `tests/fixtures/schema/valid/${file}`)
+    .toSorted();
+  assert.deepEqual(
+    schemas.map((fixture) => fixture.file),
+    files,
+  );
+  assert.ok(schemas.every((fixture) => fixture.text.length > 0));
 });
 
 test("the tokens entry point exports the trivia and its skipper", async () => {
@@ -79,13 +94,15 @@ test("the tokens entry point exports the trivia and its skipper", async () => {
   assert.equal("dialect" in tokens, false);
 });
 
-test("exports are the root, the tokens subpath, package.json and the unpublished native harness", () => {
+test("exports are the root, the tokens subpath, package.json and the unpublished corpus and native harness", () => {
   assert.deepEqual(Object.keys(manifest.exports).sort(), [
     ".",
+    "./conformance",
     "./native-testing",
     "./package.json",
     "./tokens",
   ]);
+  assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
   assert.equal(manifest.exports["./native-testing"], "./tests/native/engine.ts");
   assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [
     ".",

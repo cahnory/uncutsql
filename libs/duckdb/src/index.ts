@@ -1,5 +1,7 @@
-// The DuckDB dialect's public entry point. The grammar grows with the slices of ADR 0013
-// (Decision 10); the `dialect` record arrives with the model and lowering slices.
+// The DuckDB dialect's public entry point. The grammar and model grow with the slices of ADR 0013
+// (Decision 10); the `dialect` record arrives with the lowering slice.
+export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export type { DuckdbDataType, DuckdbDataTypeField } from "./model/data-type.ts";
 export {
   createSchema,
   createTable,

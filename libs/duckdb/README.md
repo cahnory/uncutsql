@@ -1,8 +1,8 @@
 # @uncutsql/duckdb
 
 The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it parses and
-formats schema documents with `CREATE SCHEMA` and `CREATE TABLE`, but it has no schema model yet,
-and the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+formats schema documents with `CREATE SCHEMA` and `CREATE TABLE` and maps them to the schema
+model, but the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the
@@ -67,7 +67,41 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
   qualified schema name, `AUTHORIZATION`, and a trailing comma after the last column;
 - every other statement, including `CREATE INDEX`, `CREATE VIEW` and `CREATE SEQUENCE`.
 
-DuckDB refuses a foreign key to a table in another schema; the parser does not check it.
+DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
+model reports it.
+
+## Schema model
+
+`toDatabaseSchema(statements)` maps a parsed document to the UncutSQL schema model, and
+`fromDatabaseSchema(model)` writes a model back as statements.
+
+- **Schemas.** The model always holds `main`, the schema of unqualified names. `CREATE SCHEMA`
+  of `main`, `temp`, `system`, `pg_catalog` or `information_schema` is an error. A table must
+  follow the `CREATE SCHEMA` of its schema.
+- **Names.** DuckDB compares names ignoring ASCII case, and so does the model: `Orders` and
+  `orders` are the same table, and a reference spelled with another case finds the declaration.
+  The model keeps the declared spelling. Two schemas, two tables of one schema, or two columns of
+  one table whose names differ only by case are an error.
+- **Constraints.** A column-level `CHECK`, `UNIQUE`, `PRIMARY KEY` or `REFERENCES` means the same
+  as its table-level form. Primary-key columns are `NOT NULL`, and declaring one `NULL` is an
+  error. A table has at most one primary key.
+- **Foreign keys** must reference a table of the same schema declared earlier (or the table
+  itself), and columns that are exactly its primary key or one of its unique keys. Without
+  referenced columns, the target's primary key is meant, and a target without one is an error.
+- **Sequences.** A `nextval(…)` or `currval(…)` call is an error: sequences are not supported
+  yet.
+- **Types.** Aliases and the `DECIMAL` defaults give the same model as the canonical spelling
+  (`NUMERIC` is `DECIMAL(18,3)`). The order of struct fields and union members is part of the
+  type.
+- **Writing.** `fromDatabaseSchema` writes no `CREATE SCHEMA` for `main`, qualifies every table
+  and foreign-key target with its schema, writes types in canonical upper case, and writes
+  every key and check as a table constraint. Expressions are written with names in lower case.
+  It refuses a model it cannot write as given with an error naming the value.
+
+**Nested values and keys.** DuckDB backs primary keys, unique constraints and foreign keys with
+ART indexes, and runs an `UPDATE` of a nested value (`STRUCT`, `LIST`, `MAP`, …) as a delete plus
+an insert. On a table with such a key, an update that changes no key value can still fail with a
+constraint error.
 
 ## Column types
 

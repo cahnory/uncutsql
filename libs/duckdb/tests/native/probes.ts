@@ -1,7 +1,7 @@
-// Native probes P1–P9, P11, P13, P15 and P16 of ADR 0013, Decision 7. Each probe returns an
+// Native probes P1–P9, P11 and P13–P16 of ADR 0013, Decision 7. Each probe returns an
 // observation as plain data, which `tests/native.test.ts` compares with the expected value
 // recorded here, so an engine change fails the test. The results are recorded in
-// docs/dialects-poc.md (DIA-14-3, DIA-14-5, DIA-14-6 and DIA-14-7).
+// docs/dialects-poc.md (DIA-14-3, DIA-14-5, DIA-14-6, DIA-14-7 and DIA-14-8).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -580,5 +580,41 @@ export const foreignKeyCases: readonly Case[] = [
   [
     "SELECT string_agg(schema_name || '.' || table_name || '->' || referenced_table, ',' ORDER BY ALL) FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY'",
     "main.a4->p,main.a5->p,main.a6->p,main.a8->p,s.a10->q,s.a11->q",
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// P14: name spaces per schema. Tables and views share one; indexes have their own, so an index
+// may take a table's or a view's name. Each is per schema, and every comparison folds case, as
+// for schemas and columns.
+
+const exists = (kind: string, name: string) =>
+  `error Catalog Error: ${kind} with name "${name}" already exists!`;
+
+export const nameSpaceCases: readonly Case[] = [
+  ["CREATE TABLE t (x INTEGER)", "ok"],
+  ["CREATE VIEW t AS SELECT 1 AS x", exists("Table", "t")],
+  ["CREATE VIEW v AS SELECT 1 AS x", "ok"],
+  ["CREATE TABLE v (x INTEGER)", exists("View", "v")],
+  ["CREATE INDEX t ON t (x)", "ok"],
+  ["CREATE INDEX v ON t (x)", "ok"],
+  ["CREATE INDEX i ON t (x)", "ok"],
+  ["CREATE TABLE i (x INTEGER)", "ok"],
+  ["CREATE VIEW i AS SELECT 1 AS x", exists("Table", "i")],
+  ["CREATE TABLE t2 (x INTEGER)", "ok"],
+  ["CREATE INDEX i ON t2 (x)", exists("Index", "i")],
+  ["CREATE INDEX I ON t2 (x)", exists("Index", "I")],
+  ["CREATE TABLE T (x INTEGER)", exists("Table", "T")],
+  ["CREATE VIEW V AS SELECT 1 AS x", exists("View", "V")],
+  ["CREATE SCHEMA s", "ok"],
+  ["CREATE SCHEMA S", exists("Schema", "S")],
+  ["CREATE TABLE s.t (x INTEGER)", "ok"],
+  ["CREATE VIEW s.v AS SELECT 1 AS x", "ok"],
+  ["CREATE INDEX i ON s.t (x)", "ok"],
+  ["CREATE TABLE s.T (x INTEGER)", exists("Table", "T")],
+  ["CREATE TABLE t3 (A INTEGER, a INTEGER)", exists("Column", "a")],
+  [
+    "SELECT string_agg(schema_name || '.' || index_name || '@' || table_name, ',' ORDER BY ALL) FROM duckdb_indexes()",
+    "main.i@t,main.t@t,main.v@t,s.i@t",
   ],
 ];

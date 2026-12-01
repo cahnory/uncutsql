@@ -9,8 +9,15 @@ import { Effect, Result } from "effect";
 
 import { document, ParseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { assertIndependent, captureIsolation, grammarConformance } from "@uncutsql/conformance";
+import {
+  assertIndependent,
+  captureIsolation,
+  grammarConformance,
+  modelConformance,
+} from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
+import type { Dialect } from "@uncutsql/core";
+import { schemas } from "@uncutsql/duckdb/conformance";
 
 import { ddlMessages } from "../src/codecs/create-table/clauses.ts";
 import {
@@ -21,7 +28,14 @@ import {
 import { unsupportedMessages } from "../src/codecs/expression/syntax.ts";
 import { keywordFunctions, typedLiteralTypes } from "../src/codecs/expression/types.ts";
 import { primitiveTypeNames } from "../src/codecs/type-name.ts";
-import { duckdbGrammar, grammar, schema } from "../src/index.ts";
+import {
+  duckdbGrammar,
+  fromDatabaseSchema,
+  grammar,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
+import type { Statement } from "../src/index.ts";
 import {
   columnNameKeywords,
   duckdbLexicon,
@@ -311,6 +325,30 @@ test("every valid fixture formats to a fixed point", () => {
     const twice = run(rule.encode(run(rule.decode(once))));
     assert.equal(twice, once, file);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Model conformance over the valid fixtures, with a test-local dialect record: lowering does not
+// exist yet, and the suite never calls it (ADR 0013 Decision 8).
+
+const unimplemented = () => Effect.fail(new Error("DuckDB lowering is not implemented"));
+
+const schemaDocument = textRule(schema);
+
+const dialect: Dialect<readonly Statement[], never, Error> = {
+  encodeMigration: unimplemented,
+  format: (ast) => schemaDocument.encode(ast) as Effect.Effect<string, Error>,
+  lowerMigration: unimplemented,
+  name: "duckdb",
+  parse: (text) => schemaDocument.decode(text) as Effect.Effect<readonly Statement[], Error>,
+  toDatabaseSchema,
+};
+
+modelConformance("DuckDB", { dialect, fromDatabaseSchema, schemas });
+
+test("the test-local dialect record refuses lowering", () => {
+  const failure = run(Effect.flip(dialect.encodeMigration(undefined as never)));
+  assert.equal(failure.message, "DuckDB lowering is not implemented");
 });
 
 // ---------------------------------------------------------------------------

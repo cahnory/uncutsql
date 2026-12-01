@@ -9,7 +9,8 @@ Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect
 [ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
 dependency and no `dialect` record yet. Its `.` entry point exports `duckdbGrammar`, the default
 `grammar` and its `schema`, `statement`, `createSchema`, `createTable`, `expression` and
-`typeName` codecs with their AST types; `./tokens` exports the lexical layer.
+`typeName` codecs with their AST types, `toDatabaseSchema`, `fromDatabaseSchema` and the
+`DuckdbDataType` types; `./tokens` exports the lexical layer.
 
 ## Progress at a glance
 
@@ -34,7 +35,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
 - [x] 6. DIA-14-7, `CREATE SCHEMA`, `CREATE TABLE` and the schema document; grammar
       conformance; native items 3, 4 and 6; probes P7 and P9. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-7-create-schema-create-table-and-the-schema-document).
-- [ ] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types.
+- [x] 7. DIA-14-8, model: namespaces, tables, constraints and nested data types;
+      `modelConformance`, native item 5 and probe P14. Record in
+      [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-8-the-model).
 - [ ] 8. DIA-14-9, indexes.
 - [ ] 9. DIA-14-10, views.
 - [ ] 10. DIA-14-11, closure of the schema subset.
@@ -99,7 +102,7 @@ and are not on this checklist.
   Folded-duplicate STRUCT/UNION names fail at the second name.
 - **Field names.** Read bare unless the word is `reserved`; written bare iff
   `[A-Za-z_][A-Za-z0-9_]*` and not a keyword of any category, as `data_type` writes them (P8).
-- **Model** (`src/model/data-type.ts`, not exported until the model slice). `toDataType` adds the
+- **Model** (`src/model/data-type.ts`; the types are exported). `toDataType` adds the
   folded `key` to fields and members. `fromDataType` refuses, with an `EncodeError`, an unknown
   name, missing or extra keys, field objects instead of arrays, a `key` that is not the folded
   `name`, and anything `typeNameProblem` refuses. `formatDataType` writes the canonical spelling
@@ -170,6 +173,37 @@ and are not on this checklist.
   `AUTHORIZATION` and a trailing comma in the element list. P7 and P9 placed their fixtures: what
   DuckDB accepts is in `rejected/out-of-scope/`, what it refuses in `rejected/invalid/`.
 
+## Model
+
+`src/database.ts` holds `toDatabaseSchema` and `fromDatabaseSchema` (ADR 0013 Decisions 5 and
+6); `src/model/` holds `names.ts` (`foldKey`, DuckDB's ASCII lower-case fold), `identity.ts`,
+`namespaces.ts`, `tables.ts`, `constraints.ts` and `data-type.ts`.
+
+- **Keys.** Identities (`schema`, `name`), namespace identities, column keys, constraint column
+  lists and foreign-key targets are `foldKey` values; `name` fields keep the declared spelling.
+  Expressions are their AST with `ColumnReference` parts and `FunctionCall` names folded;
+  literals, struct keys and cast types are kept.
+- **Namespaces.** `main` comes first with `{ "duckdb:predefined": true }`. `CREATE SCHEMA` of
+  `main`, `temp`, `system`, `pg_catalog` or `information_schema` is `PredefinedNamespace`.
+- **Statement order.** A table follows its `CREATE SCHEMA` (`UndeclaredNamespace`) and the
+  tables its foreign keys reference. `IF NOT EXISTS` on an equal table adds nothing, on a
+  different one is `IgnoredIfNotExists`.
+- **Diagnostics.** `DuplicateNamespace`, `DuplicateRelation` (per schema; views join with their
+  slice, P14), `DuplicateColumn`, `NullablePrimaryKey`, `MultiplePrimaryKeys`, `UnknownColumn`,
+  `SequenceNotSupported` (`nextval`/`currval` anywhere in a `DEFAULT`, `CHECK` or generated
+  expression), and for foreign keys `CrossSchemaForeignKey`, `UnknownTable`,
+  `MissingReferencedKey`, `ReferencedColumnsNotKey` (set comparison with a PK or UNIQUE key) and
+  `ForeignKeyArity`.
+- **Constraints.** Table constraints `PrimaryKey`/`Unique` `{ columns }`, `Check`
+  `{ expression }` and `ForeignKey` `{ columns, referencedColumns, schema, table }`, in
+  declaration order; column-level forms map to them. Column constraints are `NotNull` (also for
+  primary-key columns), `Default` and `Generated` (`storage: "VIRTUAL"`), in that order.
+- **Writing.** `fromDatabaseSchema` writes `CREATE SCHEMA` for every namespace but `main`, then
+  each table qualified with its schema's declared name: columns with canonical types and no
+  `NOT NULL` on primary-key columns, then every constraint at table level, foreign keys
+  qualified with the same schema. It refuses with an `EncodeError` what the subset cannot write
+  (see its doc comment), and checks that the result reads back as the same model.
+
 ## Testing
 
 - `tests/trivia.test.ts`: whitespace, comments, nested and unclosed comment errors with their
@@ -195,12 +229,21 @@ and are not on this checklist.
   corpus covering every rule (each attribute, constraint and statement member, the name classes,
   `expression`, `typeName` and `schema` with every fixture), the fixture directories (rejected
   files fail; out-of-scope ones fail committed without mentioning an extension), fixed-point
-  formatting, and `assertIndependent` over `grammar` and two `duckdbGrammar()` instances.
+  formatting, `modelConformance` over the valid fixtures (`tests/conformance/corpus.ts`,
+  unpublished export `./conformance`) with a test-local dialect record whose lowering fails with
+  "DuckDB lowering is not implemented", and `assertIndependent` over `grammar` and two
+  `duckdbGrammar()` instances.
+- `tests/database.test.ts`: `main` and declared schemas, reserved schema names, folded keys with
+  kept names and case-only references, folded expression names, duplicates, primary-key
+  `NOT NULL`, column-to-table constraint mapping, foreign-key targets, `nextval`/`currval`,
+  equal models for decimal and alias spellings, field order, the written text, and every
+  `fromDatabaseSchema` refusal.
 - `tests/types.typecheck.ts` (compile only): the published codecs' AST types, the grammar fields,
   and that the member records cover exactly their AST tags.
 - `tests/package.test.ts`: the dependencies (codec, core and effect only), the devDependencies
   (conformance, tsdown and the exact `@duckdb/node-api` pin), the entry points, the root exports,
-  the absence of a `dialect` export, and no import of another dialect package.
+  the absence of a `dialect` export, the `./conformance` corpus, and no import of another dialect
+  package.
 - `tests/fixtures/schema/`: `valid/` (8 files: schemas, scalar and nested-type columns, keys,
   foreign keys, checks and generated columns, names and case, empty statements),
   `rejected/invalid/` (11, refused by DuckDB) and `rejected/out-of-scope/` (19, accepted by DuckDB
@@ -211,10 +254,11 @@ and are not on this checklist.
   out-of-scope fixtures execute, invalid ones fail), item 4 (each valid fixture and its formatting
   give equal `tests/native/catalog.ts` snapshots of `duckdb_schemas/tables/columns/constraints/
   indexes/views()` on two fresh instances, internal objects excluded, `duckdb_tables().sql`
-  included), item 6 (`data_type` of every valid fixture column equals
-  `formatDataType(toDataType(type))`), a check that instances are not shared, probes P1–P9,
-  P11, P13, P15 and P16 (`tests/native/probes.ts`; P7 and P9 assert declared constraint names, placement and the foreign-key
-  outcomes; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
+  included), item 5 (each valid fixture and the statements of its JSON-restored model give equal
+  snapshots, `duckdb_tables().sql` excluded since it keeps key placement), item 6 (`data_type` of
+  every valid fixture column equals `formatDataType(toDataType(type))`), a check that instances
+  are not shared, probes P1–P9, P11 and P13–P16 (`tests/native/probes.ts`; P7 and P9 assert
+  declared constraint names, placement and the foreign-key outcomes; P14 the name spaces; P8 compares `data_type` with the codec's spelling for 34 types; P11 evaluates each
   adjacent precedence pair in both groupings and 13 chaining cases), and the configuration paths.
 
 **Native engine** (`tests/native/engine.ts`, unpublished export `./native-testing`). DuckDB
