@@ -2561,3 +2561,13 @@ Within the slice budget (+2,500 instantiations, +10 % check time). No "excessive
 | `libs/libsql` |                71,144 |  73,911 | +2,767 | 31,643 → 33,136      | 0.63 s → 0.76 s |
 
 `libs/sqlite` stays within the +2,500 slice budget. `libs/libsql` grows by 2,767, mostly from its five new test files and their imports of `@uncutsql/conformance` and core; a src-only measurement was not taken (a temporary tsconfig outside the package does not resolve `@types/node`).
+
+### DIA-13-6: executor profile seam
+
+[ADR 0017](adr-0017-libsql-target.md) slice 4 (Decision 5).
+
+- `libs/sqlite-driver` exports `sqliteExecutor(profile)`, `nodeSqliteProfile`, `sqliteInternalObjects` and the `SqliteProfile`, `SqliteConnection` and related types; `executor = sqliteExecutor(nodeSqliteProfile)`. No `DatabaseSync` remains in `index.ts` or `compact.ts`; `script.ts` is unchanged and is the default `runScriptBody`. Contract table: [development notes](../libs/sqlite-driver/DEVELOPMENT.md#profile-seam).
+- The minimal connection adds `inTransaction` to ADR 0017's `exec`/`all`/`get`/`run`/`close`, so transaction cleanup does not issue `ROLLBACK` after SQLite has already ended the transaction.
+- The 30 existing driver tests pass unchanged. `tests/profile.test.ts` (2 tests) runs apply, checkpoint and rollback, and a refused script, through a test-local profile with no authorizer or `sourceSQL` and a renamed dialect, which the default executor then refuses as a history mismatch.
+
+**Type cost** (`libs/sqlite-driver`, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run each): 73,954 → 74,263 instantiations (+309), check time 0.70 s → 0.69 s.
