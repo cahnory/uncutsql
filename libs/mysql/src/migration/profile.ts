@@ -22,19 +22,28 @@ export type DropTablesForm = "multiTable" | "perTable";
  */
 export type DropCheckForm = "dropCheck" | "dropConstraint";
 
+/**
+ * The referential action a server reports for a foreign key's omitted `ON DELETE` or `ON UPDATE`:
+ * `NO ACTION` (MySQL's) or `RESTRICT`. The live model and the canonical form both fill an absent
+ * action with it, so an omitted action equals the explicit one the server reports.
+ */
+export type OmittedActionForm = "NO ACTION" | "RESTRICT";
+
 /** The fields of `mysqlLowering(profile)`; each is optional and defaults to MySQL's. */
 export interface LoweringProfile {
   /** `CHECK` and foreign-key names for constraints that declare none. */
   readonly derivedNames: DerivedNames;
   /** How the server drops a `CHECK`. */
   readonly dropCheck: DropCheckForm;
-  /** How the server writes several table drops. */
+  /** How the server drops several tables. */
   readonly dropTables: DropTablesForm;
   /**
    * The model profile: lowering refuses what `mysqlModel(model).fromDatabaseSchema` refuses,
    * and resolves charsets, name scopes and supporting indexes under it.
    */
   readonly model: ModelProfile;
+  /** The action a foreign key without `ON DELETE` or `ON UPDATE` reports. */
+  readonly omittedAction: OmittedActionForm;
   /** The name a `CHECK` or foreign key has after `RENAME TABLE`. */
   readonly renameRule: RenameRule;
   /** The first line of every nonempty script: a `--` comment on one line. */
@@ -51,6 +60,7 @@ export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
   dropCheck: "dropCheck",
   dropTables: "multiTable",
   model: mysqlModelProfile,
+  omittedAction: "NO ACTION",
   renameRule: renamedConstraintName,
   scriptHeader: mysqlScriptHeader,
 });
@@ -62,6 +72,7 @@ export interface LoweringRules {
   readonly dropTables: DropTablesForm;
   readonly fromDatabaseSchema: MysqlModel["fromDatabaseSchema"];
   readonly model: ModelRules;
+  readonly omittedAction: OmittedActionForm;
   readonly renameRule: RenameRule;
   readonly scriptHeader: string;
 }
@@ -72,6 +83,7 @@ export const loweringRules = (profile: LoweringProfile): LoweringRules => ({
   dropTables: profile.dropTables,
   fromDatabaseSchema: mysqlModel(profile.model).fromDatabaseSchema,
   model: modelRules(profile.model),
+  omittedAction: profile.omittedAction,
   renameRule: profile.renameRule,
   scriptHeader: profile.scriptHeader,
 });

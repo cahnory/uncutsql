@@ -219,6 +219,28 @@ test("dropCheck dropConstraint writes DROP CONSTRAINT for a removed CHECK, and n
   ]);
 });
 
+test("omittedAction fills an omitted foreign-key action in the canonical form and the diff", () => {
+  // A foreign key without actions, and the same key with explicit RESTRICT actions.
+  const omitted =
+    "CREATE TABLE p (id INT PRIMARY KEY); CREATE TABLE t (b INT, FOREIGN KEY (b) REFERENCES p (id))";
+  const explicit = `CREATE TABLE p (id INT PRIMARY KEY); CREATE TABLE t (b INT,
+    FOREIGN KEY (b) REFERENCES p (id) ON DELETE RESTRICT ON UPDATE RESTRICT)`;
+  const restrict = mysqlLowering({ omittedAction: "RESTRICT" });
+  const actions = (target: MysqlLowering, sql: string) =>
+    target
+      .canonicalDatabaseSchema(modelOf(sql), defaults)
+      .tables.find((table) => table.name === "t")!
+      .constraints.map((item) => [item.properties["onDelete"], item.properties["onUpdate"]]);
+  assert.deepEqual(actions(exports, omitted), [["NO ACTION", "NO ACTION"]]);
+  assert.deepEqual(actions(restrict, omitted), [["RESTRICT", "RESTRICT"]]);
+  assert.deepEqual(actions(restrict, explicit), [["RESTRICT", "RESTRICT"]]);
+  // Under RESTRICT the live key already equals the desired one, so the foreign key is kept.
+  const alters = (target: MysqlLowering, before: string, after: string) =>
+    scriptOf(target, before, after).filter((line) => line.startsWith("ALTER"));
+  assert.deepEqual(alters(restrict, omitted, explicit), []);
+  assert.notDeepEqual(alters(exports, omitted, explicit), []);
+});
+
 test("scriptHeader is the first line of every nonempty script", () => {
   const header = "-- The server commits each statement.";
   const target = mysqlLowering({ scriptHeader: header });

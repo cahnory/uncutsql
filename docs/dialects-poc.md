@@ -1648,6 +1648,23 @@ No other divergence was found.
 | ------------------- | -----: | -----: | --------------- | -----: | ---------: |
 | `libs/mysql-driver` | 69,605 | 71,235 | +1,630 (+2.3 %) | 39,630 |     0.83 s |
 
+### DIA-11-14-a: omitted-action form hook
+
+**Files.** `libs/mysql/src/migration/profile.ts` (`OmittedActionForm`, the `omittedAction` field), `canonical.ts` (`physicalTableOf` reads the field), `src/index.ts` (the type export), `tests/lowering-hooks.test.ts` (a neutral test), [libs/mysql/DEVELOPMENT.md](../libs/mysql/DEVELOPMENT.md#lowering-profile), and `libs/mariadb/src/lowering.ts`, which sets `"NO ACTION"`, its current behavior, because the field is required (slice 9 sets `"RESTRICT"`).
+
+**Shape.** The revision of ADR 0012 (DIA-11-14). `mysqlLowering({ omittedAction: "RESTRICT" })` gives an omitted foreign-key action the canonical value `RESTRICT`, and lowering a key without actions to the same key with explicit `RESTRICT` writes no `ALTER`. Under the default, that pair still writes a foreign-key re-create.
+
+**Commands.** `UNCUTSQL_MYSQL=off pnpm -C libs/mysql check:test`: 441 tests pass (440 plus the neutral test), 165 native skipped. `UNCUTSQL_MARIADB=off pnpm -C libs/mariadb check:test`: 160 pass, 117 skipped. `tsc --noEmit` passes for `libs/mysql`, `libs/mariadb` and `libs/mysql-driver`. `oxlint` and `oxfmt` are clean on the changed files. `rg -i mariadb libs/mysql/src libs/mysql/tests` is empty.
+
+**Type cost.** Single runs of `tsc --noEmit -p tsconfig.json --extendedDiagnostics`. The "before" column of `libs/mysql` is the DIA-11-12-b record, re-measured on the unchanged tree. The `libs/mariadb` "before" is the DIA-11-12 record, not re-measured.
+
+| Project        | Before |  After | Change        |  Types | Check time |
+| -------------- | -----: | -----: | ------------- | -----: | ---------: |
+| `libs/mysql`   | 74,258 | 74,290 | +32 (+0.04 %) | 48,683 |     0.95 s |
+| `libs/mariadb` | 64,544 | 64,574 | +30 (+0.05 %) |      — |          — |
+
+The increase is the new exported type, the field in `LoweringProfile` and `LoweringRules`, and the physical-set read. Check time is noisy: the same session's "before" run took 1.23 s.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

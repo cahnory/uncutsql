@@ -157,6 +157,7 @@ derived dialect, so `rg -i` over `libs/mysql` for one finds nothing.
 - [x] 7. DIA-11-12-b, drop-check form (slice 7, part 2): `mysqlLowering(profile)` with the
       `dropCheck` field, below
       ([record](../../docs/dialects-poc.md#dia-11-12-b-drop-check-form-hook)).
+- [x] 8. DIA-11-14-a, omitted-action form (slice 9 prerequisite)
 
 ## Grammar hooks
 
@@ -357,14 +358,15 @@ encodeMigration, canonicalDatabaseSchema }` under a `LoweringProfile`
 `lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` are `mysqlLowering()`'s, with
 unchanged signatures and behavior. Instances share no state.
 
-| Field          | Type                                                      | MySQL's value                                                       |
-| -------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
-| `derivedNames` | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal |
-| `renameRule`   | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`  |
-| `dropCheck`    | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                    |
-| `dropTables`   | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                               |
-| `scriptHeader` | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                    |
-| `model`        | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                 |
+| Field           | Type                                                      | MySQL's value                                                       |
+| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
+| `derivedNames`  | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal |
+| `renameRule`    | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`  |
+| `dropCheck`     | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                    |
+| `dropTables`    | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                               |
+| `omittedAction` | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`   |
+| `scriptHeader`  | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                    |
+| `model`         | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                 |
 
 - **`derivedNames`.** Called in model order (column checks, then table constraints) for each
   `CHECK` or foreign key that declares no name. A `DerivedNameContext` holds `table`, the model
@@ -383,6 +385,9 @@ unchanged signatures and behavior. Instances share no state.
   statement form changes: the plan and the rest of the script are the same.
 - **`dropTables`.** `perTable` writes phase 5 as one `DropTables` statement per table, children
   first, as `multiTable` orders its list.
+- **`omittedAction`.** `"RESTRICT"` fills an absent `ON DELETE` or `ON UPDATE` in the physical set,
+  which the canonical model and the foreign-key diff both read, so an omitted action equals the
+  explicit one with the same action (ADR 0012 revision DIA-11-14). `"NO ACTION"` changes nothing.
 - **`model`.** Lowering refuses what `mysqlModel(model).fromDatabaseSchema` refuses, resolves
   charset pairs with its table (`tableSyntax`, `columnSyntax`, `optionsPair`,
   `namespaceStatement`), builds supporting indexes with its `usableKeyPart`, and reports

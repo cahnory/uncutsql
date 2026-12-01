@@ -52,19 +52,19 @@ export interface PhysicalTable {
   readonly indexes: readonly DatabaseIndex[];
 }
 
-/** The referential actions MySQL reports for an omitted one. */
-const noAction = "NO ACTION";
-
 /**
- * The physical set of a table: its primary key as `PRIMARY`, its `CHECK`s (column checks
- * included) and foreign keys with their declared or positional names, and `indexes ∪
- * supportIndexes`. A foreign key's absent referential actions are `NO ACTION`, and its `index`
- * name is dropped: the supporting index carries it.
+ * The physical set of a table under MySQL's profile: its primary key as `PRIMARY`, its `CHECK`s
+ * (column checks included) and foreign keys with their declared or positional names, and
+ * `indexes ∪ supportIndexes`. A foreign key's absent referential actions are `NO ACTION`, and its
+ * `index` name is dropped: the supporting index carries it.
  */
 export const physicalTable = (table: DatabaseTable): PhysicalTable =>
   physicalTableOf(mysqlLoweringRules, table);
 
-/** `physicalTable` under a lowering profile's derived names and key-part rule. */
+/**
+ * `physicalTable` under a lowering profile's derived names, omitted action and key-part rule. A
+ * foreign key's absent referential actions are the profile's `omittedAction`.
+ */
 export const physicalTableOf = (rules: LoweringRules, table: DatabaseTable): PhysicalTable => {
   const constraints: Constraint[] = table.constraints
     .filter((item) => item.kind === "PrimaryKey")
@@ -85,8 +85,8 @@ export const physicalTableOf = (rules: LoweringRules, table: DatabaseTable): Phy
         properties: {
           ...properties,
           name,
-          onDelete: properties["onDelete"] ?? noAction,
-          onUpdate: properties["onUpdate"] ?? noAction,
+          onDelete: properties["onDelete"] ?? rules.omittedAction,
+          onUpdate: properties["onUpdate"] ?? rules.omittedAction,
         },
       });
     }
