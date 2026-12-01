@@ -389,7 +389,29 @@ Decoded values, encoding and fixtures are unchanged.
 - Table and column declarations carry `nameKey` (`uppercaseAscii` of the name) and
   `scope` (namespace key for a table, table key for a column). `TEMP` tables and
   their columns have neither. `CREATE TABLE … AS` declares a table only.
-- Not yet done: `unresolvedNames` and `name` (later ED-05 slice).
+
+### Unresolved names and name validation (ED-05-2c, additive)
+
+ADR 0018 Decisions 4, 5 and the `TEMP` rule of 6. No new source nodes: every name
+in these regions is already an `Identifier` node.
+
+- `analyze` returns `unresolvedNames` (omitted when empty, sorted by position): one
+  entry per `Identifier` node, `nameKey` = `uppercaseAscii` of its semantic name.
+  Regions and contexts: `view` (after the view name), `trigger` (after the trigger
+  name), `query` (`CREATE TABLE … AS`), `check`, `default`, `generated`, `index`
+  (non-column terms and `WHERE`), `table` (name of a `TEMP` table, which has no
+  `nameKey`).
+- Constraint contexts come from the AST `_tag` of `columns[i].constraints[j]` and
+  `tableConstraints[k]`, matched in order to the `ColumnConstraint` and
+  `TableConstraint` nodes. Constraint labels are not reported.
+- Function names are `Identifier` nodes (first child of `FunctionCall`) and are
+  skipped. Collation names, aliases and window names are reported. String literals
+  and type names are not identifier nodes.
+- `name(input)`: trims; a single identifier token that the column-definition,
+  table-name and key-column codecs all accept (`nameIdentifier`,
+  `tableKeyColumnName`, `qualifierName`) is kept as written, checked by re-spelling
+  its decoded name so comments and trailing text are refused; anything else is
+  wrapped in double quotes with `"` doubled. Empty input or U+0000 gives `undefined`.
 
 ### `TriggerAction` and `CreateTrigger` are explicit read-only interfaces (DIA-03-4)
 

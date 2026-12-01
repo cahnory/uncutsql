@@ -253,3 +253,139 @@ test("declares nameKey and scope except for temporary tables", () => {
   );
   assert.equal(analyze("CREATE TABLE").occurrences, undefined);
 });
+
+const uses = (sql: string) => {
+  const analysis = analyze(sql);
+  assert.deepEqual(analysis.diagnostics, [], sql);
+  return (analysis.unresolvedNames ?? []).map((use) => [
+    use.context,
+    sql.slice(use.start, use.end),
+    use.nameKey,
+  ]);
+};
+
+test("reports the identifiers of every unresolved region by context", () => {
+  const cases: [string, string, string[][]][] = [
+    [
+      "view",
+      "CREATE VIEW v (Cv) AS SELECT \"Col\", t.x, upper('str') FROM Tbl AS t;",
+      [
+        ["view", "Cv", "CV"],
+        ["view", '"Col"', "COL"],
+        ["view", "t", "T"],
+        ["view", "x", "X"],
+        ["view", "Tbl", "TBL"],
+        ["view", "t", "T"],
+      ],
+    ],
+    [
+      "trigger",
+      "CREATE TRIGGER tr AFTER UPDATE OF c ON Tbl BEGIN UPDATE Tbl SET d = new.c; END;",
+      [
+        ["trigger", "c", "C"],
+        ["trigger", "Tbl", "TBL"],
+        ["trigger", "Tbl", "TBL"],
+        ["trigger", "d", "D"],
+        ["trigger", "new", "NEW"],
+        ["trigger", "c", "C"],
+      ],
+    ],
+    [
+      "query",
+      "CREATE TABLE copy AS SELECT col FROM Tbl;",
+      [
+        ["query", "col", "COL"],
+        ["query", "Tbl", "TBL"],
+      ],
+    ],
+    [
+      "check",
+      "CREATE TABLE t (a CONSTRAINT lbl CHECK (a > 0 AND Tbl.col = abs(1)));",
+      [
+        ["check", "a", "A"],
+        ["check", "Tbl", "TBL"],
+        ["check", "col", "COL"],
+      ],
+    ],
+    [
+      "check",
+      'CREATE TABLE t (a, CONSTRAINT lbl CHECK ("Tbl"."col" IS NOT NULL));',
+      [
+        ["check", '"Tbl"', "TBL"],
+        ["check", '"col"', "COL"],
+      ],
+    ],
+    [
+      "default",
+      "CREATE TABLE t (a DEFAULT (cast(1 AS text) || 'x'), b DEFAULT ('x' COLLATE Tbl));",
+      [["default", "Tbl", "TBL"]],
+    ],
+    [
+      "generated",
+      'CREATE TABLE t (a, b GENERATED ALWAYS AS (a + length("Col")) STORED);',
+      [
+        ["generated", "a", "A"],
+        ["generated", '"Col"', "COL"],
+      ],
+    ],
+    [
+      "index",
+      "CREATE INDEX i ON Tbl (a, lower(b), (c), Tbl.d, e COLLATE nocase) WHERE f > 1 AND g;",
+      [
+        ["index", "b", "B"],
+        ["index", "c", "C"],
+        ["index", "Tbl", "TBL"],
+        ["index", "d", "D"],
+        ["index", "f", "F"],
+        ["index", "g", "G"],
+      ],
+    ],
+    [
+      "table",
+      'CREATE TEMP TABLE Tmp (a); CREATE TEMP TABLE tc AS SELECT 1; CREATE TABLE temp."Ts" (a);',
+      [
+        ["table", "Tmp", "TMP"],
+        ["table", "tc", "TC"],
+        ["table", '"Ts"', "TS"],
+      ],
+    ],
+  ];
+  for (const [label, sql, expected] of cases) {
+    assert.deepEqual(uses(sql), expected, label);
+  }
+});
+
+test("matches constraint contexts by tag, not by sibling order", () => {
+  assert.deepEqual(
+    uses(
+      "CREATE TABLE t (a CHECK (x1 > 0) DEFAULT (1) COLLATE nocase REFERENCES p (k) GENERATED ALWAYS AS (y1), b UNIQUE CHECK (x2), PRIMARY KEY (a), UNIQUE (b), FOREIGN KEY (a) REFERENCES p (k), CHECK (x3 > 0));",
+    ),
+    [
+      ["check", "x1", "X1"],
+      ["generated", "y1", "Y1"],
+      ["check", "x2", "X2"],
+      ["check", "x3", "X3"],
+    ],
+  );
+});
+
+test("reports nothing for plain declarations", () => {
+  const analysis = analyze("CREATE TABLE t (a TEXT NOT NULL, b DEFAULT 'x' COLLATE nocase);");
+  assert.equal(analysis.unresolvedNames, undefined);
+});
+
+test("name() keeps accepted identifiers and quotes everything else", () => {
+  const { name } = languageService;
+  assert.ok(name !== undefined);
+  assert.deepEqual(name(" Users "), { nameKey: "USERS", text: "Users" });
+  assert.deepEqual(name("order"), { nameKey: "ORDER", text: '"order"' });
+  assert.deepEqual(name("first name"), { nameKey: "FIRST NAME", text: '"first name"' });
+  assert.deepEqual(name('a"b'), { nameKey: 'A"B', text: '"a""b"' });
+  assert.deepEqual(name('"Full Name"'), { nameKey: "FULL NAME", text: '"Full Name"' });
+  assert.deepEqual(name("[x y]"), { nameKey: "X Y", text: "[x y]" });
+  assert.deepEqual(name("a b --c"), { nameKey: "A B --C", text: '"a b --c"' });
+  assert.deepEqual(name("1abc"), { nameKey: "1ABC", text: '"1abc"' });
+  assert.equal(name(" \n\t"), undefined);
+  assert.equal(name(""), undefined);
+  assert.equal(name("a\u0000b"), undefined);
+});
