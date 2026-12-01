@@ -5,6 +5,13 @@
 // trusted publisher is most likely not set up.
 import { execFileSync, spawnSync } from "node:child_process";
 
+import {
+  extension,
+  marketplaceVersions,
+  missingRegistries,
+  openVsxHas,
+  registryNames,
+} from "./extension.ts";
 import { root, workspacePackages } from "./workspace.ts";
 
 const repository = process.env.GITHUB_REPOSITORY ?? repositoryFromRemote();
@@ -76,6 +83,30 @@ if (!toCreate.length && !toTrust.length) {
     "| Workflow filename | `release.yml` |",
     "| Environment name | `release` |",
     "| Allowed actions | **npm publish** (not only staged publishing) |",
+  );
+}
+const extensionRegistries = await missingRegistries();
+if (extensionRegistries.length) {
+  lines.push(
+    "",
+    `**VS Code extension**: \`${extension.name}@${extension.version}\` goes to the ${extensionRegistries.map((r) => registryNames[r]).join(" and ")}.`,
+  );
+  const firstTime = [];
+  if (extensionRegistries.includes("marketplace") && !(await marketplaceVersions())) {
+    firstTime.push(
+      `- [ ] VS Code Marketplace: create the publisher \`${extension.publisher}\` if needed, and add a trusted publishing policy on its Trusted Publishing page: repository owner \`${owner}\`, repository \`${repo}\`, workflow \`release.yml\`, environment \`release\``,
+    );
+  }
+  if (extensionRegistries.includes("open-vsx") && !(await openVsxHas())) {
+    firstTime.push(
+      `- [ ] Open VSX: create the namespace \`${extension.publisher}\` and store a token as the \`OVSX_PAT\` secret of the \`release\` environment`,
+    );
+  }
+  lines.push(
+    "",
+    firstTime.length
+      ? `First publication there; see "The VS Code extension" in docs/releasing.md:\n\n${firstTime.join("\n")}`
+      : "Nothing to do: the Release workflow publishes it with trusted publishing (Marketplace) and the `OVSX_PAT` secret (Open VSX).",
   );
 }
 lines.push(

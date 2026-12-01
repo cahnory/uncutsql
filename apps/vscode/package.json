@@ -1,9 +1,20 @@
 {
   "name": "uncutsql-vscode",
   "displayName": "UncutSQL",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Schema diagnostics, Outline and foreign key navigation for UncutSQL, from the project's configured dialect.",
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "migrations",
+    "postgresql",
+    "schema",
+    "sql",
+    "sqlite"
+  ],
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cahnory/uncutsql.git",
@@ -11,14 +22,12 @@
   },
   "publisher": "uncutsql",
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "type": "module",
   "main": "./dist/extension.cjs",
-  "publishConfig": {
-    "name": "@uncutsql/vscode",
-    "access": "public"
-  },
   "scripts": {
     "build": "tsdown",
     "vscode:prepublish": "pnpm build",

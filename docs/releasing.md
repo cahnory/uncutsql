@@ -6,7 +6,7 @@ Releases go through [Changesets](https://github.com/changesets/changesets) and t
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [CI](../.github/workflows/ci.yml)                           | On pull requests, pushes to `main`, and the release pull request (started by Prepare release) | `pnpm check` and `pnpm build`                                                                                                                                                                                 |
 | [Prepare release](../.github/workflows/prepare-release.yml) | By hand: Actions → Prepare release → Run workflow                                             | Applies the pending changesets (version bumps, changelogs), opens or updates the **Release packages** pull request with the npm steps it needs at the top, and runs CI on it; does nothing without changesets |
-| [Release](../.github/workflows/release.yml)                 | When a push to `main` changes a package's `CHANGELOG.md` (a merged release PR)                | Checks, builds, publishes the new versions to npm, pushes their tags and creates their GitHub releases                                                                                                        |
+| [Release](../.github/workflows/release.yml)                 | When a push to `main` changes a package's `CHANGELOG.md` (a merged release PR)                | Checks, builds, publishes the new versions to npm and the extension's to its registries, pushes their tags and creates their GitHub releases                                                                  |
 
 ## Recording a change
 
@@ -28,13 +28,13 @@ A pull request that changes what users of a published package see adds a changes
 
 ## Unreleased packages stay private
 
-A package that is not on npm yet is `"private": true` in its `package.json`. Changesets skips it entirely: no version bump, no publication, and its changesets wait in `.changeset/` until it becomes public. This keeps a release from publishing a package whose milestone is not finished. `pnpm check:lint` fails if a public package depends on a private one (`scripts/release/check-publishable.ts`).
+A package that is not on npm yet is `"private": true` in its `package.json`. Changesets never publishes it, so a release cannot publish a package whose milestone is not finished. Changesets still versions private packages (for [the VS Code extension](#the-vs-code-extension)): a changeset naming a private package is applied at the next release, bumping its version and writing its changelog. Write it in the pull request that makes the package public. `@uncutsql/conformance` and `@uncutsql/demo` are never versioned (`ignore` in `.changeset/config.json`). `pnpm check:lint` fails if a public package depends on a private one, or if a published package lacks its license (`scripts/release/check-publishable.ts`).
 
 ## Publishing a new package
 
 A package goes public in two steps, because npm only lets CI publish a package that exists and trusts this workflow, and that trust expires if nothing is published within 2 days.
 
-1. **When its milestone closes**, in a pull request: remove `"private": true` from its `package.json` and add its changeset. Nothing happens on npm yet.
+1. **When its milestone closes**, in a pull request: remove `"private": true` from its `package.json`, make sure it has `"license": "MIT"` and a copy of the root `LICENSE` next to it (npm only packs the package's own), and add its changeset. Nothing happens on npm yet.
 2. **When you release**, run Prepare release. Its pull request lists, under **Before merging**, the packages to create and the trusted publishers to set up, with a link to each package's settings and the values to enter: GitHub Actions, owner `cahnory`, repository `uncutsql`, workflow `release.yml`, environment `release`, and **npm publish** allowed (new settings only allow staged publishing by default). Do them at most 2 days before merging. Create the packages with `pnpm release:placeholders`, from your machine while logged in to npm: npm cannot create an empty package, even in an organization, so the script publishes `0.0.0-placeholder.0` of each public package missing from npm, under the `placeholder` dist-tag, with only a README pointing to the real release. npm asks for two-factor authentication in the browser; tick “skip for 5 minutes” to avoid one prompt per package. npm points `latest` at the placeholder until the release publishes the first real version.
 3. Merge the release pull request.
 
@@ -52,12 +52,27 @@ On GitHub (repository Settings):
 
 On npm: nothing in advance. The first release lists the trusted publishers to set up for the packages already on npm (`@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver`, `uncutsql`), at the top of its pull request.
 
-`uncutsql` (`libs/uncutsql`) only reserves the unscoped name: its command runs `@uncutsql/cli` when installed, and otherwise says what to install. `@uncutsql/demo` and `uncutsql-vscode` are private: the demo is not meant for npm, and the extension ships through the VS Code Marketplace.
+`uncutsql` (`libs/uncutsql`) only reserves the unscoped name: its command runs `@uncutsql/cli` when installed, and otherwise says what to install. `@uncutsql/demo` and `uncutsql-vscode` are private: the demo is not meant for npm, and the extension ships through the VS Code Marketplace and Open VSX ([below](#the-vs-code-extension)).
+
+## The VS Code extension
+
+`uncutsql-vscode` (`apps/vscode`) is released with the npm packages but published to the [VS Code Marketplace](https://marketplace.visualstudio.com/) and [Open VSX](https://open-vsx.org/) (used by VS Code forks such as VSCodium and Cursor), as `uncutsql.uncutsql-vscode`. It stays `"private": true` so that it never goes to npm.
+
+- **Versions**: add a changeset for `uncutsql-vscode` whenever users of the extension see a change, including a change in a package it bundles (`@uncutsql/cli`, `@uncutsql/core`, `@uncutsql/sqlite`): those are dev dependencies, so their changesets do not bump the extension.
+- **Release**: when the extension's version is missing from a registry, Release packages it once (`vsce package`, with README links pointing at the version's tag), publishes that `.vsix` to each registry that lacks it, then pushes the tag `uncutsql-vscode@<version>` and creates its GitHub release with the `.vsix` attached. Before publishing anything, it checks that both registries accept this workflow, along with npm.
+- **The release pull request** says when the extension is in the release, and lists the setup below the first time.
+
+One-time setup, before the first release that includes the extension:
+
+- **VS Code Marketplace**, with trusted publishing (no secret): at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage), sign in with a Microsoft account and create the publisher `uncutsql` (the `publisher` of `apps/vscode/package.json`). On the publisher's **Trusted Publishing** page, create a policy: repository owner `cahnory`, repository `uncutsql`, workflow `release.yml`, environment `release`. The workflow then publishes with `vsce publish --oidc`.
+- **Open VSX**, with a token: sign in at [open-vsx.org](https://open-vsx.org/) with GitHub, link an Eclipse account and accept the publisher agreement in your profile settings, and create an access token in **Settings → Access Tokens**. Create the namespace once with `pnpm exec ovsx create-namespace uncutsql -p <token>`, then store the token as the secret `OVSX_PAT` of the `release` environment (Settings → Environments → `release` → Environment secrets).
 
 ## If a release fails
 
-Fix the cause on `main`, then rerun the Release workflow. Versions already on npm are skipped, so a rerun publishes only what is missing.
+Fix the cause on `main`, then rerun the Release workflow. Versions already on npm, and extension versions already on a registry, are skipped, so a rerun publishes only what is missing.
 
 ## Troubleshooting
+
+- **The Marketplace refuses the extension** ("no trusted publishing policy for this workflow"). The policy on the publisher's Trusted Publishing page must name exactly owner `cahnory`, repository `uncutsql`, workflow `release.yml` and environment `release`.
 
 - **Release waits and there is no Review deployments button.** The `release` environment has **Prevent self-review** checked, and you started the run by merging the release pull request. In Settings → Environments → `release`, uncheck **Prevent self-review** (or add another reviewer), save, then open the waiting run: the button appears and the run can be approved without restarting it.

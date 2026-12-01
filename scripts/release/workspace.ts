@@ -6,6 +6,7 @@ export const root = resolve(import.meta.dirname, "../..");
 
 export interface WorkspacePackage {
   dir: string;
+  license: string | undefined;
   name: string;
   private: boolean;
   /** Names in dependencies, peerDependencies and optionalDependencies: what an install pulls in. */
@@ -17,6 +18,7 @@ export function workspacePackages(): WorkspacePackage[] {
   return globSync(["libs/*/package.json", "apps/*/package.json"], { cwd: root }).map((file) => {
     const manifest = JSON.parse(readFileSync(join(root, file), "utf8")) as {
       dependencies?: Record<string, string>;
+      license?: string;
       name: string;
       optionalDependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
@@ -25,6 +27,7 @@ export function workspacePackages(): WorkspacePackage[] {
     };
     return {
       dir: join(root, dirname(file)),
+      license: manifest.license,
       name: manifest.name,
       private: manifest.private === true,
       runtimeDependencies: Object.keys({

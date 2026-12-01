@@ -5,6 +5,8 @@ packages:
 # Dependency build scripts pnpm may run. The embedded PostgreSQL platform packages
 # (libs/postgresql native tests) run hydrate-symlinks.js after install. workerd (miniflare, the
 # libs/d1-driver local tests) runs from its platform package without its postinstall: denied.
+# @vscode/vsce-sign (vsce, which packages and publishes the VS Code extension) sets up its
+# platform signing binary after install.
 allowBuilds:
   "@embedded-postgres/darwin-arm64": true
   "@embedded-postgres/darwin-x64": true
@@ -14,4 +16,5 @@ allowBuilds:
   "@embedded-postgres/linux-ppc64": true
   "@embedded-postgres/linux-x64": true
   "@embedded-postgres/windows-x64": true
+  "@vscode/vsce-sign": true
   workerd: false
