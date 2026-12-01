@@ -1,8 +1,8 @@
 # @uncutsql/duckdb
 
 The DuckDB dialect for [UncutSQL](../../README.md). It is under construction: it parses and
-formats schema documents with `CREATE SCHEMA`, `CREATE TABLE` and `CREATE INDEX` and maps them to the schema
-model, but the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
+formats schema documents with `CREATE SCHEMA`, `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`
+and maps them to the schema model, but the migrations for DuckDB are not written. It targets **DuckDB 2.0.1** (the 2.0 LTS).
 
 > [!NOTE]
 > This package is not published on npm yet. Until it is, build it from the
@@ -26,7 +26,8 @@ objects. Comments are not kept, and a DuckDB `#` is not a comment.
 
 The `schema` codec (and `duckdbGrammar().schema`) reads and writes a schema document: statements
 separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema`,
-`createTable` and `createIndex` read one statement.
+`createTable`, `createIndex` and `createView` read one statement, and `query` reads the query of
+a view.
 
 ```ts
 import { Effect } from "effect";
@@ -53,6 +54,15 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
 - **`CREATE [UNIQUE] INDEX name ON [schema.]table (term, …)`**, where a term is a column name or
   an expression in parentheses: `CREATE INDEX i ON t (a, (lower(b)), (p.x))`. The index is in
   its table's schema, and its name is not qualified.
+- **`CREATE VIEW [schema.]name [(column, …)] AS query`.** The column list may be shorter than the
+  query's columns, never longer. The query is:
+  - `SELECT [ALL | DISTINCT]` with result columns `*`, `table.*` and `expr [[AS] alias]`;
+  - `FROM [schema.]table [[AS] alias]`, with `[INNER] JOIN` and `LEFT`, `RIGHT` or `FULL`
+    `[OUTER] JOIN`, each with `ON expr` or `USING (column, …)`, and `CROSS JOIN`;
+  - `WHERE`, `GROUP BY` and `HAVING`;
+  - `UNION`, `INTERSECT` and `EXCEPT`, each with an optional `ALL`; `INTERSECT` binds tighter;
+  - `ORDER BY expr [ASC | DESC] [NULLS FIRST | NULLS LAST]` and `LIMIT n [OFFSET m]`, with
+    integer constants.
 
 Formatting writes one statement per line, each followed by `;`, and one column or constraint per
 line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
@@ -71,7 +81,15 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
 - on `CREATE INDEX`: `IF NOT EXISTS`, `USING`, `WITH (…)`, `ASC`, `DESC`, `NULLS FIRST`/`LAST`,
   and expression terms without parentheses, such as `lower(b)` (write `(lower(b))`); `WHERE` and
   `COLLATE`, which DuckDB refuses too;
-- every other statement, including `CREATE VIEW` and `CREATE SEQUENCE`.
+- on `CREATE VIEW`: `OR REPLACE`, `TEMP`/`TEMPORARY`, `SECURE` and `IF NOT EXISTS`;
+- in a view's query: a `SELECT` without `FROM` and FROM-first queries, `DISTINCT ON`,
+  `GROUP BY ALL`, `ORDER BY ALL`, `UNION BY NAME`, `* EXCLUDE`/`REPLACE`/`RENAME`, `COLUMNS(…)`,
+  `QUALIFY`, `WINDOW`, `WITH`, `VALUES`, `TABLE name`, subqueries and derived tables, table
+  functions and file paths in `FROM`, `PIVOT`/`UNPIVOT`, `ASOF`, `POSITIONAL`, `SEMI`, `ANTI`,
+  `NATURAL` and `LATERAL` joins, a comma-separated `FROM` list (write `CROSS JOIN`), parenthesized
+  joins and query operands, column aliases after a table alias, samples, `OFFSET` without `LIMIT`,
+  and `LIMIT ALL`, percentages or expressions;
+- every other statement, including `CREATE SEQUENCE`.
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
 model reports it. DuckDB also refuses a `STRUCT`, `LIST`, `ARRAY`, `MAP` or `UNION` column as a
@@ -100,6 +118,12 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
 - **Indexes.** `CREATE INDEX` adds an index to its table, which must be declared earlier, with
   the columns it names. Index names are unique per schema, ignoring case, and may repeat a table
   name. A `UNIQUE` constraint is a constraint, not an index. `(a)` and `a` are the same term.
+- **Views.** A view shares the name space of the tables of its schema, ignoring case, and must
+  follow the tables and views it reads. An unqualified table in a view is looked up in the
+  view's schema, then in `main`, as DuckDB does. Two queries that differ only in the case of
+  table, column, alias or function names are the same view, except where the spelling names a
+  view column: an alias, the column list, and an expression column without alias, which DuckDB
+  names after its text (`a + 1` gives the column `(a + 1)`).
 - **Sequences.** A `nextval(…)` or `currval(…)` call is an error: sequences are not supported
   yet.
 - **Types.** Aliases and the `DECIMAL` defaults give the same model as the canonical spelling
@@ -107,8 +131,8 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
   type.
 - **Writing.** `fromDatabaseSchema` writes no `CREATE SCHEMA` for `main`, qualifies every table
   and foreign-key target with its schema, writes types in canonical upper case, and writes
-  every key and check as a table constraint, then the indexes. Expressions are written with names
-  in lower case.
+  every key and check as a table constraint, then the indexes, then the views, each after the
+  views it reads. Expressions are written with names in lower case.
   It refuses a model it cannot write as given with an error naming the value.
 
 **Nested values and keys.** DuckDB backs primary keys, unique constraints and foreign keys with

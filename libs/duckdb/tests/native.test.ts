@@ -68,6 +68,7 @@ import {
   settingsProbe,
   stringCases,
   versionProbe,
+  viewSqlCases,
 } from "./native/probes.ts";
 
 const engine = nativeEngine();
@@ -183,12 +184,15 @@ native("4: every valid fixture and its formatting give equal catalog snapshots",
 
 /**
  * The snapshot without `duckdb_tables().sql`, which keeps the placement of single-column keys
- * (P7). The model does not record placement (ADR 0013 Decision 6), and `fromDatabaseSchema`
- * writes every key as a table constraint.
+ * (P7), and without `duckdb_views().sql`, which keeps the spelling of names DuckDB resolves
+ * case-insensitively and the qualification of the view. The model records neither (ADR 0013
+ * Decision 6): `fromDatabaseSchema` writes every key as a table constraint, qualifies every view
+ * and writes folded names. View columns stay in the snapshot, so their names and types must hold.
  */
 const withoutPlacement = (snapshot: CatalogSnapshot): CatalogSnapshot => ({
   ...snapshot,
   tables: snapshot.tables.map(({ sql: _sql, ...rest }) => rest),
+  views: snapshot.views.map(({ sql: _sql, ...rest }) => rest),
 });
 
 native("5: every valid fixture and its restored model give equal catalog snapshots", async () => {
@@ -219,7 +223,12 @@ native(
   async () => {
     for (const file of filesOf("valid")) {
       const expected: (readonly [string, string, string, string])[] = [];
+      // View columns have no declared type.
+      const views = new Set<string>();
       for (const statement of parseSchema(source(file))) {
+        if (statement._tag === "CreateView") {
+          views.add(JSON.stringify([statement.schema ?? "main", statement.name]));
+        }
         if (statement._tag !== "CreateTable") {
           continue;
         }
@@ -236,7 +245,9 @@ native(
       }
       const observed = await engine.withInstance(async (connection) => {
         assert.equal(await execute(connection, source(file)), "ok", file);
-        return columnTypes(connection);
+        return (await columnTypes(connection)).filter(
+          ([schemaName, table]) => !views.has(JSON.stringify([schemaName, table])),
+        );
       });
       const order = (row: readonly string[]) => JSON.stringify(row);
       assert.deepEqual(observed.map(order).toSorted(), expected.map(order).toSorted(), file);
@@ -320,6 +331,29 @@ native(
         sql,
       );
     }
+  },
+);
+
+native(
+  "P12: duckdb_views().sql is DuckDB's rendering, equal for every valid fixture and its formatting",
+  async () => {
+    assert.deepEqual(await observe(viewSqlCases), viewSqlCases);
+    let compared = 0;
+    for (const file of filesOf("valid")) {
+      const text = source(file);
+      const views = (sql: string) =>
+        engine.withInstance(async (connection) => {
+          assert.equal(await execute(connection, sql), "ok", `${file}: ${sql}`);
+          return rows(
+            connection,
+            "SELECT schema_name, view_name, sql FROM duckdb_views() WHERE NOT internal ORDER BY ALL",
+          );
+        });
+      const original = await views(text);
+      compared += original.length;
+      assert.deepEqual(await views(Effect.runSync(schemaText.encode(parseSchema(text)))), original);
+    }
+    assert.ok(compared >= 8, `${compared} views compared`);
   },
 );
 

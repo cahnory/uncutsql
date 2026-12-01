@@ -8,9 +8,10 @@ import { scanWord } from "../lexer/identifier.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
+import type { CreateView } from "./create-view.ts";
 
 /** A schema statement. */
-export type Statement = CreateIndex | CreateSchema | CreateTable;
+export type Statement = CreateIndex | CreateSchema | CreateTable | CreateView;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -29,6 +30,7 @@ export interface DuckdbStatementMembers {
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly TABLE: StatementMember<CreateTable>;
+  readonly VIEW: StatementMember<CreateView>;
 }
 
 /** Builds the statement kinds of the subset. */
@@ -36,6 +38,7 @@ export const duckdbStatementMembers = (codecs: {
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
+  readonly createView: Codec<CreateView>;
 }): DuckdbStatementMembers => ({
   INDEX: {
     codec: codecs.createIndex,
@@ -57,6 +60,13 @@ export const duckdbStatementMembers = (codecs: {
     // Rejected by the CREATE TABLE codec with a message naming them.
     modifiers: ["or", "replace", "temp", "temporary"],
     tags: { CreateTable: true },
+  },
+  VIEW: {
+    codec: codecs.createView,
+    keywords: ["view"],
+    // Rejected by the CREATE VIEW codec with a message naming them.
+    modifiers: ["or", "replace", "temp", "temporary", "secure"],
+    tags: { CreateView: true },
   },
 });
 

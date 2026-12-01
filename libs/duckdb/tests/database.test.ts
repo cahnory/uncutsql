@@ -582,9 +582,9 @@ test("fromDatabaseSchema refuses values outside the subset with an EncodeError",
       /does not represent as given/,
     ],
     [
-      "views",
+      "a view without a query",
       { ...base, views: [{ identity: { name: "v", schema: "main" }, name: "v", query: null }] },
-      /views/,
+      /View main\.v has a query unsupported by DuckDB/,
     ],
     [
       "triggers",

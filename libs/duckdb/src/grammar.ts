@@ -24,6 +24,8 @@ import type {
   CreateTable,
   TableElement,
 } from "./codecs/create-table/types.ts";
+import { createViewRule } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view.ts";
 import { duckdbExpressionMembers, rejectedSubqueries } from "./codecs/expression/duckdb-members.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
@@ -31,6 +33,8 @@ import { tokenPositions } from "./codecs/expression/members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { duckdbNames } from "./codecs/lexical.ts";
 import type { DuckdbNames } from "./codecs/lexical.ts";
+import { queryRule } from "./codecs/query/query.ts";
+import type { Query } from "./codecs/query/types.ts";
 import { duckdbStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { DuckdbStatementMembers, Statement } from "./codecs/schema.ts";
 import { typeNameRule } from "./codecs/type-name.ts";
@@ -51,12 +55,16 @@ export interface DuckdbGrammar {
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE VIEW [schema.]name [(column, …)] AS query`. */
+  readonly createView: Codec<CreateView>;
   /** The expression of ADR 0013 Decision 4. */
   readonly expression: Codec<Expression>;
   /** The name codecs, one per grammar position, built from the grammar's lexicon. */
   readonly lexical: DuckdbNames;
   /** A frozen copy of the grammar's keywords. */
   readonly lexicon: DuckdbLexicon;
+  /** The query of a view: SELECT cores, set operators, ORDER BY and LIMIT. */
+  readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** One statement without terminator, dispatched on the keyword after `CREATE`. */
@@ -77,6 +85,7 @@ export interface DuckdbGrammarRules {
   readonly duckdbNames: typeof duckdbNames;
   readonly expressionFamily: typeof expressionFamily;
   readonly expressionMembers: typeof duckdbExpressionMembers;
+  readonly query: typeof queryRule;
   readonly statements: typeof duckdbStatementMembers;
   readonly tableConstraints: typeof duckdbTableConstraintMembers;
   readonly typeName: typeof typeNameRule;
@@ -87,6 +96,7 @@ export const duckdbGrammarRules: DuckdbGrammarRules = Object.freeze({
   duckdbNames,
   expressionFamily,
   expressionMembers: duckdbExpressionMembers,
+  query: queryRule,
   statements: duckdbStatementMembers,
   tableConstraints: duckdbTableConstraintMembers,
   typeName: typeNameRule,
@@ -132,7 +142,12 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
   const createSchema = createSchemaRule({ names: lexical, syntax });
   const createTable = createTableRule({ names: lexical, syntax, tableElement });
   const createIndex = createIndexRule({ expression, names: lexical, syntax });
-  const statements = Object.freeze(rules.statements({ createIndex, createSchema, createTable }));
+  // The query takes the expression as a parameter; the expression reads no query (see above).
+  const query = rules.query({ expression, names: lexical, syntax });
+  const createView = createViewRule({ names: lexical, query, syntax });
+  const statements = Object.freeze(
+    rules.statements({ createIndex, createSchema, createTable, createView }),
+  );
   const statement = statementRule(statements, trivia);
   return Object.freeze({
     columnAttribute,
@@ -141,9 +156,11 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
     createIndex,
     createSchema,
     createTable,
+    createView,
     expression,
     lexical,
     lexicon: freezeLexicon(lexicon),
+    query,
     schema: schemaRule(statement, trivia),
     statement,
     statements,
@@ -182,3 +199,9 @@ export const createTable: Codec<CreateTable> = grammar.createTable;
 
 /** CREATE INDEX of the default grammar. */
 export const createIndex: Codec<CreateIndex> = grammar.createIndex;
+
+/** CREATE VIEW of the default grammar. */
+export const createView: Codec<CreateView> = grammar.createView;
+
+/** The view query of the default grammar. */
+export const query: Codec<Query> = grammar.query;

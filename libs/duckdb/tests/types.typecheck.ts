@@ -2,31 +2,44 @@
 import type { Codec } from "@uncutsql/codec";
 
 import type {
+  AllColumns,
   ColumnAttribute,
   ColumnDefinition,
   ColumnIndexTerm,
+  CompoundSelect,
   CreateIndex,
   createIndex,
   CreateSchema,
   createSchema,
   CreateTable,
   createTable,
+  CreateView,
+  createView,
   DuckdbColumnAttributeMembers,
   DuckdbStatementMembers,
   DuckdbTableConstraintMembers,
   Expression,
+  ExpressionColumn,
   ExpressionIndexTerm,
   ForeignKeyConstraint,
+  FromItem,
   GeneratedAttribute,
   grammar,
   IndexTerm,
+  Join,
+  Query,
+  query,
+  QueryBody,
   ReferencesAttribute,
+  ResultColumn,
   schema,
+  SelectCore,
   Statement,
   statement,
   StatementMember,
   TableConstraint,
   TableElement,
+  TableReference,
   TypeName,
 } from "../src/index.ts";
 
@@ -40,7 +53,16 @@ assertType<Equal<typeof statement, Codec<Statement>>>();
 assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
-assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable>>();
+assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable | CreateView>>();
+assertType<Equal<typeof createView, Codec<CreateView>>>();
+assertType<Equal<typeof query, Codec<Query>>>();
+assertType<Equal<typeof grammar.query, Codec<Query>>>();
+assertType<Equal<DuckdbStatementMembers["VIEW"], StatementMember<CreateView>>>();
+assertType<Equal<CreateView["query"], Query>>();
+assertType<Equal<Query["body"], QueryBody>>();
+assertType<Equal<QueryBody, CompoundSelect | SelectCore>>();
+assertType<Equal<FromItem, Join | TableReference>>();
+assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
 assertType<Equal<typeof grammar.createIndex, Codec<CreateIndex>>>();
 assertType<Equal<DuckdbStatementMembers["INDEX"], StatementMember<CreateIndex>>>();
 assertType<Equal<CreateIndex["terms"][number], IndexTerm>>();

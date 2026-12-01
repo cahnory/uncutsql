@@ -1,7 +1,7 @@
-// Native probes P1–P11 and P13–P16 of ADR 0013, Decision 7. Each probe returns an observation
+// Native probes P1–P16 of ADR 0013, Decision 7. Each probe returns an observation
 // as plain data, which `tests/native.test.ts` compares with the expected value recorded here, so
 // an engine change fails the test. The results are recorded in docs/dialects-poc.md (DIA-14-3,
-// DIA-14-5, DIA-14-6, DIA-14-7, DIA-14-8 and DIA-14-9).
+// DIA-14-5, DIA-14-6, DIA-14-7, DIA-14-8, DIA-14-9 and DIA-14-10).
 import type { DuckDBConnection } from "@duckdb/node-api";
 
 import { bindings } from "./engine.ts";
@@ -686,5 +686,54 @@ export const keyCases: readonly Case[] = [
   [
     "SELECT string_agg(index_name || ':' || is_unique || ':' || expressions, ' | ' ORDER BY ALL) FROM duckdb_indexes()",
     "n_bare:false:['(lower(v))', '((id + 1))', '(s.y)'] | n_e:false:[e] | n_expr:true:['((id + 1))', v] | n_l1:false:['(l[1])'] | n_len:false:['(len(l))'] | n_mk:false:['(m[\\'k\\'])'] | n_sx:false:['(s.x)'] | n_v:false:[v, V]",
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// P12: `duckdb_views().sql` is DuckDB's rendering of the parsed query, not the source text: two
+// spellings of one query give the same text. The rendering parenthesizes operators, set operands
+// and joins, writes `count(*)` as `count_star()`, lists as `list_value(…)`, `JOIN` as
+// `INNER JOIN`, function names in lower case, and keeps the spelling of names and the
+// qualification of the view (`main` omitted). A view's unaliased expression column is named after
+// that rendering, and an unqualified FROM table is looked up in the view's schema, then in `main`.
+
+export const viewSqlCases: readonly Case[] = [
+  ['CREATE TABLE t (a INTEGER, "B" VARCHAR)', "ok"],
+  ["CREATE SCHEMA s", "ok"],
+  ["CREATE TABLE s.only_s (z INTEGER)", "ok"],
+  [
+    'create view v1 as select a+1, B as "B x", Upper(b) from T where A>1 order by 1 desc limit 2',
+    "ok",
+  ],
+  [
+    'CREATE VIEW v1f AS SELECT a + 1, B AS "B x", Upper(b) FROM T WHERE A > 1 ORDER BY 1 DESC LIMIT 2',
+    "ok",
+  ],
+  [
+    "SELECT string_agg(sql, ' | ' ORDER BY view_name) FROM duckdb_views() WHERE view_name LIKE 'v1%'",
+    'CREATE VIEW v1 AS SELECT (a + 1), B AS "B x", upper(b) FROM T WHERE (A > 1) ORDER BY 1 DESC LIMIT 2; | CREATE VIEW v1f AS SELECT (a + 1), B AS "B x", upper(b) FROM T WHERE (A > 1) ORDER BY 1 DESC LIMIT 2;',
+  ],
+  [
+    "SELECT string_agg(column_name, ',' ORDER BY column_index) FROM duckdb_columns() WHERE table_name = 'v1'",
+    "(a + 1),B x,upper(b)",
+  ],
+  [
+    "CREATE VIEW v2 AS SELECT count(*) AS n, [1] AS l FROM t JOIN t AS u USING (a) UNION SELECT 1, [t.a] FROM t LEFT OUTER JOIN t AS w ON w.a = t.a INTERSECT SELECT 3, [4] FROM t",
+    "ok",
+  ],
+  [
+    "SELECT sql FROM duckdb_views() WHERE view_name = 'v2'",
+    "CREATE VIEW v2 AS (SELECT count_star() AS n, list_value(1) AS l FROM (t INNER JOIN t AS u USING (a))) UNION ((SELECT 1, list_value(t.a) FROM (t LEFT JOIN t AS w ON ((w.a = t.a)))) INTERSECT (SELECT 3, list_value(4) FROM t));",
+  ],
+  ["CREATE VIEW s.v3 AS SELECT z FROM only_s", "ok"],
+  ["CREATE VIEW s.v4 AS SELECT a FROM t", "ok"],
+  [
+    "CREATE VIEW v5 AS SELECT z FROM only_s",
+    "error Catalog Error: Table with name only_s does not exist!",
+  ],
+  ["CREATE VIEW main.v6 AS SELECT a FROM main.t", "ok"],
+  [
+    "SELECT string_agg(schema_name || '.' || view_name || ': ' || sql, ' | ' ORDER BY view_name) FROM duckdb_views() WHERE view_name IN ('v3', 'v4', 'v6')",
+    "s.v3: CREATE VIEW s.v3 AS SELECT z FROM only_s; | s.v4: CREATE VIEW s.v4 AS SELECT a FROM t; | main.v6: CREATE VIEW v6 AS SELECT a FROM main.t;",
   ],
 ];

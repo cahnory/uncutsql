@@ -23,9 +23,11 @@ test("duckdbGrammar returns a frozen record, distinct on every call", () => {
     "createIndex",
     "createSchema",
     "createTable",
+    "createView",
     "expression",
     "lexical",
     "lexicon",
+    "query",
     "schema",
     "statement",
     "statements",
@@ -112,6 +114,10 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
       };
       return duckdbGrammarRules.expressionMembers({ ...context, at }, lexical, subqueries);
     },
+    query: (rules) => {
+      called("query");
+      return duckdbGrammarRules.query(rules);
+    },
     statements: (codecs) => {
       called("statements");
       return duckdbGrammarRules.statements(codecs);
@@ -133,6 +139,7 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
     duckdbNames: 1,
     expressionFamily: 1,
     expressionMembers: 1,
+    query: 1,
     statements: 1,
     tableConstraints: 1,
     typeName: 1,

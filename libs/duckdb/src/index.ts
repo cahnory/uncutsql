@@ -6,9 +6,11 @@ export {
   createIndex,
   createSchema,
   createTable,
+  createView,
   duckdbGrammar,
   expression,
   grammar,
+  query,
   schema,
   statement,
   typeName,
@@ -21,6 +23,22 @@ export type {
   IndexTerm,
 } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
+export type { CreateView } from "./codecs/create-view.ts";
+export type {
+  AllColumns,
+  CompoundSelect,
+  ExpressionColumn,
+  FromItem,
+  Join,
+  JoinKind,
+  OrderTerm,
+  Query,
+  QueryBody,
+  ResultColumn,
+  SelectCore,
+  SetOperator,
+  TableReference,
+} from "./codecs/query/types.ts";
 export type {
   CheckAttribute,
   CheckConstraint,

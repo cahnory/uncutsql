@@ -1999,3 +1999,41 @@ P10 confirms Decision 4, with no revision note. Nested-type key fixtures and the
 | `libs/duckdb` (src and tests) |         41,391 | 25,339 |     0.57 s |
 
 The slice adds 1,041 instantiations over DIA-14-8 (40,350).
+
+### DIA-14-10: views
+
+**Files.** `src/codecs/query/` (`types.ts` with the AST and `queryMessages`, `from.ts`, `result-columns.ts`, `select-core.ts`, `compound.ts`, `query.ts`), `src/codecs/create-view.ts` (`createViewRule`, `viewMessages`), the `VIEW` member of `src/codecs/schema.ts` (with `SECURE` as a dispatch modifier), `src/model/views.ts`, `src/database.ts`, `src/grammar.ts` and `src/index.ts`. The grammar gains `query` (factory `duckdbGrammarRules.query`) and `createView`; `.` exports both codecs and the query AST types.
+
+**Decisions within the ADR.**
+
+- The query takes the expression as a parameter, and the expression's subquery members stay the rejecting record, so no query knot is tied.
+- `FROM` is required in every core, as Decision 4 excludes `SELECT` without `FROM`. A comma-separated `FROM` list, parenthesized joins, column aliases after a table alias, `DISTINCT ON`, `OFFSET` without `LIMIT`, and a `LIMIT` that is not an integer constant are also refused by name. DuckDB accepts all of them, and Decision 4 does not list them in scope.
+- A view column list may be shorter than the query's columns, as in DuckDB. A longer one is a committed error when the leftmost core has no star.
+- **The view's `query` in the model.** Following Decision 6, names that DuckDB resolves case-insensitively fold. Three kinds of spelling name the view's columns, so they are kept: result-column aliases, the column list, and the references inside an unaliased result column other than a reference. Native item 5 therefore compares view columns (names and types) but not `duckdb_views().sql`.
+- `toDatabaseSchema` checks that each FROM table is declared earlier. An unqualified table is looked up in the view's schema, then in `main`. It does not check columns. `fromDatabaseSchema` qualifies every view and writes views in dependency order.
+
+**P12** (`duckdb_views().sql`):
+
+| Check                                                       | Observation                                                                                                                                              |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One query in two spellings (`a+1` vs `a + 1`, keyword case) | Equal `sql`: DuckDB renders the parsed query, not the source text.                                                                                       |
+| Rendering                                                   | Operators, set operands and joins parenthesized; `count(*)` → `count_star()`, `[…]` → `list_value(…)`, `JOIN` → `INNER JOIN`, function names lower case. |
+| Names                                                       | Spelling kept (`T`, `A`, `B AS "B x"`); `main.` dropped from the view name, other schemas kept.                                                          |
+| Unaliased columns                                           | A reference takes the catalog column name; an expression is named after its rendering (`(a + 1)`, `upper(b)`).                                           |
+| `s.v AS SELECT … FROM only_s`; `v AS SELECT … FROM only_s`  | Accepted (view's schema first); `Table with name only_s does not exist!` (then `main` only).                                                             |
+| `a UNION b INTERSECT c`                                     | Rendered `(a) UNION ((b) INTERSECT (c))`: INTERSECT binds tighter.                                                                                       |
+| Each valid fixture and its formatting                       | Equal `duckdb_views()` rows (8 views in `valid/views.sql`).                                                                                              |
+
+P12 confirms Decision 7, with no revision note. Other engine results that placed fixtures: DuckDB accepts every out-of-scope form of Decision 4, and also `OR REPLACE`, `TEMP`, `SECURE` and `IF NOT EXISTS` views, `TABLE t`, `LIMIT 1.5` and `LIMIT 10%`. It refuses a column list longer than the query's columns, `JOIN` without a condition, `CROSS JOIN … ON`, `LIMIT 1, 2` and `schema.table.*`; those fixtures are in `rejected/invalid/`.
+
+**Native items.** Item 3 runs 10 valid, 22 invalid and 57 out-of-scope fixtures. Items 4, 5 and 6 run over the new `valid/views.sql`: 8 views across `main` and `sales`, covering every join kind, `USING`, the three set operators, `ORDER BY … NULLS`, `LIMIT … OFFSET`, a column list, mixed-case aliases, unaliased expressions, nested constructors and views reading views. Item 6 skips view columns, which have no declared type. All pass.
+
+**Tests.** `tests/query.test.ts` (7), `tests/create-view.test.ts` (6), and `query`, `createView` and `statements.VIEW.codec` in the conformance corpus. P12 is a native test. The package has 258 tests, all passing.
+
+**Type cost.**
+
+| Measurement                   | Instantiations |  Types | Check time |
+| ----------------------------- | -------------: | -----: | ---------: |
+| `libs/duckdb` (src and tests) |         46,025 | 28,766 |     0.61 s |
+
+The slice adds 4,634 instantiations over DIA-14-9 (41,391).

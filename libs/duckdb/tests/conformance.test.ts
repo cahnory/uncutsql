@@ -20,6 +20,7 @@ import type { Dialect } from "@uncutsql/core";
 import { schemas } from "@uncutsql/duckdb/conformance";
 
 import { ddlMessages } from "../src/codecs/create-table/clauses.ts";
+import { viewMessages } from "../src/codecs/create-view.ts";
 import {
   binaryPrecedence,
   logicalPrecedence,
@@ -27,6 +28,7 @@ import {
 } from "../src/codecs/expression/precedence.ts";
 import { unsupportedMessages } from "../src/codecs/expression/syntax.ts";
 import { keywordFunctions, typedLiteralTypes } from "../src/codecs/expression/types.ts";
+import { queryMessages } from "../src/codecs/query/types.ts";
 import { primitiveTypeNames } from "../src/codecs/type-name.ts";
 import {
   duckdbGrammar,
@@ -89,11 +91,13 @@ const sharedState = () => ({
   logicalPrecedence: Object.entries(logicalPrecedence),
   precedence: Object.entries(precedence),
   primitiveTypeNames: [...primitiveTypeNames],
+  queryMessages: Object.entries(queryMessages),
   reservedKeywords: [...reservedKeywords],
   typedLiteralTypes: [...typedLiteralTypes],
   typeFunctionKeywords: [...typeFunctionKeywords],
   unreservedKeywords: [...unreservedKeywords],
   unsupportedMessages: Object.entries(unsupportedMessages),
+  viewMessages: Object.entries(viewMessages),
 });
 
 const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState });
@@ -241,6 +245,22 @@ const duckdbCorpus: RuleCorpus = {
       "CREATE SCHEMA s",
     ],
   },
+  createView: {
+    accepted: [
+      "CREATE VIEW v AS SELECT a FROM t",
+      'create view S."V" (x, "Y") as select distinct a, b + 1 c from s.t as u where a > 0',
+      "CREATE VIEW v AS SELECT a FROM t UNION ALL SELECT a FROM u ORDER BY a LIMIT 1 OFFSET 2",
+    ],
+    rejected: [
+      "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
+      "CREATE TEMP VIEW v AS SELECT a FROM t",
+      "CREATE SECURE VIEW v AS SELECT a FROM t",
+      "CREATE VIEW IF NOT EXISTS v AS SELECT a FROM t",
+      "CREATE VIEW v (x, y) AS SELECT a FROM t",
+      "CREATE VIEW v AS SELECT 1",
+      "CREATE VIEW a.b.c AS SELECT a FROM t",
+    ],
+  },
   expression: {
     accepted: ["1 + 2 * 3", "CASE WHEN a THEN [1] ELSE NULL END", "s.f['k']::INTEGER[]"],
     rejected: ["1 +", "a COLLATE nocase", "(SELECT 1)"],
@@ -257,6 +277,32 @@ const duckdbCorpus: RuleCorpus = {
     accepted: ["len", "map", '"Fn"'],
     rejected: ["select", "between", "1"],
   },
+  query: {
+    accepted: [
+      "SELECT * FROM t",
+      'select t.*, a as "A", count(*) n from s.t join u using (a) left join w on w.a = t.a group by a having count(*) > 1',
+      "SELECT a FROM t CROSS JOIN u FULL OUTER JOIN v ON TRUE RIGHT JOIN w USING (a)",
+      "SELECT a FROM t UNION SELECT a FROM u INTERSECT ALL SELECT a FROM v EXCEPT SELECT a FROM w",
+      "SELECT a FROM t ORDER BY a DESC NULLS FIRST, b LIMIT 3",
+    ],
+    rejected: [
+      "FROM t SELECT a",
+      "SELECT 1",
+      "SELECT a FROM t GROUP BY ALL",
+      "SELECT a FROM t ORDER BY ALL",
+      "SELECT a FROM t UNION BY NAME SELECT a FROM u",
+      "SELECT * EXCLUDE (a) FROM t",
+      "SELECT a FROM t QUALIFY a",
+      "WITH x AS (SELECT 1) SELECT a FROM x",
+      "SELECT * FROM range(3)",
+      "SELECT a FROM t ASOF JOIN u ON TRUE",
+      "SELECT a FROM t, u",
+      "SELECT a FROM (SELECT a FROM t) x",
+      "SELECT a FROM t OFFSET 1",
+      "SELECT a FROM t LIMIT ALL",
+      "SELECT a FROM t JOIN u",
+    ],
+  },
   schema: {
     accepted: [
       ...valid.map(source),
@@ -269,10 +315,16 @@ const duckdbCorpus: RuleCorpus = {
     rejected: rejected.map(source),
   },
   statement: {
-    accepted: ["CREATE SCHEMA s", "CREATE TABLE t (a INTEGER)", "CREATE UNIQUE INDEX i ON t (a)"],
+    accepted: [
+      "CREATE SCHEMA s",
+      "CREATE TABLE t (a INTEGER)",
+      "CREATE UNIQUE INDEX i ON t (a)",
+      "CREATE VIEW v AS SELECT a FROM t",
+    ],
     rejected: [
       "CREATE OR REPLACE INDEX i ON t (a)",
       "CREATE VIEW v AS SELECT 1",
+      "CREATE MACRO m() AS 1",
       "CREATE SEQUENCE s",
       "DROP TABLE t",
       "CREATE TABLE t (a INTEGER);",
@@ -289,6 +341,10 @@ const duckdbCorpus: RuleCorpus = {
   "statements.TABLE.codec": {
     accepted: ["CREATE TABLE t (a INTEGER)", table],
     rejected: ["CREATE TEMP TABLE t (a INTEGER)", "CREATE SCHEMA s"],
+  },
+  "statements.VIEW.codec": {
+    accepted: ["CREATE VIEW v AS SELECT a FROM t", "CREATE VIEW s.v (x) AS SELECT * FROM t"],
+    rejected: ["CREATE OR REPLACE VIEW v AS SELECT a FROM t", "CREATE TABLE t (a INTEGER)"],
   },
   "tableConstraints.Check": {
     accepted: ["CHECK (a > 0)", "check (a in (1, 2) or b)"],
@@ -410,6 +466,8 @@ test("two grammar instances are independent, frozen and leave shared state untou
     "createIndex",
     "createSchema",
     "createTable",
+    "createView",
+    "query",
     "columnAttribute",
     "columnAttributes",
     "columnDefinition",
