@@ -75,7 +75,7 @@ Done: `declarationAt` in `@uncutsql/core`; hover provider in `apps/vscode`, chec
 
 ### ED-04 — Find foreign key references
 
-Done: `referencesTo` in `@uncutsql/core`; reference provider in `apps/vscode`, checked on both fixtures.
+Done: `referencesTo` in `@uncutsql/core`, reference provider in `apps/vscode`.
 
 - [x] Shift+F12 on a table or column declaration, or on a reference to it, lists every foreign key reference to it in the project, plus the declaration when the request includes it.
 - [x] Document in the README that only foreign key clauses are indexed. Uses in indexes, constraints, views and triggers are not listed yet.
