@@ -1,0 +1,3 @@
+CREATE TABLE s (id INTEGER, added STRUCT(a INTEGER, b VARCHAR), removed STRUCT(a INTEGER), reordered STRUCT(b VARCHAR, a INTEGER), respelled STRUCT("A" INTEGER), items STRUCT(a INTEGER)[]);
+CREATE TABLE si (id INTEGER, removed STRUCT(a INTEGER));
+CREATE INDEX si_id ON si (id);

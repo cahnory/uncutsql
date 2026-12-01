@@ -75,6 +75,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedNamespaceChange: true,
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
+  UnsupportedTypeChange: true,
   ViewCycle: true,
   ViewReferencesMissingRelation: true,
 };
@@ -376,7 +377,7 @@ test("ColumnRenamed: in place unless it is a foreign-key column", () => {
   );
 });
 
-test("ColumnChanged, data type: in place unless a key, check or generation involves it, or nested", () => {
+test("ColumnChanged, data type: in place unless a key, check or generation involves it", () => {
   assert.deepEqual(inPlace("CREATE TABLE t (a INTEGER)", "CREATE TABLE t (a VARCHAR)"), [
     "ALTER TABLE main.t ALTER COLUMN a SET DATA TYPE VARCHAR",
   ]);
@@ -392,11 +393,84 @@ test("ColumnChanged, data type: in place unless a key, check or generation invol
   }
   assert.match(
     refusal(
-      "CREATE TABLE t (s STRUCT(x INTEGER))",
-      "CREATE TABLE t (s STRUCT(x INTEGER, y INTEGER))",
+      "CREATE TABLE t (s STRUCT(x INTEGER) UNIQUE)",
+      "CREATE TABLE t (s STRUCT(x INTEGER, y INTEGER) UNIQUE)",
     ),
-    /column s changes a nested or ENUM type/,
+    /column s changes type while/,
   );
+});
+
+/** The SET DATA TYPE statements and the warning codes of a single-table type change. */
+const nested = (beforeType: string, afterType: string) => {
+  const plan = planOf(`CREATE TABLE t (c ${beforeType})`, `CREATE TABLE t (c ${afterType})`);
+  return {
+    messages: plan.warnings.map((item) => item.message),
+    sql: statements(Effect.runSync(encodeMigration(plan))),
+    warnings: plan.warnings.map((item) => item.code),
+  };
+};
+
+test("ColumnChanged, nested data type: SET DATA TYPE in place with the warnings of fact 5", () => {
+  const cases: readonly (readonly [string, string, readonly string[]])[] = [
+    // Struct field additions, removals, reorders and case-only renames.
+    ["STRUCT(a INTEGER)", "STRUCT(a INTEGER, b VARCHAR)", ["TypeConversion"]],
+    ["STRUCT(a INTEGER, b VARCHAR)", "STRUCT(a INTEGER)", ["ColumnDataLoss"]],
+    ["STRUCT(a INTEGER, b VARCHAR)", "STRUCT(b VARCHAR, a INTEGER)", ["TypeConversion"]],
+    ["STRUCT(a INTEGER)", "STRUCT(A INTEGER)", ["TypeConversion"]],
+    [
+      "STRUCT(a INTEGER, b VARCHAR)",
+      "STRUCT(a BIGINT, c VARCHAR)",
+      ["ColumnDataLoss", "TypeConversion"],
+    ],
+    ["STRUCT(a INTEGER, b VARCHAR)[]", "STRUCT(a INTEGER)[]", ["ColumnDataLoss"]],
+    // Collections.
+    ["INTEGER[]", "BIGINT[]", ["TypeConversion"]],
+    ["MAP(VARCHAR, INTEGER)", "MAP(VARCHAR, VARCHAR)", ["TypeConversion"]],
+    ["INTEGER[2]", "INTEGER[]", ["TypeConversion"]],
+    ["INTEGER[]", "INTEGER[2]", ["RowsMayFail"]],
+    ["INTEGER[2]", "INTEGER[3]", ["RowsMayFail"]],
+    // ENUM values and UNION members.
+    ["ENUM('a', 'b')", "ENUM('a', 'b', 'c')", ["TypeConversion"]],
+    ["ENUM('a', 'b')", "ENUM('a')", ["RowsMayFail"]],
+    ["UNION(n INTEGER)", "UNION(n INTEGER, s VARCHAR)", ["TypeConversion"]],
+    ["UNION(n INTEGER, s VARCHAR)", "UNION(n INTEGER)", ["RowsMayFail"]],
+  ];
+  for (const [before, after, warnings] of cases) {
+    const result = nested(before, after);
+    assert.equal(result.sql.length, 1, `${before} → ${after}`);
+    assert.match(result.sql[0]!, /^ALTER TABLE main\.t ALTER COLUMN c SET DATA TYPE /);
+    assert.deepEqual(result.warnings, warnings, `${before} → ${after}`);
+  }
+  assert.match(
+    nested("STRUCT(a INTEGER, b VARCHAR)[]", "STRUCT(a INTEGER)[]").messages[0]!,
+    /values of field b of c\.element are dropped/,
+  );
+  assert.match(
+    nested("ENUM('a', 'b')", "ENUM('a')").messages[0]!,
+    /fails the migration if a value of c holds 'b'/,
+  );
+  assert.deepEqual(
+    inPlace("CREATE TABLE t (s STRUCT(a INTEGER))", "CREATE TABLE t (s STRUCT(A INTEGER))"),
+    ["ALTER TABLE main.t ALTER COLUMN s SET DATA TYPE STRUCT(A INTEGER)"],
+  );
+});
+
+test("a struct change that keeps no field gives UnsupportedTypeChange, in a list too", () => {
+  for (const [before, after] of [
+    ["STRUCT(a INTEGER)", "STRUCT(b INTEGER)"],
+    ["STRUCT(a INTEGER)[]", "STRUCT(b INTEGER)[]"],
+    ["STRUCT(s STRUCT(a INTEGER))", "STRUCT(s STRUCT(b INTEGER))"],
+  ] as const) {
+    const beforeModel = modelOf(`CREATE TABLE t (c ${before}, d INTEGER)`);
+    const afterModel = modelOf(`CREATE TABLE t (c ${after}, d BIGINT)`);
+    const result = lower(upMigration(beforeModel, afterModel), beforeModel, afterModel);
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, before);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column }) => [code, column]),
+      [["UnsupportedTypeChange", "c"]],
+    );
+    assert.match(result.failure.message, /add a new column, then remove the old one/);
+  }
 });
 
 test("ColumnChanged, default and NOT NULL: in place, but a primary key cannot be dropped", () => {

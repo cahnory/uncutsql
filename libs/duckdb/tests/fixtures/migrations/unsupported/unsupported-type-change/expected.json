@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedTypeChange", "column": "s", "table": { "name": "t", "schema": "main" } },
+  { "code": "UnsupportedTypeChange", "column": "l", "table": { "name": "t", "schema": "main" } }
+]

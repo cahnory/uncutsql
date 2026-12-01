@@ -56,11 +56,13 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
       closure). `AlterTable`, `RenameTable` and drop guards give the temporary
       `UnsupportedAlteration`. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-15-migration-plan-encoder-canonical-form-and-whole-object-lowering).
-- [ ] 13. ADR 0014 slice 3: in-place alterations.
+- [x] 13. ADR 0014 slice 3: in-place alterations.
   - [x] DIA-14-16, part 1: scalar columns, keys, indexes and table renames in place, with index
         restoration around heavy changes. Record in
         [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-16-in-place-alterations-for-scalar-columns-keys-indexes-and-table-renames).
-  - [ ] Part 2: struct and other nested type changes, `UnsupportedTypeChange`.
+  - [x] DIA-14-17, part 2: nested type changes as `SET DATA TYPE` with the warnings of fact 5,
+        and `UnsupportedTypeChange`. Record in
+        [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-17-nested-type-changes-and-unsupportedtypechange).
 - [ ] 14. ADR 0014 slice 4: rebuilds, drop guards and the `dialect` export.
 
 The `dialect` record and `@uncutsql/duckdb-driver` are designed in
@@ -290,10 +292,11 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   index or view whose folded name starts with `__uncutsql_`) run first. `RetainedForeignKey`,
   `ForeignKeyCycle`, `ViewReferencesMissingRelation` and `ViewCycle` run on the after model
   before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.
-  `UnsupportedAlteration` is temporary: it refuses a table that needs a rebuild, a nested or
-  `ENUM` type change and drop guards until slices 3 (nested types) and 4. Its message lists every
-  reason of the table.
-- **In-place alterations** (`alter.ts`, slice 3 part 1). Each `AlterTable` or `RenameTable` is
+  `UnsupportedTypeChange` refuses a column whose struct change keeps no field, at any depth
+  (`s`, `l.element`, `s.f`), since the cast fails statically even on `NULL` rows.
+  `UnsupportedAlteration` is temporary: it refuses a table that needs a rebuild and drop guards
+  until slice 4. Its message lists every reason of the table.
+- **In-place alterations** (`alter.ts`, slice 3). Each `AlterTable` or `RenameTable` is
   decided per table by Decision 1's table. The physical set matches before and after
   `PrimaryKey`, `Unique`, `ForeignKey` and `Check` entries after applying table and column renames
   to columns, referenced columns and expressions; an unmatched after `Unique`, or `PrimaryKey` on
@@ -307,6 +310,12 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   the same transaction still blocks them, so it needs a rebuild. A heavy change or a rename also
   needs a rebuild when a surviving table's foreign key references the table. Tables with column
   changes or a rename join the phase 3 view closure.
+- **Nested type changes** (slice 3 part 2) are one `SetDataType` each, never struct field actions,
+  under the scalar conditions. `typeChange` walks both types, matching struct fields by folded key
+  and union members by name. Warnings: one `ColumnDataLoss` per removed struct field ("values of
+  field f of s are dropped"); one `RowsMayFail` for a removed `ENUM` value, a removed or renamed
+  `UNION` member, or a list or array turned into an array of another length; `TypeConversion`
+  when anything else changes, or when no other warning applies.
 - **Plan identities** carry declared spellings (`main.audit`, `app."Order"`): DuckDB resolves
   names case-insensitively, and the script reads like the schema.
 - **Canonical model.** `canonicalDatabaseSchema` follows ADR 0014 Decision 7 item 1. A `Check`
@@ -443,9 +452,12 @@ already writes them.
   JSON-restored model) or of an empty database. Pair cases in `tests/fixtures/migrations/<case>/`
   (whole objects, and one per in-place row: `add-column`, `drop-column`, `rename-column`,
   `set-data-type`, `defaults`, `not-null`, `add-keys`, `indexes`, `rename-table`, most with a
-  table that has an index and one that has none) compare the up script with the golden
+  table that has an index and one that has none, and `nested-struct`, `nested-collections`,
+  `nested-enum-union` for fact 5) compare the up script with the golden
   `expected.sql` (written when missing; `UNCUTSQL_UPDATE_GOLDEN=1` rewrites it), run it on the
-  seeded before database, compare the state with a fresh after build and run `check.sql`. When
+  seeded before database, compare the state with a fresh after build and run `check.sql`. Each
+  `fails-*.sql` of a case adds rows that a data-dependent change refuses: the up script must
+  fail, and after `ROLLBACK` the catalog snapshot is unchanged. When
   core's `planDownMigration` reverses the up and lowering accepts the down (no drop guard or
   rebuild), the down runs after the up and must give the fresh before state. The test reads the
   live canonical model itself; the driver's `inspect.ts` replaces it in slice 6.

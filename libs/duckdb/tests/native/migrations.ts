@@ -340,6 +340,25 @@ export const migrationTests = (
       });
     });
 
+    // Each `fails-*.sql` adds rows that a data-dependent change refuses (facts 5 to 7): the
+    // script fails, and after `ROLLBACK` the catalog is unchanged.
+    for (const file of globSync("fails-*.sql", { cwd: directory }).toSorted()) {
+      native(`migrations/${name}: up fails atomically on ${file}`, async () => {
+        await engine.withInstance(async (connection) => {
+          await connection.run(read("before.sql")!);
+          const seed = read("seed.sql");
+          if (seed !== undefined) {
+            await connection.run(seed);
+          }
+          await connection.run(read(file)!);
+          const snapshot = await catalogSnapshot(connection);
+          await assert.rejects(runScript(connection, upSql()));
+          await connection.run("ROLLBACK");
+          assert.deepEqual(await catalogSnapshot(connection), snapshot);
+        });
+      });
+    }
+
     // A down exists when core can reverse the up and lowering accepts it: drop guards and
     // rebuilds wait for slice 4.
     const down = planDownMigration(up);

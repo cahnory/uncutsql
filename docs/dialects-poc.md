@@ -2122,3 +2122,16 @@ Slice 3, part 1, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md). `libs/
 **Checks.** `pnpm -C libs/duckdb check:test`: 360 tests, all passing. `tests/native.test.ts` alone: 84 tests, all passing, 6.0 s. `tsc --noEmit`, `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb` (src and tests): 52,016 instantiations, 35,021 types, 0.90 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 1,137 instantiations over DIA-14-15 (50,879).
+
+### DIA-14-17: nested type changes and UnsupportedTypeChange
+
+Slice 3, part 2, of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), which closes slice 3. Nothing outside `libs/duckdb` changed.
+
+- **In place.** Every nested type change of fact 5 is one `SetDataType`, never a struct field action, under the scalar conditions (not in a key, foreign key or `CHECK`, not generated or read by a generation): struct field additions, removals, reorders and case-only renames, at any depth; list element and map value types; `ARRAY` → list; list → `ARRAY` and array length changes; `ENUM` value and `UNION` member additions and removals.
+- **Warnings.** `ColumnDataLoss` per removed struct field ("values of field b of items.element are dropped"); one `RowsMayFail` for a removed `ENUM` value, a removed or renamed `UNION` member, or a new array length; `TypeConversion` when anything else changes or no other warning applies.
+- **`UnsupportedTypeChange`.** A struct change that keeps no field, compared by folded key, at any depth (top level, list element, struct field), refuses the column with the remedy "add a new column, then remove the old one". It takes precedence over the key and `CHECK` conditions, since a rebuild's `INSERT … SELECT` applies the same failing cast. `alterTable` now returns every diagnostic of a table, so one table can give `UnsupportedTypeChange` and `UnsupportedAlteration` together.
+- **Tests.** `tests/migration.test.ts` checks the statement and warnings of 15 nested changes and `UnsupportedTypeChange` at three depths; `unsupported/unsupported-type-change` is the code's fixture. Native pair cases `nested-struct`, `nested-collections` and `nested-enum-union` check the values with `check.sql`. Their `fails-*.sql` files (an `ENUM` row that holds the removed value, a row in a table that loses a `UNION` member, a list of the wrong length for `INTEGER[2]`) make the up script fail; after `ROLLBACK` the catalog snapshot is unchanged. Core reverses no type change, so these cases have no down.
+
+**Checks.** `pnpm -C libs/duckdb check:test`: 372 tests, all passing. `tsc --noEmit`, `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb` (src and tests): 52,416 instantiations, 35,351 types, 0.75 s check time (`tsc --noEmit --extendedDiagnostics`). The slice adds 400 instantiations over DIA-14-16 (52,016).

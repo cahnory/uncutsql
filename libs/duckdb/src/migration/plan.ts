@@ -74,8 +74,8 @@ export type AlterAction =
 
 /**
  * The diagnostic codes of ADR 0014 Decision 1 that lowering reports so far. `UnsupportedAlteration`
- * is temporary: it refuses tables that need a rebuild, nested type changes and drop guards until
- * nested types and rebuilds exist (Decision 10, slices 3 and 4).
+ * is temporary: it refuses tables that need a rebuild and drop guards until rebuilds exist
+ * (Decision 10, slice 4).
  */
 export type MigrationDiagnosticCode =
   | "ForeignKeyCycle"
@@ -87,6 +87,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedNamespaceChange"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
+  | "UnsupportedTypeChange"
   | "ViewCycle"
   | "ViewReferencesMissingRelation";
 

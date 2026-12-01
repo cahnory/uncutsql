@@ -39,9 +39,9 @@ import type {
 
 /*
  * Lowering of ADR 0014 Decisions 1 and 2: schemas, tables with their constraints inline and their
- * indexes, views with the affected-view closure, and in-place alterations (`alter.ts`). A table
- * that needs a rebuild, a nested type change and drop guards give the temporary
- * `UnsupportedAlteration` until slices 3 (nested types) and 4.
+ * indexes, views with the affected-view closure, and in-place alterations (`alter.ts`), nested
+ * types included. A table that needs a rebuild and drop guards give the temporary
+ * `UnsupportedAlteration` until slice 4.
  */
 
 /** Names reserved for the history table and the rebuild copies (Decision 1). */
@@ -451,7 +451,7 @@ export const lowerMigration = (
         tableRenames,
       }),
     );
-    const refused = outcomes.flatMap((item) => (item._tag === "Refused" ? [item.diagnostic] : []));
+    const refused = outcomes.flatMap((item) => (item._tag === "Refused" ? item.diagnostics : []));
     if (refused.length) {
       return yield* fail(refused);
     }

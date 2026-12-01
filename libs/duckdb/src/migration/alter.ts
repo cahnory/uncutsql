@@ -21,9 +21,10 @@ import { columnNames } from "../model/tables.ts";
 import type { AlterAction, MigrationDiagnostic, MigrationWarning } from "./plan.ts";
 
 /*
- * In-place alterations of ADR 0014 Decision 1 ("In place or rebuilt") for scalar columns, keys,
- * indexes and table renames. A table that needs a rebuild, or a nested type change, gives the
- * temporary `UnsupportedAlteration` until slice 4 (rebuilds) and the nested-type part of slice 3.
+ * In-place alterations of ADR 0014 Decision 1 ("In place or rebuilt") for columns, nested types
+ * included (fact 5), keys, indexes and table renames. A struct change that keeps no field gives
+ * `UnsupportedTypeChange`; a table that needs a rebuild gives the temporary
+ * `UnsupportedAlteration` until slice 4.
  */
 
 type TableProcedure = Extract<MigrationProcedure, { readonly _tag: "AlterTable" | "RenameTable" }>;
@@ -61,7 +62,7 @@ export interface InPlaceAlteration {
 
 export type TableOutcome =
   | InPlaceAlteration
-  | { readonly _tag: "Refused"; readonly diagnostic: MigrationDiagnostic };
+  | { readonly _tag: "Refused"; readonly diagnostics: readonly MigrationDiagnostic[] };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,11 +70,128 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const strings = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-/** Nested kinds, and `enum`, whose changes are the nested-type part of slice 3 (fact 5). */
-const nestedNames: readonly string[] = ["array", "enum", "list", "map", "struct", "union"];
+/** What `SET DATA TYPE` does to the values of a column whose type changes (fact 5). */
+interface TypeChangeFindings {
+  /** Whether some value is cast or reshaped beyond the drops and row-dependent changes below. */
+  converts: boolean;
+  /** Paths (`s`, `l.element`) of struct changes that keep no field: the cast fails statically. */
+  readonly disjoint: string[];
+  /** Struct fields whose values are dropped: their name and the path of their struct. */
+  readonly dropped: { readonly field: string; readonly path: string }[];
+  /** Changes that fail on some rows, as message clauses. */
+  readonly rows: string[];
+}
 
-const isNested = (type: SchemaValue): boolean =>
-  isRecord(type) && nestedNames.includes(type["name"] as string);
+type TypeRecord = Readonly<Record<string, unknown>>;
+
+const fieldsOf = (type: TypeRecord, key: "fields" | "members") =>
+  (Array.isArray(type[key]) ? type[key] : []) as readonly {
+    readonly key: string;
+    readonly name: string;
+    readonly type: unknown;
+  }[];
+
+/**
+ * Walks a type change of fact 5. Struct fields and union members match by key, which is the
+ * ASCII-folded name, as DuckDB matches struct fields case-insensitively.
+ */
+const typeChange = (
+  previous: unknown,
+  next: unknown,
+  path: string,
+  findings: TypeChangeFindings,
+): void => {
+  if (schemaValueEqual(previous as SchemaValue, next as SchemaValue)) {
+    return;
+  }
+  if (!isRecord(previous) || !isRecord(next)) {
+    findings.converts = true;
+    return;
+  }
+  const from = previous["name"];
+  const to = next["name"];
+  if (from === "struct" && to === "struct") {
+    const before = fieldsOf(previous, "fields");
+    const after = fieldsOf(next, "fields");
+    const kept = after.filter((field) => before.some((item) => item.key === field.key));
+    if (!kept.length) {
+      findings.disjoint.push(path);
+      return;
+    }
+    for (const field of before) {
+      if (!after.some((item) => item.key === field.key)) {
+        findings.dropped.push({ field: field.name, path });
+      }
+    }
+    const keptBefore = before.filter((field) => after.some((item) => item.key === field.key));
+    if (
+      kept.length !== after.length ||
+      kept.some(
+        (field, index) =>
+          field.key !== keptBefore[index]!.key || field.name !== keptBefore[index]!.name,
+      )
+    ) {
+      // Added, reordered or respelled fields.
+      findings.converts = true;
+    }
+    for (const field of kept) {
+      const old = before.find((item) => item.key === field.key)!;
+      typeChange(old.type, field.type, `${path}.${field.name}`, findings);
+    }
+  } else if ((from === "list" || from === "array") && (to === "list" || to === "array")) {
+    if (to === "array" && (from === "list" || previous["length"] !== next["length"])) {
+      findings.rows.push(`a value of ${path} does not hold ${String(next["length"])} elements`);
+    } else if (from !== to) {
+      findings.converts = true;
+    }
+    typeChange(previous["element"], next["element"], `${path}.element`, findings);
+  } else if (from === "map" && to === "map") {
+    typeChange(previous["key"], next["key"], `${path}.key`, findings);
+    typeChange(previous["value"], next["value"], `${path}.value`, findings);
+  } else if (from === "enum" && to === "enum") {
+    const before = strings(previous["values"] as SchemaValue);
+    const after = strings(next["values"] as SchemaValue);
+    const removed = before.filter((value) => !after.includes(value));
+    if (removed.length) {
+      findings.rows.push(
+        `a value of ${path} holds ${removed.map((value) => `'${value}'`).join(", ")}`,
+      );
+    }
+    // Added or reordered values.
+    if (
+      !schemaValueEqual(
+        after,
+        before.filter((value) => after.includes(value)),
+      )
+    ) {
+      findings.converts = true;
+    }
+  } else if (from === "union" && to === "union") {
+    const before = fieldsOf(previous, "members");
+    const after = fieldsOf(next, "members");
+    const removed = before.filter((member) => !after.some((item) => item.name === member.name));
+    if (removed.length) {
+      findings.rows.push(
+        `the table has rows, since ${path} loses member ${removed.map((member) => member.name).join(", ")}`,
+      );
+    }
+    // Added or reordered members.
+    const names = (members: typeof before) => members.map((member) => member.name);
+    if (
+      !schemaValueEqual(names(after), names(before.filter((member) => !removed.includes(member))))
+    ) {
+      findings.converts = true;
+    }
+    for (const member of after) {
+      const old = before.find((item) => item.name === member.name);
+      if (old !== undefined) {
+        typeChange(old.type, member.type, `${path}.${member.name}`, findings);
+      }
+    }
+  } else {
+    findings.converts = true;
+  }
+};
 
 const constraintOf = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   column.constraints.find((item) => item.kind === kind);
@@ -168,9 +286,9 @@ const columnList = (keys: readonly string[], names: (key: string) => string | un
 
 /**
  * Decides whether one altered or renamed table goes in place (Decision 1) and plans its actions,
- * indexes and warnings. Any change outside the in-place table, a heavy change or a rename of a
- * table that a foreign key references, and a nested type change give `Refused` with the
- * temporary `UnsupportedAlteration`.
+ * indexes and warnings. Any change outside the in-place table, and a heavy change or a rename of a
+ * table that a foreign key references, give `Refused` with the temporary `UnsupportedAlteration`;
+ * a struct change that keeps no field gives `UnsupportedTypeChange`.
  */
 export const alterTable = (
   procedure: TableProcedure,
@@ -266,7 +384,8 @@ export const alterTable = (
     // Column changes.
     const drops: { action: AlterAction; warning: MigrationWarning }[] = [];
     const renamesOut: AlterAction[] = [];
-    const types: { action: AlterAction; warning: MigrationWarning }[] = [];
+    const types: { action: AlterAction; warnings: readonly MigrationWarning[] }[] = [];
+    const typeDiagnostics: MigrationDiagnostic[] = [];
     const defaults: AlterAction[] = [];
     const notNulls: { action: AlterAction; warning?: MigrationWarning }[] = [];
     const adds: { action: AlterAction; position: number; warning?: MigrationWarning }[] = [];
@@ -299,8 +418,22 @@ export const alterTable = (
       Effect.gen(function* () {
         const name = next.name;
         if (!schemaValueEqual(previous.dataType, next.dataType)) {
-          if (isNested(previous.dataType) || isNested(next.dataType)) {
-            reasons.add(`column ${name} changes a nested or ENUM type`);
+          const findings: TypeChangeFindings = {
+            converts: false,
+            disjoint: [],
+            dropped: [],
+            rows: [],
+          };
+          typeChange(previous.dataType, next.dataType, name, findings);
+          const change = `from ${yield* formatDataType(previous.dataType)} to ${yield* formatDataType(next.dataType)}`;
+          if (findings.disjoint.length) {
+            // The cast fails statically, so a rebuild's INSERT … SELECT would fail too.
+            typeDiagnostics.push({
+              code: "UnsupportedTypeChange",
+              column: name,
+              message: `Column ${label}.${name} cannot change ${change}: the new type keeps no field of ${findings.disjoint.join(", ")}; add a new column, then remove the old one`,
+              table: { name: after.identity.name, schema: after.identity.schema! },
+            });
           } else if (
             beforeRoles.keyColumns.has(previous.key) ||
             beforeRoles.foreignKeyColumns.has(previous.key) ||
@@ -316,13 +449,34 @@ export const alterTable = (
             if (Result.isFailure(type)) {
               return yield* Effect.fail(type.failure);
             }
+            const warnings: MigrationWarning[] = findings.dropped.map(({ field, path }) =>
+              warn(
+                "ColumnDataLoss",
+                name,
+                `Changing column ${label}.${name} ${change}: values of field ${field} of ${path} are dropped.`,
+              ),
+            );
+            if (findings.rows.length) {
+              warnings.push(
+                warn(
+                  "RowsMayFail",
+                  name,
+                  `Changing column ${label}.${name} ${change} fails the migration if ${findings.rows.join(", or if ")}.`,
+                ),
+              );
+            }
+            if (findings.converts || !warnings.length) {
+              warnings.push(
+                warn(
+                  "TypeConversion",
+                  name,
+                  `Changing column ${label}.${name} ${change}: rows that do not convert fail the migration.`,
+                ),
+              );
+            }
             types.push({
               action: { _tag: "SetDataType", column: name, type: type.success },
-              warning: warn(
-                "TypeConversion",
-                name,
-                `Changing column ${label}.${name} from ${yield* formatDataType(previous.dataType)} to ${yield* formatDataType(next.dataType)}: rows that do not convert fail the migration.`,
-              ),
+              warnings,
             });
           }
         }
@@ -516,7 +670,11 @@ export const alterTable = (
       left.action._tag === right.action._tag ? 0 : left.action._tag === "AddPrimaryKey" ? -1 : 1,
     );
 
-    const ordered: readonly { action: AlterAction; warning?: MigrationWarning }[] = [
+    const ordered: readonly {
+      action: AlterAction;
+      warning?: MigrationWarning;
+      warnings?: readonly MigrationWarning[];
+    }[] = [
       ...drops,
       ...renamesOut.map((action) => ({ action })),
       ...types,
@@ -546,14 +704,21 @@ export const alterTable = (
       const names = referencing.map(([, other]) => other.name).join(", ");
       reasons.add(`a foreign key of ${names} references it`);
     }
-    if (reasons.size) {
+    if (reasons.size || typeDiagnostics.length) {
       return {
         _tag: "Refused",
-        diagnostic: {
-          code: "UnsupportedAlteration",
-          message: `Table ${label} cannot be altered in place (${[...reasons].join(", ")}): rebuilding a DuckDB table and changing nested types are not supported yet; drop the table and create it again`,
-          table: { name: after.identity.name, schema: after.identity.schema! },
-        },
+        diagnostics: [
+          ...typeDiagnostics,
+          ...(reasons.size
+            ? [
+                {
+                  code: "UnsupportedAlteration" as const,
+                  message: `Table ${label} cannot be altered in place (${[...reasons].join(", ")}): rebuilding a DuckDB table is not supported yet; drop the table and create it again`,
+                  table: { name: after.identity.name, schema: after.identity.schema! },
+                },
+              ]
+            : []),
+        ],
       };
     }
 
@@ -580,6 +745,8 @@ export const alterTable = (
           }
         : {}),
       table,
-      warnings: ordered.flatMap((item) => (item.warning === undefined ? [] : [item.warning])),
+      warnings: ordered.flatMap((item) =>
+        item.warning === undefined ? (item.warnings ?? []) : [item.warning],
+      ),
     };
   });

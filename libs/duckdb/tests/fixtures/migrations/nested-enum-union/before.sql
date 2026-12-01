@@ -1,0 +1,3 @@
+CREATE TABLE e (id INTEGER, grown ENUM('a', 'b'), shrunk ENUM('a', 'b'));
+CREATE TABLE u (id INTEGER, v UNION(n INTEGER));
+CREATE TABLE r (id INTEGER, v UNION(n INTEGER, s VARCHAR));
