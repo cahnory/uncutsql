@@ -4,19 +4,19 @@
 > For installation and usage, see the [README](README.md).
 
 **Scope.** MariaDB 12.3.4 (12.3 LTS), composed over `@uncutsql/mysql` through flavor-free hooks,
-as decided in [ADR 0012](../../docs/adr-0012-mariadb-target.md). This package has no
+as decided in [ADR 0012](../../docs/adr/0012-mariadb-target.md). This package has no
 database-driver dependency, and `libs/mysql` never names it.
 
 ## Progress at a glance
 
 **Checked means implemented within the stated limits.** The checklist follows the slices of
-[ADR 0012, Decision 8](../../docs/adr-0012-mariadb-target.md).
+[ADR 0012, Decision 8](../../docs/adr/0012-mariadb-target.md).
 
 - [x] 1. DIA-11-2, harness and package scaffold: the MySQL harness takes a distribution record,
       the pinned 12.3.4 server is built or downloaded by checksum, native item 1 (P1) and the
       configuration paths are tested.
 - [x] 2. DIA-11-3, probes P2–P20: `tests/native/probes.ts` asserts each observation natively, and
-      [ADR 0012's amendment](../../docs/adr-0012-mariadb-target.md#probe-results-dia-11-3-2026-12-01)
+      [ADR 0012's amendment](../../docs/adr/0012-mariadb-target.md#probe-results-dia-11-3-2026-12-01)
       lists the hooks the later slices need.
 - [x] 3. DIA-11-4, per-assembly trivia and tokens in `libs/mysql`: `mysqlGrammar({ trivia })`
       builds every token from the hook's comment rules
@@ -205,7 +205,7 @@ A check shows that the snapshot tells apart schemas that differ in any compared 
 temporary table leaves it unchanged.
 
 `tests/native.test.ts` checks against a real MariaDB 12.3.4 server
-([ADR 0012, Decision 2](../../docs/adr-0012-mariadb-target.md)). `tests/native/server.ts` holds the
+([ADR 0012, Decision 2](../../docs/adr/0012-mariadb-target.md)). `tests/native/server.ts` holds the
 MariaDB distribution record and uses the harness of `@uncutsql/mysql/native-testing`. The
 environment selects the server:
 

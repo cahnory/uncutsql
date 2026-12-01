@@ -1,6 +1,6 @@
 # ADR 0008 — Shared components and the per-dialect conformance suite
 
-**Accepted (DIA-08-1, 2026-11-30).** This ADR records which components SQLite and PostgreSQL share, and the design of the reusable per-dialect conformance suite. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-08--shared-components-and-conformance-suite) tracks implementation status. The decisions are based on the source at `9ba0e37` and on the extraction candidates named by ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0003](adr-0003-postgresql-schema-subset.md), [0004](adr-0004-postgresql-migrations-and-driver.md) and [0005](adr-0005-postgresql-semantic-resolution.md). The native part of the suite follows the contracts of [ADR 0007](adr-0007-engine-version-capability-contracts.md). Paths are relative to the repository root.
+**Accepted (DIA-08-1, 2026-11-30).** This ADR records which components SQLite and PostgreSQL share, and the design of the reusable per-dialect conformance suite. The [multi-dialect roadmap](../roadmaps/dialects.md#dia-08--shared-components-and-conformance-suite) tracks implementation status. The decisions are based on the source at `9ba0e37` and on the extraction candidates named by ADRs [0002](0002-multi-dialect-grammar-composition.md), [0003](0003-postgresql-schema-subset.md), [0004](0004-postgresql-migrations-and-driver.md) and [0005](0005-postgresql-semantic-resolution.md). The native part of the suite follows the contracts of [ADR 0007](0007-engine-version-capability-contracts.md). Paths are relative to the repository root.
 
 The acceptance rule is the roadmap's: both dialects pass the shared suite, and nothing extracted has only one consumer. The outcome:
 
@@ -10,7 +10,7 @@ The acceptance rule is the roadmap's: both dialects pass the shared suite, and n
 
 ## Context
 
-- **Candidates.** ADR 0003 names delimited-token scanning, the precedence memo, frozen-set construction and the conformance helpers (`docs/adr-0003-postgresql-schema-subset.md:235`). It also names the native harness (`:365`), SQLite + PostgreSQL coexistence, which no single package can test (`:375`), and the comparison of the two conformance files (`:378`). ADR 0004 adds the history-table protocol and checkpoint/prefix validation, the envelope check, the drop-guard scratch table, `-- WARNING:` rendering, the view dependency closure, and the native harness and catalog snapshot (`docs/adr-0004-postgresql-migrations-and-driver.md:467-473`, harness reuse at `:372`). ADR 0005 adds the usable-default and write-policy tables (`docs/adr-0005-postgresql-semantic-resolution.md:248`). ADR 0002 makes its conformance checks the future reusable suite (`docs/adr-0002-multi-dialect-grammar-composition.md:95,102`).
+- **Candidates.** ADR 0003 names delimited-token scanning, the precedence memo, frozen-set construction and the conformance helpers (`docs/adr/0003-postgresql-schema-subset.md:235`). It also names the native harness (`:365`), SQLite + PostgreSQL coexistence, which no single package can test (`:375`), and the comparison of the two conformance files (`:378`). ADR 0004 adds the history-table protocol and checkpoint/prefix validation, the envelope check, the drop-guard scratch table, `-- WARNING:` rendering, the view dependency closure, and the native harness and catalog snapshot (`docs/adr/0004-postgresql-migrations-and-driver.md:467-473`, harness reuse at `:372`). ADR 0005 adds the usable-default and write-policy tables (`docs/adr/0005-postgresql-semantic-resolution.md:248`). ADR 0002 makes its conformance checks the future reusable suite (`docs/adr/0002-multi-dialect-grammar-composition.md:95,102`).
 - **Two conformance files.** `libs/sqlite/tests/conformance.test.ts` and `libs/postgresql/tests/conformance.test.ts` were written separately (ADR 0003 Decision 7). Each has its own enumeration, coverage, round-trip, JSON and snapshot helpers. The model chain is in SQLite's `tests/database.test.ts:53-58` (no `decodeDatabaseSchema`, no diff) and in PostgreSQL's conformance file (`:540-553`, with diff and plan).
 - **Native execution today.**
   - SQLite tests use in-process `node:sqlite` databases (`libs/sqlite/tests/sqlite.test.ts:36-37`). Driver tests use temporary files (`libs/sqlite-driver/tests/executor.test.ts:42-48`) and generate migrations with their own helper (`:29-41`).
@@ -247,7 +247,7 @@ const boundaries = {
 
 ## Decision 5 — Implementation slices
 
-Each slice fits one session and ends with `pnpm check` green. It updates the DIA-08 status in `ROADMAP.dialects.md`, and adds its subsection to a "DIA-08: shared components and conformance suite" section of `docs/dialects-poc.md`. A slice that changes `libs/codec` or dialect sources records the type-check instantiation count there, measured as in the DIA-03 sections. Every extraction replaces both copies in the slice that introduces it.
+Each slice fits one session and ends with `pnpm check` green. It updates the DIA-08 status in `docs/roadmaps/dialects.md`, and adds its subsection to a "DIA-08: shared components and conformance suite" section of `docs/dialects-poc.md`. A slice that changes `libs/codec` or dialect sources records the type-check instantiation count there, measured as in the DIA-03 sections. Every extraction replaces both copies in the slice that introduces it.
 
 1. **DIA-08-2 — Precedence memo and migration-run validation.**
    - Files: `libs/codec/src/memo.ts` and `index.ts`; the two memo copies are deleted and their four call sites import from codec. `libs/core/src/executor.ts` and `index.ts` gain the Decision 2 functions; `runMigrations` in both drivers calls them.
@@ -271,7 +271,7 @@ Each slice fits one session and ends with `pnpm check` green. It updates the DIA
 5. **DIA-08-6 — Coexistence and closure.**
    - Files: `coexistence` in the suite, `apps/demo/tests/coexistence.test.ts` and its devDependency.
    - Tests: the coexistence test of Decision 3 item 5.
-   - Docs: `docs/architecture.md`, a paragraph under "Workspace boundaries" on the conformance package and its test-only edges. `ROADMAP.dialects.md` gets the DIA-08 items ticked, its Outcome, and its Status and diagram class.
+   - Docs: `docs/architecture.md`, a paragraph under "Workspace boundaries" on the conformance package and its test-only edges. `docs/roadmaps/dialects.md` gets the DIA-08 items ticked, its Outcome, and its Status and diagram class.
    - Checks: greps confirming that `libs/conformance/src` names no dialect and imports no driver, and that no `src/` imports `@uncutsql/conformance`.
 
 ## Rejected alternatives

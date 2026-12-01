@@ -21,4 +21,4 @@ module level, so every assembly owns its codecs.
 
 No codec changes are currently scheduled for the view or trigger milestones.
 
-See the [workspace roadmap](../../ROADMAP.md) for cross-project sequencing.
+See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.

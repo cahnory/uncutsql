@@ -31,7 +31,7 @@ SQLite. Node may print an experimental SQLite warning when running those tests.
 
 ## Workspace
 
-The [workspace roadmap](ROADMAP.md) tracks shared milestones and their dependencies and links to each project’s roadmap.
+The [workspace roadmap](docs/roadmaps/workspace.md) tracks shared milestones and their dependencies and links to each project’s roadmap.
 
 - `libs/codec` — `@uncutsql/codec`, the generic Effect codec library.
 - `libs/core` — `@uncutsql/core`, shared database models, diff and logical migration procedures.

@@ -3,14 +3,14 @@
 > Maintainer notes: implementation details, contracts, tests and roadmap.
 > For installation and usage, see the [README](README.md).
 
-MariaDB 12.3 LTS migration driver ([ADR 0012](../../docs/adr-0012-mariadb-target.md)). It is
+MariaDB 12.3 LTS migration driver ([ADR 0012](../../docs/adr/0012-mariadb-target.md)). It is
 `mysqlExecutor(mariadbProfile)` from `@uncutsql/mysql-driver`, which owns `mysql2`; this package
 never imports `mysql2` (the boundary script enforces it).
 
 ## Progress at a glance
 
 The checklist follows the driver slices of
-[ADR 0012, Decision 8](../../docs/adr-0012-mariadb-target.md#decision-8--implementation-slices).
+[ADR 0012, Decision 8](../../docs/adr/0012-mariadb-target.md#decision-8--implementation-slices).
 
 - [x] 9. Connection, introspection and fingerprint (DIA-11-14)
       ([record](../../docs/dialects-poc.md#dia-11-14-mariadb-driver-connection-introspection-and-fingerprint)).

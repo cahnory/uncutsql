@@ -133,4 +133,4 @@ The expand, next and renamed schemas declare an INSTEAD OF DELETE trigger on
 - [x] Verify a view trigger fires after a rebuild and report a changed live body.
 - [x] Exercise a dependent view across a table rebuild and a column rename.
 
-See the [workspace roadmap](../../ROADMAP.md) for cross-project sequencing.
+See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.

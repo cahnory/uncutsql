@@ -4,7 +4,7 @@
 > For usage, see the [README](README.md).
 
 **Scope.** libSQL 0.9.30 (SQLite 3.45.1), composed over `@uncutsql/sqlite`'s public exports as
-decided in [ADR 0017](../../docs/adr-0017-libsql-target.md). Dependencies: `@uncutsql/codec`,
+decided in [ADR 0017](../../docs/adr/0017-libsql-target.md). Dependencies: `@uncutsql/codec`,
 `@uncutsql/core`, `@uncutsql/sqlite` and `effect`; no libSQL client and no driver (`libsql` is a
 devDependency of the [native tests](#native-testing) only).
 `libs/sqlite` and `libs/sqlite-driver` never name libSQL or Turso (boundary gate below).
@@ -12,7 +12,7 @@ devDependency of the [native tests](#native-testing) only).
 ## Progress at a glance
 
 **Checked means implemented within the stated limits.** The checklist follows the slices of
-[ADR 0017, Decision 9](../../docs/adr-0017-libsql-target.md#decision-9--implementation-slices).
+[ADR 0017, Decision 9](../../docs/adr/0017-libsql-target.md#decision-9--implementation-slices).
 
 - [x] 1. Table-option hook and the libSQL grammar: DIA-13-2, the `tableOptions` hook in
       `libs/sqlite` ([SQLite notes](../sqlite/DEVELOPMENT.md#table-options-hook)); DIA-13-3, this

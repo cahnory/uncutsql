@@ -1,6 +1,6 @@
 # ADR 0010 — MySQL migration lowering, implicit commits and the driver package
 
-**Accepted (DIA-10-12, 2026-11-30).** This ADR records the design decisions that MySQL migrations need before implementation starts: lowering, statement ordering, implicit DDL commits, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/mysql-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `32a3fbc`, on ADRs [0004](adr-0004-postgresql-migrations-and-driver.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md) and [0009](adr-0009-mysql-schema-subset.md), and on native probes. Paths are relative to the repository root. MySQL pages are cited by their file name under the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/), as in ADR 0009.
+**Accepted (DIA-10-12, 2026-11-30).** This ADR records the design decisions that MySQL migrations need before implementation starts: lowering, statement ordering, implicit DDL commits, drop guards, down migrations, the exported `dialect` record, the `@uncutsql/mysql-driver` package, native tests, package boundaries and implementation slices. The [multi-dialect roadmap](../roadmaps/dialects.md#dia-10--mysql) tracks implementation status. The decisions are based on the source at `32a3fbc`, on ADRs [0004](0004-postgresql-migrations-and-driver.md), [0007](0007-engine-version-capability-contracts.md), [0008](0008-shared-components-and-conformance-suite.md) and [0009](0009-mysql-schema-subset.md), and on native probes. Paths are relative to the repository root. MySQL pages are cited by their file name under the [MySQL 8.4 Reference Manual](https://dev.mysql.com/doc/refman/8.4/en/), as in ADR 0009.
 
 **Revised (DIA-10-14-a, 2026-11-30).** DIA-10-14's native probes contradicted the supporting-index rule of the first version. InnoDB drops a foreign key's generated key when any key of the statement covers it, including a later key. It names the surviving keys in source order, together with unnamed `UNIQUE` keys, and it refuses a declared name that an earlier index holds instead of suffixing it. Fact 5 now records the probed rule. "Supporting foreign-key indexes are explicit", Decision 8 and slice 1 copy that rule, and ADR 0009 Decision 4 is revised with it. Two consequences for `toDatabaseSchema`: derived `UNIQUE` names account for foreign-key keys, and it reports `DuplicateIndex` and `ReservedIndexName` for foreign-key key names and the new `FormDependentIndexName`.
 
@@ -673,7 +673,7 @@ The harness keeps resolving `mysql2` from `libs/mysql`, keeps one server per pro
 
 Each slice fits one session and ends with `pnpm check` green. It updates:
 
-- the DIA-10 progress in `ROADMAP.dialects.md`;
+- the DIA-10 progress in `docs/roadmaps/dialects.md`;
 - the checklists in `libs/mysql/README.md` and, from slice 5, `libs/mysql-driver/README.md`;
 - a subsection of a "DIA-10: MySQL migrations and driver" section in `docs/dialects-poc.md`, with the `libs/mysql` type-check instantiation count measured as in earlier sections.
 
@@ -739,7 +739,7 @@ Paths are relative to the repository root. No slice changes `libs/sqlite`, `libs
    - Files: `libs/cli/src/official-plugins.json` and its init tests, `apps/demo/package.json`, `apps/demo/tests/mysql.test.ts`, `apps/demo/tests/coexistence.test.ts`, `pnpm-lock.yaml`, and `docs/architecture.md` (one paragraph under "Migration execution" on implicit commits and resumption).
    - Tests: Decision 8's end-to-end sequence, and a check that `libs/cli/package.json` has no MySQL dependency.
 10. **Closure.**
-    - Files: `ROADMAP.dialects.md` (the implicit-commit item can be ticked; the first item still needs semantic resolution), `docs/architecture.md` ("Portable engine and dialect adapters").
+    - Files: `docs/roadmaps/dialects.md` (the implicit-commit item can be ticked; the first item still needs semantic resolution), `docs/architecture.md` ("Portable engine and dialect adapters").
     - Checks: the full `pnpm check` and native timings, plus greps confirming that:
       - `libs/core/src` contains no `mysql`, `charset` or `collation` token;
       - `libs/mysql/src` imports no client;

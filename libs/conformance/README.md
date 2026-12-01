@@ -1,7 +1,7 @@
 # @uncutsql/conformance
 
 Private, unbuilt conformance suite shared by the dialects
-([ADR 0008](../../docs/adr-0008-shared-components-and-conformance-suite.md) Decision 3). It
+([ADR 0008](../../docs/adr/0008-shared-components-and-conformance-suite.md) Decision 3). It
 registers `node:test` tests and never imports a dialect or a driver.
 
 A dialect adds it as a `devDependency` and imports it only from `tests/`; the boundary script

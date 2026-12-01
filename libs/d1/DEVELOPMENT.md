@@ -4,14 +4,14 @@
 > For usage, see the [README](README.md).
 
 **Scope.** Cloudflare D1, composed from `@uncutsql/sqlite`'s public exports as decided in
-[ADR 0016](../../docs/adr-0016-cloudflare-d1-target.md). Dependencies: `@uncutsql/codec`,
+[ADR 0016](../../docs/adr/0016-cloudflare-d1-target.md). Dependencies: `@uncutsql/codec`,
 `@uncutsql/core`, `@uncutsql/sqlite` and `effect`; no Cloudflare package and no driver.
 `libs/sqlite` and `libs/sqlite-driver` never name D1 (boundary gate below).
 
 ## Progress at a glance
 
 **Checked means implemented within the stated limits.** The checklist follows the slices of
-[ADR 0016, Decision 9](../../docs/adr-0016-cloudflare-d1-target.md#decision-9--implementation-slices).
+[ADR 0016, Decision 9](../../docs/adr/0016-cloudflare-d1-target.md#decision-9--implementation-slices).
 
 - [x] 1. DIA-12-2, `sqliteLowering(profile)` in `libs/sqlite`
       ([SQLite notes](../sqlite/DEVELOPMENT.md#lowering-profile)).

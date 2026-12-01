@@ -52,4 +52,4 @@ pnpm --filter @uncutsql/generator-kysely build
 
 ## Roadmap
 
-- [x] Kysely plugin, deterministic DB interfaces and strict consumer verification. See the [code generation milestones](../../ROADMAP.codegen.md).
+- [x] Kysely plugin, deterministic DB interfaces and strict consumer verification. See the [code generation milestones](../../docs/roadmaps/codegen.md).

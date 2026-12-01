@@ -6,7 +6,7 @@
 Bidirectional DuckDB schema syntax codecs, built on `@uncutsql/codec` and Effect.
 
 **Scope.** The schema subset of DuckDB 2.0.1, as decided in
-[ADR 0013](../../docs/adr-0013-duckdb-schema-subset.md). This package has no database-driver
+[ADR 0013](../../docs/adr/0013-duckdb-schema-subset.md). This package has no database-driver
 dependency. Its `.` entry point exports the `dialect` record, `duckdbGrammar`, the default
 `grammar` and its `schema`, `statement`, `createSchema`, `createTable`, `createIndex`,
 `createView`, `query`, `expression` and `typeName` codecs with their AST types, `toDatabaseSchema`, `fromDatabaseSchema` and the
@@ -17,7 +17,7 @@ exports the lexical layer.
 ## Progress at a glance
 
 **Checked means implemented within the stated limits, not complete DuckDB conformance.**
-The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/adr-0013-duckdb-schema-subset.md).
+The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/adr/0013-duckdb-schema-subset.md).
 
 - [x] 1. DIA-14-2, package scaffold and trivia: whitespace, `--` line comments (`#` is not a
       comment) and `/* */` block comments. A `/*` inside a block comment and an unclosed `/*` are
@@ -72,9 +72,9 @@ The checklist follows the DIA-14 slices of [ADR 0013, Decision 10](../../docs/ad
         [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-19-drop-guards-and-the-dialect-record).
 
 `@uncutsql/duckdb-driver` is designed in
-[ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
+[ADR 0014](../../docs/adr/0014-duckdb-migrations-and-driver.md); its driver slices 5 to 9 are not
 on this checklist yet. Semantic resolution and the nested-type codegen vocabulary are designed in
-[ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md); its slices 1 to 3 change only core
+[ADR 0015](../../docs/adr/0015-duckdb-semantic-resolution.md); its slices 1 to 3 change only core
 and the TypeScript packages.
 
 - [x] 15. DIA-14-28, ADR 0015 slice 4: `resolveColumnType` in `src/semantic/column-type.ts`

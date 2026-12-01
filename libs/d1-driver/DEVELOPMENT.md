@@ -4,14 +4,14 @@
 > For usage, see the [README](README.md).
 
 **Scope.** Executes D1 scripts, as decided in
-[ADR 0016](../../docs/adr-0016-cloudflare-d1-target.md) Decisions 4 and 6. Dependencies:
+[ADR 0016](../../docs/adr/0016-cloudflare-d1-target.md) Decisions 4 and 6. Dependencies:
 `@uncutsql/core`, `@uncutsql/d1`, `@uncutsql/sqlite` (`./tokens`) and `effect`; `miniflare` is an
 optional peer dependency, imported only for local targets. No other driver, no Wrangler.
 
 ## Progress at a glance
 
 **Checked means implemented within the stated limits.** The checklist follows the slices of
-[ADR 0016, Decision 9](../../docs/adr-0016-cloudflare-d1-target.md#decision-9--implementation-slices).
+[ADR 0016, Decision 9](../../docs/adr/0016-cloudflare-d1-target.md#decision-9--implementation-slices).
 
 - [x] 4. DIA-12-5: package, [targets](#targets), [local transport](#transport),
       [splitter](#statement-splitter) and [local harness and probes](#testing).
@@ -122,7 +122,7 @@ The history is `main."__uncutsql_migrations"`, with the SQLite driver's columns 
 `dialect = 'd1'`. Reserved names: the history and `__uncutsql_apply_guard`; a desired model outside
 `main` is refused.
 
-**Per migration** ([ADR 0016 Decision 5](../../docs/adr-0016-cloudflare-d1-target.md#decision-5--history-verification-and-resumption-without-spanning-transactions)):
+**Per migration** ([ADR 0016 Decision 5](../../docs/adr/0016-cloudflare-d1-target.md#decision-5--history-verification-and-resumption-without-spanning-transactions)):
 
 1. **Read.** `sqlite_schema` (`main`, without `sqlite_…`, `_cf_…` in any case, and the history),
    ordered tables, views, indexes, triggers, then by name. A batch cannot read a missing table, so

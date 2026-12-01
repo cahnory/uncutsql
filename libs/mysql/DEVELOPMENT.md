@@ -6,12 +6,12 @@
 Bidirectional MySQL schema syntax codecs, built on `@uncutsql/codec` and Effect.
 
 **Scope.** The schema subset of MySQL 8.4 LTS, as decided in
-[ADR 0009](../../docs/adr-0009-mysql-schema-subset.md). This package has no database-driver
+[ADR 0009](../../docs/adr/0009-mysql-schema-subset.md). This package has no database-driver
 dependency. It exports the `dialect` record of
-[ADR 0010](../../docs/adr-0010-mysql-migrations-and-driver.md) (see [Dialect record](#dialect-record)).
+[ADR 0010](../../docs/adr/0010-mysql-migrations-and-driver.md) (see [Dialect record](#dialect-record)).
 
 The schema subset of ADR 0009 is complete. The package provides the trivia codec and the lexical layer of
-[ADR 0009, Decision 3](../../docs/adr-0009-mysql-schema-subset.md) in `@uncutsql/mysql/tokens`.
+[ADR 0009, Decision 3](../../docs/adr/0009-mysql-schema-subset.md) in `@uncutsql/mysql/tokens`.
 Names keep their source spelling and are written bare only when plain ASCII and not a MySQL 8.4
 keyword. The keyword list is checked against the server's `INFORMATION_SCHEMA.KEYWORDS` from
 DIA-10-7 on.
@@ -19,7 +19,7 @@ DIA-10-7 on.
 ## Progress at a glance
 
 **Checked means implemented within the stated limits, not complete MySQL conformance.**
-The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-schema-subset.md).
+The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr/0009-mysql-schema-subset.md).
 
 - [x] 1. DIA-10-2, package scaffold and trivia: whitespace, `#` and `--` line comments and
       non-nesting `/* */` block comments. `/*!…*/` version comments and `/*+…*/` optimizer hints
@@ -76,7 +76,7 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr-0009-mysql-
       core, package and client greps of ADR 0009 are empty. Lowering with implicit commits, the
       driver, semantic resolution and the language service need follow-up ADRs.
 
-Migrations follow the slices of [ADR 0010](../../docs/adr-0010-mysql-migrations-and-driver.md)
+Migrations follow the slices of [ADR 0010](../../docs/adr/0010-mysql-migrations-and-driver.md)
 Decision 10.
 
 - [x] 1. DIA-10-14, derived names, supporting indexes and the canonical form: `constraintNames`
@@ -115,7 +115,7 @@ Decision 10.
       derived dialect; the CLI names no MySQL package), and the native suites pass
       ([record](../../docs/dialects-poc.md#dia-10-30-closure)).
 
-Semantic resolution follows the slices of [ADR 0011](../../docs/adr-0011-mysql-semantic-resolution.md)
+Semantic resolution follows the slices of [ADR 0011](../../docs/adr/0011-mysql-semantic-resolution.md)
 Decision 8.
 
 - [x] 1. DIA-10-19, column types: `resolveColumnType` maps every type name to its ADR 0011 domain
@@ -463,7 +463,7 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 ## Testing
 
 `tests/native.test.ts` checks the codecs against a real MySQL 8.4.13.1 server
-([ADR 0009, Decision 7](../../docs/adr-0009-mysql-schema-subset.md)). The environment selects it:
+([ADR 0009, Decision 7](../../docs/adr/0009-mysql-schema-subset.md)). The environment selects it:
 
 - Unset: an embedded server. The first run downloads the official MySQL 8.4.13.1 archive over HTTPS
   from `cdn.mysql.com` (about 165 MB), verifies its pinned SHA-256 and extracts it into

@@ -1,8 +1,8 @@
 # ADR 0016 — Cloudflare D1 as a SQLite provider target
 
-**Accepted (DIA-12-1, 2026-12-01).** This ADR records what D1 accepts, verified against Cloudflare's documentation and a local D1, and how the D1 target composes SQLite with a provider under [ADR 0007 Decision 5](adr-0007-engine-version-capability-contracts.md#decision-5--the-provider-seam-for-dia-12). The [multi-dialect roadmap](../ROADMAP.dialects.md#dia-12--cloudflare-d1-provider-target) tracks the status.
+**Accepted (DIA-12-1, 2026-12-01).** This ADR records what D1 accepts, verified against Cloudflare's documentation and a local D1, and how the D1 target composes SQLite with a provider under [ADR 0007 Decision 5](0007-engine-version-capability-contracts.md#decision-5--the-provider-seam-for-dia-12). The [multi-dialect roadmap](../roadmaps/dialects.md#dia-12--cloudflare-d1-provider-target) tracks the status.
 
-The ADR is based on the source at `db51292` and on ADRs [0002](adr-0002-multi-dialect-grammar-composition.md), [0006](adr-0006-language-service-dialect-selection.md), [0007](adr-0007-engine-version-capability-contracts.md), [0008](adr-0008-shared-components-and-conformance-suite.md), [0012](adr-0012-mariadb-target.md) and [0014](adr-0014-duckdb-migrations-and-driver.md). Paths are relative to the repository root.
+The ADR is based on the source at `db51292` and on ADRs [0002](0002-multi-dialect-grammar-composition.md), [0006](0006-language-service-dialect-selection.md), [0007](0007-engine-version-capability-contracts.md), [0008](0008-shared-components-and-conformance-suite.md), [0012](0012-mariadb-target.md) and [0014](0014-duckdb-migrations-and-driver.md). Paths are relative to the repository root.
 
 - **Documentation.** Cloudflare pages are cited by their path under `https://developers.cloudflare.com/`, for example `d1/platform/limits/`. Appending `index.md` to a page URL gives its Markdown source. This session read every page on 2026-12-01.
 - **Local D1.** The probes ran on 2026-12-01 against Miniflare `4.20260730.0`, the local D1 that `wrangler dev` uses (`d1/best-practices/local-development/`). Its runtime is workerd `1.20260730.1`. The workerd binary embeds the SQLite source id `2024-10-21 16:30:22 03a9703e…alt1`, which is SQLite 3.47.0 with local patches. Node's `node:sqlite` on the development machine is 3.54.1. Each probe used a fresh in-memory database through `Miniflare.getD1Database()` and its Worker binding methods `batch`, `exec` and `prepare().run()`. Facts marked **(local)** come from these probes.
@@ -35,7 +35,7 @@ The ADR is based on the source at `db51292` and on ADRs [0002](adr-0002-multi-di
 
 8. **Precedents.**
    - MariaDB composes over MySQL through flavor-free profile factories such as `mysqlLowering(profile)`, each hook proven by a neutral test, and a permanent grep keeps the base packages from naming the derivative (ADR 0012 Decisions 4–5; `scripts/check-codegen-boundaries.ts:124-140`).
-   - DuckDB rebuilds a referenced table together with every table that references it, the **rebuild closure** (ADR 0014 Decision 1, `docs/adr-0014-duckdb-migrations-and-driver.md:179`). It shares no code with SQLite.
+   - DuckDB rebuilds a referenced table together with every table that references it, the **rebuild closure** (ADR 0014 Decision 1, `docs/adr/0014-duckdb-migrations-and-driver.md:179`). It shares no code with SQLite.
 9. **Boundaries.** The edges are listed at `scripts/check-codegen-boundaries.ts:8-25`, and the driver-import ban at `:106-116`. `libs/sqlite` and `libs/sqlite-driver` contain no `d1`, `cloudflare`, `miniflare` or `wrangler` token today. `libs/cli/src/official-plugins.json` lists four pairs. `pnpm-workspace.yaml` allows build scripts only for the embedded-PostgreSQL packages.
 
 ### D1

@@ -253,7 +253,7 @@ in an ancestor’s `node_modules`, falling back to the working directory’s
 `node_modules`, and writes a path relative to the decision file. The `decisions`
 command uses the working directory for its JSON output. Schema paths in config
 resolve relative to the JSON file; adjust the path for files in subdirectories. In this repository, the schemas live in
-[`schemas`](./schemas).
+[`schemas`](schemas).
 
 The decisions schema covers the snapshots, pending `{ "action": "pending" }` resolutions, and
 `drop_if_empty`, `drop`, and `rename` answers. The CLI additionally checks snapshot freshness, decision
@@ -281,11 +281,11 @@ space after `--` is what MySQL and MariaDB need for this comment style.
 
 ## Roadmap
 
-- [x] Schema-only codegen, file publication and CI check mode. See the [code generation milestones](../../ROADMAP.codegen.md).
+- [x] Schema-only codegen, file publication and CI check mode. See the [code generation milestones](../../docs/roadmaps/codegen.md).
 
 - [x] Bound concurrent migration-file reads during apply.
 - [x] Reconcile the decision-review documentation with verified behavior.
 - [x] Verify diff, lock-backed generation, apply and drift checks for schemas containing views.
 - [x] Generate and apply trigger migrations and report live trigger drift.
 
-See the [workspace roadmap](../../ROADMAP.md) for cross-project sequencing.
+See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.

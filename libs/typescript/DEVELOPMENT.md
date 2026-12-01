@@ -7,7 +7,7 @@ This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its current version is
 `2` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
-Implementation status lives in the [codegen roadmap](../../ROADMAP.codegen.md).
+Implementation status lives in the [codegen roadmap](../../docs/roadmaps/codegen.md).
 
 ## Mapped schemas
 
@@ -173,7 +173,7 @@ pnpm --filter @uncutsql/typescript build
 
 ## Breaking changes
 
-**Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md) Decision 5).**
+**Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr/0015-duckdb-semantic-resolution.md) Decision 5).**
 `TypeScriptNonNullValueAtom` gains `{ kind: "array", element }` and
 `{ kind: "object", properties }`, with the exported `TypeScriptObjectProperty`
 (`name`, `value`). A consumer that switches over every value kind must handle
@@ -185,4 +185,4 @@ without arrays or objects renders unchanged.
 
 ## Roadmap
 
-- [x] TypeScript mapping profiles, operation types and canonical key brands. See the [code generation milestones](../../ROADMAP.codegen.md).
+- [x] TypeScript mapping profiles, operation types and canonical key brands. See the [code generation milestones](../../docs/roadmaps/codegen.md).

@@ -4,15 +4,15 @@
 
 Decisions that span several packages are recorded as standalone ADRs:
 
-- [ADR 0001 — Schema-driven TypeScript and Kysely generation](adr-0001-schema-code-generation.md)
-- [ADR 0002 — Multi-dialect grammar composition](adr-0002-multi-dialect-grammar-composition.md)
-- [ADR 0003 — PostgreSQL schema subset](adr-0003-postgresql-schema-subset.md)
-- [ADR 0004 — PostgreSQL migration lowering, transactional execution and driver package](adr-0004-postgresql-migrations-and-driver.md)
-- [ADR 0005 — PostgreSQL semantic resolution and the PostgreSQL codegen demo](adr-0005-postgresql-semantic-resolution.md)
-- [ADR 0006 — Language service contract and dialect selection in the VS Code extension](adr-0006-language-service-dialect-selection.md)
-- [ADR 0009 — MySQL schema subset](adr-0009-mysql-schema-subset.md)
-- [ADR 0012 — MariaDB as a composed MySQL-family target](adr-0012-mariadb-target.md)
-- [ADR 0013 — DuckDB schema subset](adr-0013-duckdb-schema-subset.md)
+- [ADR 0001 — Schema-driven TypeScript and Kysely generation](adr/0001-schema-code-generation.md)
+- [ADR 0002 — Multi-dialect grammar composition](adr/0002-multi-dialect-grammar-composition.md)
+- [ADR 0003 — PostgreSQL schema subset](adr/0003-postgresql-schema-subset.md)
+- [ADR 0004 — PostgreSQL migration lowering, transactional execution and driver package](adr/0004-postgresql-migrations-and-driver.md)
+- [ADR 0005 — PostgreSQL semantic resolution and the PostgreSQL codegen demo](adr/0005-postgresql-semantic-resolution.md)
+- [ADR 0006 — Language service contract and dialect selection in the VS Code extension](adr/0006-language-service-dialect-selection.md)
+- [ADR 0009 — MySQL schema subset](adr/0009-mysql-schema-subset.md)
+- [ADR 0012 — MariaDB as a composed MySQL-family target](adr/0012-mariadb-target.md)
+- [ADR 0013 — DuckDB schema subset](adr/0013-duckdb-schema-subset.md)
 
 ## What carries forward
 
@@ -247,7 +247,7 @@ including quoted names containing dots and tables with namesakes in other schema
 
 ## Original implementation sequence
 
-The following list records the plan at the table-reference milestone. For current priorities and dependencies, see the [workspace roadmap](../ROADMAP.md).
+The following list records the plan at the table-reference milestone. For current priorities and dependencies, see the [workspace roadmap](roadmaps/workspace.md).
 
 1. Extend expressions with the remaining SQLite operator families.
 2. Add further DDL variants to the schema statement union.
@@ -290,7 +290,7 @@ Effect, never names a dialect and imports no driver, `pg`, `embedded-postgres` o
 devDependency and import it from `tests/`; the boundary script rejects any `src/` import
 and any runtime or peer dependency on it. Each dialect exposes its schema corpus through
 an unpublished `./conformance` export. See
-[ADR 0008](adr-0008-shared-components-and-conformance-suite.md).
+[ADR 0008](adr/0008-shared-components-and-conformance-suite.md).
 
 ## Function calls
 
@@ -455,12 +455,12 @@ procedure projection resolves native definitions for physical operations; it
 contains no comparison algorithm.
 
 The engine, version and capability contracts are recorded in
-[ADR 0007](adr-0007-engine-version-capability-contracts.md). Core adds no capability
+[ADR 0007](adr/0007-engine-version-capability-contracts.md). Core adds no capability
 profile and no version contract: `supportsDropGuards` remains a flag, and version checks stay in
 drivers. Header comments (`-- ` lines) and the transaction envelope are documented conventions
 of the migration scripts, not core types.
 
-Cloudflare D1 is a provider target composed from SQLite ([ADR 0016](adr-0016-cloudflare-d1-target.md)).
+Cloudflare D1 is a provider target composed from SQLite ([ADR 0016](adr/0016-cloudflare-d1-target.md)).
 `@uncutsql/sqlite` exports a flavor-free `sqliteLowering(profile)`; `@uncutsql/d1` (name `"d1"`)
 reuses SQLite's grammar, models and conversion, and lowers with a profile that writes no
 transaction envelope, uses `main` scratch tables and rebuilds a referenced table together with the
@@ -469,7 +469,7 @@ runs each migration as one atomic batch through Miniflare (`d1-local://`) or the
 (`d1://`), without Wrangler, after replaying it on `node:sqlite`, with a guard on the history tip.
 SQLite and its driver never name D1, and core gains no D1 code.
 
-libSQL is an engine target composed from SQLite ([ADR 0017](adr-0017-libsql-target.md)).
+libSQL is an engine target composed from SQLite ([ADR 0017](adr/0017-libsql-target.md)).
 `@uncutsql/libsql` (name `"libsql"`) builds SQLite's grammar with a `tableOptions` hook that adds
 `RANDOM ROWID` and with refusals of SQLite forms newer than libSQL's 3.45.1 base, and SQLite's
 `sqliteModel(profile)` and `sqliteLowering(profile)` with vector column types (binary data),
@@ -483,12 +483,12 @@ SQLite adapter tests round-trip JSON models and execute migrations planned solel
 from those models. These establish reusable boundaries, not support for a second
 SQL parser or arbitrary cross-dialect semantic conversion. Standalone indexes belong to tables in the shared model. Views carry a namespace, name, optional column list and dialect-normalized query.
 
-[ADR 0002](adr-0002-multi-dialect-grammar-composition.md) records how a second
+[ADR 0002](adr/0002-multi-dialect-grammar-composition.md) records how a second
 or derived dialect composes grammar rules: typed factories with explicit
 parameters, one assembly per dialect, and a go/no-go gate for the DIA-02 proof
 of concept.
 
-[ADR 0013](adr-0013-duckdb-schema-subset.md) bounds the DuckDB schema subset (`@uncutsql/duckdb`).
+[ADR 0013](adr/0013-duckdb-schema-subset.md) bounds the DuckDB schema subset (`@uncutsql/duckdb`).
 It reuses no PostgreSQL code and reads its own lexical layer. Its parser and model map the same
 schema model, and its lowering and driver are follow-up ADRs.
 
@@ -503,9 +503,9 @@ used by the first `generate`, and it imports no driver. Its native tests run aga
 18.7. Core gained only the general namespace object (model, JSON decoding, validation, diff
 changes and procedures) and has no PostgreSQL-specific code. Execution lives in
 `@uncutsql/postgresql-driver` (see Migration execution). The package layout, the exact subset
-and the implementation slices are recorded in [ADR 0003](adr-0003-postgresql-schema-subset.md);
+and the implementation slices are recorded in [ADR 0003](adr/0003-postgresql-schema-subset.md);
 the migration lowering, the driver and the CLI connection are recorded in
-[ADR 0004](adr-0004-postgresql-migrations-and-driver.md).
+[ADR 0004](adr/0004-postgresql-migrations-and-driver.md).
 
 Editor support is dialect-neutral too. Core defines the language-service contract (diagnostics,
 Outline symbols, declaration and reference keys) and compares keys exactly; each dialect exports
@@ -513,21 +513,21 @@ a `languageService` that parses its own SQL and folds names into those keys. The
 extension loads the service from the project's configured `dialect`, with the bundled SQLite
 service as the default when no dialect is configured. The contract, the loading rules and the
 PostgreSQL service are recorded in
-[ADR 0006](adr-0006-language-service-dialect-selection.md).
+[ADR 0006](adr/0006-language-service-dialect-selection.md).
 
-The MySQL 8.4 subset (`libs/mysql`) follows [ADR 0009](adr-0009-mysql-schema-subset.md): its own
+The MySQL 8.4 subset (`libs/mysql`) follows [ADR 0009](adr/0009-mysql-schema-subset.md): its own
 lexer, databases as namespaces of the shared model, and charsets and collations in the existing
-model fields. Its `dialect` record follows [ADR 0010](adr-0010-mysql-migrations-and-driver.md): it
+model fields. Its `dialect` record follows [ADR 0010](adr/0010-mysql-migrations-and-driver.md): it
 lowers procedures with explicit derived constraint and supporting-index names, one `ALTER TABLE`
 per table, `CHECK`-based drop guards, and no transaction envelope. Semantic resolution into the
-unchanged vocabulary is recorded in [ADR 0011](adr-0011-mysql-semantic-resolution.md). Execution
+unchanged vocabulary is recorded in [ADR 0011](adr/0011-mysql-semantic-resolution.md). Execution
 with per-statement progress and resumption is in `@uncutsql/mysql-driver` (see Migration
 execution). `libs/mysql` imports no driver; core gained only the `supportsDropGuards` doc comment;
 there is no `languageService` yet.
 
 `@uncutsql/mariadb` and `@uncutsql/mariadb-driver` are the MariaDB target. They compose
 `@uncutsql/mysql` and `@uncutsql/mysql-driver` through typed, flavor-free hooks, with no shared
-family package ([ADR 0012](adr-0012-mariadb-target.md), Decision 4). Its `dialect` record lowers
+family package ([ADR 0012](adr/0012-mariadb-target.md), Decision 4). Its `dialect` record lowers
 core migrations into MariaDB DDL, and its driver runs them through the MySQL-family driver
 profile. Native tests run against MariaDB 12.3.4. Semantic resolution, codegen and a language
 service are follow-up work.
@@ -616,7 +616,7 @@ names the statement and what is committed. The next run in the same direction re
 recorded statement when the live catalog equals the expected partial state, and refuses changed
 files, unrelated drift and the opposite direction. A failed drop guard removes the earlier guards
 and records nothing. The CLI sees only the core executor contract, as for the other drivers; the
-strategy is recorded in [ADR 0010](adr-0010-mysql-migrations-and-driver.md).
+strategy is recorded in [ADR 0010](adr/0010-mysql-migrations-and-driver.md).
 
 The separate @uncutsql/duckdb-driver package executes DuckDB migrations against a database file,
 one transaction per migration file. DuckDB alters a table in place only for the changes 2.0.1
@@ -626,7 +626,7 @@ transaction, so a failing statement rolls the whole file back. DuckDB's single-w
 keeps other processes out while a run holds the file: the driver retries opening it for 5
 seconds, then fails with a message naming the lock, and serializes runs on the same path within
 its process. The CLI loads it like any other driver, with no DuckDB dependency; the design is
-recorded in [ADR 0014](adr-0014-duckdb-migrations-and-driver.md).
+recorded in [ADR 0014](adr/0014-duckdb-migrations-and-driver.md).
 
 The separate @uncutsql/sqlite-driver package implements execution with Node's
 DatabaseSync. The regular syntax/model entry point does not import node:sqlite.
@@ -677,7 +677,7 @@ fixture adapters. SQLite and PostgreSQL integration tests live in the demo consu
 `@uncutsql/postgresql-driver` at init time as plugin selections, not as CLI dependencies.
 The PostgreSQL driver is loaded only at apply, rollback and drift checks, and its end-to-end
 CLI test runs against native PostgreSQL 18.7. The dialect and driver boundary is recorded in
-[ADR 0004](adr-0004-postgresql-migrations-and-driver.md).
+[ADR 0004](adr/0004-postgresql-migrations-and-driver.md).
 
 Config discovery carries forward the previous package.json/config-file precedence.
 The loader resolves a package, file path or file URL relative to the selecting

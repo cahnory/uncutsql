@@ -59,4 +59,4 @@ the Node version is the only control.
 - [x] Inspect views in live schemas and verify that migrations preserve them during table rebuilds.
 - [x] Extend live schema inspection and rebuild verification to triggers.
 
-See the [workspace roadmap](../../ROADMAP.md) for cross-project sequencing.
+See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.
