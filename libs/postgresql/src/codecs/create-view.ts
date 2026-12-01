@@ -17,7 +17,7 @@ import {
 import { encodeError, rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { Query, QueryBody } from "./query/types.ts";
+import type { Query, QueryOperand } from "./query/types.ts";
 
 /**
  * `CREATE VIEW [schema.]name [(column [, …])] AS query`. Optional fields are omitted when absent,
@@ -83,9 +83,9 @@ export const createViewModifiers: readonly string[] = Object.freeze([
  */
 const resultCount = (query: Query): number | undefined => {
   // Encoding meets asserted values: a malformed body is left to the query encoder.
-  let body: QueryBody | undefined = query.body;
-  while (body?._tag === "CompoundSelect") {
-    body = body.left;
+  let body: QueryOperand | undefined = query.body;
+  while (body?._tag === "CompoundSelect" || body?._tag === "Query") {
+    body = body._tag === "Query" ? body.body : body.left;
   }
   return body === undefined ||
     !Array.isArray(body.columns) ||

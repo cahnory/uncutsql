@@ -23,6 +23,7 @@ export type {
   OrderTerm,
   Query,
   QueryBody,
+  QueryOperand,
   ResultColumn,
   SelectCore,
   SetOperator,

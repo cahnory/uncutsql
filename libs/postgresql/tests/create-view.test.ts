@@ -97,6 +97,37 @@ test("the query keeps joins, grouping, compounds and ORDER/LIMIT in canonical fo
   );
 });
 
+test("parenthesized joins and compound operands keep only the parentheses structure needs", () => {
+  roundTrip(
+    "CREATE VIEW v AS SELECT * FROM (a JOIN b ON (a.x = b.x)) JOIN c ON b.y = c.y",
+    "CREATE VIEW v AS SELECT * FROM a JOIN b ON a.x = b.x JOIN c ON b.y = c.y",
+  );
+  roundTrip(
+    "CREATE VIEW v AS SELECT * FROM a LEFT JOIN (b JOIN c USING (y)) ON a.x = b.x",
+    "CREATE VIEW v AS SELECT * FROM a LEFT JOIN (b JOIN c USING (y)) ON a.x = b.x",
+  );
+  roundTrip(
+    "CREATE VIEW v (x) AS (SELECT a FROM t) UNION (SELECT b FROM u LIMIT 1)",
+    "CREATE VIEW v (x) AS SELECT a FROM t UNION (SELECT b FROM u LIMIT 1)",
+  );
+  roundTrip(
+    "CREATE VIEW v AS SELECT a FROM t EXCEPT (SELECT b FROM u UNION SELECT c FROM w)",
+    "CREATE VIEW v AS SELECT a FROM t EXCEPT (SELECT b FROM u UNION SELECT c FROM w)",
+  );
+  // The column count follows the leftmost core, inside parentheses too.
+  assert.match(
+    failure("CREATE VIEW v (a, b) AS (SELECT 1 LIMIT 1) UNION SELECT 2"),
+    /at most 1 view column name/,
+  );
+  // pg_get_viewdef output, reindented on one line, parses.
+  roundTrip(
+    `CREATE VIEW v AS SELECT o.id, c.name FROM (shop.orders o JOIN shop.customers c ON ((o.customer_id = c.id))) UNION ( SELECT s.id, s.name FROM suppliers s ORDER BY s.name LIMIT 1)`,
+    "CREATE VIEW v AS SELECT o.id, c.name FROM shop.orders AS o JOIN shop.customers AS c ON o.customer_id = c.id UNION (SELECT s.id, s.name FROM suppliers AS s ORDER BY s.name LIMIT 1)",
+  );
+  unsupported("CREATE VIEW v AS SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
+  unsupported("CREATE VIEW v AS SELECT * FROM (a CROSS JOIN LATERAL f())", "LATERAL");
+});
+
 test("a column list is at most as long as the query's result columns", () => {
   roundTrip("CREATE VIEW v (a) AS SELECT 1, 2", "CREATE VIEW v (a) AS SELECT 1, 2");
   roundTrip(
@@ -133,7 +164,8 @@ test("malformed statements are rejected", () => {
     "CREATE VIEW AS SELECT 1",
     "CREATE VIEW a.b.c AS SELECT 1",
     "CREATE VIEW v AS SELECT 1 SELECT 2",
-    "CREATE VIEW v AS (SELECT 1)",
+    "CREATE VIEW v AS (SELECT 1",
+    "CREATE VIEW v AS (SELECT 1))",
   ]) {
     failure(source);
   }

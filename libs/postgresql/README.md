@@ -37,7 +37,10 @@ To apply those migrations, also install
   anyway (`uuid_ops` on a `uuid` column) is the same index as no class. A changed class recreates
   the index, and a class that does not belong to the method is reported.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
-  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`.
+  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+  `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
+  only the parentheses that change the meaning. Derived tables `(SELECT …)`, `LATERAL`, table
+  functions and an alias on a parenthesized join are not supported yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,

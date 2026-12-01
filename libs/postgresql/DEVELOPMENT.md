@@ -124,6 +124,18 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       semantic query, where FROM tables always carry their schema. View names share the
       relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
       after the tables; native tests compare `pg_get_viewdef`.
+- [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0018 Decision 2):
+      `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
+      `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
+      join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
+      `Join.right` is a `FromItem`, a join there being written in parentheses. `querySyntax`
+      (`codecs/query/compound.ts`) reads a parenthesized query as an operand: without its own
+      `ORDER BY`/`LIMIT`/`OFFSET` it is its body; with them it is a `Query` operand
+      (`QueryOperand`), always written in parentheses. A compound is parenthesized only against
+      precedence or association. When the whole query is one parenthesized operand, its clauses
+      merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
+      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
+      `LATERAL` and table functions keep their messages, inside parentheses too.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 

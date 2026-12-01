@@ -4,7 +4,7 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CreateView } from "../codecs/create-view.ts";
-import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
+import type { FromItem, Query, QueryBody, QueryOperand } from "../codecs/query/types.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*
@@ -16,22 +16,28 @@ import { defaultNamespace } from "./identity.ts";
 
 const resolveFrom = (item: FromItem): FromItem =>
   item._tag === "Join"
-    ? {
-        ...item,
-        left: resolveFrom(item.left),
-        right: resolveFrom(item.right) as typeof item.right,
-      }
+    ? { ...item, left: resolveFrom(item.left), right: resolveFrom(item.right) }
     : { ...item, schema: item.schema ?? defaultNamespace };
+
+const resolveOperand = (operand: QueryOperand): QueryOperand =>
+  operand._tag === "Query" ? resolveQuery(operand) : resolveBody(operand);
 
 const resolveBody = (body: QueryBody): QueryBody =>
   body._tag === "CompoundSelect"
-    ? { ...body, left: resolveBody(body.left), right: resolveBody(body.right) }
+    ? {
+        ...body,
+        left: resolveOperand(body.left),
+        right: resolveOperand(body.right),
+      }
     : body.from === undefined
       ? body
       : { ...body, from: resolveFrom(body.from) };
 
 /** The query with every FROM table reference qualified. */
-export const resolveQuery = (query: Query): Query => ({ ...query, body: resolveBody(query.body) });
+export const resolveQuery = (query: Query): Query => ({
+  ...query,
+  body: resolveBody(query.body),
+});
 
 /** The model of a `CREATE VIEW` statement with its resolved identity. */
 export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({

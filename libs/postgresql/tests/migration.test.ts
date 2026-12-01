@@ -22,6 +22,7 @@ import {
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
 import { castable, lossless } from "../src/migration/casts.ts";
+import { viewReferences } from "../src/migration/lower.ts";
 import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -188,6 +189,28 @@ test("phase 3 drops affected views, dependents first, before tables (phase 7)", 
   );
   assertOrder(sql, ["DROP VIEW public.w", "DROP VIEW public.v", "DROP TABLE public.t"]);
   assert.doesNotMatch(sql, /VIEW public\.x/);
+});
+
+test("views read the tables inside nested joins", () => {
+  const tables =
+    "CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer);";
+  const view = "CREATE VIEW v AS SELECT u.a FROM ((u JOIN (w CROSS JOIN s.t) ON TRUE))";
+  const model = modelOf(`CREATE SCHEMA s; ${tables} ${view}`);
+  const found = model.views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.u", "public.w", "s.t"],
+  );
+  // Dropping the table of the right-nested join drops the view first.
+  const { sql } = dropCase(
+    `CREATE SCHEMA s; ${tables} ${view}`,
+    "CREATE SCHEMA s; CREATE TABLE u (a integer); CREATE TABLE w (a integer)",
+    ["s.t"],
+  );
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE s.t"]);
 });
 
 test("all dropped tables go in one DROP TABLE, cycles and self-references included", () => {

@@ -97,3 +97,14 @@ Corpus (`pnpm corpus:postgresql`):
 - `operator class` before: overall rank 10, 5 schemas, 46 occurrences. After: `uuid_ops`, `text_ops`, `jsonb_path_ops`, `text_pattern_ops` and `timestamp_ops` parse. Still blocking: `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17) and `operator class gin_trgm_ops` (DDL, 1 schema, 2), both from the `pg_trgm` extension (PGA-05). `vector_cosine_ops` stays behind `index access method hnsw`.
 - Rejected statements fall by 27 (danbooru 7, dittofeed 8, hatchet 1, temporal-visibility 11). `model: UndeclaredTable` grows from 9 schemas (366) to 10 (384), as indexes now parse and reference tables left undeclared.
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-5 — Parenthesized joins and compound operands
+
+View queries accept `( join )` as a FROM item at any depth and parenthesized compound operands, with or without their own `ORDER BY`/`LIMIT`/`OFFSET`. Parentheses that restate left association or set-operator precedence keep no AST node, so `pg_get_viewdef` output (`FROM ((a JOIN b ON ((…))) JOIN c ON ((…)))`) and the plain text give the same model; the encoder writes parentheses only for a right-nested join, a compound against precedence, or an operand with its own clauses. A whole parenthesized query merges its clauses with the outer ones, each at most once, as PostgreSQL does. Derived tables, `LATERAL`, table functions and an alias on a parenthesized join stay rejected by name. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10a, which also records the AST change).
+
+Native checks on PostgreSQL 18.7: `valid/views-parenthesized.sql` is accepted and its formatted form gives equal `pg_get_viewdef` snapshots; `invalid/view-duplicate-limit.sql` and `invalid/view-parenthesized-table.sql` are rejected by both.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `parenthesized join` (pg_dump, 1 schema, 6) and `parenthesized compound operand` (1 schema, 2) are gone. Rejected statements fall by 7 (pagila 6, danbooru 1). One pagila view now stops at `ANY, ALL and SOME` (3 → 4 occurrences).
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).

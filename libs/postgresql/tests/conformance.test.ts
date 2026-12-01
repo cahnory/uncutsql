@@ -281,6 +281,8 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT a, count(*) FROM t CROSS JOIN u WHERE a > 0 GROUP BY a HAVING count(*) > 1",
       "SELECT a UNION ALL SELECT b INTERSECT SELECT c EXCEPT SELECT d ORDER BY 1 DESC NULLS LAST LIMIT 10 OFFSET 2",
       "SELECT * FROM a FULL JOIN b ON a.x = b.x RIGHT JOIN c ON TRUE OFFSET 1 LIMIT 2",
+      "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE",
+      "SELECT 1 UNION (SELECT 2 LIMIT 1)",
     ],
     rejected: [
       "SELECT",
@@ -290,7 +292,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM a, b",
       "SELECT DISTINCT ON (a) a",
       "SELECT a FROM t FOR UPDATE",
-      "SELECT 1 UNION (SELECT 2)",
+      "SELECT * FROM (a JOIN b ON TRUE) AS j",
       "SELECT (SELECT 1)",
     ],
   },
