@@ -17,7 +17,8 @@ optional peer dependency, imported only for local targets. No other driver, no W
       [splitter](#statement-splitter) and [local harness and probes](#testing).
 - [x] 5. DIA-12-6: the [executor](#executor) (`apply`, `rollback`, `checkpoint`, `extract`),
       `migrationConformance` and rebuild acceptance on local D1.
-- [ ] 6. Remote transport (`d1://`) and the remote probe subset.
+- [x] 6. DIA-12-7: the [remote transport](#remote-transport) (`d1://`) and the
+      [opt-in remote suite](#remote-suite); the remote run itself is pending an operator.
 - [ ] 7. CLI entry, demo and closure.
 
 ## Targets
@@ -59,6 +60,32 @@ checks the file location.
 `miniflare`'s types come from `@cloudflare/workers-types`, which is not installed: the module
 and the binding are typed structurally (`MiniflareModule`, `D1Binding`).
 
+### Remote transport
+
+`src/remote.ts`, internal: `remoteTransport(target, { env?, fetch?, timeoutMs? })` reads
+`CLOUDFLARE_API_TOKEN` from `env` (default `process.env`) when the target is opened and fails with
+`missingToken` when it is unset or blank. A batch is one `POST
+https://api.cloudflare.com/client/v4/accounts/<account_id>/d1/database/<database_id>/query` (ids
+percent-encoded), `authorization: Bearer <token>`, body `{ batch: [{ sql }, { sql, params }] }`
+(parameters as JSON values), with `AbortSignal.timeout(timeoutMs)` (90 s by default; D1 stops a
+request after 30 s). A success is `success: true` and one `result` entry per statement
+(`results` rows, `meta.changes`). Every message has the token replaced by
+`[CLOUDFLARE_API_TOKEN]`.
+
+| Answer                                      | Message                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------ |
+| HTTP 401, 403                               | Cloudflare refused the token; use a token with `D1 Write` on the account       |
+| HTTP 404                                    | Database not found in the account; check the target                            |
+| HTTP 413                                    | Request too big (the executor adds the size remedy)                            |
+| HTTP 429                                    | Rate limit; wait and run again                                                 |
+| Other non-2xx, or `success: false`          | `D1 refused the request (HTTP n: <API messages>)`; the executor maps D1's text |
+| 5xx without API messages, timeout, no fetch | `… so its outcome is unknown`                                                  |
+| 2xx with a malformed or short `result`      | Unexpected response                                                            |
+
+`batchFailure` turns "its outcome is unknown" into `Migration N may have been applied: … Run the
+command again`: the next run's read request finds the history row if the batch committed.
+`targetOpener(options)` builds the executor's `OpenTarget`; `openTarget` is `targetOpener()`.
+
 ## Statement splitter
 
 `src/script.ts`: `splitScript(script, schema = [])`. An in-memory `node:sqlite` database (foreign
@@ -86,7 +113,7 @@ up to the next `;` or line end.
 ## Executor
 
 `src/executor.ts`: `executor` is `makeExecutor(openTarget)`; `openTarget` opens a `d1-local://`
-transport per operation and refuses `d1://` until the remote transport exists. `makeExecutor(open)`
+or `d1://` transport per operation. `makeExecutor(open)`
 lets the tests share one in-memory D1 between operations. `dialect` is `"d1"`; no `adopt` (slice 7
 decides) and no `compact` (ADR 0016 Decision 4).
 
@@ -123,6 +150,7 @@ cause)` writes `Migration N was not applied: …` from D1's message:
 
 | D1's message                                                       | Report                                    |
 | ------------------------------------------------------------------ | ----------------------------------------- |
+| `its outcome is unknown` (remote transport)                        | "may have been applied": run again        |
 | `uncutsql_history_tip_moved`                                       | history changed after the read: run again |
 | `uncutsql_foreign_key_violations`, `FOREIGN KEY constraint failed` | foreign-key violations                    |
 | `SQLITE_TOOBIG`, `too big`                                         | 2 MB row / 100,000-byte statement: split  |
@@ -135,8 +163,8 @@ so the snapshot JSON does not count toward the statement limit.
 
 ## Testing
 
-`pnpm --filter @uncutsql/d1-driver check:test` runs `tests/*.test.ts` and
-`tests/native/*.test.ts`:
+`pnpm --filter @uncutsql/d1-driver check:test` runs `tests/*.test.ts`, `tests/native/*.test.ts`
+and `tests/remote/*.test.ts` (skipped without its variables). No check needs the network:
 
 - `tests/package.test.ts`: dependencies, the exact `miniflare` pin, exports, no static import of
   `miniflare`.
@@ -163,6 +191,35 @@ so the snapshot JSON does not count toward the statement limit.
 - `tests/native/transport.test.ts`: a `d1-local://` target in a temporary working directory runs a
   split script, the file lands where Wrangler looks, and a second Miniflare sees the data; a failing
   batch changes nothing.
+- `tests/fake-d1.ts`: a recorded fake `fetch` of `/query`. It records requests, checks the bearer
+  token, and runs each batch as one transaction on an in-memory `node:sqlite` database per database
+  id (foreign keys on), answering in the API's shape (`errors`, `result`, `success`; code 7500 on a
+  failing statement).
+- `tests/remote.test.ts`: the request (URL, method, headers, body), results, an empty batch, a
+  failing batch changing nothing, the missing token, HTTP 401/403/404/413/429/500/502, timeout and
+  unreachable API, malformed answers, the token absent from every message (the fake echoes it);
+  `migrationConformance("D1 over the REST transport", …)` and apply, checkpoint, extract and a
+  refused migration through `targetOpener`; the remote suite's skip rule.
+
+### Remote suite
+
+`tests/remote/remote.test.ts` settles the **(H)** facts of ADR 0016 on a real D1. It runs only when
+both variables are set, against a **disposable** database: every check drops all its tables and
+views before and after.
+
+```sh
+UNCUTSQL_D1_REMOTE=d1://<account_id>/<database_id> CLOUDFLARE_API_TOKEN=<token> \
+  pnpm --filter @uncutsql/d1-driver check:remote
+```
+
+The token needs `D1 Write`; create the database with `wrangler d1 create <name>`. Checks: a failing
+REST batch leaves nothing (D1-6; if it fails, a REST batch is not atomic and the executor's protocol
+does not hold); `null`, integer and text parameters; a 2,000-statement batch; a query stopped by
+D1's 30-second limit, its message mapped to the remedy (its text and duration are printed as
+diagnostics); 57 function, pragma and statement probes with the same outcome (ok, not authorized,
+no such function, transaction refused, other error) as on local D1, plus equal
+`pragma_function_list` and `pragma_module_list` rows (D1-12, D1-13; needs local D1 too); then
+`migrationConformance("D1 remote", …)` through the exported executor. Results amend ADR 0016.
 
 **Install.** `workerd` (from `miniflare`) runs from its platform package without its postinstall
 script under pnpm 12; `pnpm-workspace.yaml` denies the script (`workerd: false`), because pnpm fails

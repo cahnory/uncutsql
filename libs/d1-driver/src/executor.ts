@@ -23,6 +23,8 @@ import type {
 import { schema, toDatabaseSchema } from "@uncutsql/sqlite";
 
 import { D1ExecutionError, describeCause } from "./error.ts";
+import { remoteTransport, unknownOutcome } from "./remote.ts";
+import type { RemoteOptions } from "./remote.ts";
 import { splitScript } from "./script.ts";
 import { parseTarget } from "./target.ts";
 import { localTransport } from "./transport.ts";
@@ -238,6 +240,9 @@ const changedObjects = (changes: DatabaseDiff["changes"]): string => {
  * only execution can see, each with D1's message and a remedy.
  */
 export const batchFailure = (id: number, cause: string): string => {
+  if (cause.includes(unknownOutcome)) {
+    return `Migration ${id} may have been applied: ${cause}. Run the command again: it reads the history and continues from the last applied migration.`;
+  }
   if (cause.includes(tipConstraint)) {
     return `Migration ${id} was not applied: the migration history changed after it was read (another run applied or rolled back a migration). Run the command again.`;
   }
@@ -289,13 +294,15 @@ const writeBatch = (
 /** How the executor reaches a target: a transport, closed after each operation. */
 export type OpenTarget = (target: string) => Effect.Effect<D1Transport, D1ExecutionError>;
 
-/** `d1-local://` targets through Miniflare; `d1://` targets come with the remote transport. */
-export const openTarget: OpenTarget = (target) =>
-  Effect.flatMap(parseTarget(target), (parsed) =>
-    parsed.kind === "local"
-      ? localTransport(parsed)
-      : fail(`Remote D1 targets (d1://) are not supported yet: ${target}`),
-  );
+/** `d1-local://` targets through Miniflare, `d1://` targets through the D1 REST API. */
+export const targetOpener =
+  (options: RemoteOptions = {}): OpenTarget =>
+  (target) =>
+    Effect.flatMap(parseTarget(target), (parsed) =>
+      parsed.kind === "local" ? localTransport(parsed) : remoteTransport(parsed, options),
+    );
+
+export const openTarget: OpenTarget = targetOpener();
 
 const withTransport = <A, E, R>(
   open: OpenTarget,

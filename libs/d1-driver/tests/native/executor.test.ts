@@ -393,8 +393,6 @@ test("the exported executor applies to a d1-local target", { skip }, async () =>
     const up = await run(apply(executor, target, [first, second], desired));
     assert.deepEqual(up.appliedIds, [1, 2]);
     assert.deepEqual(await run(executor.checkpoint(target)), { id: 2, sha256: second.sha256 });
-    const remote = await failure(executor.checkpoint("d1://account/database"));
-    assert.match(remote.message, /Remote D1 targets \(d1:\/\/\) are not supported yet/);
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }

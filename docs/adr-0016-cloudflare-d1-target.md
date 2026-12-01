@@ -254,6 +254,14 @@ The SQLite driver interleaves reads, JavaScript checks and writes in one transac
 - **Running.** The tests run in-process, with no container and no download beyond the lockfile. Each check gets a fresh in-memory D1. `UNCUTSQL_D1=off` skips them with its reason. Any other failure to start fails the run with a remedy, as with the other native harnesses.
 - **Probes.** `libs/d1-driver/tests/native/probes.test.ts` turns facts D1-1 to D1-17 into assertions. When the pin moves, they show which fact changed.
 - **Remote.** Remote checks are opt-in, run by the operator: `UNCUTSQL_D1_REMOTE=d1://<account>/<database>` with `CLOUDFLARE_API_TOKEN`, against a disposable database. They run the probe subset that marks hypotheses, plus `migrationConformance`. `pnpm check` never needs a Cloudflare account.
+- **Remote run: pending an operator (2026-12-01).** Slice 6 (DIA-12-7) added the REST transport and the suite `libs/d1-driver/tests/remote/remote.test.ts`, but its session had no Cloudflare account, so every **(H)** fact above is still a hypothesis. Run, against a disposable database, then amend this ADR with the results:
+
+  ```sh
+  UNCUTSQL_D1_REMOTE=d1://<account_id>/<database_id> CLOUDFLARE_API_TOKEN=<token with D1 Write> \
+    pnpm --filter @uncutsql/d1-driver check:remote
+  ```
+
+  If the atomicity check fails, a REST batch is not one transaction and Decision 5 must be revisited before remote targets are used.
 
 ## Decision 7 — Conformance, boundaries and the CLI
 

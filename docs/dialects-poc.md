@@ -2460,3 +2460,19 @@ Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id
 **Tests** (`libs/d1-driver`, 77 in total, about 20 s). `tests/native/executor.test.ts` (24): `migrationConformance("D1", …)` over SQLite's 11 fixtures, each on a fresh in-memory local D1; the rebuild acceptance (a child, a parent with `CASCADE`, `SET NULL` and `NO ACTION` children holding rows, a grandchild, a self-reference) keeps every row and link, and the links still act afterward; a two-table cycle fails with `ForeignKeyCycle`; two appliers released together after reading the same tip, exactly one failing on the tip guard; history, checkpoint, extract and rollback; drift; a nonempty database without history; a read-back divergence (an injected table) naming the object; replay and foreign-key-guard refusals leaving the database unchanged; the exported executor on a `d1-local://` directory and the `d1://` refusal. `tests/executor.test.ts` (7): the error messages.
 
 **Type cost.** `libs/d1-driver` (src and tests, same command): 75,026 instantiations, 34,520 types, check time 0.74 s (the conformance and `@uncutsql/d1` imports of the tests).
+
+### DIA-12-7: D1 REST transport and remote suite
+
+[ADR 0016](adr-0016-cloudflare-d1-target.md) slice 6 (Decision 4's remote transport, Decision 6's remote checks). `d1://<account_id>/<database_id>` targets run through `src/remote.ts`: one `POST …/d1/database/<id>/query` per batch, with a `{ batch: [{ sql, params }] }` body, through the global `fetch`, and `CLOUDFLARE_API_TOKEN` as the bearer token. No dependency is added. The request format and error table are in `libs/d1-driver/DEVELOPMENT.md`.
+
+**Decisions taken in the slice.**
+
+- **Unknown outcome.** A timeout (90 s, above D1's 30 s), an unreachable API or a 5xx without API messages may follow a commit. The executor then reports `Migration N may have been applied` and tells the user to run again: the next read finds the history row if the batch committed.
+- **Token.** Read when a target is opened, never part of a target. Every message has it replaced by `[CLOUDFLARE_API_TOKEN]` (tested with a fake echoing it).
+- **Parameters** are sent as JSON values (`null`, numbers, text). The tip guard binds `null` for an empty history; the remote suite checks that the types survive.
+
+**Tests** (`libs/d1-driver`, 104 passing and 14 skipped, about 20 s). `tests/remote.test.ts` (26) runs against `tests/fake-d1.ts`, a recorded fake `fetch` that executes each batch as one `node:sqlite` transaction: the request shape; HTTP 401, 403, 404, 413, 429, 500 and 502; timeout; unreachable API; malformed answers; the missing token; `migrationConformance` (9 fixtures); apply, checkpoint, extract and a refused migration through the executor. `tests/remote/remote.test.ts` (5 probes and `migrationConformance`) is skipped unless `UNCUTSQL_D1_REMOTE` and `CLOUDFLARE_API_TOKEN` are set.
+
+**Remote run: pending.** This session had no Cloudflare account. The **(H)** facts (REST batch atomicity, the 30-second limit, a statement-count limit, the function allowlist, remote SQLite version and authorizer equal to local) stay hypotheses. ADR 0016 Decision 6 has the dated note and the command.
+
+**Type cost.** `libs/d1-driver` (src and tests, same command): 76,235 instantiations, 35,606 types, check time 0.87 s.

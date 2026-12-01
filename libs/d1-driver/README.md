@@ -4,8 +4,8 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 [UncutSQL](../../README.md), for migrations written by [@uncutsql/d1](../d1/README.md).
 
 > [!NOTE]
-> This package is not published on npm yet. It applies migrations to local D1 databases; remote
-> databases (`d1://`) and the CLI entry come next.
+> This package is not published on npm yet. It applies migrations to local and remote D1
+> databases; the CLI entry comes next.
 
 ## Operations
 
@@ -39,13 +39,30 @@ tables but no migration history is refused.
 
 ## Targets
 
-| Target                                      | Database                                                       |
-| ------------------------------------------- | -------------------------------------------------------------- |
-| `d1-local://<database_id>`                  | The local D1 of `wrangler dev`, in `.wrangler/state/v3/d1`     |
-| `d1-local://<database_id>?persist=<dir>`    | A local D1 whose files are in `<dir>`                          |
-| `d1://<account_id>/<database_id>` (not yet) | A remote D1 database, with the token in `CLOUDFLARE_API_TOKEN` |
+| Target                                   | Database                                                       |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| `d1-local://<database_id>`               | The local D1 of `wrangler dev`, in `.wrangler/state/v3/d1`     |
+| `d1-local://<database_id>?persist=<dir>` | A local D1 whose files are in `<dir>`                          |
+| `d1://<account_id>/<database_id>`        | A remote D1 database, with the token in `CLOUDFLARE_API_TOKEN` |
 
 A target holds no secret, so it is printed as written.
+
+### Remote databases
+
+A `d1://` target reaches the database through the D1 REST API, with the API token in
+`CLOUDFLARE_API_TOKEN`, the variable Wrangler reads. The token needs the `D1 Write` permission on
+the account. It never appears in a target or a message. `wrangler whoami` shows the account
+id and `wrangler d1 list` the database ids.
+
+A run fails with a remedy when:
+
+- `CLOUDFLARE_API_TOKEN` is not set;
+- Cloudflare refuses the token, or the account or database does not exist;
+- Cloudflare's API rate limit is reached: wait, then run the command again.
+
+When D1 sends no answer within 90 seconds, or the API cannot be reached, the migration may have been
+applied. Run the command again: it reads the history and continues from the last applied
+migration.
 
 ### Local databases
 
