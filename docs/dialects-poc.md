@@ -2571,3 +2571,14 @@ Within the slice budget (+2,500 instantiations, +10 % check time). No "excessive
 - The 30 existing driver tests pass unchanged. `tests/profile.test.ts` (2 tests) runs apply, checkpoint and rollback, and a refused script, through a test-local profile with no authorizer or `sourceSQL` and a renamed dialect, which the default executor then refuses as a history mismatch.
 
 **Type cost** (`libs/sqlite-driver`, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run each): 73,954 → 74,263 instantiations (+309), check time 0.70 s → 0.69 s.
+
+### DIA-13-7: libSQL driver
+
+[ADR 0017](adr-0017-libsql-target.md) slice 5 (Decisions 5 and 7).
+
+- `@uncutsql/libsql-driver` exports `executor = sqliteExecutor(libsqlProfile)` (wrapped to refuse remote targets and to report `LibsqlExecutionError`), `applyMigrations`, `rollbackMigration` and `LibsqlExecutionError`. Profile, splitter and rules: [development notes](../libs/libsql-driver/DEVELOPMENT.md#profile).
+- The script runner splits with `sqlite3_complete`'s states over `skipSqliteTrivia`, classifies statements by keywords with `script.ts`'s rules and messages, and re-reads the history tip before `COMMIT`. The keyword check has no schema-qualified-name rule; `ATTACH` is refused, so only `main` and `temp` exist.
+- Two `libsql` 0.5.29 behaviors shaped the connector: object rows carry an enumerable `_metadata` field (rows are read `raw` and keyed by column), and `close()` keeps a connection with uncollected statements open with its locks (an open transaction is rolled back before closing).
+- Tests: 33 (24 native, skipped under `UNCUTSQL_LIBSQL=off`), including `migrationConformance("libSQL", …)` over SQLite's 9 schemas plus RANDOM ROWID and vector fixtures, and the rebuild acceptance on libSQL 0.9.30.
+
+**Type cost** (`libs/libsql-driver`, new package, `tsc --noEmit -p tsconfig.json --extendedDiagnostics`, src and tests, one run): 76,167 instantiations.

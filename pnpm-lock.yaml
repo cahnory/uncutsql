@@ -511,6 +511,34 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/libsql-driver:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/libsql':
+        specifier: workspace:*
+        version: link:../libsql
+      '@uncutsql/sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
+      '@uncutsql/sqlite-driver':
+        specifier: workspace:*
+        version: link:../sqlite-driver
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+      libsql:
+        specifier: 0.5.29
+        version: 0.5.29
+    devDependencies:
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../conformance
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/mariadb:
     dependencies:
       '@uncutsql/codec':
