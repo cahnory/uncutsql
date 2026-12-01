@@ -188,3 +188,68 @@ test("analyze is total on empty, lone-semicolon and random input", () => {
     }
   }
 });
+
+test("reports key, foreign key and index sites as occurrences with the references' keys", () => {
+  const sql = [
+    'CREATE TABLE t (a, "B c", d, PRIMARY KEY (a COLLATE nocase, "B c" DESC), UNIQUE (`d`),',
+    "  FOREIGN KEY (a, [d]) REFERENCES u (x, y));",
+    "CREATE UNIQUE INDEX aux.i ON t (a, \"b C\" COLLATE nocase DESC, (d), a + 1, t.a, 'd') WHERE d > 0;",
+    "CREATE INDEX j ON t (d);",
+  ].join("\n");
+  const analysis = analyze(sql);
+  const sites = (analysis.occurrences ?? []).map((site) => [
+    sql.slice(site.start, site.end),
+    JSON.parse(site.key),
+  ]);
+  assert.deepEqual(sites, [
+    ["a", ["MAIN", "T", "A"]],
+    ['"B c"', ["MAIN", "T", "B C"]],
+    ["`d`", ["MAIN", "T", "D"]],
+    ["a", ["MAIN", "T", "A"]],
+    ["[d]", ["MAIN", "T", "D"]],
+    ["t", ["AUX", "T"]],
+    ["a", ["AUX", "T", "A"]],
+    ['"b C"', ["AUX", "T", "B C"]],
+    ["t", ["MAIN", "T"]],
+    ["d", ["MAIN", "T", "D"]],
+  ]);
+  // Foreign key references are unchanged and the sites do not leak into them.
+  assert.deepEqual(
+    analysis.references.map((reference) => sql.slice(reference.start, reference.end)),
+    ["u", "x", "y"],
+  );
+  // Every occurrence key matches a declaration key where the table is declared.
+  const keys = new Set(analysis.declarations.map((declaration) => declaration.key));
+  for (const site of (analysis.occurrences ?? []).filter((s) => s.key.startsWith('["MAIN"'))) {
+    assert.ok(keys.has(site.key), site.key);
+  }
+});
+
+test("declares nameKey and scope except for temporary tables", () => {
+  const analysis = analyze(
+    [
+      "CREATE TABLE Main.Users (Id, `Full Name`);",
+      "CREATE TABLE copy AS SELECT 1 AS one;",
+      "CREATE TEMP TABLE tmp (c);",
+      "CREATE TABLE temp.other (c);",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      JSON.parse(declaration.key),
+      declaration.nameKey,
+      declaration.scope === undefined ? undefined : JSON.parse(declaration.scope),
+    ]),
+    [
+      [["MAIN", "USERS"], "USERS", ["MAIN"]],
+      [["MAIN", "USERS", "ID"], "ID", ["MAIN", "USERS"]],
+      [["MAIN", "USERS", "FULL NAME"], "FULL NAME", ["MAIN", "USERS"]],
+      [["MAIN", "COPY"], "COPY", ["MAIN"]],
+      [["TEMP", "TMP"], undefined, undefined],
+      [["TEMP", "TMP", "C"], undefined, undefined],
+      [["TEMP", "OTHER"], undefined, undefined],
+      [["TEMP", "OTHER", "C"], undefined, undefined],
+    ],
+  );
+  assert.equal(analyze("CREATE TABLE").occurrences, undefined);
+});

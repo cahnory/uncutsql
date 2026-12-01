@@ -45,6 +45,7 @@ const analyze = (source: string) => {
   const diagnostics: SchemaDiagnostic[] = [];
   const references: SchemaReference[] = [];
   const symbols: SchemaSymbol[] = [];
+  const occurrences: SchemaReference[] = [];
   const analysis = { declarations, diagnostics, references, symbols };
   const parsed = Effect.runSync(Effect.result(schema.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
@@ -79,16 +80,71 @@ const analyze = (source: string) => {
         });
       }
     }
+    if (statement._tag === "CreateIndex") {
+      const namespace = statement.schema ?? "main";
+      const target = node.children.find((child) => child.kind === "Identifier");
+      if (target !== undefined) {
+        occurrences.push({
+          end: target.end,
+          key: keyOf(namespace, statement.table),
+          start: target.start,
+        });
+      }
+      for (const term of descendants(node, "IndexTerm")) {
+        const operand = term.children[0];
+        const column = operand?.kind === "CollateExpression" ? operand.children[0] : operand;
+        const identifiers = column?.children.filter((child) => child.kind === "Identifier");
+        if (
+          column?.kind === "ColumnReference" &&
+          source.slice(term.start, column.start).trim() === "" &&
+          identifiers?.length === 1 &&
+          identifiers[0]!.start === column.start &&
+          identifiers[0]!.end === column.end
+        ) {
+          occurrences.push({
+            end: column.end,
+            key: keyOf(namespace, statement.table, nameOf(identifiers[0]!)),
+            start: column.start,
+          });
+        }
+      }
+    }
     if (statement._tag !== "CreateTable" && statement._tag !== "CreateTableAs") {
       continue;
     }
     const namespace = statement.schema ?? (statement.temporary ? "temp" : "main");
-    declarations.push({ key: keyOf(namespace, symbol.name), selection: symbol.selection });
+    const renamable = !statement.temporary && uppercaseAscii(namespace) !== "TEMP";
+    const tableKey = keyOf(namespace, symbol.name);
+    declarations.push({
+      key: tableKey,
+      selection: symbol.selection,
+      ...(renamable ? { nameKey: uppercaseAscii(symbol.name), scope: keyOf(namespace) } : {}),
+    });
     for (const column of descendants(node, "ColumnDefinition")) {
       const selection = span(column.children[0]!);
       const name = nameOf(column.children[0]!);
       symbol.children.push({ children: [], kind: "column", name, range: span(column), selection });
-      declarations.push({ key: keyOf(namespace, symbol.name, name), selection });
+      declarations.push({
+        key: keyOf(namespace, symbol.name, name),
+        selection,
+        ...(renamable ? { nameKey: uppercaseAscii(name), scope: tableKey } : {}),
+      });
+    }
+    for (const list of descendants(node, "ConstraintColumns")) {
+      const columns = list.children.flatMap((child) =>
+        child.kind === "IndexedColumn"
+          ? child.children.filter((grand) => grand.kind === "Identifier").slice(0, 1)
+          : child.kind === "Identifier"
+            ? [child]
+            : [],
+      );
+      for (const column of columns) {
+        occurrences.push({
+          end: column.end,
+          key: keyOf(namespace, symbol.name, nameOf(column)),
+          start: column.start,
+        });
+      }
     }
     for (const clause of descendants(node, "ForeignKeyClause")) {
       const target = clause.children[0]!;
@@ -105,7 +161,8 @@ const analyze = (source: string) => {
       }
     }
   }
-  return analysis;
+  // Documents without sites keep the shape they had before occurrences existed.
+  return occurrences.length === 0 ? analysis : { ...analysis, occurrences };
 };
 
 /** SQLite schema language service: diagnostics, Outline symbols and foreign-key navigation. */

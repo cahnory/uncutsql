@@ -1,4 +1,4 @@
-import { optional, prefixed, repeat, struct, transform } from "@uncutsql/codec";
+import { located, optional, prefixed, repeat, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { flag, ifNotExists } from "../../operators/flag.ts";
@@ -30,16 +30,19 @@ export interface CreateIndex<Self extends ExpressionNode = Expression> {
 export const indexTermRule = <Self extends ExpressionNode>(
   expression: Codec<Self>,
 ): Codec<IndexTerm<Self>> =>
-  transform(struct({ expression, direction: optional(keywordChoice(["ASC", "DESC"])) }, " "), {
-    decode: ({ direction, expression }): IndexTerm<Self> => ({
-      expression,
-      ...(direction === undefined ? {} : { direction }),
+  located(
+    "IndexTerm",
+    transform(struct({ expression, direction: optional(keywordChoice(["ASC", "DESC"])) }, " "), {
+      decode: ({ direction, expression }): IndexTerm<Self> => ({
+        expression,
+        ...(direction === undefined ? {} : { direction }),
+      }),
+      encode: (value: IndexTerm<Self>) => ({
+        direction: value.direction,
+        expression: value.expression,
+      }),
     }),
-    encode: (value: IndexTerm<Self>) => ({
-      direction: value.direction,
-      expression: value.expression,
-    }),
-  });
+  );
 
 /**
  * Builds CREATE INDEX without its terminator, over its term and WHERE

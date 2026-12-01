@@ -1,4 +1,4 @@
-import { optional, prefixed, struct, transform } from "@uncutsql/codec";
+import { located, optional, prefixed, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
@@ -17,25 +17,28 @@ export const indexedColumnRule = ({
   collationName,
   tableKeyColumnName,
 }: SqliteNames): Codec<IndexedColumn> =>
-  transform(
-    struct(
+  located(
+    "IndexedColumn",
+    transform(
+      struct(
+        {
+          column: tableKeyColumnName,
+          collation: optional(prefixed(keyword("COLLATE"), collationName, " ")),
+          order: optional(keywordChoice(["ASC", "DESC"])),
+        },
+        " ",
+      ),
       {
-        column: tableKeyColumnName,
-        collation: optional(prefixed(keyword("COLLATE"), collationName, " ")),
-        order: optional(keywordChoice(["ASC", "DESC"])),
+        decode: ({ collation, column, order }): IndexedColumn => ({
+          column,
+          ...(collation === undefined ? {} : { collation }),
+          ...(order === undefined ? {} : { order }),
+        }),
+        encode: (value: IndexedColumn) => ({
+          collation: value.collation,
+          column: value.column,
+          order: value.order,
+        }),
       },
-      " ",
     ),
-    {
-      decode: ({ collation, column, order }): IndexedColumn => ({
-        column,
-        ...(collation === undefined ? {} : { collation }),
-        ...(order === undefined ? {} : { order }),
-      }),
-      encode: (value: IndexedColumn) => ({
-        collation: value.collation,
-        column: value.column,
-        order: value.order,
-      }),
-    },
   );

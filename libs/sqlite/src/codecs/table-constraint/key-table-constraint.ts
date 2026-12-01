@@ -1,4 +1,4 @@
-import { optional, prefixed, repeat, struct, transform } from "@uncutsql/codec";
+import { located, optional, prefixed, repeat, struct, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { keywordSequence } from "../../operators/keyword-sequence.ts";
@@ -26,8 +26,11 @@ export const keyTableConstraint = <const Tag extends "PrimaryKey" | "Unique">(
     transform(
       struct(
         {
-          columns: parenthesized(
-            repeat(lexical.indexedColumn, { min: 1, separator: punctuation(",", ", ") }),
+          columns: located(
+            "ConstraintColumns",
+            parenthesized(
+              repeat(lexical.indexedColumn, { min: 1, separator: punctuation(",", ", ") }),
+            ),
           ),
           onConflict: optional(conflictClause),
         },
