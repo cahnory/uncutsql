@@ -330,6 +330,25 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/duckdb:
+    dependencies:
+      '@uncutsql/codec':
+        specifier: workspace:*
+        version: link:../codec
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@uncutsql/conformance':
+        specifier: workspace:*
+        version: link:../conformance
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/generator-effect:
     dependencies:
       '@uncutsql/core':

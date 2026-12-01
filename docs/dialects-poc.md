@@ -1431,3 +1431,23 @@ Each source is refused by its derivation and read by the default grammar and by 
 | `libs/mariadb` | 55,889 | 57,290 | +1,401 (+2.5 %) | 32,372 |     0.75 s |
 
 The figures include the new test file and the compile-only checks of the derived grammar. The `libs/mariadb` figure rises through its test imports of `@uncutsql/mysql`. No "excessively deep" or "possibly infinite" error was reported.
+
+## DIA-14: DuckDB schema subset
+
+Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.
+
+### DIA-14-2: package scaffold and trivia
+
+**Package.** `libs/duckdb` mirrors `libs/mysql`'s manifest, tsconfig and tsdown config with the dependencies of ADR 0013 Decision 2 (codec, core and effect; conformance and tsdown as devDependencies) and no `@duckdb/node-api` yet. Its exports are `.` and `./tokens`. `index.ts` exports nothing, so there is no `dialect` record.
+
+**Trivia.** `skipDuckdbTrivia` and `trivia` implement ADR 0013 Decision 3. `#` is not a comment. `/* … */` does not nest: an inner `/*` and an unclosed `/*` are committed errors, reported at the outer opening.
+
+**Boundaries.** `scripts/check-codegen-boundaries.ts` gains the `duckdb` edges, extends the driver ban to `libs/duckdb/src` and bans `@duckdb/*` and `duckdb` in the client pattern.
+
+**Tests.** `tests/trivia.test.ts` and `tests/package.test.ts`: 29 tests, all passing.
+
+**Type cost.**
+
+| Project       | Instantiations | Types | Check time |
+| ------------- | -------------: | ----: | ---------: |
+| `libs/duckdb` |          6,618 | 4,280 |     0.14 s |
