@@ -531,3 +531,71 @@ test("mapper diagnoses cycles, conflicting roots and incompatible values", () =>
   );
   assert.equal(anchored.schema.namedTypes.length, 1);
 });
+
+const nested = (domain: SemanticValueDomain, nullable = true) => ({ domain, nullable });
+const deepDomain: SemanticValueDomain = {
+  element: nested({
+    fields: [
+      { ...nested(text, false), name: "Label" },
+      {
+        ...nested({
+          key: text,
+          kind: "map",
+          value: nested({ element: nested(integer), kind: "list", length: 3 }),
+        }),
+        name: "label",
+      },
+    ],
+    kind: "struct",
+  }),
+  kind: "list",
+};
+
+test("the mapper input decoder accepts nested list, struct and map domains at depth", () => {
+  const input = schema(column("value", { type: columnType(deepDomain, [deepDomain, text]) }));
+  assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+});
+
+test("the mapper input decoder refuses invalid nested domains with invalid-input", () => {
+  const struct = (fields: readonly unknown[]) =>
+    ({ element: nested({ fields, kind: "struct" } as never), kind: "list" }) as const;
+  const invalid = [
+    struct([]),
+    struct([
+      { ...nested(text), name: "same" },
+      { ...nested(integer), name: "same" },
+    ]),
+    ...[0, -1, 1.5].map((length) => ({ element: nested(text), kind: "list", length })),
+    { key: { element: nested(text), kind: "list", length: 0 }, kind: "map", value: nested(text) },
+  ] as const;
+  for (const domain of invalid) {
+    const input = schema(column("value", { type: columnType(domain as never) }));
+    const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
+    assert.equal(error.code, "invalid-input");
+  }
+});
+
+test("composite domains without a byKind entry are unsupported", () => {
+  const composites: readonly SemanticValueDomain[] = [
+    { element: nested(text), kind: "list" },
+    { fields: [{ ...nested(text), name: "a" }], kind: "struct" },
+    { key: text, kind: "map", value: nested(integer) },
+  ];
+  for (const domain of composites) {
+    const value = column("value", { type: columnType(domain) });
+    const error = Effect.runSync(Effect.flip(map(schema(value))));
+    assert.equal(error.code, "typescript-value-mapping-failed");
+    const diagnostics = error.diagnostics?.filter(({ severity }) => severity === "error");
+    assert.equal(diagnostics?.length, 3);
+    for (const diagnostic of diagnostics) {
+      assert.equal(diagnostic.code, "typescript-unsupported-domain");
+      assert.match(diagnostic.message, new RegExp(`domains ${domain.kind}\\. `));
+    }
+    const [configured] = columnsOf(
+      Effect.runSync(
+        map(schema(value), { types: { byKind: { [domain.kind]: { value: externalValue } } } }),
+      ),
+    );
+    assert.deepEqual(configured?.select, externalValue);
+  }
+});

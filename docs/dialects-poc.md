@@ -2254,3 +2254,20 @@ Closure of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md) (slice 9). No so
 | `apps/demo` `tests/duckdb.test.ts`          |     2 | all pass |    5.8 s |
 
 Whole packages: `libs/duckdb` 405 tests, `libs/duckdb-driver` 72 tests and `apps/demo` `duckdb` plus `coexistence` 13 tests, all passing. Native runs use `UNCUTSQL_DUCKDB` unset.
+
+## DIA-14: DuckDB semantic resolution
+
+### DIA-14-25: nested semantic domains and mapper input
+
+[ADR 0015](adr-0015-duckdb-semantic-resolution.md) slice 1. Dialect-neutral; no dialect or generator changed.
+
+- `@uncutsql/core` exports `SemanticElement`, `SemanticStructField` and the `list`, `struct` and `map` members of `SemanticValueDomain` (Decision 1).
+- The TypeScript mapper's input decoder accepts them recursively (`Schema.suspend`). It refuses an empty `fields`, a repeated field name and a `length` that is not a positive integer with `invalid-input`.
+- `types.byKind` accepts `list`, `struct` and `map`. An entry replaces the whole value. Without one, a composite domain gives `typescript-unsupported-domain` until slice 3.
+
+**Type cost** (`tsc --noEmit --extendedDiagnostics`, src and tests):
+
+| Package           | Instantiations |  Types | Check time |
+| ----------------- | -------------: | -----: | ---------: |
+| `libs/core`       |         18,312 | 12,910 |     0.27 s |
+| `libs/typescript` |         50,600 | 18,429 |     0.36 s |

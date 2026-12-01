@@ -79,15 +79,15 @@ is optional on update. Reading, inserting and updating can each have their own t
 }
 ```
 
-| Option          | Meaning                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                         |
-| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                  |
-| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                             |
-| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                         |
-| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`. |
-| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                            |
-| `columns`       | Overrides for individual columns, selected by table and column name.                                                                        |
+| Option          | Meaning                                                                                                                                                                                                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                                                                                                                                                                    |
+| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                                                                                                                                                             |
+| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                                                                                                                                                                        |
+| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                                                                                                                                                                    |
+| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map`. A nested kind has no default representation yet: configure it, or the column is unsupported. |
+| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                                       |
+| `columns`       | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                                                   |
 
 **Representations** are `"number"`, `"bigint"`, `"string"`, `"boolean"`, `"Date"`,
 `"Uint8Array"`, a literal (`{ "kind": "literal", "value": "draft" }`), an external type
