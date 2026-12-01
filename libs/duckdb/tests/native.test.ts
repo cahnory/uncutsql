@@ -109,6 +109,18 @@ import {
   versionProbe,
   viewSqlCases,
 } from "./native/probes.ts";
+import {
+  decimalBoundCases,
+  enumCases,
+  expectedInfiniteDate,
+  expectedRepresentations,
+  infiniteDateProbe,
+  integerBoundCases,
+  nestedValueCases,
+  realCases,
+  representationProbe,
+  temporalCases,
+} from "./native/semantic.ts";
 
 const engine = nativeEngine();
 
@@ -599,6 +611,38 @@ native("P32: the catalog snapshot over 30 tables, indexes and views", async (con
   // A generous bound: the ADR measured about 7 ms first and 3 ms warm.
   assert.ok(timings.first < 1000, `first read took ${timings.first} ms`);
   assert.ok(timings.warm < 1000, `warm read took ${timings.warm} ms`);
+});
+
+// ---------------------------------------------------------------------------
+// ADR 0015 probes P33–P36 and P44 (semantic resolution).
+
+native(
+  "P33: integer bounds store exactly and one beyond fails; decimal rounding and range; nan and inf",
+  async () => {
+    assert.deepEqual(await observe(integerBoundCases), integerBoundCases);
+    assert.deepEqual(await observe(decimalBoundCases), decimalBoundCases);
+    assert.deepEqual(await observe(realCases), realCases);
+  },
+);
+
+native("P34: TIME '24:00:00' and infinite DATE and TIMESTAMP", async () => {
+  assert.deepEqual(await observe(temporalCases), temporalCases);
+});
+
+native(
+  "P35: NULL elements, fields and map values; map keys; array length; struct fields",
+  async () => {
+    assert.deepEqual(await observe(nestedValueCases), nestedValueCases);
+  },
+);
+
+native("P36: ENUM refuses a non-member and a case variant of a member", async () => {
+  assert.deepEqual(await observe(enumCases), enumCases);
+});
+
+native("P44: getRowObjectsJS() representation of every type of Decision 2", async () => {
+  assert.deepEqual(await engine.withInstance(representationProbe), expectedRepresentations);
+  assert.equal(await engine.withInstance(infiniteDateProbe), expectedInfiniteDate);
 });
 
 // ---------------------------------------------------------------------------

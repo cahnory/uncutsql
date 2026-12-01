@@ -1,6 +1,7 @@
 // Compile-only checks, run by `tsc` (pnpm check:types); not a test file.
 import type { Codec } from "@uncutsql/codec";
 
+import type { PrimitiveTypeName } from "../src/codecs/type-name.ts";
 import type {
   AllColumns,
   ColumnAttribute,
@@ -42,6 +43,7 @@ import type {
   TableReference,
   TypeName,
 } from "../src/index.ts";
+import type { primitiveMappings } from "../src/semantic/column-type.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -91,3 +93,6 @@ assertType<Equal<ReferencesAttribute["column"], string | undefined>>();
 assertType<Equal<ForeignKeyConstraint["referencedColumns"], readonly string[] | undefined>>();
 assertType<Equal<CreateTable["schema"], string | undefined>>();
 assertType<Equal<ColumnDefinition["type"], TypeName>>();
+
+// The semantic primitive table is total over the primitive type names (ADR 0015 Decision 2).
+assertType<Equal<keyof typeof primitiveMappings, PrimitiveTypeName>>();
