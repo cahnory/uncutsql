@@ -4,10 +4,8 @@ The [libSQL](https://github.com/tursodatabase/libsql) dialect for [UncutSQL](../
 libSQL is a fork of SQLite, so this package reads the schema files of
 [@uncutsql/sqlite](../sqlite/README.md), with libSQL's additions and limits.
 
-> [!NOTE]
-> This package is not published on npm yet. It provides the grammar, the schema model, migration
-> scripts and the `dialect` record; the driver `@uncutsql/libsql-driver` and CLI support do not
-> exist yet. Until it is published, build it from the [repository](../../CONTRIBUTING.md).
+To apply those migrations, also install [@uncutsql/libsql-driver](../libsql-driver/README.md);
+`npx uncutsql init` offers both packages.
 
 The supported engine is **libSQL 0.9.30**, based on **SQLite 3.45.1**, as shipped by the npm
 package `libsql` 0.5.29.

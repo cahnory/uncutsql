@@ -3,9 +3,8 @@
 The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 [UncutSQL](../../README.md), for migrations written by [@uncutsql/d1](../d1/README.md).
 
-> [!NOTE]
-> This package is not published on npm yet. It applies migrations to local and remote D1
-> databases, and `uncutsql init` offers it with `@uncutsql/d1`.
+It applies migrations to local and remote D1 databases. `npx uncutsql init` offers it with
+`@uncutsql/d1`.
 
 ## Operations
 

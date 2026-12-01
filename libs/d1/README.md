@@ -4,10 +4,8 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) dialect for
 [UncutSQL](../../README.md). D1 runs SQLite, so this package reads the same schema files as
 [@uncutsql/sqlite](../sqlite/README.md), and writes migrations in the form D1 accepts.
 
-> [!NOTE]
-> This package is not published on npm yet, and its driver, `@uncutsql/d1-driver`, does not
-> exist yet: you can generate D1 migrations, not apply them. Until it is published, build it from
-> the [repository](../../CONTRIBUTING.md).
+To apply those migrations, also install [@uncutsql/d1-driver](../d1-driver/README.md);
+`npx uncutsql init` offers both packages.
 
 ## What you can write in a schema
 

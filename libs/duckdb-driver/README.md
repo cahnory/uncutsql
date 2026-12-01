@@ -3,8 +3,7 @@
 Migration driver for DuckDB 2.0.1 database files, used with
 [`@uncutsql/duckdb`](../duckdb/README.md).
 
-> **Status: in development.** The executor (`apply`, `checkpoint`, `rollback`) is available as a
-> library. The `uncutsql` CLI does not offer DuckDB yet.
+It applies and rolls back migrations, and `npx uncutsql init` offers it with `@uncutsql/duckdb`.
 
 ## Targets
 

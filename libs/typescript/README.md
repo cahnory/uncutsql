@@ -7,10 +7,6 @@ Effect SQL generators both use it, so one profile gives consistent types everywh
 It also exports the `Brand` type that generated files import, so install it as a regular
 dependency of the code that uses the generated types.
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Setup
 
 ```sh

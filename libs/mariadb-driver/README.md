@@ -3,10 +3,6 @@
 The MariaDB driver for [UncutSQL](../../README.md). It connects to a **MariaDB 12.3 LTS** server
 through `@uncutsql/mysql-driver`, which it shares with the MySQL driver.
 
-> [!NOTE]
-> This package is not published on npm yet. Until it is, build it from the
-> [repository](../../CONTRIBUTING.md).
-
 ## Install
 
 ```sh

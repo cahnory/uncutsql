@@ -4,9 +4,6 @@ The [libSQL](https://github.com/tursodatabase/libsql) driver for [UncutSQL](../.
 migrations written by [@uncutsql/libsql](../libsql/README.md). It applies and rolls back
 migrations on a local libSQL database file, and can bring an existing database under UncutSQL.
 
-> [!NOTE]
-> This package is not published on npm yet.
-
 ## Target
 
 The database target is the path of a libSQL database file, as for
