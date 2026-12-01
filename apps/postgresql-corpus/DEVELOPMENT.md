@@ -121,3 +121,4 @@ One row per milestone that changes what the dialect accepts, and per corpus comp
 | Milestone | Entries (ddl + pg_dump) | ddl            | pg_dump      | Overall       |
 | --------- | ----------------------- | -------------- | ------------ | ------------- |
 | PGA-01    | 15 (10 + 5)             | 1 of 10, 10.0% | 0 of 5, 0.0% | 1 of 15, 6.7% |
+| PGA-08    | 15 (10 + 5)             | 1 of 10, 10.0% | 0 of 5, 0.0% | 1 of 15, 6.7% |

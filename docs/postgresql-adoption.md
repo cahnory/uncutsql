@@ -245,3 +245,20 @@ Corpus acceptance stays at 1 of 15 (6.7%): danbooru no longer reports `ANY, ALL 
 - Native: views and a materialized view with CTEs apply with no drift, and a migration that changes a CTE query drops and recreates the view (`libs/postgresql-driver/tests/native.test.ts`). The live diff does not compare view queries; the fingerprint does.
 
 Corpus acceptance stays at 1 of 15 (6.7%); `docs/postgresql-corpus-report.md` is unchanged.
+
+## PGA-08 — Expression, index and view coverage (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Blockers left in the [report](postgresql-corpus-report.md):
+
+- `operator class gin_trgm_ops` (ddl, 1 schema, 2 occurrences) and `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17): extension operator classes, owner PGA-05 ([ADR 0019](adr/0019-postgresql-index-methods-and-materialized-views.md) Decision 3).
+- `index access method hnsw` (pg_dump, 1 schema, 1): extension access method, owner PGA-05 (ADR 0019 Decision 2).
+- `CREATE INDEX` (pg_dump, 1 schema, 2): includes storage parameters such as `WITH (fastupdate=off)` in danbooru, excluded by ADR 0019 Decision 5.
+- `model: UnsupportedMaterializedViewIndex` (pg_dump, 1 schema, 1): index on a materialized view, left rejected by ADR 0019 Decision 7.
+
+The report's `WITH` row (ddl, 3 schemas, 11 occurrences) counts top-level `WITH … UPDATE | DELETE` statements in harbor, hoppscotch and umami. They are data operations, out of scope.
+
+Not in the report, still rejected by name, and not assigned to any PGA task: regular expression operators (`~`, `~*`, `!~`, `!~*`) and the JSON operators `@>`, `?` and `#>`.
+
+Covered by the slice records above: `ANY`, `SOME` and `ALL` (PGA-08-11-d), view `WITH` (PGA-08-11-e), subqueries, parenthesized joins, `->` and `->>`, access methods, built-in operator classes, `INCLUDE`, materialized views, and the MySQL and MariaDB consumers of the index and view maps (PGA-08-11-b and -c).
