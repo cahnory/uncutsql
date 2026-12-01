@@ -94,8 +94,6 @@ Done: `referencesTo` in `@uncutsql/core`, reference provider in `apps/vscode`.
 
 ### ED-06 — Release
 
-Done: README, DEVELOPMENT and workspace roadmap updated; minor changeset for `uncutsql-vscode` added.
-
 - [x] Update `apps/vscode/README.md` (features and limits) and `apps/vscode/DEVELOPMENT.md` (index design, roadmap section), and the [workspace roadmap](workspace.md#vs-code-support).
 - [x] Add a changeset for `uncutsql-vscode` describing the new features, so the next release publishes the extension.
 
