@@ -2493,3 +2493,26 @@ Miniflare 4 and 5 both store `<d1>/miniflare-D1DatabaseObject/<Durable Object id
 **Tests.** `libs/d1-driver`: 107 passing, 14 skipped (the remote suite); 3 new adoption tests in `tests/native/executor.test.ts`. `libs/cli/tests/plugins.test.ts`: 18 passing.
 
 **Type cost.** `libs/d1-driver` (src and tests, same command): 77,129 instantiations, 35,974 types, check time 1.29 s.
+
+## DIA-13: libSQL engine target
+
+### DIA-13-2: table options hook
+
+[ADR 0017](adr-0017-libsql-target.md) slice 1, part 1 (Decision 3).
+
+- `table-options.ts` exports `tableOptionsRule(words)` and the frozen `sqliteTableOptions`; `createTableStatementBodyRule` receives the codec as `tableOptions`. `sqliteGrammar({ tableOptions })` passes `sqliteTableOptions` to the hook, copies and freezes its result into `grammar.tableOptions`, and builds the codec once per assembly. A missing hook defaults to an identity function, so assembly stays one call (ADR 0002 Decision 10).
+- `Option extends string` is the last type parameter of `CreateTable`, `CreateTableStatement`, the CREATE TABLE rule factories and the grammar types, inferred from the hook and defaulting to `TableOption`. API changes are listed in `libs/sqlite/DEVELOPMENT.md` (Breaking changes).
+- Tests use the made-up option `FOO BAR` (`tests/table-options-override.test.ts`): `createTable`, `createTableStatement` and `schema` read and write it; the default grammar and the published codecs reject it on decode and encode; removing an option rejects it; changing the hook's list after assembly changes nothing. `tests/types.typecheck.ts` checks that the option type is inferred through the three codecs, that an identity hook keeps the default grammar type and that an empty list is refused. `tests/conformance.test.ts` lists `tableOptions` as a data field.
+
+**Type cost.** `libs/sqlite`, `npx tsc --noEmit -p tsconfig.json --extendedDiagnostics`. Before is HEAD `c8812c6`, measured from a copy of its `libs/sqlite` in the same session; check times are the medians of five interleaved runs.
+
+| Measurement                              | Before |  After | Change |
+| ---------------------------------------- | -----: | -----: | -----: |
+| Instantiations, src and tests            | 98,191 | 99,557 | +1,366 |
+| Types, src and tests                     | 49,633 | 50,010 |   +377 |
+| Check time, src and tests                | 1.02 s | 1.02 s |    0 % |
+| Instantiations, src only (temp tsconfig) | 65,089 | 65,431 |   +342 |
+
+Within the slice budget (+2,500 instantiations, +10 % check time). No "excessively deep" or "possibly infinite" error. Of the test cost, about 370 comes from existing tests (each derived grammar infers one more parameter) and about 650 from the new tests.
+
+**Rejected test form.** Asserting `Equal` on whole option arrays (`TableOptionWords<FooOption>`, `CreateTable<TableDefinition, FooOption>`) and on the whole derived grammar type brought the slice to +5,615. Relating two arrays of a new element type structurally instantiates every `ReadonlyArray` method, about 1,800 instantiations for one assertion. The tests compare element types through `OptionOf` instead.

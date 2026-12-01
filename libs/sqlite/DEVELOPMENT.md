@@ -140,6 +140,22 @@ rather than being silently discarded. Parsing does not perform full schema
 validation: conflicting constraints, STRICT type restrictions, name resolution
 and generated-column dependencies remain SQLite's responsibility.
 
+### Table options hook
+
+`sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
+definition. The hook receives `sqliteTableOptions` (`["WITHOUT ROWID", "STRICT"]`,
+frozen) and returns a non-empty list of uppercase word sequences, tried in order:
+`(base) => [...base, "FOO BAR"]`. The assembly copies and freezes the result into
+`grammar.tableOptions` and builds the codec with `tableOptionsRule`, which
+`createTableStatementBodyRule` receives as `tableOptions`; nothing module-level is
+read or mutated. The option type is the `Option extends string` parameter of
+`CreateTable`, `CreateTableStatement`, `CreateTableStatementRules`, the CREATE
+TABLE rule factories, `SqliteGrammar` and its override types, inferred from the
+hook and defaulting to `TableOption`. Tests: `tests/table-options-override.test.ts`
+and `tests/types.typecheck.ts`. Type checks that compare option arrays of a new
+option type cost about 1,800 instantiations (TypeScript instantiates every array
+method); compare the element types instead ([record](../../docs/dialects-poc.md#dia-13-2-table-options-hook)).
+
 ## Other statement families still to implement
 
 | Family                  | Remaining input syntax                                                 |
@@ -277,6 +293,21 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Table options are a grammar hook (DIA-13-2)
+
+- `CreateTableStatementRules` requires `tableOptions: Codec<readonly Option[]>`:
+  a caller of `createTableStatementBodyRule` passes
+  `tableOptionsRule(sqliteTableOptions)` to keep SQLite's options.
+- `CreateTable`, `CreateTableStatement`, `CreateTableStatementRules`,
+  `createTableStatementBodyRule`, `createTableBodyRule`, `createTableGrammarRule`,
+  `createTableStatementGrammarRule`, `SqliteGrammar`, `SqliteGrammarOverrides` and
+  `DerivedSqliteGrammarOverrides` gain a last type parameter `Option extends string`,
+  defaulting to `TableOption`: existing type arguments keep their meaning.
+- Additive: the `tableOptions` override and grammar field, `TableOptionsOverride`,
+  `tableOptionsRule`, `sqliteTableOptions`, `SqliteTableOptions` and
+  `TableOptionWords`. The module-level `tableOptions` codec (never exported from
+  the package) is replaced by `tableOptionsRule`.
 
 ### Closure rebuild diagnostics and warning (DIA-12-3, additive)
 

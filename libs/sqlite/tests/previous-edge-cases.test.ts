@@ -9,7 +9,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { createTableGrammar } from "../src/codecs/create-table-statement.ts";
-import { tableOptions } from "../src/codecs/table-options.ts";
+import { sqliteTableOptions, tableOptionsRule } from "../src/codecs/table-options.ts";
 import { tableReference } from "../src/index.ts";
 import { trivia } from "../src/operators/trivia.ts";
 import { columnType } from "../src/tokens.ts";
@@ -55,7 +55,7 @@ const fixtureTests = <A>(group: string, grammar: Codec<A>) => {
 
 fixtureTests("column-constraint", columnConstraint);
 fixtureTests("type-name", columnType);
-fixtureTests("table-options", tableOptions);
+fixtureTests("table-options", tableOptionsRule(sqliteTableOptions));
 fixtureTests("create-table-statement", createTableGrammar);
 
 fixtureTests("table-reference", tableReference);

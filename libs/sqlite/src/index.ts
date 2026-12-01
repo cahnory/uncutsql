@@ -81,6 +81,7 @@ export type {
   SqliteGrammarOverrides,
   SqliteGrammarRules,
   TableConstraintsOverride,
+  TableOptionsOverride,
 } from "./grammar.ts";
 export type { SqliteLexicon } from "./lexer/lexicon.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
@@ -88,7 +89,8 @@ export type { TableConstraint } from "./codecs/table-constraint.ts";
 /** The REFERENCES clause of the default grammar. */
 export const foreignKeyClause: Codec<ForeignKeyClause> = grammar.lexical.foreignKeyClause;
 export type { ForeignKeyClause } from "./codecs/foreign-key-clause.ts";
-export type { TableOption } from "./codecs/table-options.ts";
+export { sqliteTableOptions, tableOptionsRule } from "./codecs/table-options.ts";
+export type { SqliteTableOptions, TableOption, TableOptionWords } from "./codecs/table-options.ts";
 export type { GeneratedColumnConstraint } from "./codecs/column-constraint/generated-column-constraint.ts";
 export { columnConstraintRule, sqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
 export type {

@@ -24,7 +24,7 @@ import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/oper
 import { subqueryRules } from "../src/codecs/expression/sqlite-members.ts";
 import { orderingTerm } from "../src/codecs/ordering-term.ts";
 import { queryRules } from "../src/codecs/query/query.ts";
-import { tableOptions } from "../src/codecs/table-options.ts";
+import { sqliteTableOptions, tableOptionsRule } from "../src/codecs/table-options.ts";
 import { columnTypes } from "../src/codecs/type-name.ts";
 import {
   columnType,
@@ -84,7 +84,8 @@ const corpusFormatters: Readonly<Record<string, (source: string) => string>> = {
   "previous/select-core/valid": (source) => format(sqlQuery, source),
   "previous/select-statement/valid": (source) => format(sqlQuery, source),
   "previous/select-values/valid.sql": (source) => format(sqlQuery, source),
-  "previous/table-options/valid": (source) => format(document(tableOptions, trivia), source),
+  "previous/table-options/valid": (source) =>
+    format(document(tableOptionsRule(sqliteTableOptions), trivia), source),
   "previous/table-or-subquery/valid": (source) => format(sqlQuery, `SELECT * FROM ${source}`),
   "previous/table-reference/valid": (source) => format(document(tableReference, trivia), source),
   "previous/type-name/valid": (source) => format(document(columnType, trivia), source),
@@ -150,7 +151,7 @@ const accepts = <A, E>(effect: Effect.Effect<A, E>): boolean =>
  * The lexicon is data; the lexical record is enumerated recursively
  * (`lexical.names.identifier`, …), skipping its factories.
  */
-const enumeration: Enumeration = { data: ["lexicon"], nested: ["lexical"] };
+const enumeration: Enumeration = { data: ["lexicon", "tableOptions"], nested: ["lexical"] };
 
 // ---------------------------------------------------------------------------
 // Fixture corpora.
