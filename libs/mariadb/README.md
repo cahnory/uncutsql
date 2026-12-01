@@ -5,8 +5,43 @@ the migrations that take a database from one schema to the next. It targets **Ma
 tested against MariaDB 12.3.4.
 
 > [!NOTE]
-> This package is not usable yet. Its grammar, model, migrations and driver are not supported
-> yet; they arrive in the coming releases, built on [@uncutsql/mysql](../mysql/README.md). It is
-> not published on npm.
+> This package is not usable from the CLI yet. Its grammar can be used as a library. The model,
+> migrations and driver are not supported yet; they arrive in the coming releases, built on
+> [@uncutsql/mysql](../mysql/README.md). It is not published on npm.
 
 Until then, `uncutsql init` does not offer it, and there is no MariaDB driver.
+
+## What you can parse and format
+
+The grammar reads and writes the same schema statements as
+[@uncutsql/mysql](../mysql/README.md#what-you-can-write-in-a-schema), with MariaDB's reserved
+words. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
+names that only MySQL reserves, such as `database` or `stored`, can be bare.
+
+**Not supported yet** (rejected with a message naming the form):
+
+- the `UUID`, `INET4` and `INET6` types;
+- `JSON`: MariaDB stores it as `LONGTEXT COLLATE utf8mb4_bin` with an implicit check. Declare
+  that column and a named table `CHECK (JSON_VALID(…))` instead;
+- functional key parts such as `INDEX i ((a + 1))`, which MariaDB does not have;
+- `CAST(… AS JSON | REAL | YEAR)` and `CAST(… AS FLOAT(p))`, which MariaDB refuses: write
+  `CAST(… AS FLOAT)` or `CAST(… AS DOUBLE)`.
+
+**Rejected because MariaDB refuses them:**
+
+- `NULL`, `NOT NULL` or `PRIMARY KEY` on a generated column (`AS (…) VIRTUAL | STORED`);
+- `CONSTRAINT name` before a column `CHECK`, since MariaDB names a column check after its
+  column: declare a named table `CHECK` instead;
+- a second `CHECK` on the same column: combine them with `AND`, or use a table `CHECK`.
+
+**Rejected on purpose:** `/*M! … */` comments, whose content MariaDB executes, in addition to
+the `/*! … */` version comments and `/*+ … */` hints that the MySQL dialect rejects. `/*m! … */`
+is an ordinary comment.
+
+## Use as a library
+
+The package exports `mariadbGrammar()`, its default instance `grammar`, and the codecs
+(`schema`, `createTable`, `createIndex`, `createView`, `expression`, `query`, …). The AST types
+are those of `@uncutsql/mysql`. `@uncutsql/mariadb/tokens` exports the comment skipper
+`skipMariadbTrivia` and the `trivia` codec. All operations return
+[Effect](https://effect.website) values.

@@ -15,6 +15,7 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
+    "./tokens": "./src/tokens.ts",
     "./package.json": "./package.json",
     "./native-testing": "./tests/native/server.ts"
   },
@@ -23,6 +24,10 @@
       ".": {
         "import": "./dist/index.js",
         "require": "./dist/index.cjs"
+      },
+      "./tokens": {
+        "import": "./dist/tokens.js",
+        "require": "./dist/tokens.cjs"
       },
       "./package.json": "./package.json"
     },

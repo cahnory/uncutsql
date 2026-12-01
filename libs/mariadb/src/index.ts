@@ -1,2 +1,17 @@
-// The MariaDB dialect (ADR 0012). Its exports arrive with the grammar, model and lowering slices.
-export {};
+// The MariaDB dialect (ADR 0012): the grammar. The model and lowering arrive with later slices.
+export { skipMariadbTrivia, trivia } from "./tokens.ts";
+export {
+  columnAttribute,
+  columnDefinition,
+  createDatabase,
+  createIndex,
+  createTable,
+  createView,
+  expression,
+  grammar,
+  mariadbGrammar,
+  query,
+  schema,
+  tableElement,
+} from "./grammar.ts";
+export type { MariadbGrammar } from "./grammar.ts";

@@ -1461,6 +1461,33 @@ Their 12 sources go through `createTable`, `columnDefinition`, `columnAttribute`
 
 The `libs/mariadb` "before" is DIA-11-5's figure, since neither package has changed since then. No "excessively deep" or "possibly infinite" error was reported.
 
+### DIA-11-7: MariaDB lexical data and grammar assembly
+
+**Files.** `libs/mariadb/src/lexer/keywords.ts`, `src/lexer/trivia.ts`, `src/grammar.ts`, `src/tokens.ts`, `src/index.ts`, `package.json` and `tsdown.config.ts` (the `./tokens` entry), and `tests/trivia.test.ts`, `tests/grammar.test.ts`, `tests/package.test.ts`, `tests/types.typecheck.ts` and native item 2 in `tests/native.test.ts`. `libs/mysql` is unchanged. The hooks used are listed in [libs/mariadb/DEVELOPMENT.md](../libs/mariadb/DEVELOPMENT.md#grammar).
+
+**Shape.** `mariadbGrammar()` calls `mysqlGrammar` with seven hooks and copies no MySQL rule. Each hook either returns MariaDB's data or wraps a base member with `rejectingMember`:
+
+- `trivia`: MySQL's rejections plus `/*M!` (case-sensitive);
+- `lexicon`: 686 words, 247 of them reserved;
+- `typeNames`: `json` with row 9's message, plus `uuid`, `inet4` and `inet6`;
+- `castTypes`: without `json`, `real` and `year`, with a bare `float`;
+- `keyParts`: `Expression` refused;
+- `columnAttributes`: `ConstraintCheck` refused;
+- `columnCombinations`: MySQL's rule, plus two rules that refuse `NULL`, `NOT NULL` and `PRIMARY KEY` after `AS (…)` and a second column `CHECK`.
+
+**Word lists.** `INFORMATION_SCHEMA.KEYWORDS` has 696 rows: 686 name-like words and 10 operators (`&& <= <> != >= << >> <=> => ||`). The reserved subset is P4's. Native item 2 checks both: the name-like `WORD` set equals `grammar.lexicon.keywords`, and the words for which `CREATE TEMPORARY TABLE t (<word> INT)` fails equal `grammar.lexicon.reserved`.
+
+**Commands.** `pnpm -C libs/mariadb check:test`: 55 tests pass (34 plus 21 new, native included). `check:types`, `oxlint` and `node scripts/check-codegen-boundaries.ts` pass.
+
+**Type cost.** The command is the one of DIA-10-2, run from each package; check times are single runs.
+
+| Project        | Before |  After | Change          |  Types | Check time |
+| -------------- | -----: | -----: | --------------- | -----: | ---------: |
+| `libs/mysql`   | 73,523 | 73,523 | 0               | 47,959 |     0.98 s |
+| `libs/mariadb` | 57,540 | 61,182 | +3,642 (+6.3 %) | 34,683 |     0.89 s |
+
+The increase comes from the new source and its tests, which build the grammar through `mysqlGrammar`'s hook types. No "excessively deep" or "possibly infinite" error was reported.
+
 ## DIA-14: DuckDB schema subset
 
 Slices of [ADR 0013](adr-0013-duckdb-schema-subset.md). The type-check cost is measured with `pnpm --filter @uncutsql/duckdb exec tsc --noEmit -p tsconfig.json --extendedDiagnostics`, as in the DIA-10 sections.

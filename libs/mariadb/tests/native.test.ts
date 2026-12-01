@@ -12,6 +12,7 @@ import type { TestContext } from "node:test";
 
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
+import { grammar } from "../src/index.ts";
 import {
   atomicityProbe,
   castProbe,
@@ -188,7 +189,40 @@ native("a check's databases are dropped afterward", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 2. Probes P2–P20 (ADR 0012, Decision 7), each in a fresh database. The expected values are the
+// 2. Word lists (ADR 0012, Decision 7): KEYWORDS has no RESERVED column, so reserved-ness is
+// checked per word.
+
+const nameLike = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+native("INFORMATION_SCHEMA.KEYWORDS without operators equals the grammar's words", async () => {
+  const words = await server.withDatabase(async (client) => {
+    const [rows] = await client.query<RowDataPacket[]>(
+      "SELECT WORD AS word FROM INFORMATION_SCHEMA.KEYWORDS",
+    );
+    return rows.map((row) => String(row["word"]).toUpperCase()).filter((w) => nameLike.test(w));
+  });
+  assert.deepEqual([...new Set(words)].sort(), [...grammar.lexicon.keywords].sort());
+});
+
+native("a keyword is reserved iff CREATE TEMPORARY TABLE t (<word> INT) fails", async () => {
+  const refused = await server.withDatabase(async (client) => {
+    const result: string[] = [];
+    for (const word of grammar.lexicon.keywords) {
+      try {
+        // A temporary table has the same grammar as CREATE TABLE and creates no file (P4).
+        await client.query(`CREATE TEMPORARY TABLE t (${word} INT)`);
+        await client.query("DROP TEMPORARY TABLE t");
+      } catch {
+        result.push(word);
+      }
+    }
+    return result;
+  });
+  assert.deepEqual(refused.sort(), [...grammar.lexicon.reserved].sort());
+});
+
+// ---------------------------------------------------------------------------
+// Probes P2–P20 (ADR 0012, Decision 7), each in a fresh database. The expected values are the
 // observations of the "Probe results (DIA-11-3)" amendment, so a server change fails here.
 
 const probe = (

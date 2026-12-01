@@ -24,7 +24,9 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 4. DIA-11-5, grammar hooks in `libs/mysql`: `mysqlGrammar` takes `lexicon`, `typeNames`,
       `castTypes` and `keyParts`, and its grammar messages name the server, not MySQL
       ([MySQL notes](../mysql/DEVELOPMENT.md#grammar-hooks)).
-- [ ] 5. MariaDB grammar.
+- [ ] 5. MariaDB grammar. Partly done (DIA-11-7): word lists, trivia and the `mariadbGrammar()`
+      assembly ([Grammar](#grammar)), with native item 2. Fixtures, the conformance corpus and
+      native items 3–5 follow.
 - [ ] 6. Model.
 - [ ] 7. Lowering and the `dialect` record.
 - [ ] 8. Driver hooks in `libs/mysql-driver`.
@@ -33,7 +35,37 @@ database-driver dependency, and `libs/mysql` never names it.
 - [ ] 11. CLI and end-to-end.
 - [ ] 12. Closure.
 
+## Grammar
+
+`src/grammar.ts` builds `mariadbGrammar()` by calling `mysqlGrammar` from `@uncutsql/mysql`
+with hooks; it copies no MySQL rule. The record type is `MysqlGrammar` (exported as
+`MariadbGrammar`), so the AST is MySQL's. Each call builds an independent grammar; `grammar` is
+the default instance and the published codecs are its fields.
+
+| Hook                 | MariaDB value                                                                                            | ADR 0012 row or probe |
+| -------------------- | -------------------------------------------------------------------------------------------------------- | --------------------- |
+| `trivia`             | MySQL's rejections plus `/*M!` (case-sensitive), from `src/lexer/trivia.ts`                              | Row 2, P3             |
+| `lexicon`            | `src/lexer/keywords.ts`: the 686 name-like `KEYWORDS` words, 247 reserved; MySQL's lists are dropped     | Row 4, P4             |
+| `typeNames`          | `json` rejected with row 9's message; `uuid`, `inet4` and `inet6` rejected by name                       | Rows 8, 9             |
+| `castTypes`          | Without `json`, `real` and `year`; `float` takes no parameter                                            | Row 11, P7            |
+| `keyParts`           | `Expression` wrapped in `rejectingMember`                                                                | Row 17                |
+| `columnAttributes`   | `ConstraintCheck` wrapped in `rejectingMember`                                                           | P12                   |
+| `columnCombinations` | MySQL's rule, plus: no `NULL`, `NOT NULL` or `PRIMARY KEY` after `Generated`; at most one column `Check` | P11, P12              |
+
+The messages are exported constants of `src/grammar.ts` and `src/lexer/trivia.ts`; each names
+MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `trivia` and
+`skipMariadbTrivia` with MySQL's `triviaCodec` and `triviaSkipper`.
+
 ## Testing
+
+`tests/trivia.test.ts` checks the comment rules and that `/*M!` is rejected wherever a token is
+read. `tests/grammar.test.ts` checks each rejection (committed, at its offset, with its message,
+and refused on encode) and independence from MySQL's `grammar` and from a second
+`mariadbGrammar()`.
+
+Native item 2 (word lists) runs two checks in `tests/native.test.ts`: the name-like `WORD` set
+of `INFORMATION_SCHEMA.KEYWORDS` equals `grammar.lexicon.keywords`, and the words for which
+`CREATE TEMPORARY TABLE t (<word> INT)` fails equal `grammar.lexicon.reserved`.
 
 `tests/native.test.ts` checks against a real MariaDB 12.3.4 server
 ([ADR 0012, Decision 2](../../docs/adr-0012-mariadb-target.md)). `tests/native/server.ts` holds the

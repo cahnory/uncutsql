@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+test("dependencies are exactly codec, core, mysql and effect (ADR 0012 Decision 5)", () => {
+  assert.deepEqual(manifest.dependencies, {
+    "@uncutsql/codec": "workspace:*",
+    "@uncutsql/core": "workspace:*",
+    "@uncutsql/mysql": "workspace:*",
+    effect: "4.1.4",
+  });
+});
+
+test("devDependencies are exactly the conformance suite, the pinned mysql2 client and tsdown", () => {
+  assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
+    "@uncutsql/conformance",
+    "mysql2",
+    "tsdown",
+  ]);
+  assert.equal(manifest.devDependencies["@uncutsql/conformance"], "workspace:*");
+  assert.equal(manifest.devDependencies.mysql2, "3.24.6");
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    assert.equal(manifest[field]?.mysql2, undefined, `${field} mysql2`);
+    assert.equal(manifest[field]?.["@uncutsql/mysql-driver"], undefined, `${field} driver`);
+  }
+});
+
+test("the root entry point exports the grammar, its codecs and the trivia", async () => {
+  const root = await import("@uncutsql/mariadb");
+  assert.deepEqual(Object.keys(root).sort(), [
+    "columnAttribute",
+    "columnDefinition",
+    "createDatabase",
+    "createIndex",
+    "createTable",
+    "createView",
+    "expression",
+    "grammar",
+    "mariadbGrammar",
+    "query",
+    "schema",
+    "skipMariadbTrivia",
+    "tableElement",
+    "trivia",
+  ]);
+  assert.equal(root.schema, root.grammar.schema);
+  assert.equal(typeof root.mariadbGrammar, "function");
+});
+
+test("the tokens entry point imports through its subpath", async () => {
+  const tokens = await import("@uncutsql/mariadb/tokens");
+  assert.deepEqual(Object.keys(tokens).sort(), ["skipMariadbTrivia", "trivia"]);
+  assert.equal(typeof tokens.trivia, "object");
+  assert.equal(tokens.skipMariadbTrivia("  /*M! x */", 0), 2);
+  assert.equal(tokens.skipMariadbTrivia("  /*m! x */", 0), 11);
+});
+
+test("the native harness is exported from the workspace only, not from the published package", () => {
+  assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    ".",
+    "./native-testing",
+    "./package.json",
+    "./tokens",
+  ]);
+  assert.equal(manifest.exports["./tokens"], "./src/tokens.ts");
+  assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [
+    ".",
+    "./package.json",
+    "./tokens",
+  ]);
+  assert.deepEqual(manifest.publishConfig.exports["./tokens"], {
+    import: "./dist/tokens.js",
+    require: "./dist/tokens.cjs",
+  });
+});
