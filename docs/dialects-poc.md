@@ -2206,3 +2206,17 @@ The full configuration is `node tests/measure.ts spill 10000000 256MB 4`; it nee
 **Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 47 tests passing. `oxlint` and `oxfmt` pass on the changed files.
 
 **Type cost.** `libs/duckdb-driver`: 51,538 instantiations, 27,657 types, 0.66 s check time (+39,897). The driver now imports `@uncutsql/duckdb` (`liveDataType` in `src/`, `canonicalDatabaseSchema` and `dialect` in the tests), so it type-checks the dialect's grammar types. The MySQL driver costs about the same (59,631). `libs/duckdb`: 53,698 instantiations (unchanged).
+
+### DIA-14-22: history, apply, checkpoint and rollback
+
+Slice 7 of [ADR 0014](adr-0014-duckdb-migrations-and-driver.md), Decision 7 ("History table" and "Execution loop and executor operations").
+
+- **`src/history.ts`.** The exact DDL of `main."__uncutsql_migrations"`, created in the first migration's transaction. `readHistory` refuses a view under the reserved name, then validates the columns from `duckdb_columns()` (names, types, `NOT NULL`, no default, not generated) and the primary key on `id` from `duckdb_constraints()`. It reads one row for apply and two for rollback, and checks IDs, checksums, `dialect = 'duckdb'` and `format_version = 1`. Rows store `version()` and `now()`.
+- **`src/execute.ts`** (internal) holds the loop. It is the PostgreSQL loop with `serialize(path)` and the file open in place of the advisory lock. After each `COMMIT` it reads the tip back. On failure it sends only `ROLLBACK`, and closing the instance releases the file. A script with no statements (an empty plan) executes nothing. After a script, a leftover table in `temp` fails the migration. The fingerprint error names a recorded `engine_version` that differs from `v2.0.1`.
+- **`checkpoint`** waits for the path's turn and opens the file read-only. A missing file returns `{ id: 0, sha256: null }` without opening anything.
+- **`src/index.ts`** exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "duckdb"`), `applyMigrations` and `rollbackMigration`. It does not export `adopt`, `compact` or `extract`.
+- **Native tests** (`tests/native.test.ts`). The ADR 0014 Decision 8 driver list. `migrationConformance("DuckDB", …)` passes on all 10 valid fixtures, rollback included. Tests that need them pass `RunOptions` to `runMigrations`: `trace` records the sent statements and proves that only `ROLLBACK` follows a failed statement, and `open.retryFor: 200` shortens the lock test. The default 5-second retry is covered by DIA-14-20's connection test.
+
+**Checks.** `pnpm --filter @uncutsql/duckdb-driver check`: 72 tests passing. `oxlint` and `oxfmt` pass on the changed files.
+
+**Type cost.** `libs/duckdb-driver`: 55,242 instantiations, 29,338 types, 0.68 s check time (+3,704). `libs/duckdb`: 53,698 instantiations (unchanged).

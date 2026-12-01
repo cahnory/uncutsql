@@ -50,14 +50,25 @@ test("the dialect keeps @duckdb/node-api out of its runtime dependencies and nev
   }
 });
 
-test("the entry point exports the slice 5 pieces", async () => {
+test("the entry point exports the executor and the script and target pieces", async () => {
   const driver = await import("@uncutsql/duckdb-driver");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "DuckdbExecutionError",
+    "applyMigrations",
     "checkScript",
+    "executor",
     "parseTarget",
+    "rollbackMigration",
     "splitScript",
   ]);
+  // No adopt, compact or extract (ADR 0014 Decision 7).
+  assert.deepEqual(Object.keys(driver.executor).toSorted(), [
+    "apply",
+    "checkpoint",
+    "dialect",
+    "rollback",
+  ]);
+  assert.equal(driver.executor.dialect, "duckdb");
   const error = new driver.DuckdbExecutionError({
     appliedIds: [1],
     message: "failed",
