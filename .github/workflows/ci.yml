@@ -6,6 +6,11 @@ on:
     branches: [main]
   # Started by Prepare release on the release branch (its pull request starts no workflow by itself).
   workflow_dispatch:
+    inputs:
+      force-check:
+        description: Run the check even if an earlier run passed it on the same sources
+        type: boolean
+        default: false
 
 # A new push to a pull request replaces its run in progress; runs on main always finish.
 concurrency:
@@ -13,6 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
+  # Find the records of earlier passing checks (artifacts).
+  actions: read
   contents: read
 
 jobs:
@@ -41,7 +48,17 @@ jobs:
           sudo apt-get install -y -qq libaio1t64 libnuma1
           sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
 
+      # Skips the check when an earlier run passed it on the same sources in the same environment
+      # (.github/actions/earlier-check). Re-running the job checks anyway.
+      - name: Look for an earlier passing check
+        id: earlier
+        uses: ./.github/actions/earlier-check
+        with:
+          command: pnpm check
+          force: ${{ inputs.force-check == true }}
+
       - name: Cache the native test servers
+        if: steps.earlier.outputs.skip != 'true'
         uses: actions/cache@v6
         with:
           path: |
@@ -50,7 +67,16 @@ jobs:
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
       - name: Check (format, lint, tests, types)
+        if: steps.earlier.outputs.skip != 'true'
         run: pnpm check
+
+      - name: Record the passing check
+        if: steps.earlier.outputs.key != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.key }}
+          path: ${{ steps.earlier.outputs.path }}
+          retention-days: 30
 
       - name: Build
         run: pnpm build
