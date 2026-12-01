@@ -232,3 +232,16 @@ Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
 - Native: an index predicate `status = ANY (ARRAY[20, 30])` and views using `= ANY (ARRAY[…])`, `= SOME (SELECT …)` and `<> ALL (SELECT …)` apply on PostgreSQL and show no drift (`libs/postgresql-driver/tests/native.test.ts`).
 
 Corpus acceptance stays at 1 of 15 (6.7%): danbooru no longer reports `ANY, ALL and SOME` (the form left both rankings) but is blocked by other forms.
+
+## PGA-08-11-e — View WITH queries
+
+`WITH name [(column [, …])] AS (query) [, …]` before a view query (`CREATE VIEW`, `CREATE MATERIALIZED VIEW`).
+
+- AST: `Query.with` is a list of `CommonTableExpression` (`name`, `columns?`, `query`). The structure is kept as written, so formatting is a fixed point.
+- Subqueries in view expressions and parenthesized operands accept a `WITH` prefix too, as PostgreSQL does (same query codec). A `WITH` before a parenthesized query that has its own `WITH` is rejected, as in PostgreSQL.
+- Scope: a CTE sees the CTEs before it, not itself; the query holding the `WITH` (and its subqueries) sees them all. A schema-less `FROM` reference to a CTE name stays unqualified in the model and is not a view dependency, so a CTE shadows a table of that name; a schema-qualified reference is always the table. Tables read in CTE bodies are dependencies.
+- Rejected by name: `WITH RECURSIVE`, `MATERIALIZED` and `NOT MATERIALIZED`, `SEARCH`, `CYCLE`, data-modifying bodies (`INSERT`, `UPDATE`, `DELETE`, `MERGE`), duplicate CTE names, and a column list longer than the CTE's known columns (fewer names rename the first columns, as in PostgreSQL).
+- The report's `WITH` row (harbor, hoppscotch, umami) counts top-level `WITH … UPDATE | DELETE` statements. They are data operations, out of scope, and still rejected.
+- Native: views and a materialized view with CTEs apply with no drift, and a migration that changes a CTE query drops and recreates the view (`libs/postgresql-driver/tests/native.test.ts`). The live diff does not compare view queries; the fingerprint does.
+
+Corpus acceptance stays at 1 of 15 (6.7%); `docs/postgresql-corpus-report.md` is unchanged.

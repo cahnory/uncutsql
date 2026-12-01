@@ -17,7 +17,8 @@ import {
 import { encodeError, rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { Query, QueryOperand } from "./query/types.ts";
+import { resultCount } from "./query/compound.ts";
+import type { Query } from "./query/types.ts";
 
 /**
  * `CREATE VIEW [schema.]name [(column [, …])] AS query`, or `CREATE MATERIALIZED VIEW [IF NOT
@@ -97,23 +98,6 @@ export const createViewModifiers: readonly string[] = Object.freeze([
   "temp",
   "temporary",
 ]);
-
-/**
- * The number of result columns of `query` when it is known without the catalog: the columns of
- * its leftmost SELECT core, unless one of them is `*` or `table.*`.
- */
-const resultCount = (query: Query): number | undefined => {
-  // Encoding meets asserted values: a malformed body is left to the query encoder.
-  let body: QueryOperand | undefined = query.body;
-  while (body?._tag === "CompoundSelect" || body?._tag === "Query") {
-    body = body._tag === "Query" ? body.body : body.left;
-  }
-  return body === undefined ||
-    !Array.isArray(body.columns) ||
-    body.columns.some((column) => column?._tag === "AllColumns")
-    ? undefined
-    : body.columns.length;
-};
 
 /** The error text of a column list longer than the query's result columns, if it is. */
 const columnCountError = (columns: readonly string[], query: Query): string | undefined => {

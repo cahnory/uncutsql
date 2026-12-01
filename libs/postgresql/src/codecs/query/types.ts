@@ -99,8 +99,23 @@ export interface OrderTerm {
 }
 
 /**
- * A query: a body followed by `[ORDER BY term [, …]] [LIMIT n] [OFFSET n]`. `LIMIT` and `OFFSET`
- * hold unsigned integers as their source text and are written in that order.
+ * `name [(column [, …])] AS (query)`: a non-recursive common table expression. A FROM reference
+ * to `name` without a schema, in the query that holds the `WITH` and in the CTEs after this one,
+ * reads the CTE and hides any table of that name. Fewer column names than the query has columns
+ * rename the first ones, as in PostgreSQL; more are rejected.
+ */
+export interface CommonTableExpression {
+  readonly _tag: "CommonTableExpression";
+  /** At least one name when present. */
+  readonly columns?: readonly string[];
+  readonly name: string;
+  readonly query: Query;
+}
+
+/**
+ * A query: `[WITH cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT n] [OFFSET n]`. `LIMIT`
+ * and `OFFSET` hold unsigned integers as their source text and are written in that order. A query
+ * with a `WITH` is always written in parentheses as a compound operand.
  */
 export interface Query {
   readonly _tag: "Query";
@@ -109,4 +124,6 @@ export interface Query {
   readonly offset?: string;
   /** At least one term when present. */
   readonly orderBy?: readonly OrderTerm[];
+  /** At least one CTE when present, with distinct names. */
+  readonly with?: readonly CommonTableExpression[];
 }

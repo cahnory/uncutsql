@@ -39,6 +39,7 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
   const syntax = querySyntax(
     selectCoreRule({ expression, from, resultColumn }),
     orderTermRule(expression),
+    names,
   );
   return located(
     "Query",

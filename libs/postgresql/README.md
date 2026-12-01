@@ -50,6 +50,12 @@ To apply those migrations, also install
   expressions and predicates, with a message naming the position. Derived tables in `FROM`
   (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
   supported yet.
+  A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
+  operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that
+  name, and adds no dependency; the tables read in the CTE bodies do. A CTE sees the ones before
+  it. `WITH RECURSIVE`, `[NOT] MATERIALIZED`, `SEARCH` / `CYCLE` and `INSERT` / `UPDATE` /
+  `DELETE` / `MERGE` bodies are not supported yet; duplicate CTE names and a column list longer
+  than the query's columns are refused.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:

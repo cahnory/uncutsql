@@ -237,6 +237,73 @@ test("views read the tables inside subqueries", () => {
   assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE public.x"]);
 });
 
+test("a view reads the tables in its CTE bodies, not the CTE names", () => {
+  const tables =
+    "CREATE TABLE t (a integer); CREATE TABLE u (a integer); CREATE TABLE c (a integer);";
+  // `c` is shadowed by the CTE everywhere in the query; `u` is read inside a CTE body and a subquery.
+  const view = `CREATE VIEW v AS WITH c AS (SELECT a FROM t), d AS (SELECT a FROM c)
+    SELECT a FROM d WHERE a IN (SELECT a FROM c) AND EXISTS (WITH e AS (SELECT a FROM u) SELECT a FROM e)`;
+  const found = modelOf(`${tables} ${view}`).views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.t", "public.u"],
+  );
+});
+
+test("a CTE hides a table of its name only where it is in scope", () => {
+  const tables = "CREATE TABLE t (a integer); CREATE TABLE c (a integer);";
+  const referencesOf = (view: string) => {
+    const found = modelOf(`${tables} ${view}`).views?.[0];
+    assert.ok(found !== undefined);
+    return viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted();
+  };
+  // A CTE does not see itself: `c` in its own body is the table.
+  assert.deepEqual(referencesOf("CREATE VIEW v AS WITH c AS (SELECT a FROM c) SELECT a FROM c"), [
+    "public.c",
+  ]);
+  // A CTE does not see the ones after it.
+  assert.deepEqual(
+    referencesOf(
+      "CREATE VIEW v AS WITH d AS (SELECT a FROM c), c AS (SELECT a FROM t) SELECT a FROM d",
+    ),
+    ["public.c", "public.t"],
+  );
+  // A schema-qualified reference is always the table.
+  assert.deepEqual(
+    referencesOf("CREATE VIEW v AS WITH c AS (SELECT 1 AS a) SELECT a FROM public.c"),
+    ["public.c"],
+  );
+  // The scope ends with the query that holds the WITH.
+  assert.deepEqual(
+    referencesOf(
+      "CREATE VIEW v AS SELECT a FROM t WHERE EXISTS (WITH c AS (SELECT 1) SELECT 1 FROM c) AND a IN (SELECT a FROM c)",
+    ),
+    ["public.c", "public.t"],
+  );
+  // The model keeps a CTE reference unqualified and qualifies the tables.
+  const found = modelOf(`${tables} CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`)
+    .views?.[0];
+  assert.ok(found !== undefined);
+  const text = JSON.stringify(found.query);
+  assert.ok(text.includes('{"_tag":"TableReference","table":"t","schema":"public"}'), text);
+  assert.ok(text.includes('{"_tag":"TableReference","table":"c"}'), text);
+});
+
+test("dropping a table read in a CTE body drops the view first; a shadowed table does not", () => {
+  const tables = "CREATE TABLE t (a integer); CREATE TABLE c (a integer);";
+  const source = `${tables} CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`;
+  const { sql } = dropCase(source, "CREATE TABLE c (a integer)", ["public.t"]);
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE public.t"]);
+  // `c` is shadowed, so dropping it leaves the view alone.
+  const after = `CREATE TABLE t (a integer); CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`;
+  assert.doesNotMatch(sqlOf(source, after), /DROP VIEW/);
+});
+
 test("all dropped tables go in one DROP TABLE, cycles and self-references included", () => {
   const { plan, sql } = dropCase(
     `CREATE TABLE a (id integer PRIMARY KEY, b integer REFERENCES b, parent integer REFERENCES a);

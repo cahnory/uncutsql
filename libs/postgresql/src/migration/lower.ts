@@ -30,7 +30,7 @@ import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
-import { isMaterialized, viewSyntax } from "../model/views.ts";
+import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
   identitySequence,
@@ -81,27 +81,22 @@ const qualified = (
 
 const label = (identity: TableIdentity): string => `${schemaOf(identity)}.${identity.name}`;
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The relations a view reads: every FROM table reference, always schema-qualified in a model. */
+/**
+ * The relations a view reads: every FROM table reference, always schema-qualified in a model. A
+ * reference to a CTE of the query reads no relation; the tables in the CTE bodies do.
+ */
 export const viewReferences = (view: DatabaseView): readonly TableIdentity[] => {
   const found = new Map<string, TableIdentity>();
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-    } else if (isRecord(node)) {
-      if (node["_tag"] === "TableReference" && typeof node["table"] === "string") {
-        const identity = {
-          name: node["table"],
-          schema: typeof node["schema"] === "string" ? node["schema"] : defaultNamespace,
-        };
-        found.set(resolvedTableKey(identity), identity);
-      }
-      Object.values(node).forEach(visit);
+  rewriteReferences(view.query, (node, cte) => {
+    if (!cte && typeof node["table"] === "string") {
+      const identity = {
+        name: node["table"],
+        schema: typeof node["schema"] === "string" ? node["schema"] : defaultNamespace,
+      };
+      found.set(resolvedTableKey(identity), identity);
     }
-  };
-  visit(view.query);
+    return node;
+  });
   return [...found.values()];
 };
 

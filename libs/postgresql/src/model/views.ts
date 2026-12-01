@@ -16,26 +16,64 @@ import { defaultNamespace } from "./identity.ts";
  */
 
 /**
- * The node with every `TableReference` qualified, at any depth: FROM items of the query, of its
- * compound operands, and of the subqueries in its expressions. Only FROM reads a
- * `TableReference`.
+ * The node with every `TableReference` replaced by `rewrite(reference, cte)`, at any depth: FROM
+ * items of the query, of its compound operands, and of the subqueries in its expressions. Only
+ * FROM reads a `TableReference`. `cte` is true for a reference without a schema to a name that a
+ * `WITH` in scope declares: a CTE sees the CTEs before it, and the query that holds the `WITH`
+ * sees them all.
  */
-const resolve = (node: unknown): unknown => {
+export const rewriteReferences = (
+  node: unknown,
+  rewrite: (reference: Record<string, unknown>, cte: boolean) => unknown,
+  scope: ReadonlySet<string> = new Set(),
+): unknown => {
   if (Array.isArray(node)) {
-    return node.map(resolve);
+    return node.map((item) => rewriteReferences(item, rewrite, scope));
   }
   if (typeof node !== "object" || node === null) {
     return node;
   }
-  const entries = Object.entries(node).map(([key, value]) => [key, resolve(value)] as const);
-  const record = Object.fromEntries(entries) as Record<string, unknown>;
-  return record["_tag"] === "TableReference" && record["schema"] === undefined
-    ? { ...record, schema: defaultNamespace }
-    : record;
+  const record = node as Record<string, unknown>;
+  if (record["_tag"] === "TableReference") {
+    return rewrite(
+      record,
+      record["schema"] === undefined && typeof record["table"] === "string"
+        ? scope.has(record["table"])
+        : false,
+    );
+  }
+  const ctes = record["_tag"] === "Query" ? record["with"] : undefined;
+  if (!Array.isArray(ctes)) {
+    return Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [key, rewriteReferences(value, rewrite, scope)]),
+    );
+  }
+  let inner = scope;
+  const rewritten: unknown[] = [];
+  for (const cte of ctes) {
+    // A CTE reads the ones before it, not itself.
+    rewritten.push(rewriteReferences(cte, rewrite, inner));
+    const name = isRecord(cte) ? cte["name"] : undefined;
+    inner = typeof name === "string" ? new Set([...inner, name]) : inner;
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key,
+      key === "with" ? rewritten : rewriteReferences(value, rewrite, inner),
+    ]),
+  );
 };
 
-/** The query with every FROM table reference qualified, subqueries included. */
-export const resolveQuery = (query: Query): Query => resolve(query) as Query;
+/**
+ * The query with every FROM table reference qualified, subqueries included. A reference to a CTE
+ * stays as written: it names no table.
+ */
+export const resolveQuery = (query: Query): Query =>
+  rewriteReferences(query, (reference, cte) =>
+    cte || reference["schema"] !== undefined
+      ? reference
+      : { ...reference, schema: defaultNamespace },
+  ) as Query;
 
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);

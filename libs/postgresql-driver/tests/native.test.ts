@@ -772,6 +772,37 @@ native(
   },
 );
 
+native("views with WITH queries apply with no drift and migrate on a changed CTE", async () => {
+  const tables = `CREATE TABLE t (a integer, b integer); CREATE TABLE c (a integer);`;
+  // `c` is a CTE in the views, not the table; the tables are read inside the CTE bodies only.
+  const views = (column: string) => `
+    CREATE VIEW v AS WITH c AS (SELECT ${column} AS a FROM t), d (x) AS (SELECT a FROM c)
+      SELECT x FROM d WHERE x IN (WITH e AS (SELECT a FROM c) SELECT a FROM e);
+    CREATE MATERIALIZED VIEW m AS WITH s AS (SELECT a, b FROM t) SELECT a FROM s WITH NO DATA`;
+  const first = `${tables} ${views("a")}`;
+  const second = `${tables} ${views("b")}`;
+  const { model } = await live(first);
+  assert.deepEqual(model, declared(first));
+  assert.deepEqual(Effect.runSync(diffDatabases(declared(first), model)).changes, []);
+  const { files, models } = migrationFiles([first, second]);
+  assert.match(
+    files[0]!.sql,
+    /CREATE VIEW public\.v AS WITH c AS \(SELECT a AS a FROM public\.t\)/,
+  );
+  assert.match(
+    files[1]!.sql,
+    /DROP VIEW public\.v;[\s\S]*CREATE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
+  );
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    assert.deepEqual((await read(client)).model, declared(first));
+    await apply(target, files, models[2]!);
+    assert.deepEqual((await read(client)).model, declared(second));
+    await client.query("SELECT x FROM v");
+  });
+});
+
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
   for (const setup of ["CREATE TABLE x (a integer)", "CREATE SCHEMA app"]) {

@@ -168,6 +168,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `viewReferences` walks the whole query, so tables read only in subqueries order view drops
       and creates. AST change: `Expression` has the four new tags. `ANY`/`ALL`/`SOME`, derived
       tables and `LATERAL` keep their messages inside subqueries.
+- [x] 10d. View `WITH` (PGA-08-11-e): `Query.with` holds `CommonTableExpression`s (`name`,
+      `columns?`, `query`), read by `querySyntax` (`codecs/query/compound.ts`) at every query
+      start, so parenthesized operands and subqueries accept it too. A query with `with` is a
+      `Query` operand, always parenthesized in a compound. `rewriteReferences`
+      (`model/views.ts`) tracks the CTE scope: a schema-less `TableReference` to a name in scope
+      stays unqualified in the model and is skipped by `viewReferences`. AST change: `Query.with`.
 - [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0018 Decision 2 step 5): both are in
       `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
       binary operator codec reads them as tokens and the encoder parenthesizes them only where the

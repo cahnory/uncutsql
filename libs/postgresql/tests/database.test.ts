@@ -317,6 +317,31 @@ test("FROM tables inside subqueries carry their schema, and the model round-trip
   assert.deepEqual(convert(written), model);
 });
 
+test("CTE references stay unqualified, shadow tables, and the model round-trips", () => {
+  const model = convert(`CREATE TABLE t (a integer); CREATE TABLE c (a integer);
+    CREATE VIEW v AS WITH c AS (SELECT a FROM t), d (x) AS (SELECT a FROM c) SELECT x FROM d JOIN public.c ON TRUE`);
+  const text = JSON.stringify(model.views![0]!.query);
+  const references = [...text.matchAll(/\{"_tag":"TableReference",[^}]*\}/g)].map(([found]) =>
+    JSON.parse(found),
+  );
+  const sorted = references.toSorted((a, b) =>
+    `${a.table}.${a.schema}`.localeCompare(`${b.table}.${b.schema}`),
+  );
+  assert.deepEqual(sorted, [
+    { _tag: "TableReference", schema: "public", table: "c" },
+    { _tag: "TableReference", table: "c" },
+    { _tag: "TableReference", table: "d" },
+    { _tag: "TableReference", schema: "public", table: "t" },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(model)), model);
+  const written = write(model);
+  assert.match(
+    written,
+    /CREATE VIEW public\.v AS WITH c AS \(SELECT a FROM public\.t\), d \(x\) AS \(SELECT a FROM c\) SELECT x FROM d JOIN public\.c ON TRUE;/,
+  );
+  assert.deepEqual(convert(written), model);
+});
+
 test("view diagnostics: undeclared schemas, long names and relation-name collisions", () => {
   assert.deepEqual(codes("CREATE VIEW app.v AS SELECT 1"), ["UndeclaredNamespace"]);
   // Statements are read in order: the schema must exist before its view.

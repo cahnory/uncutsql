@@ -249,7 +249,6 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
   ]) {
     failure(source);
   }
-  unsupported("(WITH x AS (SELECT 1) SELECT 1)", "WITH");
   unsupported("SELECT 1 UNION (VALUES (1))", "VALUES");
   unsupported("(SELECT 1 FOR UPDATE)", "a locking clause");
 });
@@ -317,8 +316,83 @@ test("ORDER BY, LIMIT and OFFSET", () => {
   assert.ok(failure("SELECT a LIMIT x").includes("an integer"));
 });
 
+test("WITH queries round trip and keep their structure", () => {
+  const value = roundTrip(
+    "WITH a AS (SELECT 1 AS x), b (y, z) AS (SELECT x, 2 FROM a) SELECT y FROM b JOIN a ON TRUE ORDER BY y LIMIT 1",
+  );
+  assert.deepEqual(
+    value.with?.map((item) => [item.name, item.columns]),
+    [
+      ["a", undefined],
+      ["b", ["y", "z"]],
+    ],
+  );
+  roundTrip("with a as (select 1) select * from a", "WITH a AS (SELECT 1) SELECT * FROM a");
+  // Nested WITH: in a CTE body, a parenthesized operand and a subquery.
+  roundTrip("WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) SELECT * FROM a");
+  roundTrip("(WITH a AS (SELECT 1) SELECT * FROM a) UNION SELECT 2");
+  roundTrip("SELECT 1 UNION (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip("SELECT (WITH a AS (SELECT 1) SELECT * FROM a), 2");
+  roundTrip("SELECT 1 WHERE EXISTS (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip("SELECT 1 WHERE 1 IN (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip(
+    "WITH a AS (SELECT 1) (SELECT * FROM a) ORDER BY 1",
+    "WITH a AS (SELECT 1) SELECT * FROM a ORDER BY 1",
+  );
+  // Fewer column names rename the first columns only, as in PostgreSQL.
+  roundTrip("WITH a (x) AS (SELECT 1, 2) SELECT * FROM a");
+  roundTrip("WITH a (x, y) AS (SELECT * FROM t) SELECT * FROM a");
+});
+
+test("WITH queries reject the forms outside the subset by name", () => {
+  unsupported("WITH RECURSIVE a AS (SELECT 1) SELECT * FROM a", "WITH RECURSIVE");
+  unsupported("WITH a AS MATERIALIZED (SELECT 1) SELECT * FROM a", "MATERIALIZED");
+  unsupported("WITH a AS NOT MATERIALIZED (SELECT 1) SELECT * FROM a", "NOT MATERIALIZED");
+  unsupported(
+    "WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a",
+    "a data-modifying CTE (INSERT)",
+  );
+  unsupported(
+    "WITH a AS (UPDATE t SET x = 1 RETURNING *) SELECT 1",
+    "a data-modifying CTE (UPDATE)",
+  );
+  unsupported("WITH a AS (DELETE FROM t RETURNING *) SELECT 1", "a data-modifying CTE (DELETE)");
+  unsupported(
+    "WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1",
+    "a data-modifying CTE (MERGE)",
+  );
+  unsupported("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1", "SEARCH");
+  unsupported("WITH a AS (SELECT 1) CYCLE x SET c USING p SELECT 1", "CYCLE");
+  unsupported("WITH a AS (VALUES (1)) SELECT 1", "VALUES");
+  failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");
+});
+
+test("WITH queries reject duplicate names, long column lists and a second WITH", () => {
+  assert.ok(failure("WITH a AS (SELECT 1), a AS (SELECT 2) SELECT 1").includes("already used"));
+  assert.ok(
+    failure("WITH a (x, y) AS (SELECT 1) SELECT * FROM a").includes("at most 1 column name"),
+  );
+  assert.ok(
+    failure("WITH a AS (SELECT 1) (WITH b AS (SELECT 2) SELECT 1)").includes(
+      "a single WITH clause",
+    ),
+  );
+  failure("WITH a AS (SELECT 1)");
+  failure("WITH SELECT 1");
+  failure("WITH a () AS (SELECT 1) SELECT 1");
+  failure("WITH a AS SELECT 1");
+  failure("WITH a AS (SELECT 1),");
+  // Encoding refuses what decoding refuses.
+  const bad = (value: unknown) => Result.isFailure(run(Effect.result(full.encode(value as Query))));
+  const cte = { _tag: "CommonTableExpression", name: "a", query: decode("SELECT 1") };
+  const base = decode("SELECT 1");
+  assert.ok(bad({ ...base, with: [] }));
+  assert.ok(bad({ ...base, with: [cte, cte] }));
+  assert.ok(bad({ ...base, with: [{ ...cte, columns: ["x", "y"] }] }));
+  assert.ok(bad({ ...base, with: [{ ...cte, _tag: "Other" }] }));
+});
+
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("WITH x AS (SELECT 1) SELECT * FROM x", "WITH");
   unsupported("VALUES (1)", "VALUES");
   unsupported("SELECT 1 UNION VALUES (1)", "VALUES");
   unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
