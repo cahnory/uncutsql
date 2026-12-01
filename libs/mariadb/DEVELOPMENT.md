@@ -43,7 +43,8 @@ database-driver dependency, and `libs/mysql` never names it.
 - [x] 10. MariaDB driver: execution and partial failure (DIA-11-15, DIA-11-16):
       [`libs/mariadb-driver`](../mariadb-driver/DEVELOPMENT.md#partial-failure-and-resumption),
       with a `guard` field in MySQL's driver profile.
-- [ ] 11. CLI and end-to-end.
+- [x] 11. CLI and end-to-end (DIA-11-17): `official-plugins.json` lists MariaDB, and
+      `apps/demo/tests/mariadb.test.ts` and `coexistence.test.ts` cover it.
 - [ ] 12. Closure.
 
 ## Grammar

@@ -30,6 +30,8 @@
     "@uncutsql/core": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
+    "@uncutsql/mariadb": "workspace:*",
+    "@uncutsql/mariadb-driver": "workspace:*",
     "@uncutsql/mysql": "workspace:*",
     "@uncutsql/mysql-driver": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",

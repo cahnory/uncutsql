@@ -1,7 +1,7 @@
-// SQLite, PostgreSQL and MySQL in one process (ADR 0008 Decision 3, check 5). SQLite is imported
-// statically and its corpus outputs are taken before the other dialects are imported; the suite
-// then asserts that every output stays byte-identical, with the operations interleaved across all
-// dialects in both orders.
+// SQLite, PostgreSQL, MySQL and MariaDB in one process (ADR 0008 Decision 3, check 5). SQLite is
+// imported statically and its corpus outputs are taken before the other dialects are imported, and
+// MySQL's before MariaDB is imported; the suite then asserts that every output stays
+// byte-identical, with the operations interleaved across all dialects in both orders.
 import { test } from "node:test";
 
 import { assertIndependent, coexistence, snapshotOutputs } from "@uncutsql/conformance";
@@ -19,14 +19,26 @@ const postgresql = await import("@uncutsql/postgresql");
 const { schemas: postgresqlSchemas } = await import("@uncutsql/postgresql/conformance");
 const mysql = await import("@uncutsql/mysql");
 const { schemas: mysqlSchemas } = await import("@uncutsql/mysql/conformance");
+const mysqlSubject = {
+  dialect: mysql.dialect,
+  fromDatabaseSchema: mysql.fromDatabaseSchema,
+  schemas: mysqlSchemas,
+};
+// MariaDB assembles MySQL's grammar, model and lowering with its own hooks (ADR 0012): MySQL's
+// outputs are taken before that assembly is built, and must not change after it.
+const mysqlBaseline = snapshotOutputs(mysqlSubject);
+
+const mariadb = await import("@uncutsql/mariadb");
+const { schemas: mariadbSchemas } = await import("@uncutsql/mariadb/conformance");
 
 coexistence(
   {
-    MySQL: {
-      dialect: mysql.dialect,
-      fromDatabaseSchema: mysql.fromDatabaseSchema,
-      schemas: mysqlSchemas,
+    MariaDB: {
+      dialect: mariadb.dialect,
+      fromDatabaseSchema: mariadb.fromDatabaseSchema,
+      schemas: mariadbSchemas,
     },
+    MySQL: mysqlSubject,
     PostgreSQL: {
       dialect: postgresql.dialect,
       fromDatabaseSchema: postgresql.fromDatabaseSchema,
@@ -34,7 +46,7 @@ coexistence(
     },
     SQLite: sqliteSubject,
   },
-  { SQLite: sqliteBaseline },
+  { MySQL: mysqlBaseline, SQLite: sqliteBaseline },
 );
 
 test("SQLite and PostgreSQL grammar instances are independent frozen records", () => {
@@ -51,6 +63,18 @@ test("SQLite and PostgreSQL grammar instances are independent frozen records", (
 test("the MySQL grammar is independent of the SQLite and PostgreSQL grammars", () => {
   assertIndependent(
     {
+      mysql: mysql.grammar,
+      postgresql: postgresql.postgresqlGrammar(),
+      sqlite: sqlite.sqliteGrammar(),
+    },
+    ["createTable"],
+  );
+});
+
+test("the MariaDB grammar is independent of the MySQL, SQLite and PostgreSQL grammars", () => {
+  assertIndependent(
+    {
+      mariadb: mariadb.grammar,
       mysql: mysql.grammar,
       postgresql: postgresql.postgresqlGrammar(),
       sqlite: sqlite.sqliteGrammar(),

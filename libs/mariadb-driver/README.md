@@ -4,8 +4,7 @@ The MariaDB driver for [UncutSQL](../../README.md). It connects to a **MariaDB 1
 through `@uncutsql/mysql-driver`, which it shares with the MySQL driver.
 
 > [!NOTE]
-> This package is not published on npm yet, and it is not usable from the CLI yet: migrations
-> against MariaDB are still in development. Until it is published, build it from the
+> This package is not published on npm yet. Until it is, build it from the
 > [repository](../../CONTRIBUTING.md).
 
 ## Install
@@ -22,6 +21,11 @@ npm install --save-dev @uncutsql/mariadb @uncutsql/mariadb-driver
   "driver": "@uncutsql/mariadb-driver"
 }
 ```
+
+`npx uncutsql init` offers both packages. `generate`, `apply`, `down` and `up` work as
+with MySQL, and a failed `apply` resumes the same way: see
+[@uncutsql/mysql-driver](../mysql-driver/README.md#when-a-migration-fails). `extract`, `adopt`
+and `compact` are not supported yet: they stop with "Driver does not support …".
 
 ## Target
 

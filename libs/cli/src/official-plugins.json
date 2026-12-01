@@ -10,5 +10,9 @@
   {
     "dialect": "@uncutsql/mysql",
     "drivers": ["@uncutsql/mysql-driver"]
+  },
+  {
+    "dialect": "@uncutsql/mariadb",
+    "drivers": ["@uncutsql/mariadb-driver"]
   }
 ]

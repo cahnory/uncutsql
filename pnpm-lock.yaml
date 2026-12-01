@@ -218,6 +218,12 @@ importers:
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
+      '@uncutsql/mariadb':
+        specifier: workspace:*
+        version: link:../../libs/mariadb
+      '@uncutsql/mariadb-driver':
+        specifier: workspace:*
+        version: link:../../libs/mariadb-driver
       '@uncutsql/mysql':
         specifier: workspace:*
         version: link:../../libs/mysql

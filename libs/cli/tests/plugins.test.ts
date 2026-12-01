@@ -195,6 +195,8 @@ test("package boundaries keep the CLI independent and the dialect driver-free", 
     "@uncutsql/mysql",
     "@uncutsql/mysql-driver",
     "mysql2",
+    "@uncutsql/mariadb",
+    "@uncutsql/mariadb-driver",
   ]) {
     assert.equal(cli.dependencies[name], undefined);
     assert.equal(cli.devDependencies?.[name], undefined);
@@ -315,6 +317,8 @@ test("init offers official plugins by number and accepts custom modules independ
     ["2", "1", "@uncutsql/postgresql", "@uncutsql/postgresql-driver"],
     ["3", "1", "@uncutsql/mysql", "@uncutsql/mysql-driver"],
     ["./dialect.mjs", "3", "./dialect.mjs", "@uncutsql/mysql-driver"],
+    ["4", "1", "@uncutsql/mariadb", "@uncutsql/mariadb-driver"],
+    ["./dialect.mjs", "4", "./dialect.mjs", "@uncutsql/mariadb-driver"],
     ["", "", undefined, undefined],
   ] as const) {
     const f = fixture();
@@ -324,12 +328,17 @@ test("init offers official plugins by number and accepts custom modules independ
       assert.match(result.stderr, /1\) @uncutsql\/sqlite\n/);
       assert.match(result.stderr, /2\) @uncutsql\/postgresql\n/);
       assert.match(result.stderr, /3\) @uncutsql\/mysql\n/);
+      assert.match(result.stderr, /4\) @uncutsql\/mariadb\n/);
       if (dialect === "@uncutsql/postgresql") {
         assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
       } else if (dialect === "@uncutsql/mysql") {
         assert.match(result.stderr, /1\) @uncutsql\/mysql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver|postgresql-driver/);
+        assert.doesNotMatch(result.stderr, /mariadb-driver/);
+      } else if (dialect === "@uncutsql/mariadb") {
+        assert.match(result.stderr, /1\) @uncutsql\/mariadb-driver\n/);
+        assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
       } else {
         assert.match(result.stderr, /1\) @uncutsql\/sqlite-driver\n/);
       }
