@@ -3,7 +3,7 @@
 > Maintainer notes: implementation details, contracts, tests and roadmap.
 > For installation and usage, see the [README](README.md).
 
-Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr-0004-postgresql-migrations-and-driver.md)).
+Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr/0004-postgresql-migrations-and-driver.md)).
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 

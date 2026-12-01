@@ -3,7 +3,7 @@
 > Maintainer notes: implementation details, contracts, tests and roadmap.
 > For installation and usage, see the [README](README.md).
 
-DuckDB 2.0.1 migration driver ([ADR 0014](../../docs/adr-0014-duckdb-migrations-and-driver.md)
+DuckDB 2.0.1 migration driver ([ADR 0014](../../docs/adr/0014-duckdb-migrations-and-driver.md)
 Decision 7). This package owns `@duckdb/node-api` `2.0.1-r.1` as a runtime dependency; the
 dialect keeps it as a dev dependency and never imports this driver. `tests/package.test.ts`
 asserts that both pins are equal.

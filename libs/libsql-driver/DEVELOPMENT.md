@@ -4,7 +4,7 @@
 > For usage, see the [README](README.md).
 
 **Scope.** Executes libSQL scripts on local files, as decided in
-[ADR 0017](../../docs/adr-0017-libsql-target.md) Decision 5. Dependencies: `@uncutsql/core`,
+[ADR 0017](../../docs/adr/0017-libsql-target.md) Decision 5. Dependencies: `@uncutsql/core`,
 `@uncutsql/libsql`, `@uncutsql/sqlite` (`./tokens`), `@uncutsql/sqlite-driver`, `effect` and
 `libsql` `0.5.29` exactly. No other driver, no `@libsql/client`.
 

@@ -16,7 +16,7 @@ implemented so far.
 ## Progress at a glance
 
 **Checked means implemented within the stated limits, not complete PostgreSQL conformance.**
-The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr-0003-postgresql-schema-subset.md).
+The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr/0003-postgresql-schema-subset.md).
 
 - [x] 1. Package scaffold and trivia: whitespace, `--` line comments and nested `/* */` block comments.
 - [x] 2. Core namespace extension: the namespace model, JSON decoding, `DuplicateNamespace` and
@@ -100,7 +100,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 `languageService` (from `@uncutsql/postgresql` and `@uncutsql/postgresql/language-service`)
 implements the `@uncutsql/core` contract of
-[ADR 0006, Decision 3](../../docs/adr-0006-language-service-dialect-selection.md). Select it in
+[ADR 0006, Decision 3](../../docs/adr/0006-language-service-dialect-selection.md). Select it in
 `uncutsql.config.json` with `"dialect": "@uncutsql/postgresql"`. `languageService.analyze(source)`
 is synchronous and total:
 
@@ -147,7 +147,7 @@ to it is a breaking change of this package and must be recorded in its README.
 ## Verification
 
 `pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
-against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr-0003-postgresql-schema-subset.md)):
+against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0003-postgresql-schema-subset.md)):
 
 - the server reports `server_version_num = 180007` (the first test);
 - every `tests/fixtures/schema/valid/*.sql` and `rejected/out-of-scope/*.sql` executes on a fresh

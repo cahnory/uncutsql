@@ -173,7 +173,7 @@ pnpm --filter @uncutsql/typescript build
 
 ## Breaking changes
 
-**Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr-0015-duckdb-semantic-resolution.md) Decision 5).**
+**Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr/0015-duckdb-semantic-resolution.md) Decision 5).**
 `TypeScriptNonNullValueAtom` gains `{ kind: "array", element }` and
 `{ kind: "object", properties }`, with the exported `TypeScriptObjectProperty`
 (`name`, `value`). A consumer that switches over every value kind must handle

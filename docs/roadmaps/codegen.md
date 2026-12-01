@@ -192,8 +192,8 @@ flowchart TD
 ### GEN-01 — Source audit and ADR
 
 - [x] Inspect structural types, normalized constraints, dialect conversion, plugin exports and loading, Effect services, config decoding, workspace discovery, diagnostics and packaging.
-- [x] Trace inline and table PKs, rowid exceptions, STRICT, WITHOUT ROWID, generated and defaulted columns, qualified references and views through JSON restoration. The [audit](../adr-0001-schema-code-generation.md#structural-schema-audit) verifies that the required facts survive and records the effects on equality, planning and lock compatibility.
-- [x] Record the [ADR](../adr-0001-schema-code-generation.md) for dependency directions, semantic facts and runtime policy, contract identity and version, canonical branding, diagnostics, CLI composition and safe publication.
+- [x] Trace inline and table PKs, rowid exceptions, STRICT, WITHOUT ROWID, generated and defaulted columns, qualified references and views through JSON restoration. The [audit](../adr/0001-schema-code-generation.md#structural-schema-audit) verifies that the required facts survive and records the effects on equality, planning and lock compatibility.
+- [x] Record the [ADR](../adr/0001-schema-code-generation.md) for dependency directions, semantic facts and runtime policy, contract identity and version, canonical branding, diagnostics, CLI composition and safe publication.
 - [x] Record GEN-01 and link the ADR in this standalone roadmap.
 
 **Acceptance:** the design is grounded in source, dependencies are acyclic, there is one canonical task status per milestone, and any required structural changes are justified. No new dependence on editor milestones or another dialect.

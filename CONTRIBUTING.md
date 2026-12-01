@@ -65,7 +65,7 @@ A pull request that changes what users of a published package see adds a changes
 | Maintainers | [DEVELOPMENT.md](DEVELOPMENT.md)                                                                               | Workspace-level internals: dialect boundaries, migration engine.  |
 | Maintainers | [docs/architecture.md](docs/architecture.md)                                                                   | Codec contracts and implementation history.                       |
 | Maintainers | [docs/releasing.md](docs/releasing.md)                                                                         | Changesets, the release workflows, publishing a new package.      |
-| Maintainers | `docs/adr-*.md`                                                                                                | Architecture decision records.                                    |
+| Maintainers | `docs/adr/*.md`                                                                                                | Architecture decision records.                                    |
 | Maintainers | `docs/dialects-*.md`                                                                                           | Dialect research, audits and benchmarks.                          |
 | Maintainers | [docs/roadmaps/workspace.md](docs/roadmaps/workspace.md), [docs/roadmaps/codegen.md](docs/roadmaps/codegen.md) | Milestones and sequencing.                                        |
 

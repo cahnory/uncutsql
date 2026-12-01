@@ -28,8 +28,8 @@ Introduce each concept only when a concrete target requires it.
 | Concept  | Responsibility                                       | First target requiring it                                                                                                                                       |
 | -------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dialect  | Syntax, grammar, AST, formatting                     | PostgreSQL                                                                                                                                                      |
-| Engine   | Database semantics, capabilities, migration strategy | Lowering plus driver, see [ADR 0007](../adr-0007-engine-version-capability-contracts.md)                                                                        |
-| Version  | Feature availability and behavior changes            | No contract until one dialect supports two versions ([ADR 0007 Decision 3](../adr-0007-engine-version-capability-contracts.md#decision-3--no-version-contract)) |
+| Engine   | Database semantics, capabilities, migration strategy | Lowering plus driver, see [ADR 0007](../adr/0007-engine-version-capability-contracts.md)                                                                        |
+| Version  | Feature availability and behavior changes            | No contract until one dialect supports two versions ([ADR 0007 Decision 3](../adr/0007-engine-version-capability-contracts.md#decision-3--no-version-contract)) |
 | Provider | Deployment and execution restrictions                | Cloudflare D1                                                                                                                                                   |
 | Target   | Effective combination of the above                   | First target combining two concepts                                                                                                                             |
 
@@ -84,7 +84,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 - [x] Identify the rules a second dialect would most likely replace (identifiers and quoting, type names, column definition, constraints, expressions, statement headers). (DIA-01-2: `docs/dialects-audit.md` §3.)
 - [x] Audit the `Dialect` contract, the CLI plugin loading, the `sqlite-driver` boundary, the semantic contract consumed by codegen and the language service's SQLite assumptions. (DIA-01-3: `docs/dialects-audit.md`, section "Integration boundaries".)
 - [x] Measure a baseline: parse and format throughput on the demo schemas and a large synthetic schema, and language-service latency for diagnostics and Outline. (DIA-01-1: `pnpm bench:dialects`, results in `docs/dialects-baseline.md`.)
-- [x] Record an ADR covering the composition mechanism (factories versus alternatives), type propagation, recursion, package boundaries and conformance testing. (DIA-01-4: [ADR 0002](../adr-0002-multi-dialect-grammar-composition.md), including the DIA-02 go/no-go criteria and the roadmap validation.)
+- [x] Record an ADR covering the composition mechanism (factories versus alternatives), type propagation, recursion, package boundaries and conformance testing. (DIA-01-4: [ADR 0002](../adr/0002-multi-dialect-grammar-composition.md), including the DIA-02 go/no-go criteria and the roadmap validation.)
 
 **Acceptance:** the ADR is grounded in source, identifies actual coupling and records reproducible benchmark numbers.
 
@@ -102,7 +102,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-03 — SQLite grammar assembled from factories
 
-**Design:** DIA-03-3 is done. ADR 0002 records the [DIA-03 conversion plan](../adr-0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan): a non-generic `lexicon` hook with a per-assembly lexical record (Decision 7), fixed trivia, quoting and operator tables (Decision 8), statement kinds as a member record (Decision 9), the type-cost rule with the G2 ceiling of 93,789 instantiations and fallbacks F1–F3 (Decision 10), and breaking changes listed in `libs/sqlite/DEVELOPMENT.md` (Decision 11). Each slice's measurements are in `docs/dialects-poc.md`.
+**Design:** DIA-03-3 is done. ADR 0002 records the [DIA-03 conversion plan](../adr/0002-multi-dialect-grammar-composition.md#dia-03-conversion-plan): a non-generic `lexicon` hook with a per-assembly lexical record (Decision 7), fixed trivia, quoting and operator tables (Decision 8), statement kinds as a member record (Decision 9), the type-cost rule with the G2 ceiling of 93,789 instantiations and fallbacks F1–F3 (Decision 10), and breaking changes listed in `libs/sqlite/DEVELOPMENT.md` (Decision 11). Each slice's measurements are in `docs/dialects-poc.md`.
 
 - [x] Assemble the SQLite grammar from factories, with the published codecs as one instance.
   - DIA-03-1: CREATE TABLE AS, INDEX, VIEW and TRIGGER are generic in `Self` and built over each grammar's own expression and queries, [record](../dialects-poc.md#dia-03-schema-statements-over-the-grammars-expression).
@@ -125,7 +125,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-04 — Representative PostgreSQL schema subset
 
-**Design:** DIA-04-1 is done. [ADR 0003](../adr-0003-postgresql-schema-subset.md) records the package layout, the lexical layer, the exact subset, the expression and query scope, the core namespace extension, native tests against PostgreSQL 18.7 (embedded binary), the conformance harness and 11 implementation slices.
+**Design:** DIA-04-1 is done. [ADR 0003](../adr/0003-postgresql-schema-subset.md) records the package layout, the lexical layer, the exact subset, the expression and query scope, the core namespace extension, native tests against PostgreSQL 18.7 (embedded binary), the conformance harness and 11 implementation slices.
 
 - [x] Scaffold `@uncutsql/postgresql` depending only on core and codec. (DIA-04-2.)
 - [x] Parse and format a bounded subset: schemas, CREATE TABLE, common built-in types, column and table constraints, CREATE INDEX, sequences or identity columns, and views if the subset permits. (Lexical layer DIA-04-4, type names DIA-04-5, expressions and `postgresqlGrammar()` DIA-04-6, CREATE SCHEMA and CREATE TABLE DIA-04-7, CREATE INDEX DIA-04-10, queries DIA-04-11, views DIA-04-12. Identity columns replace sequences. Every out-of-scope form is a committed parse error naming it, with fixtures under `tests/fixtures/schema/`.)
@@ -139,7 +139,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-05 — PostgreSQL migration lowering and execution
 
-**Design:** DIA-05-1 is done. [ADR 0004](../adr-0004-postgresql-migrations-and-driver.md) records the plan type and lowering per procedure with explicit derived constraint names, the unsupported-change diagnostics, dependency ordering, the single-transaction envelope, drop guards, the `@uncutsql/postgresql-driver` package, the CLI connection and the native test plan. DIA-05-9-a revised it to add an optional `Dialect.emptyDatabaseSchema`, so the first `generate` has a valid baseline.
+**Design:** DIA-05-1 is done. [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md) records the plan type and lowering per procedure with explicit derived constraint names, the unsupported-change diagnostics, dependency ordering, the single-transaction envelope, drop guards, the `@uncutsql/postgresql-driver` package, the CLI connection and the native test plan. DIA-05-9-a revised it to add an optional `Dialect.emptyDatabaseSchema`, so the first `generate` has a valid baseline.
 
 - [x] Lower core procedures into granular ALTER statements, with explicit diagnostics for unsupported changes. (DIA-05-2 derived names and canonical model; DIA-05-3 plan, lowering of whole objects and the transaction envelope; DIA-05-4 table and column alterations, with casts checked against `pg_cast`; DIA-05-5 constraint, identity and generation changes and drop guards. Every Decision 1 code has an `unsupported/<case>` fixture.)
 - [x] Use transactional DDL. Order operations around dependencies (constraints, indexes, views, sequences). (DIA-05-3, DIA-05-5: every Decision 2 phase has an ordering assertion.)
@@ -151,7 +151,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-06 — PostgreSQL semantic resolution and code generation
 
-**Design:** DIA-06-1 is done. [ADR 0005](../adr-0005-postgresql-semantic-resolution.md) records the type mapping (with `opaque` and a diagnostic for `interval` and arrays), column, key, foreign-key and view facts, the resolver's packaging and the PostgreSQL codegen demo.
+**Design:** DIA-06-1 is done. [ADR 0005](../adr/0005-postgresql-semantic-resolution.md) records the type mapping (with `opaque` and a diagnostic for `interval` and arrays), column, key, foreign-key and view facts, the resolver's packaging and the PostgreSQL codegen demo.
 
 - [x] Resolve PostgreSQL semantic facts into the existing semantic contract. (DIA-06-2 column types; DIA-06-3 columns; DIA-06-4 keys, foreign keys and `resolveSemanticSchema`; DIA-06-5 the `dialect` record. Native probes narrowed ADR 0005's "length check included": type modifiers apply at insert time, so only literal defaults that fit are usable; DIA-06-7 amended the ADR sentence.)
 - [x] Generate Kysely and Effect SQL output for a PostgreSQL demo schema without changing the mapper or generators. (DIA-06-6: `apps/demo/examples/codegen-postgresql/`, PostgreSQL section in `docs/codegen.md`.)
@@ -163,7 +163,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-07 — Engine, version and capability contracts
 
-**Design:** DIA-07-1 is done. [ADR 0007](../adr-0007-engine-version-capability-contracts.md) inventories the differences SQLite and PostgreSQL actually use and adds no core type. `supportsDropGuards` stays a flag. Rebuild versus ALTER, transactional DDL and namespaces stay in lowering and drivers. Version checks stay in drivers. Header comments and the transaction envelope become documented conventions. DIA-12 starts from the existing executor contract, a dialect record composed from SQLite's exports and a rule for the identity string. DIA-07-2 is done: core documents the drop-guard and executor contracts, and the CLI documents its migration header lines and tests the drop-guard prompt and down-unavailable reason. DIA-07-3 is done: the SQLite and PostgreSQL READMEs document their migration script formats, the driver READMEs state the engine version and its enforcement, and driver tests cover the header set.
+**Design:** DIA-07-1 is done. [ADR 0007](../adr/0007-engine-version-capability-contracts.md) inventories the differences SQLite and PostgreSQL actually use and adds no core type. `supportsDropGuards` stays a flag. Rebuild versus ALTER, transactional DDL and namespaces stay in lowering and drivers. Version checks stay in drivers. Header comments and the transaction envelope become documented conventions. DIA-12 starts from the existing executor contract, a dialect record composed from SQLite's exports and a rule for the identity string. DIA-07-2 is done: core documents the drop-guard and executor contracts, and the CLI documents its migration header lines and tests the drop-guard prompt and down-unavailable reason. DIA-07-3 is done: the SQLite and PostgreSQL READMEs document their migration script formats, the driver READMEs state the engine version and its enforcement, and driver tests cover the header set.
 
 - [x] Extract from SQLite and PostgreSQL the capability differences actually used: transactional DDL, rebuild versus ALTER, drop guards, namespaces. (ADR 0007 Decision 1; DIA-07-1)
 - [x] Replace isolated flags such as `supportsDropGuards` with a capability profile if two engines justify it. (Flag kept, no profile: ADR 0007 Decision 2; DIA-07-2)
@@ -175,7 +175,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-08 — Shared components and conformance suite
 
-**Design:** DIA-08-1 is done. [ADR 0008](../adr-0008-shared-components-and-conformance-suite.md) compares every extraction candidate of ADRs 0002–0005. Only the precedence memo (to `@uncutsql/codec`) and the drivers' migration-run validation (to `@uncutsql/core`) are identical; the lexer helpers, guards, warnings, envelopes, history tables, view closures, harnesses and semantic tables stay per package. It also specifies the private `@uncutsql/conformance` package: grammar and model checks run from each dialect, native migrations through each driver's executor, and coexistence from the demo; the ADR lists the boundary-script edges. Implementation follows slices DIA-08-2 to DIA-08-6.
+**Design:** DIA-08-1 is done. [ADR 0008](../adr/0008-shared-components-and-conformance-suite.md) compares every extraction candidate of ADRs 0002–0005. Only the precedence memo (to `@uncutsql/codec`) and the drivers' migration-run validation (to `@uncutsql/core`) are identical; the lexer helpers, guards, warnings, envelopes, history tables, view closures, harnesses and semantic tables stay per package. It also specifies the private `@uncutsql/conformance` package: grammar and model checks run from each dialect, native migrations through each driver's executor, and coexistence from the demo; the ADR lists the boundary-script edges. Implementation follows slices DIA-08-2 to DIA-08-6.
 
 **Progress:**
 
@@ -194,7 +194,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-09 — Language service selects the dialect
 
-**Design:** DIA-09-1 is done. [ADR 0006](../adr-0006-language-service-dialect-selection.md) records the dialect-neutral language-service contract in core, the `languageService` export loaded from the configured dialect with the bundled SQLite default, the PostgreSQL service and its source-map additions, the SQLite migration and its breaking changes, and the test plan with an extension-host folder per dialect. Implementation follows its slices DIA-09-2 to DIA-09-7.
+**Design:** DIA-09-1 is done. [ADR 0006](../adr/0006-language-service-dialect-selection.md) records the dialect-neutral language-service contract in core, the `languageService` export loaded from the configured dialect with the bundled SQLite default, the PostgreSQL service and its source-map additions, the SQLite migration and its breaking changes, and the test plan with an extension-host folder per dialect. Implementation follows its slices DIA-09-2 to DIA-09-7.
 
 **Progress:**
 
@@ -215,7 +215,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 ### DIA-10 — MySQL
 
-**Design:** DIA-10-1 is done. [ADR 0009](../adr-0009-mysql-schema-subset.md) records the MySQL schema subset: the pinned MySQL 8.4 LTS server, the `@uncutsql/mysql` package and its lexical layer, the bounded subset, charsets and collations in existing model fields, databases as namespaces, the native test harness and conformance adoption. Implementation follows its slices DIA-10-2 to DIA-10-11. Lowering, implicit commits, the driver and semantic resolution are left to follow-up ADRs. DIA-10-12 is done: [ADR 0010](../adr-0010-mysql-migrations-and-driver.md) records MySQL lowering with explicit names, per-statement progress and resumption across implicit commits without a core change, `CHECK`-based drop guards, the `dialect` record, the `@uncutsql/mysql-driver` package, the partial-failure tests and 10 implementation slices. DIA-10-13 is done: [ADR 0011](../adr-0011-mysql-semantic-resolution.md) records MySQL semantic resolution into the unchanged vocabulary (type mapping, column facts under the insert-time rule, `AUTO_INCREMENT` and generated-column policies, keys and foreign keys across databases, unsupported views), the MySQL codegen demo with its invariant-9 proofs, native probes and 5 implementation slices.
+**Design:** DIA-10-1 is done. [ADR 0009](../adr/0009-mysql-schema-subset.md) records the MySQL schema subset: the pinned MySQL 8.4 LTS server, the `@uncutsql/mysql` package and its lexical layer, the bounded subset, charsets and collations in existing model fields, databases as namespaces, the native test harness and conformance adoption. Implementation follows its slices DIA-10-2 to DIA-10-11. Lowering, implicit commits, the driver and semantic resolution are left to follow-up ADRs. DIA-10-12 is done: [ADR 0010](../adr/0010-mysql-migrations-and-driver.md) records MySQL lowering with explicit names, per-statement progress and resumption across implicit commits without a core change, `CHECK`-based drop guards, the `dialect` record, the `@uncutsql/mysql-driver` package, the partial-failure tests and 10 implementation slices. DIA-10-13 is done: [ADR 0011](../adr/0011-mysql-semantic-resolution.md) records MySQL semantic resolution into the unchanged vocabulary (type mapping, column facts under the insert-time rule, `AUTO_INCREMENT` and generated-column policies, keys and foreign keys across databases, unsupported views), the MySQL codegen demo with its invariant-9 proofs, native probes and 5 implementation slices.
 
 **Progress:**
 
@@ -228,7 +228,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 - DIA-10-8 is done: `libs/mysql` maps documents to the shared model and back (databases, tables, constraints, indexes, resolved charsets), with model conformance and native model fidelity; it type-checks at 48,345 instantiations ([record](../dialects-poc.md#dia-10-8-model-databases-tables-constraints-and-charsets)).
 - DIA-10-9 is done: `libs/mysql` parses `CREATE [UNIQUE] INDEX` and maps every index form to one `DatabaseIndex`, with MySQL's derived `UNIQUE` names confirmed natively; it type-checks at 49,024 instantiations ([record](../dialects-poc.md#dia-10-9-indexes)).
 - DIA-10-10 is done: `libs/mysql` parses `CREATE VIEW` and its query and maps views across declared databases to the model, with native `VIEW_DEFINITION` equality and model fidelity; it type-checks at 53,077 instantiations ([record](../dialects-poc.md#dia-10-10-views)).
-- DIA-10-11 closes the schema subset of [ADR 0009](../adr-0009-mysql-schema-subset.md): the native suite and greps pass, and no code changed. Lowering with implicit commits, the driver, semantic resolution and the language service need follow-up ADRs ([record](../dialects-poc.md#dia-10-11-closure-of-the-schema-subset)).
+- DIA-10-11 closes the schema subset of [ADR 0009](../adr/0009-mysql-schema-subset.md): the native suite and greps pass, and no code changed. Lowering with implicit commits, the driver, semantic resolution and the language service need follow-up ADRs ([record](../dialects-poc.md#dia-10-11-closure-of-the-schema-subset)).
 - DIA-10-14 is done (ADR 0010 slice 1): `libs/mysql` derives `CHECK`, foreign-key and supporting-index names as the server does, names derived `UNIQUE` keys after foreign-key keys, reports index-name collisions and provides `canonicalDatabaseSchema`; it type-checks at 58,198 instantiations ([record](../dialects-poc.md#dia-10-14-derived-names-supporting-indexes-and-the-canonical-form)).
 - DIA-10-15 is done (ADR 0010 slice 2): `libs/mysql` lowers and encodes database, whole-table and view migrations, which migrate every valid fixture natively; table alterations and renames give a temporary `UnsupportedAlteration`. It type-checks at 61,854 instantiations ([record](../dialects-poc.md#dia-10-15-plan-encoder-and-whole-object-lowering)).
 - DIA-10-16 is done (ADR 0010 slice 3, part 1): `libs/mysql` lowers table renames and column and index alterations, one `ALTER TABLE` per table, natively checked up and down; charset and constraint changes still give `UnsupportedAlteration`. It type-checks at 63,724 instantiations ([record](../dialects-poc.md#dia-10-16-table-renames-column-changes-and-index-changes)).
@@ -261,7 +261,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 **Acceptance:** the MySQL package contains no MariaDB-specific code. Tests run against a pinned MariaDB version.
 
-**Design:** [ADR 0012](../adr-0012-mariadb-target.md) (DIA-11-1):
+**Design:** [ADR 0012](../adr/0012-mariadb-target.md) (DIA-11-1):
 
 - it pins MariaDB 12.3.4 (12.3 LTS) and inventories the divergences from MySQL 8.4 layer by layer;
 - the native harness builds the server from the checksum-pinned official source tarball on darwin-arm64 and uses the official tarball on linux-x64 (MariaDB publishes no macOS binary); Homebrew bottles, then a container, are the fallbacks if slice 1's build measurements are unacceptable;
@@ -301,7 +301,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 **Acceptance:** D1 is a target composed from SQLite plus a provider. Migrations, including a table rebuild, run against a local D1 or produce documented diagnostics.
 
-**Design:** [ADR 0016](../adr-0016-cloudflare-d1-target.md) (DIA-12-1):
+**Design:** [ADR 0016](../adr/0016-cloudflare-d1-target.md) (DIA-12-1):
 
 - It checks D1 against Cloudflare's documentation and a local D1 (Miniflare `4.20260730.0`). D1 refuses `BEGIN`/`COMMIT`, `temp` tables and a firing `INSERT OR ROLLBACK`, and ignores `PRAGMA foreign_keys=OFF`. As a result, SQLite's rebuild of a referenced table deletes or nulls child rows, or fails, even with `defer_foreign_keys`.
 - `@uncutsql/sqlite` gains a flavor-free `sqliteLowering(profile)`. Its D1 profile writes no envelope, uses `main` scratch tables and plain `INSERT` guards, and rebuilds each referenced table together with the tables that reference it. `@uncutsql/d1` (name `"d1"`) composes SQLite's record with that profile and adds limit and reserved-name diagnostics.
@@ -327,7 +327,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 **Acceptance:** the SQLite package is unaware of libSQL. Shared and specific tests pass against native libSQL.
 
-**Design:** [ADR 0017](../adr-0017-libsql-target.md) (DIA-13-1):
+**Design:** [ADR 0017](../adr/0017-libsql-target.md) (DIA-13-1):
 
 - It pins libSQL 0.9.30 (SQLite 3.45.1) through the npm package `libsql` 0.5.29. `RANDOM ROWID`, vector column types and vector indexes are in scope. `ALTER COLUMN` and WASM functions are not yet, and SQLite forms added after 3.45.1, such as digit separators and expression `RAISE` messages, are refused.
 - `@uncutsql/libsql` composes over `sqliteGrammar` through a new flavor-free `tableOptions` hook and the existing expression and constraint hooks, and over new `sqliteModel(profile)` and `sqliteLowering(profile)` factories. `@uncutsql/libsql-driver` runs the `libsql` package through a new `sqliteExecutor(profile)` seam in `libs/sqlite-driver`. A gate keeps both SQLite packages free of `libsql` and `turso`.
@@ -349,7 +349,7 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 
 **Acceptance:** shared conformance suite against native DuckDB. Codegen output covers nested types or produces explicit diagnostics.
 
-**Design:** [ADR 0013](../adr-0013-duckdb-schema-subset.md) (DIA-14-1):
+**Design:** [ADR 0013](../adr/0013-duckdb-schema-subset.md) (DIA-14-1):
 
 - It pins DuckDB 2.0.1 (2.0 LTS), embedded through `@duckdb/node-api` `2.0.1-r.1` and pinned by the lockfile. The harness runs in-process without a container or download, with `UNCUTSQL_DUCKDB=off` to skip it.
 - It defines `@uncutsql/duckdb` (core and codec only) with its own lexical layer, and reuses no PostgreSQL code.
@@ -358,14 +358,14 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 - It lists 16 native probes and 10 implementation slices.
 - It requires follow-up ADRs for lowering and the driver, and for semantic resolution, which adds general `list`/`struct`/`map` kinds to the vocabulary (UNION stays `opaque` with a diagnostic).
 
-[ADR 0014](../adr-0014-duckdb-migrations-and-driver.md) (DIA-14-12) designs migrations and `@uncutsql/duckdb-driver`:
+[ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) (DIA-14-12) designs migrations and `@uncutsql/duckdb-driver`:
 
 - Tables alter in place where DuckDB 2.0.1 allows it; other changes rebuild the table and the tables that reference it, from temporary copies under their final names.
 - Each migration is one transaction, with `error()` drop guards, and `emptyDatabaseSchema` holds only `main`.
 - The driver targets a file path, relies on DuckDB's single-writer file lock and serializes runs per file in its process. It owns `@duckdb/node-api` `2.0.1-r.1`.
 - It lists 16 probes (P17–P32) and 9 implementation slices.
 
-[ADR 0015](../adr-0015-duckdb-semantic-resolution.md) (DIA-14-13) designs semantic resolution and the nested-type vocabulary:
+[ADR 0015](../adr/0015-duckdb-semantic-resolution.md) (DIA-14-13) designs semantic resolution and the nested-type vocabulary:
 
 - Core gains general `list` (optional `length`), `struct` and `map` domains with element nullability, and the TypeScript contract gains `array` and `object` at version 2. Maps render as `{ key, value }` entry arrays, as `@duckdb/node-api` returns them.
 - `UNION` and `INTERVAL` are `opaque` with `duckdb.type.opaque`, `ENUM` and `UUID` are text, and the 128-bit and unsigned integers carry exact bounds. PostgreSQL arrays stay `opaque` for now.
@@ -384,9 +384,9 @@ Dotted arrows mark opportunistic compatibility targets. They are not prerequisit
 - DIA-14-9 is done: `CREATE [UNIQUE] INDEX` with column and parenthesized expression terms parses, formats and maps to `DatabaseIndex` (names unique per schema). P10 confirms that the server alone refuses nested-type keys, and the parser and model accept them. `libs/duckdb` type-checks at 41,391 instantiations ([record](../dialects-poc.md#dia-14-9-indexes)).
 - DIA-14-10 is done: view queries and `CREATE VIEW` parse, format and map to `DatabaseView`, and every out-of-scope query form is a named error. P12 confirms that `duckdb_views().sql` is the same for each fixture and its formatted form. `libs/duckdb` type-checks at 46,025 instantiations ([record](../dialects-poc.md#dia-14-10-views)).
 - DIA-14-11 is done: closure of the schema subset. The greps are clean and the native suite passes; no code changed ([record](../dialects-poc.md#dia-14-11-closure-of-the-schema-subset)).
-- DIA-14-12 is done: [ADR 0014](../adr-0014-duckdb-migrations-and-driver.md) records the lowering and driver design, grounded in native experiments on DuckDB 2.0.1; no code changed.
-- DIA-14-13 is done: [ADR 0015](../adr-0015-duckdb-semantic-resolution.md) records the semantic resolution, nested-type vocabulary and codegen design, grounded in native experiments on DuckDB 2.0.1; no code changed.
-- DIA-14-14 is done: probes P17–P32 for [ADR 0014](../adr-0014-duckdb-migrations-and-driver.md) slice 1 run natively. They corrected facts 1, 9, 10 and 11, and ADR 0014 was revised ([record](../dialects-poc.md#dia-14-14-migration-and-driver-probes)). No milestone item is closed.
+- DIA-14-12 is done: [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) records the lowering and driver design, grounded in native experiments on DuckDB 2.0.1; no code changed.
+- DIA-14-13 is done: [ADR 0015](../adr/0015-duckdb-semantic-resolution.md) records the semantic resolution, nested-type vocabulary and codegen design, grounded in native experiments on DuckDB 2.0.1; no code changed.
+- DIA-14-14 is done: probes P17–P32 for [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) slice 1 run natively. They corrected facts 1, 9, 10 and 11, and ADR 0014 was revised ([record](../dialects-poc.md#dia-14-14-migration-and-driver-probes)). No milestone item is closed.
 - DIA-14-15 is done: `@uncutsql/duckdb` exports `lowerMigration`, `encodeMigration`, `canonicalDatabaseSchema` and `liveDataType`. They lower schemas, tables, indexes and views natively, and altering or renaming a table still fails with `UnsupportedAlteration`. There is no `dialect` record yet. `libs/duckdb` type-checks at 50,879 instantiations ([record](../dialects-poc.md#dia-14-15-migration-plan-encoder-canonical-form-and-whole-object-lowering)).
 - DIA-14-16 is done (ADR 0014 slice 3, part 1): scalar column changes, keys, indexes and table renames are lowered in place, and indexes are restored around heavy changes. They are checked natively with seeded pair cases. Rebuilds and nested type changes still give `UnsupportedAlteration`. `libs/duckdb` type-checks at 52,016 instantiations ([record](../dialects-poc.md#dia-14-16-in-place-alterations-for-scalar-columns-keys-indexes-and-table-renames)).
 - DIA-14-17 is done (ADR 0014 slice 3, part 2, closing slice 3): nested type changes are lowered in place as `SET DATA TYPE` with the warnings of fact 5, and a struct change that keeps no field gives `UnsupportedTypeChange`; data-dependent failures are checked natively to leave the catalog unchanged. `libs/duckdb` type-checks at 52,416 instantiations ([record](../dialects-poc.md#dia-14-17-nested-type-changes-and-unsupportedtypechange)).

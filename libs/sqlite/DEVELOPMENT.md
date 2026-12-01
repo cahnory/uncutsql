@@ -316,7 +316,7 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
-([ADR 0002](../../docs/adr-0002-multi-dialect-grammar-composition.md), Decision 11).
+([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
 
 ### Model and lowering profiles (DIA-13-5, additive)
 
@@ -356,7 +356,7 @@ Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts
 
 The SQLite language service now implements the dialect-neutral `LanguageService`
 contract of `@uncutsql/core`
-([ADR 0006](../../docs/adr-0006-language-service-dialect-selection.md), Decision 4).
+([ADR 0006](../../docs/adr/0006-language-service-dialect-selection.md), Decision 4).
 
 - `@uncutsql/sqlite/language-service` no longer exports `analyzeSchema`,
   `referenceAt`, `definitions`, `SchemaSymbol`, `SchemaDocument` or `Span`. Use
