@@ -97,6 +97,12 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 const valid = filesOf("valid");
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
+// Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.
+const parsesButInvalid = new Set([
+  "rejected/invalid/alter-default-generated.sql",
+  "rejected/invalid/alter-default-identity.sql",
+]);
+
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const postgresqlCorpus: RuleCorpus = {
@@ -106,6 +112,8 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE ONLY s.t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES p (id) ON DELETE CASCADE",
       "alter table t add constraint u unique nulls not distinct (a, b) deferrable",
       "ALTER TABLE t ADD CHECK (a > 0)",
+      "ALTER TABLE ONLY s.t ALTER COLUMN c SET DEFAULT 0",
+      "alter table t alter c set default a = b",
     ],
     rejected: [
       "ALTER TABLE t",
@@ -117,6 +125,8 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD UNIQUE USING INDEX i",
       "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
       "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t ALTER c SET DEFAULT",
+      "ALTER TABLE t ALTER c DROP DEFAULT",
       "CREATE TABLE t ()",
     ],
   },
@@ -341,7 +351,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: [
       "CREATE TABLE a () CREATE TABLE b ()",
       "CREATE VIEW v AS SELECT 1 CREATE VIEW w AS SELECT 2",
-      ...rejected.map(source),
+      ...rejected.filter((file) => !parsesButInvalid.has(file)).map(source),
     ],
   },
   statement: {
@@ -443,8 +453,14 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
   }
   for (const file of rejected) {
     const result = run(Effect.result(rule.decode(source(file))));
-    assert.ok(Result.isFailure(result), `${file} is accepted`);
-    if (file.startsWith("rejected/out-of-scope/")) {
+    // A file that parses can still be invalid for the model (an out-of-line default on an identity column).
+    const modelFailure =
+      Result.isSuccess(result) &&
+      Result.isFailure(
+        Effect.runSync(Effect.result(toDatabaseSchema(result.success as readonly Statement[]))),
+      );
+    assert.ok(Result.isFailure(result) || modelFailure, `${file} is accepted`);
+    if (Result.isFailure(result) && file.startsWith("rejected/out-of-scope/")) {
       assert.match(String(result.failure), /is not supported|are not supported/, file);
     }
   }

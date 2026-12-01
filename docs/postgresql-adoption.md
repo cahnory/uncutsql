@@ -282,3 +282,15 @@ Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (
 - `model: DuplicateConstraintName` (ddl, 1 schema, 1): hoppscotch drops a constraint with a rejected `DROP CONSTRAINT` and adds it again.
 
 Still blocking, owned by the rest of PGA-03: `ALTER TABLE … ALTER COLUMN … SET DEFAULT` (ddl 1 schema, 42; pg_dump 3, 99) and `ALTER SEQUENCE … OWNED BY` (pg_dump 3, 99).
+
+## PGA-03-2 — Out-of-line defaults
+
+`ALTER TABLE [ONLY] [schema.]table ALTER [COLUMN] column SET DEFAULT expression` ([ADR 0018](adr/0018-postgresql-adoption-priorities.md) Decision 3).
+
+- Syntax: action `SetDefault { column, expression, columnKeyword? }`, kept as written (the `COLUMN` word, `ONLY`), so formatting is a fixed point. The expression is the full `a_expr`, not the `b_expr` of an inline `DEFAULT`; subqueries are rejected as `DEFAULT expressions`. Every other `ALTER COLUMN` action stays rejected with the same corpus keys.
+- Model: `toDatabaseSchema` appends a `Default` constraint to the column, in document order, so the model equals the inline form. Diagnostics: `UndeclaredTable`, `AlterTableTargetNotTable`, `UndeclaredColumn`, `DuplicateDefault` (a second default is never an override) and `InvalidColumnDefault` (identity or generated column; PostgreSQL rejects both, confirmed by the `rejected/invalid/alter-default-*.sql` fixtures). `fromDatabaseSchema` writes the inline form and parenthesizes an `a_expr`-only default.
+- Fixture `valid/alter-table-defaults.sql` passes the acceptance oracle and the formatting and model fidelity checks. The two invalid fixtures parse and are rejected by the model, so conformance accepts either rejection.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+`ALTER TABLE … ALTER COLUMN … SET DEFAULT` left the report. The `nextval('s'::regclass)` defaults it carried now block as `regclass` (pg_dump 4 schemas, 167 occurrences) and `model: UndeclaredTable` grows (ddl 348 → 364). `ALTER SEQUENCE … OWNED BY` remains.

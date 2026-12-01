@@ -856,3 +856,59 @@ test("ALTER TABLE diagnostics: undeclared and later-declared targets, views, ind
     ).includes("NameTooLong"),
   );
 });
+
+test("an out-of-line default gives the model of the inline default and round-trips", () => {
+  const out = convert(
+    'CREATE TABLE t (a integer, b text); ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT lower("x"); ALTER TABLE t ALTER a SET DEFAULT 1 + 2',
+  );
+  assert.deepEqual(
+    out,
+    convert('CREATE TABLE t (a integer DEFAULT 1 + 2, b text DEFAULT lower("x"))'),
+  );
+  // The default goes after the constraints the column already has.
+  assert.deepEqual(
+    convert("CREATE TABLE t (a integer NOT NULL); ALTER TABLE t ALTER a SET DEFAULT 1"),
+    convert("CREATE TABLE t (a integer NOT NULL DEFAULT 1)"),
+  );
+  // An a_expr-only default is parenthesized by the inline writer.
+  const wide = convert(
+    "CREATE TABLE t (a boolean); ALTER TABLE t ALTER a SET DEFAULT true AND false",
+  );
+  assert.deepEqual(convert(write(wide)), wide);
+  assert.deepEqual(convert(write(out)), out);
+});
+
+test("ALTER COLUMN SET DEFAULT diagnostics", () => {
+  assert.deepEqual(codes("ALTER TABLE t ALTER a SET DEFAULT 1"), ["UndeclaredTable"]);
+  assert.deepEqual(codes("CREATE TABLE t (a integer); ALTER TABLE t ALTER b SET DEFAULT 1"), [
+    "UndeclaredColumn",
+  ]);
+  assert.deepEqual(
+    codes("CREATE TABLE t (a integer DEFAULT 0); ALTER TABLE t ALTER a SET DEFAULT 1"),
+    ["DuplicateDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); ALTER TABLE t ALTER a SET DEFAULT 1; ALTER TABLE t ALTER a SET DEFAULT 2",
+    ),
+    ["DuplicateDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); ALTER TABLE t ALTER a SET DEFAULT 1",
+    ),
+    ["InvalidColumnDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a) STORED); ALTER TABLE t ALTER b SET DEFAULT 1",
+    ),
+    ["InvalidColumnDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t; ALTER TABLE v ALTER a SET DEFAULT 1",
+    ),
+    ["AlterTableTargetNotTable"],
+  );
+});

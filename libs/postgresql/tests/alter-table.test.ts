@@ -84,6 +84,41 @@ test("ALTER TABLE … ADD CONSTRAINT keeps ONLY, qualification and the constrain
   );
 });
 
+test("ALTER COLUMN … SET DEFAULT keeps ONLY and the COLUMN word, and reads a full expression", () => {
+  const withKeyword = roundTrip(
+    "alter table only public.t alter column c set default 0",
+    "ALTER TABLE ONLY public.t ALTER COLUMN c SET DEFAULT 0",
+  );
+  assert.equal(withKeyword.action._tag, "SetDefault");
+  assert.equal(withKeyword.only, true);
+  assert.equal(withKeyword.action._tag === "SetDefault" && withKeyword.action.columnKeyword, true);
+  const without = roundTrip(
+    "ALTER TABLE t ALTER c SET DEFAULT now()",
+    "ALTER TABLE t ALTER c SET DEFAULT now()",
+  );
+  assert.equal(without.action._tag === "SetDefault" && without.action.columnKeyword, undefined);
+  roundTrip("ALTER TABLE t ALTER c SET DEFAULT a = b", "ALTER TABLE t ALTER c SET DEFAULT a = b");
+  roundTrip(
+    "ALTER TABLE t ALTER c SET DEFAULT a AND b IS NULL",
+    "ALTER TABLE t ALTER c SET DEFAULT a AND b IS NULL",
+  );
+  roundTrip(
+    'ALTER TABLE t ALTER "C" SET DEFAULT 1 NOT IN (2)',
+    'ALTER TABLE t ALTER "C" SET DEFAULT 1 NOT IN (2)',
+  );
+});
+
+test("SET DEFAULT rejects subqueries, a second action and a missing expression", () => {
+  const message = failure(statements, "ALTER TABLE t ALTER c SET DEFAULT (SELECT 1)");
+  assert.ok(message.includes("DEFAULT expressions"), message);
+  unsupported(
+    "ALTER TABLE t ALTER c SET DEFAULT 1, ADD UNIQUE (a)",
+    "multiple ALTER TABLE actions",
+  );
+  unsupported("ALTER TABLE IF EXISTS t ALTER c SET DEFAULT 1", "ALTER TABLE IF EXISTS");
+  failure(statements, "ALTER TABLE t ALTER c SET DEFAULT");
+});
+
 test("a schema document dispatches ALTER TABLE and keeps statement order", () => {
   const source = "CREATE TABLE t (a int);\nALTER TABLE ONLY t ADD PRIMARY KEY (a);";
   const value = run(documents.decode(source));
@@ -109,8 +144,6 @@ test("every other action, form and statement is a committed error that names it"
     ["ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE … DROP CONSTRAINT"],
     ["ALTER TABLE t RENAME COLUMN a TO b", "ALTER TABLE … RENAME COLUMN"],
     ["ALTER TABLE t RENAME TO u", "ALTER TABLE … RENAME TO"],
-    ["ALTER TABLE t ALTER COLUMN a SET DEFAULT 1", "ALTER TABLE … ALTER COLUMN … SET DEFAULT"],
-    ["ALTER TABLE t ALTER a SET DEFAULT 1", "ALTER TABLE … ALTER COLUMN … SET DEFAULT"],
     [
       "ALTER TABLE ONLY s.t ALTER COLUMN a DROP DEFAULT",
       "ALTER TABLE … ALTER COLUMN … DROP DEFAULT",

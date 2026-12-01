@@ -20,6 +20,7 @@ import {
 import type { Reader } from "./create-table/clauses.ts";
 import type { TableConstraint } from "./create-table/types.ts";
 import { encodeError, rejectAt } from "./expression/members.ts";
+import type { Expression } from "./expression/types.ts";
 import { keyword, operator } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
@@ -29,8 +30,16 @@ export interface AlterTableAddConstraint {
   readonly constraint: TableConstraint;
 }
 
+/** `ALTER [COLUMN] column SET DEFAULT expression`; `columnKeyword` is present when `COLUMN` was written. */
+export interface AlterTableSetDefault {
+  readonly _tag: "SetDefault";
+  readonly column: string;
+  readonly columnKeyword?: true;
+  readonly expression: Expression;
+}
+
 /** The `ALTER TABLE` actions the dialect accepts. */
-export type AlterTableStatementAction = AlterTableAddConstraint;
+export type AlterTableStatementAction = AlterTableAddConstraint | AlterTableSetDefault;
 
 /**
  * `ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` (ADR 0018 Decision 3).
@@ -47,6 +56,8 @@ export interface AlterTable {
 /** The codecs ALTER TABLE is built from. */
 export interface AlterTableRules {
   readonly names: PostgresNames;
+  /** The full expression (`a_expr`) of `SET DEFAULT`, without subqueries. */
+  readonly setDefaultExpression: Codec<Expression>;
   /** A table constraint with its optional `CONSTRAINT name`. */
   readonly tableConstraint: Codec<TableConstraint>;
 }
@@ -54,10 +65,13 @@ export interface AlterTableRules {
 const words = {
   add: keyword("ADD"),
   alter: keyword("ALTER"),
+  column: keyword("COLUMN"),
   constraint: keyword("CONSTRAINT"),
+  default: keyword("DEFAULT"),
   ifExists: phrase("IF EXISTS"),
   only: keyword("ONLY"),
   primaryKey: phrase("PRIMARY KEY"),
+  set: keyword("SET"),
   star: operator("*"),
   table: keyword("TABLE"),
   unique: keyword("UNIQUE"),
@@ -140,7 +154,11 @@ const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never,
  * form is a committed error that names it: `IF EXISTS`, `table *`, a second action, an action other
  * than `ADD <constraint>`, `ADD COLUMN`, `USING INDEX` and `NOT VALID`.
  */
-export const alterTableRule = ({ names, tableConstraint }: AlterTableRules): Codec<AlterTable> =>
+export const alterTableRule = ({
+  names,
+  setDefaultExpression,
+  tableConstraint,
+}: AlterTableRules): Codec<AlterTable> =>
   located(
     "AlterTable",
     make<AlterTable>({
@@ -162,11 +180,23 @@ export const alterTableRule = ({ names, tableConstraint }: AlterTableRules): Cod
           const star = state.cursor;
           const hasStar = (yield* take(state, words.star)) !== undefined;
           const [action, next] = yield* tokensAt(state.cursor, 2);
+          let setDefault: { column: string; columnKeyword: boolean } | undefined;
+          if (action === "ALTER") {
+            const probe = reader(state.cursor);
+            yield* take(probe, words.alter);
+            const columnKeyword = (yield* take(probe, words.column)) !== undefined;
+            const column = (yield* take(probe, names.columnId))?.value;
+            const rest = column === undefined ? [] : yield* tokensAt(probe.cursor, 2);
+            if (column !== undefined && rest[0] === "SET" && rest[1] === "DEFAULT") {
+              setDefault = { column, columnKeyword };
+            }
+          }
           if (
-            action !== "ADD" ||
-            next === undefined ||
-            !constraintStarts.includes(next) ||
-            next === "EXCLUDE"
+            setDefault === undefined &&
+            (action !== "ADD" ||
+              next === undefined ||
+              !constraintStarts.includes(next) ||
+              next === "EXCLUDE")
           ) {
             return yield* rejectAction(names, state);
           }
@@ -175,6 +205,29 @@ export const alterTableRule = ({ names, tableConstraint }: AlterTableRules): Cod
           }
           if (hasStar) {
             return yield* rejectAt(star, unsupported("ALTER TABLE … *"));
+          }
+          if (setDefault !== undefined) {
+            yield* take(state, words.alter);
+            yield* take(state, words.column);
+            yield* take(state, names.columnId);
+            yield* take(state, words.set);
+            yield* take(state, words.default);
+            const expression = yield* need(state, setDefaultExpression);
+            if (yield* peek(state, comma)) {
+              return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
+            }
+            return finish(state, {
+              _tag: "AlterTable" as const,
+              action: {
+                _tag: "SetDefault" as const,
+                column: setDefault.column,
+                ...(setDefault.columnKeyword ? { columnKeyword: true as const } : {}),
+                expression,
+              },
+              ...(only ? { only: true as const } : {}),
+              ...(target.schema === undefined ? {} : { schema: target.schema }),
+              table: target.name,
+            });
           }
           yield* take(state, words.add);
           // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
@@ -205,8 +258,14 @@ export const alterTableRule = ({ names, tableConstraint }: AlterTableRules): Cod
       encode: (value) =>
         Effect.gen(function* () {
           const action = value.action;
-          if (typeof action !== "object" || action === null || action._tag !== "AddConstraint") {
-            return yield* encodeError("An ALTER TABLE needs an ADD CONSTRAINT action");
+          if (
+            typeof action !== "object" ||
+            action === null ||
+            (action._tag !== "AddConstraint" && action._tag !== "SetDefault")
+          ) {
+            return yield* encodeError(
+              "An ALTER TABLE needs an ADD CONSTRAINT or SET DEFAULT action",
+            );
           }
           const target = yield* encodeQualifiedName(
             names,
@@ -214,8 +273,14 @@ export const alterTableRule = ({ names, tableConstraint }: AlterTableRules): Cod
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
+          const head = `ALTER TABLE ${value.only === true ? "ONLY " : ""}${target}`;
+          if (action._tag === "SetDefault") {
+            const column = yield* names.columnId.encode(action.column);
+            const text = yield* setDefaultExpression.encode(action.expression);
+            return `${head} ALTER ${action.columnKeyword === true ? "COLUMN " : ""}${column} SET DEFAULT ${text}`;
+          }
           const constraint = yield* tableConstraint.encode(action.constraint);
-          return `ALTER TABLE ${value.only === true ? "ONLY " : ""}${target} ADD ${constraint}`;
+          return `${head} ADD ${constraint}`;
         }),
     }),
   );

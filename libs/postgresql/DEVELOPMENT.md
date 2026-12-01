@@ -210,6 +210,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `toDatabaseSchema` appends the constraint to its table in document order (`UndeclaredTable`,
       `AlterTableTargetNotTable`, `DuplicateConstraintName`); `fromDatabaseSchema`, migrations and
       the driver are unchanged. Native: `ONLY` and no `ONLY` give equal catalogs on a plain table.
+      PGA-03-2 adds the action `SetDefault` (`ALTER [COLUMN] c SET DEFAULT a_expr`), folded into the
+      column as a `Default` constraint (`UndeclaredColumn`, `DuplicateDefault`,
+      `InvalidColumnDefault` for identity and generated columns).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 

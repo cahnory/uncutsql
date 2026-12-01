@@ -155,7 +155,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     predicate: withoutSubqueries(expression, "index predicates"),
   });
   const createView = createViewRule({ names, query });
-  const alterTable = alterTableRule({ names, tableConstraint });
+  const alterTable = alterTableRule({
+    names,
+    setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
+    tableConstraint,
+  });
   const statements = Object.freeze(
     postgresqlStatementMembers({ alterTable, createIndex, createSchema, createTable, createView }),
   );

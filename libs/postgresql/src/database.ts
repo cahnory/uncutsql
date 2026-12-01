@@ -301,11 +301,15 @@ export const toDatabaseSchema = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
-      const model = tableConstraintModel(statement.action.constraint);
+      const action = statement.action;
+      const model =
+        action._tag === "AddConstraint"
+          ? tableConstraintModel(action.constraint)
+          : columnConstraintModel({ _tag: "Default", expression: action.expression });
       for (const name of [
         ...(statement.schema === undefined ? [] : [statement.schema]),
         statement.table,
-        ...constraintNames(model),
+        ...(action._tag === "AddConstraint" ? constraintNames(model) : [action.column]),
       ]) {
         if (nameTooLong(name)) {
           report(
@@ -325,6 +329,44 @@ export const toDatabaseSchema = (
             ? `ALTER TABLE ${label} targets a table that no earlier CREATE TABLE declares`
             : `ALTER TABLE ${label} targets ${other}, not a table`,
         );
+        return;
+      }
+      if (action._tag === "SetDefault") {
+        const columns = table.columns ?? [];
+        const index = columns.findIndex((column) => column.name === action.column);
+        if (index < 0) {
+          report(
+            target,
+            "UndeclaredColumn",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which the table does not declare`,
+            action.column,
+          );
+          return;
+        }
+        const column = columns[index]!;
+        const kinds = (column.constraints ?? []).map((item) => item.kind);
+        const reason = kinds.includes("Default")
+          ? "already has a default"
+          : kinds.includes("Identity")
+            ? "is an identity column, which cannot have a default"
+            : kinds.includes("Generated")
+              ? "is a generated column, which cannot have a default"
+              : undefined;
+        if (reason !== undefined) {
+          report(
+            target,
+            reason === "already has a default" ? "DuplicateDefault" : "InvalidColumnDefault",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which ${reason}`,
+            action.column,
+          );
+          return;
+        }
+        relations.set(key, {
+          ...table,
+          columns: columns.map((item, at) =>
+            at === index ? { ...item, constraints: [...(item.constraints ?? []), model] } : item,
+          ),
+        });
         return;
       }
       const name = model.properties.name;

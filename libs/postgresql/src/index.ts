@@ -60,6 +60,7 @@ export type { OperatorClass } from "./model/operator-classes.ts";
 export type {
   AlterTable,
   AlterTableAddConstraint,
+  AlterTableSetDefault,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";

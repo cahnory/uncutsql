@@ -18,7 +18,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                         | Schemas | Occurrences |
 | ---- | -------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                     | 6       | 348         |
+| 1    | `model: UndeclaredTable`                     | 6       | 364         |
 | 2    | `ALTER TABLE … ADD COLUMN`                   | 5       | 110         |
 | 3    | `CREATE FUNCTION`                            | 5       | 66          |
 | 4    | `DO`                                         | 4       | 115         |
@@ -43,24 +43,23 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 23   | `DROP TRIGGER`                               | 2       | 6           |
 | 24   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` | 2       | 2           |
 | 25   | `ALTER TYPE`                                 | 2       | 2           |
-| 26   | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`   | 1       | 42          |
-| 27   | `user-defined types`                         | 1       | 34          |
-| 28   | `PARTITION BY`                               | 1       | 25          |
-| 29   | `ALTER TABLE … SET`                          | 1       | 14          |
-| 30   | `ALTER SEQUENCE`                             | 1       | 5           |
-| 31   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
-| 32   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
-| 33   | `CONCURRENTLY`                               | 1       | 2           |
-| 34   | `operator class gin_trgm_ops`                | 1       | 2           |
-| 35   | `BEGIN`                                      | 1       | 1           |
-| 36   | `COMMIT`                                     | 1       | 1           |
-| 37   | `CREATE SEQUENCE`                            | 1       | 1           |
-| 38   | `CREATE TABLE`                               | 1       | 1           |
-| 39   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 40   | `DROP FUNCTION`                              | 1       | 1           |
-| 41   | `model: DuplicateConstraintName`             | 1       | 1           |
-| 42   | `model: NameTooLong`                         | 1       | 1           |
-| 43   | `tsvector`                                   | 1       | 1           |
+| 26   | `user-defined types`                         | 1       | 34          |
+| 27   | `PARTITION BY`                               | 1       | 25          |
+| 28   | `ALTER TABLE … SET`                          | 1       | 14          |
+| 29   | `ALTER SEQUENCE`                             | 1       | 5           |
+| 30   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
+| 31   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
+| 32   | `CONCURRENTLY`                               | 1       | 2           |
+| 33   | `operator class gin_trgm_ops`                | 1       | 2           |
+| 34   | `BEGIN`                                      | 1       | 1           |
+| 35   | `COMMIT`                                     | 1       | 1           |
+| 36   | `CREATE SEQUENCE`                            | 1       | 1           |
+| 37   | `CREATE TABLE`                               | 1       | 1           |
+| 38   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
+| 39   | `DROP FUNCTION`                              | 1       | 1           |
+| 40   | `model: DuplicateConstraintName`             | 1       | 1           |
+| 41   | `model: NameTooLong`                         | 1       | 1           |
+| 42   | `tsvector`                                   | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -71,36 +70,35 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 1    | `COMMENT ON`                                  | 5       | 64          |
 | 2    | `CREATE EXTENSION`                            | 5       | 16          |
 | 3    | `model: UndeclaredTable`                      | 4       | 187         |
-| 4    | `CREATE SEQUENCE`                             | 4       | 112         |
-| 5    | `CREATE FUNCTION`                             | 4       | 63          |
-| 6    | `ALTER SEQUENCE … OWNED BY`                   | 3       | 99          |
-| 7    | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`    | 3       | 99          |
+| 4    | `regclass`                                    | 4       | 167         |
+| 5    | `CREATE SEQUENCE`                             | 4       | 112         |
+| 6    | `CREATE FUNCTION`                             | 4       | 63          |
+| 7    | `ALTER SEQUENCE … OWNED BY`                   | 3       | 99          |
 | 8    | `schema-qualified names`                      | 3       | 8           |
 | 9    | `CREATE TRIGGER`                              | 2       | 31          |
 | 10   | `INSERT`                                      | 2       | 2           |
-| 11   | `regclass`                                    | 1       | 68          |
-| 12   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 13   | `regconfig`                                   | 1       | 21          |
-| 14   | `operator class public.gin_trgm_ops`          | 1       | 17          |
-| 15   | `CREATE POLICY`                               | 1       | 12          |
-| 16   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 17   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 18   | `inet`                                        | 1       | 6           |
-| 19   | `CREATE DOMAIN`                               | 1       | 2           |
-| 20   | `CREATE INDEX`                                | 1       | 2           |
-| 21   | `ALTER INDEX`                                 | 1       | 1           |
-| 22   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 23   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 24   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 25   | `CREATE OPERATOR`                             | 1       | 1           |
-| 26   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 27   | `CREATE TABLE`                                | 1       | 1           |
-| 28   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
-| 29   | `FILTER`                                      | 1       | 1           |
-| 30   | `UNLOGGED`                                    | 1       | 1           |
-| 31   | `bit`                                         | 1       | 1           |
-| 32   | `index access method hnsw`                    | 1       | 1           |
-| 33   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 11   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 12   | `regconfig`                                   | 1       | 21          |
+| 13   | `operator class public.gin_trgm_ops`          | 1       | 17          |
+| 14   | `CREATE POLICY`                               | 1       | 12          |
+| 15   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 16   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 17   | `inet`                                        | 1       | 6           |
+| 18   | `CREATE DOMAIN`                               | 1       | 2           |
+| 19   | `CREATE INDEX`                                | 1       | 2           |
+| 20   | `ALTER INDEX`                                 | 1       | 1           |
+| 21   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 22   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 23   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 24   | `CREATE OPERATOR`                             | 1       | 1           |
+| 25   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 26   | `CREATE TABLE`                                | 1       | 1           |
+| 27   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
+| 28   | `FILTER`                                      | 1       | 1           |
+| 29   | `UNLOGGED`                                    | 1       | 1           |
+| 30   | `bit`                                         | 1       | 1           |
+| 31   | `index access method hnsw`                    | 1       | 1           |
+| 32   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -108,7 +106,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 10      | 535         |
+| 1    | `model: UndeclaredTable`                      | 10      | 551         |
 | 2    | `CREATE FUNCTION`                             | 9       | 129         |
 | 3    | `CREATE EXTENSION`                            | 8       | 19          |
 | 4    | `CREATE TRIGGER`                              | 6       | 78          |
@@ -117,7 +115,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 7    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
 | 8    | `COMMENT ON`                                  | 5       | 64          |
 | 9    | `INSERT`                                      | 5       | 22          |
-| 10   | `ALTER TABLE … ALTER COLUMN … SET DEFAULT`    | 4       | 141         |
+| 10   | `regclass`                                    | 4       | 167         |
 | 11   | `DO`                                          | 4       | 115         |
 | 12   | `UPDATE`                                      | 4       | 65          |
 | 13   | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
@@ -139,42 +137,41 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 29   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
 | 30   | `ALTER TYPE`                                  | 2       | 2           |
 | 31   | `CREATE TABLE`                                | 2       | 2           |
-| 32   | `regclass`                                    | 1       | 68          |
-| 33   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 34   | `user-defined types`                          | 1       | 34          |
-| 35   | `PARTITION BY`                                | 1       | 25          |
-| 36   | `regconfig`                                   | 1       | 21          |
-| 37   | `operator class public.gin_trgm_ops`          | 1       | 17          |
-| 38   | `ALTER TABLE … SET`                           | 1       | 14          |
-| 39   | `CREATE POLICY`                               | 1       | 12          |
-| 40   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 41   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 42   | `inet`                                        | 1       | 6           |
-| 43   | `ALTER SEQUENCE`                              | 1       | 5           |
-| 44   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
-| 45   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
-| 46   | `CONCURRENTLY`                                | 1       | 2           |
-| 47   | `CREATE DOMAIN`                               | 1       | 2           |
-| 48   | `CREATE INDEX`                                | 1       | 2           |
-| 49   | `operator class gin_trgm_ops`                 | 1       | 2           |
-| 50   | `ALTER INDEX`                                 | 1       | 1           |
-| 51   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 52   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 53   | `BEGIN`                                       | 1       | 1           |
-| 54   | `COMMIT`                                      | 1       | 1           |
-| 55   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 56   | `CREATE OPERATOR`                             | 1       | 1           |
-| 57   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 58   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 59   | `DROP FUNCTION`                               | 1       | 1           |
-| 60   | `FILTER`                                      | 1       | 1           |
-| 61   | `UNLOGGED`                                    | 1       | 1           |
-| 62   | `bit`                                         | 1       | 1           |
-| 63   | `index access method hnsw`                    | 1       | 1           |
-| 64   | `model: DuplicateConstraintName`              | 1       | 1           |
-| 65   | `model: NameTooLong`                          | 1       | 1           |
-| 66   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
-| 67   | `tsvector`                                    | 1       | 1           |
+| 32   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 33   | `user-defined types`                          | 1       | 34          |
+| 34   | `PARTITION BY`                                | 1       | 25          |
+| 35   | `regconfig`                                   | 1       | 21          |
+| 36   | `operator class public.gin_trgm_ops`          | 1       | 17          |
+| 37   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 38   | `CREATE POLICY`                               | 1       | 12          |
+| 39   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 40   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 41   | `inet`                                        | 1       | 6           |
+| 42   | `ALTER SEQUENCE`                              | 1       | 5           |
+| 43   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
+| 44   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
+| 45   | `CONCURRENTLY`                                | 1       | 2           |
+| 46   | `CREATE DOMAIN`                               | 1       | 2           |
+| 47   | `CREATE INDEX`                                | 1       | 2           |
+| 48   | `operator class gin_trgm_ops`                 | 1       | 2           |
+| 49   | `ALTER INDEX`                                 | 1       | 1           |
+| 50   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 51   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 52   | `BEGIN`                                       | 1       | 1           |
+| 53   | `COMMIT`                                      | 1       | 1           |
+| 54   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 55   | `CREATE OPERATOR`                             | 1       | 1           |
+| 56   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 57   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 58   | `DROP FUNCTION`                               | 1       | 1           |
+| 59   | `FILTER`                                      | 1       | 1           |
+| 60   | `UNLOGGED`                                    | 1       | 1           |
+| 61   | `bit`                                         | 1       | 1           |
+| 62   | `index access method hnsw`                    | 1       | 1           |
+| 63   | `model: DuplicateConstraintName`              | 1       | 1           |
+| 64   | `model: NameTooLong`                          | 1       | 1           |
+| 65   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 66   | `tsvector`                                    | 1       | 1           |
 
 ## Environment forms
 
@@ -201,7 +198,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- |
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 28       | no       | valid on 18.7                                                                                      |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 253      | no       | valid on 18.7                                                                                      |
-| dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 157      | no       | valid on 18.7                                                                                      |
+| dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 115      | no       | valid on 18.7                                                                                      |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 142      | no       | valid on 18.7                                                                                      |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 242      | no       | valid on 18.7                                                                                      |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 364      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |

@@ -29,7 +29,9 @@ To apply those migrations, also install
 - **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
   `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
-  on the table is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
+  on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
+  is accepted the same way: it sets the column default, and a column that already has a default or
+  is an identity or generated column is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
   INDEX` and `NOT VALID` are rejected with a message naming them.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
