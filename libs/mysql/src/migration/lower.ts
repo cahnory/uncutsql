@@ -385,7 +385,7 @@ const createTableSyntax = (
   deferred: ReadonlySet<Constraint>,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
-    const base = yield* tableSyntax(table, declared, rules.model.charsets);
+    const base = yield* tableSyntax(table, declared, rules.model.charsets, rules.model.indexTypes);
     const label = relationLabel(table.identity);
     const elements = base.elements as readonly TableElement[];
     const names = constraintNames(table, rules.derivedNames);
@@ -429,7 +429,7 @@ const createTableSyntax = (
     });
     const support = yield* Effect.forEach(
       supportIndexes(table, rules.model.usableKeyPart),
-      (index) => indexSyntax(label, index),
+      (index) => indexSyntax(label, index, rules.model.indexTypes),
     );
     return {
       ...base,

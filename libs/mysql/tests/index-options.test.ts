@@ -60,3 +60,32 @@ test("planned migrations refuse an added or changed index option", () => {
     Effect.runSync(Effect.flatMap(lower(plain, plain), dialect.encodeMigration)).trim(),
   );
 });
+
+// ADR 0020 Decisions 1 and 2: USING BTREE is kept as written with no model value; MySQL is not a
+// consumer of mysql:using and keeps refusing it.
+
+test("USING BTREE at either position models as no option and formats as written", () => {
+  const typed = model(
+    "CREATE TABLE t (id INT, x INT, PRIMARY KEY USING BTREE (id), KEY t_x (x) USING BTREE)",
+  );
+  assert.deepEqual(typed, model("CREATE TABLE t (id INT, x INT, PRIMARY KEY (id), KEY t_x (x))"));
+  const indexed = model(`${table}; CREATE INDEX t_x USING BTREE ON t (x)`);
+  assert.deepEqual(indexed, plain);
+  for (const source of [
+    "CREATE INDEX t_x USING BTREE ON t (x)",
+    "CREATE INDEX t_x ON t (x) USING BTREE",
+    "CREATE TABLE t (\n  a INT,\n  PRIMARY KEY USING BTREE (a),\n  UNIQUE KEY u USING BTREE (a),\n  INDEX i (a) USING BTREE\n)",
+  ]) {
+    const formatted = Effect.runSync(
+      Effect.flatMap(dialect.parse(source), (ast) => dialect.format(ast)),
+    );
+    assert.equal(formatted.replace(/;\s*$/, "").trim(), source);
+  }
+});
+
+test("fromDatabaseSchema and migrations refuse mysql:using with the PGA-08-2 message", () => {
+  const hashed = withOptions(plain, { "mysql:using": "HASH" });
+  const message = /^Index t_x of t has option mysql:using, which the subset cannot write$/;
+  assert.match(refused(fromDatabaseSchema(hashed)), message);
+  assert.match(refused(lower(plain, hashed)), message);
+});

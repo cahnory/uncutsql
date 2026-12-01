@@ -21,6 +21,7 @@ export { mysqlModelProfile } from "./model/profile.ts";
 export type {
   ColumnTerm,
   ConstraintNameScope,
+  ImpliedIndexType,
   ModelProfile,
   UsableKeyPart,
 } from "./model/profile.ts";
@@ -95,6 +96,8 @@ export type {
 } from "./codecs/create-table/column-attributes.ts";
 export { rejectingMember } from "./codecs/create-table/table-elements.ts";
 export type {
+  IndexTypeRule,
+  MysqlIndexTypes,
   MysqlKeyPartMembers,
   MysqlTableElementMembers,
 } from "./codecs/create-table/table-elements.ts";
@@ -117,6 +120,8 @@ export type {
   ForeignKeyElement,
   GeneratedAttribute,
   IndexElement,
+  IndexType,
+  IndexUsing,
   KeyOrder,
   KeyPart,
   LiteralDefault,

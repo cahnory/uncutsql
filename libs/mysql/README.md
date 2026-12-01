@@ -30,6 +30,9 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
     functional key parts), `FOREIGN KEY … REFERENCES table (columns)` with `ON DELETE` /
     `ON UPDATE` actions, and `CHECK`.
 - **`CREATE [UNIQUE] INDEX name ON table (…)`.**
+- **`USING BTREE`** before or after the key parts of a `PRIMARY KEY`, `UNIQUE`, `INDEX` / `KEY`
+  or `CREATE INDEX`. BTREE is the InnoDB default, so it changes nothing in the model. `USING
+  HASH` is refused: InnoDB in MySQL builds a BTREE index anyway and does not keep the type.
 - **`CREATE VIEW`** with `SELECT` queries: `INNER`, `CROSS`, `LEFT` and `RIGHT` joins, `WHERE`,
   `GROUP BY`, `HAVING`, set operators, `ORDER BY` and `LIMIT`.
 

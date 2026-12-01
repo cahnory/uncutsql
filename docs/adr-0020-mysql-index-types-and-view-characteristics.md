@@ -67,6 +67,14 @@ Each probe ran on a fresh database through the native harness of `libs/mysql/tes
   - `toDatabaseSchema` also gives the `DESC` diagnostic for the case it can see without charsets, a `TEXT`/`BLOB` part without a prefix.
   - `USING BTREE` on such a key fails at apply with error 1071 (I14) and is left to the server.
 - **Introspection.** The driver maps `STATISTICS.INDEX_TYPE` `HASH` to `mysql:using: "HASH"` on MariaDB and `BTREE` to nothing. On MySQL, InnoDB always reports `BTREE` (I1, I2, I4), and a `HASH` there is refused by name as an unsupported `HASH index`. `FULLTEXT` and `SPATIAL` stay refused.
+- **Revision (PGA-08-11-b).** The index slice confirmed the long-unique rule with probes: the
+  limit is 3072 bytes inclusive, `int` counts 4 bytes and `bigint` 8. It also found that a written
+  `UNIQUE … USING HASH` on a key short enough for a BTREE is not kept: MariaDB turns it into a
+  BTREE at the next `ALTER TABLE` of the table, even `ADD COLUMN`, `COMMENT` or `RENAME INDEX`
+  (I11 had probed only a non-unique key). Non-unique HASH keys and server-chosen HASH keys keep
+  their type. `toDatabaseSchema` therefore refuses `UNIQUE … USING HASH` unless the rule implies
+  HASH, which needs declared charsets for a byte count. See
+  [the PGA-08-11-b record](postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types).
 - **Rejected: accepting `USING HASH` on MySQL with no model value.** It silently drops a written form, because the server keeps nothing of it.
 - **Rejected: rejecting `USING HASH` on MariaDB too.** The server keeps it and reports it, so it can be modelled. Rejecting it would also block the introspection of every long unique key, which MariaDB reports as `HASH`.
 

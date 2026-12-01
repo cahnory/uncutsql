@@ -178,3 +178,33 @@ Native (PostgreSQL 18.7):
 - Views: `SQL SECURITY INVOKER` becomes `mysql:sqlSecurity`, and `WITH [CASCADED | LOCAL] CHECK OPTION` becomes `mysql:checkOption`. Defaults are omitted, and both are introspected from `information_schema.VIEWS`. A change drops and recreates the view. `ALGORITHM` and `DEFINER` stay rejected. This supersedes ADR 0009's "server-derived and not modeled" for `SQL SECURITY`.
 - Slices: index types and view characteristics, which are independent of each other. PGA-08 can close once both are done.
 - No coverage change: corpus acceptance stays at 1 of 15.
+
+## PGA-08-11-b — MySQL and MariaDB index types
+
+The index slice of [ADR 0020](adr-0020-mysql-index-types-and-view-characteristics.md) (Decisions 1 to 3). It makes MariaDB the second consumer of `DatabaseIndex.options`.
+
+- Syntax: `USING BTREE | HASH` before or after the key parts of `PRIMARY KEY`, `UNIQUE`, `INDEX`/`KEY` and `CREATE INDEX`. It is kept in the AST (`using: { type, position }`) and formats back where it was written. A second `USING`, `USING RTREE`, a quoted type and `PRIMARY KEY … USING HASH` are refused by name. MySQL also refuses `USING HASH` with `USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)`.
+- Model: `BTREE` has no value. On MariaDB, `HASH` is `mysql:using: "HASH"`, written back after the key parts. MySQL's writer keeps the PGA-08-2 refusal. `DESC` in a key stored as HASH is `UnsupportedIndexOrder`. A HASH index does not cover a foreign key.
+- Migration: a type change is a drop and add in the table's `ALTER TABLE`. A rename-only change stays `RENAME INDEX`, which keeps the type.
+- Driver: `STATISTICS.INDEX_TYPE` `HASH` is `mysql:using` on MariaDB. A HASH primary key is refused by name.
+- Native tests on MySQL 8.4.13 and MariaDB 12.3.4: the `index-types.sql` fixtures of both packages are introspected without drift and migrate through the executor. A MariaDB migration sequence (add HASH, rename, unrelated `ADD COLUMN`, remove HASH) shows no drift after each step.
+
+Probes (MariaDB 12.3.4, `INDEX_TYPE` of a `UNIQUE` key declared without `USING`). They confirm the long-unique hypothesis of ADR 0020 Decision 2, with a limit of 3072 bytes inclusive:
+
+| Key                                                 | Type         |
+| --------------------------------------------------- | ------------ |
+| `varchar(768)` utf8mb4 / `varchar(769)`             | BTREE / HASH |
+| `varchar(1024)` utf8mb3 / `varchar(1025)`           | BTREE / HASH |
+| `varchar(3072)` latin1 / `varchar(3073)`            | BTREE / HASH |
+| `varbinary(3072)` / `varbinary(3073)`               | BTREE / HASH |
+| `(int, varchar(767))` / `(int, varchar(768))`       | BTREE / HASH |
+| `(bigint, varchar(766))` / `(bigint, varchar(767))` | BTREE / HASH |
+| `text` prefix 768 / prefix 769 (utf8mb4)            | BTREE / HASH |
+| `blob`, `tinytext` without prefix                   | HASH         |
+| four `char(255)` + `char(3)` / `char(4)` utf8mb4    | BTREE / HASH |
+
+Narrowing of ADR 0020 Decision 2: on MariaDB, a written short `UNIQUE … USING HASH` (on `int`, or (`int`, `int`)) becomes a BTREE at the next `ALTER TABLE` of its table. This was probed with `ADD COLUMN`, `ADD INDEX`, `RENAME INDEX`, `COMMENT`, `ENGINE=InnoDB` and `ALTER COLUMN … SET DEFAULT`. CREATE INDEX does it too, so in a single CREATE TABLE plus CREATE INDEX file, the earlier short HASH key is already BTREE. Non-unique HASH keys and server-chosen HASH keys keep their type. `toDatabaseSchema` therefore reports `UnsupportedIndexType` for a `UNIQUE … USING HASH` that the long-unique rule does not imply. The byte count needs declared charsets, so a `varchar` key without one is refused. ADR 0020 has a revision note.
+
+Not covered: a non-unique key longer than 3072 bytes is cut to a prefix by MariaDB (note 1071, observed on `KEY k (varchar(1000)) USING HASH`, which reads back as `(a(768))`). This applies to BTREE keys too, and is outside this slice.
+
+Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.

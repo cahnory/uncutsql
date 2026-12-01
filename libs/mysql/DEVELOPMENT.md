@@ -60,7 +60,8 @@ The checklist follows the DIA-10 slices of [ADR 0009](../../docs/adr/0009-mysql-
       and native model fidelity pass.
 - [x] 8. DIA-10-9, indexes: `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`, exported
       as `createIndex`, with `FULLTEXT`, `SPATIAL`, `USING`, index options and
-      `ALGORITHM`/`LOCK` as named errors. Column `UNIQUE`, table-level `UNIQUE`/`INDEX`/`KEY` and
+      `ALGORITHM`/`LOCK` as named errors (`USING` superseded by PGA-08-11-b, see "Index types"
+      below). Column `UNIQUE`, table-level `UNIQUE`/`INDEX`/`KEY` and
       `CREATE INDEX` give one `DatabaseIndex` each, equal for equal declarations. Unnamed `UNIQUE`
       keys are named in declaration order from the declared column spelling, as the server does.
       Unknown target tables, case-only target mismatches, duplicate names and `PRIMARY` as an
@@ -207,6 +208,13 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   committed error at the attribute, and encoding fails with `Expected <text>`. MySQL's list
   holds one rule, `GENERATED ALWAYS AS directly after the type`. The result is copied and
   frozen.
+- `indexTypes: (base: MysqlIndexTypes) => MysqlIndexTypes` (PGA-08-11-b, ADR 0020). Maps
+  `BTREE` and `HASH` to `{ _tag: "Accepted" }` or `{ _tag: "Rejected", message }`. Every
+  `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX` reads it; MySQL's refuses `HASH` with
+  `USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)`, and encoding a
+  refused type fails with the same message. The internal `familyGrammar` (`src/grammar.ts`)
+  accepts both, for the writers shared by the family: `migration/encode.ts` and the read-back of
+  `fromDatabaseSchema`. Which types a target writes is the model profile's `indexTypes`.
 
 Tests: `tests/grammar-hooks.test.ts`. One neutral derivation per hook: a reserved `WIDGET`,
 type names without `json` and with a rejected `gadget`, cast types without `json` and with a
@@ -305,11 +313,13 @@ under a `ModelProfile` (`src/model/profile.ts`, ADR 0012 Decision 4). Each field
 the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabaseSchema` are
 `mysqlModel()`'s, with unchanged signatures. Instances share no state.
 
-| Field                 | Type                                                               | MySQL's value                                                                                                       |
-| --------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `charsets`            | `CharsetTable`: `{ collations, defaults }`                         | `mysqlCharsets`: `collationCharsets` and `defaultCollations` of `model/charsets.ts`                                 |
-| `constraintNameScope` | `ConstraintNameScope`: `{ names(table), scope(identity), within }` | Named `CHECK` and `FOREIGN KEY` constraints (column checks included), scoped per database, `within: "its database"` |
-| `usableKeyPart`       | `UsableKeyPart`: `(term: { column, length?, order? }) => boolean`  | No length and no `order` (`DESC`)                                                                                   |
+| Field                 | Type                                                                 | MySQL's value                                                                                                       |
+| --------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `charsets`            | `CharsetTable`: `{ collations, defaults }`                           | `mysqlCharsets`: `collationCharsets` and `defaultCollations` of `model/charsets.ts`                                 |
+| `constraintNameScope` | `ConstraintNameScope`: `{ names(table), scope(identity), within }`   | Named `CHECK` and `FOREIGN KEY` constraints (column checks included), scoped per database, `within: "its database"` |
+| `usableKeyPart`       | `UsableKeyPart`: `(term: { column, length?, order? }) => boolean`    | No length and no `order` (`DESC`)                                                                                   |
+| `indexTypes`          | `readonly IndexType[]`: the types kept as `mysql:using`              | `[]`                                                                                                                |
+| `impliedIndexType`    | `ImpliedIndexType`: `(index, column(key)) => IndexType \| undefined` | `() => undefined`                                                                                                   |
 
 - **`charsets`.** `collations` maps each collation to its charset and `defaults` each charset
   to its default collation; the key order of `defaults` is the order of messages' charset lists.
@@ -325,6 +335,21 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
   term counts when a key covers a foreign key's generated key. `tableIndexes`, `withIndex`,
   `checkFormDependence` and `supportIndexes` take it; `supportIndexes(table, usable?)` keeps
   MySQL's rule by default, so the lowering is unchanged.
+- **Index types (PGA-08-11-b, ADR 0020).** `using: { type, position }` is on `IndexElement`,
+  `UniqueElement`, `PrimaryKeyElement` and `CreateIndex` exactly when written, and formats back
+  where it was. One `USING` per index; `USING RTREE`, a quoted type and `PRIMARY KEY … USING
+  HASH` are committed errors. `indexModel` writes a type other than `BTREE` as `options:
+  { "mysql:using": type }`; `indexSyntax(table, index, indexTypes)` writes it back after the key
+  parts when `indexTypes` holds it, and otherwise keeps the PGA-08-2 refusal (`has option
+  mysql:using, which the subset cannot write`). `checkIndexTypes` (end of `toDatabaseSchema`)
+  reports `UnsupportedIndexType` for a type the profile does not keep and for `UNIQUE … USING
+  HASH` that `impliedIndexType` does not imply, and `UnsupportedIndexOrder` for `DESC` in a key
+  stored as HASH. An index with `mysql:using` never covers a foreign key (`coveringTerms`), on
+  every profile. `canonicalSchemaOf` adds `impliedIndexType`'s type to an index without one;
+  `alterActions` compares `options ?? {}`, so a type change is a drop and add and a rename-only
+  change stays `RENAME INDEX`. Changed message: "`USING BTREE | HASH` is not supported" is
+  gone; `USING BTREE` parses and `USING HASH` gets the `indexTypes` hook's message. Breaking: `ModelProfile`
+  has the two new fields (`mysqlModel` still takes a partial profile).
 
 Internal signatures: `tableModel` takes the `ModelRules` (the profile with its charset rules
 built); `toDataType`, `optionsPair`, `columnSyntax`, `tableSyntax` and `namespaceStatement` take

@@ -64,6 +64,16 @@ writes a model back as statements. They follow
   that name counts too.
 - **Keys**: a `DESC` key part can serve a foreign key, so no extra key is created for it; a
   prefix key part cannot.
+- **Index types**: `USING BTREE | HASH` is accepted before or after the key parts of `UNIQUE`,
+  `INDEX` / `KEY` and `CREATE INDEX`. `USING HASH` is kept in the model (`mysql:using`), and
+  `fromDatabaseSchema` writes it after the key parts; `USING BTREE` is the default and changes
+  nothing. Refused, with a message: `USING HASH` on a `PRIMARY KEY`; `DESC` in a key stored as
+  HASH, since MariaDB drops it; and `UNIQUE … USING HASH` on a key short enough for a BTREE,
+  since MariaDB turns it into a BTREE at the next `ALTER TABLE` of the table. A unique key with
+  a `TEXT` or `BLOB` part without a prefix, or longer than 3072 bytes, is stored as HASH even
+  without `USING HASH`, and both spellings compare equal. To measure the length, the key's
+  columns need a declared charset (`CHARACTER SET` on the column or the table). A HASH index does
+  not serve a foreign key, so MariaDB adds its own index next to it.
 
 ## Migrations
 
@@ -77,6 +87,9 @@ writes a model back as statements. They follow
   takes its column's name, a table `CHECK` the lowest free `CONSTRAINT_<n>`, a foreign key its
   index name, else a number;
 - a removed `CHECK` is dropped with `DROP CONSTRAINT`;
+- an index whose type changes is dropped and added again in the table's `ALTER TABLE`, and an
+  index that is only renamed keeps its type through `RENAME INDEX`. Adding or removing `USING
+  HASH` on a long unique key, which is HASH either way, also recreates it once;
 - renaming a table keeps every constraint name;
 - each table is dropped with its own `DROP TABLE`;
 - converting a `VIRTUAL` generated column to `STORED` or to a plain column, or the reverse, is

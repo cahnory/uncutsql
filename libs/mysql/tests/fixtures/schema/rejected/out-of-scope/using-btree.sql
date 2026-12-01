@@ -1,1 +1,0 @@
-CREATE TABLE t (a INT, INDEX i USING BTREE (a));

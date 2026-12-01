@@ -17,12 +17,15 @@ import type {
 } from "./codecs/create-table/column-attributes.ts";
 import { createTableRule } from "./codecs/create-table/create-table.ts";
 import {
+  copyIndexTypes,
   keyPartList,
+  mysqlIndexTypes,
   mysqlKeyPartMembers,
   mysqlTableElementMembers,
   tableElementRule,
 } from "./codecs/create-table/table-elements.ts";
 import type {
+  MysqlIndexTypes,
   MysqlKeyPartMembers,
   MysqlTableElementMembers,
 } from "./codecs/create-table/table-elements.ts";
@@ -129,6 +132,11 @@ export interface MysqlGrammarOverrides {
    */
   readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
   /**
+   * The index types of `USING`, read by every PRIMARY KEY, UNIQUE, INDEX and CREATE INDEX: each
+   * accepted or refused with a committed error. `base` is MySQL's (`HASH` refused).
+   */
+  readonly indexTypes?: (base: MysqlIndexTypes) => MysqlIndexTypes;
+  /**
    * The key-part forms (`Column`, `Expression`), read by every PRIMARY KEY, UNIQUE, INDEX and
    * CREATE INDEX. `base` holds the grammar's own members; `rejectingMember` refuses a form.
    */
@@ -224,7 +232,11 @@ export const assembleMysqlGrammar = (
   const baseKeyParts = Object.freeze(mysqlKeyPartMembers(elementLexical));
   const keyPartMembers = Object.freeze({ ...(overrides.keyParts?.(baseKeyParts) ?? baseKeyParts) });
   const keyParts = keyPartList(keyPartMembers, syntax);
-  const tableElements = Object.freeze(mysqlTableElementMembers(elementLexical, keyParts));
+  const baseIndexTypes = copyIndexTypes(mysqlIndexTypes());
+  const indexTypes = copyIndexTypes(overrides.indexTypes?.(baseIndexTypes) ?? baseIndexTypes);
+  const tableElements = Object.freeze(
+    mysqlTableElementMembers(elementLexical, keyParts, indexTypes),
+  );
   const tableElement = tableElementRule(tableElements, columnDefinition, names, syntax);
   const tableOptions = Object.freeze(mysqlTableOptionMembers(syntax));
   const tableOption = tableOptionRule(tableOptions, syntax);
@@ -235,7 +247,7 @@ export const assembleMysqlGrammar = (
     syntax,
   });
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
-  const createIndex = createIndexRule({ keyParts, names, syntax });
+  const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });
@@ -277,6 +289,15 @@ export const mysqlGrammar = (overrides?: MysqlGrammarOverrides): MysqlGrammar =>
 
 /** The default grammar. The published codecs are its fields. */
 export const grammar: MysqlGrammar = mysqlGrammar();
+
+/**
+ * Internal: MySQL's grammar with every index type accepted, so that the writers shared by the
+ * family (migration scripts, the read-back of `fromDatabaseSchema`) can write a derived target's
+ * `USING HASH`. The model profile decides which index types a target may write.
+ */
+export const familyGrammar: MysqlGrammar = mysqlGrammar({
+  indexTypes: (base) => ({ ...base, HASH: { _tag: "Accepted" } }),
+});
 
 /** The MySQL expression of the default grammar. */
 export const expression: Codec<Expression> = grammar.expression;

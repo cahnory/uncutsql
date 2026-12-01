@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
-import { grammar } from "../grammar.ts";
+import { familyGrammar as grammar } from "../grammar.ts";
 import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
 import { mysqlLoweringRules, mysqlScriptHeader } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";

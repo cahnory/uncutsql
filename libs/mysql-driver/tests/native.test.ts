@@ -217,6 +217,23 @@ for (const fixture of schemas) {
   );
 }
 
+native(
+  "USING HASH written to MySQL reads back as the BTREE of the model (ADR 0020, I1)",
+  async () => {
+    // InnoDB builds a BTREE and keeps no type, which is why the grammar refuses USING HASH.
+    const sql =
+      "CREATE TABLE t (a INT, b INT, KEY ka (a) USING HASH, UNIQUE KEY ub USING HASH (b))";
+    const model = modelOf(
+      "CREATE TABLE t (a INT, b INT, KEY ka (a), UNIQUE KEY ub USING BTREE (b))",
+    );
+    await withSchema(sql, async (session) => {
+      const live = await Effect.runPromise(inspectDatabase(session));
+      assert.deepEqual(live.schema, canonicalDatabaseSchema(model, live.defaults));
+      assert.ok(live.schema.tables[0]!.indexes!.every((index) => index.options === undefined));
+    });
+  },
+);
+
 native("live column types cover the closed list, enum quoting included", async () => {
   const sql = String.raw`CREATE TABLE ty (a TINYINT, b TINYINT UNSIGNED, c MEDIUMINT, d BOOL,
     e DECIMAL(12, 4), f FLOAT, g DOUBLE, h DATE, i YEAR, j TIME(2), k TIMESTAMP(6) NULL,

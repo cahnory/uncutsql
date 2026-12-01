@@ -131,25 +131,40 @@ export interface ExpressionKeyPart {
 
 export type KeyPart = ColumnKeyPart | ExpressionKeyPart;
 
-/** `[CONSTRAINT [symbol]] PRIMARY KEY (key_part, …)`. */
+/** The index types of `USING`. */
+export type IndexType = "BTREE" | "HASH";
+
+/**
+ * `USING BTREE | HASH`, kept as written (ADR 0020 Decision 1): `before` the key parts (in CREATE
+ * INDEX, between the name and `ON`) or `after` them, among the index options.
+ */
+export interface IndexUsing {
+  readonly position: "after" | "before";
+  readonly type: IndexType;
+}
+
+/** `[CONSTRAINT [symbol]] PRIMARY KEY [USING …] (key_part, …) [USING …]`. */
 export interface PrimaryKeyElement extends ConstraintSymbol {
   readonly _tag: "PrimaryKey";
   readonly keyParts: readonly KeyPart[];
+  readonly using?: IndexUsing;
 }
 
-/** `[CONSTRAINT [symbol]] UNIQUE [INDEX | KEY] [name] (key_part, …)`. */
+/** `[CONSTRAINT [symbol]] UNIQUE [INDEX | KEY] [name] [USING …] (key_part, …) [USING …]`. */
 export interface UniqueElement extends ConstraintSymbol {
   readonly _tag: "Unique";
   readonly keyParts: readonly KeyPart[];
   /** The index name. */
   readonly name?: string;
+  readonly using?: IndexUsing;
 }
 
-/** `{INDEX | KEY} name (key_part, …)`; the name is required. */
+/** `{INDEX | KEY} name [USING …] (key_part, …) [USING …]`; the name is required. */
 export interface IndexElement {
   readonly _tag: "Index";
   readonly keyParts: readonly KeyPart[];
   readonly name: string;
+  readonly using?: IndexUsing;
 }
 
 export type ReferentialAction = "CASCADE" | "NO ACTION" | "RESTRICT" | "SET NULL";

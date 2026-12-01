@@ -273,6 +273,11 @@ const mysqlColumnDefault: ColumnDefaultReader = ({ columnDefault, extra, typeNam
 export interface MysqlIntrospection {
   /** Reads `COLUMN_DEFAULT` with `EXTRA`. */
   readonly columnDefault: ColumnDefaultReader;
+  /**
+   * The `INDEX_TYPE`s besides `BTREE` that the server keeps (none when absent), read as `mysql:using` on an index
+   * that is not the primary key (ADR 0020 Decision 2). Any other type is refused by name.
+   */
+  readonly indexTypes?: readonly string[];
   /** The model data type of a `COLUMN_TYPE`, or `undefined` for an unsupported type. */
   readonly parseColumnType: (
     columnType: string,
@@ -283,6 +288,8 @@ export interface MysqlIntrospection {
 /** MySQL 8.4's introspection. */
 export const mysqlIntrospection: MysqlIntrospection = Object.freeze({
   columnDefault: mysqlColumnDefault,
+  // InnoDB in MySQL builds every index as BTREE and keeps no other type (ADR 0020, I1).
+  indexTypes: Object.freeze([]),
   parseColumnType,
   queries: mysqlInspectionQueries,
 });
@@ -464,8 +471,16 @@ export const inspectDatabase = (
       }
       const name = text(row["name"]);
       const indexType = text(row["indexType"]).toUpperCase();
-      if (indexType === "FULLTEXT" || indexType === "SPATIAL") {
-        return yield* Effect.fail(unsupported(`${indexType} index`, `${table.label}.${name}`));
+      if (
+        indexType !== "BTREE" &&
+        (name === "PRIMARY" || !(introspection.indexTypes ?? []).includes(indexType))
+      ) {
+        return yield* Effect.fail(
+          unsupported(
+            name === "PRIMARY" ? `${indexType} primary key` : `${indexType} index`,
+            `${table.label}.${name}`,
+          ),
+        );
       }
       if (text(row["visible"]) === "NO") {
         return yield* Effect.fail(unsupported("invisible index", `${table.label}.${name}`));
@@ -488,12 +503,14 @@ export const inspectDatabase = (
           ...order,
         };
       });
+      const indexType = text(rows[0]!["indexType"]).toUpperCase();
       if (name === "PRIMARY") {
         table.constraints.push({ kind: "PrimaryKey", properties: { name, parts: terms } });
       } else {
         table.indexes.push({
           key: foldKey(name),
           name,
+          ...(indexType === "BTREE" ? {} : { options: { "mysql:using": indexType } }),
           terms,
           unique: Number(rows[0]!["nonUnique"]) === 0,
           where: null,

@@ -47,6 +47,6 @@ mariadb://user[:password]@host[:port]/database[?socket=/path/to/mariadbd.sock&ss
   `utf8mb4_uca1400_ai_ci` collation, foreign key checks and a five-second lock wait (when the
   server keeps its one-day default), and checks they took effect.
 - **Unsupported objects are reported.** Triggers, routines, events, sequences, system-versioned
-  and partitioned tables, non-InnoDB tables, `FULLTEXT` and `SPATIAL` indexes, ignored indexes,
-  invisible columns and types outside the supported list stop a run with "Unsupported live schema
-  object …".
+  and partitioned tables, non-InnoDB tables, `FULLTEXT` and `SPATIAL` indexes, `HASH` primary
+  keys, ignored indexes, invisible columns and types outside the supported list stop a run with
+  "Unsupported live schema object …".

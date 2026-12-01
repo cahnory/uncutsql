@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { located, make, parseError } from "@uncutsql/codec";
-import type { Codec, ParseError } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { attempt, encodeError } from "../expression/members.ts";
 import type { MysqlSyntax } from "../syntax.ts";
@@ -29,6 +29,8 @@ import type {
   ExpressionKeyPart,
   ForeignKeyElement,
   IndexElement,
+  IndexType,
+  IndexUsing,
   KeyOrder,
   KeyPart,
   PrimaryKeyElement,
@@ -62,30 +64,132 @@ const elementWords = ({ keyword, phrase }: MysqlSyntax) => ({
   unique: keyword("UNIQUE"),
 });
 
-/** The index forms outside the subset, shared with CREATE INDEX. */
+/** Whether a grammar keeps an index type of `USING`, or refuses it with a committed error. */
+export type IndexTypeRule =
+  | { readonly _tag: "Accepted" }
+  | { readonly _tag: "Rejected"; readonly message: string };
+
+/** The index types of `USING`, each with its rule (ADR 0020 Decisions 1 and 2). */
+export type MysqlIndexTypes = Readonly<Record<IndexType, IndexTypeRule>>;
+
+/** MySQL's `USING HASH`: InnoDB builds a BTREE and keeps no type (ADR 0020 Decision 2). */
+export const hashIndexMessage = unsupported(
+  "USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)",
+);
+
+/** A primary key is not a model index, so it has no index type to keep (ADR 0020 Decision 2). */
+export const hashPrimaryKeyMessage = unsupported(
+  "PRIMARY KEY … USING HASH (the primary key has no index type in the model)",
+);
+
+/** MySQL's index types: `BTREE` accepted, `HASH` refused. */
+export const mysqlIndexTypes = (): MysqlIndexTypes => ({
+  BTREE: { _tag: "Accepted" },
+  HASH: { _tag: "Rejected", message: hashIndexMessage },
+});
+
+/** A frozen copy of an index type record, checked to hold every type. */
+export const copyIndexTypes = (types: MysqlIndexTypes): MysqlIndexTypes =>
+  Object.freeze({ BTREE: { ...types.BTREE }, HASH: { ...types.HASH } });
+
+/** The index forms shared with CREATE INDEX. */
 export interface IndexForms {
-  /** Index options after the key parts. */
+  /**
+   * The key parts and their index options: `(key_part, …)`, then at most one `USING`, after
+   * `before` when one was read there. A second `USING` is a committed error.
+   */
+  readonly decodeKeysWithUsing: (
+    state: Reader,
+    keyParts: Codec<readonly KeyPart[]>,
+    before: IndexUsing | undefined,
+  ) => Effect.Effect<
+    { readonly parts: readonly KeyPart[]; readonly using: IndexUsing | undefined },
+    ParseError
+  >;
+  /** Reads an optional `USING BTREE | HASH` at `position`; a refused type is a committed error. */
+  readonly decodeUsing: (
+    state: Reader,
+    position: IndexUsing["position"],
+  ) => Effect.Effect<IndexUsing | undefined, ParseError>;
+  /** Writes `USING type` at `position` (with a leading space), or nothing. */
+  readonly encodeUsing: (
+    using: IndexUsing | undefined,
+    position: IndexUsing["position"],
+  ) => Effect.Effect<string, EncodeError>;
+  /** Index options after the key parts, other than `USING`. */
   readonly rejectedIndexOptions: readonly RejectedForm[];
-  /** `USING BTREE | HASH` before the key parts. */
-  readonly rejectedIndexType: readonly RejectedForm[];
 }
 
-/** Builds the rejected index forms of a syntax record. */
-export const indexForms = ({ keyword, phrase }: MysqlSyntax): IndexForms => {
-  const rejectedIndexType = [outOfScope(keyword("USING"), "USING BTREE | HASH")];
-  return {
-    rejectedIndexOptions: [
-      ...rejectedIndexType,
-      outOfScope(keyword("KEY_BLOCK_SIZE"), "KEY_BLOCK_SIZE"),
-      outOfScope(phrase("WITH PARSER"), "WITH PARSER"),
-      outOfScope(keyword("COMMENT"), "COMMENT"),
-      outOfScope(keyword("VISIBLE"), "VISIBLE"),
-      outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
-      outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
-      outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
-    ],
-    rejectedIndexType,
+/** Builds the index forms of a syntax record under the grammar's index types. */
+export const indexForms = (
+  { keyword, phrase, rejectAt, rejectForms }: MysqlSyntax,
+  types: MysqlIndexTypes = mysqlIndexTypes(),
+): IndexForms => {
+  const using = keyword("USING");
+  const words: readonly (readonly [Codec<void>, IndexType])[] = [
+    [keyword("BTREE"), "BTREE"],
+    [keyword("HASH"), "HASH"],
+  ];
+  const rejectedTypes: readonly RejectedForm[] = [outOfScope(keyword("RTREE"), "USING RTREE")];
+  const rejectedIndexOptions: readonly RejectedForm[] = [
+    outOfScope(keyword("KEY_BLOCK_SIZE"), "KEY_BLOCK_SIZE"),
+    outOfScope(phrase("WITH PARSER"), "WITH PARSER"),
+    outOfScope(keyword("COMMENT"), "COMMENT"),
+    outOfScope(keyword("VISIBLE"), "VISIBLE"),
+    outOfScope(keyword("INVISIBLE"), "INVISIBLE"),
+    outOfScope(keyword("ENGINE_ATTRIBUTE"), "ENGINE_ATTRIBUTE"),
+    outOfScope(keyword("SECONDARY_ENGINE_ATTRIBUTE"), "SECONDARY_ENGINE_ATTRIBUTE"),
+  ];
+  const decodeUsing = (state: Reader, position: IndexUsing["position"]) =>
+    Effect.gen(function* () {
+      if ((yield* take(state, using)) === undefined) {
+        return undefined;
+      }
+      yield* rejectForms(state, rejectedTypes);
+      for (const [codec, type] of words) {
+        const at = state.cursor;
+        if ((yield* take(state, codec)) !== undefined) {
+          const rule = types[type];
+          return rule._tag === "Rejected" ? yield* rejectAt(at, rule.message) : { position, type };
+        }
+      }
+      return yield* rejectAt(state.cursor, "BTREE or HASH");
+    });
+  const encodeUsing = (value: IndexUsing | undefined, position: IndexUsing["position"]) => {
+    if (value === undefined || value.position !== position) {
+      return value === undefined || value.position === "before" || value.position === "after"
+        ? Effect.succeed("")
+        : encodeError(`Unknown USING position ${String(value.position)}`);
+    }
+    const rule: IndexTypeRule | undefined = Object.hasOwn(types, value.type)
+      ? types[value.type]
+      : undefined;
+    return rule === undefined
+      ? encodeError(`Unknown index type ${String(value.type)}`)
+      : rule._tag === "Rejected"
+        ? encodeError(rule.message)
+        : Effect.succeed(` USING ${value.type}`);
   };
+  const decodeKeysWithUsing = (
+    state: Reader,
+    keyParts: Codec<readonly KeyPart[]>,
+    before: IndexUsing | undefined,
+  ) =>
+    Effect.gen(function* () {
+      const parts = yield* need(state, keyParts);
+      yield* rejectForms(state, rejectedIndexOptions);
+      const at = state.cursor;
+      const after = yield* decodeUsing(state, "after");
+      if (after !== undefined && before !== undefined) {
+        return yield* rejectAt(at, unsupported("a second USING on the same index"));
+      }
+      yield* rejectForms(state, rejectedIndexOptions);
+      if (after !== undefined && (yield* peek(state, using))) {
+        return yield* rejectAt(state.cursor, unsupported("a second USING on the same index"));
+      }
+      return { parts, using: before ?? after };
+    });
+  return { decodeKeysWithUsing, decodeUsing, encodeUsing, rejectedIndexOptions };
 };
 
 /** Elements outside the subset. */
@@ -284,11 +388,13 @@ export const keyPartList = (
 export const mysqlTableElementMembers = (
   lexical: ElementLexical,
   keyParts: Codec<readonly KeyPart[]>,
+  indexTypes: MysqlIndexTypes = mysqlIndexTypes(),
 ): MysqlTableElementMembers => {
   const { expression, names, syntax } = lexical;
-  const { decodeTableName, nameList, openParen, rejectAt, rejectForms } = syntax;
+  const { decodeTableName, keyword, nameList, openParen, rejectAt, rejectForms } = syntax;
   const words = elementWords(syntax);
-  const { rejectedIndexOptions, rejectedIndexType } = indexForms(syntax);
+  const { decodeKeysWithUsing, decodeUsing, encodeUsing } = indexForms(syntax, indexTypes);
+  const using = keyword("USING");
   const enforcement = rejectedEnforcement(syntax);
   const rejectedMatch: readonly RejectedForm[] = [
     outOfScope(words.match, "MATCH (InnoDB ignores it)"),
@@ -299,13 +405,30 @@ export const mysqlTableElementMembers = (
     value === undefined
       ? Effect.succeed("")
       : Effect.map(names.identifier.encode(value), (text) => ` ${text}`);
-  /** `[USING …] (key_part, …) [index options]`, after the name. */
-  const decodeKeys = (state: Reader) =>
+  /**
+   * `[USING …] (key_part, …) [USING …]`, after the name, as `{ keyParts, using? }`. A primary
+   * key refuses `USING HASH`, whose type the model cannot keep.
+   */
+  const decodeKeys = (state: Reader, primary = false) =>
     Effect.gen(function* () {
-      yield* rejectForms(state, rejectedIndexType);
-      const parts = yield* need(state, keyParts);
-      yield* rejectForms(state, rejectedIndexOptions);
-      return parts;
+      const at = state.cursor;
+      const before = yield* decodeUsing(state, "before");
+      const { parts, using: found } = yield* decodeKeysWithUsing(state, keyParts, before);
+      if (primary && found?.type === "HASH") {
+        return yield* rejectAt(at, hashPrimaryKeyMessage);
+      }
+      return { keyParts: parts, ...(found === undefined ? {} : { using: found }) };
+    });
+  /** `[USING …] (key_part, …) [USING …]`, with a leading space. */
+  const encodeKeys = (value: {
+    readonly keyParts: readonly KeyPart[];
+    readonly using?: IndexUsing;
+  }) =>
+    Effect.gen(function* () {
+      const before = yield* encodeUsing(value.using, "before");
+      const parts = yield* keyParts.encode(value.keyParts);
+      const after = yield* encodeUsing(value.using, "after");
+      return `${before} ${parts}${after}`;
     });
   return {
     Check: member(
@@ -381,17 +504,16 @@ export const mysqlTableElementMembers = (
       words.index,
       (state) =>
         Effect.gen(function* () {
-          yield* rejectForms(state, rejectedIndexType);
-          if (yield* peek(state, openParen)) {
+          if ((yield* peek(state, openParen)) || (yield* peek(state, using))) {
             return yield* rejectAt(state.cursor, unsupported("an unnamed INDEX"));
           }
           const name = yield* need(state, names.identifier);
-          return { _tag: "Index" as const, keyParts: yield* decodeKeys(state), name };
+          return { _tag: "Index" as const, ...(yield* decodeKeys(state)), name };
         }),
       (value: IndexElement) =>
         Effect.gen(function* () {
           const name = yield* names.identifier.encode(value.name);
-          return `INDEX ${name} ${yield* keyParts.encode(value.keyParts)}`;
+          return `INDEX ${name}${yield* encodeKeys(value)}`;
         }),
     ),
     PrimaryKey: member(
@@ -399,14 +521,15 @@ export const mysqlTableElementMembers = (
       words.primaryKey,
       (state) =>
         Effect.gen(function* () {
-          yield* rejectForms(state, rejectedIndexType);
           if (yield* peek(state, names.identifier)) {
             return yield* rejectAt(state.cursor, unsupported("an index name after PRIMARY KEY"));
           }
-          return { _tag: "PrimaryKey" as const, keyParts: yield* decodeKeys(state) };
+          return { _tag: "PrimaryKey" as const, ...(yield* decodeKeys(state, true)) };
         }),
       (value: PrimaryKeyElement) =>
-        Effect.map(keyParts.encode(value.keyParts), (text) => `PRIMARY KEY ${text}`),
+        value.using?.type === "HASH"
+          ? encodeError(hashPrimaryKeyMessage)
+          : Effect.map(encodeKeys(value), (text) => `PRIMARY KEY${text}`),
     ),
     Unique: member(
       "UNIQUE",
@@ -414,19 +537,18 @@ export const mysqlTableElementMembers = (
       (state) =>
         Effect.gen(function* () {
           yield* take(state, words.index);
-          yield* rejectForms(state, rejectedIndexType);
           const name = (yield* take(state, names.identifier))?.value;
-          const parts = yield* decodeKeys(state);
+          const keys = yield* decodeKeys(state);
           return {
             _tag: "Unique" as const,
-            keyParts: parts,
+            ...keys,
             ...(name === undefined ? {} : { name }),
           };
         }),
       (value: UniqueElement) =>
         Effect.gen(function* () {
           const name = yield* optionalName(value.name);
-          return `UNIQUE KEY${name} ${yield* keyParts.encode(value.keyParts)}`;
+          return `UNIQUE KEY${name}${yield* encodeKeys(value)}`;
         }),
     ),
   };

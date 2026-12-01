@@ -17,11 +17,11 @@ import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
-import { schema } from "./grammar.ts";
+import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
-import { checkFormDependence, withIndex } from "./model/indexes.ts";
+import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
@@ -373,6 +373,7 @@ const toSchema = (
         (code, message) => report(table.identity, code, message),
         rules.usableKeyPart,
       );
+      checkIndexTypes(table, (code, message) => report(table.identity, code, message), rules);
     }
     const result: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),
@@ -424,7 +425,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   );
 };
 
-const schemaDocument = document(schema, trivia);
+const schemaDocument = document(familyGrammar.schema, trivia);
 
 /**
  * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
@@ -457,7 +458,7 @@ const fromSchema = (
     );
     const declared = new Set(databases.map((item) => item.name));
     const tables = yield* Effect.forEach(model.tables, (table) =>
-      tableSyntax(table, declared, rules.charsets),
+      tableSyntax(table, declared, rules.charsets, rules.indexTypes),
     );
     const views = yield* viewsInDependencyOrder(
       yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared)),

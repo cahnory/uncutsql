@@ -212,6 +212,8 @@ const mysqlCorpus: RuleCorpus = {
     accepted: [
       "CREATE INDEX i ON t (a)",
       "create unique index `U` on db.t (a(10) DESC, (lower(b)) ASC, c)",
+      "CREATE INDEX i USING BTREE ON t (a)",
+      "CREATE UNIQUE INDEX i ON t (a) using btree",
     ],
     rejected: [
       "CREATE INDEX ON t (a)",
@@ -219,7 +221,8 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON a.b.c (x)",
       "CREATE FULLTEXT INDEX f ON t (b)",
       "CREATE SPATIAL INDEX s ON t (g)",
-      "CREATE INDEX i USING BTREE ON t (a)",
+      "CREATE INDEX i USING HASH ON t (a)",
+      "CREATE INDEX i USING BTREE ON t (a) USING BTREE",
       "CREATE INDEX i ON t (a) COMMENT 'x'",
       "CREATE INDEX i ON t (a) ALGORITHM = COPY",
       "CREATE INDEX i ON t (a) LOCK = SHARED",
@@ -393,27 +396,42 @@ const mysqlCorpus: RuleCorpus = {
     ],
   },
   "tableElements.Index": {
-    accepted: ["INDEX i (a)", "KEY k (a(10) DESC, (lower(b)) ASC)"],
+    accepted: [
+      "INDEX i (a)",
+      "KEY k (a(10) DESC, (lower(b)) ASC)",
+      "INDEX i USING BTREE (a)",
+      "INDEX i (a) USING BTREE",
+    ],
     rejected: [
       "INDEX (a)",
       "INDEX i",
-      "INDEX i USING BTREE (a)",
+      "INDEX USING BTREE (a)",
       "INDEX i (a) USING HASH",
+      "INDEX i (a) USING RTREE",
+      "INDEX i (a) USING `BTREE`",
+      "INDEX i USING BTREE (a) USING BTREE",
       "INDEX i (a) COMMENT 'x'",
       "INDEX i (a) INVISIBLE",
     ],
   },
   "tableElements.PrimaryKey": {
-    accepted: ["PRIMARY KEY (a)", "PRIMARY KEY (a, b(4) DESC)"],
+    accepted: ["PRIMARY KEY (a)", "PRIMARY KEY (a, b(4) DESC)", "PRIMARY KEY USING BTREE (a)"],
     rejected: [
       "PRIMARY KEY",
       "PRIMARY KEY ()",
       "PRIMARY KEY pk (a)",
-      "PRIMARY KEY USING BTREE (a)",
+      "PRIMARY KEY USING HASH (a)",
+      "PRIMARY KEY (a) USING HASH",
     ],
   },
   "tableElements.Unique": {
-    accepted: ["UNIQUE (a)", "UNIQUE KEY u (a, b)", "UNIQUE INDEX u ((a + 1))"],
+    accepted: [
+      "UNIQUE (a)",
+      "UNIQUE KEY u (a, b)",
+      "UNIQUE INDEX u ((a + 1))",
+      "UNIQUE USING BTREE (a)",
+      "UNIQUE KEY u (a) USING BTREE",
+    ],
     rejected: ["UNIQUE", "UNIQUE u", "UNIQUE (a) KEY_BLOCK_SIZE = 8", "UNIQUE (a) WITH PARSER p"],
   },
   tableOption: {

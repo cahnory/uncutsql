@@ -464,7 +464,9 @@ const indexDiff = (
   }));
   const desired = physicalTableOf(rules, table.after).indexes;
   const same = (left: DatabaseIndex, right: DatabaseIndex) =>
-    left.unique === right.unique && schemaValueEqual(left.terms, right.terms);
+    left.unique === right.unique &&
+    schemaValueEqual(left.terms, right.terms) &&
+    schemaValueEqual(left.options ?? {}, right.options ?? {});
   const liveNames = new Map(live.map((index) => [foldKey(index.name), index]));
   const desiredNames = new Map(desired.map((index) => [foldKey(index.name), index]));
   const changed = live.filter((index) => {
@@ -789,7 +791,10 @@ export const alterActions = (
       actions.push({ _tag: "RenameIndex", name: from.name, target: to.name });
     }
     for (const index of indexes.adds) {
-      actions.push({ _tag: "AddIndex", element: yield* indexSyntax(label, index) });
+      actions.push({
+        _tag: "AddIndex",
+        element: yield* indexSyntax(label, index, rules.model.indexTypes),
+      });
     }
     // Unchanged supporting indexes of the foreign keys phase 9 adds are rebuilt as explicit
     // indexes: one the server generated for a foreign key would be renamed after the new
@@ -804,7 +809,7 @@ export const alterActions = (
       if (rebuilt.has(name) && !touched.has(name)) {
         actions.push(
           { _tag: "DropIndex", name: index.name },
-          { _tag: "AddIndex", element: yield* indexSyntax(label, index) },
+          { _tag: "AddIndex", element: yield* indexSyntax(label, index, rules.model.indexTypes) },
         );
       }
     }
