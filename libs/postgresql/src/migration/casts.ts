@@ -1,3 +1,4 @@
+import { isEnumDataType } from "../model/data-type.ts";
 import type { DataType, DataTypeName } from "../model/data-type.ts";
 
 /*
@@ -106,6 +107,28 @@ export const sameBase = (before: DataType, after: DataType): boolean =>
 export const involvesExtensionType = (before: DataType, after: DataType): boolean =>
   before.schema !== undefined || after.schema !== undefined;
 
+/** Whether `type` is `text`, `character varying` or `character`, or an array of one. */
+const textLike = (type: DataType): boolean =>
+  type.schema === undefined && ["character", "character varying", "text"].includes(type.name);
+
+/**
+ * How `ALTER COLUMN TYPE` retypes to or from an enum (ADR 0028 Decision 4): `"using"` for an enum
+ * or a text type becoming an enum, which has no cast without `USING`; `"automatic"` for an enum
+ * becoming a text type. `undefined` for any other pair, or another array dimension count.
+ */
+export const enumRetype = (
+  before: DataType,
+  after: DataType,
+): "automatic" | "using" | undefined => {
+  if ((before.dimensions ?? 0) !== (after.dimensions ?? 0)) {
+    return undefined;
+  }
+  if (isEnumDataType(after)) {
+    return isEnumDataType(before) || textLike(before) ? "using" : undefined;
+  }
+  return isEnumDataType(before) && textLike(after) ? "automatic" : undefined;
+};
+
 /** Types whose every value the target type holds exactly, by base name. */
 const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
   bigint: ["numeric"],
@@ -129,6 +152,10 @@ const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
  * narrowing and gets a `TypeConversion` warning (conservative).
  */
 export const lossless = (before: DataType, after: DataType): boolean => {
+  if (isEnumDataType(before) && textLike(after)) {
+    // A length limit may be shorter than a label.
+    return after.modifiers === undefined;
+  }
   if (before.schema !== undefined || after.schema !== undefined) {
     // An extension type's modifier (pgvector's dimension count) rejects values of another one.
     return (

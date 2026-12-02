@@ -128,8 +128,9 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-04-4-a: schema files model enums, external enums and their references; migrations still refuse them; [record](../postgresql-adoption.md#pga-04-4-a--enum-model).
   - PGA-04-4-b: unknown enum literals are refused and `enum_ops` is accepted on enum columns; [record](../postgresql-adoption.md#pga-04-4-b--enum-literals-and-enum_ops).
   - PGA-04-5: the language service declares, outlines, references and renames enum types, within one document; [record](../postgresql-adoption.md#pga-04-5--enum-language-service).
-- [ ] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
+- [x] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
   - PGA-04-6-a: enum types and labels are migrated, and removal and reordering are refused; renames are not carried into dependents yet; [record](../postgresql-adoption.md#pga-04-6-a--enum-migrations).
+  - PGA-04-7: columns are retyped to, from and between enums, which completes the way forward of a removal; [record](../postgresql-adoption.md#pga-04-7--retyping-through-enums).
 - [x] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
   - PGA-04-6-b: such plans are refused (`NewEnumValueUsed`), and enum and value renames are carried into dependents without rebuilds; [record](../postgresql-adoption.md#pga-04-6-b--carried-enum-renames-and-new-values).
 - [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.

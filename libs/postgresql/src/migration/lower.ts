@@ -41,7 +41,7 @@ import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { includeOption, indexSyntax } from "../model/indexes.ts";
+import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
@@ -54,7 +54,7 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, involvesExtensionType, lossless } from "./casts.ts";
+import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
 import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
 import {
   checkName,
@@ -1474,6 +1474,10 @@ export const lowerMigration = (
       const notNullRenames: typeof constraintRenames = [];
       /** Warnings of column alterations, after those of removed and added columns. */
       const alterationWarnings: MigrationWarning[] = [];
+      /** After names of the columns retyped to or from an enum. */
+      const enumRetyped = new Set<string>();
+      /** Before names of the defaults phase 6a drops for such a retype. */
+      const releasedTypeDefaults = new Set<string>();
       for (const pair of pairs) {
         const name = pair.after.name;
         const beforeType = pair.renamed.dataType as unknown as DataType;
@@ -1481,17 +1485,31 @@ export const lowerMigration = (
         const typeChanged = !schemaValueEqual(pair.renamed.dataType, pair.after.dataType);
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
-        if (typeChanged && !castable(beforeType, afterType)) {
+        const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
+        const conversion =
+          typeChanged && involvesEnum ? enumRetype(beforeType, afterType) : undefined;
+        // PostgreSQL refuses `USING` on a generated column, and without it the generation keeps
+        // casts to the old type.
+        const generatedEnum =
+          conversion !== undefined && findKind(pair.renamed, "Generated") !== undefined;
+        if (
+          typeChanged &&
+          (involvesEnum
+            ? conversion === undefined || generatedEnum
+            : !castable(beforeType, afterType))
+        ) {
           const dimensions = [beforeType.dimensions ?? 0, afterType.dimensions ?? 0];
           report(
             "UnsupportedTypeChange",
             dimensions[0] !== dimensions[1]
               ? `Column ${name} of ${label(newId)} changes its array dimension count from ${dimensions[0]} to ${dimensions[1]}; add a new column, copy the data outside uncutsql, then remove the old column`
-              : isEnumDataType(beforeType) || isEnumDataType(afterType)
-                ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported yet for enum types; add a new column, copy the data outside uncutsql, then remove the old column`
-                : involvesExtensionType(beforeType, afterType)
-                  ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                  : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
+              : generatedEnum
+                ? `Column ${name} of ${label(newId)} is generated, so its type cannot change from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new generated column at the end of the table, then remove the old column`
+                : involvesEnum
+                  ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because an enum converts only to or from another enum, text, character varying or character; add a new column, copy the data outside uncutsql, then remove the old column`
+                  : involvesExtensionType(beforeType, afterType)
+                    ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
+                    : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (typeChanged || collationChanged) {
@@ -1518,17 +1536,62 @@ export const lowerMigration = (
             );
           }
           const target = collation ?? (collationChanged && !typeChanged ? "default" : undefined);
+          let using: Expression | undefined;
+          if (conversion === "using") {
+            // `c::text::e`, or `c::text[]::e[]`: no cast leads to an enum from another type.
+            const dimensions = beforeType.dimensions;
+            const through = fromDataType({
+              name: "text",
+              ...(dimensions === undefined ? {} : { dimensions }),
+            });
+            if (Result.isFailure(through)) {
+              return yield* Effect.fail(
+                new EncodeError({ message: `Column ${name}: ${through.failure.message}` }),
+              );
+            }
+            using = {
+              _tag: "CastExpression",
+              expression: {
+                _tag: "CastExpression",
+                expression: { _tag: "ColumnReference", column: name },
+                syntax: "::",
+                type: through.success,
+              },
+              syntax: "::",
+              type: type.success,
+            };
+          }
           types.push(
             on(newId, {
               _tag: "AlterColumnType",
               column: name,
               ...(target === undefined ? {} : { collation: target }),
               type: type.success,
+              ...(using === undefined ? {} : { using }),
             }),
           );
           retyped.set(newKey, (retyped.get(newKey) ?? new Set()).add(name));
           viewSeeds.add(oldKey);
-          if (typeChanged && !lossless(beforeType, afterType)) {
+          if (conversion !== undefined) {
+            enumRetyped.add(name);
+            // PostgreSQL cannot convert the default itself, or keeps its cast to the old type.
+            if (
+              findKind(pair.before, "Default") !== undefined &&
+              !released.has(JSON.stringify([oldKey, pair.before.name])) &&
+              !releasedFunctionDefaults.has(pair.before.name)
+            ) {
+              defaultReleases.push(on(oldId, { _tag: "DropDefault", column: pair.before.name }));
+              releasedTypeDefaults.add(pair.before.name);
+            }
+          }
+          if (conversion === "using") {
+            alterationWarnings.push({
+              code: "TypeConversion",
+              column: name,
+              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
+              table: newId,
+            });
+          } else if (typeChanged && !lossless(beforeType, afterType)) {
             alterationWarnings.push({
               code: "TypeConversion",
               column: name,
@@ -1702,7 +1765,10 @@ export const lowerMigration = (
         const afterDefault = findKind(pair.after, "Default");
         // A released default, or one that calls a dropped function, is set again (ADR 0023
         // Decision 6): `SET DEFAULT` resolves its calls to the functions that exist then.
-        const releasedAny = releasedDefault || releasedFunctionDefaults.has(pair.before.name);
+        const releasedAny =
+          releasedDefault ||
+          releasedFunctionDefaults.has(pair.before.name) ||
+          releasedTypeDefaults.has(pair.before.name);
         if (
           (!schemaValueEqual(unnamed(beforeDefault), unnamed(afterDefault)) ||
             releasedAny ||
@@ -1748,7 +1814,20 @@ export const lowerMigration = (
           item.kind === "Check" &&
           callsTo(item.properties["expression"], rebuildingFunctions).length > 0,
       );
-      const kept = beforeSet.filter((item) => !uses(item) && !rebuiltChecks.includes(item));
+      // ADR 0028 Decision 4: PostgreSQL parses CHECK constraints, index predicates and index
+      // expressions again against the new type, which fails across an enum retype.
+      const readsRetyped = (expression: unknown): boolean =>
+        expressionColumns(expression).some((column) => enumRetyped.has(column));
+      const retypedChecks = beforeSet.filter(
+        (item) =>
+          !uses(item) &&
+          !rebuiltChecks.includes(item) &&
+          item.kind === "Check" &&
+          readsRetyped(item.properties["expression"]),
+      );
+      const kept = beforeSet.filter(
+        (item) => !uses(item) && !rebuiltChecks.includes(item) && !retypedChecks.includes(item),
+      );
       const desired = afterSet.filter((item) => !inline.some((entry) => same(entry, item)));
       const nameOf = (item: Constraint): string => String(item.properties["name"]);
       /** Desired constraint → the kept constraint it continues. */
@@ -1769,7 +1848,12 @@ export const lowerMigration = (
           }
         }
       }
-      const droppedConstraints = [...beforeSet.filter(uses), ...rebuiltChecks, ...unmatched];
+      const droppedConstraints = [
+        ...beforeSet.filter(uses),
+        ...rebuiltChecks,
+        ...retypedChecks,
+        ...unmatched,
+      ];
       const addedConstraints = desired.filter((item) => !matched.has(item));
       /** Kept name (after derived-name renames) → desired name. */
       const renameTo = new Map([...matched].map(([item, entry]) => [nameOf(entry), nameOf(item)]));
@@ -1893,11 +1977,18 @@ export const lowerMigration = (
           dropIndex(index.name);
         }
       }
-      // ADR 0023 Decision 6: an index that calls a recreated, removed or rebuilt function is
-      // dropped and created again from the after model.
+      // An index that calls a recreated, removed or rebuilt function (ADR 0023 Decision 6), or
+      // whose predicate or expression reads a column retyped to or from an enum (ADR 0028
+      // Decision 4), is dropped and created again from the after model. PostgreSQL rebuilds a
+      // plain column term itself.
       for (const index of renamed.indexes ?? []) {
         const calls = callsTo([index.terms, index.where], rebuildingFunctions);
-        if (!calls.length || droppedIndexes.has(index.name)) {
+        const reads =
+          readsRetyped(index.where) ||
+          (index.terms as unknown as readonly { readonly expression: Expression }[]).some(
+            (term) => termColumn(term.expression) === undefined && readsRetyped(term.expression),
+          );
+        if ((!calls.length && !reads) || droppedIndexes.has(index.name)) {
           continue;
         }
         dropIndex(index.name);

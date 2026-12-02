@@ -474,11 +474,25 @@ at once.
 PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
 `UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
 so that the migration creates it, converts the columns through text (rows holding a removed value
-make it fail) and drops the old type; a later migration can rename the new type back. Converting
-columns is not supported yet. For the same reason, a migration that adds a label has no down
-migration.
+make it fail) and drops the old type; a later migration can rename the new type back. For the same
+reason, a migration that adds a label has no down migration.
 
-Not supported yet: changing a column to or from an enum is refused (`UnsupportedTypeChange`).
+**Changing a column to or from an enum.** A column, or an array column with the same number of
+dimensions, can change from one enum to another, from `text`, `varchar` or `char` to an enum, and
+from an enum to one of those. The migration drops and restores what PostgreSQL cannot convert:
+the default, the `CHECK` constraints, index predicates and index expressions that read the column,
+and the views and triggers that depend on it. Restored `CHECK` constraints check every row again.
+
+- **To an enum:** the migration fails, and changes nothing, if a row holds a value that is not a
+  label of the enum. PostgreSQL rewrites the table and its indexes under an `ACCESS EXCLUSIVE`
+  lock, which blocks reads and writes until the migration commits. The script carries a
+  `TypeConversion` warning. An enum that gains a label in the same migration is refused
+  (`NewEnumValueUsed`).
+- **From an enum:** plan for the same lock and rewrite. A length limit (`varchar(n)`, `char(n)`)
+  gets a `TypeConversion` warning, since a label may be longer.
+
+Other changes involving an enum, and changing a generated column to an enum or from one, are
+refused (`UnsupportedTypeChange`). As for any type change, there is no down migration.
 
 ## Editor support
 

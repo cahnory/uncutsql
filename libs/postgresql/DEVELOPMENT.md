@@ -424,6 +424,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
 - [x] 23. Enum object migrations (PGA-04-6-a, ADR 0028 Decision 4): see [Enums](#enums).
 - [x] 24. Carried enum renames and `NewEnumValueUsed` (PGA-04-6-b): see [Enums](#enums).
+- [x] 25. Retyping to, from and between enums (PGA-04-7): see [Enums](#enums). Tests:
+      `tests/enum-retype.test.ts`, `tests/native/migrations.ts`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -474,8 +476,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   constraints under their physical names) in objects that an operation writes: defaults,
   generation expressions, CHECK constraints, indexes, views, trigger `WHEN` and function argument
   defaults. Function bodies are not read.
-- **Not yet.** Retyping to or from an enum is
-  `UnsupportedTypeChange` (PGA-04-7). The semantic resolver reads enums as opaque (PGA-04-10).
+- **Retyping** (`enumRetype`, `migration/casts.ts`), with an unchanged dimension count. Enum or
+  `text`/`character varying`/`character` to an enum: `AlterColumnType` with `using`
+  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning for labels, rewrite and lock.
+  Enum to text-like: no `USING`; a length limit gets the narrowing warning. Both directions drop
+  the default in phase 6a and set it in phase 9, drop in phases 4 and 6 and recreate in 11 and 12
+  the CHECK constraints that read the column and the indexes whose predicate or expression terms
+  read it (PostgreSQL rebuilds plain column terms), and join `retyped` for views, triggers and
+  foreign keys. Every other pair with an enum, and a generated column, is `UnsupportedTypeChange`.
+  A `using` retype to an enum with an `AddValue` is `NewEnumValueUsed`, one per added label.
+- **Not yet.** The semantic resolver reads enums as opaque (PGA-04-10).
   Not planned: a table or view that takes the name of an enum the same migration drops, or an enum
   that takes the name of a relation it drops, fails at apply.
 - **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
@@ -928,6 +938,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-7 (ADR 0028 Decision 4): `AlterColumnType` gains `using`, written as `USING …`.
+  Changed message: `UnsupportedTypeChange` for a pair with an enum no longer says "not supported
+  yet for enum types"; it names the conversions an enum allows.
 - PGA-04-6-b (ADR 0028 Decision 4): `MigrationDiagnosticCode` gains `NewEnumValueUsed`, which
   refuses plans that lowered before and failed at apply.
 - PGA-04-6-a (ADR 0028 Decision 4): the script format gains `CREATE TYPE`, `ALTER TYPE` and

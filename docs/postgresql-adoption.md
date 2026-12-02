@@ -1048,3 +1048,15 @@ Native results, PostgreSQL 18.7:
 - In the transaction that adds a value, PostgreSQL fails with "unsafe use of new value" on a default, a `CHECK`, a partial index, an index expression, a view, a trigger `WHEN` and a function argument default that use it.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-7 — Retyping through enums
+
+The retyping rules of [ADR 0028](adr/0028-postgresql-enums.md) Decision 4: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums).
+
+- The ADR's open hypothesis is false: enum to text keeps the default `'a'::s` without error, and its dependency on `s` blocks `DROP TYPE`. The default is dropped and set again.
+- Enum to text also fails on a `CHECK` or partial index that reads the column ("operator does not exist: text <> s"), so they are rebuilt in both directions.
+- A generated column is refused: PostgreSQL rejects `USING` on it, and text does not cast to an enum without it. Enum to text on a generated column is refused too, rather than leaving casts to the old type in its expression (not probed).
+
+Native results, PostgreSQL 18.7: enum to enum (with a default, an array default, a `CHECK`, a partial index and a view), `text`, `varchar(5)` and `char(1)` to enum, and enum to `text` and `varchar(5)` (with and without dropping the type) each give the catalog of a fresh build and keep the rows. A row that is not a label fails with "invalid input value for enum" and rolls back. A value is removed through a new type and a later rename back, each step equal to a fresh build.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -144,7 +144,11 @@ const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeErr
       case "AlterColumnType": {
         const collation =
           action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
-        return `ALTER COLUMN ${column} TYPE ${yield* grammar.typeName.encode(action.type)}${collation}`;
+        const using =
+          action.using === undefined
+            ? ""
+            : ` USING ${yield* grammar.expression.encode(action.using)}`;
+        return `ALTER COLUMN ${column} TYPE ${yield* grammar.typeName.encode(action.type)}${collation}${using}`;
       }
       case "SetDefault":
         return `ALTER COLUMN ${column} SET DEFAULT ${yield* grammar.expression.encode(action.expression)}`;

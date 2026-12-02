@@ -119,6 +119,8 @@ export type AlterTableAction =
       readonly collation?: string;
       readonly column: string;
       readonly type: TypeName;
+      /** The conversion of the old values, when PostgreSQL has no cast without `USING`. */
+      readonly using?: Expression;
     }
   | {
       readonly _tag: "SetDefault" | "SetExpression";

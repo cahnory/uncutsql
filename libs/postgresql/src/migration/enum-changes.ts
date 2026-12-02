@@ -199,17 +199,37 @@ export const newValueDiagnostics = (
     );
     const model = { ...after, tables };
     const found = new Map<string, MigrationDiagnostic>();
+    const refuse = (
+      value: string,
+      type: { readonly name: string; readonly schema?: string },
+      object: string,
+      table: TableIdentity,
+      column: string | undefined,
+    ) => {
+      const message = `value '${value.replaceAll("'", "''")}' added to ${type.schema}.${type.name} cannot be used in the same migration (${object}): PostgreSQL requires the new value to be committed first. Generate and apply a migration that adds the value, then a second one that uses it`;
+      found.set(message, {
+        code: "NewEnumValueUsed",
+        ...(column === undefined ? {} : { column }),
+        message,
+        table,
+      });
+    };
+    // A column retyped to a grown enum: its rows may hold an added label.
+    for (const operation of operations) {
+      if (operation._tag === "AlterTable" && operation.action._tag === "AlterColumnType") {
+        const { column, type, using } = operation.action;
+        const labels = using === undefined ? undefined : added.get(resolvedTableKey(type));
+        const name = `${operation.table.schema}.${operation.table.name}.${column}`;
+        for (const value of labels ?? []) {
+          refuse(value, type, `type change of ${name}`, operation.table, column);
+        }
+      }
+    }
     mapEnumLiterals(model, (value, type, owner) => {
       if (added.get(resolvedTableKey(type))?.has(value)) {
         const object = writtenObject(owner, model, operations, functions);
         if (object !== undefined) {
-          const message = `value '${value.replaceAll("'", "''")}' added to ${type.schema}.${type.name} cannot be used in the same migration (${object}): PostgreSQL requires the new value to be committed first. Generate and apply a migration that adds the value, then a second one that uses it`;
-          found.set(message, {
-            code: "NewEnumValueUsed",
-            ...(owner.column === undefined ? {} : { column: owner.column }),
-            message,
-            table: owner.identity,
-          });
+          refuse(value, type, object, owner.identity, owner.column);
         }
       }
       return value;
