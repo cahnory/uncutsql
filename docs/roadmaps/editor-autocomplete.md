@@ -56,17 +56,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### EA-01 — Completion contract ADR
 
 - [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) that extends [ADR 0006](../adr/0006-language-service-dialect-selection.md) and [ADR 0018](../adr/0018-language-service-rename.md) with the completion contract. It decides:
-  - the service entry point, for example an optional `complete(source, offset)`, and its result: the span the completion replaces (the prefix already typed), whether a table or a column is expected, and for a column the opaque key of the table whose columns apply;
-  - how the extension filters declarations by kind, for example an optional `kind` on `SchemaDeclaration`, since PostgreSQL function declarations now share the list;
-  - who produces the inserted text: quoting a name that needs it, and qualifying a table whose namespace is not the default one for the site (PostgreSQL schemas, external tables);
-  - how the service reads a statement that does not parse yet: probing (a placeholder identifier at the cursor, then closing the statement and its parentheses, then the existing analysis) or another method, with the reasons;
-  - how each dialect finds the statement around the cursor without parsing the whole document, and the latency budget of invariant 5;
-  - the sites per dialect, checked against the current SQLite and PostgreSQL services;
-  - the extension's trigger characters and what a candidate shows (kind, declaring file).
-
-  Done: [ADR 0025](../adr/0025-language-service-completion.md) decides `complete(source, offset)`, declaration `kind`/`text`/`qualifiedText`, probing with per-dialect tails, the site table, a 30 ms median budget and stale analyses for completion.
-
-Probe findings (2026-12-02, on the services as of `c361c83`): replacing the typed prefix with a placeholder identifier and appending one of `)`, `));`, `);` or `;` makes the statement parse, and the placeholder comes back with the expected key, for these sites: `REFERENCES ▮` and `REFERENCES t (▮` (both dialects, PostgreSQL `app.▮` included), table `PRIMARY KEY`/`UNIQUE` lists, `CREATE INDEX … ON t (▮`, and PostgreSQL `ALTER TABLE … REFERENCES ▮`. Closers are not enough where the grammar requires more after the cursor: `FOREIGN KEY (▮` (needs `) REFERENCES …`), `CREATE INDEX … ON ▮` (needs a column list), `ALTER TABLE [ONLY] ▮` (needs an action), `ALTER TABLE t ADD FOREIGN KEY (▮` and `ALTER COLUMN ▮` (need the rest of the action). The ADR must cover these, for example with per-dialect completion tails, or exclude them. The placeholder's key is the table key plus the placeholder name, folded by the dialect, so the service, not the extension, derives the table whose columns apply.
+  - Done: [ADR 0025](../adr/0025-language-service-completion.md) decides `complete(source, offset)`, declaration `kind`/`text`/`qualifiedText`, probing with per-dialect tails, the site table, a 30 ms median budget and stale analyses for completion.
 
 **Acceptance:** the ADR is accepted, the slices of EA-02 to EA-05 match its decisions, and the roadmap links it.
 
