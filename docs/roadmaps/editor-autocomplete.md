@@ -63,7 +63,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### EA-02 — Contract types and pure helpers
 
 - [x] Add to `libs/core/src/language-service.ts` the types of [ADR 0025](../adr/0025-language-service-completion.md) Decisions 1 and 2 (`SchemaCompletionKind`, `SchemaCompletion`, `SchemaCandidate`, `kind`/`text`/`qualifiedText` on `SchemaDeclaration`, optional `LanguageService.complete`) and the pure helper `completionCandidates`. Keys and scopes are compared exactly.
-  - Done: types and `completionCandidates` in core, with unit tests; the contract is in [core DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md#completion-contract).
+  - Done: types and tested `completionCandidates` in core; contract in [core DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md#completion-contract).
 
 **Acceptance:** unit tests in core cover table candidates by `scope`, qualified candidates under `qualify`, column candidates scoped by table key, declarations without `kind` or `text`, PostgreSQL-style function declarations, and duplicate keys across analyses (first analysis wins). Services that set nothing behave as before.
 
