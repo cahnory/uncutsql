@@ -193,7 +193,12 @@ test("the fixture directories are not empty", () => {
   assert.ok(valid.length >= 5 && invalid.length >= 5 && outOfScope.length >= 5);
 });
 
-for (const file of [...valid, ...outOfScope]) {
+// `DECLARE EXTERNAL` (ADR 0024) is UncutSQL syntax: PostgreSQL rejects it instead of creating.
+const uncutsqlOnly = outOfScope.filter((file) =>
+  file.startsWith("rejected/out-of-scope/external-"),
+);
+
+for (const file of [...valid, ...outOfScope.filter((item) => !uncutsqlOnly.includes(item))]) {
   native(`PostgreSQL accepts ${file}`, async () => {
     await server.withDatabase(async (client) => {
       await client.query(source(file));
@@ -201,7 +206,7 @@ for (const file of [...valid, ...outOfScope]) {
   });
 }
 
-for (const file of invalid) {
+for (const file of [...invalid, ...uncutsqlOnly]) {
   native(`PostgreSQL rejects ${file}`, async () => {
     await server.withDatabase(async (client) => {
       await assert.rejects(client.query(source(file)), pg.DatabaseError);

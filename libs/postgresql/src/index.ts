@@ -9,6 +9,8 @@ export {
   createSequence,
   createTable,
   createView,
+  declareExternalFunction,
+  declareExternalTable,
   expression,
   grammar,
   postgresqlGrammar,
@@ -89,6 +91,14 @@ export type {
   SequenceOwnerName,
 } from "./codecs/create-sequence.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type {
+  DeclareExternalFunction,
+  DeclareExternalTable,
+  ExternalColumn,
+  ExternalFunctionArgument,
+  ExternalKey,
+  ExternalTableElement,
+} from "./codecs/declare-external.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
 export type { PostgresqlTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";

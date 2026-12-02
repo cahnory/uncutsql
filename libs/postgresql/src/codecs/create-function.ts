@@ -189,7 +189,7 @@ type Position = "argument" | "result" | "setof";
  * `SETOF`; pseudo-types are rejected by name. An unknown word is an uncommitted failure, so the
  * caller decides: it is a row or user type, or the name before the type of an argument.
  */
-const functionType = (base: Codec<TypeName>, position: Position): Codec<FunctionType> =>
+export const functionType = (base: Codec<TypeName>, position: Position): Codec<FunctionType> =>
   make<FunctionType>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -218,7 +218,7 @@ const functionType = (base: Codec<TypeName>, position: Position): Codec<Function
   });
 
 /** The row or user type the grammar leaves to a later decision. */
-const rejectUserType = (state: Reader): Effect.Effect<never, ParseError> =>
+export const rejectUserType = (state: Reader): Effect.Effect<never, ParseError> =>
   Effect.gen(function* () {
     const at = yield* tokenStart(state.cursor);
     return yield* Effect.fail(
@@ -230,6 +230,28 @@ const rejectUserType = (state: Reader): Effect.Effect<never, ParseError> =>
         true,
       ),
     );
+  });
+
+/**
+ * `[name] type` of an argument. `name type` is tried first, then the type alone:
+ * `double precision` is not a name and a type.
+ */
+export const readArgument = (
+  state: Reader,
+  names: PostgresNames,
+  argumentType: Codec<FunctionType>,
+): Effect.Effect<{ readonly name?: string; readonly type: TypeName }, ParseError> =>
+  Effect.gen(function* () {
+    const probe: Reader = { cursor: state.cursor, nodes: [] };
+    const argumentName = yield* take(probe, names.columnId);
+    const namedType = argumentName === undefined ? undefined : yield* take(probe, argumentType);
+    if (argumentName !== undefined && namedType !== undefined) {
+      state.cursor = probe.cursor;
+      state.nodes.push(...probe.nodes);
+      return { name: argumentName.value, type: namedType.value as TypeName };
+    }
+    const found = yield* take(state, argumentType);
+    return found === undefined ? yield* rejectUserType(state) : { type: found.value as TypeName };
   });
 
 const isOutput = (argument: FunctionArgument): boolean =>
@@ -287,23 +309,7 @@ export const createFunctionRule = ({
       if (mode !== undefined && (yield* peek(state, words.variadic))) {
         return yield* rejectAt(state.cursor, notYet("VARIADIC arguments"));
       }
-      // `name type` first, then the type alone: `double precision` is not a name and a type.
-      const probe: Reader = { cursor: state.cursor, nodes: [] };
-      const argumentName = yield* take(probe, names.columnId);
-      const namedType =
-        argumentName === undefined
-          ? undefined
-          : yield* take(probe, argumentType as Codec<TypeName>);
-      let name: string | undefined;
-      let type: TypeName;
-      if (argumentName !== undefined && namedType !== undefined) {
-        state.cursor = probe.cursor;
-        state.nodes.push(...probe.nodes);
-        name = argumentName.value;
-        type = namedType.value;
-      } else {
-        type = (yield* required(state, argumentType)) as TypeName;
-      }
+      const { name, type } = yield* readArgument(state, names, argumentType);
       let defaultValue: FunctionArgument["default"];
       const written =
         (yield* take(state, words.default)) !== undefined

@@ -32,6 +32,11 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import {
+  declareExternalFunctionRule,
+  declareExternalTableRule,
+} from "./codecs/declare-external.ts";
+import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -80,6 +85,10 @@ export interface PostgresqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
+  readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
@@ -178,6 +187,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
   });
   const alterSequence = alterSequenceRule(names);
+  const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
+  const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterSequence,
@@ -188,6 +199,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSequence,
       createTable,
       createView,
+      declareExternalFunction,
+      declareExternalTable,
     }),
   );
   const statement = statementRule(statements);
@@ -203,6 +216,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSequence,
     createTable,
     createView,
+    declareExternalFunction,
+    declareExternalTable,
     defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -268,3 +283,10 @@ export const tableConstraint: Codec<TableConstraint> = grammar.tableConstraint;
 
 /** A type name of the default grammar, as `CREATE TABLE` writes it. */
 export const typeName: Codec<TypeName> = grammar.typeName;
+
+/** `DECLARE EXTERNAL FUNCTION` of the default grammar. */
+export const declareExternalFunction: Codec<DeclareExternalFunction> =
+  grammar.declareExternalFunction;
+
+/** `DECLARE EXTERNAL TABLE` of the default grammar. */
+export const declareExternalTable: Codec<DeclareExternalTable> = grammar.declareExternalTable;

@@ -29,6 +29,8 @@ import type {
   CreateSequence,
   CreateTable,
   CreateView,
+  DeclareExternalFunction,
+  DeclareExternalTable,
   Expression,
   ExpressionColumn,
   FromItem,
@@ -85,6 +87,8 @@ assertType<
     | CreateSequence
     | CreateTable
     | CreateView
+    | DeclareExternalFunction
+    | DeclareExternalTable
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

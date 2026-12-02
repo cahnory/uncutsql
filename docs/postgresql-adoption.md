@@ -564,3 +564,10 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - `generate`, `diff <schema>` and `codegen` report `UnmanagedSchema` and `ManagedSchemaNotCreated` ([CLI notes](../libs/cli/DEVELOPMENT.md#managed-schemas)).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-4 — DECLARE EXTERNAL syntax
+
+- PostgreSQL parses and formats `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION` (ADR 0024 Decision 2) and rejects the excluded clauses and kinds by name ([notes](../libs/postgresql/DEVELOPMENT.md#external-declarations)).
+- `toDatabaseSchema` refuses each declaration with `UnsupportedExternal` until PGA-02-5.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -360,6 +360,20 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
+## External declarations
+
+`codecs/declare-external.ts` reads `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION`
+([ADR 0024, Decision 2](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md)) into
+`DeclareExternalTable` and `DeclareExternalFunction`, dispatched by the `DECLARE_TABLE` and
+`DECLARE_FUNCTION` statement members. The AST keeps column or table key spelling, argument names
+and the written volatility. Clauses and kinds outside the decision are committed errors
+(`… in an external declaration is not supported yet`, `DECLARE EXTERNAL VIEW is not supported yet`);
+argument modes (including `IN`), type modifiers on function types and `record` results are among
+them. There is no model yet: `toDatabaseSchema` reports `UnsupportedExternal` for each
+declaration (and `NameTooLong`), and the language service ignores them. Fixtures
+`rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
+to reject them.
+
 ## Language service
 
 `languageService` (from `@uncutsql/postgresql` and `@uncutsql/postgresql/language-service`)
@@ -465,6 +479,8 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-02-4: the `Statement` union gains `DeclareExternalTable` and `DeclareExternalFunction`, and
+  `PostgresqlStatementMembers` gains `DECLARE_TABLE` and `DECLARE_FUNCTION`.
 - PGA-02-2 (ADR 0024 Decision 3): `MigrationDiagnosticCode` gains `UnsupportedExternal`. Until
   PGA-02-5, a JSON-restored model with `externals` is refused by name in `fromDatabaseSchema` and
   in lowering of either model.
@@ -539,7 +555,8 @@ against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0
 
 - the server reports `server_version_num = 180007` (the first test);
 - every `tests/fixtures/schema/valid/*.sql` and `rejected/out-of-scope/*.sql` executes on a fresh
-  database, and every `rejected/invalid/*.sql` is rejected by PostgreSQL;
+  database, and every `rejected/invalid/*.sql` and `rejected/out-of-scope/external-*.sql`
+  (UncutSQL-only syntax) is rejected by PostgreSQL;
 - every valid fixture and its formatted form give equal catalog snapshots
   (`tests/native/catalog.ts`).
 

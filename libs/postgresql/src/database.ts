@@ -32,6 +32,7 @@ import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -594,6 +595,31 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const declareExternal = (statement: DeclareExternalFunction | DeclareExternalTable) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const kind = statement._tag === "DeclareExternalTable" ? "table" : "function";
+      const label = `external ${kind} ${identity.schema}.${identity.name}`;
+      const written =
+        statement._tag === "DeclareExternalFunction"
+          ? statement.arguments.map((argument) => argument.name)
+          : statement.elements.flatMap((element) =>
+              element._tag === "Column" ? [element.name] : element.columns,
+            );
+      for (const name of new Set([statement.schema, statement.name, ...written])) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      report(
+        identity,
+        "UnsupportedExternal",
+        `The declaration of ${label} is not supported yet; remove it`,
+      );
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const { serials, table } = tableModel(
@@ -947,6 +973,10 @@ export const toDatabaseSchema = (
           break;
         case "CreateView":
           createView(statement);
+          break;
+        case "DeclareExternalFunction":
+        case "DeclareExternalTable":
+          declareExternal(statement);
           break;
       }
     }

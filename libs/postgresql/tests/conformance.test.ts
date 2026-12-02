@@ -104,6 +104,7 @@ const parsesButInvalid = new Set([
   "rejected/invalid/alter-sequence-undeclared.sql",
   "rejected/invalid/alter-sequence-owner-schema.sql",
   "rejected/out-of-scope/alter-sequence-duplicate-owner.sql",
+  "rejected/out-of-scope/external-declaration.sql",
   "rejected/invalid/sequence-increment-zero.sql",
   "rejected/invalid/sequence-as-type.sql",
   "rejected/invalid/sequence-min-max.sql",
@@ -382,6 +383,30 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalFunction: {
+    accepted: [
+      "DECLARE EXTERNAL FUNCTION f() RETURNS void",
+      "declare external function s.f(a int, text[]) returns setof uuid stable",
+    ],
+    rejected: [
+      "DECLARE EXTERNAL FUNCTION f()",
+      "DECLARE EXTERNAL FUNCTION f(a int DEFAULT 1) RETURNS int",
+      "DECLARE EXTERNAL FUNCTION f() RETURNS int LANGUAGE sql",
+      "DECLARE EXTERNAL TABLE t ()",
+    ],
+  },
+  declareExternalTable: {
+    accepted: [
+      "DECLARE EXTERNAL TABLE t ()",
+      "declare external table s.t (a int not null primary key, b text unique, unique (a, b))",
+    ],
+    rejected: [
+      "DECLARE EXTERNAL TABLE t",
+      "DECLARE EXTERNAL TABLE t (a int NULL)",
+      "DECLARE EXTERNAL TABLE t (CHECK (true))",
+      "CREATE TABLE t ()",
+    ],
+  },
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
@@ -458,6 +483,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
       "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
       "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "DECLARE EXTERNAL TABLE s.t (a integer)",
+      "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
       "CREATE OR REPLACE VIEW v AS SELECT 1",
@@ -480,6 +507,14 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD UNIQUE (a)",
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
+  },
+  "statements.DECLARE_FUNCTION.codec": {
+    accepted: ["DECLARE EXTERNAL FUNCTION s.f(int) RETURNS int"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
+  },
+  "statements.DECLARE_TABLE.codec": {
+    accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.FUNCTION.codec": {
     accepted: [
