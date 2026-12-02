@@ -1011,3 +1011,14 @@ Choices beyond the ADR:
 Native probe, PostgreSQL 18.7 (`native.test.ts`): PostgreSQL refuses the unknown labels at the tested positions with "invalid input value for enum", and `enum_ops` on `text` with "does not accept data type text". `e = ANY (ARRAY['a'])` fails even with a known label ("operator does not exist: s = text"), because the uncast array is `text[]`. The dialect still accepts it, like other comparisons that fail at run time.
 
 Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%) and the regenerated report is unchanged. dittofeed's `enum_ops` indexes are inside `DO` blocks, which are still rejected.
+
+## PGA-04-5 — Enum language service
+
+Language service of [ADR 0028](adr/0028-postgresql-enums.md) Decision 3: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#language-service).
+
+Choices beyond the ADR:
+
+- A type name is a reference only when its own document declares the type, in any order; otherwise it is an unresolved name. In a project of several files, a type used outside its declaring file therefore has no definition there and cannot be renamed. Resolving across documents needs references without a local declaration, which would leave no unresolved type name.
+- An external enum is outlined with the detail `external enum in <schema>`, as other externals are.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

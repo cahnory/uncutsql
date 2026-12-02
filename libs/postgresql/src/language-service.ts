@@ -15,12 +15,14 @@ import type {
   SchemaReference,
   SchemaSymbol,
   SchemaSymbolKind,
+  SourceSpan,
 } from "@uncutsql/core";
 
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { punctuation } from "./codecs/lexical.ts";
+import { isUserTypeName } from "./codecs/type-name.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
 import { builtinFunctionNames } from "./model/builtin-functions.ts";
@@ -40,6 +42,7 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateEnumType: "type",
   CreateExtension: "extension",
   CreateFunction: "function",
   CreateIndex: "index",
@@ -49,6 +52,7 @@ const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
   DeclareExternalExtension: "extension",
   DeclareExternalFunction: "function",
   DeclareExternalTable: "table",
+  DeclareExternalType: "type",
 };
 
 /** The `detail` of an external declaration: core has no symbol kind for one. */
@@ -56,15 +60,18 @@ const externalDetails: Readonly<Record<string, string>> = {
   DeclareExternalExtension: "external extension",
   DeclareExternalFunction: "external function",
   DeclareExternalTable: "external table",
+  DeclareExternalType: "external enum",
 };
 
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateEnumType",
   "CreateFunction",
   "CreateTable",
   "CreateView",
   "DeclareExternalFunction",
   "DeclareExternalTable",
+  "DeclareExternalType",
 ]);
 
 /** Keys hold semantic names (folded when bare, verbatim when quoted), so core compares them exactly. */
@@ -88,6 +95,9 @@ const functionKeyOf = (schema: string, name: string) => keyOf("pg_proc", schema,
 
 /** The key of an extension; like `pg_proc`, `pg_extension` cannot be a schema name. */
 const extensionKeyOf = (name: string) => keyOf("pg_extension", name);
+
+/** The key of a type the schema declares; like `pg_proc`, `pg_type` cannot be a schema name. */
+const typeKeyOf = (schema: string, name: string) => keyOf("pg_type", schema, name);
 
 const dot = punctuation(".");
 
@@ -246,18 +256,36 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
   };
   const readName = (cursor: { readonly offset: number; readonly source: string }) =>
     Effect.runSync(grammar.names.columnLabel.decode(cursor));
-  /** The extension types under `node`. A `TypeName` node has no children, so its name is re-read. */
+  /** The uses of user type names, resolved once every declaration is known. */
+  const typeUses: {
+    readonly name: SourceNode;
+    readonly schema: string | undefined;
+    readonly span: SourceSpan;
+  }[] = [];
+  /**
+   * The extension and user types under `node`. A `TypeName` node has no children, so its name is
+   * re-read.
+   */
   const addTypes = (node: SourceNode) => {
     for (const type of descendants(node, "TypeName")) {
       // The node may start in the trivia before the name, and extends over modifiers and arrays.
       const first = readName({ offset: type.start, source });
       const separator = Effect.runSync(Effect.result(dot.decode(first.next)));
-      const last = separator._tag === "Success" ? readName(separator.success.next) : first;
+      const qualifiedName = separator._tag === "Success";
+      const last = qualifiedName ? readName(separator.success.next) : first;
+      const name = last.nodes[0]!;
+      const use = { ...name, start: first.nodes[0]!.start };
       const provided = extensionType(last.value);
       if (provided !== undefined) {
-        const name = last.nodes[0]!;
-        const use = { ...name, start: first.nodes[0]!.start };
         addExtensionUse(provided.extension.name, use, use.start === name.start ? use : name);
+        continue;
+      }
+      // `regclass` and serial spellings are not type names of the codec, so they fail here.
+      const read = Effect.runSync(
+        Effect.result(grammar.typeName.decode({ offset: type.start, source })),
+      );
+      if (read._tag === "Success" && isUserTypeName(read.success.value)) {
+        typeUses.push({ name, schema: qualifiedName ? first.value : undefined, span: use });
       }
     }
   };
@@ -403,6 +431,14 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
       continue;
     }
+    if (outer.kind === "AlterTypeAddValue") {
+      // The statement declares and outlines nothing; its labels are data.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const target = node.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(target);
+      typeUses.push({ name, schema, span: target });
+      continue;
+    }
     if (outer.kind === "CreateTrigger") {
       // Completion inside trigger statements is not offered, so none of their names is a site.
       if (!completing) {
@@ -430,7 +466,9 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
           : qualified(target).schema;
     const detail =
       external === undefined
-        ? written
+        ? kind === "type"
+          ? "enum"
+          : written
         : written === undefined
           ? external
           : `${external} in ${written}`;
@@ -448,6 +486,19 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.declarations.push({
         key: extensionKeyOf(symbol.name),
         selection: symbol.selection,
+      });
+      continue;
+    }
+    if (kind === "type") {
+      // Labels are data: they declare nothing.
+      const namespace = written ?? defaultNamespace;
+      analysis.declarations.push({
+        key: typeKeyOf(namespace, symbol.name),
+        kind: "type",
+        nameKey: symbol.name,
+        scope: keyOf(namespace),
+        selection: symbol.selection,
+        text: textOf(symbol.name),
       });
       continue;
     }
@@ -597,6 +648,15 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       if (provider !== undefined) {
         addExtensionUse(provider, call.span, call.name);
       }
+    }
+  }
+  // Completion in type positions is not offered, so no type name is a site.
+  for (const use of completing ? [] : typeUses) {
+    const key = typeKeyOf(use.schema ?? defaultNamespace, nameOf(use.name));
+    if (declared.has(key)) {
+      analysis.references.push({ ...span(use.span), key, selection: span(use.name) });
+    } else {
+      report("type", [use.name]);
     }
   }
   return trimmed(analysis);

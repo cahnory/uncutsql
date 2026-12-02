@@ -462,6 +462,11 @@ reported as unresolved references. Renaming a table or column updates the trigge
 and a trigger can be renamed, but not to the name of a column of its table. Extensions, tables that
 a view reads, and names used as a trigger's word arguments cannot be renamed.
 
+Enum types are in the Outline, and a type name used as a column, cast, argument or result type, or
+in `ALTER TYPE`, goes to its declaration and is renamed with it. This works within one file: a type
+declared in another file has no definition from its uses and cannot be renamed. Labels are not
+names: renaming one is a text edit.
+
 ## Code generation
 
 `uncutsql codegen` works with this dialect. Match the mapper profile to what `pg`

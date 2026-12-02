@@ -766,6 +766,20 @@ is synchronous and total:
     and transition table names are not reported;
   - completion mode skips the whole statement, and no completion context expects a trigger.
     Tests: `tests/language-service-triggers.test.ts`;
+- enum types ([ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 3):
+  - `CREATE TYPE` and `DECLARE EXTERNAL TYPE` declare `["pg_type", schema, name]` with kind
+    `type`, `nameKey` and `scope` the namespace key, which tables share, so a rename to the name of
+    a type or table of the schema is refused;
+  - each is outlined as a top-level `type` without children, in document order (before the
+    relations in canonical files), with `detail` `enum`, or `external enum in <schema>`;
+  - references, `selection` on the name: every user type name in a `TypeName` node (column,
+    external column, cast and array cast, argument and result types) and the `ALTER TYPE` target,
+    when the document declares the type, in any order (`toDatabaseSchema` checks the order);
+  - otherwise the name is in `unresolvedNames`, context `type`, so rename refuses it. Limit: this
+    includes a type declared in another document, which therefore has no definition there and
+    cannot be renamed;
+  - labels are neither declarations nor references. Completion mode drops type names, and core
+    never offers a `type` declaration as a candidate. Tests: `tests/language-service-types.test.ts`;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
@@ -798,8 +812,8 @@ is synchronous and total:
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
-    reported. The `trigger` context is described under triggers (below). `CREATE TABLE AS` and
-    `TEMP` are outside the subset.
+    reported there. The `trigger` and `type` contexts are described under triggers and enum types
+    (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
