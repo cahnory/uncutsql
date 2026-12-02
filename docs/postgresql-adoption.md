@@ -1363,3 +1363,28 @@ Acceptance: native tests interrupt a concurrent build and resume it, in the driv
 The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-04](#pga-04--enums-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone), [PGA-07](#pga-07--triggers-milestone), [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) and [PGA-09](#pga-09--comments-milestone) milestone records.
 
 Slice records: [PGA-10-1](#pga-10-1--non-transactional-steps-adr), [PGA-10-2](#pga-10-2--concurrent-index-syntax-and-model), [PGA-10-3](#pga-10-3--concurrent-steps-in-lowering-and-encoding), [PGA-10-4](#pga-10-4--driver-protocol-locking-and-invalid-indexes), [PGA-10-5](#pga-10-5--concurrent-step-execution-and-resumption), [PGA-10-6](#pga-10-6--closure).
+
+## PGA-11-1 — Extract ADR
+
+[ADR 0031](adr/0031-postgresql-extract.md) decides how PGA-11 implements `extract` for PostgreSQL. Its native probes on PostgreSQL 18.7 are recorded in the ADR. Four hypotheses (H1–H4) are left to the slices that rely on them.
+
+- Scope: `managedSchemas`, or `public` alone. No CLI flag. A listed schema that does not exist fails the run. Unmanaged user schemas are named in a note.
+- Contract: `extract(target, { managedSchemas? })` returns `{ parts, omitted, notes? }`, and a part may carry `path` segments. This is a breaking change of core's contract. SQLite, libSQL and D1 output is unchanged.
+- Omissions:
+  - introspection gains `inspectForExtract`, which collects every refusal per unit (a table is dropped whole; an index, trigger or comment alone). `inspectDatabase`, and therefore apply and drift, are unchanged;
+  - dependents are omitted through `pg_depend`;
+  - physical attributes such as `fillfactor` are reported, and the object is written without them;
+  - each omission is one line: category (`unsupported`, `unmanaged`, `dependent`), kind and qualified name;
+  - without `--allow-omissions`, extract exits with status 1 and writes nothing.
+- Roles, grants and ownership are ignored. Row-level security flags, policies and rules are `unmanaged`, and need the flag.
+- Layout: `0-schemas`, `1-extensions`, `2-types`, `3-externals`, `4-sequences`, `5-functions`, `6-tables/<schema>/<table>` (with indexes, triggers and comments) and `7-views`. Names that collide once lowercased are hashed.
+- Canonical text:
+  - definitions are read with `pg_get_*def` under `search_path = pg_catalog` and parsed by the dialect (`restoreDefinitions`);
+  - parts are `fromDatabaseSchema` output split by `schemaParts`;
+  - every run checks that the files read back as the database.
+- Constraints: always inline, cycles included. PostgreSQL cannot run an inline cycle in file order, but schema files are never executed, and the catalog does not record placement. ADR 0019's exception is not needed.
+- Externals: tables from foreign-key targets (with the key behind `conindid`) and view column dependencies; functions, enums and extensions from `pg_depend`. Unmanaged views and sequences are reported as unsupported.
+- Corpus: `--native` gains an extract stage (round trip against `inspectDatabase`, fixed point, completeness, replay into a second database) and an `extract` manifest field shown in the report.
+- Slices: PGA-11-2 core and CLI contract, -3 collecting introspection, -4 definitions and parts, -5 external references, -6 the driver's `extract`, -7 corpus stage, -8 closure. Slices 2 to 5 can run in parallel.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
