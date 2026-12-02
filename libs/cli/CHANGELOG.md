@@ -1,5 +1,17 @@
 # @uncutsql/cli
 
+## 0.3.0
+
+### Minor Changes
+
+- 1feeaaf: Add the `managedSchemas` configuration key (PostgreSQL): the schemas UncutSQL manages. Without it, UncutSQL manages `public` and every schema your files create. With it, `generate`, `diff` and `codegen` check your schema files against the list.
+
+### Patch Changes
+
+- Updated dependencies [6328dbe]
+- Updated dependencies [1feeaaf]
+  - @uncutsql/core@0.3.0
+
 ## 0.2.1
 
 ### Patch Changes

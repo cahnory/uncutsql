@@ -1,5 +1,17 @@
 # @uncutsql/sqlite
 
+## 0.3.0
+
+### Minor Changes
+
+- 6328dbe: Completion of table and column names in the editor at `REFERENCES`, in key lists and in `CREATE INDEX`. `@uncutsql/d1` inherits it.
+
+### Patch Changes
+
+- Updated dependencies [6328dbe]
+- Updated dependencies [1feeaaf]
+  - @uncutsql/core@0.3.0
+
 ## 0.2.1
 
 ### Patch Changes

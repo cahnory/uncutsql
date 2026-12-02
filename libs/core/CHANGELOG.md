@@ -1,5 +1,12 @@
 # @uncutsql/core
 
+## 0.3.0
+
+### Minor Changes
+
+- 6328dbe: Language services can offer completion. The new optional `complete(source, offset)` method reports the names expected at the cursor, typed with `SchemaCompletion` and `SchemaCandidate`. Declarations gain `kind`, `text` and `qualifiedText`, and the `completionCandidates` helper builds the candidates from them. Services that do not implement `complete` behave as before.
+- 1feeaaf: The database model can describe sequences, functions, external objects and index options, and checks a schema against its managed scope. Dialects that do not support one of them refuse it by name.
+
 ## 0.2.1
 
 ### Patch Changes

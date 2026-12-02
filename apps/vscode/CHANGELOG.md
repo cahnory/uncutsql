@@ -1,5 +1,12 @@
 # uncutsql-vscode
 
+## 0.3.0
+
+### Minor Changes
+
+- 6328dbe: Completion of table and column names from the whole project, open files or not, at `REFERENCES`, in key lists, in `CREATE INDEX` and, for PostgreSQL, in `ALTER TABLE`. Names are inserted quoted or schema-qualified when the dialect requires it. Dialects without completion support get none, as before.
+- 1feeaaf: PostgreSQL projects: Outline lists functions, F12 and hover follow foreign keys to tables declared with `DECLARE EXTERNAL TABLE`, and rename also edits table and column names in `ALTER TABLE` statements. These need the matching `@uncutsql/postgresql` release in your project.
+
 ## 0.2.0
 
 ### Minor Changes
