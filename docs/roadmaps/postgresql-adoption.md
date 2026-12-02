@@ -17,6 +17,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 5. Bodies written in other languages (PL/pgSQL, SQL functions) are opaque text compared after a documented normalization. UncutSQL does not analyze or rewrite them.
 6. A new kind of data in the semantic contract (for example a closed set of allowed values) is a general-purpose extension with at least two consumers. It is never a PostgreSQL switch in the mapper or generators.
 7. Extract, then parse, then `toDatabaseSchema` must equal live introspection. Extracted files are canonical: formatting them changes nothing.
+8. New syntax that names a table or column reports it in the language service: as a reference, an occurrence, or an unresolved name when it is not resolved. Navigation, rename and completion (editor autocomplete roadmap) rely on it, and a name the service does not report is silently missed by rename.
 
 ## Milestones
 
@@ -81,6 +82,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 **Acceptance:** the harness runs in `pnpm check` or a dedicated command, and the report can be reproduced. Each later milestone records the corpus acceptance rate it reaches.
 
 ### PGA-02 — Managed scope and external objects
+
+Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external table is generated, applied and drift-checked natively without changing the unmanaged schema ([PGA-02-9](../postgresql-adoption.md#pga-02-9--closure)); see the [milestone record](../postgresql-adoption.md#pga-02--managed-scope-and-external-objects-milestone).
 
 - [x] Let the configuration declare which schemas UncutSQL manages, with `public` as the default.
   - PGA-02-1: scope, externals, introspection and apply check decided in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md); [record](../postgresql-adoption.md#pga-02-1--managed-scope-adr).

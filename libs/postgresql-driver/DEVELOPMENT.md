@@ -207,7 +207,8 @@ generated migrations; it is not a sandbox.
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
 (`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in
 about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
-`UNCUTSQL_POSTGRES=off` skips it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external
+`tests/external-scope.native.test.ts`, the PGA-02 acceptance, starts its own cluster.
+`UNCUTSQL_POSTGRES=off` skips both with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external
 server; any other value, a malformed URL or an embedded server that cannot start fails the run.
 
 ### Conformance

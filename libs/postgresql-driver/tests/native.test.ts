@@ -1,6 +1,6 @@
 // Native checks against the dialect's test server (ADR 0003 Decision 6, ADR 0004 Decision 8).
-// Every native check of the driver lives in this one file so that a test run starts one cluster
-// (`node --test` runs each file in its own process). `UNCUTSQL_POSTGRES=off` skips them with
+// The native checks of the driver live in this file so that they share one cluster; the PGA-02
+// acceptance is in `external-scope.native.test.ts`. `UNCUTSQL_POSTGRES=off` skips them with
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
