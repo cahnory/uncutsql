@@ -16,7 +16,12 @@ import type {
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import { isOperatorClassOf } from "@uncutsql/postgresql";
+import {
+  accessMethodExtension,
+  extensionOperatorClass,
+  extensionType,
+  isOperatorClassOf,
+} from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
@@ -85,10 +90,35 @@ const unmodeledCatalogs = [
   ["extended statistics", "pg_statistic_ext", "stxnamespace", "stxname"],
 ] as const;
 
+/**
+ * The extension that owns the row `oid` of the catalog `catalog`, as a scalar subquery selecting
+ * `value` from the `pg_extension` row `ex`.
+ */
+const owningExtension = (catalog: string, oid: string, value: string): string => `(SELECT ${value}
+  FROM pg_depend dep JOIN pg_extension ex ON ex.oid = dep.refobjid
+  WHERE dep.classid = '${catalog}'::regclass AND dep.objid = ${oid}
+    AND dep.refclassid = 'pg_extension'::regclass AND dep.deptype = 'e')`;
+
+/**
+ * The extension type behind the type `oid`, or NULL: the type itself, or the element of an array
+ * type, when an extension owns it. Names come from `pg_type`, so they do not depend on
+ * `search_path`.
+ */
+const extensionTypeOf = (oid: string): string => `(SELECT json_build_object(
+    'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid,
+    'extension', ${owningExtension("pg_type", "base.oid", "ex.extname")})
+  FROM pg_type declared
+  LEFT JOIN pg_type element ON element.typarray = declared.oid
+  JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
+  JOIN pg_namespace tn ON tn.oid = base.typnamespace
+  WHERE declared.oid = ${oid}
+    AND ${owningExtension("pg_type", "base.oid", "ex.oid")} IS NOT NULL)`;
+
 const queries = (scope: readonly string[]) => ({
   columns: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
+      ${extensionTypeOf("a.atttypid")} AS "extensionType",
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
@@ -147,6 +177,13 @@ const queries = (scope: readonly string[]) => ({
     WHERE con.contype <> 'n' AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
+  extensions: `
+    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE ${managedNamespace("n", scope)}
+    ORDER BY e.extname`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
   // argument is IN.
@@ -156,9 +193,13 @@ const queries = (scope: readonly string[]) => ({
       p.proleakproof AS leakproof, p.proparallel::text AS parallel, p.procost::text AS cost,
       p.prorows::text AS rows, p.proretset AS "returnsSet",
       format_type(p.prorettype, NULL) AS result,
+      ${extensionTypeOf("p.prorettype")} AS "resultExtensionType",
       ARRAY(SELECT format_type(u.type, NULL)
         FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i)
         ORDER BY u.i) AS "allTypes",
+      (SELECT json_agg(${extensionTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i))
+        AS "allExtensionTypes",
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
       p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
@@ -172,6 +213,7 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
+      ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       pg_get_indexdef(x.indexrelid) AS definition,
       format('CREATE %sINDEX %I ON %I.%I USING %I (',
         CASE WHEN x.indisunique THEN 'UNIQUE ' ELSE '' END,
@@ -186,6 +228,13 @@ const queries = (scope: readonly string[]) => ({
           'opclass', oc.opcname,
           'opclassSql', quote_ident(oc.opcname),
           'opclassSchema', ocn.nspname,
+          'opclassSchemaSql', quote_ident(ocn.nspname),
+          'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
+          'opclassExtensionSchema', ${owningExtension(
+            "pg_opclass",
+            "oc.oid",
+            "(SELECT en.nspname FROM pg_namespace en WHERE en.oid = ex.extnamespace)",
+          )},
           'text', pg_get_indexdef(x.indexrelid, k.i, false)) ORDER BY k.i)
         FROM generate_series(1, x.indnkeyatts) k(i)
         LEFT JOIN pg_attribute a ON x.indkey[k.i - 1] <> 0 AND a.attrelid = x.indrelid
@@ -409,6 +458,35 @@ export const parseFormatType = (formatted: string, dimensions: number): DataType
   };
 };
 
+/** The extension type behind a live type, as `extensionTypeOf` reads it. */
+interface ExtensionTypeRow {
+  readonly array: boolean;
+  readonly extension: string;
+  readonly name: string;
+  readonly schema: string;
+}
+
+const formattedModifiers = /\((\d+(?:,\d+)*)\)(?:\[\])?$/;
+
+/**
+ * The canonical data type of a live type: a type of a catalog extension from its `pg_type`
+ * namespace and name with the modifiers `format_type` writes (ADR 0026 Decision 6), otherwise
+ * `parseFormatType`. A type of an extension outside the catalog stays outside the type list.
+ */
+const liveType = (formatted: string, dimensions: number, found: unknown): DataType | undefined => {
+  const type = (found ?? undefined) as ExtensionTypeRow | undefined;
+  if (type === undefined || extensionType(type.name)?.extension.name !== type.extension) {
+    return parseFormatType(formatted, dimensions);
+  }
+  const modifiers = formattedModifiers.exec(formatted)?.[1]?.split(",").map(Number);
+  return {
+    name: type.name,
+    schema: type.schema,
+    ...(modifiers === undefined ? {} : { modifiers }),
+    ...(type.array ? { dimensions: Math.max(dimensions, 1) } : {}),
+  };
+};
+
 // ---------------------------------------------------------------------------
 // Columns.
 
@@ -485,7 +563,7 @@ const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
 
 const columnModel = (row: Row): DatabaseColumn => {
   const name = text(row["name"]);
-  const type = parseFormatType(text(row["type"]), Number(row["dimensions"]));
+  const type = liveType(text(row["type"]), Number(row["dimensions"]), row["extensionType"]);
   if (type === undefined) {
     unsupported(`column type ${text(row["type"])}`, row["schema"], row["table"], name);
   }
@@ -602,17 +680,18 @@ interface TermRow {
   readonly collationSql: string | null;
   readonly column: string | null;
   readonly opclass: string;
+  /** The extension that owns the operator class, and the namespace of that extension. */
+  readonly opclassExtension: string | null;
+  readonly opclassExtensionSchema: string | null;
   readonly opclassSchema: string;
+  readonly opclassSchemaSql: string;
   /** The operator class name as `pg_get_indexdef` writes it when it is visible (`quote_ident`). */
   readonly opclassSql: string;
   readonly option: number;
   readonly text: string;
 }
 
-/**
- * The built-in index access methods the dialect models (ADR 0020 Decision 2). An index of another
- * method (one from an extension) is refused by name.
- */
+/** The built-in index access methods the dialect models (ADR 0020 Decision 2). */
 const indexMethods: ReadonlySet<unknown> = new Set([
   "brin",
   "btree",
@@ -621,6 +700,24 @@ const indexMethods: ReadonlySet<unknown> = new Set([
   "hash",
   "spgist",
 ]);
+
+/**
+ * Whether the method is built in, or one a catalog extension provides and owns. Any other method
+ * is refused by name.
+ */
+const isModelMethod = (method: string, extension: unknown): boolean =>
+  indexMethods.has(method) ||
+  (extension !== null && accessMethodExtension(method)?.name === extension);
+
+/**
+ * Whether the class of a term is a built-in one, or one a catalog extension owns in its own
+ * namespace (ADR 0026 Decision 6).
+ */
+const isModelClass = (method: string, term: TermRow): boolean =>
+  term.opclassExtension === null
+    ? term.opclassSchema === "pg_catalog" && isOperatorClassOf(method as IndexMethod, term.opclass)
+    : term.opclassSchema === term.opclassExtensionSchema &&
+      extensionOperatorClass(method, term.opclass)?.extension.name === term.opclassExtension;
 
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
@@ -636,10 +733,10 @@ const indexModel = (row: Row): DatabaseIndex => {
   const refuse = () => unsupported("index", row["schema"], name);
   const definition = text(row["definition"]);
   const header = text(row["header"]);
-  const method = row["method"];
+  const method = text(row["method"]);
   const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
   if (
-    !indexMethods.has(method) ||
+    !isModelMethod(method, row["methodExtension"]) ||
     Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
     row["nullsNotDistinct"] === true ||
     !definition.startsWith(header)
@@ -664,15 +761,18 @@ const indexModel = (row: Row): DatabaseIndex => {
     }
     const explicit =
       term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
-    // The definition writes the operator class only when it is not the default for the term.
-    // A class outside the built-in pg_catalog ones (from an extension or a user) is refused.
-    const opclass = take(` ${term.opclassSql}`) ? term.opclass : undefined;
-    if (
-      term.opclassSchema !== "pg_catalog" ||
-      !isOperatorClassOf(method as IndexMethod, term.opclass)
-    ) {
+    // The definition writes the operator class only when it is not the default for the term,
+    // qualified when its schema is not on `search_path`. A user class is refused.
+    const written =
+      take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
+    if (!isModelClass(method, term)) {
       refuse();
     }
+    // As in a parsed model, only an extension schema other than `public` is stored.
+    const opclassSchema =
+      term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
+        ? undefined
+        : term.opclassSchema;
     const descending = (term.option & 1) !== 0;
     const nullsFirst = (term.option & 2) !== 0;
     const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
@@ -688,7 +788,8 @@ const indexModel = (row: Row): DatabaseIndex => {
       ...(descending ? { order: "DESC" } : {}),
       ...(nulls === undefined ? {} : { nulls }),
       ...(explicit === undefined ? {} : { collation: explicit }),
-      ...(opclass === undefined ? {} : { opclass }),
+      ...(written ? { opclass: term.opclass } : {}),
+      ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
     };
   });
   const predicate = row["predicate"];
@@ -701,7 +802,7 @@ const indexModel = (row: Row): DatabaseIndex => {
   }
   const options = {
     ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
-    ...(method === "btree" ? {} : { "postgresql:method": text(method) }),
+    ...(method === "btree" ? {} : { "postgresql:method": method }),
   };
   return {
     key: name,
@@ -833,13 +934,19 @@ const functionModel = (row: Row): DatabaseFunction => {
     refuse(`with polymorphic type ${polymorphic}`);
   }
   // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
-  const typeValue = (formatted: string, role: "argument" | "result"): SchemaValue => {
-    const type = parseFormatType(formatted, 0);
+  const typeValue = (
+    formatted: string,
+    role: "argument" | "result",
+    found: unknown,
+  ): SchemaValue => {
+    const type = liveType(formatted, 0, found);
     if (type === undefined) {
       refuse(`with ${role} type ${formatted}`);
     }
     return type as unknown as SchemaValue;
   };
+  const allExtensionTypes = (row["allExtensionTypes"] ?? []) as readonly unknown[];
+  const resultExtensionType = row["resultExtensionType"];
   const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
   const inputs = modes.filter(isInput).length;
   const firstDefault = inputs - Number(row["defaultCount"]);
@@ -851,10 +958,13 @@ const functionModel = (row: Row): DatabaseFunction => {
     const mode = modes[at];
     const argumentName = names[at] ?? "";
     if (mode === "t") {
-      columns.push({ name: argumentName, type: typeValue(formatted, "result") });
+      columns.push({
+        name: argumentName,
+        type: typeValue(formatted, "result", allExtensionTypes[at]),
+      });
       return;
     }
-    const type = typeValue(formatted, "argument");
+    const type = typeValue(formatted, "argument", allExtensionTypes[at]);
     const defaulted = isInput(mode) && input >= firstDefault;
     if (isInput(mode)) {
       input += 1;
@@ -879,7 +989,7 @@ const functionModel = (row: Row): DatabaseFunction => {
         type:
           specialResults.has(result) && (result !== "record" || outputs > 1)
             ? { name: result }
-            : typeValue(result, "result"),
+            : typeValue(result, "result", resultExtensionType),
         ...(setOf ? { setOf: true } : {}),
       };
   let configuration: SchemaValue | undefined;
@@ -1100,7 +1210,15 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       byCodePoint(left.identity.schema!, right.identity.schema!) ||
       byCodePoint(left.name, right.name),
   );
+  const extensions = rows.extensions
+    .map((row) => ({
+      name: text(row["name"]),
+      schema: text(row["schema"]),
+      version: text(row["version"]),
+    }))
+    .toSorted((left, right) => byCodePoint(left.name, right.name));
   return {
+    ...(extensions.length ? { extensions } : {}),
     ...(functions.length ? { functions } : {}),
     namespaces,
     ...(sequences.length ? { sequences } : {}),
@@ -1112,9 +1230,11 @@ const buildModel = (rows: Rows): DatabaseSchema => {
 /**
  * The canonical model of the managed namespaces `scope` of the database `session` is connected
  * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
- * that exist, `sql` and `plpgsql` functions, sequences, ordinary tables with their columns,
- * physical constraints and indexes, and views, without the history table, the session's temporary
- * schema and the objects extensions own. Other objects of those namespaces fail with
+ * that exist, their extensions with their versions, `sql` and `plpgsql` functions, sequences,
+ * ordinary tables with their columns, physical constraints and indexes, and views, without the
+ * history table, the session's temporary schema and the objects extensions own. Columns, functions
+ * and indexes may use the types, access methods and operator classes of catalog extensions,
+ * installed in any namespace. Other objects of the managed namespaces fail with
  * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
  * ignored.
  */

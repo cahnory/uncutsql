@@ -74,8 +74,7 @@ transaction.
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
-an extension's composite type. A managed column of an extension type (`column type citext
-public.t.a`) and an index with an extension operator class (`index public.i`) are still refused.
+an extension's composite type. Managed objects can use them (see Extensions).
 
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
@@ -94,6 +93,35 @@ their time, and the fingerprint entries are the same.
 - Extension-owned objects are ignored. Extension-owned functions were refused
   (`function public.armor owned by extension pgcrypto`).
 - The unmodeled objects listed above are now refused; they were silently accepted.
+
+## Extensions (ADR 0026 Decision 6)
+
+Introspection (`src/inspect.ts`) checks live objects against the catalog of `@uncutsql/postgresql`.
+
+- `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
+  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql` is in
+  `pg_catalog`, so it is never read.
+- A column, function argument or result of a type that a catalog extension owns, in any
+  namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the
+  element type for an array), so they do not depend on `search_path`, and modifiers from
+  `format_type`. Other extension types are refused by name (`column type ltree public.t.a`).
+- An index method is built in, or one a catalog extension provides and owns. An operator class is
+  built in, or a catalog class of its method that its extension owns in the extension's namespace.
+  It is stored only when `pg_get_indexdef` writes it (not the default), with `opclassSchema` for a
+  namespace other than `public`. Class parameters are refused.
+- `fromDatabaseSchema` writes an introspected model back only without defaults, checks, indexes
+  and other expressions, which the live model holds as presence only (until PGA-11). The external
+  declarations are not in a live model and must be added.
+- Not covered yet: the fingerprint has no `extensions` entry and `isNonempty` ignores extensions,
+  and the script protocol refuses `CREATE`, `ALTER` and `DROP EXTENSION` (PGA-05-10).
+
+### Breaking changes
+
+- Extension-typed columns and extension operator classes are introspected instead of refused, as
+  are extension-typed function arguments and results and extension index methods.
+- `inspectDatabase` returns the extensions of managed namespaces. A database with one installed
+  there now differs from snapshots that do not declare it: `apply` fails with a schema difference
+  (a first migration on a `public` holding extensions was accepted).
 
 ## External objects (ADR 0024 Decision 5)
 

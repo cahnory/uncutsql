@@ -750,15 +750,31 @@ const withExtensions = (
   });
 };
 
-withExtensions("extensions in public introspect as an empty public", extensions, async (client) => {
-  const { fingerprint, model } = await read(client, ["public"]);
-  assert.deepEqual(model, declared(""));
-  assert.deepEqual(fingerprint, emptyFingerprint);
-  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
-  const target = await urlOf(client);
-  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
-  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
-});
+/** The installed version of each extension, by name. */
+const installedVersions = async (client: pg.Client): Promise<ReadonlyMap<string, string>> => {
+  const { rows } = await client.query("SELECT extname, extversion FROM pg_extension");
+  return new Map(rows.map((row) => [row.extname as string, row.extversion as string]));
+};
+
+withExtensions(
+  "extensions in public are introspected, their objects are not",
+  extensions,
+  async (client) => {
+    const versions = await installedVersions(client);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(model, {
+      ...declared(""),
+      extensions: [...extensions]
+        .toSorted()
+        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    });
+    assert.deepEqual(fingerprint, emptyFingerprint);
+    // The empty snapshot of a first migration does not hold them.
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    const error = await applyFailure(await urlOf(client), files, models[1]!);
+    assert.match(error.message, /^Database schema differs \(applied\)/);
+  },
+);
 
 withExtensions(
   "relations and composite types added to an extension go with their attached rows",
@@ -775,21 +791,207 @@ withExtensions(
       ALTER EXTENSION citext ADD TABLE owned;
       ALTER EXTENSION citext ADD TYPE pair`);
     const { fingerprint, model } = await read(client, ["public"]);
-    assert.deepEqual(model, declared(""));
+    assert.deepEqual(model.tables, []);
+    assert.deepEqual(model.sequences, undefined);
+    assert.deepEqual(
+      model.extensions?.map((extension) => extension.name),
+      ["citext"],
+    );
     assert.deepEqual(fingerprint, emptyFingerprint);
   },
 );
 
-for (const [extension, text, object] of [
-  ["citext", "CREATE TABLE t (a citext)", "column type citext public.t.a"],
+// ---------------------------------------------------------------------------
+// Extension types, access methods and operator classes (ADR 0026 Decision 6).
+
+/** A model without the live versions of its extensions, which the test schemas do not pin. */
+const unpinned = (model: DatabaseSchema): DatabaseSchema => ({
+  ...model,
+  ...(model.extensions === undefined
+    ? {}
+    : { extensions: model.extensions.map(({ name, schema }) => ({ name, schema: schema! })) }),
+});
+
+/** The model of the statements `fromDatabaseSchema` writes for `model`, as formatted text. */
+const rewritten = (model: DatabaseSchema) =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const text = yield* dialect.format(yield* fromDatabaseSchema(model));
+      return yield* canonicalDatabaseSchema(
+        yield* dialect.toDatabaseSchema(yield* dialect.parse(text)),
+      );
+    }),
+  );
+
+/**
+ * Invariant 7 for a schema with defaults or indexes, whose expressions a live model does not
+ * hold: the declared model with the live extensions, versions included, written and read back.
+ */
+const rewrittenWithLiveExtensions = (text: string, model: DatabaseSchema) => {
+  const source = modelOf(text);
+  return rewritten({
+    ...source,
+    ...(model.extensions === undefined ? {} : { extensions: model.extensions }),
+  });
+};
+
+const publicExtensions = ["btree_gist", "citext", "hstore", "pg_trgm", "uuid-ossp"] as const;
+
+const typedSchema = `CREATE TABLE users (
+    id integer PRIMARY KEY,
+    login citext NOT NULL,
+    aliases citext[],
+    attributes hstore,
+    history hstore[]
+  );
+  CREATE FUNCTION login_of(value citext, others citext[]) RETURNS citext
+    LANGUAGE sql IMMUTABLE AS 'SELECT value';
+  CREATE FUNCTION pairs(OUT key citext, OUT value hstore) RETURNS record
+    LANGUAGE sql AS 'SELECT NULL::citext, NULL::hstore';
+  CREATE FUNCTION listing() RETURNS TABLE (login citext) LANGUAGE sql AS 'SELECT NULL::citext'`;
+
+const indexedSchema = `CREATE TABLE posts (
+    id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    title text NOT NULL,
+    login citext,
+    rank integer
+  );
+  CREATE INDEX posts_login ON posts (login);
+  CREATE INDEX posts_rank ON posts USING gist (rank gist_int4_ops);
+  CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops);
+  CREATE INDEX posts_title_gist ON posts USING gist (title public.gist_trgm_ops)`;
+
+const publicDeclarations = publicExtensions.map((name) => `CREATE EXTENSION "${name}";`).join("");
+
+withExtensions(
+  "citext and hstore columns and signatures are introspected and written back",
+  publicExtensions,
+  async (client) => {
+    await client.query(typedSchema);
+    const versions = await installedVersions(client);
+    const { model } = await read(client, ["public"]);
+    assert.deepEqual(
+      model.extensions,
+      publicExtensions.map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    );
+    assert.deepEqual(unpinned(model), declared(`${publicDeclarations}${typedSchema}`));
+    assert.deepEqual(rewritten(model), model);
+  },
+);
+
+withExtensions(
+  "uuid_generate_v4 defaults, pg_trgm indexes and the btree_gist default class are introspected",
+  publicExtensions,
+  async (client) => {
+    await client.query(indexedSchema);
+    const { model } = await read(client, ["public"]);
+    const text = `${publicDeclarations}${indexedSchema}`;
+    assert.deepEqual(unpinned(model), declared(text));
+    const classes = Object.fromEntries(
+      (model.tables[0]!.indexes ?? []).map((index) => [
+        index.name,
+        (index.terms as readonly Record<string, unknown>[]).map((term) => term["opclass"]),
+      ]),
+    );
+    assert.deepEqual(classes, {
+      posts_login: [undefined],
+      posts_rank: [undefined],
+      posts_title: ["gin_trgm_ops"],
+      posts_title_gist: ["gist_trgm_ops"],
+    });
+    assert.deepEqual(rewrittenWithLiveExtensions(text, model), model);
+  },
+);
+
+native("an external extension in an unmanaged schema types managed objects", async () => {
+  const setup = `CREATE SCHEMA extensions;
+    CREATE EXTENSION citext SCHEMA extensions;
+    CREATE EXTENSION pg_trgm SCHEMA extensions`;
+  const managed = `CREATE TABLE users (
+      id integer PRIMARY KEY,
+      login extensions.citext NOT NULL,
+      aliases extensions.citext[]
+    );
+    CREATE FUNCTION login_of(value extensions.citext) RETURNS extensions.citext
+      LANGUAGE sql IMMUTABLE AS 'SELECT value'`;
+  const index = "CREATE INDEX users_login ON users USING gin (login extensions.gin_trgm_ops)";
+  const externals = {
+    extensions: [
+      { name: "citext", schema: "extensions" },
+      { name: "pg_trgm", schema: "extensions" },
+    ],
+  };
+  const declarations = `DECLARE EXTERNAL EXTENSION citext SCHEMA extensions;
+    DECLARE EXTERNAL EXTENSION pg_trgm SCHEMA extensions;`;
+  await server.withDatabase(async (client) => {
+    await client.query(`${setup}; ${managed}`);
+    const typed = (await read(client, ["public"])).model;
+    assert.equal(typed.extensions, undefined);
+    assert.deepEqual(typed, declared(`${declarations}${managed}`));
+    assert.deepEqual(rewritten({ ...typed, externals }), typed);
+    // Live spelling under the migrations' search_path.
+    await client.query("SET search_path = public");
+    const { rows } = await client.query(`SELECT format_type(atttypid, atttypmod) AS type
+      FROM pg_attribute WHERE attrelid = 'users'::regclass AND attnum > 1 ORDER BY attnum`);
+    assert.deepEqual(
+      rows.map((row) => row.type),
+      ["extensions.citext", "extensions.citext[]"],
+    );
+    await client.query(index);
+    const text = `${declarations}${managed}; ${index}`;
+    const { model } = await read(client, ["public"]);
+    assert.deepEqual(model, declared(text));
+    assert.deepEqual(rewritten(modelOf(text)), model);
+    // Neither names nor classes depend on the search_path of the session.
+    await client.query("SET search_path = public, extensions");
+    assert.deepEqual(await Effect.runPromise(inspectDatabase(client, ["public"])), model);
+  });
+  // The generated migration of the same schema applies and verifies.
+  await server.withDatabase(async (client) => {
+    await client.query(setup);
+    const { files, models } = migrationFiles([`${declarations}${managed}; ${index}`]);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+test("vector(n) columns and hnsw indexes are introspected", { skip: server.skip }, async (t) => {
+  await server.withDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      "SELECT FROM pg_available_extensions WHERE name = 'vector'",
+    );
+    if (!rowCount) {
+      t.skip("extension vector is not available on this server");
+      return;
+    }
+    const text = `CREATE TABLE items (id integer PRIMARY KEY, embedding vector(3), history vector(3)[]);
+      CREATE INDEX items_embedding ON items USING hnsw (embedding vector_cosine_ops)`;
+    await client.query(`CREATE EXTENSION vector; ${text}`);
+    const { rows } = await client.query(`SELECT format_type(atttypid, atttypmod) AS type
+      FROM pg_attribute WHERE attrelid = 'items'::regclass AND attnum > 1 ORDER BY attnum`);
+    assert.deepEqual(
+      rows.map((row) => row.type),
+      ["vector(3)", "vector(3)[]"],
+    );
+    const { model } = await read(client, ["public"]);
+    const source = `CREATE EXTENSION vector; ${text}`;
+    assert.deepEqual(unpinned(model), declared(source));
+    assert.deepEqual(rewrittenWithLiveExtensions(source, model), model);
+  });
+});
+
+for (const [name, text, object] of [
+  ["a type", "CREATE TABLE t (a ltree)", "column type ltree public.t.a"],
   [
-    "pg_trgm",
-    "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
+    "an operator class",
+    "CREATE TABLE t (a integer[]); CREATE INDEX i ON t USING gist (a gist__int_ops)",
     "index public.i",
   ],
 ] as const) {
+  const extension = name === "a type" ? "ltree" : "intarray";
   withExtensions(
-    `a managed object using extension ${extension} is refused`,
+    `${name} of an extension outside the catalog is refused`,
     [extension],
     async (client) => {
       await client.query(text);

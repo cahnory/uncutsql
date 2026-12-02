@@ -133,12 +133,13 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-1: syntax, core model and external extensions decided in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
   - PGA-05-2: core `DatabaseSchema.extensions` and external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
   - PGA-05-4: `CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` parse, format and model; migrations still refuse them until PGA-05-8; [record](../postgresql-adoption.md#pga-05-4--extension-declarations).
-- [ ] Allow types and functions provided by extensions (for example `citext`, `hstore`, `vector`, PostGIS `geometry`) when the extension is declared. Model them as named external types, `opaque` for code generation unless a mapping profile says otherwise.
+- [x] Allow types and functions provided by extensions (for example `citext`, `hstore`, `vector`, PostGIS `geometry`) when the extension is declared. Model them as named external types, `opaque` for code generation unless a mapping profile says otherwise.
   - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
   - PGA-05-3: catalog of the 11 initial extensions, contrib entries checked natively (`vector` unverified); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).
   - PGA-05-5: catalog types are accepted in every type position, resolved against declared extensions and mapped to `opaque`. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-5--extension-types).
   - PGA-05-6: calls to the functions of declared extensions resolve, and `uuid_generate_v4()` defaults make a column optional on insert. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-6--extension-functions).
   - PGA-05-7: indexes accept the access methods and operator classes of declared extensions, including their default classes (`vector` unverified). Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-7--extension-index-methods-and-operator-classes).
+  - PGA-05-9: the driver introspects extensions, their types, index methods and operator classes (`vector` unverified); managed extensions apply from PGA-05-10. [record](../postgresql-adoption.md#pga-05-9--extension-introspection).
 - [ ] Before applying, check that each extension is available on the server, and report a clear error if it is not.
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
 - [ ] Never alter or drop objects owned by an extension.

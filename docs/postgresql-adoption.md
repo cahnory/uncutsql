@@ -725,3 +725,15 @@ Planning creates, updates and drops managed extensions as [ADR 0026](adr/0026-po
 - A managed extension redeclared with `DECLARE EXTERNAL EXTENSION` is a removal in core's diff, so the migration drops it. ADR 0026 does not cover this handover.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-9 — Extension introspection
+
+The driver introspects managed extensions, extension types and extension index methods and operator classes as [ADR 0026](adr/0026-postgresql-extensions.md#decision-6--introspection-fingerprint-and-drift) Decision 6 decides. Details and the breaking changes are in [driver DEVELOPMENT](../libs/postgresql-driver/DEVELOPMENT.md#extensions-adr-0026-decision-6).
+
+- Native, PostgreSQL 18.7: `citext` and `hstore` columns, arrays and function signatures, a `uuid_generate_v4()` default, a `pg_trgm` GIN index, the omitted `btree_gist` default class, and external `citext` and `pg_trgm` in schema `extensions`, whose generated migration also applies. `format_type` writes `citext` and `citext[]` for `public`, `extensions.citext` and `extensions.citext[]` otherwise, under `search_path = public`.
+- Rejected variant: reading type names from `format_type`, whose qualification follows the session's `search_path`.
+- Invariant 7: the introspected model is written back and read unchanged for extensions, extension-typed columns and functions. With defaults or indexes, `fromDatabaseSchema` cannot write the live model, which holds no expressions; the test pins the live extensions on the declared model instead. The literal round trip for them depends on extraction (PGA-11).
+- Not verified: the `vector(n)` spelling and `hnsw` (the test skips: extension vector is not available on this server).
+- Until PGA-05-10, a database with an extension in a managed schema cannot be applied to: it differs from the snapshot, and the script protocol refuses `CREATE EXTENSION`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
