@@ -230,22 +230,14 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
 
 ### PGA-09 — Comments
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); a changed comment is migrated by one statement and drift-checked natively, and generated Kysely and Effect SQL code carries it ([PGA-09-10](../postgresql-adoption.md#pga-09-10--closure)); see the [milestone record](../postgresql-adoption.md#pga-09--comments-milestone).
+Closed: corpus acceptance stays 1 of 15 (6.7%); a changed comment migrates in one statement, is drift-checked natively and reaches generated Kysely and Effect SQL code; see the [milestone record](../postgresql-adoption.md#pga-09--comments-milestone).
 
 - [x] Support `COMMENT ON` for schemas, tables, columns, views, types, functions, indexes and constraints, and migrate comment changes.
-  - PGA-09-1: design in [ADR 0029](../adr/0029-postgresql-comments.md), slices PGA-09-2 to PGA-09-10; [record](../postgresql-adoption.md#pga-09-1--comments-model-adr).
-  - PGA-09-2: core comments, diff and `SetComment` done; every dialect refuses them by name; [record](../postgresql-adoption.md#pga-09-2--core-comments).
-  - PGA-09-3: `COMMENT ON` syntax done; the model refuses it until PGA-09-4; [record](../postgresql-adoption.md#pga-09-3--comment-syntax).
-  - PGA-09-4-a: comments fold into the model and canonical output writes them; default comments and migrations still to do; [record](../postgresql-adoption.md#pga-09-4-a--comment-model).
-  - PGA-09-4-b: default comments of `public` and extensions fold to none, and the native suite checks `pg_description`; [record](../postgresql-adoption.md#pga-09-4-b--default-comments).
-  - PGA-09-5: the language service reports `COMMENT ON` target names, so navigation and rename reach them; [record](../postgresql-adoption.md#pga-09-5--comment-language-service).
-  - PGA-09-6-a: migrations comment created objects and apply comment changes; recreated objects remain (PGA-09-6-b); [record](../postgresql-adoption.md#pga-09-6-a--comment-migrations).
-  - PGA-09-6-b: recreated objects get their comments back, and kept constraints are no longer commented again; [record](../postgresql-adoption.md#pga-09-6-b--comments-of-recreated-objects).
-  - PGA-09-7: the driver introspects comments and reports drift in them; [record](../postgresql-adoption.md#pga-09-7--comment-introspection-and-drift).
-  - PGA-09-10: commented demo, native acceptance test and milestone record done; [record](../postgresql-adoption.md#pga-09-10--closure).
+  - Design in [ADR 0029](../adr/0029-postgresql-comments.md) ([PGA-09-1](../postgresql-adoption.md#pga-09-1--comments-model-adr)); core comments, diff and `SetComment` ([PGA-09-2](../postgresql-adoption.md#pga-09-2--core-comments)); `COMMENT ON` syntax ([PGA-09-3](../postgresql-adoption.md#pga-09-3--comment-syntax)).
+  - PGA-09-4 folds comments into the model and canonical output ([PGA-09-4-a](../postgresql-adoption.md#pga-09-4-a--comment-model)), with default comments of `public` and extensions folding to none ([PGA-09-4-b](../postgresql-adoption.md#pga-09-4-b--default-comments)); language service navigation and rename ([PGA-09-5](../postgresql-adoption.md#pga-09-5--comment-language-service)).
+  - Migrations for created, changed and recreated objects ([PGA-09-6-a](../postgresql-adoption.md#pga-09-6-a--comment-migrations), [PGA-09-6-b](../postgresql-adoption.md#pga-09-6-b--comments-of-recreated-objects)); introspection and drift ([PGA-09-7](../postgresql-adoption.md#pga-09-7--comment-introspection-and-drift)); demo and native acceptance test ([PGA-09-10](../postgresql-adoption.md#pga-09-10--closure)).
 - [x] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
-  - PGA-09-8: contract, mapper and both generators done; [record](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators).
-  - PGA-09-9: relation and table column comments filled; view column comments wait for resolved views; [record](../postgresql-adoption.md#pga-09-9--comment-semantic-resolution).
+  - Contract, mapper and both generators ([PGA-09-8](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators)); relation and table column comments resolved, view column comments wait for resolved views ([PGA-09-9](../postgresql-adoption.md#pga-09-9--comment-semantic-resolution)).
 
 **Acceptance:** changing a comment produces a one-statement migration, and generated Kysely and Effect SQL code carries column comments.
 
