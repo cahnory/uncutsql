@@ -79,7 +79,8 @@ const base = (type: TypeName): Result.Result<DataType, DataTypeError> => {
     }
     case "enum":
     case "set": {
-      const values = [...(type.values ?? [])];
+      // MySQL deletes the trailing spaces of members when it creates the column.
+      const values = (type.values ?? []).map((value) => value.replace(/(?<! ) +$/, ""));
       const max = name === "enum" ? 65_535 : 64;
       return inRange(values.length, 1, max)
         ? Result.succeed({ name, values })

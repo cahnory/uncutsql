@@ -960,3 +960,15 @@ Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%).
 | `model: UndeclaredTable` | 7 / 542                        | 5 / 323 |
 
 Rejected statements fall for atuin-server (17 to 15), dittofeed (115 to 98), graphile-starter (194 to 181), hatchet (182 to 65), hoppscotch (53 to 41) and pagila (184 to 182). The report also gains `EXCLUDE` and `model: UnboundSequenceReference` and counts more `PARTITION BY`.
+
+## PGA-04-9 — Allowed values in the semantic contract
+
+[ADR 0028](adr/0028-postgresql-enums.md) Decision 6 for core, MySQL, DuckDB and the TypeScript mapper. Output change and opt-out: [code generation guide](codegen.md#enum-columns). Generators and the application contract (version 2) are unchanged. Core has no semantic decoder or equality function, so its tests cover structural equality, and the mapper tests cover decoding.
+
+Native probe, MySQL 8.4.13.1, embedded server:
+
+- The labels did not match the model: MySQL deletes trailing U+0020 from `enum` and `set` members, under `utf8mb4_0900_ai_ci`, `utf8mb4_bin` and `utf8mb4_0900_bin` alike. Leading spaces, tabs, newlines, NUL and U+3000 are kept. `toDataType` now deletes trailing spaces, and `native.test.ts` checks that stored members equal the model labels.
+- The server refuses members that are equal once trimmed. The model still accepts repeated members, so the resolver deduplicates them.
+- A member outside the Basic Multilingual Plane is returned intact by queries but as `?` by `INFORMATION_SCHEMA.COLUMNS.COLUMN_TYPE` and `SHOW CREATE TABLE`. The model is right; introspection is not, and this task does not change it ([known limit](../libs/mysql/DEVELOPMENT.md#known-limits)).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

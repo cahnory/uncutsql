@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Context, Effect, Result } from "effect";
+import { Context, Effect, Equal, Result } from "effect";
 
 import { decodeDatabaseSchema, diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type {
@@ -242,6 +242,29 @@ test("a synthetic dialect resolves JSON-restored schemas with usable facts and w
   const failed = Effect.runSync(Effect.result(resolve(false)));
   assert.ok(Result.isFailure(failed));
   assert.ok(failed.failure instanceof ResolutionError);
+});
+
+test("text domains are equal when both lack values or list the same labels in order", () => {
+  const text = (values?: readonly string[]): SemanticValueDomain =>
+    values === undefined ? { kind: "text" } : { kind: "text", values };
+  const listOf = (domain: SemanticValueDomain): SemanticValueDomain => ({
+    element: { domain, nullable: false },
+    kind: "list",
+  });
+  for (const wrap of [(domain: SemanticValueDomain) => domain, listOf]) {
+    const equal = (left?: readonly string[], right?: readonly string[]) =>
+      Equal.equals(wrap(text(left)), wrap(text(right)));
+    assert.equal(equal(), true);
+    assert.equal(equal([], []), true);
+    assert.equal(equal(["a", "b"], ["a", "b"]), true);
+    assert.equal(equal(["a", "b"], ["b", "a"]), false);
+    assert.equal(equal(["a"], ["A"]), false);
+    assert.equal(equal(["a"], ["a", "b"]), false);
+    assert.equal(equal([]), false);
+    assert.equal(equal(["a"]), false);
+  }
+  const nested = listOf(listOf(text(["b", "a"])));
+  assert.equal(Equal.equals(JSON.parse(JSON.stringify(nested)), nested), true);
 });
 
 test("migration-only dialects still compare and plan from structural snapshots", () => {

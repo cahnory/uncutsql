@@ -684,6 +684,99 @@ test("a composite byKind entry or a column override replaces the whole value", (
   }
 });
 
+const allowed = (...values: string[]): SemanticValueDomain => ({ kind: "text", values });
+const literal = (value: string) => ({ kind: "literal", value }) as const;
+const union = (...members: TypeScriptValueType[]) =>
+  ({ kind: "union", members }) as unknown as TypeScriptValueType;
+
+test("the mapper input decoder keeps text values, nested too, and refuses repeated ones", () => {
+  const domains = [text, allowed(), allowed("b", "a"), listOf(listOf(allowed("b", "a")))];
+  const input = schema(column("value", { type: columnType(domains[2]!, domains) }));
+  assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+  for (const domain of [allowed("a", "a"), listOf(allowed("a", "a"))]) {
+    const invalid = schema(column("value", { type: columnType(domain) }));
+    assert.equal(Effect.runSync(Effect.flip(mapper.decodeInput(invalid))).code, "invalid-input");
+  }
+});
+
+test("allowed values map to a literal union in the type's order, deduplicated", () => {
+  assert.deepEqual(selectOf(allowed("pro", "free")).select, union(literal("pro"), literal("free")));
+  assert.deepEqual(selectOf(allowed("only")).select, literal("only"));
+  assert.deepEqual(
+    selectOf(allowed("b", "a"), { mode: "conservative" }, [
+      allowed("b", "a"),
+      real,
+      allowed("c", "a"),
+    ]).select,
+    union(numberValue, literal("b"), literal("a"), literal("c")),
+  );
+  assert.deepEqual(
+    selectOf(listOf(allowed("b", "a"))).select,
+    array(union(literal("b"), literal("a"), nullValue)),
+  );
+  assert.deepEqual(
+    selectOf(mapOf(allowed("k"), listOf(allowed("v"), false), false)).select,
+    entries(literal("k"), array(literal("v"))),
+  );
+});
+
+test("an empty value set maps to NULL when nullable and is otherwise an empty domain", () => {
+  const nullable = column("value", { readNullable: known(true), type: columnType(allowed()) });
+  const error = Effect.runSync(Effect.flip(map(schema(nullable))));
+  assert.deepEqual(
+    error.diagnostics?.filter(({ severity }) => severity === "error").map(({ code }) => code),
+    ["typescript-empty-domain", "typescript-empty-domain"],
+  );
+  assert.deepEqual(selectOf(listOf(allowed())).select, array(nullValue));
+  for (const domain of [
+    allowed(),
+    listOf(allowed(), false),
+    structOf(["a", allowed(), false]),
+    mapOf(allowed(), real),
+  ]) {
+    const diagnostics = errorsOf(domain);
+    assert.ok(diagnostics.length > 0);
+    assert.deepEqual(
+      [...new Set(diagnostics.map(({ code }) => code))],
+      ["typescript-empty-domain"],
+    );
+  }
+  assert.match(errorsOf(listOf(allowed(), false))[0]!.message, /no representable values at \[\]/);
+});
+
+test("a column override comes before allowed values, which come before byKind.text", () => {
+  const byKind = { text: { value: externalValue } };
+  const literals = union(literal("pro"), literal("free"));
+  assert.deepEqual(selectOf(allowed("pro", "free"), { types: { byKind } }).select, literals);
+  assert.deepEqual(selectOf(text, { types: { byKind } }).select, externalValue);
+  const overridden = selectOf(allowed("pro", "free"), {
+    columns: [{ selector: { key: "value", table: tableIdentity }, types: { select: "number" } }],
+    types: { byKind },
+  });
+  assert.deepEqual(overridden.select, numberValue);
+  assert.deepEqual(overridden.update, { allowed: true, omission: "allowed", value: literals });
+});
+
+test('types.allowedValues "kind" ignores values, nested too', () => {
+  const options = { types: { allowedValues: "kind" } };
+  assert.deepEqual(selectOf(allowed("a"), options).select, stringValue);
+  assert.deepEqual(selectOf(allowed(), options).select, stringValue);
+  assert.deepEqual(selectOf(listOf(allowed("a"), false), options).select, array(stringValue));
+  const byKind = { text: { value: externalValue } };
+  assert.deepEqual(
+    selectOf(allowed("a"), { types: { allowedValues: "kind", byKind } }).select,
+    externalValue,
+  );
+  assert.deepEqual(
+    selectOf(allowed("a"), { types: { allowedValues: "literals" } }).select,
+    literal("a"),
+  );
+  const invalid = Effect.runSync(
+    Effect.flip(decodeTypeScriptMapperOptions({ types: { allowedValues: "string" } })),
+  );
+  assert.equal(invalid.code, "invalid-options");
+});
+
 test("unsupported nested kinds report their paths", () => {
   const domain = structOf(
     ["address", structOf(["since", { kind: "date" }, true]), true],

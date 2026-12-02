@@ -141,6 +141,9 @@ Decision 8.
 - [x] 5. DIA-10-23, demo and closure: `apps/demo/examples/codegen-mysql` generates Kysely types
       and Effect SQL models with the unchanged mapper and generators, and the four invariant-9
       proofs hold ([record](../../docs/dialects-poc.md#dia-10-23-codegen-demo-and-closure)).
+- [x] ADR 0011 follow-up, allowed values (PGA-04-9): `enum` is `text` with its members as
+      `values`; `set` stays plain `text`
+      ([record](../../docs/postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract)).
 
 Family hooks follow the slices of ADR 0012 (`docs/adr/0012-*.md`) Decision 8. This file names no
 derived dialect, so `rg -i` over `libs/mysql` for one finds nothing.
@@ -494,7 +497,19 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
 Names are bare or in backticks, never in `"`. The script has no transaction control, `SET`,
 `USE`, `LOCK TABLES`, `DELIMITER`, version comment or optimizer hint.
 
+## Breaking changes
+
+- PGA-04-9: `resolveSemanticSchema` gives `enum` columns a `text` domain with `values`, so their
+  generated types become literal unions
+  ([opt-out](../../docs/codegen.md#enum-columns)).
+- PGA-04-9: `toDataType` deletes the trailing spaces of `enum` and `set` members, as MySQL does,
+  in MariaDB too. A stored snapshot that kept them differs from the new model.
+
 ## Known limits
+
+- `INFORMATION_SCHEMA` and `SHOW CREATE TABLE` return `?` for an `enum` or `set` member character
+  outside the Basic Multilingual Plane (probed with an emoji on MySQL 8.4.13.1), while queries
+  return the real label. The model and generated types are right; introspection reads `?`.
 
 - A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
   in lowering of either model (`UnsupportedExternal`), by MariaDB too.

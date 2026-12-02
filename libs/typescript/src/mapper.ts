@@ -28,6 +28,12 @@ const fields = Schema.Array(
   }),
 );
 
+const allowedValues = Schema.Array(Schema.String).check(
+  Schema.makeFilter((value) => new Set(value).size === value.length, {
+    expected: "unique text values",
+  }),
+);
+
 const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["decimal", "integer", "real"]),
@@ -42,17 +48,9 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
     ),
   }),
   Schema.Struct({
-    kind: Schema.Literals([
-      "binary",
-      "boolean",
-      "date",
-      "json",
-      "opaque",
-      "text",
-      "time",
-      "timestamp",
-    ]),
+    kind: Schema.Literals(["binary", "boolean", "date", "json", "opaque", "time", "timestamp"]),
   }),
+  Schema.Struct({ kind: Schema.Literal("text"), values: Schema.optionalKey(allowedValues) }),
   Schema.Struct({
     element,
     kind: Schema.Literal("list"),

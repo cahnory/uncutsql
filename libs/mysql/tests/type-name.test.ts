@@ -140,6 +140,15 @@ test("float(p) is float up to 24 and double from 25 to 53", () => {
   rejects("float(54)", "float precision 54 is out of range");
 });
 
+test("enum and set members lose their trailing spaces, as MySQL deletes them", () => {
+  for (const name of ["enum", "set"]) {
+    assert.deepEqual(model(`${name}(' a  ', 'b\t ', ' ', 'c　')`), {
+      name,
+      values: [" a", "b\t", "", "c　"],
+    });
+  }
+});
+
 test("enum and set keep their values in order with charsets", () => {
   assert.deepEqual(model("enum('b', 'a', 'c') character set latin1"), {
     charset: "latin1",

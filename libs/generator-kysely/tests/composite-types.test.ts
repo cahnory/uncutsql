@@ -67,6 +67,18 @@ test("renders readonly arrays and single-line object literals with quoted keys",
   ]);
 });
 
+test("prints allowed values as a union of string literals", () => {
+  const plans = {
+    kind: "union",
+    members: [
+      { kind: "literal", value: "free" },
+      { kind: "literal", value: "pro" },
+    ],
+  } as const;
+  const { values } = renderValueTypes([], [plans, array(plans)]);
+  assert.deepEqual(values.map(printNode), ['"free" | "pro"', 'readonly ("free" | "pro")[]']);
+});
+
 const forbidden = { allowed: false } as const;
 const required = (value: TypeScriptValueType) =>
   ({ allowed: true, omission: "required", value }) as const;

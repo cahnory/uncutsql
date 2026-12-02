@@ -116,6 +116,15 @@ sets the common representation for that entry.
 }
 ```
 
+A `text` domain with `values` ([ADR 0028](../../docs/adr/0028-postgresql-enums.md)
+Decision 6) maps to string `literal` atoms in order, deduplicated with the other
+domains, before the `text` kind policy; a column override still comes first.
+`types.allowedValues: "kind"` (default `"literals"`, resolved as
+`ResolvedTypeScriptProfile.allowedValues`) ignores `values`. The mapper reads only
+`values`, never a dialect. A value with no member that cannot be NULL is
+`typescript-empty-domain`, with its path when nested. The input decoder refuses
+repeated values with `invalid-input`.
+
 Selectors use the relation name and column key from normalized semantic
 identities. Omit a catalog or schema qualifier to match any value for that
 qualifier. Use `null` to match its absence. Each selector must identify one
@@ -174,6 +183,13 @@ pnpm --filter @uncutsql/typescript build
 ```
 
 ## Breaking changes
+
+**Allowed values (PGA-04-9, [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 6).**
+MySQL `enum` and DuckDB `ENUM` columns generate string literal unions instead of
+`string`. `types.allowedValues: "kind"` keeps the previous output.
+`ResolvedTypeScriptProfile` gains the required `allowedValues`. A foreign key
+whose enum members differ from those of the branded key it references now reports
+`typescript-incompatible-brand`. The application contract stays at version 2.
 
 **Contract version 2 (DIA-14-26, [ADR 0015](../../docs/adr/0015-duckdb-semantic-resolution.md) Decision 5).**
 `TypeScriptNonNullValueAtom` gains `{ kind: "array", element }` and

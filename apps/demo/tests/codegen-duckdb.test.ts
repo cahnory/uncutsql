@@ -59,6 +59,7 @@ test("DuckDB codegen demo generates offline, matches checked-in outputs and comp
   );
   assert.match(database, /"location": Generated<readonly \(number \| null\)\[\] \| null>/);
   assert.match(database, /"total": number;/);
+  assert.match(database, /"plan": Generated<"free" \| "pro">/);
   assert.match(database, /\[\\"column\\",null,null,\\"main\\",\\"accounts\\",\\"id\\"\]/);
   assert.doesNotMatch(database, /order_totals/i);
   assert.equal(run("--check").status, 0);

@@ -109,7 +109,7 @@ const cases: readonly (readonly [string, SemanticValueDomain])[] = [
   ["text", text],
   ["mediumtext", text],
   ["longtext", text],
-  ["enum('a','b')", text],
+  ["enum('a','b')", { kind: "text", values: ["a", "b"] }],
   ["set('a')", text],
   ["binary(4)", binary],
   ["varbinary(8)", binary],
@@ -126,6 +126,19 @@ test("every TypeNameKey resolves to its ADR 0011 domain, with and without unsign
     assert.deepEqual(resolveColumnType(restored(type)), strict(domain), source);
     assert.deepEqual(resolveColumnType(type), strict(domain), source);
   }
+});
+
+test("enum values are the members in order, exact and unique; set is plain text", () => {
+  assert.deepEqual(
+    resolveColumnType(model("enum('pro', 'free ', 'Free') collate utf8mb4_bin")),
+    strict({ kind: "text", values: ["pro", "free", "Free"] }),
+  );
+  // MySQL refuses a repeated member, but a hand-written model can hold one.
+  assert.deepEqual(
+    resolveColumnType({ name: "enum", values: ["a", "a ", "b"] }),
+    strict({ kind: "text", values: ["a", "b"] }),
+  );
+  assert.deepEqual(resolveColumnType(model("set('a', 'b')")), strict(text));
 });
 
 test("the cases cover every TypeNameKey, including time", () => {

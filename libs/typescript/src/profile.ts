@@ -85,6 +85,7 @@ const mapperOptions = Schema.Struct({
   runtime: Schema.optionalKey(Schema.Literals(["javascript", "bigint"])),
   types: Schema.optionalKey(
     Schema.Struct({
+      allowedValues: Schema.optionalKey(Schema.Literals(["literals", "kind"])),
       binary: Schema.optionalKey(binary),
       byKind: Schema.optionalKey(byKind),
       integer: Schema.optionalKey(integer),
@@ -127,6 +128,8 @@ export interface TypeScriptMapperOptions {
   readonly mode?: "conventional" | "conservative";
   readonly runtime?: "javascript" | "bigint";
   readonly types?: {
+    /** How a text domain with allowed values maps: a literal union (default), or its kind policy. */
+    readonly allowedValues?: "literals" | "kind";
     readonly binary?: "Uint8Array" | ExternalValue;
     readonly byKind?: Readonly<Partial<Record<SemanticKind, ValueSettings>>>;
     readonly integer?: "number" | "bigint";
@@ -134,6 +137,7 @@ export interface TypeScriptMapperOptions {
 }
 
 export interface ResolvedTypeScriptProfile {
+  readonly allowedValues: "literals" | "kind";
   readonly branding: { readonly enabled: boolean; readonly namespace?: string };
   /** A scoped opt-in, opt-out or explicit stable brand key, when configured. */
   readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
@@ -166,7 +170,7 @@ const defaults = {
   branding: true,
   mode: "conventional",
   runtime: "javascript",
-  types: { binary: "Uint8Array", integer: "number" },
+  types: { allowedValues: "literals", binary: "Uint8Array", integer: "number" },
 } as const;
 const runtimeProfiles: Record<
   NonNullable<TypeScriptMapperOptions["runtime"]>,
@@ -341,6 +345,7 @@ export const resolveTypeScriptProfile = (
   kindPolicies.set("integer", resolveValues(types?.byKind?.integer, representations.integer));
   kindPolicies.set("binary", resolveValues(types?.byKind?.binary, representations.binary));
   return Effect.succeed({
+    allowedValues: representations.allowedValues,
     branding,
     columnBranding: (identity) => overrides.get(columnKey(identity))?.branding,
     mode: options.mode ?? defaults.mode,

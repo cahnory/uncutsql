@@ -154,6 +154,16 @@ Set `"dialect": "@uncutsql/duckdb"` to generate from a DuckDB 2.0.1 schema. The 
 
 The client returns `BIGINT`, `UBIGINT`, `HUGEINT` and `UHUGEINT` as `bigint` and the smaller integers as numbers, so the default `number` profile matches `INTEGER` keys. Use `"runtime": "bigint"` or column overrides for the 64- and 128-bit types. `TIME` arrives as a `bigint` of microseconds, so add `"time": { "value": "bigint" }` if you use it. Decimals arrive as doubles and lose digits beyond a double's precision. Lists, fixed-length arrays and structs map to readonly arrays and objects, and a `MAP` maps to an array of `{ key, value }` entries, as the client returns it. `INTERVAL` and `UNION` columns produce a `duckdb.type.opaque` warning and need column overrides. Generated table keys are unqualified, and DuckDB resolves an unqualified name only in `main`, so tables in other schemas produce a `duckdb.relation.search-path` warning. The [DuckDB example](../apps/demo/examples/codegen-duckdb/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables with lists, a struct and a map, and a view.
 
+## Enum columns
+
+MySQL `enum` and DuckDB `ENUM` columns, also inside DuckDB lists, structs and maps, generate a union of string literals in declaration order, such as `"free" | "pro"`. MySQL `set` stays `string`. A column override takes precedence over the union, and the union over `types.byKind.text`. PostgreSQL enums are not supported yet.
+
+**Breaking change.** These columns previously generated `string`, so application code that writes arbitrary strings no longer compiles. To keep the previous types, set this in the mapper's `options`:
+
+```json
+{ "types": { "allowedValues": "kind" } }
+```
+
 ## Diagnostics and CI
 
 Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.

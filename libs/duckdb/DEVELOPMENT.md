@@ -97,6 +97,9 @@ and the TypeScript packages.
       its native round trip, the `docs/codegen.md` DuckDB section and the five unchanged-output
       proofs. `libs/duckdb` unchanged at 57,223 instantiations. Record in
       [docs/dialects-poc.md](../../docs/dialects-poc.md#dia-14-32-duckdb-codegen-demo-and-unchanged-outputs).
+- [x] ADR 0015 follow-up, allowed values (PGA-04-9): `ENUM` is `text` with its members as
+      `values`, also nested
+      ([record](../../docs/postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract)).
 
 ## Trivia
 
@@ -586,4 +589,5 @@ lowering of either model (`UnsupportedExternal`). So are `extensions` and `exter
 
 ## Breaking changes
 
-None yet: the package is not published.
+- PGA-04-9: `resolveSemanticSchema` gives `ENUM`, also nested, a `text` domain with `values`, so
+  generated types become literal unions ([opt-out](../../docs/codegen.md#enum-columns)).

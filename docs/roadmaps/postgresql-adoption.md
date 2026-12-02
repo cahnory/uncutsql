@@ -127,6 +127,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 - [ ] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
 - [ ] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
 - [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.
+  - PGA-04-9: the refinement is in core, MySQL, DuckDB and the TypeScript mapper; PostgreSQL is PGA-04-10; [record](../postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract).
 
 **Acceptance:** native tests cover adding a value followed by its use. Code generation produces the same literal union for a PostgreSQL enum and an equivalent MySQL `enum`.
 

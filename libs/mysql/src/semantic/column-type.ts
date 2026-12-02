@@ -149,6 +149,13 @@ const decimal = (type: Extract<DataType, { readonly name: "decimal" }>): Mapping
   });
 };
 
+/**
+ * Under the asserted strict `sql_mode`, an `enum` column stores only its members. A hand-written
+ * model can repeat one, which MySQL refuses; the domain's values are unique.
+ */
+const enumeration = (type: Extract<DataType, { readonly name: "enum" | "set" }>): Mapping =>
+  strict({ kind: "text", values: [...new Set(type.values)] });
+
 const time: MappingOf = () => ({
   declared: opaque,
   enforcement: "enforced",
@@ -175,7 +182,7 @@ export const columnTypeMappings = {
   datetime: fixed(timestamp),
   decimal: (type) => decimal(type as Extract<DataType, { readonly name: "decimal" }>),
   double: fixed(doublePrecision),
-  enum: fixed(text),
+  enum: (type) => enumeration(type as Extract<DataType, { readonly name: "enum" | "set" }>),
   float: fixed(real),
   int: integers(integer, integerUnsigned),
   json: fixed(json),

@@ -27,7 +27,7 @@ export interface SemanticStructField extends SemanticElement {
 
 /**
  * Dialect-neutral, non-null database values. Numeric bounds are inclusive and exact decimal strings.
- * Nested domains are equal when they are structurally equal, field order included.
+ * Domains are equal when they are structurally equal, field and value order included.
  */
 export type SemanticValueDomain =
   | {
@@ -42,15 +42,15 @@ export type SemanticValueDomain =
       };
     }
   | {
-      readonly kind:
-        | "binary"
-        | "boolean"
-        | "date"
-        | "json"
-        | "opaque"
-        | "text"
-        | "time"
-        | "timestamp";
+      readonly kind: "binary" | "boolean" | "date" | "json" | "opaque" | "time" | "timestamp";
+    }
+  | {
+      readonly kind: "text";
+      /**
+       * The only non-null values the type allows, in the type's order: unique, compared exactly,
+       * possibly empty. Absent: any text.
+       */
+      readonly values?: readonly string[];
     }
   | {
       /** An ordered sequence. */
