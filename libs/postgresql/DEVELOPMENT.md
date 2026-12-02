@@ -420,8 +420,8 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - `extensionPositions` gives each extension's first declaring statement, for the use-before-
   declaration checks of the slices that resolve extension objects.
 - `canonicalDatabaseSchema` keeps managed extensions and drops external ones.
-- Fixtures with extensions are left out of the native migration oracle until the driver accepts
-  their statements (PGA-05-10). Language service support is PGA-05-12.
+- Fixtures with extensions are left out of the native migration oracle. Language service support
+  is PGA-05-12.
 
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
@@ -669,8 +669,8 @@ The driver accepts these body statements, matched on their leading keywords:
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
 
 Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
-TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver does not
-accept these three forms until PGA-05-10.
+TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver accepts
+these three forms.
 
 Lowering writes `CREATE [OR REPLACE] FUNCTION s.f(args) RETURNS … LANGUAGE …` with every
 attribute and `AS $tag$body$tag$` (the tag of `dollarTagFor`), `DROP FUNCTION s.f(types), …

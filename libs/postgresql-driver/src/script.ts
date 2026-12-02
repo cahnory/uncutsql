@@ -177,6 +177,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
   switch (first) {
     case "create":
       return (
+        // ADR 0026 Decision 6: extensions are created, updated and dropped.
+        second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
@@ -190,6 +192,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "drop":
       return (
+        second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
@@ -199,7 +202,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "index" && third !== "concurrently")
       );
     case "alter":
-      return second === "table" || second === "sequence";
+      return second === "extension" || second === "table" || second === "sequence";
     case "lock":
       return second === "table";
     default:

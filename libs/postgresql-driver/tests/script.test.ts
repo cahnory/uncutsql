@@ -156,6 +156,10 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE OR REPLACE FUNCTION app.f(a integer) RETURNS integer LANGUAGE plpgsql AS $function$ BEGIN RETURN a; END $function$",
     "DROP FUNCTION app.f(integer), app.g() RESTRICT",
     "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
+    // ADR 0026 Decision 6: extensions, a contract change of the script format.
+    "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
+    "ALTER EXTENSION citext UPDATE TO '1.8'",
+    'DROP EXTENSION "uuid-ossp"',
     'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP',
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit contains data', 1 FROM public.audit LIMIT 1`,
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit.note contains data', 1 FROM public.audit WHERE note IS NOT NULL LIMIT 1`,

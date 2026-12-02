@@ -112,16 +112,26 @@ Introspection (`src/inspect.ts`) checks live objects against the catalog of `@un
 - `fromDatabaseSchema` writes an introspected model back only without defaults, checks, indexes
   and other expressions, which the live model holds as presence only (until PGA-11). The external
   declarations are not in a live model and must be added.
-- Not covered yet: the fingerprint has no `extensions` entry and `isNonempty` ignores extensions,
-  and the script protocol refuses `CREATE`, `ALTER` and `DROP EXTENSION` (PGA-05-10).
+- The catalog fingerprint has an `extensions` entry: name, schema and version of the extensions
+  in managed namespaces. Members are not fingerprinted, so `ALTER EXTENSION … ADD` or `DROP` of a
+  member outside UncutSQL is not expected to be detected (untested).
+- Tip verification compares versions, so `ALTER EXTENSION … UPDATE` outside UncutSQL is drift.
+  The comparison with `desired` ignores the live version of an extension that `desired` does not
+  pin (`withoutUnpinnedVersions` in `src/index.ts`).
+- Without history, a managed namespace that holds an extension makes the database nonempty.
 
 ### Breaking changes
 
 - Extension-typed columns and extension operator classes are introspected instead of refused, as
   are extension-typed function arguments and results and extension index methods.
 - `inspectDatabase` returns the extensions of managed namespaces. A database with one installed
-  there now differs from snapshots that do not declare it: `apply` fails with a schema difference
-  (a first migration on a `public` holding extensions was accepted).
+  there now differs from snapshots that do not declare it: `apply` fails with a schema difference.
+- A first migration on a `public` holding an extension is refused as a nonempty database (it was
+  accepted).
+- History rows written before the fingerprint had `extensions` decode it as empty, and their
+  snapshots have none. An extension installed by hand in a managed namespace of such a database is
+  drift (`apply` reports the schema difference first; the fingerprint differs in `extensions`).
+  Drop it, or move it to an unmanaged schema and declare it external.
 
 ## External objects (ADR 0024 Decision 5)
 
@@ -227,10 +237,10 @@ A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognize
 executed: the driver owns the transaction. Body statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
-`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
-and the drop-guard forms), never `CONCURRENTLY`, and must not name
-`__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
-generated migrations; it is not a sandbox.
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
+`CREATE|ALTER|DROP EXTENSION`, `LOCK TABLE` and the drop-guard forms), never `CONCURRENTLY`, and
+must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
+trusted, generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
 (`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in

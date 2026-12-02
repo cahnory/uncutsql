@@ -48,6 +48,13 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
+  // ADR 0026 Decision 6: the extensions of managed namespaces. Their members are not read.
+  extensions: `
+    SELECT n.nspname AS schema, e.extname AS name, e.extversion AS version
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE ${managedNamespace("n", scope)}
+    ORDER BY e.extname`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
   functions: `

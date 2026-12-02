@@ -198,8 +198,6 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
 - A changed or newly pinned `VERSION` runs `ALTER EXTENSION name UPDATE TO 'v'`. It has no down
   migration. Removing a pin changes nothing.
 - Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
-- `@uncutsql/postgresql-driver` does not apply these three statements yet: it refuses a script
-  that has one.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another

@@ -728,7 +728,7 @@ const extensions = [
 ] as const;
 
 /** A native check that is skipped when the server lacks one of the `required` extensions. */
-const withExtensions = (
+const withAvailableExtensions = (
   name: string,
   required: readonly string[],
   body: (client: pg.Client) => Promise<void>,
@@ -742,11 +742,22 @@ const withExtensions = (
         context.skip(`not available on this server: ${missing.join(", ")}`);
         return;
       }
-      for (const extension of required) {
-        await client.query(`CREATE EXTENSION "${extension}"`);
-      }
       await body(client);
     });
+  });
+};
+
+/** The same check, on a database with the `required` extensions installed in `public`. */
+const withExtensions = (
+  name: string,
+  required: readonly string[],
+  body: (client: pg.Client) => Promise<void>,
+): void => {
+  withAvailableExtensions(name, required, async (client) => {
+    for (const extension of required) {
+      await client.query(`CREATE EXTENSION "${extension}"`);
+    }
+    await body(client);
   });
 };
 
@@ -768,11 +779,12 @@ withExtensions(
         .toSorted()
         .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
     });
-    assert.deepEqual(fingerprint, emptyFingerprint);
-    // The empty snapshot of a first migration does not hold them.
-    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
-    const error = await applyFailure(await urlOf(client), files, models[1]!);
-    assert.match(error.message, /^Database schema differs \(applied\)/);
+    assert.deepEqual(fingerprint, {
+      ...emptyFingerprint,
+      extensions: [...extensions]
+        .toSorted()
+        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    });
   },
 );
 
@@ -797,7 +809,16 @@ withExtensions(
       model.extensions?.map((extension) => extension.name),
       ["citext"],
     );
-    assert.deepEqual(fingerprint, emptyFingerprint);
+    assert.deepEqual(fingerprint, {
+      ...emptyFingerprint,
+      extensions: [
+        {
+          name: "citext",
+          schema: "public",
+          version: (await installedVersions(client)).get("citext")!,
+        },
+      ],
+    });
   },
 );
 
@@ -1401,6 +1422,198 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
   });
 });
 
+// ---------------------------------------------------------------------------
+// Extension execution and drift (ADR 0026 Decision 6).
+
+/** Rewrites every history row as one written before the fingerprint had `entries`. */
+const removeFingerprintEntries = async (client: pg.Client, entries: readonly string[]) => {
+  // Rewritten in JavaScript: a jsonb round trip would reorder the keys of every row.
+  const { rows } = await client.query<{ catalog_json: string; id: number }>(
+    `SELECT id, catalog_json FROM public."__uncutsql_migrations"`,
+  );
+  for (const row of rows) {
+    const older = Object.entries(JSON.parse(row.catalog_json) as object).filter(
+      ([key]) => !entries.includes(key),
+    );
+    await client.query(
+      `UPDATE public."__uncutsql_migrations" SET catalog_json = $1 WHERE id = $2`,
+      [JSON.stringify(Object.fromEntries(older)), row.id],
+    );
+  }
+};
+
+/** A verifier that accepts every model, so that only the fingerprint can report drift. */
+const anyModel = () => Effect.void;
+
+const fingerprintFailure = async (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+) =>
+  (await Effect.runPromise(Effect.flip(applyMigrations(target, files, desired, anyModel)))).message;
+
+withAvailableExtensions(
+  "extensions: migrations create, update from a pinned version and drop",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const base = (version: string) => `CREATE EXTENSION citext VERSION '${version}';
+      CREATE TABLE posts (id integer PRIMARY KEY, login citext, title text)`;
+    const trigrams = `CREATE EXTENSION pg_trgm;
+      CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops)`;
+    const { files, models } = migrationFiles([
+      `${base("1.6")}; ${trigrams}`,
+      `${base("1.8")}; ${trigrams}`,
+      base("1.8"),
+    ]);
+    assert.match(files[1]!.sql, /ALTER EXTENSION citext UPDATE TO '1\.8'/);
+    assert.match(files[2]!.sql, /DROP EXTENSION pg_trgm;/);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    assert.equal((await installedVersions(client)).get("citext"), "1.6");
+    const trigramVersion = (await installedVersions(client)).get("pg_trgm")!;
+    assert.deepEqual(await apply(target, files, models[3]!), {
+      appliedIds: [2, 3],
+      lastAppliedId: 3,
+    });
+    const versions = await installedVersions(client);
+    assert.equal(versions.get("citext"), "1.8");
+    assert.equal(versions.has("pg_trgm"), false);
+    const tip = (await historyRows(client)).at(-1)!;
+    assert.deepEqual(JSON.parse(tip.catalog_json).extensions, [
+      { name: "citext", schema: "public", version: "1.8" },
+    ]);
+    // The down script recreates the unpinned extension at the server's default version.
+    await Effect.runPromise(
+      rollbackMigration(target, [files[2]!], models[2]!, verify, await checkpointOf(target)),
+    );
+    assert.equal((await installedVersions(client)).get("pg_trgm"), trigramVersion);
+    const downgrade = await Effect.runPromise(
+      Effect.flip(
+        rollbackMigration(target, [files[1]!], models[1]!, verify, await checkpointOf(target)),
+      ),
+    );
+    assert.match(downgrade.message, /citext cannot be downgraded from 1\.8 to 1\.6/);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: an unpinned one verifies at the server version, then accepts a pin",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext"]);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+    const version = (await installedVersions(client)).get("citext")!;
+    const [row] = await historyRows(client);
+    assert.equal(JSON.parse(row.database_json).extensions[0].version, version);
+    // A pinned version is compared.
+    const other = modelOf("CREATE EXTENSION citext VERSION '1.6'");
+    assert.equal(
+      (await applyFailure(target, files, other)).message,
+      "Database schema differs (desired): 1",
+    );
+    // Pinning the installed version runs an update that changes nothing.
+    const pinned = migrationFiles([
+      "CREATE EXTENSION citext",
+      `CREATE EXTENSION citext VERSION '${version}'`,
+    ]);
+    assert.deepEqual(await apply(target, pinned.files, pinned.models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a later failing statement leaves no extension",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION citext; CREATE TABLE t (a integer CONSTRAINT positive CHECK (a > 0))",
+    ]);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("INSERT INTO t VALUES (-1)");
+    assert.match((await applyFailure(target, files, models[2]!)).message, /violated by some row/);
+    assert.equal((await installedVersions(client)).has("citext"), false);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a drop fails on dependents instead of cascading",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext", ""]);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    // In an unmanaged schema, so that the dependent is not drift.
+    await client.query("CREATE SCHEMA other; CREATE TABLE other.t (a public.citext)");
+    assert.match(
+      (await applyFailure(target, files, models[2]!)).message,
+      /^Execute migration 2, .*DROP EXTENSION citext.*other objects depend on it/,
+    );
+    assert.equal((await installedVersions(client)).has("citext"), true);
+    assert.equal(await tableExists(client, "other.t"), true);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: an update outside UncutSQL is drift",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext VERSION '1.6'"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await client.query("ALTER EXTENSION citext UPDATE TO '1.8'");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      "Database catalog differs from the last applied migration: extensions",
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a row without the entry reports a hand-installed extension once",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["extensions"]);
+    // Without an extension, the missing entry is empty, not drift.
+    assert.deepEqual(
+      await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel)),
+      { appliedIds: [], lastAppliedId: 1 },
+    );
+    await client.query("CREATE EXTENSION citext");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    assert.match(await fingerprintFailure(target, files, models[1]!), /: extensions$/);
+    await client.query("DROP EXTENSION citext");
+    await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
+  },
+);
+
+withExtensions(
+  "extensions: a database without history whose public holds one is nonempty",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    assert.match(
+      (await applyFailure(await urlOf(client), files, models[1]!)).message,
+      /^Refusing to apply to a nonempty database without migration history/,
+    );
+  },
+);
+
 native(
   "a history row written by 0.1.x, without sequences and functions, reports drift",
   async () => {
@@ -1409,21 +1622,7 @@ native(
     await server.withDatabase(async (client) => {
       const target = await urlOf(client);
       await apply(target, files.slice(0, 1), models[1]!);
-      // Rewritten in JavaScript: a jsonb round trip would reorder the keys of every row.
-      const { rows } = await client.query<{ catalog_json: string; id: number }>(
-        `SELECT id, catalog_json FROM public."__uncutsql_migrations"`,
-      );
-      for (const row of rows) {
-        const {
-          functions: _functions,
-          sequences: _sequences,
-          ...older
-        } = JSON.parse(row.catalog_json) as Record<string, unknown>;
-        await client.query(
-          `UPDATE public."__uncutsql_migrations" SET catalog_json = $1 WHERE id = $2`,
-          [JSON.stringify(older), row.id],
-        );
-      }
+      await removeFingerprintEntries(client, ["extensions", "functions", "sequences"]);
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,

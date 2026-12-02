@@ -33,20 +33,22 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   operator, a text search configuration or extended statistics) is refused by name.
 - **Extensions.** Columns, function arguments and results and indexes may use the types, index
   methods and operator classes of the
-  [supported extensions](../postgresql/README.md#extensions), wherever they are installed; those of other
-  extensions are refused by name. `pgvector` support is not yet tested against a server. To apply
-  such a schema today, install the extension yourself in a schema UncutSQL does not manage and
-  declare it with `DECLARE EXTERNAL EXTENSION`. `CREATE EXTENSION` migrations are not applied
-  yet, and an extension already installed in a managed schema such as `public` makes `apply` fail
-  with a schema difference.
+  [supported extensions](../postgresql/README.md#extensions), wherever they are installed; those
+  of other extensions are refused by name. `pgvector` support is not yet tested against a server.
+  Migrations create, update and drop the extensions declared with `CREATE EXTENSION`. A version
+  changed outside UncutSQL is reported as drift; without a pinned `VERSION`, any installed
+  version matches your schema files. An extension installed by hand in a managed schema such as
+  `public` makes `apply` fail: drop it, or move it to a schema UncutSQL does not manage and
+  declare it with `DECLARE EXTERNAL EXTENSION`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
   external table or function is missing or incompatible: columns need the declared types (modifiers
   included), `NOT NULL` and keys; functions need the declared argument types, result and any
   declared volatility. Extra columns and keys are accepted. The check also runs when nothing is
   pending, but not on `down`. Privileges are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
-  installed in `public` do. A `public` schema that already has tables but no UncutSQL history is refused: `adopt`,
-  `extract` and `compact` are not available for PostgreSQL yet.
+  installed in `public` do. A `public` schema that already has tables, views or extensions but no
+  UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL
+  yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the
   same run stay applied.

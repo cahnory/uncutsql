@@ -54,6 +54,7 @@ export const emptySchema: DatabaseSchema = {
 export const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   constraints: [],
+  extensions: [],
   functions: [],
   identitySequences: [],
   indexes: [],
@@ -64,7 +65,7 @@ export const emptyFingerprint: CatalogFingerprint = {
 };
 
 /** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
-const laterEntries: ReadonlySet<string> = new Set(["functions", "sequences"]);
+const laterEntries: ReadonlySet<string> = new Set(["extensions", "functions", "sequences"]);
 
 /** A recorded state: the canonical live model and the catalog fingerprint. */
 export interface HistoryState {
@@ -158,7 +159,8 @@ const decodeState = (row: Record<string, unknown>) =>
           fingerprint === null ||
           Object.keys(emptyFingerprint).some((key) => {
             const entry = (fingerprint as Record<string, unknown>)[key];
-            // Rows written before an entry existed lack it, and then report drift in it.
+            // Rows written before an entry existed lack it. A missing `functions` or `sequences`
+            // is then drift; a missing `extensions` decodes as empty (ADR 0026 Decision 6).
             return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
           })
         ) {
@@ -166,7 +168,7 @@ const decodeState = (row: Record<string, unknown>) =>
         }
         return {
           database: JSON.parse(row["database_json"]) as unknown,
-          fingerprint: fingerprint as CatalogFingerprint,
+          fingerprint: { extensions: [], ...fingerprint } as unknown as CatalogFingerprint,
         };
       },
     });

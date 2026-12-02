@@ -737,3 +737,13 @@ The driver introspects managed extensions, extension types and extension index m
 - Until PGA-05-10, a database with an extension in a managed schema cannot be applied to: it differs from the snapshot, and the script protocol refuses `CREATE EXTENSION`.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-10 — Extension drift and execution
+
+The driver fingerprints extensions, counts them as a nonempty database and applies `CREATE`, `ALTER` and `DROP EXTENSION` as [ADR 0026](adr/0026-postgresql-extensions.md#decision-6--introspection-fingerprint-and-drift) Decision 6 decides. Details and the breaking changes are in [driver DEVELOPMENT](../libs/postgresql-driver/DEVELOPMENT.md#extensions-adr-0026-decision-6).
+
+- Native, PostgreSQL 18.7: `citext` created at 1.6 and updated to 1.8; `pg_trgm` created with a GIN index, dropped and recreated by the down migration; a failing later statement leaves no extension; `DROP EXTENSION citext` with a dependent column in an unmanaged schema fails and keeps both; an `ALTER EXTENSION … UPDATE` outside UncutSQL is drift; pinning the installed version of an unpinned extension applies (a hypothesis of ADR 0026 Decision 5).
+- With the CLI verifier, extension drift is reported as a schema difference before the fingerprint is compared; the `extensions` fingerprint entry was checked with a verifier that accepts every model.
+- Not verified: `vector` (not available on the test server), and `ALTER EXTENSION … ADD` or `DROP` of a member.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

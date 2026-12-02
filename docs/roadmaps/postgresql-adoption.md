@@ -129,7 +129,8 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 
 ### PGA-05 — Extensions and extension-provided types
 
-- [ ] Support `CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA s] [VERSION v]` in schema files.
+- [x] Support `CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA s] [VERSION v]` in schema files.
+  - PGA-05-10: the driver applies extension migrations and detects extension drift (breaking for hand-installed extensions). [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
   - PGA-05-1: syntax, core model and external extensions decided in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
   - PGA-05-2: core `DatabaseSchema.extensions` and external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
   - PGA-05-4: `CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` parse, format and model; migrations still refuse them until PGA-05-8; [record](../postgresql-adoption.md#pga-05-4--extension-declarations).
@@ -142,7 +143,8 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-9: the driver introspects extensions, their types, index methods and operator classes (`vector` unverified); managed extensions apply from PGA-05-10. [record](../postgresql-adoption.md#pga-05-9--extension-introspection).
 - [ ] Before applying, check that each extension is available on the server, and report a clear error if it is not.
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
-- [ ] Never alter or drop objects owned by an extension.
+- [x] Never alter or drop objects owned by an extension.
+  - PGA-05-10: a native drop of an extension with a dependent fails instead of cascading. [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
   - PGA-05-1: phase-ordered migrations that only name extension objects as references, decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-5--migrations).
   - PGA-05-8: migrations create, update and drop managed extensions; the driver applies them from PGA-05-10. [record](../postgresql-adoption.md#pga-05-8--extension-migrations).
 

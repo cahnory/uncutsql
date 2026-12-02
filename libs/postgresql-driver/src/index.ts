@@ -67,9 +67,34 @@ const reservedNames = (model: DatabaseSchema): boolean =>
     ...(model.views ?? []).map((view) => view.name),
   ].some((name) => name.startsWith(reservedPrefix));
 
-/** Whether the model of the managed scope of an empty history (`public`) holds relations. */
+/**
+ * Whether the model of the managed scope of an empty history (`public`) holds relations or
+ * extensions.
+ */
 const isNonempty = (model: DatabaseSchema): boolean =>
-  model.tables.length > 0 || (model.views?.length ?? 0) > 0;
+  model.tables.length > 0 || (model.views?.length ?? 0) > 0 || (model.extensions?.length ?? 0) > 0;
+
+/**
+ * `actual` without the live version of the extensions that `desired` does not pin (ADR 0026
+ * Decision 6). Snapshots keep it, so tip verification still compares versions.
+ */
+const withoutUnpinnedVersions = (
+  actual: DatabaseSchema,
+  desired: DatabaseSchema,
+): DatabaseSchema => {
+  if (actual.extensions === undefined) {
+    return actual;
+  }
+  const pinned = new Set(
+    desired.extensions?.flatMap(({ name, version }) => (version === undefined ? [] : [name])),
+  );
+  return {
+    ...actual,
+    extensions: actual.extensions.map(({ version, ...extension }) =>
+      version !== undefined && pinned.has(extension.name) ? { ...extension, version } : extension,
+    ),
+  };
+};
 
 /** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */
 const scopeOf = (state: HistoryState): readonly string[] =>
@@ -238,7 +263,11 @@ const runMigrations = <V extends Error, RV>(
               new PostgresExecutionError({ message: `Invalid desired model: ${error.message}` }),
           ),
         );
-        yield* verifySchema(actual, canonicalDesired, "desired");
+        yield* verifySchema(
+          withoutUnpinnedVersions(actual, canonicalDesired),
+          canonicalDesired,
+          "desired",
+        );
       });
     const appliedIds: number[] = [];
     let currentId: number | undefined;
