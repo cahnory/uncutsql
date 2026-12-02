@@ -1,4 +1,3 @@
--- A small schema for the check and format commands.
 create table users (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) > 0),

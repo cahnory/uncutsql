@@ -71,13 +71,14 @@ covers project setup, mapper profiles, runtime assumptions and query examples.
 
 The [demo walkthrough](apps/demo/README.md) includes schemas, plugin configuration
 and a migration sequence. `pnpm demo` runs the Effect/logging example;
-`pnpm demo:cli` runs the CLI from `apps/demo`, where it discovers that config.
-Paths in the following demo commands are relative to `apps/demo`:
+`pnpm demo:cli` runs the CLI from `apps/demo`. Each example under
+`apps/demo/examples` has its own config, chosen with `--config`. Paths in the
+following demo commands are relative to `apps/demo`:
 
 ```sh
-pnpm demo:cli check examples/schema.sql
-pnpm demo:cli format examples/schema.sql
-cat apps/demo/examples/schema.sql | pnpm demo:cli format -
+pnpm demo:cli --config examples/single-file/uncutsql.config.json check
+pnpm demo:cli --config examples/single-file/uncutsql.config.json format
+cat apps/demo/examples/single-file/schema.uncut.sql | pnpm demo:cli --config examples/single-file/uncutsql.config.json format -
 pnpm cli --help
 ```
 
@@ -149,7 +150,7 @@ does not discover, import or select dialect packages.
 ## Compare schemas
 
 ```sh
-pnpm demo:cli diff examples/schema.sql examples/schema-next.sql
+pnpm demo:cli --config examples/evolution/uncutsql.config.json diff examples/evolution/schema.sql examples/evolution/schema-next.sql
 ```
 
 `diff` prints core's shared JSON report from the current schema to the desired
@@ -189,7 +190,7 @@ in catalog.
 ## Generate migration SQL
 
 ```sh
-pnpm demo:cli migration examples/schema.sql examples/schema-next.sql
+pnpm demo:cli --config examples/evolution/uncutsql.config.json migration examples/evolution/schema.sql examples/evolution/schema-next.sql
 ```
 
 The command prints a transaction script to stdout. It never executes SQL, changes
@@ -246,8 +247,8 @@ separately from the history of migrations actually applied to a database.
 ## Generate migration files with a lock
 
 ```sh
-pnpm demo:cli generate examples/schema.sql .local/migrations
-pnpm demo:cli generate examples/schema-expand.sql .local/migrations
+pnpm demo:cli --config examples/evolution/uncutsql.config.json generate examples/evolution/schema.sql
+pnpm demo:cli --config examples/evolution/uncutsql.config.json generate examples/evolution/schema-expand.sql
 # Or choose an output directory:
 pnpm cli generate schema.sql db/migrations
 ```
@@ -300,10 +301,10 @@ the new ending migration number, including the prefix already compacted.
 ## Apply generated migrations
 
 ```sh
-pnpm demo:cli generate examples/schema.sql .local/migrations
-pnpm demo:cli apply .local/app.sqlite .local/migrations
-pnpm demo:cli generate examples/schema-next.sql .local/migrations
-pnpm demo:cli apply .local/app.sqlite .local/migrations
+pnpm demo:cli --config examples/evolution/uncutsql.config.json generate examples/evolution/schema.sql
+pnpm demo:cli --config examples/evolution/uncutsql.config.json apply .local/evolution/app.sqlite
+pnpm demo:cli --config examples/evolution/uncutsql.config.json generate examples/evolution/schema-next.sql
+pnpm demo:cli --config examples/evolution/uncutsql.config.json apply .local/evolution/app.sqlite
 # Or read a different migration directory:
 pnpm cli apply app.sqlite db/migrations
 ```
@@ -416,8 +417,8 @@ uncutsql apply app.sqlite --driver @uncutsql/sqlite-driver
 uncutsql check schema.sql --config uncutsql.config.json
 ```
 
-The demo config in `apps/demo/uncutsql.config.json` selects installed workspace
-packages by name. There is no root example configuration. The CLI itself
+The demo configs in `apps/demo/examples/*/uncutsql.config.json` select installed
+workspace packages by name. There is no root example configuration. The CLI itself
 has no default dialect or driver. Syntax/generation commands load only a dialect;
 `apply` loads only a driver and checks its dialect ID against the generation lock.
 Plugins export `dialect` / `executor`, or a default adapter implementing the core

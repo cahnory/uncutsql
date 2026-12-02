@@ -12,8 +12,11 @@ const read = (base: URL, prefix: string): readonly SchemaFixture[] =>
     .toSorted()
     .map((file) => ({ file: `${prefix}${file}`, text: readFileSync(new URL(file, base), "utf8") }));
 
-/** `tests/fixtures/schema/valid/*.sql`, then the demo's top-level `apps/demo/examples/*.sql`. */
+/** `tests/fixtures/schema/valid/*.sql`, then the demo's `apps/demo/examples/evolution/*.sql`. */
 export const schemas: readonly SchemaFixture[] = [
   ...read(new URL("../fixtures/schema/valid/", import.meta.url), "tests/fixtures/schema/valid/"),
-  ...read(new URL("../../../../apps/demo/examples/", import.meta.url), "apps/demo/examples/"),
+  ...read(
+    new URL("../../../../apps/demo/examples/evolution/", import.meta.url),
+    "apps/demo/examples/evolution/",
+  ),
 ];
