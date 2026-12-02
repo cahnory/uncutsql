@@ -51,6 +51,7 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import { refuseComments } from "./model/comments.ts";
 import {
   collateKind,
   columnConstraintModel,
@@ -1563,6 +1564,8 @@ export const fromDatabaseSchema = (
       ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
       ...triggers,
     ];
+    // ADR 0029: every shape is checked above.
+    yield* refuseComments(model);
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));

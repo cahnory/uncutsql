@@ -3,6 +3,8 @@ import { Data, Effect } from "effect";
 import { decodeDatabaseSchema } from "./decode.ts";
 import {
   compareTable,
+  constraintsEqual,
+  diffComments,
   diffDatabases,
   diffEnums,
   diffSequences,
@@ -486,7 +488,7 @@ export const resolveMigrationDecisions = (
         if (!equal(item.column.dataType, afterColumn.dataType)) {
           fields.push("dataType");
         }
-        if (!equal(item.column.constraints, afterColumn.constraints)) {
+        if (!constraintsEqual(item.column.constraints, afterColumn.constraints)) {
           fields.push("constraints");
         }
         changes.push({ _tag: "ColumnRenamed", after: afterColumn, before: item.column, fields });
@@ -506,9 +508,9 @@ export const resolveMigrationDecisions = (
         ],
       };
     });
-    // Enum, trigger and sequence changes depend on the renames the reviewer just decided.
+    // Enum, trigger, sequence and comment changes depend on the renames the reviewer just decided.
     const renames = sequenceRenames(changes);
-    const kept = changes.filter((change) => !/^(Enum|Sequence|Trigger)/.test(change._tag));
+    const kept = changes.filter((change) => !/^(Comment|Enum|Sequence|Trigger)/.test(change._tag));
     const leading = (change: (typeof kept)[number]) => /^(Namespace|Extension)/.test(change._tag);
     const withRenames = [
       ...kept.filter(leading),
@@ -518,7 +520,7 @@ export const resolveMigrationDecisions = (
       ...diffSequences(before, after, renames),
     ];
     const resolved: DatabaseDiff = {
-      changes: withRenames,
+      changes: [...withRenames, ...diffComments(before, after, withRenames)],
       ...(dropGuards.length ? { dropGuards } : {}),
     };
     return { decisions: { ...pending, decisions: [...answers.values()] }, diff: resolved };

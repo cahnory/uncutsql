@@ -117,23 +117,25 @@ export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, l
         const identity =
           "table" in change
             ? change.table
-            : "view" in change
-              ? change.view.identity
-              : "trigger" in change
-                ? change.trigger.identity
-                : "namespace" in change
-                  ? change.namespace.identity
-                  : "sequence" in change
-                    ? change.sequence.identity
-                    : "function" in change
-                      ? change.function.identity
-                      : "enum" in change
-                        ? change.enum.identity
-                        : "extension" in change
-                          ? { name: change.extension.name }
-                          : "identity" in change.after
-                            ? change.after.identity
-                            : { name: change.after.name };
+            : "target" in change
+              ? change.target
+              : "view" in change
+                ? change.view.identity
+                : "trigger" in change
+                  ? change.trigger.identity
+                  : "namespace" in change
+                    ? change.namespace.identity
+                    : "sequence" in change
+                      ? change.sequence.identity
+                      : "function" in change
+                        ? change.function.identity
+                        : "enum" in change
+                          ? change.enum.identity
+                          : "extension" in change
+                            ? { name: change.extension.name }
+                            : "identity" in change.after
+                              ? change.after.identity
+                              : { name: change.after.name };
         return `${change._tag} ${JSON.stringify(identity)}`;
       });
       return yield* Effect.fail(

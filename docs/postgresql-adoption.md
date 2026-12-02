@@ -1132,3 +1132,12 @@ Slice records: [PGA-04-1](#pga-04-1--enums-model-adr), [PGA-04-2-a](#pga-04-2-a-
 - Slices: PGA-09-2 core, -3 syntax, -4 model, -5 language service, -6 migrations, -7 driver, -8 semantic contract and generators, -9 PostgreSQL semantic resolution, -10 demo and closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-09-2 — Core comments
+
+Core has the `comment` field, view `columnComments`, `ExternalComment`, `CommentChanged` and `SetComment` of [ADR 0029](adr/0029-postgresql-comments.md) Decision 2 ([core notes](../libs/core/DEVELOPMENT.md#comments)). SQLite (D1, libSQL), MySQL (MariaDB), DuckDB and PostgreSQL refuse comments by name (`UnsupportedComment`). PGA-09-4-a lifts the PostgreSQL model refusal and PGA-09-6-a the lowering one.
+
+- Functions have no renames in core: a function under another name or signature is a removal and an addition, and its comment travels with the create.
+- For PGA-09-6: a table constraint whose properties change with a column rename has no `CommentChanged`, although PostgreSQL keeps the constraint and its comment. Equal column constraints on two columns have equal comment targets.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

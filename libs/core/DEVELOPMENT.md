@@ -174,6 +174,37 @@ writers omit the field when it would be empty. Core never reads column types.
   `DatabaseDiff["changes"]`, `MigrationProcedure`, `SchemaSymbolKind` and `SchemaNameContext` gain
   the variants above.
 
+### Comments
+
+`DatabaseTable`, `DatabaseColumn`, `DatabaseView`, `DatabaseIndex`, `Constraint`,
+`DatabaseSequence`, `DatabaseFunction`, `DatabaseEnum`, `DatabaseNamespace`, `DatabaseTrigger` and
+`DatabaseExtension` have an optional `comment`
+([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 2): non-empty text, compared
+exactly. `DatabaseView.columnComments` holds view column comments by output column name; core does
+not check the names against the view. Writers omit both fields when empty.
+
+- Decoding refuses an empty comment. Models, snapshots and locks without comments decode unchanged
+  (`formatVersion: 2`).
+- `validateDatabase`: `ExternalComment` for a comment on an external object.
+- Diff: every other comparison ignores comments (`constraintsEqual` compares constraints that way).
+  `diffComments(before, after, changes?)` pairs the managed objects of both models, following the
+  table, column, sequence and enum renames in `changes`, and emits
+  `CommentChanged { target, before?, after? }`. `CommentTarget` names the object in the after model.
+  `diffDatabases` calls it without renames and `resolveMigrationDecisions` after the decisions.
+  Added and removed objects have no comment change; functions have no renames.
+- A constraint is paired, and targeted, by its kind and properties without the comment. A
+  constraint whose properties change (a renamed column in a table constraint) is not paired, so a
+  dialect that keeps it must compare its comments itself. Equal column constraints of two columns
+  have equal targets.
+- Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
+  the target as before the table, column, sequence and enum renames.
+- `commentObjects(databases, targets?)` lists commented objects, externals included, and `targets`,
+  once each by label. SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-09-4
+  (`fromDatabaseSchema` and `canonicalDatabaseSchema`) and PGA-09-6 (lowering), PostgreSQL refuse
+  them (`UnsupportedComment`).
+- Breaking: a CLI older than this change rejects a lock that holds comments. For exhaustive
+  consumers, `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above.
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build

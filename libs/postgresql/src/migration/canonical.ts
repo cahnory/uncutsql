@@ -17,6 +17,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import { refuseComments } from "../model/comments.ts";
 import { collateKind } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -831,6 +832,8 @@ export const canonicalDatabaseSchema = (
       .map(canonicalTrigger)
       .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
     const extensions = orderExtensions(model.extensions ?? []);
+    // ADR 0029: every shape is checked above.
+    yield* refuseComments(model);
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),

@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  commentObjects,
   enumObjects,
   extensionObjects,
   externalObjects,
@@ -488,6 +489,18 @@ const fromSchema = (
           .map(
             (item) =>
               `UnsupportedEnum: ${item.label} cannot be written: the ${rules.subsetName} subset has no enum types yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0029: comments are refused by name, never written without them.
+    const comments = commentObjects([model]);
+    if (comments.length) {
+      return yield* refuse(
+        comments
+          .map(
+            (item) =>
+              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.subsetName} yet`,
           )
           .join("; "),
       );

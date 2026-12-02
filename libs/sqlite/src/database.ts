@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  commentObjects,
   enumObjects,
   extensionObjects,
   externalObjects,
@@ -352,6 +353,20 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `UnsupportedEnum: ${item.label} cannot be written: the SQLite subset has no enum types yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0029: comments are refused by name, never written without them.
+    const comments = commentObjects([database]);
+    if (comments.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: comments
+            .map(
+              (item) =>
+                `UnsupportedComment: ${item.label}: comments are not supported in SQLite yet`,
             )
             .join("; "),
         }),

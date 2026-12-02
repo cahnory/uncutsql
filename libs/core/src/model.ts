@@ -15,11 +15,15 @@ export interface TableIdentity {
 }
 
 export interface Constraint {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly kind: string;
   readonly properties: { readonly [key: string]: SchemaValue };
 }
 
 export interface DatabaseColumn {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly constraints: readonly Constraint[];
   readonly dataType: SchemaValue;
   readonly key: string;
@@ -28,6 +32,8 @@ export interface DatabaseColumn {
 
 /** Standalone indexes belong to a table; keys are normalized within its namespace. */
 export interface DatabaseIndex {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly key: string;
   readonly name: string;
   /**
@@ -42,6 +48,8 @@ export interface DatabaseIndex {
 
 export interface DatabaseTable {
   readonly columns: readonly DatabaseColumn[];
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly constraints: readonly Constraint[];
   readonly identity: TableIdentity;
   readonly indexes?: readonly DatabaseIndex[];
@@ -51,7 +59,14 @@ export interface DatabaseTable {
 }
 
 export interface DatabaseView {
+  /**
+   * Comments of columns, keyed by output column name; each is non-empty. Absent and `{}` are the
+   * same value; writers omit the field when it would be empty.
+   */
+  readonly columnComments?: { readonly [column: string]: string };
   readonly columns?: readonly string[];
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly identity: TableIdentity;
   readonly name: string;
   /**
@@ -63,6 +78,8 @@ export interface DatabaseView {
 }
 
 export interface DatabaseTrigger {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /** Dialect-normalized timing, event, condition and ordered actions. */
   readonly definition: SchemaValue;
   readonly identity: TableIdentity;
@@ -83,6 +100,8 @@ export interface SequenceOwner {
 }
 
 export interface DatabaseSequence {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /**
    * Dialect-normalized data type and parameters. Core compares it with `schemaValueEqual`
    * and never interprets its keys.
@@ -95,6 +114,8 @@ export interface DatabaseSequence {
 }
 
 export interface DatabaseFunction {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /**
    * Dialect-normalized language, arguments, result, attributes and body. Core compares it with
    * `schemaValueEqual` and never interprets its keys.
@@ -116,6 +137,8 @@ export interface NamespaceIdentity {
 }
 
 export interface DatabaseNamespace {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly identity: NamespaceIdentity;
   readonly name: string;
   /** Namespaced keys retain vendor-specific features without teaching core their meaning. */
@@ -123,6 +146,8 @@ export interface DatabaseNamespace {
 }
 
 export interface DatabaseExtension {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /** The name as the database stores it. Unique in a model. */
   readonly name: string;
   /** The namespace that holds the extension's objects; absent in dialects without namespaces. */
@@ -133,6 +158,8 @@ export interface DatabaseExtension {
 
 /** A named type that holds one of an ordered list of labels. */
 export interface DatabaseEnum {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   readonly identity: TableIdentity;
   readonly name: string;
   /** Labels in sort order, unique, compared exactly (case and spaces count). May be empty. */
@@ -263,6 +290,145 @@ export const extensionObjects = (
     ]) {
       found.set(extension.name, extension);
     }
+  }
+  return [...found.values()];
+};
+
+/** The object a comment belongs to. Table, column and other names are those of the after model. */
+export type CommentTarget =
+  | { readonly identity: TableIdentity; readonly kind: "enum" | "sequence" | "table" | "view" }
+  /** `column` is a column key. */
+  | { readonly column: string; readonly kind: "column"; readonly table: TableIdentity }
+  /** `column` is an output column name. */
+  | { readonly column: string; readonly kind: "viewColumn"; readonly view: TableIdentity }
+  /** `index` is an index key. */
+  | { readonly index: string; readonly kind: "index"; readonly table: TableIdentity }
+  /** Core does not know constraint names: the constraint is its value, without its comment. */
+  | { readonly constraint: Constraint; readonly kind: "constraint"; readonly table: TableIdentity }
+  | {
+      readonly identity: TableIdentity;
+      readonly kind: "function";
+      readonly signature: readonly SchemaValue[];
+    }
+  | { readonly kind: "trigger"; readonly name: string; readonly target: TableIdentity }
+  | { readonly identity: NamespaceIdentity; readonly kind: "namespace" }
+  | { readonly kind: "extension"; readonly name: string };
+
+export interface CommentObject {
+  /** The relation or named object, for the location of a diagnostic. */
+  readonly identity: TableIdentity;
+  /** `Comment on table schema.name`, `Comment on column schema.table.column`, and so on. */
+  readonly label: string;
+}
+
+const dotted = ({ catalog, name, schema }: TableIdentity) =>
+  [catalog, schema, name].filter((part) => part !== undefined).join(".");
+
+const commentObject = (target: CommentTarget): CommentObject => {
+  const on = (identity: TableIdentity, text: string) => ({
+    identity,
+    label: `Comment on ${text}`,
+  });
+  switch (target.kind) {
+    case "enum":
+    case "sequence":
+    case "table":
+    case "view":
+      return on(target.identity, `${target.kind} ${dotted(target.identity)}`);
+    case "column":
+      return on(target.table, `column ${dotted(target.table)}.${target.column}`);
+    case "viewColumn":
+      return on(target.view, `view column ${dotted(target.view)}.${target.column}`);
+    case "index":
+      return on(target.table, `index ${target.index} of table ${dotted(target.table)}`);
+    case "constraint":
+      return on(target.table, `${target.constraint.kind} constraint of ${dotted(target.table)}`);
+    case "function":
+      return on(target.identity, `function ${functionLabel(target)}`);
+    case "trigger":
+      return on(target.target, `trigger ${target.name} on ${dotted(target.target)}`);
+    case "namespace":
+      return on(target.identity, `schema ${dotted(target.identity)}`);
+    case "extension":
+      return on({ name: target.name }, `extension ${target.name}`);
+  }
+};
+
+/** The targets of a model's own comments; externals are not included. */
+const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarget[] => {
+  const targets: CommentTarget[] = [];
+  const add = (item: { readonly comment?: string }, target: () => CommentTarget) => {
+    if (item.comment !== undefined) {
+      targets.push(target());
+    }
+  };
+  for (const item of database.namespaces ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "namespace" }));
+  }
+  for (const item of database.extensions ?? []) {
+    add(item, () => ({ kind: "extension", name: item.name }));
+  }
+  for (const item of database.enums ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "enum" }));
+  }
+  for (const table of database.tables ?? []) {
+    const { identity } = table;
+    const constraints = (items: readonly Constraint[] | undefined) => {
+      for (const item of items ?? []) {
+        add(item, () => ({
+          constraint: { kind: item.kind, properties: item.properties },
+          kind: "constraint",
+          table: identity,
+        }));
+      }
+    };
+    add(table, () => ({ identity, kind: "table" }));
+    for (const column of table.columns ?? []) {
+      add(column, () => ({ column: column.key, kind: "column", table: identity }));
+      constraints(column.constraints);
+    }
+    constraints(table.constraints);
+    for (const index of table.indexes ?? []) {
+      add(index, () => ({ index: index.key, kind: "index", table: identity }));
+    }
+  }
+  for (const view of database.views ?? []) {
+    add(view, () => ({ identity: view.identity, kind: "view" }));
+    for (const column of Object.keys(view.columnComments ?? {})) {
+      targets.push({ column, kind: "viewColumn", view: view.identity });
+    }
+  }
+  for (const item of database.triggers ?? []) {
+    add(item, () => ({ kind: "trigger", name: item.identity.name, target: item.target }));
+  }
+  for (const item of database.sequences ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "sequence" }));
+  }
+  for (const item of database.functions ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "function", signature: item.signature }));
+  }
+  return targets;
+};
+
+/**
+ * Every commented object of the models, externals included, and of `targets` (for example those of
+ * `SetComment` procedures), each listed once by its label. A dialect without comments refuses them.
+ */
+export const commentObjects = (
+  databases: readonly DatabaseSchema[],
+  targets: readonly CommentTarget[] = [],
+): readonly CommentObject[] => {
+  const found = new Map<string, CommentObject>();
+  const all = [
+    ...databases.flatMap((database) => [
+      ...commentTargets(database),
+      ...commentTargets(database.externals ?? {}),
+    ]),
+    ...targets,
+  ];
+  for (const target of all) {
+    const object = commentObject(target);
+    found.set(object.label, object);
   }
   return [...found.values()];
 };

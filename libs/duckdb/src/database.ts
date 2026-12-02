@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  commentObjects,
   enumObjects,
   extensionObjects,
   externalObjects,
@@ -393,6 +394,17 @@ export const fromDatabaseSchema = (
           .map(
             (item) =>
               `UnsupportedEnum: ${item.label} cannot be written: the DuckDB subset has no enum types yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0029: comments are refused by name, never written without them.
+    const comments = commentObjects([model]);
+    if (comments.length) {
+      return yield* refuse(
+        comments
+          .map(
+            (item) => `UnsupportedComment: ${item.label}: comments are not supported in DuckDB yet`,
           )
           .join("; "),
       );

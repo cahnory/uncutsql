@@ -74,15 +74,27 @@ const properties = (value: unknown, path: string) => {
   record(value, path);
   semanticValue(value, path);
 };
+const commentText = (value: unknown, path: string) => {
+  if (typeof value !== "string" || value === "") {
+    fail(path, "a non-empty string");
+  }
+};
+const comment = (item: RecordValue, path: string) => {
+  if (Object.hasOwn(item, "comment")) {
+    commentText(item.comment, `${path}.comment`);
+  }
+};
 const constraint = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["kind", "properties"], path);
+  fields(item, ["kind", "properties", "comment"], path);
+  comment(item, path);
   text(item.kind, `${path}.kind`);
   properties(item.properties, `${path}.properties`);
 };
 const column = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["key", "name", "dataType", "constraints"], path);
+  fields(item, ["key", "name", "dataType", "constraints", "comment"], path);
+  comment(item, path);
   text(item.key, `${path}.key`);
   text(item.name, `${path}.name`);
   semanticValue(item.dataType, `${path}.dataType`);
@@ -90,7 +102,8 @@ const column = (value: unknown, path: string) => {
 };
 const index = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["key", "name", "unique", "terms", "where", "options"], path);
+  fields(item, ["key", "name", "unique", "terms", "where", "options", "comment"], path);
+  comment(item, path);
   text(item.key, `${path}.key`);
   text(item.name, `${path}.name`);
   if (Object.hasOwn(item, "options")) {
@@ -114,7 +127,8 @@ const identity = (value: unknown, path: string) => {
 };
 const trigger = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "scope", "target", "definition"], path);
+  fields(item, ["identity", "name", "scope", "target", "definition", "comment"], path);
+  comment(item, path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   if (Object.hasOwn(item, "scope") && item.scope !== "target") {
@@ -125,7 +139,8 @@ const trigger = (value: unknown, path: string) => {
 };
 const sequence = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "definition", "owner"], path);
+  fields(item, ["identity", "name", "definition", "owner", "comment"], path);
+  comment(item, path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   properties(item.definition, `${path}.definition`);
@@ -138,7 +153,8 @@ const sequence = (value: unknown, path: string) => {
 };
 const databaseFunction = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "signature", "definition"], path);
+  fields(item, ["identity", "name", "signature", "definition", "comment"], path);
+  comment(item, path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   array(item.signature, `${path}.signature`, semanticValue);
@@ -146,7 +162,22 @@ const databaseFunction = (value: unknown, path: string) => {
 };
 const view = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "columns", "query", "options"], path);
+  fields(
+    item,
+    ["identity", "name", "columns", "query", "options", "comment", "columnComments"],
+    path,
+  );
+  comment(item, path);
+  if (Object.hasOwn(item, "columnComments")) {
+    const columns = record(item.columnComments, `${path}.columnComments`);
+    for (const key of Reflect.ownKeys(columns)) {
+      if (typeof key !== "string") {
+        fail(`${path}.columnComments`, "string property keys");
+      } else {
+        commentText(columns[key], `${path}.columnComments.${key}`);
+      }
+    }
+  }
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   if (Object.hasOwn(item, "columns")) {
@@ -159,7 +190,8 @@ const view = (value: unknown, path: string) => {
 };
 const namespace = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "options"], path);
+  fields(item, ["identity", "name", "options", "comment"], path);
+  comment(item, path);
   const identity = record(item.identity, `${path}.identity`);
   fields(identity, ["catalog", "name"], `${path}.identity`);
   text(identity.name, `${path}.identity.name`);
@@ -171,7 +203,12 @@ const namespace = (value: unknown, path: string) => {
 };
 const table = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "columns", "constraints", "options", "indexes"], path);
+  fields(
+    item,
+    ["identity", "name", "columns", "constraints", "options", "indexes", "comment"],
+    path,
+  );
+  comment(item, path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   array(item.columns, `${path}.columns`, column);
@@ -184,7 +221,8 @@ const table = (value: unknown, path: string) => {
 
 const extension = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["name", "schema", "version"], path);
+  fields(item, ["name", "schema", "version", "comment"], path);
+  comment(item, path);
   text(item.name, `${path}.name`);
   for (const key of ["schema", "version"]) {
     if (Object.hasOwn(item, key)) {
@@ -195,7 +233,8 @@ const extension = (value: unknown, path: string) => {
 
 const databaseEnum = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "values"], path);
+  fields(item, ["identity", "name", "values", "comment"], path);
+  comment(item, path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   const labels = new Set<unknown>();

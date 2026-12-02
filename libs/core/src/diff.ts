@@ -1,6 +1,7 @@
 import { Data, Effect } from "effect";
 
 import {
+  commentObjects,
   functionKey,
   functionLabel,
   namespaceKey,
@@ -10,6 +11,7 @@ import {
   triggerKey,
 } from "./model.ts";
 import type {
+  CommentTarget,
   Constraint,
   DatabaseColumn,
   DatabaseEnum,
@@ -154,6 +156,14 @@ export type NamespaceChange =
       readonly before: DatabaseNamespace;
     };
 
+/** A changed comment of an object that both models hold. `target` names it in the after model. */
+export interface CommentChange {
+  readonly _tag: "CommentChanged";
+  readonly after?: string;
+  readonly before?: string;
+  readonly target: CommentTarget;
+}
+
 export interface DropGuard {
   /** Source column name. Omit to require an empty table. */
   readonly column?: string;
@@ -169,6 +179,7 @@ export interface DatabaseDiff {
     | TriggerChange
     | SequenceChange
     | FunctionChange
+    | CommentChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
 }
@@ -366,6 +377,14 @@ export const validateDatabase = (
       "CREATE FUNCTION",
     );
   }
+  for (const item of commentObjects([{ externals: database.externals ?? {}, tables: [] }])) {
+    diagnostics.push({
+      code: "ExternalComment",
+      message: `${item.label} is on an external object, which migrations never alter; remove the comment`,
+      side,
+      table: item.identity,
+    });
+  }
   const enums = new Set<string>();
   const duplicateEnum = (identity: TableIdentity, message: string) =>
     diagnostics.push({ code: "DuplicateEnum", message, side, table: identity });
@@ -539,7 +558,11 @@ export const checkManagedScope = (
   ];
 };
 
-const constraintsEqual = (before: readonly Constraint[], after: readonly Constraint[]): boolean =>
+/** Same kinds and properties in the same order; comments are compared by `diffComments`. */
+export const constraintsEqual = (
+  before: readonly Constraint[],
+  after: readonly Constraint[],
+): boolean =>
   before.length === after.length &&
   before.every(
     (item, index) =>
@@ -760,6 +783,26 @@ export const diffSequences = (
   return changes;
 };
 
+/** The `before` triggers keyed as in the after model, and those that lose their key to another. */
+const triggersAfterRenames = (before: DatabaseSchema, renames: SequenceRenames) => {
+  const keyed = new Map<string, { target: TableIdentity; trigger: DatabaseTrigger }>();
+  const displaced: DatabaseTrigger[] = [];
+  const moved = (trigger: DatabaseTrigger) => renames.tables.has(tableKey(trigger.target));
+  // Triggers that follow a renamed table come last: they win a key over a trigger of a dropped view
+  // that had the table's new name.
+  const ordered = [...(before.triggers ?? [])].sort((a, b) => Number(moved(a)) - Number(moved(b)));
+  for (const trigger of ordered) {
+    const target = renames.tables.get(tableKey(trigger.target)) ?? trigger.target;
+    const key = triggerKey({ ...trigger, target });
+    const previous = keyed.get(key);
+    if (previous) {
+      displaced.push(previous.trigger);
+    }
+    keyed.set(key, { target, trigger });
+  }
+  return { displaced, keyed };
+};
+
 /**
  * Trigger changes, paired by `triggerKey`. `renames` are the table renames the migration applies: a
  * trigger follows its renamed target. There are no trigger renames.
@@ -769,21 +812,11 @@ export const diffTriggers = (
   after: DatabaseSchema,
   renames: SequenceRenames = { columns: new Map(), tables: new Map() },
 ): readonly TriggerChange[] => {
-  const changes: TriggerChange[] = [];
-  const oldTriggers = new Map<string, { target: TableIdentity; trigger: DatabaseTrigger }>();
-  const moved = (trigger: DatabaseTrigger) => renames.tables.has(tableKey(trigger.target));
-  // Triggers that follow a renamed table come last: they win a key over a trigger of a dropped view
-  // that had the table's new name.
-  const ordered = [...(before.triggers ?? [])].sort((a, b) => Number(moved(a)) - Number(moved(b)));
-  for (const trigger of ordered) {
-    const target = renames.tables.get(tableKey(trigger.target)) ?? trigger.target;
-    const key = triggerKey({ ...trigger, target });
-    const displaced = oldTriggers.get(key);
-    if (displaced) {
-      changes.push({ _tag: "TriggerRemoved", trigger: displaced.trigger });
-    }
-    oldTriggers.set(key, { target, trigger });
-  }
+  const { displaced, keyed: oldTriggers } = triggersAfterRenames(before, renames);
+  const changes: TriggerChange[] = displaced.map((trigger) => ({
+    _tag: "TriggerRemoved",
+    trigger,
+  }));
   const newTriggers = new Map((after.triggers ?? []).map((item) => [triggerKey(item), item]));
   for (const [key, { trigger }] of oldTriggers) {
     if (!newTriggers.has(key)) {
@@ -894,6 +927,182 @@ const diffExtensions = (
   return changes;
 };
 
+/**
+ * The objects that both lists hold, as `[before, after]` in after order. `renamed` maps the key of a
+ * renamed after object to its key before; the source of a rename pairs with nothing else.
+ */
+const pairs = <T>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  key: (item: T) => string,
+  renamed: ReadonlyMap<string, string> = new Map(),
+): readonly (readonly [T, T])[] => {
+  const old = new Map((before ?? []).map((item) => [key(item), item]));
+  const sources = new Set(renamed.values());
+  return (after ?? []).flatMap((item) => {
+    const own = key(item);
+    const source = renamed.get(own) ?? (sources.has(own) ? undefined : own);
+    const previous = source === undefined ? undefined : old.get(source);
+    return previous === undefined ? [] : [[previous, item] as const];
+  });
+};
+
+/** Constraints that are equal apart from their comment, preferring those with the same comment. */
+const constraintPairs = (
+  before: readonly Constraint[],
+  after: readonly Constraint[],
+): readonly (readonly [Constraint, Constraint])[] => {
+  const unused = new Set(before.keys());
+  const found = new Map<number, Constraint>();
+  for (const sameComment of [true, false]) {
+    for (const [position, item] of after.entries()) {
+      if (found.has(position)) {
+        continue;
+      }
+      const match = [...unused].find(
+        (index) =>
+          constraintsEqual([before[index]!], [item]) &&
+          (!sameComment || before[index]!.comment === item.comment),
+      );
+      if (match !== undefined) {
+        unused.delete(match);
+        found.set(position, before[match]!);
+      }
+    }
+  }
+  return after.flatMap((item, position) => {
+    const previous = found.get(position);
+    return previous ? [[previous, item] as const] : [];
+  });
+};
+
+/**
+ * Comment changes of the managed objects that both models hold. `changes` are the changes of the
+ * migration: their table, column, sequence and enum renames pair objects across a rename. Added and
+ * removed objects have no change here.
+ */
+export const diffComments = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  changes: DatabaseDiff["changes"] = [],
+): readonly CommentChange[] => {
+  const found: CommentChange[] = [];
+  const compare = (
+    previous: string | undefined,
+    next: string | undefined,
+    target: CommentTarget,
+  ) => {
+    if (previous !== next) {
+      found.push({
+        _tag: "CommentChanged",
+        ...(next === undefined ? {} : { after: next }),
+        ...(previous === undefined ? {} : { before: previous }),
+        target,
+      });
+    }
+  };
+  const tables = new Map<string, string>();
+  const columns = new Map<string, Map<string, string>>();
+  const sequences = new Map<string, string>();
+  const enums = new Map<string, string>();
+  for (const change of changes) {
+    if (change._tag === "TableChanged" || change._tag === "TableRenamed") {
+      const key = tableKey(change.after.identity);
+      if (change._tag === "TableRenamed") {
+        tables.set(key, tableKey(change.before.identity));
+      }
+      for (const item of change.changes) {
+        if (item._tag === "ColumnRenamed") {
+          const renamed = columns.get(key) ?? new Map<string, string>();
+          renamed.set(item.after.key, item.before.key);
+          columns.set(key, renamed);
+        }
+      }
+    } else if (change._tag === "SequenceRenamed") {
+      sequences.set(tableKey(change.after.identity), tableKey(change.before.identity));
+    } else if (change._tag === "EnumRenamed") {
+      enums.set(tableKey(change.after.identity), tableKey(change.before.identity));
+    }
+  }
+  for (const [old, item] of pairs(before.namespaces, after.namespaces, (item) =>
+    namespaceKey(item.identity),
+  )) {
+    compare(old.comment, item.comment, { identity: item.identity, kind: "namespace" });
+  }
+  for (const [old, item] of pairs(before.extensions, after.extensions, (item) => item.name)) {
+    compare(old.comment, item.comment, { kind: "extension", name: item.name });
+  }
+  const identityKey = (item: { readonly identity: TableIdentity }) => tableKey(item.identity);
+  for (const [old, item] of pairs(before.enums, after.enums, identityKey, enums)) {
+    compare(old.comment, item.comment, { identity: item.identity, kind: "enum" });
+  }
+  for (const [old, table] of pairs(before.tables, after.tables, identityKey, tables)) {
+    const identity = table.identity;
+    const constraints = (previous: readonly Constraint[], next: readonly Constraint[]) => {
+      for (const [source, { comment, kind, properties }] of constraintPairs(previous, next)) {
+        compare(source.comment, comment, {
+          constraint: { kind, properties },
+          kind: "constraint",
+          table: identity,
+        });
+      }
+    };
+    compare(old.comment, table.comment, { identity, kind: "table" });
+    for (const [source, column] of pairs(
+      old.columns,
+      table.columns,
+      (item) => item.key,
+      columns.get(tableKey(identity)),
+    )) {
+      compare(source.comment, column.comment, {
+        column: column.key,
+        kind: "column",
+        table: identity,
+      });
+      constraints(source.constraints, column.constraints);
+    }
+    constraints(old.constraints, table.constraints);
+    for (const [source, index] of pairs(old.indexes, table.indexes, (item) => item.key)) {
+      compare(source.comment, index.comment, { index: index.key, kind: "index", table: identity });
+    }
+  }
+  for (const [old, view] of pairs(before.views, after.views, identityKey)) {
+    compare(old.comment, view.comment, { identity: view.identity, kind: "view" });
+    const previous = new Map(Object.entries(old.columnComments ?? {}));
+    const next = new Map(Object.entries(view.columnComments ?? {}));
+    for (const column of new Set([...next.keys(), ...previous.keys()])) {
+      compare(previous.get(column), next.get(column), {
+        column,
+        kind: "viewColumn",
+        view: view.identity,
+      });
+    }
+  }
+  const renames = sequenceRenames(changes);
+  const oldTriggers = triggersAfterRenames(before, renames).keyed;
+  for (const trigger of after.triggers ?? []) {
+    const old = oldTriggers.get(triggerKey(trigger));
+    if (old) {
+      compare(old.trigger.comment, trigger.comment, {
+        kind: "trigger",
+        name: trigger.identity.name,
+        target: trigger.target,
+      });
+    }
+  }
+  for (const [old, item] of pairs(before.sequences, after.sequences, identityKey, sequences)) {
+    compare(old.comment, item.comment, { identity: item.identity, kind: "sequence" });
+  }
+  for (const [old, item] of pairs(before.functions, after.functions, functionKey)) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: "function",
+      signature: item.signature,
+    });
+  }
+  return found;
+};
+
 /** Compare normalized relational models without parsing SQL or consulting a dialect. */
 export const diffDatabases = (
   before: DatabaseSchema,
@@ -975,5 +1184,6 @@ export const diffDatabases = (
     changes.push(...diffTriggers(before, after));
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));
+    changes.push(...diffComments(before, after, changes));
     return { changes };
   });

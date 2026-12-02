@@ -1,5 +1,7 @@
 import type { DatabaseDiff, DropGuard, EnumValueRename, TableAlteration } from "./diff.ts";
+import { tableKey } from "./model.ts";
 import type {
+  CommentTarget,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
@@ -8,6 +10,7 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  TableIdentity,
 } from "./model.ts";
 
 interface TableProcedure {
@@ -67,7 +70,14 @@ export type MigrationProcedure =
   | { readonly _tag: "CreateTable"; readonly table: DatabaseTable }
   | { readonly _tag: "DropTable"; readonly table: DatabaseTable }
   | (TableProcedure & { readonly _tag: "AlterTable" })
-  | (TableProcedure & { readonly _tag: "RenameTable" });
+  | (TableProcedure & { readonly _tag: "RenameTable" })
+  | {
+      /** Sets, changes or (without `after`) removes the comment of an object that both models hold. */
+      readonly _tag: "SetComment";
+      readonly after?: string;
+      readonly before?: string;
+      readonly target: CommentTarget;
+    };
 export interface DatabaseMigration {
   readonly dropGuards?: readonly DropGuard[];
   readonly procedures: readonly MigrationProcedure[];
@@ -151,16 +161,83 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           before: change.before,
           changes: change.changes,
         };
+      case "CommentChanged": {
+        const { _tag, ...comment } = change;
+        return { _tag: "SetComment", ...comment };
+      }
     }
   }),
 });
+
+/** Names a comment target of the `up` migration's after model as its before model names it. */
+const targetBeforeRenames = (up: DatabaseMigration) => {
+  const tables = new Map<string, TableIdentity>();
+  const columns = new Map<string, Map<string, string>>();
+  const sequences = new Map<string, TableIdentity>();
+  const enums = new Map<string, TableIdentity>();
+  for (const step of up.procedures) {
+    if (step._tag === "AlterTable" || step._tag === "RenameTable") {
+      const key = tableKey(step.after.identity);
+      if (step._tag === "RenameTable") {
+        tables.set(key, step.before.identity);
+      }
+      const renamed = new Map<string, string>();
+      for (const change of step.changes) {
+        if (change._tag === "ColumnRenamed") {
+          renamed.set(change.after.key, change.before.key);
+        }
+      }
+      columns.set(key, renamed);
+    } else if (step._tag === "RenameSequence") {
+      sequences.set(tableKey(step.after.identity), step.before.identity);
+    } else if (step._tag === "RenameEnum") {
+      enums.set(tableKey(step.after.identity), step.before.identity);
+    }
+  }
+  const renamed = (names: ReadonlyMap<string, TableIdentity>, identity: TableIdentity) =>
+    names.get(tableKey(identity)) ?? identity;
+  return (target: CommentTarget): CommentTarget => {
+    switch (target.kind) {
+      case "table":
+        return { ...target, identity: renamed(tables, target.identity) };
+      case "sequence":
+        return { ...target, identity: renamed(sequences, target.identity) };
+      case "enum":
+        return { ...target, identity: renamed(enums, target.identity) };
+      case "column":
+        return {
+          ...target,
+          column: columns.get(tableKey(target.table))?.get(target.column) ?? target.column,
+          table: renamed(tables, target.table),
+        };
+      case "index":
+      case "constraint":
+        return { ...target, table: renamed(tables, target.table) };
+      case "trigger":
+        return { ...target, target: renamed(tables, target.target) };
+      default:
+        return target;
+    }
+  };
+};
 
 /** Reverse reviewed intent, retaining rename pairs and guarding newly added data. */
 export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | string => {
   const procedures: MigrationProcedure[] = [];
   const dropGuards: DropGuard[] = [];
+  const downTarget = targetBeforeRenames(up);
   for (const step of up.procedures) {
     switch (step._tag) {
+      case "SetComment": {
+        const { after, before, target } = step;
+        procedures.push({
+          _tag: "SetComment",
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
+          target: downTarget(target),
+        });
+        break;
+      }
       case "DropTable":
         return `The up migration removed table ${step.table.name}.`;
       case "CreateTable":

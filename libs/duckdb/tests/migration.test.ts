@@ -76,6 +76,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
+  UnsupportedComment: true,
   UnsupportedEnum: true,
   UnsupportedExtension: true,
   UnsupportedExternal: true,

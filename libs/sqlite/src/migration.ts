@@ -1,7 +1,13 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { enumObjects, extensionObjects, externalObjects, functionLabel } from "@uncutsql/core";
+import {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+} from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -62,6 +68,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedNamespace"
     | "UnsupportedSequence"
     | "UnsupportedFunction"
+    | "UnsupportedComment"
     | "UnsupportedEnum"
     | "UnsupportedExtension"
     | "UnsupportedExternal";
@@ -439,6 +446,19 @@ const lowerMigrationOf = (
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
       })),
     );
+    // ADR 0029: comments are refused by name, in the models and in `SetComment` procedures.
+    sequenceDiagnostics.push(
+      ...commentObjects(
+        [previous, next],
+        procedures.procedures.flatMap((procedure) =>
+          procedure._tag === "SetComment" ? [procedure.target] : [],
+        ),
+      ).map((item) => ({
+        code: "UnsupportedComment" as const,
+        message: `${item.label}: comments are not supported in SQLite yet; remove the comment`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
     // ADR 0026: external extensions never produce procedures, so the models are checked.
     sequenceDiagnostics.push(
       ...extensionObjects(previous, next).map((item) => ({
@@ -723,6 +743,7 @@ const lowerMigrationOf = (
         continue;
       }
       if (
+        procedure._tag === "SetComment" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "enum" in procedure ||

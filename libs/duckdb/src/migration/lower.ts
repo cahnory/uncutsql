@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
 import {
+  commentObjects,
   enumObjects,
   extensionObjects,
   externalObjects,
@@ -409,6 +410,17 @@ export const lowerMigration = (
       ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedEnum",
         message: `${item.label} cannot be written: the DuckDB subset has no enum types yet; remove the enum`,
+        table: identityOf(item.identity),
+      })),
+      // ADR 0029: comments are refused by name, in the models and in `SetComment` procedures.
+      ...commentObjects(
+        [before, after],
+        procedures.flatMap((procedure) =>
+          procedure._tag === "SetComment" ? [procedure.target] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedComment",
+        message: `${item.label}: comments are not supported in DuckDB yet; remove the comment`,
         table: identityOf(item.identity),
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.

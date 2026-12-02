@@ -1,7 +1,13 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import {
+  commentObjects,
+  functionKey,
+  schemaValueEqual,
+  tableKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -956,6 +962,17 @@ export const lowerMigration = (
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const early = [
       ...migration.procedures.flatMap(procedureDiagnostics),
+      // ADR 0029: comments are refused by name until phase 12c writes them.
+      ...commentObjects(
+        [original, after],
+        migration.procedures.flatMap((procedure) =>
+          procedure._tag === "SetComment" ? [procedure.target] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedComment",
+        message: `${item.label}: comments are not supported in PostgreSQL yet; remove the comment`,
+        table: item.identity,
+      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
