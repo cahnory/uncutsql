@@ -70,9 +70,9 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### EA-03 — SQLite completion context
 
 - [x] Implement ADR 0025 in `libs/sqlite/src/language-service.ts`: `kind` and `text` on every declaration, `scope` on `TEMP` declarations, and `complete` with the prefix, boundary scan, SQLite tails and fallback of Decision 4 for every SQLite site of Decision 5. D1 inherits it. Cover quoted and mixed-case names, `temp` sites, the probed statement's own declarations, and statements that do not parse yet (an unclosed parenthesis, an empty prefix, a partial name, a `;` inside a string), plus `undefined` at the listed non-sites.
-  - Done: SQLite `complete` and declaration `kind`/`text`/`TEMP` scope; see [sqlite DEVELOPMENT.md](../../libs/sqlite/DEVELOPMENT.md#completion-context-ea-03-1-additive).
+  - Done: see [sqlite DEVELOPMENT.md](../../libs/sqlite/DEVELOPMENT.md#completion-context-ea-03-1-additive).
 - [x] Add the SQLite completion rows of Decision 6 to `pnpm bench:dialects` and record them in `docs/dialects-baseline.md`: median ≤ 30 ms, p95 ≤ 60 ms, and synthetic ≤ 1.5 × statement-alone median at every site.
-  - Done: every SQLite site is within budget; see [Completion (EA-03)](../dialects-baseline.md#completion-ea-03).
+  - Done, all sites within budget: [Completion (EA-03)](../dialects-baseline.md#completion-ea-03).
 
 **Acceptance:** unit tests for each site, tail and incomplete-input case. The existing language-service tests (rename included) pass unchanged.
 
