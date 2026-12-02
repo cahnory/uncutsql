@@ -39,6 +39,8 @@ export interface ExtensionOperatorClass {
 export interface ExtensionEntry {
   /** The index access methods it provides. */
   readonly accessMethods: readonly string[];
+  /** The comment `CREATE EXTENSION` gives it, from its control file (ADR 0029 Decision 1). */
+  readonly comment: string;
   readonly functions: readonly ExtensionFunction[];
   readonly name: string;
   readonly operatorClasses: readonly ExtensionOperatorClass[];

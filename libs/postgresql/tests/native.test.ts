@@ -10,6 +10,7 @@ import { Effect } from "effect";
 import pg from "pg";
 
 import { document } from "@uncutsql/codec";
+import type { DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
 import {
   supportedBuiltinTypes,
@@ -33,7 +34,7 @@ import type {
   IndexMethod,
 } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
-import { tableConstraintNames } from "../src/migration/names.ts";
+import { namedConstraints, tableConstraintNames } from "../src/migration/names.ts";
 import {
   builtinAggregateNames,
   builtinFunctionNames,
@@ -50,6 +51,7 @@ import {
 } from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
+import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { migrationTests } from "./native/migrations.ts";
@@ -1128,11 +1130,13 @@ const liveExtension = async (
     WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = '${catalog}'::regclass
       AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`;
   const [extension] = await rows<{
+    comment: string;
     config: unknown;
     requires: string[] | null;
     trusted: boolean;
   }>(
-    `SELECT v.requires::text[] AS requires, v.trusted, e.extconfig AS config FROM pg_extension e
+    `SELECT a.comment, v.requires::text[] AS requires, v.trusted, e.extconfig AS config
+    FROM pg_extension e
     JOIN pg_available_extensions a ON a.name = e.extname
     JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
     WHERE e.extname = $1`,
@@ -1184,6 +1188,7 @@ const liveExtension = async (
   );
   return {
     accessMethods: methods.map((row) => row.amname),
+    comment: extension!.comment,
     functions: functions.map((fn) => {
       assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
       return {
@@ -1265,6 +1270,131 @@ native("the extension catalog entry of vector matches the server", async (t) => 
     }
   });
 });
+
+// ADR 0029 Decision 1: canonical output gives PostgreSQL the comments of the model.
+
+/**
+ * Compares `pg_description` with the model, object by object: each has the comment of the model,
+ * or none, except the default comments of `public` and of extensions.
+ */
+const assertDescriptions = async (client: pg.Client, model: DatabaseSchema): Promise<void> => {
+  const describes = async (
+    comment: string | undefined,
+    sql: string,
+    ...values: readonly unknown[]
+  ) => {
+    const { rows } = await client.query<{ comment: string | null }>(sql, [...values]);
+    assert.deepEqual(
+      rows.map((row) => row.comment),
+      [comment ?? null],
+      values.join(" "),
+    );
+  };
+  const quote = (name: string) => client.escapeIdentifier(name);
+  const relation = ({ identity, name }: { identity: TableIdentity; name: string }) =>
+    `${quote(identity.schema!)}.${quote(name)}`;
+  const describesRelation = (comment: string | undefined, name: string) =>
+    describes(comment, "SELECT obj_description($1::regclass, 'pg_class') AS comment", name);
+  const describesColumn = (comment: string | undefined, name: string, column: string) =>
+    describes(
+      comment,
+      `SELECT col_description(attrelid, attnum) AS comment FROM pg_attribute
+      WHERE attrelid = $1::regclass AND attname = $2`,
+      name,
+      column,
+    );
+  for (const { comment, name } of model.namespaces!) {
+    await describes(
+      comment ?? (name === "public" ? "standard public schema" : undefined),
+      "SELECT obj_description($1::regnamespace, 'pg_namespace') AS comment",
+      quote(name),
+    );
+  }
+  for (const { comment, name } of model.extensions ?? []) {
+    await describes(
+      comment ?? extensionByName(name)!.comment,
+      "SELECT obj_description(oid, 'pg_extension') AS comment FROM pg_extension WHERE extname = $1",
+      name,
+    );
+  }
+  for (const item of model.enums ?? []) {
+    await describes(
+      item.comment,
+      "SELECT obj_description($1::regtype, 'pg_type') AS comment",
+      relation(item),
+    );
+  }
+  for (const item of model.sequences ?? []) {
+    await describesRelation(item.comment, relation(item));
+  }
+  for (const item of model.functions ?? []) {
+    await describes(
+      item.comment,
+      `SELECT obj_description(oid, 'pg_proc') AS comment FROM pg_proc
+      WHERE pronamespace = $1::regnamespace AND proname = $2 AND pronargs = $3`,
+      quote(item.identity.schema!),
+      item.name,
+      item.signature.length,
+    );
+  }
+  for (const table of model.tables) {
+    const name = relation(table);
+    await describesRelation(table.comment, name);
+    for (const column of table.columns) {
+      await describesColumn(column.comment, name, column.name);
+    }
+    for (const constraint of namedConstraints(table)) {
+      if (constraint.kind !== "NotNull") {
+        await describes(
+          constraint.constraint?.comment,
+          `SELECT obj_description(oid, 'pg_constraint') AS comment FROM pg_constraint
+          WHERE conrelid = $1::regclass AND conname = $2`,
+          name,
+          constraint.name,
+        );
+      }
+    }
+    for (const index of table.indexes ?? []) {
+      await describesRelation(
+        index.comment,
+        relation({ identity: table.identity, name: index.name }),
+      );
+    }
+  }
+  for (const view of model.views ?? []) {
+    const name = relation(view);
+    await describesRelation(view.comment, name);
+    const columns = await client.query<{ name: string }>(
+      "SELECT attname AS name FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0",
+      [name],
+    );
+    const names = columns.rows.map((row) => row.name);
+    for (const column of Object.keys(view.columnComments ?? {})) {
+      assert.ok(names.includes(column), `${name}.${column}`);
+    }
+    for (const column of names) {
+      await describesColumn(view.columnComments?.[column], name, column);
+    }
+  }
+  for (const trigger of model.triggers ?? []) {
+    await describes(
+      trigger.comment,
+      `SELECT obj_description(oid, 'pg_trigger') AS comment FROM pg_trigger
+      WHERE tgrelid = $1::regclass AND tgname = $2`,
+      relation({ identity: trigger.target, name: trigger.target.name }),
+      trigger.name,
+    );
+  }
+};
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: the canonical output of ${name} gives the model's pg_description`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(text));
+      await assertDescriptions(client, convertModel(text));
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // 7. Column facts (ADR 0005, Decision 2): write policies of identity and generated columns,

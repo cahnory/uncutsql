@@ -343,13 +343,36 @@ CREATE TABLE tokens (
 
 ### Comments
 
-`COMMENT ON … IS 'text'` documents schemas, tables, columns (also of views), views, materialized
-views, sequences, indexes, constraints, triggers, enum types, functions and extensions. Write it
-after the object it names. Constraints and indexes are named by their written name or the name
-PostgreSQL gives them (`t_pkey`, `t_a_check`). Each object takes one comment; objects that another
-tool or an extension owns take none. `IS NULL` and `IS ''` are not accepted: remove the statement.
+`COMMENT ON … IS 'text'` documents these objects:
 
-Migrations do not support comments yet and refuse a schema that has them.
+```sql
+COMMENT ON SCHEMA app IS 'Application data';
+COMMENT ON TABLE app.users IS 'People who can sign in';
+COMMENT ON COLUMN app.users.email IS E'Unique.\nStored in lower case.';
+COMMENT ON CONSTRAINT users_pkey ON app.users IS $$The primary key$$;
+COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
+```
+
+- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN` (of tables and views),
+  `SEQUENCE`, `INDEX`, `CONSTRAINT … ON` (primary key, unique, foreign key and check),
+  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION` (with its argument types) and `EXTENSION`.
+- Write the statement after the object it names. Constraints and indexes are named by their
+  written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary
+  key or unique constraint takes no comment of its own: comment on the constraint.
+- The text is a `'…'`, `E'…'` or dollar-quoted string, compared exactly. Formatting and canonical
+  output write a standard string; a carriage return in it does not survive a line-ending
+  conversion of the file.
+- Each object takes one comment. External objects, objects in schemas the files do not create and
+  objects an extension provides take none.
+- `standard public schema` on `public`, and an extension's own comment on that extension, are
+  what the database already has: they are accepted and count as no comment.
+- Not supported yet: `IS NULL` and `IS ''` (remove the statement instead), `FUNCTION` without
+  parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
+  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
+  `U&'…'` are rejected.
+
+Migrations do not support comments yet and refuse a schema that has them. Default comments do not
+count.
 
 ### Objects that another tool owns
 

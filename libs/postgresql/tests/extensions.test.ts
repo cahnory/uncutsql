@@ -177,6 +177,7 @@ test("declaration diagnostics are located at the extension name", () => {
 
 const entry = (name: string, requires: readonly string[] = []): ExtensionEntry => ({
   accessMethods: [],
+  comment: name,
   functions: [],
   name,
   operatorClasses: [],

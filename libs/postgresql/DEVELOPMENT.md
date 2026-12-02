@@ -574,8 +574,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 `codecs/comment.ts` reads `COMMENT ON target IS string`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
 `CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments; migration
-lowering still refuses them (`UnsupportedComment`), default comments of `public` and extensions
-are not folded away yet, and the language service does not report target names.
+lowering still refuses them (`UnsupportedComment`), and the language service does not report target
+names.
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
   `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
@@ -613,8 +613,13 @@ are not folded away yet, and the language service does not report target names.
 - `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
+- Default comments: `standard public schema` on `public`, and the catalog `comment` on an
+  extension. `COMMENT ON` with that text folds to no comment (it still counts for
+  `DuplicateComment`), and `fromDatabaseSchema` drops it from a model that holds it
+  (`withoutDefaultComments`).
 - `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
-- Tests: `tests/comments.test.ts`.
+- Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
+  canonical output of `tests/fixtures/comment-cases.ts`.
 
 ## External declarations
 
@@ -678,15 +683,15 @@ Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower
 - **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
   dimension bounds (16,000 for `vector` and `halfvec`, 1,000,000,000 for `sparsevec`), documented
   functions (no cast or operator support functions), `hnsw`, `ivfflat`, operator classes and
-  `trusted = false`.
+  `trusted = false`. Its `comment` is that of pgvector's control file.
 
 Generation: on PostgreSQL 18.7, run `CREATE EXTENSION <name>` in a fresh database, then these
 queries with `$1 = <name>`. `<member of C>` stands for
 `EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = 'C'::regclass AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`.
 
 ```sql
--- requires, trusted (default version) and configuration tables
-SELECT v.requires::text[], v.trusted, e.extconfig FROM pg_extension e
+-- default comment, requires, trusted (default version) and configuration tables
+SELECT a.comment, v.requires::text[], v.trusted, e.extconfig FROM pg_extension e
 JOIN pg_available_extensions a ON a.name = e.extname
 JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
 WHERE e.extname = $1;
@@ -993,6 +998,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-09-4-b (ADR 0029 Decision 1): `ExtensionEntry` gains the required `comment`.
+  `toDatabaseSchema` leaves out a comment equal to the default of `public` or of an extension, and
+  `fromDatabaseSchema` does not write one.
 - PGA-09-4-a (ADR 0029 Decision 1): `toDatabaseSchema` accepts `COMMENT ON` instead of reporting
   `UnsupportedComment`, with the new codes `DuplicateComment`, `ExternalObjectComment`,
   `ExtensionObjectComment`, `InvalidCommentTarget`, `UndeclaredCommentTarget` and

@@ -61,6 +61,7 @@ import {
   resolveComment,
   tableComments,
   viewComments,
+  withoutDefaultComments,
 } from "./model/comments.ts";
 import type { CommentState } from "./model/comments.ts";
 import {
@@ -1598,12 +1599,13 @@ const schemaDocument = document(schema, trivia);
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references) fail with `EncodeError`, as does any model
  * that does not read back as itself; an invalid model fails with the `SchemaDiffError` of
- * `validateDatabase`.
+ * `validateDatabase`. The default comments of `public` and of extensions are not written.
  */
 export const fromDatabaseSchema = (
-  model: DatabaseSchema,
+  input: DatabaseSchema,
 ): Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError> =>
   Effect.gen(function* () {
+    const model = withoutDefaultComments(input);
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }

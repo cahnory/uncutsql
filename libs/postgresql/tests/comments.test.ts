@@ -16,6 +16,7 @@ import {
   toDatabaseSchema,
 } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { commented } from "./fixtures/comment-cases.ts";
 import { modelOf } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -32,51 +33,6 @@ const diagnosticsOf = (sql: string) => {
   assert.ok(error._tag === "SchemaDiffError", error.message);
   return error.diagnostics;
 };
-
-const commented = `
-CREATE SCHEMA app;
-CREATE EXTENSION citext;
-CREATE TYPE app.mood AS ENUM ('ok');
-CREATE SEQUENCE app.counter;
-CREATE FUNCTION app.f(x integer, y public.citext) RETURNS integer LANGUAGE sql AS 'select 1';
-CREATE FUNCTION app.f(x integer) RETURNS integer LANGUAGE sql AS 'select 1';
-CREATE FUNCTION app.touch() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
-CREATE TABLE app.t (
-  id serial,
-  a integer CHECK (a > 0),
-  b integer,
-  PRIMARY KEY (id),
-  UNIQUE (a),
-  FOREIGN KEY (b) REFERENCES app.t (id),
-  CONSTRAINT both_set CHECK (a > b)
-);
-CREATE INDEX t_b ON app.t (b);
-CREATE VIEW app.v AS SELECT t.a, t.b AS other FROM app.t;
-CREATE MATERIALIZED VIEW app.m AS SELECT t.a FROM app.t;
-CREATE TRIGGER touched BEFORE UPDATE ON app.t FOR EACH ROW EXECUTE FUNCTION app.touch();
-COMMENT ON SCHEMA public IS 'the public schema';
-COMMENT ON SCHEMA app IS 'schema';
-COMMENT ON EXTENSION citext IS 'extension';
-COMMENT ON TYPE app.mood IS 'type';
-COMMENT ON SEQUENCE app.counter IS 'sequence';
-COMMENT ON SEQUENCE app.t_id_seq IS 'serial';
-COMMENT ON FUNCTION app.f(IN first integer, second public.citext) IS 'function';
-COMMENT ON TABLE app.t IS 'table';
-COMMENT ON COLUMN app.t.b IS 'column b';
-COMMENT ON COLUMN app.t.a IS 'column a';
-COMMENT ON CONSTRAINT t_pkey ON app.t IS 'primary key';
-COMMENT ON CONSTRAINT t_a_check ON app.t IS 'column check';
-COMMENT ON CONSTRAINT t_a_key ON app.t IS 'unique';
-COMMENT ON CONSTRAINT t_b_fkey ON app.t IS 'foreign key';
-COMMENT ON CONSTRAINT both_set ON app.t IS 'named check';
-COMMENT ON INDEX app.t_b IS 'index';
-COMMENT ON VIEW app.v IS 'view';
-COMMENT ON COLUMN app.v.other IS 'view column other';
-COMMENT ON COLUMN app.v.a IS 'view column a';
-COMMENT ON MATERIALIZED VIEW app.m IS 'materialized view';
-COMMENT ON COLUMN app.m.a IS 'materialized column';
-COMMENT ON TRIGGER touched ON app.t IS E'line1\\nline2';
-`;
 
 test("each target folds into its object", () => {
   const model = modelOf(commented);
@@ -357,6 +313,61 @@ test("a comment that PostgreSQL cannot hold is refused", () => {
     })),
   };
   assert.ok(Result.isFailure(Effect.runSync(Effect.result(fromDatabaseSchema(onNotNull)))));
+});
+
+const defaults = `
+CREATE EXTENSION citext;
+CREATE EXTENSION vector;
+COMMENT ON SCHEMA public IS 'standard public schema';
+COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';
+COMMENT ON EXTENSION vector IS $$vector data type and ivfflat and hnsw access methods$$;
+`;
+
+test("the default comments of public and of extensions fold to no comment", () => {
+  const model = modelOf(defaults);
+  assert.deepEqual(commentObjects([model]), []);
+  assert.deepEqual(model, modelOf("CREATE EXTENSION citext; CREATE EXTENSION vector;"));
+});
+
+test("another text is the comment of public or of an extension", () => {
+  const model = modelOf(`
+    CREATE SCHEMA app;
+    CREATE EXTENSION citext;
+    CREATE EXTENSION pg_stat_statements;
+    COMMENT ON SCHEMA public IS 'Standard public schema';
+    COMMENT ON SCHEMA app IS 'standard public schema';
+    COMMENT ON EXTENSION citext IS 'cryptographic functions';
+    COMMENT ON EXTENSION pg_stat_statements IS 'track execution statistics of all SQL statements executed';
+  `);
+  assert.deepEqual(
+    model.namespaces!.map((item) => item.comment),
+    ["Standard public schema", "standard public schema"],
+  );
+  assert.deepEqual(
+    model.extensions!.map((item) => item.comment),
+    ["cryptographic functions", "track execution statistics of all SQL statements executed"],
+  );
+  assert.deepEqual(modelOf(written(model)), model);
+});
+
+test("canonical output never writes a default comment", () => {
+  const plain = modelOf("CREATE EXTENSION citext;");
+  const withDefaults: DatabaseSchema = {
+    ...plain,
+    extensions: plain.extensions!.map((item) => ({
+      ...item,
+      comment: "data type for case-insensitive character strings",
+    })),
+    namespaces: plain.namespaces!.map((item) => ({ ...item, comment: "standard public schema" })),
+  };
+  assert.equal(written(withDefaults), written(plain));
+});
+
+test("a default comment still counts as the comment of its object", () => {
+  const [diagnostic] = diagnosticsOf(
+    "COMMENT ON SCHEMA public IS 'standard public schema'; COMMENT ON SCHEMA public IS 'x';",
+  );
+  assert.equal(diagnostic!.code, "DuplicateComment");
 });
 
 test("migration lowering refuses comments by name", () => {

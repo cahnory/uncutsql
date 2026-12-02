@@ -22,7 +22,7 @@ import type { TypeName } from "../codecs/type-name.ts";
 import { identitySequenceName, namedConstraints } from "../migration/names.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
+import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { functionModel, typeSyntax } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { viewColumns } from "./triggers.ts";
@@ -364,7 +364,46 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
 export const commentTypeProblems = (target: CommentTarget) =>
   target.kind === "FUNCTION" ? targetFunction(target).problems : [];
 
-/** `database` with the comment of every slot of `comments` set on its object. */
+/** The comment a new cluster gives `public`. */
+const publicComment = "standard public schema";
+
+/**
+ * Whether `text` is the comment the object has without any `COMMENT ON`: that of `public`, or the
+ * one `CREATE EXTENSION` gives (ADR 0029 Decision 1, "Default comments").
+ */
+const isDefaultComment = (kind: "extension" | "namespace", name: string, text: unknown): boolean =>
+  kind === "namespace"
+    ? name === defaultNamespace && text === publicComment
+    : text !== undefined && text === extensionByName(name)?.comment;
+
+/** `database` without the comments that equal a default one, which the model does not hold. */
+export const withoutDefaultComments = (database: DatabaseSchema): DatabaseSchema => {
+  const strip = <T extends { readonly comment?: string; readonly name: string }>(
+    kind: "extension" | "namespace",
+    items: readonly T[],
+  ): readonly T[] =>
+    items.map((item) => {
+      if (!isDefaultComment(kind, item.name, item.comment)) {
+        return item;
+      }
+      const { comment: _, ...rest } = item;
+      return rest as unknown as T;
+    });
+  return {
+    ...database,
+    ...(Array.isArray(database.namespaces)
+      ? { namespaces: strip("namespace", database.namespaces) }
+      : {}),
+    ...(Array.isArray(database.extensions)
+      ? { extensions: strip("extension", database.extensions) }
+      : {}),
+  };
+};
+
+/**
+ * `database` with the comment of every slot of `comments` set on its object. A default comment
+ * folds to none.
+ */
 export const applyComments = (
   database: DatabaseSchema,
   comments: ReadonlyMap<string, string>,
@@ -427,7 +466,7 @@ export const applyComments = (
       key,
     );
   };
-  return {
+  return withoutDefaultComments({
     ...database,
     namespaces: database.namespaces!.map((item) => set(item, "namespace", item.name)),
     tables: database.tables.map(table),
@@ -447,7 +486,7 @@ export const applyComments = (
     ...(database.extensions
       ? { extensions: database.extensions.map((item) => set(item, "extension", item.name)) }
       : {}),
-  };
+  });
 };
 
 // From the model back to the AST.

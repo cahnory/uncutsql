@@ -7,6 +7,7 @@ import type { ExtensionEntry } from "./entry.ts";
 export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
+    comment: "support for indexing common datatypes in GIN",
     functions: [
       immutable("gin_enum_cmp", ["anyenum", "anyenum"], "integer"),
       immutable("gin_numeric_cmp", ["numeric", "numeric"], "integer"),
@@ -49,6 +50,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "support for indexing common datatypes in GiST",
     functions: [
       immutable("cash_dist", ["money", "money"], "money"),
       immutable("date_dist", ["date", "date"], "integer"),
@@ -110,6 +112,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "data type for case-insensitive character strings",
     functions: [
       immutable("citext", ["boolean"], "citext"),
       immutable("citext", ["character"], "citext"),
@@ -167,6 +170,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "determine similarities and distance between strings",
     functions: [
       immutable("daitch_mokotoff", ["text"], "text[]"),
       immutable("difference", ["text", "text"], "integer"),
@@ -192,6 +196,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "data type for storing sets of (key, value) pairs",
     functions: [
       immutable("akeys", ["hstore"], "text[]"),
       immutable("avals", ["hstore"], "text[]"),
@@ -252,6 +257,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "track planning and execution statistics of all SQL statements executed",
     functions: [
       volatile("pg_stat_statements", ["boolean"], "SETOF record"),
       volatile("pg_stat_statements_info", [], "record"),
@@ -273,6 +279,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "text similarity measurement and index searching based on trigrams",
     functions: [
       volatile("set_limit", ["real"], "real"),
       stable("show_limit", [], "real"),
@@ -302,6 +309,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "cryptographic functions",
     functions: [
       immutable("armor", ["bytea"], "text"),
       immutable("armor", ["bytea", "text[]", "text[]"], "text"),
@@ -349,6 +357,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "show tuple-level statistics",
     functions: [
       volatile("pg_relpages", ["regclass"], "bigint"),
       volatile("pg_relpages", ["text"], "bigint"),
@@ -368,6 +377,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   },
   {
     accessMethods: [],
+    comment: "generate universally unique identifiers (UUIDs)",
     functions: [
       volatile("uuid_generate_v1", [], "uuid"),
       volatile("uuid_generate_v1mc", [], "uuid"),

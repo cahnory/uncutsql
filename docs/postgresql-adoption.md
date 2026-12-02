@@ -1163,6 +1163,16 @@ Corpus acceptance stays 1 of 15 (6.7%).
 
 Corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-09-4-b — Default comments
+
+`COMMENT ON` with the default comment of `public` or of an extension folds to no comment, and canonical output writes none ([model notes](../libs/postgresql/DEVELOPMENT.md#model)). Each catalog entry holds its extension's default comment.
+
+- Native, PostgreSQL 18.7: the ten contrib comments equal `pg_available_extensions.comment`. `vector` is unavailable there, so its comment (from pgvector's control file) is unverified.
+- Native: applying the canonical output of commented schemas (every target kind, quoted names, multi-line and CRLF text, default comments) gives the model's comments through `obj_description` and `col_description`.
+- Corpus: the regenerated [report](postgresql-corpus-report.md) is unchanged, with no `COMMENT ON` blocker left.
+
+Corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-09-8 — Comments in the semantic contract and generators
 
 Relations and columns of the semantic contract carry `comment`. The mapper copies it to mapped tables and columns unless `comments: false`, and `addJsDocComment` renders it in the Kysely and Effect SQL outputs ([ADR 0029](adr/0029-postgresql-comments.md) Decision 5; [user documentation](codegen.md#documentation-comments), [contract notes](../libs/typescript/DEVELOPMENT.md#mapped-schemas)). No resolver fills the field until PGA-09-9. Output for schemas without comments is unchanged.
