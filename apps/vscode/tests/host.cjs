@@ -388,6 +388,199 @@ async function sqliteFolder() {
   await diagnosticClears(target);
   await closedFileLifecycle(root);
   await sqliteRename(root);
+  await sqliteCompletion(root);
+}
+
+/** This extension's completion items at `offset`; word and snippet suggestions are other kinds. */
+async function completionsAt(doc, offset) {
+  const list = await vscode.commands.executeCommand(
+    "vscode.executeCompletionItemProvider",
+    doc.uri,
+    doc.positionAt(offset),
+  );
+  const { Field, Struct } = vscode.CompletionItemKind;
+  return list.items.filter((item) => item.kind === Struct || item.kind === Field);
+}
+
+/**
+ * Appends `statement` (with the cursor at `▮`) to `doc`, polls until completion offers exactly
+ * `expected` (`[inserted text, declaring file]`) with the `kind`, then restores the document.
+ * `typed` is the prefix before the cursor that every item must replace.
+ */
+async function expectCompletion(doc, statement, kind, expected, typed = "") {
+  const original = doc.getText();
+  const [before, after] = statement.split("▮");
+  await replaceText(doc, original.length, original.length, "\n" + before + after);
+  const offset = original.length + 1 + before.length;
+  const sorted = expected.map((entry) => entry.join(" @ ")).sort();
+  try {
+    let items = [];
+    let found = [];
+    for (let i = 0; i < 100; i++) {
+      items = await completionsAt(doc, offset);
+      found = items.map((item) => `${item.label.label} @ ${item.label.description}`).sort();
+      if (JSON.stringify(found) === JSON.stringify(sorted)) {
+        break;
+      }
+      await sleep(50);
+    }
+    assert.deepEqual(found, sorted, `completion of ${statement}`);
+    const span = new vscode.Range(doc.positionAt(offset - typed.length), doc.positionAt(offset));
+    for (const item of items) {
+      assert.equal(item.kind, vscode.CompletionItemKind[kind], `kind of ${item.label.label}`);
+      assert.equal(item.insertText, item.label.label);
+      assert.equal(item.filterText, item.label.label);
+      const replaced = item.range.replacing ?? item.range;
+      assert.ok(replaced.isEqual(span), `range of ${item.label.label} in ${statement}`);
+    }
+  } finally {
+    await replaceText(doc, original.length, doc.getText().length, "");
+  }
+}
+
+/**
+ * A file that does not parse while typing still offers the other files and its own last good
+ * analysis, an open broken file keeps contributing, and a closed broken file contributes nothing.
+ */
+async function staleCompletion({ closed, doc, other, probe, tables }) {
+  const eof = other.getText().length;
+  const extra = [...tables, ["extra", relativePath(closed)]];
+  await vscode.workspace.fs.writeFile(closed, encode("CREATE TABLE extra (id integer);\n"));
+  try {
+    const length = doc.getText().length;
+    await replaceText(doc, length, length, "\nCREATE TABLE");
+    await replaceText(other, eof, eof, "\nCREATE TABLE");
+    await waitForMessages(doc.uri, vscode.DiagnosticSeverity.Error, "", 1);
+    await waitForMessages(other.uri, vscode.DiagnosticSeverity.Error, "", 1);
+    // The broken statement is closed off, so the probe starts after it.
+    await expectCompletion(doc, `;\n${probe}`, "Struct", extra);
+    await vscode.workspace.fs.writeFile(
+      closed,
+      encode("CREATE TABLE extra (id integer);\nCREATE TABLE"),
+    );
+    await expectCompletion(doc, `;\n${probe}`, "Struct", tables);
+    await replaceText(doc, length, doc.getText().length, "");
+  } finally {
+    await replaceText(other, eof, other.getText().length, "");
+    await vscode.workspace.fs.delete(closed).then(undefined, () => undefined);
+  }
+}
+
+async function sqliteCompletion(root) {
+  const open = (path) => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, path));
+  const posts = await open("schema/blog/posts.uncut.sql");
+  const tags = await open("schema/blog/tags.uncut.sql");
+  const postsPath = "schema/blog/posts.uncut.sql";
+  const tagsPath = "schema/blog/tags.uncut.sql";
+  const usersPath = "schema/users.uncut.sql";
+  const tables = [
+    ["posts", postsPath],
+    ["tags", tagsPath],
+    ["users", usersPath],
+  ];
+  const userColumns = ["id", "name", "status"].map((name) => [name, usersPath]);
+  // The statement being typed declares `c`, which its own REFERENCES can name.
+  await expectCompletion(posts, "CREATE TABLE c (\n  u INTEGER REFERENCES ▮", "Struct", [
+    ...tables,
+    ["c", postsPath],
+  ]);
+  await expectCompletion(
+    posts,
+    "CREATE TABLE c (\n  u INTEGER REFERENCES us▮",
+    "Struct",
+    [...tables, ["c", postsPath]],
+    "us",
+  );
+  await expectCompletion(posts, "CREATE TABLE c (\n  u INTEGER REFERENCES users(▮", "Field", [
+    ...userColumns,
+  ]);
+  await expectCompletion(
+    posts,
+    "CREATE TABLE c (\n  a INTEGER,\n  b INTEGER,\n  UNIQUE (▮",
+    "Field",
+    [
+      ["a", postsPath],
+      ["b", postsPath],
+    ],
+  );
+  await expectCompletion(posts, "CREATE INDEX i ON ▮", "Struct", tables);
+  await expectCompletion(posts, "CREATE INDEX i ON users (▮", "Field", userColumns);
+  await expectCompletion(posts, "CREATE TABLE c (\n  a ▮", "Field", []);
+  await staleCompletion({
+    closed: vscode.Uri.joinPath(root, "schema/closed.uncut.sql"),
+    doc: posts,
+    other: tags,
+    probe: "CREATE INDEX i ON ▮",
+    tables,
+  });
+}
+
+async function postgresqlCompletion(root) {
+  const open = (path) => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, path));
+  const app = await open("schema/app.uncut.sql");
+  const pub = await open("schema/public.uncut.sql");
+  const appPath = "schema/app.uncut.sql";
+  const authPath = "schema/auth.uncut.sql";
+  const pubPath = "schema/public.uncut.sql";
+  const tagsPath = "schema/tags.uncut.sql";
+  const appTables = ["accounts", "posts", "users"];
+  // Unqualified sites resolve in public: other schemas insert qualified text.
+  const tables = [
+    ...appTables.map((name) => [`app.${name}`, appPath]),
+    ["auth.identities", authPath],
+    ["tags", tagsPath],
+    ["users", pubPath],
+  ];
+  const identityColumns = [
+    ["email", authPath],
+    ["id", authPath],
+  ];
+  const own = [...tables, ["c", pubPath]];
+  await expectCompletion(pub, "CREATE TABLE c (\n  u integer REFERENCES ▮", "Struct", own);
+  await expectCompletion(
+    pub,
+    "CREATE TABLE c (\n  u integer REFERENCES app.▮",
+    "Struct",
+    appTables.map((name) => [name, appPath]),
+  );
+  await expectCompletion(pub, "CREATE TABLE c (\n  u integer REFERENCES app.accounts (▮", "Field", [
+    ["id", appPath],
+    ['"Name"', appPath],
+  ]);
+  await expectCompletion(
+    pub,
+    "CREATE TABLE c (\n  u integer REFERENCES auth.identities (▮",
+    "Field",
+    identityColumns,
+  );
+  await expectCompletion(
+    pub,
+    "CREATE TABLE c (\n  a integer,\n  b integer,\n  UNIQUE (▮",
+    "Field",
+    [
+      ["a", pubPath],
+      ["b", pubPath],
+    ],
+  );
+  await expectCompletion(pub, "CREATE INDEX i ON ▮", "Struct", tables);
+  await expectCompletion(pub, "CREATE INDEX i ON users (▮", "Field", [
+    ["account", pubPath],
+    ["id", pubPath],
+  ]);
+  await expectCompletion(pub, "ALTER TABLE ▮", "Struct", tables);
+  await expectCompletion(pub, "ALTER TABLE app.posts ALTER COLUMN ▮", "Field", [
+    ["author", appPath],
+    ["id", appPath],
+  ]);
+  await expectCompletion(pub, "CREATE TABLE c (\n  a ▮", "Field", []);
+  await expectCompletion(pub, "CREATE VIEW v AS SELECT * FROM ▮", "Struct", []);
+  await staleCompletion({
+    closed: vscode.Uri.joinPath(root, "schema/closed.uncut.sql"),
+    doc: pub,
+    other: app,
+    probe: "CREATE INDEX i ON ▮",
+    tables,
+  });
 }
 
 /** A closed schema file created, edited, then deleted on disk is reflected by F12. */
@@ -612,6 +805,7 @@ async function postgresqlFolder() {
   });
   await diagnosticClears(pub);
   await postgresqlRename(root);
+  await postgresqlCompletion(root);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

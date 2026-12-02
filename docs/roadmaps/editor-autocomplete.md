@@ -35,7 +35,7 @@ Not in scope yet: names inside view, trigger, `CHECK`, `DEFAULT`, generated and 
 | EA-02 | Core                | EA-01        | Contract types and pure helpers | Low             | ✅ Done |
 | EA-03 | SQLite              | EA-02        | SQLite completion context       | Medium          | ✅ Done |
 | EA-04 | PostgreSQL          | EA-02        | PostgreSQL completion context   | Medium          | ✅ Done |
-| EA-05 | VS Code             | EA-03, EA-04 | Completion provider             | Medium          | Pending |
+| EA-05 | VS Code             | EA-03, EA-04 | Completion provider             | Medium          | ✅ Done |
 | EA-06 | VS Code / workspace | EA-05        | Release                         | Low             | Pending |
 
 ```mermaid
@@ -48,7 +48,7 @@ flowchart TD
     A5 --> A6[EA-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class A1,A2,A3,A4 done
+    class A1,A2,A3,A4,A5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -87,9 +87,11 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### EA-05 — Completion provider
 
-- [ ] Register a completion provider in `apps/vscode/src/extension.ts` per ADR 0025 Decisions 7 and 8: only for services with `complete`, candidates from `completionCandidates` over the completion's declarations and the last parse-error-free analysis of each open document (never a full analysis in the request), trigger characters space, `(`, `,` and `.`, `Struct`/`Field` items labelled with the inserted text and described by the declaring file.
-- [ ] Add extension-host checks on both fixtures: a table after `REFERENCES`, the columns of a referenced table, local constraint columns, an index target and its columns, a PostgreSQL external table, a qualified insertion and a written qualifier, a PostgreSQL `ALTER TABLE` target and `ALTER COLUMN`, a file that does not parse while typing, and an empty list where the context is unknown.
-- [ ] Document the feature and its limits in `apps/vscode/README.md`, and the design in `apps/vscode/DEVELOPMENT.md`.
+- [x] Register a completion provider in `apps/vscode/src/extension.ts` per ADR 0025 Decisions 7 and 8: only for services with `complete`, candidates from `completionCandidates` over the completion's declarations and the last parse-error-free analysis of each open document (never a full analysis in the request), trigger characters space, `(`, `,` and `.`, `Struct`/`Field` items labelled with the inserted text and described by the declaring file.
+  - Done: [vscode DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#completion).
+- [x] Add extension-host checks on both fixtures: a table after `REFERENCES`, the columns of a referenced table, local constraint columns, an index target and its columns, a PostgreSQL external table, a qualified insertion and a written qualifier, a PostgreSQL `ALTER TABLE` target and `ALTER COLUMN`, a file that does not parse while typing, and an empty list where the context is unknown.
+  - Done: `check:editor` passes.
+- [x] Document the feature and its limits in `apps/vscode/README.md`, and the design in `apps/vscode/DEVELOPMENT.md`.
 
 **Acceptance:** `pnpm --filter uncutsql-vscode check:editor` passes with the new checks.
 

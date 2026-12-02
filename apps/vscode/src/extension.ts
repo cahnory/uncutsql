@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 
 import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
 import {
+  completionCandidates,
   declarationAt,
   definitions,
   referenceAt,
@@ -216,9 +217,16 @@ function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[
 
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
+  // `good` is the last analysis without diagnostics. Its offsets may be stale: only
+  // completion reads it, and only for declaration names.
   const cache = new WeakMap<
     vscode.TextDocument,
-    { parsed: SchemaAnalysis; service: LanguageService; version: number }
+    {
+      good: SchemaAnalysis | undefined;
+      parsed: SchemaAnalysis;
+      service: LanguageService;
+      version: number;
+    }
   >();
   function analysis(doc: vscode.TextDocument, service: LanguageService) {
     const previous = cache.get(doc);
@@ -226,8 +234,78 @@ export function activate(context: vscode.ExtensionContext) {
       return previous.parsed;
     }
     const parsed = service.analyze(doc.getText());
-    cache.set(doc, { parsed, service, version: doc.version });
+    const stale = previous?.service === service ? previous.good : undefined;
+    const good = parsed.diagnostics.length === 0 ? parsed : stale;
+    cache.set(doc, { good, parsed, service, version: doc.version });
     return parsed;
+  }
+  function lastGood(doc: vscode.TextDocument, service: LanguageService) {
+    const cached = cache.get(doc);
+    return cached?.service === service ? cached.good : undefined;
+  }
+  async function provideCompletionItems(
+    doc: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+  ) {
+    const project = await projectFor(doc);
+    if (!project?.service.complete || token.isCancellationRequested) {
+      return undefined;
+    }
+    const { path, service } = project;
+    const completion = service.complete?.(doc.getText(), doc.offsetAt(position));
+    if (!completion) {
+      return undefined;
+    }
+    const span = range(doc, completion.span);
+    const sources = [
+      { declarations: completion.declarations ?? [], uri: doc.uri },
+      ...(await index.completionSources(path, service, token)),
+    ];
+    if (token.isCancellationRequested) {
+      return undefined;
+    }
+    return completionCandidates(completion, sources).map((candidate) => {
+      const item = new vscode.CompletionItem(
+        {
+          description: vscode.workspace.asRelativePath(sources[candidate.source]!.uri, false),
+          label: candidate.text,
+        },
+        candidate.kind === "table"
+          ? vscode.CompletionItemKind.Struct
+          : vscode.CompletionItemKind.Field,
+      );
+      item.insertText = candidate.text;
+      item.filterText = candidate.text;
+      item.range = span;
+      return item;
+    });
+  }
+  // The completion provider is registered while an open document's service can complete.
+  const completable = new Set<vscode.TextDocument>();
+  let completionProvider: vscode.Disposable | undefined;
+  function setCompletable(doc: vscode.TextDocument, value: boolean) {
+    if (value) {
+      completable.add(doc);
+    } else {
+      completable.delete(doc);
+    }
+    if (completable.size === 0) {
+      completionProvider?.dispose();
+      completionProvider = undefined;
+    } else {
+      completionProvider ??= vscode.languages.registerCompletionItemProvider(
+        selector,
+        {
+          provideCompletionItems: (doc, position, token) =>
+            provideCompletionItems(doc, position, token),
+        },
+        " ",
+        "(",
+        ",",
+        ".",
+      );
+    }
   }
   /**
    * Validates a rename at `position` and, with `newName`, builds the edit. Every refusal
@@ -343,6 +421,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (pending.get(doc) !== request || doc.isClosed) {
         return;
       }
+      setCompletable(doc, project?.service.complete !== undefined);
       if (!project) {
         diagnostics.set(doc.uri, []);
         return;
@@ -364,12 +443,13 @@ export function activate(context: vscode.ExtensionContext) {
     } catch (error) {
       if (pending.get(doc) === request && !doc.isClosed) {
         diagnostics.delete(doc.uri);
+        setCompletable(doc, false);
       }
       console.error(error);
     }
   }
   const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
-  const index = createIndex(analysis);
+  const index = createIndex(analysis, lastGood);
   const reload = () => {
     services.clear();
     index.clear();
@@ -400,8 +480,11 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       pending.delete(doc);
+      cache.delete(doc);
       diagnostics.delete(doc.uri);
+      setCompletable(doc, false);
     }),
+    { dispose: () => completionProvider?.dispose() },
     vscode.languages.registerDocumentSymbolProvider(selector, {
       async provideDocumentSymbols(doc) {
         const project = await projectFor(doc);
