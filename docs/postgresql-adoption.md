@@ -387,3 +387,14 @@ Native results (PostgreSQL 18.7):
 - The four valid corpus fixtures with sequences (`sequences`, `nextval-defaults`, `serial`, `alter-sequence`) now migrate from and to an empty database.
 
 Corpus acceptance stays 1 of 15 (6.7%): lowering does not change what parses and models.
+
+## PGA-03-8 — Sequence introspection and drift
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 6. Maintainer notes: [`libs/postgresql-driver/DEVELOPMENT.md`](../libs/postgresql-driver/DEVELOPMENT.md#sequences-adr-0022-decision-6).
+
+- Introspection returns non-identity sequences with normalized definitions and owners; `nextval` defaults are identified through the `pg_attrdef` dependency and match the text exactly. Other sequence reads, view-column owners and unlogged sequences are refused by name.
+- The catalog fingerprint gains a `sequences` entry; older history rows report drift in `sequences` once.
+- Native tests (PostgreSQL 18.7): the serial, explicit and `pg_dump` spellings give one model equal to `toDatabaseSchema`; schema-qualified and mixed-case names; a changed parameter, a changed owner, an added and a removed sequence give `SequenceChanged`, `SequenceAdded` or `SequenceRemoved` and a different fingerprint; `nextval` calls do not change the fingerprint. The four fixtures with sequences now match their live introspection.
+- A view-column owner cannot be created by PostgreSQL commands; the test writes the `pg_depend` row as a superuser.
+
+Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.

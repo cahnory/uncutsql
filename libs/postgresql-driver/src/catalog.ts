@@ -82,6 +82,28 @@ const queries = {
     FROM pg_namespace n
     WHERE ${userNamespace("n")}
     ORDER BY 1`,
+  // Sequences without an identity dependency: type, parameters and owner by name (never the
+  // current value, which is data).
+  sequences: `
+    SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
+      s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
+      s.seqcache AS cache, s.seqcycle AS cycle,
+      o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_sequence s ON s.seqrelid = c.oid
+    LEFT JOIN LATERAL (
+      SELECT on_.nspname AS schema, oc.relname AS name, oa.attname AS "column"
+      FROM pg_depend dep
+      JOIN pg_class oc ON oc.oid = dep.refobjid
+      JOIN pg_namespace on_ ON on_.oid = oc.relnamespace
+      JOIN pg_attribute oa ON oa.attrelid = oc.oid AND oa.attnum = dep.refobjsubid
+      WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid
+        AND dep.refclassid = 'pg_class'::regclass AND dep.refobjsubid > 0 AND dep.deptype = 'a'
+      LIMIT 1
+    ) o ON true
+    WHERE c.relkind = 'S' AND ${userNamespace("n")} AND NOT ${identityOwned("c")}
+    ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

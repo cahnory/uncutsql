@@ -9,6 +9,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   SchemaValue,
@@ -44,6 +45,20 @@ const queries = {
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
+      CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
+      -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
+      (SELECT count(*) FROM pg_depend dep JOIN pg_class sc ON sc.oid = dep.refobjid
+        WHERE dep.classid = 'pg_attrdef'::regclass AND dep.objid = d.oid
+          AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n'
+          AND sc.relkind = 'S')::integer AS "sequenceReads",
+      (SELECT json_build_object('schema', sn.nspname, 'name', sc.relname)
+        FROM pg_depend dep
+        JOIN pg_class sc ON sc.oid = dep.refobjid
+        JOIN pg_namespace sn ON sn.oid = sc.relnamespace
+        WHERE dep.classid = 'pg_attrdef'::regclass AND dep.objid = d.oid
+          AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n' AND sc.relkind = 'S'
+          AND pg_get_expr(d.adbin, d.adrelid)
+            = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle
     FROM pg_attribute a
@@ -155,6 +170,29 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE r.rulename <> '_RETURN' AND ${userNamespace("n")}
     ORDER BY n.nspname, c.relname, r.rulename`,
+  // Sequences without an identity dependency, with the owner of their `deptype 'a'` dependency.
+  // `last_value` and `is_called` are data state and are never read.
+  sequences: `
+    SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
+      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
+      o."column" AS "ownerColumn"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_sequence s ON s.seqrelid = c.oid
+    LEFT JOIN LATERAL (
+      SELECT on_.nspname AS schema, oc.relname AS name, oc.relkind AS kind, oa.attname AS "column"
+      FROM pg_depend dep
+      JOIN pg_class oc ON oc.oid = dep.refobjid
+      JOIN pg_namespace on_ ON on_.oid = oc.relnamespace
+      JOIN pg_attribute oa ON oa.attrelid = oc.oid AND oa.attnum = dep.refobjsubid
+      WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid
+        AND dep.refclassid = 'pg_class'::regclass AND dep.refobjsubid > 0 AND dep.deptype = 'a'
+      LIMIT 1
+    ) o ON true
+    WHERE c.relkind = 'S' AND ${userNamespace("n")} AND NOT ${identityOwned("c")}
+    ORDER BY n.nspname, c.relname`,
   triggers: `
     SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
     FROM pg_trigger t
@@ -284,11 +322,12 @@ const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
   smallint: [-(2n ** 15n), 2n ** 15n - 1n],
 };
 
-/** The identity properties of the canonical model: sequence values that equal the defaults of the column type are left out. */
-const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> => {
-  const properties: Record<string, SchemaValue> = {
-    generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT",
-  };
+/** The sequence properties of the canonical model: values that equal the defaults of the type are left out. */
+const sequenceValues = (
+  row: Row,
+  type: DataType,
+  properties: Record<string, SchemaValue> = {},
+): Record<string, SchemaValue> => {
   const values = {
     cache: BigInt(text(row["cache"])),
     increment: BigInt(text(row["increment"])),
@@ -317,6 +356,35 @@ const identityProperties = (row: Row, type: DataType): Record<string, SchemaValu
     properties["cycle"] = true;
   }
   return properties;
+};
+
+/** The identity properties of the canonical model. */
+const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> =>
+  sequenceValues(row, type, { generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT" });
+
+const sequenceKey = (schema: unknown, name: unknown): string =>
+  JSON.stringify([text(schema), text(name)]);
+
+const sequenceFunction = /\b(?:nextval|currval|setval|lastval)\s*\(/i;
+
+/**
+ * Refuses a default that reads a sequence other than as `nextval('…'::regclass)` of a modeled
+ * sequence (ADR 0022 Decision 6). The sequence comes from the dependency, not from the text.
+ */
+const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
+  if (row["hasDefault"] !== true || row["generated"] !== "") {
+    return;
+  }
+  const found = row["nextval"] as { name: string; schema: string } | null;
+  const reads = Number(row["sequenceReads"]);
+  const exact = found !== null && reads === 1;
+  if (
+    (exact && sequences.has(sequenceKey(found.schema, found.name))) ||
+    (reads === 0 && !sequenceFunction.test(text(row["defaultText"])))
+  ) {
+    return;
+  }
+  unsupported("default reading a sequence", row["schema"], row["table"], row["name"]);
 };
 
 const columnModel = (row: Row): DatabaseColumn => {
@@ -557,7 +625,6 @@ const relationKinds: Readonly<Record<string, string>> = {
   f: "foreign table",
   I: "partitioned index",
   p: "partitioned table",
-  S: "sequence",
   t: "TOAST table",
 };
 
@@ -573,12 +640,13 @@ const refuseUnsupported = (rows: Rows): void => {
     if (kind === "S" && row["identitySequence"] === true) {
       continue;
     }
-    if (!["r", "v", "m", "i"].includes(kind)) {
+    if (!["r", "v", "m", "i", "S"].includes(kind)) {
       unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
     }
     if (row["persistence"] !== "p") {
+      const noun = kind === "S" ? "sequence" : "table";
       unsupported(
-        row["persistence"] === "u" ? "unlogged table" : "temporary table",
+        row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
         row["schema"],
         row["name"],
       );
@@ -654,8 +722,50 @@ const namespaceModel = (name: string): DatabaseNamespace => ({
   options: name === "public" ? { "postgresql:predefined": true } : {},
 });
 
+const ownerKinds: Readonly<Record<string, string>> = {
+  f: "a foreign table column",
+  m: "a view column",
+  p: "a partitioned table column",
+  v: "a view column",
+};
+
+const sequenceModel = (row: Row): DatabaseSequence => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const type = parseFormatType(text(row["type"]), 0);
+  if (type === undefined || !Object.hasOwn(integerLimits, type.name)) {
+    unsupported("sequence", schema, name);
+  }
+  const dataType = type!;
+  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
+    unsupported(
+      "sequence",
+      schema,
+      `${name} owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
+    );
+  }
+  return {
+    definition: { dataType: dataType.name, ...sequenceValues(row, dataType) },
+    identity: { name, schema },
+    name,
+    ...(row["ownerColumn"] === null
+      ? {}
+      : {
+          owner: {
+            column: text(row["ownerColumn"]),
+            table: { name: text(row["ownerTable"]), schema: text(row["ownerSchema"]) },
+          },
+        }),
+  };
+};
+
 const buildModel = (rows: Rows): DatabaseSchema => {
   refuseUnsupported(rows);
+  const sequences = rows.sequences.map(sequenceModel);
+  const sequenceKeys = new Set(
+    sequences.map((sequence) => sequenceKey(sequence.identity.schema, sequence.name)),
+  );
+  rows.columns.forEach((row) => checkDefault(row, sequenceKeys));
   const columns = groupBy(rows.columns, columnModel);
   const constraints = groupBy(rows.constraints, constraintModel);
   const indexes = groupBy(rows.indexes, indexModel);
@@ -694,7 +804,17 @@ const buildModel = (rows: Rows): DatabaseSchema => {
     .map((row) => text(row["name"]))
     .toSorted(byCodePoint)
     .map(namespaceModel);
-  return { namespaces, tables, ...(views.length ? { views } : {}) };
+  sequences.sort(
+    (left, right) =>
+      byCodePoint(left.identity.schema!, right.identity.schema!) ||
+      byCodePoint(left.name, right.name),
+  );
+  return {
+    namespaces,
+    ...(sequences.length ? { sequences } : {}),
+    tables,
+    ...(views.length ? { views } : {}),
+  };
 };
 
 /**

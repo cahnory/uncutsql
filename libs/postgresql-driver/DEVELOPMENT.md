@@ -53,6 +53,28 @@ row with the canonical model and fingerprint. Earlier migrations stay committed 
 fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
 history table.
 
+## Sequences (ADR 0022 Decision 6)
+
+Introspection (`src/inspect.ts`) models every sequence of a user namespace without an identity
+dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay inside their columns.
+
+- `definition.dataType` is `format_type(seqtypid)`; the parameters come from `pg_sequence` through
+  the function identity columns use, so defaults are omitted. `last_value` and `is_called` are never
+  read: the current value does not change the model or the fingerprint.
+- The owner is the `pg_depend` row (`classid = refclassid = pg_class`, `refobjsubid > 0`,
+  `deptype 'a'`). An owner that is not an ordinary table is refused:
+  `Unsupported live schema object sequence s.p owned by a view column`. Unlogged sequences are
+  refused as `unlogged sequence s.p`.
+- A default whose `pg_get_expr` text is exactly `nextval('<regclass>'::regclass)` of the sequence
+  its `pg_attrdef` dependency (`deptype 'n'`) names is the model's `Default` (presence only, as for
+  every default). Any other default that reads a sequence (`currval`, `setval`, `lastval`, a
+  `::text` argument, `nextval(…) + 1`, two sequences) is refused:
+  `Unsupported live schema object default reading a sequence s.t.a`. A function call found by name
+  in the text without a dependency is refused too.
+- The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
+  change: history rows written before it lack the entry, so the first migration after upgrading
+  reports `Database catalog differs from the last applied migration: sequences`.
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:

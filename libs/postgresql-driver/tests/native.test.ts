@@ -113,10 +113,7 @@ native("a url() target connects, passes the version check and sets up a transact
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
-// The driver reads no sequences until PGA-03-8: fixtures that declare one are left out.
-const valid = globSync("*.sql", { cwd: fixtures })
-  .toSorted()
-  .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)));
+const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 
 const declared = (text: string) =>
   Effect.runSync(
@@ -180,7 +177,27 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
     "index on materialized view public.mv.i",
   ],
-  ["CREATE SEQUENCE s", "sequence public.s"],
+  ["CREATE UNLOGGED SEQUENCE s", "unlogged sequence public.s"],
+  [
+    "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + 1",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s'::text)",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT setval('s', 1)",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + nextval('s')",
+    "default reading a sequence public.t.a",
+  ],
   ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
   ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
@@ -348,6 +365,117 @@ native("the fingerprint is read inside a transaction only", async () => {
     const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client)));
     assert.match(error.message, /inside a transaction/);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Sequences (ADR 0022 Decision 6).
+
+// The three spellings of P10 for the same model.
+const serialSpelling = "CREATE TABLE t (id serial PRIMARY KEY, v text);";
+const explicitSpelling = `CREATE SEQUENCE t_id_seq AS integer OWNED BY NONE;
+  CREATE TABLE t (id integer DEFAULT nextval('t_id_seq'::regclass) NOT NULL PRIMARY KEY, v text);
+  ALTER SEQUENCE t_id_seq OWNED BY t.id;`;
+const dumpSpelling = `CREATE TABLE public.t (id integer NOT NULL, v text);
+  CREATE SEQUENCE public.t_id_seq AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+  ALTER SEQUENCE public.t_id_seq OWNED BY public.t.id;
+  ALTER TABLE ONLY public.t ALTER COLUMN id SET DEFAULT nextval('public.t_id_seq'::regclass);
+  ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);`;
+
+for (const [name, text] of [
+  ["serial", serialSpelling],
+  ["explicit", explicitSpelling],
+  ["pg_dump", dumpSpelling],
+] as const) {
+  native(
+    `sequences: the ${name} spelling introspects to the model of toDatabaseSchema`,
+    async () => {
+      const { model } = await live(text);
+      assert.deepEqual(model, declared(serialSpelling));
+      assert.deepEqual(model.sequences, [
+        {
+          definition: { dataType: "integer" },
+          identity: { name: "t_id_seq", schema: "public" },
+          name: "t_id_seq",
+          owner: { column: "id", table: { name: "t", schema: "public" } },
+        },
+      ]);
+    },
+  );
+}
+
+native("sequences: schema-qualified and mixed-case names, parameters and no owner", async () => {
+  const text = `CREATE SCHEMA "Ap"; CREATE SCHEMA other;
+    CREATE SEQUENCE "Ap"."My Seq" AS smallint INCREMENT BY -2 MINVALUE -100 MAXVALUE 50 START 10 CACHE 5 CYCLE;
+    CREATE SEQUENCE other.free AS bigint;
+    CREATE TABLE "Ap"."T" ("Id" bigserial PRIMARY KEY, n bigint DEFAULT nextval('"Ap"."My Seq"'::regclass));`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  const mine = model.sequences?.find((sequence) => sequence.name === "My Seq");
+  assert.deepEqual(mine?.definition, {
+    cache: "5",
+    cycle: true,
+    dataType: "smallint",
+    increment: "-2",
+    maxValue: "50",
+    minValue: "-100",
+    start: "10",
+  });
+  assert.equal(mine?.owner, undefined);
+  assert.equal(model.sequences?.length, 3);
+});
+
+native("sequences: identity sequences stay inside their columns", async () => {
+  const text = "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b serial);";
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(
+    model.sequences?.map((sequence) => sequence.name),
+    ["t_b_seq"],
+  );
+});
+
+native("sequences: a sequence owned by a view column is refused by name", async () => {
+  const message = await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t");
+    await client.query("CREATE SEQUENCE p");
+    // PostgreSQL's own commands refuse a view owner: the dependency is written as a superuser.
+    await client.query(`INSERT INTO pg_depend VALUES ('pg_class'::regclass, 'p'::regclass, 0,
+      'pg_class'::regclass, 'v'::regclass, 1, 'a')`);
+    return (await Effect.runPromise(Effect.flip(inspectDatabase(client)))).message;
+  });
+  assert.equal(message, "Unsupported live schema object sequence public.p owned by a view column");
+});
+
+native(
+  "sequences: drift on a changed parameter, a changed owner, added and removed sequences",
+  async () => {
+    const base = "CREATE TABLE t (a integer, b integer); CREATE SEQUENCE s OWNED BY t.a;";
+    const reference = await live(base);
+    // The verifier's direction: expected (the applied model) against the live one.
+    const changes = (other: DatabaseSchema) =>
+      Effect.runSync(diffDatabases(reference.model, other)).changes.map((change) => change._tag);
+    assert.deepEqual(changes((await live(base)).model), []);
+    for (const [changed, tags] of [
+      [base.replace("s OWNED", "s INCREMENT BY 2 OWNED"), ["SequenceChanged"]],
+      [base.replace("t.a", "t.b"), ["SequenceChanged"]],
+      [base.replace(" OWNED BY t.a", ""), ["SequenceChanged"]],
+      [`${base} CREATE SEQUENCE extra;`, ["SequenceAdded"]],
+      [base.replace("CREATE SEQUENCE s OWNED BY t.a;", ""), ["SequenceRemoved"]],
+    ] as const) {
+      const other = await live(changed);
+      assert.deepEqual(changes(other.model), tags, changed);
+      assert.notDeepEqual(other.fingerprint, reference.fingerprint, changed);
+    }
+  },
+);
+
+native("sequences: the current value is data and does not change the fingerprint", async () => {
+  const before = await live("CREATE SEQUENCE s;");
+  const after = await server.withDatabase(async (client) => {
+    await client.query("CREATE SEQUENCE s; SELECT nextval('s'), nextval('s')");
+    return read(client);
+  });
+  assert.deepEqual(after, before);
 });
 
 // ---------------------------------------------------------------------------
