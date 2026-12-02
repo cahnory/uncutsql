@@ -4,15 +4,21 @@ import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
 import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { TypeName } from "../codecs/type-name.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import type { AlterTableAction, MigrationOperation, MigrationPlan } from "./plan.ts";
+import type {
+  AlterSequenceAction,
+  AlterTableAction,
+  MigrationOperation,
+  MigrationPlan,
+} from "./plan.ts";
 
 /*
  * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
  * per operation. Names, types and expressions are written by the dialect's own encoders, so the
- * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, SET or DO statements, function
- * bodies or dollar quotes.
+ * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, RESTART, SET or DO statements,
+ * function bodies or dollar quotes. A `nextval` default is written `nextval('…'::regclass)`.
  */
 
 const { columnId } = grammar.names;
@@ -46,6 +52,58 @@ const setOption = (option: SequenceOption): string => {
       return option.cycle ? "SET CYCLE" : "SET NO CYCLE";
   }
 };
+
+/** One parameter of `ALTER SEQUENCE` (ADR 0022 Decision 5). */
+const sequenceOption = (option: SequenceOption): string => {
+  switch (option._tag) {
+    case "Start":
+      return `START WITH ${option.value}`;
+    case "Increment":
+      return `INCREMENT BY ${option.value}`;
+    case "MinValue":
+      return `MINVALUE ${option.value}`;
+    case "NoMinValue":
+      return "NO MINVALUE";
+    case "MaxValue":
+      return `MAXVALUE ${option.value}`;
+    case "NoMaxValue":
+      return "NO MAXVALUE";
+    case "Cache":
+      return `CACHE ${option.value}`;
+    case "Cycle":
+      return option.cycle ? "CYCLE" : "NO CYCLE";
+  }
+};
+
+/** The text after `ALTER SEQUENCE s.x` of one action; never `RESTART`. */
+const encodeSequenceAction = (
+  action: AlterSequenceAction,
+  sequence: string,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    switch (action._tag) {
+      case "Rename":
+        return `RENAME TO ${yield* name(action.target)}`;
+      case "OwnedBy":
+        return action.owner === undefined
+          ? "OWNED BY NONE"
+          : `OWNED BY ${yield* qualified(action.owner.table)}.${yield* name(action.owner.column)}`;
+      case "SetOptions": {
+        const parts = [
+          ...(action.type === undefined
+            ? []
+            : [`AS ${yield* grammar.typeName.encode({ name: action.type } as TypeName)}`]),
+          ...action.options.map(sequenceOption),
+        ];
+        if (!parts.length) {
+          return yield* Effect.fail(
+            new EncodeError({ message: `ALTER SEQUENCE ${sequence} changes nothing` }),
+          );
+        }
+        return parts.join(" ");
+      }
+    }
+  });
 
 /** The text after `ALTER TABLE s.t` of one action. */
 const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeError> =>
@@ -139,6 +197,19 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.createView.encode(operation.definition);
       case "DropView":
         return `DROP ${operation.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${yield* qualified(operation.view)}`;
+      case "CreateSequence":
+        return yield* grammar.createSequence.encode({
+          ...operation.definition,
+          ifNotExists: false,
+        });
+      case "DropSequences": {
+        const sequences = yield* Effect.forEach(operation.sequences, qualified);
+        return `DROP SEQUENCE ${sequences.join(", ")} RESTRICT`;
+      }
+      case "AlterSequence": {
+        const sequence = yield* qualified(operation.sequence);
+        return `ALTER SEQUENCE ${sequence} ${yield* encodeSequenceAction(operation.action, sequence)}`;
+      }
       case "LockTable":
         return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
       case "CheckEmpty": {

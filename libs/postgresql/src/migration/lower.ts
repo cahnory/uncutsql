@@ -8,6 +8,7 @@ import type {
   DatabaseMigration,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   MigrationProcedure,
@@ -29,7 +30,7 @@ import { fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
-import { defaultSyntax } from "../model/sequences.ts";
+import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
@@ -65,7 +66,8 @@ import type {
  * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
  * indexes and deferred foreign keys), table renames, column additions, removals, renames, type,
  * collation, NOT NULL, default, identity and generation changes, the physical constraint set
- * compared modulo renames, index changes of surviving tables and views.
+ * compared modulo renames, index changes of surviving tables and views, and the sequence phases
+ * 6a, 7b, 8b and 11b of ADR 0022 Decision 5.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -243,6 +245,151 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
   return diagnostics;
 };
 
+/**
+ * The owners of a JSON-restored model that PostgreSQL refuses (ADR 0022 Decision 2): a table in
+ * another schema (`SequenceOwnerSchema`), or a view or an index (`SequenceOwnerNotTable`).
+ */
+const sequenceOwnerDiagnostics = (
+  model: DatabaseSchema,
+  skip: ReadonlySet<string> = new Set(),
+): readonly MigrationDiagnostic[] => {
+  const tables = new Set(model.tables.map((table) => resolvedTableKey(table.identity)));
+  const others = new Map<string, string>();
+  for (const view of model.views ?? []) {
+    others.set(
+      resolvedTableKey(view.identity),
+      isMaterialized(view) ? "a materialized view" : "a view",
+    );
+  }
+  for (const table of model.tables) {
+    for (const index of table.indexes ?? []) {
+      others.set(
+        resolvedTableKey({ name: index.name, schema: schemaOf(table.identity) }),
+        "an index",
+      );
+    }
+  }
+  return (model.sequences ?? []).flatMap((sequence): MigrationDiagnostic[] => {
+    const owner = sequence.owner;
+    if (owner === undefined || skip.has(resolvedTableKey(sequence.identity))) {
+      return [];
+    }
+    const identity = qualified(sequence.identity);
+    const ownerLabel = `${label(owner.table)}.${owner.column}`;
+    if (schemaOf(owner.table) !== identity.schema) {
+      return [
+        {
+          code: "SequenceOwnerSchema",
+          message: `Sequence ${label(identity)} is owned by ${ownerLabel}, in another schema, which PostgreSQL refuses; own it by a column of schema ${identity.schema} or remove the owner`,
+          table: identity,
+        },
+      ];
+    }
+    const key = resolvedTableKey(owner.table);
+    const other = tables.has(key) ? undefined : others.get(key);
+    return other === undefined
+      ? []
+      : [
+          {
+            code: "SequenceOwnerNotTable",
+            message: `Sequence ${label(identity)} is owned by ${ownerLabel}, but ${owner.table.name} is ${other}, not a table; own it by a table column or remove the owner`,
+            table: identity,
+          },
+        ];
+  });
+};
+
+/** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
+const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
+  identitySequence(definition, { name: String(definition["dataType"]) });
+
+/**
+ * The `ALTER SEQUENCE` parameters that turn one sequence definition into another (Decision 5,
+ * phase 8b): `AS` when the type changes, then every resolved parameter that differs from what
+ * PostgreSQL keeps. Changing the type resets a bound that was the old type's limit to the new
+ * type's (P7b), so such a bound needs no clause. An omitted bound is reset with
+ * `NO MINVALUE`/`NO MAXVALUE`; `START` moves with the bounds in the same statement.
+ */
+const sequenceChange = (
+  before: { readonly [key: string]: SchemaValue },
+  after: { readonly [key: string]: SchemaValue },
+): {
+  readonly options: readonly SequenceOption[];
+  readonly start: boolean;
+  readonly type?: string;
+} => {
+  const old = resolvedSequence(before);
+  const next = resolvedSequence(after);
+  const type = before["dataType"] === after["dataType"] ? undefined : String(after["dataType"]);
+  if (old === undefined || next === undefined) {
+    return { options: [], start: false, ...(type === undefined ? {} : { type }) };
+  }
+  const oldLimits = integerLimits[String(before["dataType"])];
+  const newLimits = integerLimits[String(after["dataType"])];
+  const kept = { ...old };
+  if (type !== undefined && oldLimits !== undefined && newLimits !== undefined) {
+    if (old.minValue === oldLimits[0]) {
+      kept.minValue = newLimits[0];
+    }
+    if (old.maxValue === oldLimits[1]) {
+      kept.maxValue = newLimits[1];
+    }
+  }
+  const options: SequenceOption[] = [];
+  if (kept.increment !== next.increment) {
+    options.push({ _tag: "Increment", value: String(next.increment) });
+  }
+  if (kept.minValue !== next.minValue) {
+    options.push(
+      after["minValue"] === undefined
+        ? { _tag: "NoMinValue" }
+        : { _tag: "MinValue", value: String(next.minValue) },
+    );
+  }
+  if (kept.maxValue !== next.maxValue) {
+    options.push(
+      after["maxValue"] === undefined
+        ? { _tag: "NoMaxValue" }
+        : { _tag: "MaxValue", value: String(next.maxValue) },
+    );
+  }
+  const start = kept.start !== next.start;
+  if (start) {
+    options.push({ _tag: "Start", value: String(next.start) });
+  }
+  if (kept.cache !== next.cache) {
+    options.push({ _tag: "Cache", value: String(next.cache) });
+  }
+  if (kept.cycle !== next.cycle) {
+    options.push({ _tag: "Cycle", cycle: next.cycle });
+  }
+  return { options, start, ...(type === undefined ? {} : { type }) };
+};
+
+/** The sequence a `nextval` default reads, or `undefined`. */
+const nextValueOf = (column: DatabaseColumn): TableIdentity | undefined => {
+  const expression = findKind(column, "Default")?.properties["expression"];
+  if (
+    typeof expression !== "object" ||
+    expression === null ||
+    Array.isArray(expression) ||
+    (expression as { readonly [key: string]: SchemaValue })["_tag"] !== "NextValue"
+  ) {
+    return undefined;
+  }
+  const sequence = (expression as { readonly [key: string]: SchemaValue })["sequence"];
+  if (typeof sequence !== "object" || sequence === null || Array.isArray(sequence)) {
+    return undefined;
+  }
+  const { name, schema } = sequence as { readonly [key: string]: SchemaValue };
+  return typeof name === "string" && typeof schema === "string" ? { name, schema } : undefined;
+};
+
+const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
+  sequence.owner === undefined
+    ? undefined
+    : JSON.stringify([resolvedTableKey(sequence.owner.table), sequence.owner.column]);
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
@@ -277,19 +424,6 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           table: { name: procedure.before.name },
         },
       ];
-    case "CreateSequence":
-    case "DropSequence":
-    case "AlterSequence":
-    case "RenameSequence": {
-      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
-      return [
-        {
-          code: "UnsupportedSequence",
-          message: `Sequence ${label(sequence.identity)} cannot be written: PostgreSQL migrations do not lower sequences yet; remove the sequence`,
-          table: qualified(sequence.identity),
-        },
-      ];
-    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {
@@ -456,7 +590,15 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const procedures = migration.procedures;
-    const early = [...procedures.flatMap(procedureDiagnostics), ...reservedNames(after)];
+    const early = [
+      ...procedures.flatMap(procedureDiagnostics),
+      ...reservedNames(after),
+      ...sequenceOwnerDiagnostics(after),
+      ...sequenceOwnerDiagnostics(
+        before,
+        new Set((after.sequences ?? []).map((item) => resolvedTableKey(item.identity))),
+      ),
+    ];
     if (early.length) {
       return yield* fail(early);
     }
@@ -510,7 +652,64 @@ export const lowerMigration = (
       }
     }
     const renamedAway = new Set(tableRenames.keys());
-    const renamedBefore = applyRenames(before, { columns: columnRenames, tables: tableRenames });
+
+    // Sequences (ADR 0022 Decision 5).
+    const createdSequences: DatabaseSequence[] = [];
+    const droppedSequences: DatabaseSequence[] = [];
+    const alteredSequences: {
+      readonly after: DatabaseSequence;
+      readonly before: DatabaseSequence;
+    }[] = [];
+    const renamedSequences: typeof alteredSequences = [];
+    const sequenceRenames = new Map<string, string>();
+    for (const procedure of procedures) {
+      switch (procedure._tag) {
+        case "CreateSequence":
+          createdSequences.push(procedure.sequence);
+          break;
+        case "DropSequence":
+          droppedSequences.push(procedure.sequence);
+          break;
+        case "AlterSequence":
+          alteredSequences.push(procedure);
+          break;
+        case "RenameSequence":
+          renamedSequences.push(procedure);
+          sequenceRenames.set(resolvedTableKey(procedure.before.identity), procedure.after.name);
+          break;
+      }
+    }
+    const droppedSequenceKeys = new Set(
+      droppedSequences.map((sequence) => resolvedTableKey(sequence.identity)),
+    );
+    const createdSequenceKeys = new Set(
+      createdSequences.map((sequence) => resolvedTableKey(sequence.identity)),
+    );
+    /** Before table key → names of the columns phase 9 drops. */
+    const removedColumns = new Map<string, Set<string>>();
+    for (const procedure of procedures) {
+      if (procedure._tag === "AlterTable" || procedure._tag === "RenameTable") {
+        for (const change of procedure.changes) {
+          if (change._tag === "ColumnRemoved") {
+            const key = resolvedTableKey(procedure.before.identity);
+            removedColumns.set(key, (removedColumns.get(key) ?? new Set()).add(change.column.name));
+          }
+        }
+      }
+    }
+
+    const renamedBefore = applyRenames(before, {
+      columns: columnRenames,
+      sequences: sequenceRenames,
+      tables: tableRenames,
+    });
+    /** Before owners after the table and column renames, by sequence key. */
+    const renamedOwners = new Map(
+      (renamedBefore.sequences ?? []).map((sequence, index) => [
+        resolvedTableKey((before.sequences ?? [])[index]!.identity),
+        ownerKeyOf(sequence),
+      ]),
+    );
     const beforeIndex = new Map(
       before.tables.map((table, index) => [resolvedTableKey(table.identity), index]),
     );
@@ -566,6 +765,11 @@ export const lowerMigration = (
     const constraintRenames: { readonly key: string; readonly operation: MigrationOperation }[] =
       [];
     const columnWork: MigrationOperation[] = [];
+    /** Phase 6a: `DROP DEFAULT` of defaults reading a removed sequence, and `DROP IDENTITY`. */
+    const defaultReleases: MigrationOperation[] = [];
+    const identityDrops: MigrationOperation[] = [];
+    /** `[before table key, before column name]` of the defaults phase 6a drops. */
+    const released = new Set<string>();
     const foreignKeyAdds: MigrationOperation[] = [];
     const indexCreates: MigrationOperation[] = [];
     /** Before keys of tables whose readers join the phase-3 view closure. */
@@ -622,6 +826,15 @@ export const lowerMigration = (
         const found = addedNames.has(column.name) ? undefined : renamedByName.get(column.name);
         return found === undefined ? [] : [{ ...found, after: column }];
       });
+
+      // Phase 6a: defaults that read a removed sequence, including those of dropped columns.
+      for (const column of beforeTable.columns) {
+        const read = nextValueOf(column);
+        if (read !== undefined && droppedSequenceKeys.has(resolvedTableKey(read))) {
+          defaultReleases.push(on(oldId, { _tag: "DropDefault", column: column.name }));
+          released.add(JSON.stringify([oldKey, column.name]));
+        }
+      }
 
       // Phase 8: the table, then its columns.
       if (oldId.name !== newId.name) {
@@ -695,7 +908,10 @@ export const lowerMigration = (
       const types: MigrationOperation[] = [];
       const nulls: MigrationOperation[] = [];
       const defaults: MigrationOperation[] = [];
-      /** `DROP IDENTITY` (then its `DROP NOT NULL`) and `DROP EXPRESSION`, before defaults. */
+      /**
+       * The `DROP NOT NULL` of a removed identity (whose `DROP IDENTITY` is in phase 6a) and
+       * `DROP EXPRESSION`, before defaults.
+       */
       const removals: MigrationOperation[] = [];
       /** `ADD`/`SET` identity and `SET EXPRESSION`, after NOT NULL and defaults. */
       const additions: MigrationOperation[] = [];
@@ -764,6 +980,7 @@ export const lowerMigration = (
         const beforeIdentity = findKind(pair.renamed, "Identity");
         const afterIdentity = findKind(pair.after, "Identity");
         const identityRemoved = beforeIdentity !== undefined && afterIdentity === undefined;
+        const releasedDefault = released.has(JSON.stringify([oldKey, pair.before.name]));
         if (beforeIdentity === undefined && afterIdentity !== undefined) {
           const { name: _name, ...properties } = afterIdentity.properties;
           const syntax = (yield* columnConstraintSyntax({
@@ -778,14 +995,41 @@ export const lowerMigration = (
               options: syntax.options ?? [],
             }),
           );
-          alterationWarnings.push({
-            code: "RowsMayFail",
-            column: name,
-            message: `Adding an identity to ${label(newId)}.${name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
-            table: newId,
-          });
+          // A sequence default switched to an identity (P4b): the identity starts over.
+          const start = identitySequence(afterIdentity.properties, pair.after.dataType)?.start;
+          alterationWarnings.push(
+            releasedDefault
+              ? {
+                  code: "SequenceRestarted",
+                  column: name,
+                  message: `Column ${label(newId)}.${name} switches from a sequence default to an identity: numbering restarts at START (${start}); declare START WITH above the current maximum in the identity options to continue it.`,
+                  table: newId,
+                }
+              : {
+                  code: "RowsMayFail",
+                  column: name,
+                  message: `Adding an identity to ${label(newId)}.${name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
+                  table: newId,
+                },
+          );
         } else if (identityRemoved) {
-          removals.push(on(newId, { _tag: "DropIdentity", column: name }));
+          identityDrops.push(on(oldId, { _tag: "DropIdentity", column: pair.before.name }));
+          // An identity switched to a created sequence's default (P4e): numbering starts over.
+          const read = nextValueOf(pair.after);
+          const created =
+            read === undefined || !createdSequenceKeys.has(resolvedTableKey(read))
+              ? undefined
+              : createdSequences.find(
+                  (sequence) => resolvedTableKey(sequence.identity) === resolvedTableKey(read),
+                );
+          if (created !== undefined) {
+            alterationWarnings.push({
+              code: "SequenceRestarted",
+              column: name,
+              message: `Column ${label(newId)}.${name} switches from an identity to sequence ${label(created.identity)}: numbering restarts at START (${resolvedSequence(created.definition)?.start}); declare START WITH above the current maximum in CREATE SEQUENCE to continue it.`,
+              table: newId,
+            });
+          }
         } else if (
           beforeIdentity !== undefined &&
           afterIdentity !== undefined &&
@@ -867,7 +1111,10 @@ export const lowerMigration = (
         }
         const beforeDefault = findKind(pair.renamed, "Default");
         const afterDefault = findKind(pair.after, "Default");
-        if (!schemaValueEqual(unnamed(beforeDefault), unnamed(afterDefault))) {
+        if (
+          !schemaValueEqual(unnamed(beforeDefault), unnamed(afterDefault)) &&
+          !(afterDefault === undefined && releasedDefault)
+        ) {
           defaults.push(
             afterDefault === undefined
               ? on(newId, { _tag: "DropDefault", column: name })
@@ -1274,6 +1521,23 @@ export const lowerMigration = (
     }
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
     operations.push(...indexDrops, ...foreignKeyDrops, ...constraintDrops);
+    // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
+    // reading a removed sequence, owners of surviving sequences that are dropped or change, and
+    // identities removed from surviving columns (ADR 0022 Decision 5).
+    operations.push(...defaultReleases);
+    for (const { after: next, before: old } of alteredSequences) {
+      if (
+        old.owner !== undefined &&
+        renamedOwners.get(resolvedTableKey(old.identity)) !== ownerKeyOf(next)
+      ) {
+        operations.push({
+          _tag: "AlterSequence",
+          action: { _tag: "OwnedBy" },
+          sequence: qualified(old.identity),
+        });
+      }
+    }
+    operations.push(...identityDrops);
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
     if (dropped.length) {
       operations.push({ _tag: "DropTables", tables: dropped });
@@ -1285,8 +1549,85 @@ export const lowerMigration = (
         });
       }
     }
-    // Phase 8: renames of tables, then columns, then derived constraint names.
-    operations.push(...tableRenameOps, ...columnRenameOps, ...constraintRenameOps);
+    // Phase 7b: drop the removed sequences that no dropped table or column takes with it (P8).
+    const explicitDrops = droppedSequences.filter((sequence) => {
+      const owner = sequence.owner;
+      if (owner === undefined) {
+        return true;
+      }
+      const key = resolvedTableKey(owner.table);
+      return !droppedKeys.has(key) && removedColumns.get(key)?.has(owner.column) !== true;
+    });
+    if (explicitDrops.length) {
+      operations.push({
+        _tag: "DropSequences",
+        sequences: explicitDrops.map((sequence) => qualified(sequence.identity)),
+      });
+    }
+    for (const sequence of droppedSequences) {
+      const identity = qualified(sequence.identity);
+      warnings.push({
+        code: "SequenceDataLoss",
+        message: `Sequence ${label(identity)} is dropped: its current value is lost.`,
+        table: identity,
+      });
+      // A sequence cannot move to another schema with its value (P8): it is dropped and created.
+      const moved = createdSequences.find(
+        (item) => item.name === sequence.name && schemaOf(item.identity) !== identity.schema,
+      );
+      if (moved !== undefined) {
+        warnings.push({
+          code: "SequenceRestarted",
+          message: `Sequence ${label(identity)} moves to ${label(moved.identity)}: it is dropped and created, so numbering restarts at START (${resolvedSequence(moved.definition)?.start}); declare START WITH above the current value to continue it.`,
+          table: qualified(moved.identity),
+        });
+      }
+    }
+    // Phase 8: renames of tables, then columns, then sequences, then derived constraint names.
+    operations.push(...tableRenameOps, ...columnRenameOps);
+    for (const { after: next, before: old } of renamedSequences) {
+      operations.push({
+        _tag: "AlterSequence",
+        action: { _tag: "Rename", target: next.name },
+        sequence: qualified(old.identity),
+      });
+    }
+    operations.push(...constraintRenameOps);
+    // Phase 8b: create sequences without their owner, then change parameters, before phase 9's
+    // defaults and identities and phase 10's tables read them. Never RESTART: the current value
+    // is data state.
+    for (const sequence of createdSequences) {
+      operations.push({
+        _tag: "CreateSequence",
+        definition: yield* sequenceSyntax(sequence, declared),
+      });
+    }
+    for (const { after: next, before: old } of [...alteredSequences, ...renamedSequences]) {
+      if (schemaValueEqual(old.definition, next.definition)) {
+        continue;
+      }
+      const identity = qualified(next.identity);
+      const change = sequenceChange(old.definition, next.definition);
+      if (change.type === undefined && !change.options.length) {
+        continue;
+      }
+      operations.push({
+        _tag: "AlterSequence",
+        action: {
+          _tag: "SetOptions",
+          options: change.options,
+          ...(change.type === undefined ? {} : { type: change.type }),
+        },
+        sequence: identity,
+      });
+      if (change.start) {
+        warnings.push({
+          code: "SequenceStartChanged",
+          message: `Sequence ${label(identity)} changes START to ${resolvedSequence(next.definition)?.start}: this is the value a RESTART would use, not the next value, which stays as it is.`,
+          table: identity,
+        });
+      }
+    }
     // Phase 9: column work on surviving tables, per table in model order.
     operations.push(...columnWork);
     // Phase 10: create tables in model order, without foreign keys.
@@ -1315,6 +1656,34 @@ export const lowerMigration = (
     // Phase 11, continued: foreign keys of added columns, added or changed ones, and those
     // dropped for a retype or a key change.
     operations.push(...foreignKeyAdds);
+    // Phase 11b: owners of created sequences and changed owners, once every table exists.
+    for (const sequence of createdSequences) {
+      if (sequence.owner !== undefined) {
+        operations.push({
+          _tag: "AlterSequence",
+          action: {
+            _tag: "OwnedBy",
+            owner: { column: sequence.owner.column, table: qualified(sequence.owner.table) },
+          },
+          sequence: qualified(sequence.identity),
+        });
+      }
+    }
+    for (const { after: next, before: old } of alteredSequences) {
+      if (
+        next.owner !== undefined &&
+        renamedOwners.get(resolvedTableKey(old.identity)) !== ownerKeyOf(next)
+      ) {
+        operations.push({
+          _tag: "AlterSequence",
+          action: {
+            _tag: "OwnedBy",
+            owner: { column: next.owner.column, table: qualified(next.owner.table) },
+          },
+          sequence: qualified(next.identity),
+        });
+      }
+    }
     // Phase 12: indexes, then views with their dependencies first.
     for (const table of createdTables) {
       const identity = qualified(table.identity);

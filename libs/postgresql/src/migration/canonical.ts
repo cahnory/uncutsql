@@ -8,6 +8,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   SchemaValue,
@@ -18,7 +19,13 @@ import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
-import { integerOf as bigint, canonicalSequenceValues, integerLimits } from "../model/sequences.ts";
+import {
+  alterSequenceSyntax,
+  integerOf as bigint,
+  canonicalSequenceValues,
+  integerLimits,
+  sequenceSyntax,
+} from "../model/sequences.ts";
 import { tableStatements } from "../model/tables.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
@@ -231,9 +238,32 @@ const physicalSet = (
 export interface Renames {
   /** `tableKey` of the before identity (with its schema) → before column name → after name. */
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
+  readonly sequences?: ReadonlyMap<string, string>;
   /** `tableKey` of the before identity (with its schema) → after name, in the same schema. */
   readonly tables?: ReadonlyMap<string, string>;
 }
+
+/** A `nextval` default's sequence reference, renamed with the migration's sequence renames. */
+const renameNextValue = (
+  record: { readonly [key: string]: SchemaValue },
+  renames: Renames,
+): SchemaValue => {
+  const sequence = record["sequence"];
+  if (
+    !isRecord(sequence) ||
+    typeof sequence["name"] !== "string" ||
+    typeof sequence["schema"] !== "string"
+  ) {
+    return record;
+  }
+  const target = renames.sequences?.get(
+    resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] }),
+  );
+  return target === undefined
+    ? record
+    : { ...record, sequence: { ...(sequence as Properties), name: target } };
+};
 
 const noColumns: ReadonlyMap<string, string> = new Map();
 
@@ -259,6 +289,9 @@ export const renameExpression = (
       return node;
     }
     const record = node as { readonly [key: string]: SchemaValue };
+    if (record["_tag"] === "NextValue") {
+      return renameNextValue(record, renames);
+    }
     if (record["_tag"] === "ColumnReference" && typeof record["column"] === "string") {
       const qualifier = record["table"];
       const own =
@@ -347,10 +380,35 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
  * constraint and index columns, referenced tables and columns, and the column references of
  * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
  * names are kept, so the physical set of the result holds the derived names after the renames.
- * View queries are left unchanged.
+ * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
+ * table and column renames. View queries are left unchanged.
  */
 export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
+  ...(model.sequences === undefined
+    ? {}
+    : {
+        sequences: model.sequences.map((sequence): DatabaseSequence => {
+          const name = renames.sequences?.get(resolvedTableKey(sequence.identity));
+          const owner = sequence.owner;
+          const ownerKey = owner === undefined ? undefined : resolvedTableKey(owner.table);
+          return {
+            ...sequence,
+            ...(name === undefined ? {} : { identity: { ...sequence.identity, name }, name }),
+            ...(owner === undefined || ownerKey === undefined
+              ? {}
+              : {
+                  owner: {
+                    column: renames.columns?.get(ownerKey)?.get(owner.column) ?? owner.column,
+                    table: {
+                      ...owner.table,
+                      name: renames.tables?.get(ownerKey) ?? owner.table.name,
+                    },
+                  },
+                }),
+          };
+        }),
+      }),
   tables: model.tables.map((table): DatabaseTable => {
     const key = resolvedTableKey(table.identity);
     const columns = renames.columns?.get(key) ?? noColumns;
@@ -564,6 +622,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
  * - namespaces as declared, sorted by name;
+ * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
@@ -599,6 +658,9 @@ export const canonicalDatabaseSchema = (
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
+      return yield* refuse("Database model contains malformed sequences");
+    }
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
@@ -622,8 +684,28 @@ export const canonicalDatabaseSchema = (
     const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
       byCodePoint(left.name, right.name),
     );
+    const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
+      Effect.gen(function* () {
+        yield* sequenceSyntax(sequence, declared);
+        const owner = yield* alterSequenceSyntax(sequence);
+        return {
+          definition: sequence.definition,
+          identity: { name: sequence.name, schema: sequence.identity.schema! },
+          name: sequence.name,
+          ...(owner === undefined
+            ? {}
+            : {
+                owner: {
+                  column: owner.owner.column,
+                  table: { name: owner.owner.table, schema: owner.owner.schema! },
+                },
+              }),
+        } satisfies DatabaseSequence;
+      }),
+    )).toSorted((left, right) => byIdentity(left.identity, right.identity));
     return {
       namespaces,
+      ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
     };

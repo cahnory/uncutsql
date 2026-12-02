@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE SCHEMA app; CREATE TABLE app.t (a integer);",
+  "merge": {
+    "sequences": [
+      {
+        "definition": { "dataType": "bigint" },
+        "identity": { "name": "s", "schema": "public" },
+        "name": "s",
+        "owner": { "column": "a", "table": { "name": "t", "schema": "app" } }
+      }
+    ]
+  }
+}

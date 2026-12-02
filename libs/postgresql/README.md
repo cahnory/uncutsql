@@ -127,7 +127,8 @@ Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names b
 **Changes that can break existing schema files.** `DEFAULT nextval('s')` without an earlier
 `CREATE SEQUENCE s` was accepted and is now an error (`UndeclaredSequence`): declare the sequence
 before the table. `DEFAULT currval(…)`, `lastval()` and `setval(…)` were accepted and are now
-errors (`UnsupportedSequenceFunction`). Migrations and live databases do not handle sequences yet.
+errors (`UnsupportedSequenceFunction`). Migrations handle sequences; checking a live database
+against a schema with sequences does not yet.
 
 ## How migrations are generated
 
@@ -140,9 +141,24 @@ A materialized view has no `CREATE OR REPLACE`: a changed query, or a switch bet
 materialized, drops and creates it. Each create recomputes its contents inside the migration
 transaction, which takes as long as its query; the script says so in a `-- WARNING:` line.
 
-Scripts that create or drop materialized views need `@uncutsql/postgresql-driver` of the same
-release or later: older drivers refuse the `CREATE MATERIALIZED VIEW` and
-`DROP MATERIALIZED VIEW` statements.
+Sequences are created, renamed (when their owner table or column is renamed), altered and dropped
+in place. A sequence owned by a dropped table or column goes with it. Changing `serial` to
+`bigserial` changes both the column and its sequence. Switching a column between `serial` and an
+identity works in either direction within one migration. The script never resets a sequence's
+current value, and its `-- WARNING:` lines say:
+
+- that a dropped sequence loses its current value;
+- that numbering restarts at `START` after a switch between `serial` and identity, or after
+  moving a sequence to another schema (which drops and creates it). Declare `START WITH` above
+  the current maximum, in the identity options or the `CREATE SEQUENCE`, to continue numbering;
+- that a changed `START WITH` sets the value a restart would use, not the next value.
+
+PostgreSQL refuses a new `MINVALUE` or `MAXVALUE` that excludes the sequence's current value, so
+such a migration fails and changes nothing.
+
+Scripts that create or drop materialized views or sequences need `@uncutsql/postgresql-driver` of
+the same release or later: older drivers refuse the `CREATE MATERIALIZED VIEW`,
+`DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 
@@ -155,6 +171,7 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Change a type with no assignment cast (for example text → integer) | Add a new column, copy the data yourself, then remove the old one. |
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
+| Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).

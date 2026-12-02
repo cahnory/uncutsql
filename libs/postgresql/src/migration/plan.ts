@@ -4,6 +4,7 @@ import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
+import type { CreateSequence } from "../codecs/create-sequence.ts";
 import type {
   ColumnDefinition,
   CreateTable,
@@ -46,7 +47,29 @@ export type MigrationOperation =
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
   | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
-  | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity };
+  | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
+  | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
+  | { readonly _tag: "DropSequences"; readonly sequences: readonly TableIdentity[] } // RESTRICT
+  | {
+      readonly _tag: "AlterSequence";
+      readonly action: AlterSequenceAction;
+      readonly sequence: TableIdentity;
+    };
+
+/** One `ALTER SEQUENCE` action (ADR 0022 Decision 5). It never restarts the sequence. */
+export type AlterSequenceAction =
+  | {
+      /** The changed parameters, in `AS`, `INCREMENT`, bounds, `START`, `CACHE`, `CYCLE` order. */
+      readonly _tag: "SetOptions";
+      readonly options: readonly SequenceOption[];
+      readonly type?: string;
+    }
+  | {
+      readonly _tag: "OwnedBy";
+      /** `undefined` for `OWNED BY NONE`. */
+      readonly owner?: { readonly column: string; readonly table: TableIdentity };
+    }
+  | { readonly _tag: "Rename"; readonly target: string };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =
@@ -92,13 +115,14 @@ export type MigrationDiagnosticCode =
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
+  | "SequenceOwnerNotTable"
+  | "SequenceOwnerSchema"
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
-  | "UnsupportedSequence"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"
@@ -127,6 +151,9 @@ export interface MigrationWarning {
     | "ColumnDataLoss"
     | "MaterializedViewComputed"
     | "RowsMayFail"
+    | "SequenceDataLoss"
+    | "SequenceRestarted"
+    | "SequenceStartChanged"
     | "TableDataLoss"
     | "TypeConversion";
   readonly column?: string;

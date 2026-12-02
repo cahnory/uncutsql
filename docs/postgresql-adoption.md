@@ -367,3 +367,23 @@ Corpus acceptance stays 1 of 15 (6.7%); [the report](postgresql-corpus-report.md
 - Fixtures: `valid/alter-sequence.sql`, `rejected/invalid/alter-sequence-undeclared.sql` and `-owner-schema.sql`, `rejected/out-of-scope/alter-sequence-restart.sql`, `-owned-by-none.sql` and `-duplicate-owner.sql`. The native suite on PostgreSQL 18.7 accepts the valid and out-of-scope ones, rejects the invalid ones, and the valid one passes the formatting fidelity check.
 
 Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5; `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `ALTER SEQUENCE … OWNED BY` left the pg_dump blockers (3 schemas, 99 occurrences) and `model: UndeclaredTable` grows (pg_dump 126 → 136). The DDL form `ALTER SEQUENCE` is now keyed `ALTER SEQUENCE … AS`. The next pg_dump blockers are `COMMENT ON`, `CREATE EXTENSION`, `model: UndeclaredTable` and `CREATE FUNCTION`.
+
+## PGA-03-7 — Sequence migrations
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 5. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9e and the script format's breaking changes).
+
+- Lowering adds phases 6a (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE`, `DROP IDENTITY` moved from phase 9), 7b (`DROP SEQUENCE … RESTRICT`), sequence renames in phase 8, 8b (`CREATE SEQUENCE` without owner, one `ALTER SEQUENCE` of changed parameters) and 11b (`OWNED BY`). A sequence owned by a dropped table or column gets no `DROP SEQUENCE`. `RESTART` is never written.
+- `serial` → `bigserial` writes `ALTER SEQUENCE … AS BIGINT` and `ALTER COLUMN … TYPE BIGINT`; a type change resets a bound at the old type's limit, as PostgreSQL does, so no `NO MAXVALUE` is needed.
+- Warnings: `SequenceDataLoss`, `SequenceRestarted` (both switches, naming the column, and a move to another schema) and `SequenceStartChanged`. `ImplicitSequenceNameCollision` counts model sequences (P4c). `SequenceOwnerSchema` and `SequenceOwnerNotTable` refuse JSON-restored owners; `UnsupportedSequence` is gone.
+- `canonicalDatabaseSchema` includes sequences. The driver does not introspect them yet, so verifying a live database against a model with sequences reports drift until the driver slice.
+- The driver script format accepts `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE`.
+
+Native results (PostgreSQL 18.7):
+
+- Pair cases `sequence-changes` (P3, P4d, P7b, P8: rename with retype, parameter change, dropped and released owners, created owned sequence) and `sequence-switches` (P4a, P4b, P4e, P4f: both switches in one transaction with `START` above existing rows; `a_id_seq` reused, no `a_id_seq1`) reach the fresh catalog, keep data, and the down migration restores the original catalog.
+- Both switches with default options restart numbering at 1 (P4b, P4e).
+- Invariant 4 holds: a script with `ALTER SEQUENCE … AS INTEGER START WITH 50 INCREMENT BY 5 MAXVALUE 1000 CACHE 3 CYCLE` ended by `ROLLBACK` leaves the catalog and the next value unchanged.
+- P7b correction: besides `START`, PostgreSQL checks the current value against new bounds. `ALTER SEQUENCE s MINVALUE 3 START WITH 3` on a fresh sequence fails with `RESTART value (1) cannot be less than MINVALUE (3)`; it succeeds when the current value is within the bounds. Such a migration fails and rolls back; lowering does not warn about it.
+- The four valid corpus fixtures with sequences (`sequences`, `nextval-defaults`, `serial`, `alter-sequence`) now migrate from and to an empty database.
+
+Corpus acceptance stays 1 of 15 (6.7%): lowering does not change what parses and models.

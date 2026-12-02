@@ -263,9 +263,15 @@ const counter = () => {
   };
 };
 
-/** The relation names of a namespace other than identity sequences: tables, indexes and views. */
+/**
+ * The relation names of a namespace other than identity sequences: tables, indexes, views and
+ * model sequences (ADR 0022 Decision 5).
+ */
 const relationNames = (model: DatabaseSchema) => {
   const names = counter();
+  for (const sequence of model.sequences ?? []) {
+    names.add(schemaOf(sequence.identity), sequence.name);
+  }
   for (const table of model.tables) {
     const schema = schemaOf(table.identity);
     names.add(schema, table.name);
@@ -312,8 +318,8 @@ export const derivedNameCollisions = (model: DatabaseSchema): readonly NameColli
 
 /**
  * Identity columns whose implicit sequence name (`<table>_<column>_seq`) is already a relation
- * of the namespace, including a primary-key or unique index or another identity sequence (the
- * future `ImplicitSequenceNameCollision`). PostgreSQL would silently pick another name.
+ * of the namespace, including a primary-key or unique index, a model sequence or another identity
+ * sequence (`ImplicitSequenceNameCollision`). PostgreSQL would silently pick another name (P4c).
  */
 export const implicitSequenceCollisions = (model: DatabaseSchema): readonly NameCollision[] => {
   const relations = relationNames(model);

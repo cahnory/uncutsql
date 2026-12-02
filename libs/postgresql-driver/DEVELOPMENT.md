@@ -86,8 +86,9 @@ errors (`src/index.ts`), because a server upgrade can change catalog text withou
 
 A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never
 executed: the driver owns the transaction. Body statements must start with an allowed form
-(`CREATE SCHEMA|TABLE|VIEW|[UNIQUE] INDEX`, `DROP SCHEMA|TABLE|VIEW|INDEX`, `ALTER TABLE`,
-`LOCK TABLE` and the drop-guard forms), never `CONCURRENTLY`, and must not name
+(`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX`,
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
+and the drop-guard forms), never `CONCURRENTLY`, and must not name
 `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
 generated migrations; it is not a sandbox.
 

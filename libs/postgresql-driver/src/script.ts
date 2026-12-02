@@ -178,6 +178,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "create":
       return (
         second === "schema" ||
+        second === "sequence" ||
         second === "table" ||
         second === "view" ||
         (second === "materialized" && third === "view") ||
@@ -187,12 +188,14 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "drop":
       return (
         second === "schema" ||
+        second === "sequence" ||
         second === "table" ||
         second === "view" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
     case "alter":
+      return second === "table" || second === "sequence";
     case "lock":
       return second === "table";
     default:

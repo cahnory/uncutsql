@@ -793,12 +793,8 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
-// Migrations do not lower sequences until PGA-03-7: fixtures that declare one, or a serial column
-// that owns one, are left out.
 migrationTests(
   native,
   server,
-  valid
-    .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)))
-    .map((file) => ({ file, text: source(file) })),
+  valid.map((file) => ({ file, text: source(file) })),
 );

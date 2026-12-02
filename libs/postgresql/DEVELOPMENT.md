@@ -99,8 +99,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `UnsupportedSequenceFunction`, `SequenceOwnerNotTable`, `SequenceOwnerSchema`, and the existing
       `UndeclaredTable`, `UndeclaredColumn`, `NameTooLong`, `RelationNameCollision`,
       `IgnoredIfNotExists`. `fromDatabaseSchema` writes sequences before the tables, with `AS` and
-      every non-default option; owners are written by PGA-03-6 (item 9d). Valid fixtures with sequences are left out of the native migration tests until
-      PGA-03-7 lowers sequences; `tests/native/catalog.ts` compares them in `sequences`.
+      every non-default option; owners are written by PGA-03-6 (item 9d).
+      `tests/native/catalog.ts` compares them in `sequences`.
 - [x] 9c. `serial` types (PGA-03-5-b, ADR 0022 Decision 3): `serialTypeName` in
       `codecs/type-name.ts` reads the six spellings only through `columnDefinitionRule`; the
       `ColumnDefinition.type` AST is `SerialTypeName | TypeName` and keeps the spelling, while
@@ -114,9 +114,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       exactly an expansion (default last, sequence read by that default only) for
       `fromDatabaseSchema`, which writes the spelling by integer type and omits the sequence;
       `sameModel` compares sequences sorted, since a serial sequence is created with its table.
-      Valid fixtures with a serial column are left
-      out of the native migration tests until PGA-03-7. Native test: derived names, `NOT NULL`
-      and the catalog equal to the explicit form (P1a, P1b, P1e).
+      Native test: derived names, `NOT NULL` and the catalog equal to the explicit form (P1a,
+      P1b, P1e).
 - [x] 9d. ALTER SEQUENCE … OWNED BY (PGA-03-6, ADR 0022 Decision 2): `codecs/alter-sequence.ts`
       under the dispatch key `ALTER_SEQUENCE`, with the owner codec shared with `CREATE SEQUENCE`
       (`decodeSequenceOwner`, `encodeSequenceOwner`). Every other action is named like the corpus
@@ -135,6 +134,19 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       column as references and does not outline the statement. Fixtures: `valid/alter-sequence.sql`
       (with `pg_dump`'s spelling of a serial column), two `rejected/invalid` and three
       `rejected/out-of-scope`.
+- [x] 9e. Sequence migrations (PGA-03-7, ADR 0022 Decision 5): `lowerMigration` adds phase 6a
+      (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE` of surviving
+      sequences whose owner is dropped or changes, `DROP IDENTITY`), phase 7b (`DROP SEQUENCE …
+      RESTRICT`, except for sequences dropped with their owner table or column), sequence renames
+      in phase 8 after column renames, phase 8b (`CREATE SEQUENCE`, then one `ALTER SEQUENCE` of
+      changed parameters per changed definition) and phase 11b (`OWNED BY`). `sequenceChange`
+      compares resolved parameters; a type change resets a bound at the old type's limit, as
+      PostgreSQL does, so `serial` → `bigserial` writes only `AS BIGINT`. `applyRenames` renames
+      sequences, their `NextValue` readers (defaults follow by OID, P8) and owners. The
+      `serial` ↔ identity switches need no special case beyond their `SequenceRestarted`
+      warnings. Native: pair cases `sequence-changes` and `sequence-switches`, both switches
+      restarting at `START`, a rolled-back `ALTER SEQUENCE`, and the `MINVALUE` check against the
+      current value; the corpus fixtures with sequences now migrate both ways.
 - [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
       the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
       written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
@@ -333,10 +345,17 @@ Nothing else appears outside the envelope, and an empty plan encodes to `""`.
 
 The driver accepts these body statements, matched on their leading keywords:
 
-- `CREATE SCHEMA`, `CREATE TABLE`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW`,
-  `CREATE [UNIQUE] INDEX`;
-- `DROP SCHEMA`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`, `DROP INDEX`;
-- `ALTER TABLE` and `LOCK TABLE`.
+- `CREATE SCHEMA`, `CREATE SEQUENCE`, `CREATE TABLE`, `CREATE VIEW`,
+  `CREATE MATERIALIZED VIEW`, `CREATE [UNIQUE] INDEX`;
+- `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
+  `DROP INDEX`;
+- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
+
+Lowering writes `CREATE SEQUENCE s.x AS type …` without `OWNED BY`, `DROP SEQUENCE a, b, …
+RESTRICT`, and `ALTER SEQUENCE` with exactly one of `RENAME TO`, `OWNED BY t.c | NONE` or the
+changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `START WITH`,
+`CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
+`nextval('name'::regclass)`, schema-qualified outside `public`.
 
 `CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
 `__uncutsql_` identifier, except in the drop-guard forms below.
@@ -355,6 +374,17 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-03-7 (ADR 0022 Decision 5): the script format accepts the leading keywords
+  `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE`; an older driver refuses scripts that
+  contain them, so the dialect and the driver move together. Lowering no longer refuses
+  sequences: the diagnostic code `UnsupportedSequence` is removed, and `SequenceOwnerSchema` and
+  `SequenceOwnerNotTable` are added for JSON-restored models. Plans gain the operations
+  `CreateSequence`, `DropSequences` and `AlterSequence` (`AlterSequenceAction`) and the warning
+  codes `SequenceDataLoss`, `SequenceRestarted` and `SequenceStartChanged`; adding an identity to
+  a column whose sequence default is dropped warns `SequenceRestarted` instead of `RowsMayFail`.
+  `DROP IDENTITY` moves from phase 9 to phase 6a, so it now precedes the other column work.
+  `canonicalDatabaseSchema` includes `sequences`, and `ImplicitSequenceNameCollision` and
+  `DerivedNameCollision` also count model sequences.
 - PGA-03-6 (ADR 0022 Decision 2): `ALTER SEQUENCE … OWNED BY` is accepted and `Statement` gains
   `AlterSequence` (new codec `alterSequence`, grammar field and dispatch key `ALTER_SEQUENCE`).
   `fromDatabaseSchema` no longer refuses an owned sequence. The generic "other statements are

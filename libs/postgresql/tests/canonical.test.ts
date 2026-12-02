@@ -337,3 +337,52 @@ for (const file of globSync("*.sql", { cwd: fixtures }).toSorted()) {
     assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
   });
 }
+
+test("canonical sequences: sorted by identity, with definition and owner (ADR 0022)", () => {
+  const model = canonicalOf(`CREATE SCHEMA app;
+    CREATE SEQUENCE z START 5; CREATE TABLE t (id serial); CREATE SEQUENCE app.a AS integer`);
+  assert.deepEqual(model.sequences, [
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "a", schema: "app" },
+      name: "a",
+    },
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "t_id_seq", schema: "public" },
+      name: "t_id_seq",
+      owner: { column: "id", table: { name: "t", schema: "public" } },
+    },
+    {
+      definition: { dataType: "bigint", start: "5" },
+      identity: { name: "z", schema: "public" },
+      name: "z",
+    },
+  ]);
+  assert.equal(canonicalOf("CREATE TABLE t (a integer)").sequences, undefined);
+});
+
+test("applyRenames renames sequences, their nextval readers and their owners", () => {
+  const before = convert(`CREATE SEQUENCE t_id_seq AS integer;
+    CREATE TABLE t (id integer NOT NULL DEFAULT nextval('t_id_seq'), b bigint DEFAULT nextval('t_id_seq'));
+    ALTER SEQUENCE t_id_seq OWNED BY t.id`);
+  const renamed = applyRenames(before, {
+    columns: new Map([[tableKey({ name: "t", schema: "public" }), new Map([["id", "k"]])]]),
+    sequences: new Map([[tableKey({ name: "t_id_seq", schema: "public" }), "u_k_seq"]]),
+    tables: new Map([[tableKey({ name: "t", schema: "public" }), "u"]]),
+  });
+  assert.deepEqual(renamed.sequences, [
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "u_k_seq", schema: "public" },
+      name: "u_k_seq",
+      owner: { column: "k", table: { name: "u", schema: "public" } },
+    },
+  ]);
+  for (const column of renamed.tables[0]!.columns) {
+    assert.deepEqual(
+      column.constraints.find((item) => item.kind === "Default")!.properties["expression"],
+      { _tag: "NextValue", sequence: { name: "u_k_seq", schema: "public" } },
+    );
+  }
+});
