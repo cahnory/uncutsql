@@ -90,7 +90,6 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 - [x] Register a completion provider in `apps/vscode/src/extension.ts` per ADR 0025 Decisions 7 and 8: only for services with `complete`, candidates from `completionCandidates` over the completion's declarations and the last parse-error-free analysis of each open document (never a full analysis in the request), trigger characters space, `(`, `,` and `.`, `Struct`/`Field` items labelled with the inserted text and described by the declaring file.
   - Done: [vscode DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#completion).
 - [x] Add extension-host checks on both fixtures: a table after `REFERENCES`, the columns of a referenced table, local constraint columns, an index target and its columns, a PostgreSQL external table, a qualified insertion and a written qualifier, a PostgreSQL `ALTER TABLE` target and `ALTER COLUMN`, a file that does not parse while typing, and an empty list where the context is unknown.
-  - Done: `check:editor` passes.
 - [x] Document the feature and its limits in `apps/vscode/README.md`, and the design in `apps/vscode/DEVELOPMENT.md`.
 
 **Acceptance:** `pnpm --filter uncutsql-vscode check:editor` passes with the new checks.
