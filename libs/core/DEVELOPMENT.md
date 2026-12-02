@@ -222,6 +222,20 @@ Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.
 
+## Completion contract
+
+Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
+
+- `LanguageService.complete(source, offset)` returns a `SchemaCompletion` (expected kind, scope key,
+  `qualify`, typed `span`, statement declarations) or `undefined`. It is pure, synchronous and total,
+  and sees one document.
+- `SchemaDeclaration` gains optional `kind`, `text` and `qualifiedText`. A declaration without `kind`
+  or `text` is never a candidate; `qualifiedText` is for tables only.
+- `completionCandidates(completion, analyses)` selects candidates in analysis then declaration order:
+  same `scope` inserts `text`; with `qualify`, another-scope tables with `qualifiedText` insert that.
+  One candidate per key, from the first analysis declaring it (`source` is its index).
+- Keys and scopes are compared with `===`. Services that do not set `complete` offer nothing.
+
 ## Roadmap
 
 - [x] Semantic schema and versioned mapper/generator contracts. See the [code generation milestones](../../docs/roadmaps/codegen.md).

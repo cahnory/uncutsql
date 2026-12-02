@@ -32,7 +32,7 @@ Not in scope yet: names inside view, trigger, `CHECK`, `DEFAULT`, generated and 
 | ID    | Owner               | Depends on   | Deliverable                     | Relative effort | Status  |
 | ----- | ------------------- | ------------ | ------------------------------- | --------------- | ------- |
 | EA-01 | Workspace / core    | —            | Completion contract ADR         | Medium          | ✅ Done |
-| EA-02 | Core                | EA-01        | Contract types and pure helpers | Low             | Pending |
+| EA-02 | Core                | EA-01        | Contract types and pure helpers | Low             | ✅ Done |
 | EA-03 | SQLite              | EA-02        | SQLite completion context       | Medium          | Pending |
 | EA-04 | PostgreSQL          | EA-02        | PostgreSQL completion context   | Medium          | Pending |
 | EA-05 | VS Code             | EA-03, EA-04 | Completion provider             | Medium          | Pending |
@@ -48,7 +48,7 @@ flowchart TD
     A5 --> A6[EA-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class A1 done
+    class A1,A2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -62,7 +62,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### EA-02 — Contract types and pure helpers
 
-- [ ] Add to `libs/core/src/language-service.ts` the types of [ADR 0025](../adr/0025-language-service-completion.md) Decisions 1 and 2 (`SchemaCompletionKind`, `SchemaCompletion`, `SchemaCandidate`, `kind`/`text`/`qualifiedText` on `SchemaDeclaration`, optional `LanguageService.complete`) and the pure helper `completionCandidates`. Keys and scopes are compared exactly.
+- [x] Add to `libs/core/src/language-service.ts` the types of [ADR 0025](../adr/0025-language-service-completion.md) Decisions 1 and 2 (`SchemaCompletionKind`, `SchemaCompletion`, `SchemaCandidate`, `kind`/`text`/`qualifiedText` on `SchemaDeclaration`, optional `LanguageService.complete`) and the pure helper `completionCandidates`. Keys and scopes are compared exactly.
+  - Done: types and `completionCandidates` in core, with unit tests; the contract is in [core DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md#completion-contract).
 
 **Acceptance:** unit tests in core cover table candidates by `scope`, qualified candidates under `qualify`, column candidates scoped by table key, declarations without `kind` or `text`, PostgreSQL-style function declarations, and duplicate keys across analyses (first analysis wins). Services that set nothing behave as before.
 
