@@ -122,6 +122,22 @@ built-in types below, [extension types](#extensions), `void` and `trigger` (`plp
 PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
 live database against a schema with functions does not yet.
 
+**Triggers.** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER` on declared tables and views, with
+`BEFORE`, `AFTER` or `INSTEAD OF`, `INSERT`, `UPDATE [OF …]`, `DELETE` and `TRUNCATE`, transition
+tables, `FOR EACH ROW` or `STATEMENT`, `WHEN` on `OLD.column` and `NEW.column`, deferral of
+constraint triggers, and `EXECUTE FUNCTION` of an earlier declared or external function returning
+`trigger`, or of `suppress_redundant_updates_trigger`, `tsvector_update_trigger` or
+`tsvector_update_trigger_column`. Combinations PostgreSQL refuses are errors (`InvalidTrigger`).
+A trigger name is unique per table or view. Limits:
+
+- migrations and live database checks do not support triggers yet (`UnsupportedTrigger`);
+- there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
+  supported in schema files;
+- function bodies are opaque: the tables a trigger function reads or writes are not tracked;
+- whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
+- code generation ignores triggers: a required column that a trigger fills is still required on
+  insert unless it declares a default.
+
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
@@ -130,7 +146,7 @@ declared extension, such as `citext`, `hstore` or `vector(1536)`, are described 
 [Extensions](#extensions).
 
 **Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
-triggers, indexes on materialized views, partitioned, inherited,
+event triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,

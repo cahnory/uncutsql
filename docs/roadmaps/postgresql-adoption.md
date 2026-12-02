@@ -175,10 +175,11 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); native function body changes app
 
 ### PGA-07 — Triggers
 
-- [ ] Support `CREATE TRIGGER … EXECUTE FUNCTION` with timing, events, `UPDATE OF` columns, `FOR EACH ROW | STATEMENT`, `WHEN` and transition tables.
+- [x] Support `CREATE TRIGGER … EXECUTE FUNCTION` with timing, events, `UPDATE OF` columns, `FOR EACH ROW | STATEMENT`, `WHEN` and transition tables.
   - PGA-07-1: syntax, model, references, phases 2c/12a, introspection and slices PGA-07-2 to -8 decided in [ADR 0027](../adr/0027-postgresql-triggers.md); [record](../postgresql-adoption.md#pga-07-1--triggers-model-adr).
   - PGA-07-2: core `DatabaseTrigger.scope`, `triggerKey`, target validation and rename-aware diff; [record](../postgresql-adoption.md#pga-07-2--core-triggers).
   - PGA-07-3: `CREATE TRIGGER` parses and formats, other trigger forms are rejected by name; the model still refuses triggers; [record](../postgresql-adoption.md#pga-07-3--trigger-syntax).
+  - PGA-07-4: triggers are modelled, validated and written back; migrations and the driver still refuse them; [record](../postgresql-adoption.md#pga-07-4--trigger-model-and-references).
 - [ ] Order trigger and function changes around table and view changes. Inspect live triggers to detect drift.
 - [ ] Add the common `updated_at` trigger pattern to a demo.
 

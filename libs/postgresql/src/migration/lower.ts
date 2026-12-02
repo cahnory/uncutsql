@@ -626,7 +626,7 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
       return [
         {
           code: "UnsupportedTrigger",
-          message: `Trigger ${label(trigger.identity)} cannot be migrated: triggers are outside the PostgreSQL subset; remove the trigger`,
+          message: `Trigger ${label(trigger.identity)} cannot be migrated: trigger migrations are not supported yet; remove the trigger`,
           table: qualified(trigger.identity),
         },
       ];

@@ -11,6 +11,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   SchemaValue,
   TableIdentity,
@@ -386,15 +387,58 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
 });
 
 /**
+ * A trigger with its target, its `UPDATE OF` columns and the `OLD.` and `NEW.` columns of its
+ * condition renamed with its target table. The trigger keeps its name.
+ */
+const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrigger => {
+  const key = resolvedTableKey(trigger.target);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  const name = renames.tables?.get(key) ?? trigger.target.name;
+  const visit = (node: SchemaValue): SchemaValue => {
+    if (Array.isArray(node)) {
+      return node.map(visit);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    const record = node as { readonly [key: string]: SchemaValue };
+    if (
+      record["_tag"] === "ColumnReference" &&
+      (record["table"] === "old" || record["table"] === "new") &&
+      typeof record["column"] === "string"
+    ) {
+      return { ...record, column: columns.get(record["column"]) ?? record["column"] };
+    }
+    return Object.fromEntries(Object.entries(record).map(([field, item]) => [field, visit(item)]));
+  };
+  const definition = trigger.definition as Properties;
+  return {
+    ...trigger,
+    definition: {
+      ...definition,
+      ...(definition["columns"] === undefined
+        ? {}
+        : { columns: renameColumns(definition["columns"], columns) }),
+      ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
+    },
+    target: { ...trigger.target, name },
+  };
+};
+
+/**
  * A model with the renames of a migration applied to its tables: table names, column names,
  * constraint and index columns, referenced tables and columns, and the column references of
  * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
- * table and column renames. View queries are left unchanged.
+ * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
+ * references. View queries are left unchanged.
  */
 export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
+  ...(model.triggers === undefined
+    ? {}
+    : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {
@@ -685,7 +729,7 @@ export const canonicalDatabaseSchema = (
     }
     if (model.triggers?.length) {
       return yield* refuse(
-        "Database model contains triggers, which the PostgreSQL model does not support",
+        "Database model contains triggers, which PostgreSQL migrations do not support yet",
       );
     }
     if (!Array.isArray(model.tables)) {

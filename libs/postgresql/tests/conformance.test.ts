@@ -44,11 +44,18 @@ import { postgresLexicon, trivia } from "../src/tokens.ts";
 // Fixtures and the snapshot taken before any other grammar exists in this process.
 
 const fixtures = new URL("./fixtures/schema/", import.meta.url);
-const directories = ["valid", "rejected/invalid", "rejected/out-of-scope"] as const;
+// `valid-triggers` stays out of `valid`, which holds only what migrations and the driver support.
+const directories = [
+  "valid",
+  "valid-triggers",
+  "rejected/invalid",
+  "rejected/out-of-scope",
+] as const;
 
 /** The `.sql` files of a fixture directory, as paths relative to `fixtures/schema/`. */
 const filesOf = (directory: string): readonly string[] =>
   globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .filter((file) => !file.endsWith(".setup.sql"))
     .map((file) => `${directory}/${file}`)
     .toSorted();
 
@@ -94,7 +101,7 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
 
-const valid = filesOf("valid");
+const valid = [...filesOf("valid"), ...filesOf("valid-triggers")];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
 // Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.
@@ -667,7 +674,11 @@ test("the schema corpus is every valid fixture without a sequence or serial colu
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
     valid
-      .filter((file) => !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)))
+      .filter(
+        (file) =>
+          !file.startsWith("valid-triggers/") &&
+          !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)),
+      )
       .map((file) => `tests/fixtures/schema/${file}`),
   );
 });

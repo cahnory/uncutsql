@@ -7,6 +7,7 @@ import {
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
+  triggerKey,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
@@ -19,6 +20,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
   SchemaValue,
@@ -33,6 +35,7 @@ import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type {
   DeclareExternalExtension,
@@ -44,7 +47,7 @@ import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { serialSequenceName } from "./migration/names.ts";
+import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
 import {
   collateKind,
   columnConstraintModel,
@@ -95,6 +98,7 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
+import { triggerModel, triggerStatements } from "./model/triggers.ts";
 import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -1023,6 +1027,101 @@ export const toDatabaseSchema = (
         constraints: [...(table.constraints ?? []), model],
       });
     };
+    // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
+    const triggers = new Map<string, DatabaseTrigger>();
+    // External tables resolve in any order (ADR 0024 Decision 3).
+    const declaredExternalTables = new Set(
+      statements.flatMap((statement) =>
+        statement._tag === "DeclareExternalTable"
+          ? [tableKey(relationIdentity(statement.schema, statement.name))]
+          : [],
+      ),
+    );
+    const createTrigger = (statement: CreateTrigger) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const name = `${target.schema}.${target.name}`;
+      const label = `Trigger ${statement.name} on ${name}`;
+      const table = relations.get(key);
+      const view = views.get(key);
+      if (view !== undefined && isMaterialized(view)) {
+        report(
+          target,
+          "InvalidTrigger",
+          `${label}: ${name} is a materialized view, which cannot have triggers`,
+        );
+        return;
+      }
+      if (table === undefined && view === undefined) {
+        const other = indexes.has(key) ? "an index" : sequences.has(key) ? "a sequence" : undefined;
+        const later = statements.some(
+          (item) =>
+            (item._tag === "CreateTable" || item._tag === "CreateView") &&
+            tableKey(relationIdentity(item.schema, item.name)) === key,
+        );
+        if (declaredExternalTables.has(key)) {
+          report(
+            target,
+            "ExternalTriggerTarget",
+            `Trigger ${statement.name} on ${name} cannot be created: ${name} is external, and a trigger on it would alter an object outside the managed scope`,
+          );
+        } else if (other !== undefined) {
+          report(
+            target,
+            "InvalidTrigger",
+            `${label}: ${name} is ${other}, which cannot have triggers`,
+          );
+        } else {
+          report(
+            target,
+            "UndeclaredTable",
+            `${label}: no earlier CREATE TABLE or CREATE VIEW declares ${name}${later ? `; ${name} is declared later` : ""}`,
+          );
+        }
+        return;
+      }
+      scan(target, `the WHEN condition of ${label}`, statement.when);
+      const { problems, trigger } = triggerModel(
+        statement,
+        table === undefined ? { kind: "view", view: view! } : { kind: "table", table },
+        callScope,
+      );
+      for (const problem of problems) {
+        report(target, problem.code, problem.message, problem.column);
+      }
+      const identity = JSON.stringify([key, statement.name]);
+      const existing = triggers.get(identity);
+      if (existing === undefined) {
+        triggers.set(identity, trigger);
+      } else if (
+        !statement.orReplace ||
+        !schemaValueEqual(existing as unknown as SchemaValue, trigger as unknown as SchemaValue)
+      ) {
+        // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
+        report(
+          target,
+          "DuplicateTrigger",
+          `${label} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each trigger once`,
+        );
+      }
+    };
+    /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
+    const checkConstraintTriggers = () => {
+      for (const trigger of triggers.values()) {
+        const table = relations.get(tableKey(trigger.target));
+        if (
+          (trigger.definition as { readonly constraint?: unknown }).constraint !== undefined &&
+          table !== undefined &&
+          tableConstraintNames(table).some((item) => item.name === trigger.name)
+        ) {
+          report(
+            trigger.target,
+            "DuplicateConstraintName",
+            `Constraint trigger ${trigger.name} on ${trigger.target.schema}.${trigger.target.name} has the name of a constraint of the table`,
+          );
+        }
+      }
+    };
     /** The object a statement's diagnostics are reported on. */
     const statementIdentity = (statement: Statement): TableIdentity => {
       switch (statement._tag) {
@@ -1077,11 +1176,7 @@ export const toDatabaseSchema = (
           createIndex(statement);
           break;
         case "CreateTrigger":
-          report(
-            statementIdentity(statement),
-            "UnsupportedTrigger",
-            `Trigger ${statement.name} on ${statementIdentity(statement).schema}.${statement.table} is not supported yet: triggers are parsed but have no model; remove the CREATE TRIGGER`,
-          );
+          createTrigger(statement);
           break;
         case "CreateView":
           createView(statement);
@@ -1149,6 +1244,7 @@ export const toDatabaseSchema = (
       }
     };
     resolveReferences();
+    checkConstraintTriggers();
     const database: DatabaseSchema = {
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
@@ -1158,6 +1254,7 @@ export const toDatabaseSchema = (
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
+      ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalTables.length || externalFunctions.length || externalExtensions.length
         ? {
@@ -1189,6 +1286,12 @@ const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number => 
 const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number => {
   const a = functionKey(left);
   const b = functionKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number => {
+  const a = triggerKey(left);
+  const b = triggerKey(right);
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
@@ -1252,6 +1355,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
     ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    // Triggers are written by target and name.
+    schemaValueEqual(
+      [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
+      [...(restored.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
       (restored.views ?? []).map(comparableView),
@@ -1265,9 +1373,10 @@ const schemaDocument = document(schema, trivia);
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
  * for every namespace that is not predefined, then the extensions, the external declarations
  * (extensions first), the sequences and the functions, then every table with a qualified name, each
- * followed by its indexes, then every view with a qualified name. Values the subset cannot write
+ * followed by its indexes, then every view with a qualified name, then the triggers in pg_dump's
+ * shape, by target and name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
- * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
+ * namespaces, unqualified FROM references) fail with `EncodeError`, as does any model
  * that does not read back as itself; an invalid model fails with the `SchemaDiffError` of
  * `validateDatabase`.
  */
@@ -1301,14 +1410,14 @@ export const fromDatabaseSchema = (
         "Database model contains functions whose argument defaults call each other in a cycle",
       );
     }
-    if (model.triggers?.length) {
-      return yield* refuse(
-        "Database model contains triggers, which the PostgreSQL model does not support",
-      );
-    }
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    const triggers = yield* triggerStatements(
+      publicNames.size && Array.isArray(model.triggers)
+        ? { ...model, triggers: qualifyBuiltinCalls(model.triggers, publicNames) }
+        : model,
+    );
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
@@ -1336,6 +1445,7 @@ export const fromDatabaseSchema = (
         alterSequenceSyntax,
       )).filter((item) => item !== undefined),
       ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
+      ...triggers,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

@@ -14,6 +14,7 @@ import { document } from "@uncutsql/codec";
 import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import {
+  createTrigger,
   extensionByName,
   extensionCatalog,
   fromDatabaseSchema,
@@ -29,7 +30,12 @@ import type {
 } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
-import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
+import {
+  builtinAggregateNames,
+  builtinFunctionNames,
+  builtinTriggerFunctions,
+  internalTriggerFunctions,
+} from "../src/model/builtin-functions.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
 import {
   ambiguousDefaults,
@@ -40,6 +46,7 @@ import {
 } from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
+import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
@@ -954,6 +961,100 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   assert.equal(native.length, 2788);
   assert.deepEqual([...builtinFunctionNames].toSorted(), native);
 });
+
+// ADR 0027 Decision 3: the built-in trigger functions and aggregates equal those of pg_catalog.
+native("the built-in trigger functions and aggregates equal those of pg_proc", async () => {
+  await server.withDatabase(async (client) => {
+    const names = async (condition: string) =>
+      (
+        await client.query<{ proname: string }>(
+          `SELECT DISTINCT proname FROM pg_proc
+            WHERE pronamespace = 'pg_catalog'::regnamespace AND ${condition}`,
+        )
+      ).rows
+        .map((row) => row.proname)
+        .toSorted();
+    assert.deepEqual(
+      await names("prorettype = 'trigger'::regtype AND pronargs = 0"),
+      [...builtinTriggerFunctions, ...internalTriggerFunctions].toSorted(),
+    );
+    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames].toSorted());
+  });
+});
+
+// ADR 0027 Decisions 1 and 2: the canonical statement of a trigger is PostgreSQL's own.
+const triggerDefinitions = (text: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(text);
+    await client.query("SET search_path = pg_catalog");
+    const { rows } = await client.query<{
+      definition: string;
+      name: string;
+      schema: string;
+      table: string;
+    }>(
+      `SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
+          pg_get_triggerdef(t.oid) AS definition
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE NOT t.tgisinternal`,
+    );
+    return byTriggerKey(
+      rows.map((row) => ({
+        definition: row.definition,
+        key: JSON.stringify([row.schema, row.table, row.name]),
+      })),
+    );
+  });
+
+const byTriggerKey = <A extends { readonly key: string }>(items: readonly A[]): readonly A[] =>
+  items.toSorted((left, right) => (left.key < right.key ? -1 : 1));
+
+/** One trigger statement as the codec writes it, which drops redundant parentheses. */
+const formatTrigger = (text: string): string => {
+  const rule = document(createTrigger, trivia);
+  return Effect.runSync(rule.encode(Effect.runSync(rule.decode(text))));
+};
+
+for (const file of filesOf("valid-triggers")) {
+  native(`${file}: pg_get_triggerdef equals the canonical trigger statements`, async () => {
+    const statements = Effect.runSync(fromDatabaseSchema(convertModel(source(file))));
+    const canonical = byTriggerKey(
+      statements.flatMap((item) =>
+        item._tag === "CreateTrigger"
+          ? [
+              {
+                definition: Effect.runSync(createTrigger.encode(item)),
+                key: JSON.stringify([item.schema, item.table, item.name]),
+              },
+            ]
+          : [],
+      ),
+    );
+    const live = await triggerDefinitions(runnable(file));
+    assert.deepEqual(
+      live.map(({ definition, key }) => ({
+        // PostgreSQL parenthesizes every operator of a condition; nothing else differs.
+        definition: definition.includes(" WHEN (") ? formatTrigger(definition) : definition,
+        key,
+      })),
+      canonical,
+    );
+    assert.deepEqual(await triggerDefinitions(runnable(file, fromModel(source(file)))), live);
+  });
+}
+
+for (const { postgresAccepts, sql } of rejectedTriggers) {
+  const verdict = postgresAccepts ? "creates" : "rejects";
+  native(`PostgreSQL ${verdict} the trigger case: ${sql}`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(triggerSetup);
+      await (postgresAccepts
+        ? client.query(sql)
+        : assert.rejects(client.query(sql), pg.DatabaseError));
+    });
+  });
+}
 
 // ADR 0026 Decision 3: the extension catalog equals the members of each extension.
 

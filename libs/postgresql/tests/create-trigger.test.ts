@@ -1,5 +1,5 @@
 // CREATE TRIGGER of ADR 0027 Decision 1: accepted forms, written-form formatting, rejections
-// PostgreSQL shares, named scope limits and the model refusal.
+// PostgreSQL shares and named scope limits. The model is tested in triggers.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { createTrigger, schema, toDatabaseSchema } from "../src/index.ts";
+import { createTrigger, schema } from "../src/index.ts";
 import type { CreateTrigger } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -252,20 +252,4 @@ test("an AST the decoder would reject fails to encode", () => {
       JSON.stringify(bad),
     );
   }
-});
-
-test("toDatabaseSchema refuses a trigger by name", () => {
-  const result = run(
-    Effect.result(
-      toDatabaseSchema(
-        run(documents.decode(`CREATE TABLE t (a int); CREATE TRIGGER x BEFORE UPDATE ${body};`)),
-      ),
-    ),
-  );
-  assert.ok(Result.isFailure(result));
-  assert.deepEqual(
-    result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
-    [{ code: "UnsupportedTrigger", table: { name: "t", schema: "public" } }],
-  );
-  assert.match(result.failure.diagnostics[0]!.message, /^Trigger x on public\.t is not supported/);
 });

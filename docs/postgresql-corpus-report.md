@@ -19,41 +19,41 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                         | Schemas | Occurrences |
 | ---- | -------------------------------------------- | ------- | ----------- |
 | 1    | `ALTER TABLE … ADD COLUMN`                   | 5       | 110         |
-| 2    | `model: UndeclaredTable`                     | 4       | 316         |
+| 2    | `model: UndeclaredTable`                     | 4       | 334         |
 | 3    | `DO`                                         | 4       | 115         |
 | 4    | `CREATE TYPE … AS ENUM`                      | 4       | 74          |
 | 5    | `UPDATE`                                     | 4       | 65          |
-| 6    | `model: UnsupportedTrigger`                  | 4       | 47          |
-| 7    | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
-| 8    | `quoted type names`                          | 3       | 49          |
-| 9    | `DROP INDEX`                                 | 3       | 31          |
-| 10   | `INSERT`                                     | 3       | 20          |
-| 11   | `DROP TABLE`                                 | 3       | 18          |
-| 12   | `WITH`                                       | 3       | 11          |
-| 13   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`  | 3       | 7           |
-| 14   | `user-defined types`                         | 2       | 35          |
-| 15   | `ALTER TABLE … ALTER COLUMN … TYPE`          | 2       | 26          |
-| 16   | `DELETE`                                     | 2       | 22          |
-| 17   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
-| 18   | `ALTER TABLE … RENAME COLUMN`                | 2       | 16          |
-| 19   | `ALTER TABLE … DROP CONSTRAINT`              | 2       | 6           |
-| 20   | `DROP TRIGGER`                               | 2       | 6           |
-| 21   | `model: DuplicateFunction`                   | 2       | 3           |
-| 22   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` | 2       | 2           |
-| 23   | `ALTER TYPE`                                 | 2       | 2           |
-| 24   | `model: DuplicateConstraintName`             | 2       | 2           |
-| 25   | `PARTITION BY`                               | 1       | 25          |
-| 26   | `ALTER TABLE … SET`                          | 1       | 14          |
-| 27   | `CREATE FUNCTION`                            | 1       | 11          |
-| 28   | `ALTER SEQUENCE … AS`                        | 1       | 5           |
-| 29   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
-| 30   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
-| 31   | `CONCURRENTLY`                               | 1       | 2           |
-| 32   | `BEGIN`                                      | 1       | 1           |
-| 33   | `COMMIT`                                     | 1       | 1           |
-| 34   | `CREATE TABLE`                               | 1       | 1           |
-| 35   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 36   | `DROP FUNCTION`                              | 1       | 1           |
+| 6    | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
+| 7    | `quoted type names`                          | 3       | 49          |
+| 8    | `DROP INDEX`                                 | 3       | 31          |
+| 9    | `INSERT`                                     | 3       | 20          |
+| 10   | `DROP TABLE`                                 | 3       | 18          |
+| 11   | `WITH`                                       | 3       | 11          |
+| 12   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`  | 3       | 7           |
+| 13   | `user-defined types`                         | 2       | 35          |
+| 14   | `ALTER TABLE … ALTER COLUMN … TYPE`          | 2       | 26          |
+| 15   | `DELETE`                                     | 2       | 22          |
+| 16   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
+| 17   | `ALTER TABLE … RENAME COLUMN`                | 2       | 16          |
+| 18   | `ALTER TABLE … DROP CONSTRAINT`              | 2       | 6           |
+| 19   | `DROP TRIGGER`                               | 2       | 6           |
+| 20   | `model: DuplicateFunction`                   | 2       | 3           |
+| 21   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` | 2       | 2           |
+| 22   | `ALTER TYPE`                                 | 2       | 2           |
+| 23   | `model: DuplicateConstraintName`             | 2       | 2           |
+| 24   | `PARTITION BY`                               | 1       | 25          |
+| 25   | `ALTER TABLE … SET`                          | 1       | 14          |
+| 26   | `CREATE FUNCTION`                            | 1       | 11          |
+| 27   | `ALTER SEQUENCE … AS`                        | 1       | 5           |
+| 28   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`  | 1       | 3           |
+| 29   | `ALTER TABLE … RENAME TO`                    | 1       | 3           |
+| 30   | `CONCURRENTLY`                               | 1       | 2           |
+| 31   | `BEGIN`                                      | 1       | 1           |
+| 32   | `COMMIT`                                     | 1       | 1           |
+| 33   | `CREATE TABLE`                               | 1       | 1           |
+| 34   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
+| 35   | `DROP FUNCTION`                              | 1       | 1           |
+| 36   | `model: DuplicateTrigger`                    | 1       | 1           |
 | 37   | `model: IgnoredIfNotExists`                  | 1       | 1           |
 | 38   | `model: NameTooLong`                         | 1       | 1           |
 | 39   | `tsvector`                                   | 1       | 1           |
@@ -65,35 +65,34 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `COMMENT ON`                                  | 5       | 64          |
-| 2    | `model: UndeclaredTable`                      | 3       | 194         |
-| 3    | `model: UnsupportedTrigger`                   | 2       | 31          |
-| 4    | `schema-qualified names`                      | 2       | 15          |
-| 5    | `CREATE TABLE`                                | 2       | 3           |
-| 6    | `INSERT`                                      | 2       | 2           |
-| 7    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 8    | `regconfig`                                   | 1       | 21          |
-| 9    | `CREATE POLICY`                               | 1       | 12          |
-| 10   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 11   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 12   | `CREATE FUNCTION`                             | 1       | 6           |
-| 13   | `inet`                                        | 1       | 6           |
-| 14   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 15   | `CREATE DOMAIN`                               | 1       | 2           |
-| 16   | `CREATE INDEX`                                | 1       | 2           |
-| 17   | `model: UndeclaredFunction`                   | 1       | 2           |
-| 18   | `ALTER INDEX`                                 | 1       | 1           |
-| 19   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 20   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 21   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 22   | `CREATE OPERATOR`                             | 1       | 1           |
-| 23   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 24   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
-| 25   | `FILTER`                                      | 1       | 1           |
-| 26   | `PARTITION BY`                                | 1       | 1           |
-| 27   | `UNLOGGED`                                    | 1       | 1           |
-| 28   | `bit`                                         | 1       | 1           |
-| 29   | `model: UnknownExtension`                     | 1       | 1           |
-| 30   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 2    | `model: UndeclaredTable`                      | 3       | 208         |
+| 3    | `schema-qualified names`                      | 2       | 15          |
+| 4    | `CREATE TABLE`                                | 2       | 3           |
+| 5    | `INSERT`                                      | 2       | 2           |
+| 6    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 7    | `regconfig`                                   | 1       | 21          |
+| 8    | `CREATE POLICY`                               | 1       | 12          |
+| 9    | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 10   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 11   | `CREATE FUNCTION`                             | 1       | 6           |
+| 12   | `inet`                                        | 1       | 6           |
+| 13   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 14   | `CREATE DOMAIN`                               | 1       | 2           |
+| 15   | `CREATE INDEX`                                | 1       | 2           |
+| 16   | `model: UndeclaredFunction`                   | 1       | 2           |
+| 17   | `ALTER INDEX`                                 | 1       | 1           |
+| 18   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 19   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 20   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 21   | `CREATE OPERATOR`                             | 1       | 1           |
+| 22   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 23   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
+| 24   | `FILTER`                                      | 1       | 1           |
+| 25   | `PARTITION BY`                                | 1       | 1           |
+| 26   | `UNLOGGED`                                    | 1       | 1           |
+| 27   | `bit`                                         | 1       | 1           |
+| 28   | `model: UnknownExtension`                     | 1       | 1           |
+| 29   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -101,63 +100,63 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 7       | 510         |
-| 2    | `model: UnsupportedTrigger`                   | 6       | 78          |
-| 3    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
-| 4    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
-| 5    | `COMMENT ON`                                  | 5       | 64          |
-| 6    | `INSERT`                                      | 5       | 22          |
-| 7    | `DO`                                          | 4       | 115         |
-| 8    | `UPDATE`                                      | 4       | 65          |
-| 9    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
-| 10   | `quoted type names`                           | 3       | 49          |
-| 11   | `DROP INDEX`                                  | 3       | 31          |
-| 12   | `DROP TABLE`                                  | 3       | 18          |
-| 13   | `WITH`                                        | 3       | 11          |
-| 14   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
-| 15   | `CREATE TABLE`                                | 3       | 4           |
-| 16   | `user-defined types`                          | 2       | 35          |
-| 17   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
-| 18   | `PARTITION BY`                                | 2       | 26          |
-| 19   | `DELETE`                                      | 2       | 22          |
-| 20   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
-| 21   | `CREATE FUNCTION`                             | 2       | 17          |
-| 22   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
-| 23   | `schema-qualified names`                      | 2       | 15          |
-| 24   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
-| 25   | `DROP TRIGGER`                                | 2       | 6           |
-| 26   | `model: DuplicateFunction`                    | 2       | 3           |
-| 27   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
-| 28   | `ALTER TYPE`                                  | 2       | 2           |
-| 29   | `model: DuplicateConstraintName`              | 2       | 2           |
-| 30   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 31   | `regconfig`                                   | 1       | 21          |
-| 32   | `ALTER TABLE … SET`                           | 1       | 14          |
-| 33   | `CREATE POLICY`                               | 1       | 12          |
-| 34   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 35   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 36   | `inet`                                        | 1       | 6           |
-| 37   | `ALTER SEQUENCE … AS`                         | 1       | 5           |
-| 38   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 39   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
-| 40   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
-| 41   | `CONCURRENTLY`                                | 1       | 2           |
-| 42   | `CREATE DOMAIN`                               | 1       | 2           |
-| 43   | `CREATE INDEX`                                | 1       | 2           |
-| 44   | `model: UndeclaredFunction`                   | 1       | 2           |
-| 45   | `ALTER INDEX`                                 | 1       | 1           |
-| 46   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 47   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 48   | `BEGIN`                                       | 1       | 1           |
-| 49   | `COMMIT`                                      | 1       | 1           |
-| 50   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 51   | `CREATE OPERATOR`                             | 1       | 1           |
-| 52   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 53   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 54   | `DROP FUNCTION`                               | 1       | 1           |
-| 55   | `FILTER`                                      | 1       | 1           |
-| 56   | `UNLOGGED`                                    | 1       | 1           |
-| 57   | `bit`                                         | 1       | 1           |
+| 1    | `model: UndeclaredTable`                      | 7       | 542         |
+| 2    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
+| 3    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
+| 4    | `COMMENT ON`                                  | 5       | 64          |
+| 5    | `INSERT`                                      | 5       | 22          |
+| 6    | `DO`                                          | 4       | 115         |
+| 7    | `UPDATE`                                      | 4       | 65          |
+| 8    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
+| 9    | `quoted type names`                           | 3       | 49          |
+| 10   | `DROP INDEX`                                  | 3       | 31          |
+| 11   | `DROP TABLE`                                  | 3       | 18          |
+| 12   | `WITH`                                        | 3       | 11          |
+| 13   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
+| 14   | `CREATE TABLE`                                | 3       | 4           |
+| 15   | `user-defined types`                          | 2       | 35          |
+| 16   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
+| 17   | `PARTITION BY`                                | 2       | 26          |
+| 18   | `DELETE`                                      | 2       | 22          |
+| 19   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
+| 20   | `CREATE FUNCTION`                             | 2       | 17          |
+| 21   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
+| 22   | `schema-qualified names`                      | 2       | 15          |
+| 23   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
+| 24   | `DROP TRIGGER`                                | 2       | 6           |
+| 25   | `model: DuplicateFunction`                    | 2       | 3           |
+| 26   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
+| 27   | `ALTER TYPE`                                  | 2       | 2           |
+| 28   | `model: DuplicateConstraintName`              | 2       | 2           |
+| 29   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 30   | `regconfig`                                   | 1       | 21          |
+| 31   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 32   | `CREATE POLICY`                               | 1       | 12          |
+| 33   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 34   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 35   | `inet`                                        | 1       | 6           |
+| 36   | `ALTER SEQUENCE … AS`                         | 1       | 5           |
+| 37   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 38   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
+| 39   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
+| 40   | `CONCURRENTLY`                                | 1       | 2           |
+| 41   | `CREATE DOMAIN`                               | 1       | 2           |
+| 42   | `CREATE INDEX`                                | 1       | 2           |
+| 43   | `model: UndeclaredFunction`                   | 1       | 2           |
+| 44   | `ALTER INDEX`                                 | 1       | 1           |
+| 45   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 46   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 47   | `BEGIN`                                       | 1       | 1           |
+| 48   | `COMMIT`                                      | 1       | 1           |
+| 49   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 50   | `CREATE OPERATOR`                             | 1       | 1           |
+| 51   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 52   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 53   | `DROP FUNCTION`                               | 1       | 1           |
+| 54   | `FILTER`                                      | 1       | 1           |
+| 55   | `UNLOGGED`                                    | 1       | 1           |
+| 56   | `bit`                                         | 1       | 1           |
+| 57   | `model: DuplicateTrigger`                     | 1       | 1           |
 | 58   | `model: IgnoredIfNotExists`                   | 1       | 1           |
 | 59   | `model: NameTooLong`                          | 1       | 1           |
 | 60   | `model: UnknownExtension`                     | 1       | 1           |

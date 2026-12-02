@@ -833,3 +833,19 @@ Syntax part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 1; the accep
 - [Corpus report](postgresql-corpus-report.md): the `CREATE TRIGGER` parse form became `model: UnsupportedTrigger`, with the same schema and occurrence counts (4 schemas and 47 occurrences in ddl, 2 and 31 in pg_dump).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-4 — Trigger model and references
+
+Model part of [ADR 0027](adr/0027-postgresql-triggers.md) Decisions 2 and 3; the contract is in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md#triggers). Migrations and the driver still refuse triggers.
+
+Native results on PostgreSQL 18.7:
+
+- Confirmed hypotheses: `NEW TABLE` needs `INSERT` or `UPDATE`; views cannot have transition tables; a trigger with a `DELETE` event cannot reference `NEW` in `WHEN`; set-returning calls and aggregates are refused in `WHEN`. No extension of the catalog provides a trigger function.
+- Rules added to Decision 2: a `BEFORE` trigger's `WHEN` cannot reference a `NEW` generated column; `OLD TABLE` and `NEW TABLE` names must differ; `WHEN` references only `OLD.c` and `NEW.c`.
+- Only a function without input parameters can be executed: `f(a int DEFAULT 1)` is "function f() does not exist".
+- The model is stricter than creation in PostgreSQL, which creates a trigger executing `unique_key_recheck` or an `RI_FKey_*` function, and one calling a trigger function in `WHEN`.
+- `pg_get_triggerdef` (search_path = `pg_catalog`) equals the canonical statement for every trigger of `fixtures/schema/valid-triggers/` without `WHEN`. With `WHEN` it parenthesizes each operator, so the test formats it with the codec first; the fixtures avoid conditions where PostgreSQL adds casts (`varchar` comparisons, `random() < 2`), which never compare equal.
+- A built-in function whose name `public` declares is written `pg_catalog.f`, while `pg_get_triggerdef` writes `f`. PGA-07-7 introspection must resolve it as built-in.
+- Every case of `fixtures/trigger-cases.ts` not marked `postgresAccepts` is refused by PostgreSQL.
+
+[Corpus report](postgresql-corpus-report.md): `model: UnsupportedTrigger` (6 schemas, 78 statements) is gone. `model: UndeclaredTable` rises from 316 to 334 occurrences in ddl and 194 to 208 in pg_dump (same schema counts), and `model: DuplicateTrigger` appears once in ddl. Corpus acceptance stays 1 of 15 (6.7%).

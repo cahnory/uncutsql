@@ -499,6 +499,41 @@ const names = `
   xml_send xmlagg xmlcomment xmlconcat2 xmlexists xmltext xmlvalidate xpath xpath_exists
 `;
 
+/** The `pg_catalog` functions returning `trigger` that a trigger can execute (ADR 0027). */
+export const builtinTriggerFunctions: ReadonlySet<string> = new Set([
+  "suppress_redundant_updates_trigger",
+  "tsvector_update_trigger",
+  "tsvector_update_trigger_column",
+]);
+
+/** The `pg_catalog` trigger functions that serve PostgreSQL's internal triggers. */
+export const internalTriggerFunctions: ReadonlySet<string> = new Set([
+  "RI_FKey_cascade_del",
+  "RI_FKey_cascade_upd",
+  "RI_FKey_check_ins",
+  "RI_FKey_check_upd",
+  "RI_FKey_noaction_del",
+  "RI_FKey_noaction_upd",
+  "RI_FKey_restrict_del",
+  "RI_FKey_restrict_upd",
+  "RI_FKey_setdefault_del",
+  "RI_FKey_setdefault_upd",
+  "RI_FKey_setnull_del",
+  "RI_FKey_setnull_upd",
+  "unique_key_recheck",
+]);
+
+/** The names of the aggregates in `pg_catalog`, which a trigger condition cannot call. */
+export const builtinAggregateNames: ReadonlySet<string> = new Set(
+  `any_value array_agg avg bit_and bit_or bit_xor bool_and bool_or corr count covar_pop covar_samp
+  cume_dist dense_rank every json_agg json_agg_strict json_object_agg json_object_agg_strict
+  json_object_agg_unique json_object_agg_unique_strict jsonb_agg jsonb_agg_strict jsonb_object_agg
+  jsonb_object_agg_strict jsonb_object_agg_unique jsonb_object_agg_unique_strict max min mode
+  percent_rank percentile_cont percentile_disc range_agg range_intersect_agg rank regr_avgx
+  regr_avgy regr_count regr_intercept regr_r2 regr_slope regr_sxx regr_sxy regr_syy stddev
+  stddev_pop stddev_samp string_agg sum var_pop var_samp variance xmlagg`.split(/\s+/),
+);
+
 export const builtinFunctionNames: ReadonlySet<string> = new Set(
   names.split(/\s+/).filter((name) => name !== ""),
 );

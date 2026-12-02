@@ -398,12 +398,55 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER`, `CONSTRAINT TRIGGER … FROM`,
       whole-row `OLD`, `NEW`, `OLD.*` and `NEW.*` in `WHEN` (the expression grammar has no whole-row
       reference), `INITIALLY` written before `[NOT] DEFERRABLE`, and exponent arguments.
-      `CREATE EVENT TRIGGER` keeps its rejection. The model checks of ADR 0027 Decision 2 are not
-      made: `toDatabaseSchema` refuses every trigger (`UnsupportedTrigger`) until PGA-07-4, and the
-      language service reports nothing for one until PGA-07-5. Tests: `tests/create-trigger.test.ts`,
-      `rejected/out-of-scope/trigger-*.sql`.
+      `CREATE EVENT TRIGGER` keeps its rejection. The language service reports nothing for a trigger
+      until PGA-07-5. Tests: `tests/create-trigger.test.ts`, `rejected/out-of-scope/trigger-*.sql`.
+- [x] 19. Trigger model and references (PGA-07-4, ADR 0027 Decisions 2 and 3): see
+      [Triggers](#triggers).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
+
+## Triggers
+
+`model/triggers.ts` (ADR 0027 Decisions 2 and 3).
+
+- Model: `identity: { schema: target.schema, name }`, `scope: "target"` and `target`. `definition`
+  keys, omitting PostgreSQL's defaults:
+  - `timing`: `before`, `after` or `instead of`;
+  - `events`: a subset of `insert`, `delete`, `update`, `truncate`, in that order;
+  - `columns`: the `UPDATE OF` columns, as written;
+  - `level`: `row`; omitted for `statement`;
+  - `when`: the expression, with `OLD.c` and `NEW.c` as column references qualified `old` or `new`
+    and calls qualified as everywhere;
+  - `oldTable`, `newTable`: the transition table names;
+  - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
+  - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`.
+- Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
+  `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
+  a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
+  `OLD.c`/`NEW.c`), `DuplicateTrigger` (an identical `OR REPLACE` is accepted),
+  `DuplicateConstraintName` (a constraint trigger named like a declared or derived constraint),
+  `NameTooLong`, `UnsupportedSequenceFunction` and the function diagnostics below. `UPDATE OF`
+  columns of a view are checked only when every output name is stated (a label, a column reference
+  or the view's column list); otherwise PostgreSQL alone checks them.
+- Executed function (`resolveTriggerFunction`): only a function without input parameters is a
+  candidate, as in PostgreSQL. Candidates are earlier declared and external functions, extension
+  functions (no catalog entry returns `trigger`) and the built-in `builtinTriggerFunctions`.
+  `internalTriggerFunctions` and any non-`trigger` result are `InvalidTriggerFunction`; also
+  `UndeclaredFunction` and `AmbiguousFunctionCall`. `native.test.ts` asserts both lists and
+  `builtinAggregateNames` against `pg_proc`.
+- `WHEN` calls use the position `trigger condition`: any volatility; `TriggerFunctionCall`,
+  `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
+- `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
+  function and the `WHEN` calls.
+- `fromDatabaseSchema` writes triggers last, ordered by target (tables, then views, in model order)
+  and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
+  `pg_catalog.f` when `public` declares or declares externally an `f`.
+- `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
+- `canonicalDatabaseSchema` refuses triggers and lowering gives `UnsupportedTrigger` until PGA-07-6.
+- Tests: `tests/triggers.test.ts`, `tests/fixtures/trigger-cases.ts` (also run natively) and
+  `tests/fixtures/schema/valid-triggers/`. That directory stays out of `valid/` until migrations and
+  the driver support triggers.
 
 ## External declarations
 
@@ -741,6 +784,12 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-07-4 (ADR 0027 Decisions 2 and 3): `CREATE TRIGGER` is modelled, so `UnsupportedTrigger` no
+  longer comes from `toDatabaseSchema`; `fromDatabaseSchema` writes triggers. `FunctionDependentKind`
+  gains `trigger`, `FunctionDependent` gains `trigger`, and `CallPosition` gains
+  `trigger condition`. Changed messages: `canonicalDatabaseSchema` refuses triggers as "which
+  PostgreSQL migrations do not support yet", and the lowering `UnsupportedTrigger` reads "trigger
+  migrations are not supported yet".
 - PGA-07-3 (ADR 0027 Decision 1): `Statement` gains `CreateTrigger` and
   `PostgresqlStatementMembers` gains `TRIGGER`. Changed messages: the expected-statement list adds
   `TRIGGER`; `DROP TRIGGER` and `ALTER TRIGGER` are rejected by name; `ALTER TABLE … ENABLE | DISABLE
