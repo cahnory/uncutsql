@@ -49,6 +49,7 @@ const directories = [
   "valid",
   "valid-triggers",
   "valid-enums",
+  "valid-concurrent",
   "rejected/invalid",
   "rejected/out-of-scope",
 ] as const;
@@ -102,7 +103,13 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
 
-const valid = [...filesOf("valid"), ...filesOf("valid-triggers"), ...filesOf("valid-enums")];
+// `valid-concurrent` stays out of `valid` too: migrations refuse the `CONCURRENTLY` opt-in.
+const valid = [
+  ...filesOf("valid"),
+  ...filesOf("valid-triggers"),
+  ...filesOf("valid-enums"),
+  ...filesOf("valid-concurrent"),
+];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
 // Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.
@@ -343,11 +350,11 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t USING hnsw (a public.vector_cosine_ops)",
       "CREATE INDEX i ON t USING gin (a gin_trgm_ops, b extensions.gin_trgm_ops)",
       "CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (b, c) WHERE a > 0",
+      "CREATE INDEX CONCURRENTLY i ON t (a)",
     ],
     rejected: [
       "CREATE INDEX ON t (a)",
       "CREATE INDEX s.i ON t (a)",
-      "CREATE INDEX CONCURRENTLY i ON t (a)",
       "CREATE INDEX i ON t USING rum (a)",
       "CREATE INDEX i ON t USING (a)",
       "CREATE INDEX i ON t (a + 1)",
@@ -703,6 +710,7 @@ test("the schema corpus is every valid fixture without a sequence or serial colu
       .filter(
         (file) =>
           !file.startsWith("valid-triggers/") &&
+          !file.startsWith("valid-concurrent/") &&
           !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)),
       )
       .map((file) => `tests/fixtures/schema/${file}`),

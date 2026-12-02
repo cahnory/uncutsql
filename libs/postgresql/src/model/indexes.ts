@@ -91,6 +91,12 @@ export const methodOption = "postgresql:method";
 export const includeOption = "postgresql:include";
 
 /**
+ * The index option of the `CONCURRENTLY` opt-in, whose only value is `true` (ADR 0030 Decision 1).
+ * It is a migration option, not live state: canonical models omit it.
+ */
+export const concurrentlyOption = "postgresql:concurrently";
+
+/**
  * What each built-in access method allows, from `pg_indexam_has_property` on PostgreSQL 18.7
  * (`can_include`, `can_unique`, `can_multi_col`, `can_order`; see docs/postgresql-adoption.md,
  * PGA-08-3 and PGA-08-7).
@@ -171,6 +177,7 @@ export const methodViolations = (
  */
 export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): DatabaseIndex => {
   const options: Properties = {
+    ...(statement.concurrently === true ? { [concurrentlyOption]: true } : {}),
     ...(statement.include === undefined || statement.include.length === 0
       ? {}
       : { [includeOption]: [...statement.include] }),
@@ -271,17 +278,30 @@ export const indexSyntax = (
     const options: unknown = index.options;
     let method: string | undefined;
     let include: readonly string[] | undefined;
+    let concurrently = false;
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
       }
       const [option] = Object.keys(options)
-        .filter((key) => key !== methodOption && key !== includeOption)
+        .filter(
+          (key) => key !== methodOption && key !== includeOption && key !== concurrentlyOption,
+        )
         .sort();
       if (option !== undefined) {
         return yield* refuse(
           `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,
         );
+      }
+      const optIn = options[concurrentlyOption];
+      if (optIn !== undefined) {
+        // An absent key means no opt-in, so `false` is never stored.
+        if (optIn !== true) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${concurrentlyOption} ${JSON.stringify(optIn)}, whose only value is true`,
+          );
+        }
+        concurrently = true;
       }
       const written = options[methodOption];
       if (written !== undefined) {
@@ -317,6 +337,7 @@ export const indexSyntax = (
     );
     return {
       _tag: "CreateIndex" as const,
+      ...(concurrently ? { concurrently: true as const } : {}),
       ifNotExists: false,
       ...(include === undefined ? {} : { include }),
       ...(method === undefined ? {} : { method }),

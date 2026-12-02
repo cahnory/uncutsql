@@ -75,16 +75,24 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       defaults are omitted and referenced tables carry their schema. `fromDatabaseSchema` writes
       `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
       values with `EncodeError` and checks that its output maps back to the input model.
-- [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
-    [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
+- [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON
+    [schema.]table (term, …) [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`,
+      unqualified. `ONLY`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+      `CONCURRENTLY` (PGA-10-2, ADR 0030 Decisions 1 and 2) is the index option
+      `postgresql:concurrently`, whose only value is `true`; an absent key means no opt-in.
+      `fromDatabaseSchema` writes it back. It is a migration option, not live state:
+      `canonicalDatabaseSchema` removes it and `sameIndexDefinition` ignores it. Until PGA-10-3,
+      `lowerMigration` refuses a created, changed or dropped index that has it, in either model
+      (`UnsupportedConcurrentIndex`). The indexes of a dropped table go with it. Native fixtures:
+      `valid-concurrent/`, kept out of `valid/` because that corpus is migrated; the native checks
+      run each concurrent statement as a query of its own.
 - [x] 9b. CREATE SEQUENCE and nextval defaults (PGA-03-5-a, ADR 0022 Decisions 2 and 4):
       `codecs/create-sequence.ts` keeps the written options, their order and `IF NOT EXISTS` (the
       identity option codec of `clauses.ts` plus `AS` and `OWNED BY`). `regclass` is a cast target
@@ -1052,6 +1060,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-10-2 (ADR 0030 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedConcurrentIndex`.
+  Changed message: `CREATE INDEX CONCURRENTLY` parses instead of "CONCURRENTLY is not supported",
+  and `lowerMigration` refuses it ("concurrent index builds are not supported yet").
 - PGA-09-6-a (ADR 0029 Decision 3): the script format gains `COMMENT ON`, which a driver of this
   format must accept. `MigrationOperation` gains `CommentOn`, and `MigrationDiagnosticCode` loses
   `UnsupportedComment`: commented models lower. Changed message: `FunctionRecreated` ends

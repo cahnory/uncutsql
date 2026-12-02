@@ -1278,3 +1278,10 @@ Slice records: [PGA-09-1](#pga-09-1--comments-model-adr), [PGA-09-2](#pga-09-2--
 - Slices: PGA-10-2 syntax and model, -3 lowering and encoding, -4 driver protocol, locking and invalid indexes, -5 execution, progress and resumption, -6 closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-10-2 — Concurrent index syntax and model
+
+Schema files accept `CREATE [UNIQUE] INDEX CONCURRENTLY`, modeled as `postgresql:concurrently: true` ([ADR 0030](adr/0030-postgresql-non-transactional-steps.md) Decisions 1 and 2). Migrations refuse the opt-in until PGA-10-3 (`UnsupportedConcurrentIndex`).
+
+- Corpus acceptance stays 1 of 15 (6.7%). `CONCURRENTLY` leaves the blocking forms, and `hatchet` goes from 65 to 63 blocking occurrences; its other blockers remain.
+- Native: `valid-concurrent/index-concurrently.sql` (the former rejected fixture, now on its own table) passes the PostgreSQL 18.7 fixture checks with each concurrent statement run alone. It is outside `valid/`, whose files are also migrated.

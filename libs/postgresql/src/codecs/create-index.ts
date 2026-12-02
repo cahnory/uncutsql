@@ -54,8 +54,9 @@ export interface OperatorClassName {
 }
 
 /**
- * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
- * [INCLUDE ( column [, …] )] [WHERE predicate]`. The index name is unqualified: the index lives in
+ * `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON [schema.]table [USING method]
+ * ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. `concurrently` is present exactly
+ * when `CONCURRENTLY` was written (ADR 0030 Decision 2). The index name is unqualified: the index lives in
  * its table's schema. `method` is the folded access method name, built-in (`IndexMethod`) or of the
  * extension catalog, present exactly when `USING` was
  * written (ADR 0020 Decision 1), so `USING btree` formats back as written. `include` holds the
@@ -63,6 +64,7 @@ export interface OperatorClassName {
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
+  readonly concurrently?: true;
   readonly ifNotExists: boolean;
   readonly include?: readonly string[];
   readonly method?: string;
@@ -86,6 +88,7 @@ export interface CreateIndexRules {
 const words = {
   asc: keyword("ASC"),
   collate: keyword("COLLATE"),
+  concurrently: keyword("CONCURRENTLY"),
   create: keyword("CREATE"),
   desc: keyword("DESC"),
   ifNotExists: phrase("IF NOT EXISTS"),
@@ -98,11 +101,6 @@ const words = {
   using: keyword("USING"),
   where: keyword("WHERE"),
 };
-
-/** Forms after INDEX, outside the subset. */
-const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("CONCURRENTLY"), "CONCURRENTLY"],
-];
 
 /** Forms after ON, outside the subset. */
 const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
@@ -333,8 +331,8 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
   });
 
 /**
- * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method]
- * ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
+ * Builds `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON [schema.]table
+ * [USING method] ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
  * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method that is
  * neither in `indexMethods` nor in the extension catalog are rejected with committed errors; a qualified index name is a committed error
  * too, as in PostgreSQL.
@@ -355,7 +353,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           if ((yield* take(state, words.index)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE INDEX"));
           }
-          yield* rejectForms(state, rejectedHeads);
+          const concurrently = (yield* take(state, words.concurrently)) !== undefined;
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
           if (yield* peek(state, words.on)) {
             return yield* rejectAt(state.cursor, unsupported("an unnamed index"));
@@ -403,6 +401,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               : yield* need(state, predicate);
           return finish(state, {
             _tag: "CreateIndex" as const,
+            ...(concurrently ? { concurrently: true as const } : {}),
             ifNotExists,
             ...(include === undefined ? {} : { include }),
             ...(method === undefined ? {} : { method }),
@@ -437,6 +436,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           }
           return [
             `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
+            value.concurrently === true ? "CONCURRENTLY " : "",
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
             `${yield* names.columnId.encode(value.name)} ON ${target} `,
             value.method === undefined ? "" : `USING ${value.method} `,

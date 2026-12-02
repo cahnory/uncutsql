@@ -25,7 +25,7 @@ import { extensionStatements, orderExtensions } from "../model/extensions/declar
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { includeOption } from "../model/indexes.ts";
+import { concurrentlyOption, includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -515,14 +515,21 @@ const withoutName = (item: Constraint): SchemaValue => {
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
   schemaValueEqual(withoutName(left), withoutName(right));
 
+/** The options of an index that are live state: all but the `CONCURRENTLY` opt-in (ADR 0030). */
+const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {
+  const { [concurrentlyOption]: _optIn, ...options } = index.options ?? {};
+  return options;
+};
+
 /**
  * Whether two indexes have the same definition, whatever their names. Options take part, an
- * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename.
+ * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename. The
+ * `CONCURRENTLY` opt-in does not take part.
  */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { options: left.options ?? {}, terms: left.terms, unique: left.unique, where: left.where },
-    { options: right.options ?? {}, terms: right.terms, unique: right.unique, where: right.where },
+    { options: liveOptions(left), terms: left.terms, unique: left.unique, where: left.where },
+    { options: liveOptions(right), terms: right.terms, unique: right.unique, where: right.where },
   );
 
 // ---------------------------------------------------------------------------
@@ -658,9 +665,7 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   name: index.name,
   // The access method and INCLUDE columns; an empty map stays absent, as introspection omits
   // btree and an index without INCLUDE.
-  ...(index.options === undefined || Object.keys(index.options).length === 0
-    ? {}
-    : { options: index.options }),
+  ...(Object.keys(liveOptions(index)).length === 0 ? {} : { options: liveOptions(index) }),
   terms: index.terms.map(canonicalTerm),
   unique: index.unique,
   where: index.where === null ? null : true,
@@ -762,7 +767,8 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the
- *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
+ *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept, without
+ *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
  *   `postgresql:materialized` option of a materialized view kept;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body

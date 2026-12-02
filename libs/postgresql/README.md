@@ -57,7 +57,11 @@ To apply those migrations, also install
   the index, and a class that does not belong to the method is reported. `INCLUDE (column, …)`
   adds plain columns to the index, in the order written; the index stays unique on its terms only.
   Renaming an included column keeps the index, other changes to the list recreate it, and
-  `INCLUDE` with `hash`, `gin` or `brin` is reported.
+  `INCLUDE` with `hash`, `gin` or `brin` is reported. Schema files also accept
+  `CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON …`, but migrations do not run
+  concurrent builds yet: a migration that creates, changes or drops such an index is refused
+  (`UnsupportedConcurrentIndex`, "concurrent index builds are not supported yet") until a later
+  release.
 - **`CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`** with `AS smallint | integer | bigint`,
   `INCREMENT [BY]`, `MINVALUE` / `NO MINVALUE`, `MAXVALUE` / `NO MAXVALUE`, `START [WITH]`, `CACHE`,
   `[NO] CYCLE` and `OWNED BY [schema.]table.column | NONE`, in any order, each at most once. The
@@ -175,7 +179,7 @@ Limits:
 row types and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
+`EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,

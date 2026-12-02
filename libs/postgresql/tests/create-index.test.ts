@@ -8,9 +8,19 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 
-import { createIndex, grammar, schema } from "../src/index.ts";
+import {
+  canonicalDatabaseSchema,
+  createIndex,
+  fromDatabaseSchema,
+  grammar,
+  lowerMigration,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import type { CreateIndex } from "../src/index.ts";
+import { sameIndexDefinition } from "../src/migration/canonical.ts";
 import { trivia } from "../src/tokens.ts";
+import { upMigration } from "./workflow.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 
@@ -171,8 +181,122 @@ test("a partial index reads the full expression after WHERE", () => {
   assert.equal(value.where?._tag, "LogicalExpression");
 });
 
+test("CONCURRENTLY is written after INDEX and before IF NOT EXISTS", () => {
+  const hatchet = roundTrip(
+    `create index concurrently if not exists "v1_idx" on "v1_task" ("tenantId", "createdAt" desc)`,
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS v1_idx ON v1_task ("tenantId", "createdAt" DESC)`,
+  );
+  assert.equal(hatchet.concurrently, true);
+  assert.equal(hatchet.ifNotExists, true);
+  const unique = roundTrip(
+    "CREATE UNIQUE INDEX CONCURRENTLY i ON s.t (c)",
+    "CREATE UNIQUE INDEX CONCURRENTLY i ON s.t (c)",
+  );
+  assert.equal(unique.concurrently, true);
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "concurrently"),
+  );
+});
+
+test("DROP INDEX, REINDEX, ALTER INDEX and materialized view indexes stay rejected by name", () => {
+  const statements = document(schema, trivia);
+  for (const [source, name] of [
+    ["DROP INDEX CONCURRENTLY i", "DROP"],
+    ["REINDEX INDEX CONCURRENTLY i", "REINDEX"],
+    ["ALTER INDEX i RENAME TO j", "INDEX"],
+  ] as const) {
+    const result = run(Effect.result(statements.decode(source)));
+    assert.ok(Result.isFailure(result), source);
+    assert.match(String(result.failure), new RegExp(name), source);
+  }
+  for (const concurrently of ["", "CONCURRENTLY "]) {
+    const items = run(
+      statements.decode(
+        `CREATE MATERIALIZED VIEW v AS SELECT 1 AS a; CREATE INDEX ${concurrently}i ON v (a)`,
+      ),
+    );
+    const result = run(Effect.result(toDatabaseSchema(items)));
+    assert.ok(Result.isFailure(result));
+    assert.match(String(result.failure.message), /indexes on materialized views/);
+  }
+});
+
+const modelOfDocument = (source: string) =>
+  run(Effect.flatMap(document(schema, trivia).decode(source), (items) => toDatabaseSchema(items)));
+
+const table = "CREATE TABLE t (a integer, b integer);";
+
+test("the model holds the CONCURRENTLY opt-in, which canonical models leave out", () => {
+  const model = modelOfDocument(`${table} CREATE INDEX CONCURRENTLY i ON t (a)`);
+  const index = model.tables[0]!.indexes![0]!;
+  assert.deepEqual(index.options, { "postgresql:concurrently": true });
+  const plain = modelOfDocument(`${table} CREATE INDEX i ON t (a)`).tables[0]!.indexes![0]!;
+  assert.ok(!Object.hasOwn(plain, "options"));
+
+  const written = run(
+    Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), (items) =>
+      document(schema, trivia).encode(items),
+    ),
+  );
+  assert.match(written, /CREATE INDEX CONCURRENTLY i ON public\.t \(a\)/);
+  assert.deepEqual(modelOfDocument(written), model);
+
+  const canonical = run(canonicalDatabaseSchema(model));
+  assert.ok(!Object.hasOwn(canonical.tables[0]!.indexes![0]!, "options"));
+  assert.ok(sameIndexDefinition(index, plain));
+  const hashed = modelOfDocument(`${table} CREATE INDEX CONCURRENTLY i ON t USING hash (a)`);
+  assert.deepEqual(run(canonicalDatabaseSchema(hashed)).tables[0]!.indexes![0]!.options, {
+    "postgresql:method": "hash",
+  });
+
+  for (const value of [false, "true"]) {
+    const invalid = {
+      ...model,
+      tables: [
+        {
+          ...model.tables[0]!,
+          indexes: [{ ...index, options: { "postgresql:concurrently": value } }],
+        },
+      ],
+    };
+    const result = run(Effect.result(fromDatabaseSchema(invalid)));
+    assert.ok(Result.isFailure(result));
+    assert.match(result.failure.message, /whose only value is true/);
+  }
+});
+
+test("migrations refuse an index with the CONCURRENTLY opt-in by name", () => {
+  const without = `${table} CREATE INDEX i ON t (a);`;
+  const keyed = `${table} CREATE INDEX CONCURRENTLY i ON t (a);`;
+  const changed = `${table} CREATE INDEX CONCURRENTLY i ON t (b);`;
+  for (const [title, before, after] of [
+    ["created", table, keyed],
+    ["created with its table", "", keyed],
+    ["dropped", keyed, table],
+    ["changed", keyed, changed],
+    ["changed from a plain index", without, changed],
+    ["opted in", without, keyed],
+    ["opted out", keyed, without],
+    ["dropped with its column", keyed, "CREATE TABLE t (b integer);"],
+  ] as const) {
+    const from = modelOfDocument(before);
+    const to = modelOfDocument(after);
+    const result = run(Effect.result(lowerMigration(upMigration(from, to), from, to)));
+    assert.ok(Result.isFailure(result), title);
+    assert.match(
+      result.failure.message,
+      /Index public\.i .*concurrent index builds are not supported yet/,
+      title,
+    );
+  }
+  // An index that stays, in a migration that changes something else, is not refused.
+  const from = modelOfDocument(keyed);
+  const to = modelOfDocument(`${keyed} CREATE TABLE u (a integer);`);
+  const plan = run(lowerMigration(upMigration(from, to), from, to));
+  assert.equal(plan.operations.length, 1);
+});
+
 test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX CONCURRENTLY i ON t (a)", "CONCURRENTLY");
   unsupported("CREATE INDEX ON t (a)", "an unnamed index");
   unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
   unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");

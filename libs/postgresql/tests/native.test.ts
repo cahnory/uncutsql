@@ -93,6 +93,18 @@ const stripDeclarations = (text: string): string =>
 const runnable = (file: string, text = source(file)): string =>
   `${setupOf(file)}\n${stripDeclarations(text)}`;
 
+/**
+ * Runs a document as one query, except that each `CREATE INDEX CONCURRENTLY` is a query of its
+ * own: a multi-statement query is a transaction block (ADR 0030, probe P1).
+ */
+const execute = async (client: pg.Client, text: string): Promise<void> => {
+  for (const part of text.split(/^(CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b[^;]*;?)/im)) {
+    if (part.trim() !== "") {
+      await client.query(part);
+    }
+  }
+};
+
 const schemaDocument = document(schema, trivia);
 const format = (text: string): string =>
   Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
@@ -234,7 +246,7 @@ test("configuration: a missing server fails with the underlying error and the re
 
 // `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
 // cannot run without a setup.
-const valid = [...filesOf("valid"), ...filesOf("valid-external")];
+const valid = [...filesOf("valid"), ...filesOf("valid-external"), ...filesOf("valid-concurrent")];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -250,7 +262,7 @@ const uncutsqlOnly = outOfScope.filter((file) =>
 for (const file of [...valid, ...outOfScope.filter((item) => !uncutsqlOnly.includes(item))]) {
   native(`PostgreSQL accepts ${file}`, async () => {
     await server.withDatabase(async (client) => {
-      await client.query(runnable(file));
+      await execute(client, runnable(file));
     });
   });
 }
@@ -268,7 +280,7 @@ for (const file of [...invalid, ...uncutsqlOnly]) {
 
 const snapshot = (text: string) =>
   server.withDatabase(async (client) => {
-    await client.query(text);
+    await execute(client, text);
     return catalogSnapshot(client);
   });
 
@@ -637,7 +649,7 @@ const contypes = {
 
 const constraintRows = (text: string) =>
   server.withDatabase(async (client) => {
-    await client.query(text);
+    await execute(client, text);
     return (
       await client.query<{
         name: string;
@@ -1693,6 +1705,8 @@ migrationTests(
   native,
   server,
   [...valid, ...filesOf("valid-triggers"), ...filesOf("valid-enums")]
+    // Migrations refuse the CONCURRENTLY opt-in (ADR 0030).
+    .filter((file) => !file.startsWith("valid-concurrent/"))
     .filter((file) => !/\bEXTENSION\b/.test(source(file)))
     .map((file) => ({
       file,

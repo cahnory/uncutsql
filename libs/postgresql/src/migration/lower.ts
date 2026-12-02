@@ -8,6 +8,7 @@ import type {
   DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
+  DatabaseIndex,
   DatabaseMigration,
   DatabaseNamespace,
   DatabaseSchema,
@@ -41,7 +42,7 @@ import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
+import { concurrentlyOption, includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
@@ -1252,6 +1253,8 @@ export const lowerMigration = (
     const released = new Set<string>();
     const foreignKeyAdds: MigrationOperation[] = [];
     const indexCreates: MigrationOperation[] = [];
+    /** Created, changed and dropped indexes with the `CONCURRENTLY` opt-in, by name, refused below. */
+    const concurrent = new Map<string, TableIdentity>();
     /** Before keys of tables whose readers join the phase-3 view closure. */
     const viewSeeds = new Set<string>();
     /** After keys of tables whose derived names are checked for collisions. */
@@ -1953,7 +1956,13 @@ export const lowerMigration = (
       // Phases 4 and 12: removed and changed indexes, unless equal modulo renames, and indexes
       // on a removed column.
       const droppedIndexes = new Set<string>();
+      const noteConcurrent = (index: DatabaseIndex | undefined) => {
+        if (index?.options?.[concurrentlyOption] !== undefined) {
+          concurrent.set(`${oldId.schema}.${index.name}`, newId);
+        }
+      };
       const dropIndex = (name: string) => {
+        noteConcurrent((renamed.indexes ?? []).find((index) => index.name === name));
         if (!droppedIndexes.has(name)) {
           droppedIndexes.add(name);
           indexDrops.push({
@@ -1964,6 +1973,9 @@ export const lowerMigration = (
       };
       for (const change of changes) {
         if (change._tag === "IndexChanged") {
+          // A change of the opt-in alone has no statement, and is refused too.
+          noteConcurrent(change.before);
+          noteConcurrent(change.after);
           const current = (renamed.indexes ?? []).find(
             (index) => index.name === change.before.name,
           );
@@ -2688,6 +2700,22 @@ export const lowerMigration = (
       if (procedure._tag === "DropNamespace") {
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
+    }
+    // Until concurrent steps are lowered (ADR 0030 Decision 3), the opt-in is refused, not ignored.
+    for (const operation of operations) {
+      if (operation._tag === "CreateIndex" && operation.definition.concurrently === true) {
+        const { name, schema, table } = operation.definition;
+        concurrent.set(`${schema}.${name}`, { name: table, schema: schema! });
+      }
+    }
+    if (concurrent.size) {
+      return yield* fail(
+        [...concurrent].map(([index, table]) => ({
+          code: "UnsupportedConcurrentIndex" as const,
+          message: `Index ${index} is declared CONCURRENTLY: concurrent index builds are not supported yet; remove CONCURRENTLY from its CREATE INDEX`,
+          table,
+        })),
+      );
     }
     const unusable = yield* newValueDiagnostics(after, operations, writtenFunctions);
     if (unusable.length) {
