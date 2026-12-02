@@ -573,9 +573,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 `codecs/comment.ts` reads `COMMENT ON target IS string`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
-`CommentOn`, dispatched by the `COMMENT_ON` statement member. Only the syntax exists:
-`toDatabaseSchema` reports each statement as `UnsupportedComment` ("COMMENT ON is not supported
-yet"), and the language service does not report target names yet.
+`CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments; migration
+lowering still refuses them (`UnsupportedComment`), default comments of `public` and extensions
+are not folded away yet, and the language service does not report target names.
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
   `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
@@ -591,6 +591,30 @@ yet"), and the language service does not report target names yet.
   `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
   `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
 - Tests: `tests/comment-syntax.test.ts`.
+
+### Model
+
+`model/comments.ts` resolves targets, folds texts and writes them back.
+
+- `toDatabaseSchema` resolves each statement against the objects declared before it, and applies
+  the texts after the last statement, so comments take no part in the comparison of repeated
+  declarations (`IF NOT EXISTS`, `OR REPLACE`). View column comments go to `columnComments`; a view
+  whose output names the declaration does not state accepts any column.
+- Constraints resolve by `namedConstraints` (`migration/names.ts`): written or derived names.
+  Function signatures go through `functionModel`, without argument names and modes.
+- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
+  `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
+  `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
+  "… is declared later" when a later statement declares the object; `DuplicateComment`;
+  `ExternalObjectComment` (external object or unmanaged schema); `ExtensionObjectComment` (catalog
+  type or function of a declared extension); `InvalidCommentTarget` (kind mismatch, `NOT NULL`
+  constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
+  primary key or unique index, identity sequence, built-in type).
+- `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
+  a serial sequence's follows its table's comments. A comment on a constraint that has no
+  commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
+- `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
+- Tests: `tests/comments.test.ts`.
 
 ## External declarations
 
@@ -969,6 +993,11 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-09-4-a (ADR 0029 Decision 1): `toDatabaseSchema` accepts `COMMENT ON` instead of reporting
+  `UnsupportedComment`, with the new codes `DuplicateComment`, `ExternalObjectComment`,
+  `ExtensionObjectComment`, `InvalidCommentTarget`, `UndeclaredCommentTarget` and
+  `UndeclaredExtension`. `fromDatabaseSchema` and `canonicalDatabaseSchema` accept commented
+  models; `physicalConstraints` returns constraint comments.
 - PGA-09-3 (ADR 0029 Decision 1): `Statement` gains `CommentOn` and
   `PostgresqlStatementMembers` gains `COMMENT_ON`, so an exhaustive switch on statements must
   handle it. Changed message: `COMMENT ON` parses, and `toDatabaseSchema` refuses it as

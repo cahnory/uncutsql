@@ -52,7 +52,17 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
-import { refuseComments } from "./model/comments.ts";
+import {
+  applyComments,
+  commentStatements,
+  commentTypeProblems,
+  functionComments,
+  isUndeclared,
+  resolveComment,
+  tableComments,
+  viewComments,
+} from "./model/comments.ts";
+import type { CommentState } from "./model/comments.ts";
 import {
   collateKind,
   columnConstraintModel,
@@ -117,7 +127,7 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
-import { triggerModel, triggerStatements } from "./model/triggers.ts";
+import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -1222,16 +1232,69 @@ export const toDatabaseSchema = (
       problems.forEach(reportEnum);
       externalEnums.push(item);
     };
-    for (const written of statements) {
-      // ADR 0029: the model has no comments yet, so the statement is refused by name.
-      if (written._tag === "CommentOn") {
-        report(
-          commentIdentity(written),
-          "UnsupportedComment",
-          `COMMENT ON is not supported yet (COMMENT ON ${written.target.kind})`,
-        );
-        continue;
+    // Comments fold into their objects once every statement is read, so that they take no part in
+    // the comparisons of repeated declarations (ADR 0029 Decision 1).
+    const comments = new Map<string, string>();
+    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [];
+    const commentState = (): CommentState => ({
+      enums,
+      extensions,
+      externalEnums: enumTypes.external,
+      externalExtensions,
+      externalFunctions,
+      externalTables,
+      functions,
+      indexes,
+      namespaces,
+      schemas: enumTypes.namespaces,
+      sequences,
+      tables: relations,
+      triggers,
+      views,
+    });
+    const commentOn = (statement: CommentOn) => {
+      const identity = commentIdentity(statement);
+      const column = statement.target.kind === "COLUMN" ? statement.target.column : undefined;
+      const invalidTypes = commentTypeProblems(statement.target);
+      for (const problem of invalidTypes) {
+        report(identity, problem.code, problem.message);
       }
+      if (invalidTypes.length) {
+        return;
+      }
+      const resolution = resolveComment(statement.target, commentState());
+      if ("code" in resolution) {
+        if (isUndeclared(resolution)) {
+          unresolved.push({ at: diagnostics.length, statement });
+        }
+        report(identity, resolution.code, resolution.message, column);
+      } else if (comments.has(resolution.slot)) {
+        report(
+          identity,
+          "DuplicateComment",
+          `COMMENT ON ${statement.target.kind} ${resolution.label}: the object already has a comment; a schema file declares each comment once`,
+          column,
+        );
+      } else {
+        comments.set(resolution.slot, statement.text);
+      }
+    };
+    /** Tells an object that is declared after its comment from one that is not declared. */
+    const explainUnresolvedComments = () => {
+      for (const { at, statement } of unresolved) {
+        const final = resolveComment(statement.target, commentState());
+        const reported = diagnostics[at]!;
+        if (!("code" in final)) {
+          diagnostics[at] = {
+            ...reported,
+            message: `${reported.message}; ${final.label} is declared later`,
+          };
+        } else if (!isUndeclared(final)) {
+          diagnostics[at] = { ...reported, code: final.code, message: final.message };
+        }
+      }
+    };
+    for (const written of statements) {
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
       for (const problem of extended.problems) {
@@ -1249,6 +1312,12 @@ export const toDatabaseSchema = (
       );
       problems.forEach(reportEnum);
       switch (statement._tag) {
+        case "CommentOn":
+          // A signature type that does not resolve is reported above.
+          if (!extended.problems.length && !problems.length) {
+            commentOn(statement);
+          }
+          break;
         case "AlterTypeAddValue":
           alterType(statement);
           break;
@@ -1353,6 +1422,7 @@ export const toDatabaseSchema = (
         }
       }
     };
+    explainUnresolvedComments();
     resolveReferences();
     checkConstraintTriggers();
     const external = new Set(externalTables.map((table) => tableKey(table.identity)));
@@ -1371,7 +1441,7 @@ export const toDatabaseSchema = (
       [...extensions, ...externalExtensions],
     ).forEach(reportEnum);
     // Casts keep their type names while the statements are read; the model holds enum values.
-    const database: DatabaseSchema = modelUserTypes<DatabaseSchema>({
+    const declarations: DatabaseSchema = {
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
@@ -1396,7 +1466,8 @@ export const toDatabaseSchema = (
             },
           }
         : {}),
-    });
+    };
+    const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
     for (const { column, identity, message } of unknownEnumValues(database)) {
       report(identity, "UnknownEnumValue", message, column);
     }
@@ -1435,10 +1506,15 @@ const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number => {
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
   // ADR 0020: an absent view options map and `{}` are the same value.
-  const comparableView = ({ options, ...view }: DatabaseView) =>
-    (options === undefined || Object.keys(options).length === 0
-      ? view
-      : { ...view, options }) as unknown as SchemaValue;
+  const comparableView = ({ columnComments, options, ...view }: DatabaseView) =>
+    ({
+      ...view,
+      ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }),
+      // ADR 0029: absent column comments and `{}` are the same value.
+      ...(columnComments === undefined || Object.keys(columnComments).length === 0
+        ? {}
+        : { columnComments }),
+    }) as unknown as SchemaValue;
   // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
@@ -1517,7 +1593,8 @@ const schemaDocument = document(schema, trivia);
  * external declarations (extensions, then types), the sequences and the functions, then every table
  * with a qualified name, each
  * followed by its indexes, then every view with a qualified name, then the triggers in pg_dump's
- * shape, by target and name. Values the subset cannot write
+ * shape, by target and name. A `COMMENT ON` follows the declaration of its object; one on
+ * `public` comes first. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references) fail with `EncodeError`, as does any model
  * that does not read back as itself; an invalid model fails with the `SchemaDiffError` of
@@ -1568,31 +1645,108 @@ export const fromDatabaseSchema = (
       );
     }
     const serials = serialColumns(model);
+    const namespaceStatements = yield* Effect.forEach(model.namespaces, (namespace) =>
+      Effect.map(namespaceStatement(namespace), (created) => ({ created, namespace })),
+    );
+    const schemaComment = ({ comment, name }: DatabaseNamespace) =>
+      commentStatements(comment, () => ({ kind: "SCHEMA", name }));
+    const extensions = yield* extensionStatements(model);
+    const enums = yield* createEnumStatements(model, declared);
+    const externals = yield* externalStatements(model);
+    const standalone = (model.sequences ?? []).filter(
+      (item) => !serials.sequences.has(tableKey(item.identity)),
+    );
+    const sequenceComment = ({ comment, identity, name }: DatabaseSequence) =>
+      commentStatements(comment, () => ({ kind: "SEQUENCE", name, schema: identity.schema! }));
+    const sequences = yield* Effect.forEach(standalone, (item) =>
+      Effect.map(sequenceSyntax(item, declared), (created) => [created, ...sequenceComment(item)]),
+    );
+    const functions = yield* Effect.forEach(
+      publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
+      (item) =>
+        Effect.map(functionSyntax(item, declared), (created) => [
+          created,
+          ...functionComments(item),
+        ]),
+    );
+    const tableGroups = yield* Effect.forEach(tables, (table) =>
+      Effect.map(tableStatements(table, declared, serials), ([created, ...indexes]) => [
+        created!,
+        ...tableComments(table),
+        // The sequence of a serial column is declared by its table.
+        ...(model.sequences ?? [])
+          .filter(
+            (item) =>
+              serials.sequences.has(tableKey(item.identity)) &&
+              tableKey(item.owner!.table) === tableKey(table.identity),
+          )
+          .flatMap(sequenceComment),
+        ...indexes.flatMap((statement, at) => {
+          const index = table.indexes![at]!;
+          return [
+            statement,
+            ...commentStatements(index.comment, () => ({
+              kind: "INDEX",
+              name: index.name,
+              schema: table.identity.schema!,
+            })),
+          ];
+        }),
+      ]),
+    );
+    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
+      (item) => item !== undefined,
+    );
+    const viewGroups = yield* Effect.forEach(views, (view) =>
+      Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
+    );
+    const orderedTriggers = orderTriggers(model);
+    // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
-      ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
-      ...(yield* extensionStatements(model)),
-      ...(yield* createEnumStatements(model, declared)),
-      ...(yield* externalStatements(model)),
-      ...(yield* Effect.forEach(
-        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
-        (item) => sequenceSyntax(item, declared),
-      )),
-      ...(yield* Effect.forEach(
-        publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
-        (item) => functionSyntax(item, declared),
-      )),
-      ...(yield* Effect.forEach(tables, (table) =>
-        tableStatements(table, declared, serials),
-      )).flat(),
-      ...(yield* Effect.forEach(
-        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
-        alterSequenceSyntax,
-      )).filter((item) => item !== undefined),
-      ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
-      ...triggers,
+      // `public` has no CREATE SCHEMA.
+      ...namespaceStatements.flatMap(({ created, namespace }) =>
+        created.length ? [] : schemaComment(namespace),
+      ),
+      ...namespaceStatements.flatMap(({ created, namespace }) =>
+        created.length ? [...created, ...schemaComment(namespace)] : [],
+      ),
+      ...extensions.flatMap((statement) => [
+        statement,
+        ...(statement._tag === "CreateExtension"
+          ? commentStatements(
+              model.extensions!.find((item) => item.name === statement.name)!.comment,
+              () => ({ kind: "EXTENSION", name: statement.name }),
+            )
+          : []),
+      ]),
+      ...enums.flatMap((statement) => [
+        statement,
+        ...commentStatements(
+          model.enums!.find(
+            (item) => item.name === statement.name && item.identity.schema === statement.schema,
+          )!.comment,
+          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
+        ),
+      ]),
+      ...externals,
+      ...sequences.flat(),
+      ...functions.flat(),
+      ...tableGroups.flat(),
+      ...owners,
+      ...viewGroups.flat(),
+      ...triggers.flatMap((statement, at) => {
+        const trigger = orderedTriggers[at]!;
+        return [
+          statement,
+          ...commentStatements(trigger.comment, () => ({
+            kind: "TRIGGER",
+            name: trigger.name,
+            schema: trigger.target.schema!,
+            table: trigger.target.name,
+          })),
+        ];
+      }),
     ];
-    // ADR 0029: every shape is checked above.
-    yield* refuseComments(model);
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));

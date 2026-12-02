@@ -117,7 +117,15 @@ export const isMaterialized = (view: DatabaseView): boolean =>
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
+const viewKeys = new Set([
+  "columnComments",
+  "columns",
+  "comment",
+  "identity",
+  "name",
+  "options",
+  "query",
+]);
 
 /**
  * The `CREATE VIEW` statement of a view, with a qualified name. Unsupported values fail with
@@ -172,6 +180,13 @@ export const viewSyntax = (
         view.columns.some((column) => typeof column !== "string"))
     ) {
       return yield* refuse(`${label} has a column list unsupported by PostgreSQL`);
+    }
+    const comments: unknown = view.columnComments;
+    if (
+      comments !== undefined &&
+      (!isRecord(comments) || Object.values(comments).some((text) => typeof text !== "string"))
+    ) {
+      return yield* refuse(`${label} has malformed column comments`);
     }
     if (!isRecord(view.query) || view.query["_tag"] !== "Query") {
       return yield* refuse(`${label} has a query unsupported by PostgreSQL`);

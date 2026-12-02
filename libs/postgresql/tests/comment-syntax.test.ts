@@ -6,7 +6,7 @@ import { Effect, Result } from "effect";
 
 import { document, ParseError } from "@uncutsql/codec";
 
-import { schema, toDatabaseSchema } from "../src/index.ts";
+import { schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -216,15 +216,4 @@ test("lexer rejections and malformed statements", () => {
   for (const [sql, message] of cases) {
     assert.match(failure(sql).message, message, sql);
   }
-});
-
-test("toDatabaseSchema refuses COMMENT ON by name", () => {
-  const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(parse("CREATE TABLE t (a int); COMMENT ON COLUMN t.a IS 'x'"))),
-  );
-  assert.ok(Result.isFailure(result));
-  assert.deepEqual(
-    result.failure.diagnostics.map(({ code, message, table }) => [code, message, table.name]),
-    [["UnsupportedComment", "COMMENT ON is not supported yet (COMMENT ON COLUMN)", "t"]],
-  );
 });

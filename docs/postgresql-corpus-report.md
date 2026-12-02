@@ -64,9 +64,9 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UnsupportedComment`                   | 5       | 64          |
-| 2    | `model: UndeclaredTable`                      | 3       | 208         |
-| 3    | `model: UndeclaredType`                       | 2       | 14          |
+| 1    | `model: UndeclaredTable`                      | 3       | 217         |
+| 2    | `model: UndeclaredType`                       | 2       | 14          |
+| 3    | `model: UndeclaredFunction`                   | 2       | 6           |
 | 4    | `CREATE TABLE`                                | 2       | 3           |
 | 5    | `INSERT`                                      | 2       | 2           |
 | 6    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
@@ -79,20 +79,19 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 13   | `model: AmbiguousFunctionCall`                | 1       | 4           |
 | 14   | `CREATE DOMAIN`                               | 1       | 2           |
 | 15   | `CREATE INDEX`                                | 1       | 2           |
-| 16   | `model: UndeclaredFunction`                   | 1       | 2           |
-| 17   | `ALTER INDEX`                                 | 1       | 1           |
-| 18   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 19   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 20   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 21   | `CREATE OPERATOR`                             | 1       | 1           |
-| 22   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 23   | `FILTER`                                      | 1       | 1           |
-| 24   | `PARTITION BY`                                | 1       | 1           |
-| 25   | `UNLOGGED`                                    | 1       | 1           |
-| 26   | `bit`                                         | 1       | 1           |
-| 27   | `model: UnknownExtension`                     | 1       | 1           |
-| 28   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
-| 29   | `tsvector`                                    | 1       | 1           |
+| 16   | `ALTER INDEX`                                 | 1       | 1           |
+| 17   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 18   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 19   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 20   | `CREATE OPERATOR`                             | 1       | 1           |
+| 21   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 22   | `FILTER`                                      | 1       | 1           |
+| 23   | `PARTITION BY`                                | 1       | 1           |
+| 24   | `UNLOGGED`                                    | 1       | 1           |
+| 25   | `bit`                                         | 1       | 1           |
+| 26   | `model: UnknownExtension`                     | 1       | 1           |
+| 27   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 28   | `tsvector`                                    | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -100,27 +99,27 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 5       | 323         |
+| 1    | `model: UndeclaredTable`                      | 5       | 332         |
 | 2    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
-| 3    | `model: UnsupportedComment`                   | 5       | 64          |
-| 4    | `INSERT`                                      | 5       | 22          |
-| 5    | `DO`                                          | 4       | 115         |
-| 6    | `UPDATE`                                      | 4       | 65          |
-| 7    | `model: UndeclaredType`                       | 4       | 31          |
-| 8    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
-| 9    | `DROP INDEX`                                  | 3       | 31          |
-| 10   | `DROP TABLE`                                  | 3       | 18          |
-| 11   | `WITH`                                        | 3       | 11          |
-| 12   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
-| 13   | `CREATE TABLE`                                | 3       | 4           |
-| 14   | `PARTITION BY`                                | 2       | 44          |
-| 15   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
-| 16   | `DELETE`                                      | 2       | 22          |
-| 17   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
-| 18   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
-| 19   | `CREATE FUNCTION`                             | 2       | 8           |
-| 20   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
-| 21   | `DROP TRIGGER`                                | 2       | 6           |
+| 3    | `INSERT`                                      | 5       | 22          |
+| 4    | `DO`                                          | 4       | 115         |
+| 5    | `UPDATE`                                      | 4       | 65          |
+| 6    | `model: UndeclaredType`                       | 4       | 31          |
+| 7    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
+| 8    | `DROP INDEX`                                  | 3       | 31          |
+| 9    | `DROP TABLE`                                  | 3       | 18          |
+| 10   | `WITH`                                        | 3       | 11          |
+| 11   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
+| 12   | `CREATE TABLE`                                | 3       | 4           |
+| 13   | `PARTITION BY`                                | 2       | 44          |
+| 14   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
+| 15   | `DELETE`                                      | 2       | 22          |
+| 16   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
+| 17   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
+| 18   | `CREATE FUNCTION`                             | 2       | 8           |
+| 19   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
+| 20   | `DROP TRIGGER`                                | 2       | 6           |
+| 21   | `model: UndeclaredFunction`                   | 2       | 6           |
 | 22   | `model: DuplicateConstraintName`              | 2       | 3           |
 | 23   | `model: DuplicateFunction`                    | 2       | 3           |
 | 24   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
@@ -140,27 +139,26 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 38   | `CREATE DOMAIN`                               | 1       | 2           |
 | 39   | `CREATE INDEX`                                | 1       | 2           |
 | 40   | `EXCLUDE`                                     | 1       | 2           |
-| 41   | `model: UndeclaredFunction`                   | 1       | 2           |
-| 42   | `ALTER INDEX`                                 | 1       | 1           |
-| 43   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 44   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 45   | `ALTER TYPE`                                  | 1       | 1           |
-| 46   | `BEGIN`                                       | 1       | 1           |
-| 47   | `COMMIT`                                      | 1       | 1           |
-| 48   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 49   | `CREATE OPERATOR`                             | 1       | 1           |
-| 50   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 51   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 52   | `DROP FUNCTION`                               | 1       | 1           |
-| 53   | `FILTER`                                      | 1       | 1           |
-| 54   | `UNLOGGED`                                    | 1       | 1           |
-| 55   | `bit`                                         | 1       | 1           |
-| 56   | `model: DuplicateTrigger`                     | 1       | 1           |
-| 57   | `model: IgnoredIfNotExists`                   | 1       | 1           |
-| 58   | `model: NameTooLong`                          | 1       | 1           |
-| 59   | `model: UnboundSequenceReference`             | 1       | 1           |
-| 60   | `model: UnknownExtension`                     | 1       | 1           |
-| 61   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 41   | `ALTER INDEX`                                 | 1       | 1           |
+| 42   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 43   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 44   | `ALTER TYPE`                                  | 1       | 1           |
+| 45   | `BEGIN`                                       | 1       | 1           |
+| 46   | `COMMIT`                                      | 1       | 1           |
+| 47   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 48   | `CREATE OPERATOR`                             | 1       | 1           |
+| 49   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 50   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 51   | `DROP FUNCTION`                               | 1       | 1           |
+| 52   | `FILTER`                                      | 1       | 1           |
+| 53   | `UNLOGGED`                                    | 1       | 1           |
+| 54   | `bit`                                         | 1       | 1           |
+| 55   | `model: DuplicateTrigger`                     | 1       | 1           |
+| 56   | `model: IgnoredIfNotExists`                   | 1       | 1           |
+| 57   | `model: NameTooLong`                          | 1       | 1           |
+| 58   | `model: UnboundSequenceReference`             | 1       | 1           |
+| 59   | `model: UnknownExtension`                     | 1       | 1           |
+| 60   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Environment forms
 

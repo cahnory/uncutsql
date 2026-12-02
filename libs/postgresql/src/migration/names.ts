@@ -178,17 +178,26 @@ export const primaryKeyColumns = (table: DatabaseTable): readonly string[] | und
  * declared NOT NULL, in a primary key or an identity column. `Collate`, `Null`, `Default`,
  * `Generated` and `Identity` have no constraint name.
  */
-export const tableConstraintNames = (table: DatabaseTable): readonly ResolvedConstraintName[] => {
+export const tableConstraintNames = (table: DatabaseTable): readonly ResolvedConstraintName[] =>
+  namedConstraints(table).map(({ constraint: _constraint, ...name }) => name);
+
+/** A resolved name with its constraint; a NOT NULL entry has none. */
+export interface NamedConstraint extends ResolvedConstraintName {
+  readonly constraint?: Constraint;
+}
+
+/** `tableConstraintNames`, each with the constraint of the model it names. */
+export const namedConstraints = (table: DatabaseTable): readonly NamedConstraint[] => {
   const name = table.name;
-  const names: ResolvedConstraintName[] = [];
+  const names: NamedConstraint[] = [];
   for (const column of table.columns ?? []) {
     for (const item of column.constraints ?? []) {
       const kind = columnKinds[item.kind];
       if (kind === undefined) {
         continue;
       }
-      names.push(
-        resolved(
+      names.push({
+        ...resolved(
           kind,
           ownName(item),
           () => {
@@ -205,25 +214,26 @@ export const tableConstraintNames = (table: DatabaseTable): readonly ResolvedCon
           },
           column.name,
         ),
-      );
+        constraint: item,
+      });
     }
   }
   for (const item of table.constraints ?? []) {
     const columns = stringList(item.properties["columns"]);
+    const add = (kind: ConstraintNameKind, derive: () => string) =>
+      names.push({ ...resolved(kind, ownName(item), derive), constraint: item });
     switch (item.kind) {
       case "Check":
-        names.push(
-          resolved("Check", ownName(item), () => checkName(name, item.properties["expression"])),
-        );
+        add("Check", () => checkName(name, item.properties["expression"]));
         break;
       case "PrimaryKey":
-        names.push(resolved("PrimaryKey", ownName(item), () => primaryKeyName(name)));
+        add("PrimaryKey", () => primaryKeyName(name));
         break;
       case "Unique":
-        names.push(resolved("Unique", ownName(item), () => uniqueName(name, columns)));
+        add("Unique", () => uniqueName(name, columns));
         break;
       case "ForeignKey":
-        names.push(resolved("ForeignKey", ownName(item), () => foreignKeyName(name, columns)));
+        add("ForeignKey", () => foreignKeyName(name, columns));
         break;
     }
   }

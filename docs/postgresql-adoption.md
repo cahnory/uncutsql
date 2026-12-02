@@ -1153,6 +1153,16 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
 Corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-09-4-a — Comment model
+
+`COMMENT ON` folds into the model and canonical output writes it back ([model notes](../libs/postgresql/DEVELOPMENT.md#model)). Default comments are PGA-09-4-b; migration lowering refuses comments until PGA-09-6-a.
+
+- Corpus: `model: UnsupportedComment` (5 schemas, 64) is gone. 13 comments are now reported as undeclared because their object's declaration is itself rejected: 9 `UndeclaredTable` (graphile-starter) and 4 `UndeclaredFunction` (supabase-postgres, functions returning `event_trigger`).
+- Rejected variants beyond the ADR's list (`InvalidCommentTarget`): a constraint trigger named as `CONSTRAINT`, and a derived name that several constraints of a table share.
+- No native probes.
+
+Corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-09-8 — Comments in the semantic contract and generators
 
 Relations and columns of the semantic contract carry `comment`. The mapper copies it to mapped tables and columns unless `comments: false`, and `addJsDocComment` renders it in the Kysely and Effect SQL outputs ([ADR 0029](adr/0029-postgresql-comments.md) Decision 5; [user documentation](codegen.md#documentation-comments), [contract notes](../libs/typescript/DEVELOPMENT.md#mapped-schemas)). No resolver fills the field until PGA-09-9. Output for schemas without comments is unchanged.

@@ -17,7 +17,6 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
-import { refuseComments } from "../model/comments.ts";
 import { collateKind } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -152,9 +151,15 @@ const physicalSet = (
     };
   };
   const set: Constraint[] = [];
+  const withComment = (item: Constraint, at: number) => {
+    if (set.length > at) {
+      set[at] = { ...set[at]!, ...commentOf(item) };
+    }
+  };
   for (const column of table.columns ?? []) {
     for (const item of column.constraints ?? []) {
       const properties = item.properties;
+      const at = set.length;
       switch (item.kind) {
         case "Check":
           set.push({
@@ -196,11 +201,13 @@ const physicalSet = (
           );
           break;
       }
+      withComment(item, at);
     }
   }
   for (const item of table.constraints ?? []) {
     const properties = item.properties;
     const columns = stringList(properties["columns"]);
+    const at = set.length;
     switch (item.kind) {
       case "Check":
         set.push({
@@ -243,6 +250,7 @@ const physicalSet = (
         );
         break;
     }
+    withComment(item, at);
   }
   return set.toSorted((left, right) => byCodePoint(constraintName(left), constraintName(right)));
 };
@@ -578,6 +586,9 @@ export const identitySequence = (
     : { cache, cycle: properties["cycle"] === true, increment, maxValue, minValue, start };
 };
 
+const commentOf = ({ comment }: { readonly comment?: string }) =>
+  comment === undefined ? {} : { comment };
+
 const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
   const constraints = column.constraints ?? [];
   const find = (kind: string) => constraints.find((item) => item.kind === kind);
@@ -604,7 +615,13 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
       ? []
       : [{ kind: "Generated", properties: pick(generated.properties, ["storage"]) }]),
   ];
-  return { constraints: canonical, dataType: column.dataType, key: column.name, name: column.name };
+  return {
+    ...commentOf(column),
+    constraints: canonical,
+    dataType: column.dataType,
+    key: column.name,
+    name: column.name,
+  };
 };
 
 /**
@@ -636,6 +653,7 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
 };
 
 const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
+  ...commentOf(index),
   key: index.name,
   name: index.name,
   // The access method and INCLUDE columns; an empty map stays absent, as introspection omits
@@ -659,10 +677,11 @@ const canonicalTable = (
     .map(canonicalIndex)
     .toSorted((left, right) => byCodePoint(left.name, right.name));
   return {
+    ...commentOf(table),
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
     constraints: physicalSet(table, tables, diagnostics).map((item) =>
       item.kind === "Check"
-        ? { kind: "Check", properties: { name: item.properties["name"]! } }
+        ? { ...commentOf(item), kind: "Check", properties: { name: item.properties["name"]! } }
         : item,
     ),
     identity,
@@ -674,6 +693,10 @@ const canonicalTable = (
 
 // The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
 const canonicalView = (view: DatabaseView): DatabaseView => ({
+  ...commentOf(view),
+  ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
+    ? {}
+    : { columnComments: view.columnComments }),
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
   ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
@@ -709,6 +732,7 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
   const definition = trigger.definition as Properties;
   const target = { name: trigger.target.name, schema: trigger.target.schema! };
   return {
+    ...commentOf(trigger),
     definition: {
       ...definition,
       ...(definition["when"] === undefined ? {} : { when: true }),
@@ -745,6 +769,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   kept exactly (ADR 0023 Decision 6);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
+ * - comments as they are, on whatever of the above carries them (ADR 0029);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
  *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
  *
@@ -781,6 +806,7 @@ export const canonicalDatabaseSchema = (
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
       values: [...item.values],
+      ...commentOf(item),
     }));
     yield* extensionStatements(model);
     yield* externalStatements(model);
@@ -805,6 +831,7 @@ export const canonicalDatabaseSchema = (
         yield* sequenceSyntax(sequence, declared);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
+          ...commentOf(sequence),
           definition: sequence.definition,
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
@@ -832,8 +859,6 @@ export const canonicalDatabaseSchema = (
       .map(canonicalTrigger)
       .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
     const extensions = orderExtensions(model.extensions ?? []);
-    // ADR 0029: every shape is checked above.
-    yield* refuseComments(model);
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),

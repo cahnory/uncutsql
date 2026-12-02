@@ -341,6 +341,16 @@ CREATE TABLE tokens (
   `uuid_generate_v1mc()`, `uuid_generate_v4()`, a `uuid-ossp` constant such as `uuid_nil()`, or
   `gen_random_uuid()` can be omitted on insert. Other extension calls leave omission conditional.
 
+### Comments
+
+`COMMENT ON … IS 'text'` documents schemas, tables, columns (also of views), views, materialized
+views, sequences, indexes, constraints, triggers, enum types, functions and extensions. Write it
+after the object it names. Constraints and indexes are named by their written name or the name
+PostgreSQL gives them (`t_pkey`, `t_a_check`). Each object takes one comment; objects that another
+tool or an extension owns take none. `IS NULL` and `IS ''` are not accepted: remove the statement.
+
+Migrations do not support comments yet and refuse a schema that has them.
+
 ### Objects that another tool owns
 
 Declare a table or function that UncutSQL must not manage, such as Supabase's `auth` objects, to

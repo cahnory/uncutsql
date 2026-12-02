@@ -60,7 +60,7 @@ const argumentText = ({ kind, value }: TriggerArgument): string =>
  * The output column names of a view, or `undefined` when one is not stated by the declaration: a
  * `*`, or an unlabelled expression other than a column reference.
  */
-const viewColumns = (view: DatabaseView): ReadonlySet<string> | undefined => {
+export const viewColumns = (view: DatabaseView): ReadonlySet<string> | undefined => {
   let body: unknown = (view.query as Record_ | null)?.["body"];
   while (isRecord(body) && body["_tag"] !== "SelectCore") {
     const left: unknown = body["left"];
