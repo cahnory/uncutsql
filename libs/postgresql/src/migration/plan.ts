@@ -3,7 +3,9 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CreateFunction } from "../codecs/create-function.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
+import type { CreateSequence } from "../codecs/create-sequence.ts";
 import type {
   ColumnDefinition,
   CreateTable,
@@ -46,7 +48,39 @@ export type MigrationOperation =
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
   | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
-  | { readonly _tag: "DropView"; readonly view: TableIdentity };
+  | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
+  | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
+  | { readonly _tag: "DropSequences"; readonly sequences: readonly TableIdentity[] } // RESTRICT
+  | {
+      readonly _tag: "AlterSequence";
+      readonly action: AlterSequenceAction;
+      readonly sequence: TableIdentity;
+    }
+  /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
+  | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
+  /** One `DROP FUNCTION … RESTRICT`, dependents first. */
+  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] };
+
+/** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
+export interface FunctionSignature {
+  readonly identity: TableIdentity;
+  readonly types: readonly TypeName[];
+}
+
+/** One `ALTER SEQUENCE` action (ADR 0022 Decision 5). It never restarts the sequence. */
+export type AlterSequenceAction =
+  | {
+      /** The changed parameters, in `AS`, `INCREMENT`, bounds, `START`, `CACHE`, `CYCLE` order. */
+      readonly _tag: "SetOptions";
+      readonly options: readonly SequenceOption[];
+      readonly type?: string;
+    }
+  | {
+      readonly _tag: "OwnedBy";
+      /** `undefined` for `OWNED BY NONE`. */
+      readonly owner?: { readonly column: string; readonly table: TableIdentity };
+    }
+  | { readonly _tag: "Rename"; readonly target: string };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =
@@ -92,9 +126,12 @@ export type MigrationDiagnosticCode =
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
+  | "SequenceOwnerNotTable"
+  | "SequenceOwnerSchema"
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
+  | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
@@ -122,7 +159,17 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 
 /** A risk of a valid plan, rendered as a `-- WARNING:` line before the script. */
 export interface MigrationWarning {
-  readonly code: "ColumnDataLoss" | "RowsMayFail" | "TableDataLoss" | "TypeConversion";
+  readonly code:
+    | "ColumnDataLoss"
+    | "FunctionDependentsRebuilt"
+    | "FunctionRecreated"
+    | "MaterializedViewComputed"
+    | "RowsMayFail"
+    | "SequenceDataLoss"
+    | "SequenceRestarted"
+    | "SequenceStartChanged"
+    | "TableDataLoss"
+    | "TypeConversion";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;

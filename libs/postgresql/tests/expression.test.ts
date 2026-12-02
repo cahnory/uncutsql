@@ -240,6 +240,85 @@ test("precedence follows PostgreSQL's table, not SQLite's", () => {
   assert.equal(format("a = (b = c)"), "a = (b = c)");
 });
 
+test("JSON operators -> and ->> bind at the other-operator level", () => {
+  // ->> is one token, and binds tighter than the comparison.
+  assert.deepEqual(
+    decode("data->>'kind' = 'a'"),
+    binary("=", binary("->>", column("data"), { _tag: "StringLiteral", value: "kind" }), {
+      _tag: "StringLiteral",
+      value: "a",
+    }),
+  );
+  roundTrip("data ->> 'kind' = 'a'");
+  roundTrip("data->>'kind'", "data ->> 'kind'");
+  // Left associative, like `||`: `a || b -> 'k'` is `(a || b) -> 'k'`.
+  assert.deepEqual(
+    decode("a || b -> 'k'"),
+    binary("->", binary("||", column("a"), column("b")), { _tag: "StringLiteral", value: "k" }),
+  );
+  roundTrip("a || b -> 'k'");
+  // `->` chains: `data->'a'->>'b'` is `(data -> 'a') ->> 'b'`.
+  roundTrip("data -> 'a' ->> 'b'", "data -> 'a' ->> 'b'");
+  assert.deepEqual(
+    decode("data->'a'->>'b'"),
+    binary("->>", binary("->", column("data"), { _tag: "StringLiteral", value: "a" }), {
+      _tag: "StringLiteral",
+      value: "b",
+    }),
+  );
+  // Operators of the same level take parentheses only on the right.
+  roundTrip("a -> (b || c)", "a -> (b || c)");
+  assert.equal(
+    encode(binary("->", column("a"), binary("->", column("b"), column("c")))),
+    "a -> (b -> c)",
+  );
+  assert.equal(
+    encode(binary("->", binary("->", column("a"), column("b")), column("c"))),
+    "a -> b -> c",
+  );
+  // Tighter operators need no parentheses on either side.
+  assert.equal(
+    encode(binary("->", binary("+", column("a"), column("b")), column("c"))),
+    "a + b -> c",
+  );
+  assert.equal(
+    encode(binary("+", binary("->", column("a"), column("b")), column("c"))),
+    "(a -> b) + c",
+  );
+  // Other JSON operators stay rejected.
+  assert.match(failure("data <@ '{}'").message, /operator <@ is not supported/);
+});
+
+test("regular expression and JSON containment operators bind at the other-operator level", () => {
+  for (const operator of ["~", "~*", "!~", "!~*", "@>", "?", "#>"] as const) {
+    roundTrip(`a ${operator} 'x'`);
+    roundTrip(`a${operator}'x'`, `a ${operator} 'x'`);
+    assert.deepEqual(
+      decode(`a ${operator} 'x' = b`),
+      binary(
+        "=",
+        binary(operator, column("a"), { _tag: "StringLiteral", value: "x" }),
+        column("b"),
+      ),
+    );
+    // Left associative, with `||`.
+    assert.deepEqual(
+      decode(`a || b ${operator} 'x'`),
+      binary(operator, binary("||", column("a"), column("b")), {
+        _tag: "StringLiteral",
+        value: "x",
+      }),
+    );
+    assert.equal(
+      encode(binary(operator, column("a"), binary("||", column("b"), column("c")))),
+      `a ${operator} (b || c)`,
+    );
+  }
+  roundTrip("a ~ 'x' AND b !~* 'y' OR c @> d");
+  roundTrip("a #> '{k}' ? 'z'");
+  roundTrip("a ~ -1");
+});
+
 test("non-associative operators cannot follow one another", () => {
   for (const source of ["a = b = c", "a < b = c", "a LIKE b IN (c)", "a LIKE b LIKE c"]) {
     assert.ok(failure(source).committed, source);
@@ -289,19 +368,112 @@ test("the b_expr variant stops before predicates and boolean operators", () => {
   writes("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP");
 });
 
-test("subqueries are rejected", () => {
-  for (const source of [
-    "(SELECT 1)",
-    "(select a from t)",
-    "(VALUES (1))",
-    "EXISTS (SELECT 1)",
-    "a IN (SELECT 1)",
-    "ARRAY(SELECT 1)",
-    "1 + (WITH x AS (SELECT 1) SELECT 1)",
-  ]) {
+test("subqueries read the grammar's query", () => {
+  const one = run(document(grammar.query).decode("SELECT 1"));
+  assert.deepEqual(decode("(SELECT 1)"), { _tag: "ScalarSubquery", query: one });
+  assert.deepEqual(decode("EXISTS (SELECT 1)"), { _tag: "ExistsExpression", query: one });
+  assert.deepEqual(decode("ARRAY(SELECT 1)"), { _tag: "ArraySubquery", query: one });
+  assert.deepEqual(decode("a NOT IN (SELECT 1)"), {
+    _tag: "InSubquery",
+    expression: column("a"),
+    negated: true,
+    query: one,
+  });
+  roundTrip("(SELECT 1)");
+  roundTrip(
+    "(select a from t where b > 0 order by a limit 1)",
+    "(SELECT a FROM t WHERE b > 0 ORDER BY a LIMIT 1)",
+  );
+  roundTrip("EXISTS (SELECT 1 FROM t WHERE t.a = u.a)");
+  roundTrip("ARRAY(SELECT a FROM t ORDER BY a)");
+  roundTrip("a IN (SELECT b FROM t UNION SELECT c FROM u)");
+  roundTrip("((SELECT 1))", "(SELECT 1)");
+  roundTrip("(SELECT (SELECT 1) + 1)");
+  // A list stays a list, including a parenthesized subquery inside it.
+  assert.equal(decode("a IN ((SELECT 1), 2)")._tag, "InExpression");
+  roundTrip("a IN ((SELECT 1), 2)");
+  roundTrip("a IN ((SELECT 1))");
+});
+
+test("quantified comparisons round-trip and keep SOME as written", () => {
+  roundTrip("a = ANY (ARRAY[20, 30])");
+  roundTrip("a <> ALL (b)");
+  roundTrip("a < some (b)", "a < SOME (b)");
+  roundTrip("a != ANY (b)", "a <> ANY (b)");
+  roundTrip("a >= ALL (SELECT b FROM t)");
+  roundTrip("a = ANY (ARRAY[1]) AND b = SOME (SELECT 1)");
+  roundTrip("a + 1 = ANY (b)");
+  roundTrip("(a = b) = ANY (c)", "(a = b) = ANY (c)");
+  roundTrip("a = ANY ((SELECT b FROM t))");
+  roundTrip("a = ANY (b) = c", "(a = ANY (b)) = c");
+  assert.deepEqual(decode("a = ANY (b)"), {
+    _tag: "QuantifiedComparison",
+    array: column("b"),
+    expression: column("a"),
+    operator: "=",
+    quantifier: "ANY",
+  });
+  assert.equal(decode("a = some (SELECT 1)")._tag, "QuantifiedSubquery");
+  assert.equal(decode("a = ((SELECT 1))")._tag, "BinaryExpression");
+  assert.ok(
+    Result.isFailure(run(Effect.result(full.encode({ _tag: "QuantifiedComparison" } as never)))),
+  );
+});
+
+test("subqueries take their place in the precedence table", () => {
+  // EXISTS and scalar subqueries are primary; IN (query) is a predicate.
+  assert.deepEqual(decode("NOT EXISTS (SELECT 1)"), {
+    _tag: "NotExpression",
+    operand: decode("EXISTS (SELECT 1)"),
+  });
+  roundTrip("NOT EXISTS (SELECT 1)");
+  roundTrip("NOT EXISTS (SELECT 1) AND a");
+  const conjunction = decode("x IN (SELECT a FROM t) AND y");
+  assert.equal(conjunction._tag, "LogicalExpression");
+  roundTrip("x IN (SELECT a FROM t) AND y");
+  roundTrip("x NOT IN (SELECT a FROM t) OR y IS NULL");
+  roundTrip("(SELECT 1) + 2 * (SELECT 3)");
+  roundTrip("-(SELECT 1)");
+  roundTrip("(SELECT 1)::TEXT");
+  roundTrip("a + b IN (SELECT 1)");
+  roundTrip("(a = b) IN (SELECT TRUE)");
+  roundTrip("(a IN (SELECT 1)) = b", "a IN (SELECT 1) = b");
+  roundTrip("(a IN (SELECT 1)) IS NULL", "a IN (SELECT 1) IS NULL");
+  roundTrip("a = b IN (SELECT 1)");
+  assert.ok(failure("a LIKE b IN (SELECT 1)").committed);
+  // b_expr: subqueries are c_expr, IN (query) is not.
+  const restricted = document(grammar.defaultExpression);
+  const writes = (source: string) => run(restricted.encode(decode(source)));
+  assert.throws(() => writes("(SELECT 1)"), /subqueries in DEFAULT/);
+  assert.throws(() => writes("a IN (SELECT 1)"), /subqueries in DEFAULT/);
+});
+
+test("a malformed or unsupported subquery is a committed error", () => {
+  const cases: readonly (readonly [string, RegExp])[] = [
+    ["(SELECT 1", /\)/],
+    ["EXISTS (1)", /SELECT/],
+    ["(VALUES (1))", /VALUES/],
+    ["1 + (WITH RECURSIVE x AS (SELECT 1) SELECT 1)", /WITH RECURSIVE/],
+    ["a IN (TABLE t)", /TABLE/],
+    ["a = ANY (SELECT 1", /\)/],
+    ["a = ANY (VALUES (1))", /VALUES/],
+    ["EXISTS (SELECT 1 FROM (SELECT 1) x)", /derived table/],
+    ["(SELECT 1 FROM LATERAL (SELECT 1) x)", /LATERAL/],
+  ];
+  for (const [source, message] of cases) {
     const error = failure(source);
-    assert.ok(error.committed, source);
-    assert.match(error.message, /subquery is not supported/, source);
+    assert.ok(error.committed, `${source}: ${error.message}`);
+    assert.match(error.message, message, source);
+  }
+});
+
+test("encoding a subquery needs a query", () => {
+  for (const value of [
+    { _tag: "ScalarSubquery" },
+    { _tag: "ExistsExpression", query: { _tag: "SelectCore" } },
+    { _tag: "InSubquery", expression: column("a"), negated: false, query: null },
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(full.encode(value as Expression)))));
   }
 });
 
@@ -311,15 +483,19 @@ test("out-of-scope syntax is rejected", () => {
     ["ROW(1, 2)", /row constructor/],
     ["a[1]", /array subscript/],
     ["ARRAY[1][1]", /array subscript/],
-    ["a = ANY(b)", /ANY, ALL and SOME/],
-    ["a = ALL (b)", /ANY, ALL and SOME/],
-    ["a > some(b)", /ANY, ALL and SOME/],
+    ["ANY(b)", /ANY, ALL and SOME outside/],
+    ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
+    ["a + ALL (b)", /ANY, ALL and SOME outside/],
+    ["a = ANY b", /expression|\(/],
     ["a SIMILAR TO 'x'", /SIMILAR TO/],
     ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
-    ["a ~ 'x'", /operator ~ is not supported/],
-    ["a !~* 'x'", /operator !~\* is not supported/],
-    ["a ->> 'k'", /operator ->> is not supported/],
-    ["a @> b", /operator @> is not supported/],
+    ["a <@ b", /operator <@ is not supported/],
+    ["a ?| b", /operator \?\| is not supported/],
+    ["a ?& b", /operator \?& is not supported/],
+    ["a @? b", /operator @\? is not supported/],
+    ["a @@ b", /operator @@ is not supported/],
+    ["a #- b", /operator #- is not supported/],
+    ["a #>> '{k}'", /operator #>> is not supported/],
     ["a ISNULL", /ISNULL and NOTNULL/],
     ["a notnull", /ISNULL and NOTNULL/],
     ["a AT TIME ZONE 'UTC'", /AT TIME ZONE/],
@@ -353,7 +529,7 @@ test("encoding rejects nodes outside the AST", () => {
     assert.ok(Result.isFailure(run(Effect.result(expression.encode(value as Expression)))));
   fails({ _tag: "SubqueryExpression" });
   fails(null);
-  fails({ _tag: "BinaryExpression", left: column("a"), operator: "~", right: column("b") });
+  fails({ _tag: "BinaryExpression", left: column("a"), operator: "<@", right: column("b") });
   fails({ _tag: "FunctionCall", arguments: [], distinct: true, name: "f" });
   fails({ _tag: "ConditionalExpression", arguments: [number("1")], function: "NULLIF" });
   fails({ _tag: "CaseExpression", branches: [] });

@@ -17,6 +17,7 @@ import type {
 
 import { grammar } from "./grammar.ts";
 import { defaultNamespace } from "./model/identity.ts";
+import { rewriteReferences } from "./model/views.ts";
 import { trivia } from "./tokens.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
@@ -25,11 +26,29 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateFunction: "function",
   CreateIndex: "index",
   CreateSchema: "namespace",
   CreateTable: "table",
   CreateView: "view",
+  DeclareExternalFunction: "function",
+  DeclareExternalTable: "table",
 };
+
+/** The `detail` of an external declaration: core has no symbol kind for one. */
+const externalDetails: Readonly<Record<string, string>> = {
+  DeclareExternalFunction: "external function",
+  DeclareExternalTable: "external table",
+};
+
+/** The statements that declare what their `QualifiedName` names. */
+const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateFunction",
+  "CreateTable",
+  "CreateView",
+  "DeclareExternalFunction",
+  "DeclareExternalTable",
+]);
 
 /** Keys hold semantic names (folded when bare, verbatim when quoted), so core compares them exactly. */
 const keyOf = (...parts: string[]) => JSON.stringify(parts);
@@ -43,6 +62,12 @@ function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
     }
   }
 }
+
+/**
+ * The key of the functions named `name` in `schema`. The `pg_proc` prefix cannot be a schema
+ * name (`pg_` is reserved), so it never equals a table or column key.
+ */
+const functionKeyOf = (schema: string, name: string) => keyOf("pg_proc", schema, name);
 
 const span = ({ end, start }: { end: number; start: number }) => ({ end, start });
 
@@ -67,11 +92,11 @@ const trimmed = ({
 
 /**
  * Every `Identifier` node under `node` except those of `skipped` (and their descendants) and of
- * type names. Function names are not nodes at all, so they never appear.
+ * type names and function names, which `FunctionName` nodes hold.
  */
 function* identifiersIn(node: SourceNode, skipped: ReadonlySet<SourceNode>): Generator<SourceNode> {
   for (const child of node.children) {
-    if (skipped.has(child) || child.kind === "TypeName") {
+    if (skipped.has(child) || child.kind === "TypeName" || child.kind === "FunctionName") {
       continue;
     }
     if (child.kind === "Identifier") {
@@ -132,7 +157,113 @@ const analyze = (source: string): SchemaAnalysis => {
     const name = parts.at(-1)!;
     return { name, schema: parts.length > 1 ? nameOf(parts[0]!) : undefined };
   };
+  /** The `REFERENCES` target table and columns of the constraints under `node`. */
+  const addReferences = (node: SourceNode) => {
+    for (const clause of descendants(node, "ReferencesClause")) {
+      const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(reference);
+      const table = [schema ?? defaultNamespace, nameOf(name)];
+      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
+      for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
+        for (const column of descendants(list, "Identifier")) {
+          analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+        }
+      }
+    }
+  };
+  /**
+   * The tables the `FROM` items under a `CREATE VIEW` read. An unqualified name that a `WITH` of
+   * the view shadows anywhere gives no reference.
+   */
+  const addRelations = (node: SourceNode, statement: unknown) => {
+    const shadowed = new Set<unknown>();
+    rewriteReferences(statement, (reference, cte) => {
+      if (cte) {
+        shadowed.add(reference["table"]);
+      }
+      return reference;
+    });
+    for (const item of descendants(node, "TableReference")) {
+      const target = item.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(target);
+      if (schema === undefined && shadowed.has(nameOf(name))) {
+        continue;
+      }
+      const key = keyOf(schema ?? defaultNamespace, nameOf(name));
+      analysis.references.push({ ...span(target), key, selection: span(name) });
+    }
+  };
+  /** The function calls under `node`, resolved once every declaration is known. */
+  const calls: {
+    readonly name: SourceNode;
+    readonly schema: string | undefined;
+    readonly span: SourceNode;
+  }[] = [];
+  const addCalls = (node: SourceNode) => {
+    for (const call of descendants(node, "FunctionName")) {
+      const parts = identifiers(call);
+      calls.push({
+        name: parts.at(-1)!,
+        schema: parts.length > 1 ? nameOf(parts[0]!) : undefined,
+        span: call,
+      });
+    }
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
+    if (outer.kind === "AlterTable") {
+      // An out-of-line action declares and outlines nothing. Its foreign key still references, and
+      // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      addCalls(node);
+      const target = node.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(target);
+      const table = [schema ?? defaultNamespace, nameOf(name)];
+      analysis.occurrences.push({ ...span(target), key: keyOf(...table), selection: span(name) });
+      const statement = parsed.success.value[position] as {
+        readonly action: {
+          readonly constraint?: { readonly _tag: string; readonly name?: string };
+        };
+      };
+      const constraint = node.children.find((child) => child.kind === "TableConstraint");
+      if (constraint === undefined) {
+        // `ALTER COLUMN column SET DEFAULT expression`: the column is the first direct identifier.
+        const column = identifiers(node)[0]!;
+        analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+        report("default", identifiersIn(node, new Set([target, column])));
+      } else {
+        const value = statement.action.constraint;
+        const context = constraintContexts[value?._tag ?? ""];
+        if (context !== undefined) {
+          const label = value?.name === undefined ? undefined : identifiers(constraint)[0];
+          report(context, identifiersIn(constraint, new Set(label === undefined ? [] : [label])));
+        }
+        for (const list of descendants(constraint, "ConstraintColumns")) {
+          for (const column of identifiers(list)) {
+            analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+          }
+        }
+      }
+      addReferences(node);
+      continue;
+    }
+    if (outer.kind === "AlterSequence") {
+      // The owner table and column are references, as a foreign key's. The statement declares and
+      // outlines nothing: the sequence is not an outline kind.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const owner = identifiers(node);
+      const column = owner.at(-1)!;
+      const table = owner.at(-2)!;
+      const schema = owner.length > 2 ? owner.at(-3) : undefined;
+      const key = [schema === undefined ? defaultNamespace : nameOf(schema), nameOf(table)];
+      analysis.references.push({
+        end: table.end,
+        key: keyOf(...key),
+        selection: span(table),
+        start: (schema ?? table).start,
+      });
+      analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
+      continue;
+    }
     const kind = kinds[outer.kind];
     if (kind === undefined) {
       continue;
@@ -140,21 +271,37 @@ const analyze = (source: string): SchemaAnalysis => {
     // The document wraps each statement (with its `;`) around the statement's own node.
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
-    const nameNode =
-      outer.kind === "CreateTable" || outer.kind === "CreateView"
-        ? qualified(target!).name
-        : identifiers(node)[0]!;
+    const nameNode = qualifiedDeclarations.has(outer.kind)
+      ? qualified(target!).name
+      : identifiers(node)[0]!;
     const written = target === undefined ? undefined : qualified(target).schema;
+    const external = externalDetails[outer.kind];
+    const detail =
+      external === undefined
+        ? written
+        : written === undefined
+          ? external
+          : `${external} in ${written}`;
     const symbol: MutableSymbol = {
       children: [],
       kind,
       name: nameOf(nameNode),
       range: span(outer),
       selection: span(nameNode),
-      ...(written === undefined ? {} : { detail: written }),
+      ...(detail === undefined ? {} : { detail }),
     };
     analysis.symbols.push(symbol);
+    addCalls(node);
+    if (outer.kind === "CreateFunction" || outer.kind === "DeclareExternalFunction") {
+      // Overloads share one key, so a call has every overload as its definition.
+      analysis.declarations.push({
+        key: functionKeyOf(written ?? defaultNamespace, symbol.name),
+        selection: symbol.selection,
+      });
+    }
     if (outer.kind === "CreateView") {
+      // FROM tables are references; their names stay unresolved too, so rename still refuses them.
+      addRelations(node, parsed.success.value[position]);
       report("view", identifiersIn(node, new Set([target!])));
       for (const column of identifiers(node)) {
         symbol.children.push({
@@ -179,7 +326,7 @@ const analyze = (source: string): SchemaAnalysis => {
         analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
       }
     }
-    if (outer.kind !== "CreateTable") {
+    if (outer.kind !== "CreateTable" && outer.kind !== "DeclareExternalTable") {
       continue;
     }
     const namespace = written ?? defaultNamespace;
@@ -190,7 +337,7 @@ const analyze = (source: string): SchemaAnalysis => {
       scope: keyOf(namespace),
       selection: symbol.selection,
     });
-    for (const column of descendants(node, "ColumnDefinition")) {
+    const addColumn = (column: SourceNode) => {
       const first = identifiers(column)[0]!;
       const name = nameOf(first);
       const selection = span(first);
@@ -201,6 +348,27 @@ const analyze = (source: string): SchemaAnalysis => {
         scope: tableKey,
         selection,
       });
+    };
+    const addKeyColumns = (list: SourceNode) => {
+      for (const column of identifiers(list)) {
+        analysis.occurrences.push({
+          ...span(column),
+          key: keyOf(namespace, symbol.name, nameOf(column)),
+        });
+      }
+    };
+    if (outer.kind === "DeclareExternalTable") {
+      // An element is a column or a key, whose identifiers are its columns; their AST tells which.
+      const { elements } = parsed.success.value[position] as {
+        readonly elements: readonly { readonly _tag: string }[];
+      };
+      for (const [order, element] of [...descendants(node, "ExternalElement")].entries()) {
+        (elements[order]!._tag === "Column" ? addColumn : addKeyColumns)(element);
+      }
+      continue;
+    }
+    for (const column of descendants(node, "ColumnDefinition")) {
+      addColumn(column);
     }
     // A constraint's context comes from its AST `_tag`, matched to its node in order.
     const statement = parsed.success.value[position] as {
@@ -232,23 +400,20 @@ const analyze = (source: string): SchemaAnalysis => {
       }
     }
     for (const list of descendants(node, "ConstraintColumns")) {
-      for (const column of identifiers(list)) {
-        analysis.occurrences.push({
-          ...span(column),
-          key: keyOf(namespace, symbol.name, nameOf(column)),
-        });
-      }
+      addKeyColumns(list);
     }
-    for (const clause of descendants(node, "ReferencesClause")) {
-      const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
-      const { name, schema } = qualified(reference);
-      const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
-      for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
-        for (const column of descendants(list, "Identifier")) {
-          analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
-        }
-      }
+    addReferences(node);
+  }
+  // A call refers to a declared function only; a built-in name has no declaration to go to.
+  const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
+  for (const call of calls) {
+    const key = functionKeyOf(call.schema ?? defaultNamespace, nameOf(call.name));
+    if (declared.has(key)) {
+      analysis.references.push({
+        ...span(call.span),
+        key,
+        selection: span(call.name),
+      });
     }
   }
   return trimmed(analysis);

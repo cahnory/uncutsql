@@ -1,0 +1,1 @@
+CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET work_mem = '64MB' AS $$SELECT 1$$;

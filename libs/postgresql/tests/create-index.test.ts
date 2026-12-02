@@ -104,6 +104,65 @@ test("expression and function terms: parentheses are written only where needed",
   );
 });
 
+test("USING keeps the folded built-in method, and btree is written back as written", () => {
+  for (const method of ["btree", "hash", "gin", "gist", "spgist", "brin"]) {
+    const value = roundTrip(
+      `create unique index if not exists i on s.t using ${method.toUpperCase()} (a desc) where a > 0`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS i ON s.t USING ${method} (a DESC) WHERE a > 0`,
+    );
+    assert.equal(value.method, method);
+  }
+  assert.equal(
+    roundTrip(`CREATE INDEX i ON t USING "gin" (a)`, "CREATE INDEX i ON t USING gin (a)").method,
+    "gin",
+  );
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "method"),
+  );
+  assert.match(failure("CREATE INDEX i ON t USING (a)"), /Expected/);
+});
+
+test("an operator class follows COLLATE and precedes the ordering, qualified as written", () => {
+  assert.deepEqual(
+    roundTrip(
+      `create index i on t using GIN (data JSONB_PATH_OPS)`,
+      "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
+    ).terms,
+    [{ expression: column("data"), opclass: { name: "jsonb_path_ops" } }],
+  );
+  assert.deepEqual(
+    roundTrip(
+      `CREATE INDEX i ON t (a collate "C" pg_catalog.text_pattern_ops desc nulls last, lower(b) "text_ops", (a || b) text_ops)`,
+      `CREATE INDEX i ON t (a COLLATE "C" pg_catalog.text_pattern_ops DESC NULLS LAST, lower(b) text_ops, (a || b) text_ops)`,
+    ).terms.map((term) => term.opclass),
+    [
+      { name: "text_pattern_ops", schema: "pg_catalog" },
+      { name: "text_ops" },
+      { name: "text_ops" },
+    ],
+  );
+  // The term rule does not check the method: toDatabaseSchema reports a mismatch.
+  assert.equal(
+    roundTrip("CREATE INDEX i ON t (a jsonb_path_ops)", "CREATE INDEX i ON t (a jsonb_path_ops)")
+      .terms[0]!.opclass?.name,
+    "jsonb_path_ops",
+  );
+});
+
+test("INCLUDE keeps its columns in written order, before WHERE", () => {
+  const value = roundTrip(
+    `create unique index i on t using btree (a) include (C, "B", a) where a > 0`,
+    `CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (c, "B", a) WHERE a > 0`,
+  );
+  assert.deepEqual(value.include, ["c", "B", "a"]);
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "include"),
+  );
+  const empty = run(Effect.result(indexes.encode({ ...value, include: [] })));
+  assert.ok(Result.isFailure(empty));
+  assert.match(String(empty.failure), /at least one included column/);
+});
+
 test("a partial index reads the full expression after WHERE", () => {
   const value = roundTrip(
     "create index i on t (a) where a > 0 and b is not null or c in (1, 2)",
@@ -117,11 +176,23 @@ test("out-of-scope forms are committed errors naming the form", () => {
   unsupported("CREATE INDEX ON t (a)", "an unnamed index");
   unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
   unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
-  unsupported("CREATE INDEX i ON t USING btree (a)", "USING method");
-  unsupported("CREATE INDEX i ON t (a text_pattern_ops)", "an operator class");
-  unsupported(`CREATE INDEX i ON t (a COLLATE "C" text_pattern_ops DESC)`, "an operator class");
-  unsupported("CREATE INDEX i ON t (a) INCLUDE (b)", "INCLUDE");
+  unsupported("CREATE INDEX i ON t USING hnsw (a)", "index access method hnsw");
+  unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
+  unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
+  unsupported("CREATE INDEX i ON t USING gin (a gin_trgm_ops)", "operator class gin_trgm_ops");
+  unsupported("CREATE INDEX i ON t (a vector_cosine_ops)", "operator class vector_cosine_ops");
+  unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
+  unsupported("CREATE INDEX i ON t (a public.text_ops)", "operator class public.text_ops");
+  unsupported("CREATE INDEX i ON t (a text_ops(siglen = 8))", "an operator class with parameters");
   unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
+  unsupported(
+    "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
+    "NULLS NOT DISTINCT",
+  );
+  unsupported(
+    "CREATE INDEX i ON t (a) INCLUDE (b) WITH (fillfactor = 70)",
+    "WITH (…) storage parameters",
+  );
   unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS DISTINCT", "NULLS DISTINCT");
   unsupported("CREATE INDEX i ON t (a) WITH (fillfactor = 70)", "WITH (…) storage parameters");
   unsupported("CREATE INDEX i ON t (a) TABLESPACE x", "TABLESPACE");
@@ -146,6 +217,16 @@ test("invalid indexes are rejected", () => {
     "CREATE INDEX i ON t (a ASC DESC)",
     "CREATE INDEX i ON t (a NULLS)",
     "CREATE INDEX i ON t ((SELECT 1))",
+    // INCLUDE takes plain columns only, as in PostgreSQL.
+    "CREATE INDEX i ON t (a) INCLUDE ()",
+    "CREATE INDEX i ON t (a) INCLUDE b",
+    "CREATE INDEX i ON t (a) INCLUDE (b,)",
+    "CREATE INDEX i ON t (a) INCLUDE (lower(b))",
+    "CREATE INDEX i ON t (a) INCLUDE ((b))",
+    "CREATE INDEX i ON t (a) INCLUDE (t.b)",
+    "CREATE INDEX i ON t (a) INCLUDE (b DESC)",
+    "CREATE INDEX i ON t (a) INCLUDE (b text_ops)",
+    "CREATE INDEX i ON t (a) WHERE a > 0 INCLUDE (b)",
   ]) {
     failure(source);
   }

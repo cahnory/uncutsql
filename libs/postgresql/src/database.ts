@@ -1,13 +1,22 @@
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import {
+  functionKey,
+  functionLabel,
+  SchemaDiffError,
+  schemaValueEqual,
+  tableKey,
+  validateDatabase,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   DiffDiagnostic,
@@ -15,20 +24,39 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterSequence } from "./codecs/alter-sequence.ts";
+import type { AlterTable } from "./codecs/alter-table.ts";
+import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
+import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { serialSequenceName } from "./migration/names.ts";
 import {
   collateKind,
   columnConstraintModel,
   constraintNames,
+  foreignKeyReferences,
   tableConstraintModel,
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
+import type { DataType } from "./model/data-type.ts";
+import {
+  externalFunctionModel,
+  externalStatements,
+  externalTableModel,
+  orderExternals,
+} from "./model/externals.ts";
+import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
+import type { CallPosition, CallScope } from "./model/function-calls.ts";
+import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -38,19 +66,57 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel } from "./model/indexes.ts";
+import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  alterSequenceSyntax,
+  nextvalDefault,
+  ownedByOf,
+  sequenceFunctionCalls,
+  sequenceModel,
+  sequenceSyntax,
+} from "./model/sequences.ts";
+import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
-import { viewModel, viewSyntax } from "./model/views.ts";
+import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
-/** The model of a table, with the diagnostics of its names and types. */
+/** The remedy for an object in a schema the files do not create (ADR 0024). */
+const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
+
+/** The sequence checks of the schema being read, which a table's expressions need. */
+interface TableHooks {
+  /** The expression with its function calls resolved (ADR 0023 Decision 5). */
+  readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  /** The `Default` constraint with its `nextval` call resolved to a sequence. */
+  readonly resolveDefault: (model: Constraint, column: string) => Constraint;
+  /** Reports the sequence functions called in `node`, which stands in `place`. */
+  readonly scan: (place: string, node: unknown, column?: string) => void;
+}
+
+/** A serial column of a table and the integer type its sequence has. */
+interface SerialColumn {
+  readonly column: string;
+  readonly dataType: string;
+}
+
+/** The constraints a serial column cannot combine with, and what PostgreSQL calls them. */
+const serialConflicts: Readonly<Record<string, string>> = {
+  Default: "DEFAULT",
+  Generated: "GENERATED ALWAYS AS (…)",
+  Identity: "GENERATED … AS IDENTITY",
+  Null: "NULL",
+};
+
+/** The model of a table and its serial columns, with the diagnostics of its names and types. */
 const tableModel = (
   statement: CreateTable,
   identity: TableIdentity,
   report: (code: string, message: string, column?: string) => void,
-): DatabaseTable => {
+  hooks: TableHooks,
+): { readonly serials: readonly SerialColumn[]; readonly table: DatabaseTable } => {
+  const serials: SerialColumn[] = [];
   const names = (owner: string, items: readonly string[], column?: string) => {
     for (const name of items) {
       if (nameTooLong(name)) {
@@ -68,12 +134,28 @@ const tableModel = (
   const constraints: Constraint[] = [];
   for (const element of statement.elements) {
     if (element._tag !== "ColumnDefinition") {
-      const model = tableConstraintModel(element);
+      const written =
+        element._tag === "Check"
+          ? {
+              ...element,
+              expression: hooks.calls(
+                "check",
+                `a CHECK constraint of ${label}`,
+                element.expression,
+              ),
+            }
+          : element;
+      const model = tableConstraintModel(written);
+      hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
       continue;
     }
-    const dataType = toDataType(element.type);
+    const spelling = serialSpelling(element.type);
+    const dataType =
+      spelling === undefined
+        ? toDataType(element.type as TypeName)
+        : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
       report(
         "InvalidDataType",
@@ -81,13 +163,78 @@ const tableModel = (
         element.name,
       );
     }
-    const columnConstraints = [
+    const columnConstraints: Constraint[] = [
       ...(element.collation === undefined
         ? []
         : [{ kind: collateKind, properties: { collation: element.collation } }]),
-      ...element.constraints.map(columnConstraintModel),
+      ...element.constraints.map((original) => {
+        const constraint =
+          original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
+            ? {
+                ...original,
+                expression: hooks.calls(
+                  original._tag === "Check"
+                    ? "check"
+                    : original._tag === "Default"
+                      ? "default"
+                      : original.storage === "VIRTUAL"
+                        ? "virtual"
+                        : "generated",
+                  `${
+                    original._tag === "Check"
+                      ? "the CHECK constraint"
+                      : original._tag === "Default"
+                        ? "the default"
+                        : "the generated expression"
+                  } of column ${element.name}`,
+                  original.expression,
+                  element.name,
+                ),
+              }
+            : original;
+        const model = columnConstraintModel(constraint);
+        if (constraint._tag === "Default") {
+          return hooks.resolveDefault(model, element.name);
+        }
+        hooks.scan(label, constraint, element.name);
+        return model;
+      }),
     ];
     names(label, [element.name, ...columnConstraints.flatMap(constraintNames)], element.name);
+    if (spelling !== undefined) {
+      // ADR 0022 Decision 3: NOT NULL unless declared, and the nextval default last.
+      let valid = true;
+      for (const constraint of element.constraints) {
+        const conflict = serialConflicts[constraint._tag];
+        if (conflict !== undefined) {
+          valid = false;
+          report(
+            "InvalidSerialColumn",
+            `Column ${element.name} is ${spelling}, which PostgreSQL does not accept with ${conflict}: a serial column is NOT NULL with a nextval default`,
+            element.name,
+          );
+        }
+      }
+      if (valid) {
+        const sequence = serialSequenceName(identity.name, element.name);
+        const notNull = columnConstraints.some((item) => item.kind === "NotNull");
+        columnConstraints.splice(
+          columnConstraints.length === 0 || columnConstraints[0]!.kind !== collateKind ? 0 : 1,
+          0,
+          ...(notNull ? [] : [{ kind: "NotNull", properties: {} }]),
+        );
+        columnConstraints.push({
+          kind: "Default",
+          properties: {
+            expression: {
+              _tag: "NextValue",
+              sequence: { name: sequence, schema: identity.schema! },
+            },
+          },
+        });
+        serials.push({ column: element.name, dataType: serialTypes[spelling] });
+      }
+    }
     columns.push({
       constraints: columnConstraints,
       dataType: Result.isSuccess(dataType) ? dataType.success : null,
@@ -95,7 +242,10 @@ const tableModel = (
       name: element.name,
     });
   }
-  return { columns, constraints, identity, name: identity.name, options: {} };
+  return {
+    serials,
+    table: { columns, constraints, identity, name: identity.name, options: {} },
+  };
 };
 
 /**
@@ -125,6 +275,308 @@ export const toDatabaseSchema = (
     const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
     const tableIndexes = new Map<string, DatabaseIndex[]>();
     const views = new Map<string, DatabaseView>();
+    const sequences = new Map<string, DatabaseSequence>();
+    // Every relation the document declares, anywhere: a serial column's derived sequence name
+    // must not equal one (ADR 0022 Decision 3). Indexes live in their table's schema.
+    const declaredRelations = new Set<string>();
+    for (const statement of statements) {
+      switch (statement._tag) {
+        case "CreateIndex":
+        case "CreateSequence":
+        case "CreateTable":
+        case "CreateView":
+          declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          break;
+      }
+    }
+    // The serial columns whose default the expansion wrote, by table key and column.
+    const serialOwned = new Set<string>();
+    const taken = (key: string) =>
+      relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
+    const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
+      for (const name of sequenceFunctionCalls(node)) {
+        report(
+          identity,
+          "UnsupportedSequenceFunction",
+          `${name} in ${place} is not supported: ${name === "nextval" ? "only a whole column default can call nextval" : `${name} reads or changes session state, which is not a declaration`}`,
+          column,
+        );
+      }
+    };
+    // Every function the document declares, by name, for ambiguity and "declared later".
+    const declaredFunctions = new Map<string, number>();
+    for (const statement of statements) {
+      if (statement._tag === "CreateFunction" || statement._tag === "DeclareExternalFunction") {
+        const key = callName(
+          relationIdentity(statement.schema, statement.name).schema!,
+          statement.name,
+        );
+        declaredFunctions.set(key, (declaredFunctions.get(key) ?? 0) + 1);
+      }
+    }
+    // Functions do not share the relation namespace: a table and a function can have one name.
+    const functions = new Map<string, DatabaseFunction>();
+    // Duplicates are kept, for `validateDatabase` to report them.
+    const externalTables: DatabaseTable[] = [];
+    const externalFunctions: DatabaseFunction[] = [];
+    const callScope: CallScope = {
+      declared: declaredFunctions,
+      earlier: () => [...functions.values(), ...externalFunctions],
+    };
+    const calls = <T>(
+      identity: TableIdentity,
+      position: CallPosition,
+      place: string,
+      node: T,
+      column?: string,
+    ): T => {
+      const resolved = resolveCalls(node, position, place, callScope);
+      for (const problem of resolved.problems) {
+        report(identity, problem.code, problem.message, column);
+      }
+      return resolved.node;
+    };
+    const resolveDefault = (identity: TableIdentity, model: Constraint, column: string) => {
+      const expression = model.properties["expression"];
+      const found = nextvalDefault(expression);
+      if (found.kind === "other") {
+        scan(identity, `the default of column ${column}`, expression, column);
+        return model;
+      }
+      if (found.kind === "unbound") {
+        report(
+          identity,
+          "UnboundSequenceReference",
+          `The default of column ${column} calls nextval, but ${found.reason}`,
+          column,
+        );
+        return model;
+      }
+      const key = tableKey(found.sequence);
+      if (!sequences.has(key)) {
+        const other = relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? "a view"
+            : indexes.has(key)
+              ? "an index"
+              : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          other === undefined
+            ? `The default of column ${column} uses sequence ${found.sequence.schema}.${found.sequence.name}, which no earlier CREATE SEQUENCE declares`
+            : `The default of column ${column} calls nextval on ${found.sequence.schema}.${found.sequence.name}, which is ${other}, not a sequence`,
+          column,
+        );
+        return model;
+      }
+      return {
+        ...model,
+        properties: {
+          ...model.properties,
+          expression: { _tag: "NextValue", sequence: found.sequence },
+        },
+      };
+    };
+    /** The owner a sequence is declared with, or `undefined` after reporting why it is not one. */
+    const sequenceOwner = (
+      identity: TableIdentity,
+      written: SequenceOwnerName,
+    ): DatabaseSequence["owner"] => {
+      const target = relationIdentity(written.schema, written.table);
+      const key = tableKey(target);
+      const label = `${target.schema}.${target.name}.${written.column}`;
+      const table = relations.get(key);
+      if (target.schema !== identity.schema) {
+        report(
+          identity,
+          "SequenceOwnerSchema",
+          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
+        );
+      } else if (table === undefined) {
+        const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
+          other === undefined
+            ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
+            : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
+        );
+      } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
+        report(
+          identity,
+          "UndeclaredColumn",
+          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
+          written.column,
+        );
+      } else {
+        return { column: written.column, table: target };
+      }
+      return undefined;
+    };
+    const alterSequence = (statement: AlterSequence) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in sequence ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const sequence = sequences.get(key);
+      if (sequence === undefined) {
+        const other = relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? "a view"
+            : indexes.has(key)
+              ? "an index"
+              : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          other === undefined
+            ? `ALTER SEQUENCE ${label} targets a sequence that no earlier CREATE SEQUENCE declares`
+            : `ALTER SEQUENCE ${label} targets ${other}, not a sequence`,
+        );
+        return;
+      }
+      const owner = sequenceOwner(identity, statement.owner);
+      if (owner === undefined) {
+        return;
+      }
+      if (sequence.owner !== undefined) {
+        report(
+          identity,
+          "DuplicateSequenceOwner",
+          `ALTER SEQUENCE ${label} sets an owner, but the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
+          statement.owner.column,
+        );
+        return;
+      }
+      sequences.set(key, { ...sequence, owner });
+    };
+    const createFunction = (original: CreateFunction) => {
+      const identity = relationIdentity(original.schema, original.name);
+      const label = `${identity.schema}.${identity.name}`;
+      // Argument defaults see the functions declared before this one, not the function itself.
+      const statement: CreateFunction = {
+        ...original,
+        arguments: original.arguments.map((argument) =>
+          argument.default === undefined
+            ? argument
+            : {
+                ...argument,
+                default: {
+                  ...argument.default,
+                  expression: calls(
+                    identity,
+                    "argument default",
+                    `an argument default of function ${label}`,
+                    argument.default.expression,
+                  ),
+                },
+              },
+        ),
+      };
+      for (const name of [
+        statement.schema,
+        statement.name,
+        ...statement.arguments.map((argument) => argument.name),
+      ]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in function ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const { function: fn, problems } = functionModel(statement);
+      for (const problem of problems) {
+        report(identity, problem.code, `Function ${label}: ${problem.message}`);
+      }
+      const key = functionKey(fn);
+      const existing = functions.get(key);
+      if (existing === undefined) {
+        functions.set(key, fn);
+      } else if (
+        !statement.orReplace ||
+        !schemaValueEqual(existing as unknown as SchemaValue, fn as unknown as SchemaValue)
+      ) {
+        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
+        report(
+          identity,
+          "DuplicateFunction",
+          `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+        );
+      }
+    };
+    const createSequence = (statement: CreateSequence) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in sequence ${identity.schema}.${identity.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const { definition, problems } = sequenceModel(statement);
+      for (const problem of problems) {
+        report(
+          identity,
+          "InvalidSequenceOptions",
+          `Sequence ${identity.schema}.${identity.name}: ${problem}`,
+        );
+      }
+      const written = ownedByOf(statement);
+      const owner = written === undefined ? undefined : sequenceOwner(identity, written);
+      const sequence: DatabaseSequence = {
+        definition,
+        identity,
+        name: identity.name,
+        ...(owner === undefined ? {} : { owner }),
+      };
+      const key = tableKey(identity);
+      const existing = sequences.get(key);
+      if (!taken(key)) {
+        sequences.set(key, sequence);
+      } else if (
+        !statement.ifNotExists ||
+        existing === undefined ||
+        !schemaValueEqual(existing as unknown as SchemaValue, sequence as unknown as SchemaValue)
+      ) {
+        // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+        report(
+          identity,
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE SEQUENCE IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+            : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+        );
+      }
+    };
     const createSchema = (statement: CreateSchema) => {
       const identity = { name: statement.name };
       if (nameTooLong(statement.name)) {
@@ -155,22 +607,64 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const declareExternalTable = (statement: DeclareExternalTable) => {
+      const { problems, table } = externalTableModel(statement);
+      for (const problem of problems) {
+        report(table.identity, problem.code, problem.message, problem.column);
+      }
+      externalTables.push(table);
+    };
+    const declareExternalFunction = (statement: DeclareExternalFunction) => {
+      const { function: fn, problems } = externalFunctionModel(statement);
+      for (const problem of problems) {
+        report(fn.identity, problem.code, problem.message);
+      }
+      externalFunctions.push(fn);
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const table = tableModel(statement, identity, (code, message, column) =>
-        report(identity, code, message, column),
+      const { serials, table } = tableModel(
+        statement,
+        identity,
+        (code, message, column) => report(identity, code, message, column),
+        {
+          calls: (position, place, node, column) => calls(identity, position, place, node, column),
+          resolveDefault: (model, column) => resolveDefault(identity, model, column),
+          scan: (place, node, column) => scan(identity, place, node, column),
+        },
       );
       if (!namespaces.has(identity.schema!)) {
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined && !indexes.has(key) && !views.has(key)) {
+      if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
         relations.set(key, table);
+        for (const { column, dataType } of serials) {
+          const name = serialSequenceName(identity.name, column);
+          const sequenceIdentity = relationIdentity(identity.schema, name);
+          const sequenceKey = tableKey(sequenceIdentity);
+          if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
+            report(
+              identity,
+              "SerialSequenceNameCollision",
+              `Serial column ${column} would own sequence ${identity.schema}.${name}, but that name is also another relation or serial column of the schema; PostgreSQL would pick a name that depends on creation order. Declare the sequence explicitly: CREATE SEQUENCE … OWNED BY ${identity.name}.${column} and DEFAULT nextval('…')`,
+              column,
+            );
+            continue;
+          }
+          sequences.set(sequenceKey, {
+            definition: { dataType },
+            identity: sequenceIdentity,
+            name,
+            owner: { column, table: identity },
+          });
+          serialOwned.add(`${key}\0${column}`);
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -199,7 +693,18 @@ export const toDatabaseSchema = (
           );
         }
       }
+      scan(identity, "an index", statement);
       const owner = tableKey(target);
+      const ownerView = views.get(owner);
+      if (ownerView !== undefined && isMaterialized(ownerView)) {
+        // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
+        report(
+          identity,
+          "UnsupportedMaterializedViewIndex",
+          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}: indexes on materialized views are not supported yet`,
+        );
+        return;
+      }
       if (!relations.has(owner)) {
         report(
           identity,
@@ -208,10 +713,46 @@ export const toDatabaseSchema = (
         );
         return;
       }
-      const index = indexModel(statement);
+      const resolved: CreateIndex = {
+        ...statement,
+        terms: statement.terms.map((term) => ({
+          ...term,
+          expression: calls(
+            identity,
+            "index expression",
+            `index ${identity.schema}.${identity.name}`,
+            term.expression,
+          ),
+        })),
+        ...(statement.where === undefined
+          ? {}
+          : {
+              where: calls(
+                identity,
+                "index predicate",
+                `the predicate of index ${identity.schema}.${identity.name}`,
+                statement.where,
+              ),
+            }),
+      };
+      for (const violation of methodViolations(statement)) {
+        report(
+          identity,
+          "UnsupportedIndexMethodOption",
+          `Index ${identity.schema}.${identity.name}: ${violation}`,
+        );
+      }
+      const columns = relations.get(owner)!.columns ?? [];
+      const index = indexModel(
+        resolved,
+        (name) =>
+          columns.find((column) => column.name === name)?.dataType as unknown as
+            | DataType
+            | undefined,
+      );
       const key = tableKey(identity);
       const existing = indexes.get(key);
-      if (existing === undefined && !relations.has(key) && !views.has(key)) {
+      if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {
         indexes.set(key, { index, table: owner });
         tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
       } else if (
@@ -246,24 +787,184 @@ export const toDatabaseSchema = (
         report(
           identity,
           "UndeclaredNamespace",
-          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const key = tableKey(identity);
-      if (relations.has(key) || indexes.has(key) || views.has(key)) {
+      const view = viewModel(
+        {
+          ...statement,
+          query: calls(identity, "view", label, statement.query),
+        },
+        identity,
+      );
+      scan(identity, "a view", statement);
+      if (taken(key)) {
+        const existing = views.get(key);
+        if (
+          statement.ifNotExists !== true ||
+          existing === undefined ||
+          !schemaValueEqual(existing as unknown as SchemaValue, view as unknown as SchemaValue)
+        ) {
+          // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+          report(
+            identity,
+            statement.ifNotExists === true ? "IgnoredIfNotExists" : "RelationNameCollision",
+            statement.ifNotExists === true
+              ? `CREATE MATERIALIZED VIEW IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+              : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+          );
+        }
+        return;
+      }
+      views.set(key, view);
+    };
+    const alterTable = (statement: AlterTable) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const label = `${target.schema}.${target.name}`;
+      const action = statement.action;
+      const written =
+        action._tag === "AddConstraint" && action.constraint._tag === "Check"
+          ? {
+              ...action.constraint,
+              expression: calls(
+                target,
+                "check",
+                `a CHECK constraint of table ${label}`,
+                action.constraint.expression,
+              ),
+            }
+          : action._tag === "AddConstraint"
+            ? action.constraint
+            : undefined;
+      const model =
+        action._tag === "AddConstraint"
+          ? tableConstraintModel(written!)
+          : columnConstraintModel({
+              _tag: "Default",
+              expression: calls(
+                target,
+                "default",
+                `the default of column ${action.column}`,
+                action.expression,
+                action.column,
+              ),
+            });
+      if (action._tag === "AddConstraint") {
+        scan(target, `table ${label}`, action.constraint);
+      }
+      for (const name of [
+        ...(statement.schema === undefined ? [] : [statement.schema]),
+        statement.table,
+        ...(action._tag === "AddConstraint" ? constraintNames(model) : [action.column]),
+      ]) {
+        if (nameTooLong(name)) {
+          report(
+            target,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const table = relations.get(key);
+      if (table === undefined) {
+        const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
         report(
-          identity,
-          "RelationNameCollision",
-          `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+          target,
+          other === undefined ? "UndeclaredTable" : "AlterTableTargetNotTable",
+          other === undefined
+            ? `ALTER TABLE ${label} targets a table that no earlier CREATE TABLE declares`
+            : `ALTER TABLE ${label} targets ${other}, not a table`,
         );
         return;
       }
-      views.set(key, viewModel(statement, identity));
+      if (action._tag === "SetDefault") {
+        const columns = table.columns ?? [];
+        const index = columns.findIndex((column) => column.name === action.column);
+        if (index < 0) {
+          report(
+            target,
+            "UndeclaredColumn",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which the table does not declare`,
+            action.column,
+          );
+          return;
+        }
+        const column = columns[index]!;
+        const kinds = (column.constraints ?? []).map((item) => item.kind);
+        if (serialOwned.has(`${key}\0${action.column}`)) {
+          report(
+            target,
+            "InvalidSerialColumn",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which is a serial column: its default is the nextval of its sequence`,
+            action.column,
+          );
+          return;
+        }
+        const reason = kinds.includes("Default")
+          ? "already has a default"
+          : kinds.includes("Identity")
+            ? "is an identity column, which cannot have a default"
+            : kinds.includes("Generated")
+              ? "is a generated column, which cannot have a default"
+              : undefined;
+        if (reason !== undefined) {
+          report(
+            target,
+            reason === "already has a default" ? "DuplicateDefault" : "InvalidColumnDefault",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which ${reason}`,
+            action.column,
+          );
+          return;
+        }
+        relations.set(key, {
+          ...table,
+          columns: columns.map((item, at) =>
+            at === index
+              ? {
+                  ...item,
+                  constraints: [
+                    ...(item.constraints ?? []),
+                    resolveDefault(target, model, action.column),
+                  ],
+                }
+              : item,
+          ),
+        });
+        return;
+      }
+      const name = model.properties.name;
+      const declared = [
+        ...(table.constraints ?? []),
+        ...(table.columns ?? []).flatMap((column) => column.constraints ?? []),
+      ].some((item) => name !== undefined && item.properties.name === name);
+      if (declared) {
+        report(
+          target,
+          "DuplicateConstraintName",
+          `ALTER TABLE ${label} adds constraint ${JSON.stringify(name)}, which the table already declares`,
+        );
+        return;
+      }
+      relations.set(key, { ...table, constraints: [...(table.constraints ?? []), model] });
     };
     for (const statement of statements) {
       switch (statement._tag) {
+        case "AlterSequence":
+          alterSequence(statement);
+          break;
+        case "AlterTable":
+          alterTable(statement);
+          break;
         case "CreateSchema":
           createSchema(statement);
+          break;
+        case "CreateFunction":
+          createFunction(statement);
+          break;
+        case "CreateSequence":
+          createSequence(statement);
           break;
         case "CreateTable":
           createTable(statement);
@@ -274,15 +975,82 @@ export const toDatabaseSchema = (
         case "CreateView":
           createView(statement);
           break;
+        case "DeclareExternalFunction":
+          declareExternalFunction(statement);
+          break;
+        case "DeclareExternalTable":
+          declareExternalTable(statement);
+          break;
       }
     }
+    /**
+     * Foreign key targets and view relations resolve against the whole document, in any order
+     * (ADR 0024 Decision 3). Column references inside view queries are not checked.
+     */
+    const resolveReferences = () => {
+      const targets = new Map(
+        [...externalTables, ...relations.values()].map((table) => [
+          tableKey(table.identity),
+          table,
+        ]),
+      );
+      for (const table of relations.values()) {
+        const label = `Table ${table.identity.schema}.${table.name}`;
+        for (const { column, referenced, target } of foreignKeyReferences(table)) {
+          const name = `${target.schema}.${target.name}`;
+          const found = targets.get(tableKey(target));
+          if (found === undefined) {
+            report(
+              table.identity,
+              "UndeclaredTable",
+              `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
+              column,
+            );
+            continue;
+          }
+          for (const item of referenced) {
+            if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+              report(
+                table.identity,
+                "UndeclaredColumn",
+                `${label} references column ${item} of ${name}, which the table does not declare`,
+                column,
+              );
+            }
+          }
+        }
+      }
+      for (const view of views.values()) {
+        for (const relation of queryRelations(view.query)) {
+          const key = tableKey(relation);
+          if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
+            report(
+              view.identity,
+              "UndeclaredTable",
+              `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+            );
+          }
+        }
+      }
+    };
+    resolveReferences();
     const database: DatabaseSchema = {
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
         return items === undefined ? table : { ...table, indexes: items };
       }),
+      ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
+      ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
+      ...(externalTables.length || externalFunctions.length
+        ? {
+            externals: {
+              ...(externalFunctions.length ? { functions: externalFunctions } : {}),
+              ...(externalTables.length ? { tables: externalTables } : {}),
+            },
+          }
+        : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
@@ -295,28 +1063,73 @@ export const toDatabaseSchema = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
+const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number => {
+  const a = tableKey(left.identity);
+  const b = tableKey(right.identity);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number => {
+  const a = functionKey(left);
+  const b = functionKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 /**
  * Whether two models are equal, with namespaces compared as a set and tables in order. An empty
  * index list is the same as none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
+  // ADR 0020: an absent view options map and `{}` are the same value.
+  const comparableView = ({ options, ...view }: DatabaseView) =>
+    (options === undefined || Object.keys(options).length === 0
+      ? view
+      : { ...view, options }) as unknown as SchemaValue;
+  // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
-    return (indexes?.length ? table : rest) as unknown as SchemaValue;
+    return (indexes?.length
+      ? {
+          ...rest,
+          indexes: indexes.map(({ options, ...index }) =>
+            options === undefined || Object.keys(options).length === 0
+              ? index
+              : { ...index, options },
+          ),
+        }
+      : rest) as unknown as SchemaValue;
   };
   const before = model.namespaces ?? [];
   const after = restored.namespaces ?? [];
+  const externals = orderExternals(model.externals);
+  const restoredExternals = orderExternals(restored.externals);
   return (
+    // Externals are written in key order, the primary key first (ADR 0024 Decision 2).
+    schemaValueEqual(
+      externals.functions as unknown as SchemaValue,
+      restoredExternals.functions as unknown as SchemaValue,
+    ) &&
+    schemaValueEqual(externals.tables.map(comparable), restoredExternals.tables.map(comparable)) &&
     before.length === after.length &&
     before.every((namespace) =>
       after.some((other) =>
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
+    // A serial column's sequence is declared with its table, so the order can differ.
+    schemaValueEqual(
+      [...(model.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
+      [...(restored.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
+    ) &&
+    // Functions are written after the functions their argument defaults call.
+    schemaValueEqual(
+      [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+      [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
     schemaValueEqual(
-      (model.views ?? []) as unknown as SchemaValue,
-      (restored.views ?? []) as unknown as SchemaValue,
+      (model.views ?? []).map(comparableView),
+      (restored.views ?? []).map(comparableView),
     )
   );
 };
@@ -325,7 +1138,8 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then every table with a qualified name, each
+ * for every namespace that is not predefined, then the external declarations, the sequences and
+ * the functions, then every table with a qualified name, each
  * followed by its indexes, then every view with a qualified name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
@@ -338,6 +1152,29 @@ export const fromDatabaseSchema = (
   Effect.gen(function* () {
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
+      return yield* refuse("Database model contains malformed sequences");
+    }
+    if (model.functions !== undefined && !Array.isArray(model.functions)) {
+      return yield* refuse("Database model contains malformed functions");
+    }
+    // A built-in call whose name `public` also declares is written `pg_catalog.f(…)`: bare, it
+    // would be ambiguous (ADR 0023 Decision 5).
+    const publicNames = new Set(
+      (model.functions ?? [])
+        .filter((item) => item.identity?.schema === defaultNamespace)
+        .map((item) => item.name),
+    );
+    const tables = publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables;
+    const views = publicNames.size
+      ? qualifyBuiltinCalls(model.views ?? [], publicNames)
+      : (model.views ?? []);
+    const orderedFunctions = orderFunctions(model.functions ?? []);
+    if (orderedFunctions === undefined) {
+      return yield* refuse(
+        "Database model contains functions whose argument defaults call each other in a cycle",
+      );
     }
     if (model.triggers?.length) {
       return yield* refuse(
@@ -353,10 +1190,26 @@ export const fromDatabaseSchema = (
         `A PostgreSQL database model declares the predefined ${defaultNamespace} namespace`,
       );
     }
+    const serials = serialColumns(model);
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
-      ...(yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared))).flat(),
-      ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
+      ...(yield* externalStatements(model)),
+      ...(yield* Effect.forEach(
+        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
+        (item) => sequenceSyntax(item, declared),
+      )),
+      ...(yield* Effect.forEach(
+        publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
+        (item) => functionSyntax(item, declared),
+      )),
+      ...(yield* Effect.forEach(tables, (table) =>
+        tableStatements(table, declared, serials),
+      )).flat(),
+      ...(yield* Effect.forEach(
+        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
+        alterSequenceSyntax,
+      )).filter((item) => item !== undefined),
+      ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

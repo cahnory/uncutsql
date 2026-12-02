@@ -87,7 +87,7 @@ const rejectedTableConstraints: readonly (readonly [Codec<void>, string])[] = [
  * column lists of the names. Forms are tried in record order.
  */
 export const postgresqlTableConstraintMembers = ({
-  expression,
+  checkExpression,
   names,
 }: ConstraintLexical): PostgresqlTableConstraintMembers => {
   const columns = columnList(names);
@@ -97,12 +97,12 @@ export const postgresqlTableConstraintMembers = ({
       words.check,
       (state) =>
         Effect.gen(function* () {
-          const value = yield* decodeParenthesized(expression, state);
+          const value = yield* decodeParenthesized(checkExpression, state);
           yield* rejectForms(state, rejectedAttributes);
           return { _tag: "Check" as const, expression: value };
         }),
       (value: CheckTableConstraint) =>
-        Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
+        Effect.map(checkExpression.encode(value.expression), (text) => `CHECK (${text})`),
     ),
     Unique: member(
       "UNIQUE",

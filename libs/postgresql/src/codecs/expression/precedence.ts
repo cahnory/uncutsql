@@ -6,8 +6,9 @@
  *
  * From highest to lowest: primary forms (17), `.` (16), `::` (15), `[ ]` (14), unary `+` `-`
  * (13), `COLLATE` (12), `AT` (11), `^` (10), `* / %` (9), binary `+` `-` (8), other operators
- * including `||` (7), `BETWEEN IN LIKE ILIKE SIMILAR` (6), `< > = <= >= <>` (5), `IS` (4), `NOT`
- * (3), `AND` (2) and `OR` (1).
+ * including `||`, the JSON operators `-> ->> #> @> ?` and the regular expression operators
+ * `~ ~* !~ !~*` (7), `BETWEEN IN LIKE ILIKE SIMILAR` (6), `< > = <= >= <>` (5),
+ * `IS` (4), `NOT` (3), `AND` (2) and `OR` (1).
  */
 export const precedence = Object.freeze({
   additive: 8,
@@ -32,8 +33,15 @@ export const precedence = Object.freeze({
 /** The binary operators of the subset. `!=` decodes as `<>`, as PostgreSQL's scanner does. */
 export const binaryPrecedence = Object.freeze({
   "-": precedence.additive,
+  "->": precedence.other,
+  "->>": precedence.other,
+  "!~": precedence.other,
+  "!~*": precedence.other,
+  "?": precedence.other,
+  "@>": precedence.other,
   "*": precedence.multiplicative,
   "/": precedence.multiplicative,
+  "#>": precedence.other,
   "%": precedence.multiplicative,
   "^": precedence.exponent,
   "+": precedence.additive,
@@ -44,6 +52,8 @@ export const binaryPrecedence = Object.freeze({
   ">": precedence.comparison,
   ">=": precedence.comparison,
   "||": precedence.other,
+  "~": precedence.other,
+  "~*": precedence.other,
 } as const);
 export type BinaryOperator = keyof typeof binaryPrecedence;
 

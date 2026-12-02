@@ -4,49 +4,120 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CreateView } from "../codecs/create-view.ts";
-import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
+import type { Query } from "../codecs/query/types.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*
  * Views of ADR 0003 Decision 5. `query` is the semantic value of the query AST, which holds no
- * source positions. As for referenced tables of constraints, a table read in FROM always carries
+ * source positions. As for referenced tables of constraints, a table read in FROM (of the query or
+ * of a subquery in its expressions) always carries
  * its schema: an unqualified reference resolves to `public`, so the qualified output of
  * `fromDatabaseSchema` maps back to an equal model. Column qualifiers and aliases stay as written.
  */
 
-const resolveFrom = (item: FromItem): FromItem =>
-  item._tag === "Join"
-    ? {
-        ...item,
-        left: resolveFrom(item.left),
-        right: resolveFrom(item.right) as typeof item.right,
-      }
-    : { ...item, schema: item.schema ?? defaultNamespace };
+/**
+ * The node with every `TableReference` replaced by `rewrite(reference, cte)`, at any depth: FROM
+ * items of the query, of its compound operands, and of the subqueries in its expressions. Only
+ * FROM reads a `TableReference`. `cte` is true for a reference without a schema to a name that a
+ * `WITH` in scope declares: a CTE sees the CTEs before it, and the query that holds the `WITH`
+ * sees them all.
+ */
+export const rewriteReferences = (
+  node: unknown,
+  rewrite: (reference: Record<string, unknown>, cte: boolean) => unknown,
+  scope: ReadonlySet<string> = new Set(),
+): unknown => {
+  if (Array.isArray(node)) {
+    return node.map((item) => rewriteReferences(item, rewrite, scope));
+  }
+  if (typeof node !== "object" || node === null) {
+    return node;
+  }
+  const record = node as Record<string, unknown>;
+  if (record["_tag"] === "TableReference") {
+    return rewrite(
+      record,
+      record["schema"] === undefined && typeof record["table"] === "string"
+        ? scope.has(record["table"])
+        : false,
+    );
+  }
+  const ctes = record["_tag"] === "Query" ? record["with"] : undefined;
+  if (!Array.isArray(ctes)) {
+    return Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [key, rewriteReferences(value, rewrite, scope)]),
+    );
+  }
+  let inner = scope;
+  const rewritten: unknown[] = [];
+  for (const cte of ctes) {
+    // A CTE reads the ones before it, not itself.
+    rewritten.push(rewriteReferences(cte, rewrite, inner));
+    const name = isRecord(cte) ? cte["name"] : undefined;
+    inner = typeof name === "string" ? new Set([...inner, name]) : inner;
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key,
+      key === "with" ? rewritten : rewriteReferences(value, rewrite, inner),
+    ]),
+  );
+};
 
-const resolveBody = (body: QueryBody): QueryBody =>
-  body._tag === "CompoundSelect"
-    ? { ...body, left: resolveBody(body.left), right: resolveBody(body.right) }
-    : body.from === undefined
-      ? body
-      : { ...body, from: resolveFrom(body.from) };
+/**
+ * The query with every FROM table reference qualified, subqueries included. A reference to a CTE
+ * stays as written: it names no table.
+ */
+export const resolveQuery = (query: Query): Query =>
+  rewriteReferences(query, (reference, cte) =>
+    cte || reference["schema"] !== undefined
+      ? reference
+      : { ...reference, schema: defaultNamespace },
+  ) as Query;
 
-/** The query with every FROM table reference qualified. */
-export const resolveQuery = (query: Query): Query => ({ ...query, body: resolveBody(query.body) });
+/**
+ * The relations a resolved query reads in FROM, at any depth, each once in order of appearance.
+ * CTE names are not relations.
+ */
+export const queryRelations = (
+  query: unknown,
+): readonly { readonly name: string; readonly schema: string }[] => {
+  const found = new Map<string, { readonly name: string; readonly schema: string }>();
+  rewriteReferences(query, (reference, cte) => {
+    if (!cte) {
+      const relation = { name: String(reference["table"]), schema: String(reference["schema"]) };
+      found.set(JSON.stringify(relation), relation);
+    }
+    return reference;
+  });
+  return [...found.values()];
+};
+
+const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
+  typeof item === "object" && item !== null && !Array.isArray(item);
+
+/**
+ * The option of a materialized view (ADR 0020 Decision 6). `IF NOT EXISTS` and `WITH [NO] DATA`
+ * have no model value.
+ */
+export const materializedOption = "postgresql:materialized";
 
 /** The model of a `CREATE VIEW` statement with its resolved identity. */
 export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({
   ...(statement.columns === undefined ? {} : { columns: statement.columns }),
   identity,
   name: identity.name,
+  ...(statement.materialized === true ? { options: { [materializedOption]: true } } : {}),
   query: resolveQuery(statement.query) as unknown as SchemaValue,
 });
 
+/** Whether a view of a model is materialized. */
+export const isMaterialized = (view: DatabaseView): boolean =>
+  isRecord(view.options) && view.options[materializedOption] === true;
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
-
-const viewKeys = new Set(["columns", "identity", "name", "query"]);
+const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 
 /**
  * The `CREATE VIEW` statement of a view, with a qualified name. Unsupported values fail with
@@ -72,6 +143,25 @@ export const viewSyntax = (
       );
     }
     const label = `View ${identity.schema}.${view.name}`;
+    const options: unknown = view.options;
+    let materialized = false;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`${label} has malformed options`);
+      }
+      for (const option of Object.keys(options).sort()) {
+        if (option !== materializedOption) {
+          // Invariant 2: an option PostgreSQL cannot write is refused, never dropped.
+          return yield* refuse(`${label} has option ${option}, which PostgreSQL cannot write`);
+        }
+        if (options[option] !== true) {
+          return yield* refuse(
+            `${label} has option ${option} set to ${JSON.stringify(options[option])}; a materialized view has true, and a plain view omits it`,
+          );
+        }
+        materialized = true;
+      }
+    }
     if (!declared.has(identity.schema)) {
       return yield* refuse(`${label} is in an undeclared namespace ${identity.schema}`);
     }
@@ -89,6 +179,7 @@ export const viewSyntax = (
     return {
       _tag: "CreateView" as const,
       ...(view.columns === undefined ? {} : { columns: view.columns }),
+      ...(materialized ? { materialized: true as const } : {}),
       name: view.name,
       query: view.query as unknown as Query,
       schema: identity.schema,

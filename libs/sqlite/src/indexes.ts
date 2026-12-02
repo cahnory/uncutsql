@@ -40,6 +40,14 @@ export const indexesFromDatabaseSchema = (
         ) {
           return yield* Effect.fail(new EncodeError({ message: "Invalid SQLite index identity" }));
         }
+        const [option] = Object.keys(index.options ?? {}).sort();
+        if (option !== undefined) {
+          return yield* Effect.fail(
+            new EncodeError({
+              message: `Index ${index.name} of ${table.identity.catalog}.${table.name} has option ${option}, which SQLite cannot write`,
+            }),
+          );
+        }
         const key = JSON.stringify([table.identity.catalog, index.key]);
         if (names.has(key)) {
           return yield* Effect.fail(

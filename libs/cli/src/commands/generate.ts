@@ -4,10 +4,9 @@ import { Command, Flag } from "effect/cli";
 import { resolveConfig, UsageError } from "../config.ts";
 import { readDecisions, writeDecisions } from "../decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions } from "../generate.ts";
-import { loadDialect } from "../plugins.ts";
 import { reportCommand } from "../prompts/conversation.ts";
 import { promptDecisions } from "../prompts/generate.ts";
-import { readSchemaWith } from "../schema-input.ts";
+import { loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { style } from "../terminal.ts";
 import { decisionFlags, selectWriter } from "./decision-flags.ts";
 import { outputDirectory, root, schemaPath } from "./shared.ts";
@@ -60,16 +59,17 @@ const resolveGenerate = (input: Command.Command.Config.Infer<typeof inputs>) =>
             decisionsRequired: selected.decisionsRequired,
             mode: "read" as const,
           };
-    return { dialect: selected.dialect, directory, path, review };
+    return { directory, path, review, selected };
   });
 
 export const generate = Command.make("generate", inputs, (input) =>
   Effect.gen(function* () {
-    const { dialect: plugin, directory, path, review } = yield* resolveGenerate(input);
-    const dialect = yield* loadDialect(plugin);
+    const { directory, path, review, selected } = yield* resolveGenerate(input);
+    const dialect = yield* loadConfiguredDialect(selected);
+    const { managedSchemas } = selected.config;
     const ast = yield* readSchemaWith(dialect, path, process.stdin);
     if (review.mode === "write") {
-      const fresh = yield* prepareGeneratedDecisions(dialect, ast, directory);
+      const fresh = yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas);
       const message = yield* writeDecisions(fresh, review.path, review.flag);
       return yield* Console.log(message.trimEnd());
     }
@@ -79,11 +79,11 @@ export const generate = Command.make("generate", inputs, (input) =>
         const reviewed =
           review.mode === "interactive"
             ? yield* promptDecisions(
-                yield* prepareGeneratedDecisions(dialect, ast, directory),
+                yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas),
                 dialect.supportsDropGuards === true,
               )
             : yield* readDecisions(review);
-        const result = yield* generateMigration(dialect, ast, directory, reviewed);
+        const result = yield* generateMigration(dialect, ast, directory, reviewed, managedSchemas);
         return result.migrationPath
           ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
           : "No schema changes.";

@@ -12,9 +12,17 @@ import { relationIdentity, relationLabel } from "./identity.ts";
  * Views of ADR 0009 Decisions 4 and 6. A view lives in its database's namespace and shares the
  * table name space. `query` is the query AST, which holds no source positions, kept as written:
  * an unqualified table in FROM is in the database the migration targets, as an unqualified view
- * is, whatever the view's own database. `DEFINER` and `SQL SECURITY` are server-derived and not
- * modeled.
+ * is, whatever the view's own database. `DEFINER` is server-derived and not modeled. The
+ * characteristics of ADR 0021 Decision 4 are `options`, defaults omitted: `SQL SECURITY INVOKER`
+ * is `mysql:sqlSecurity: "INVOKER"`, `WITH [CASCADED] CHECK OPTION` is `mysql:checkOption:
+ * "CASCADED"` and `WITH LOCAL CHECK OPTION` is `mysql:checkOption: "LOCAL"`.
  */
+
+/** The view option keys this family writes (ADR 0021 Decision 4). */
+export const viewOptionKeys = Object.freeze({
+  checkOption: "mysql:checkOption",
+  sqlSecurity: "mysql:sqlSecurity",
+});
 
 const fromTables = (item: FromItem): readonly TableIdentity[] =>
   item._tag === "Join"
@@ -32,19 +40,28 @@ const bodyTables = (body: QueryBody): readonly TableIdentity[] =>
 export const queryRelations = (query: Query): readonly TableIdentity[] => bodyTables(query.body);
 
 /** The model of a `CREATE VIEW` statement with its identity. */
-export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({
-  ...(statement.columns === undefined ? {} : { columns: statement.columns }),
-  identity,
-  name: identity.name,
-  query: statement.query as unknown as SchemaValue,
-});
+export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => {
+  const options = {
+    ...(statement.checkOption === undefined
+      ? {}
+      : { [viewOptionKeys.checkOption]: statement.checkOption.level ?? "CASCADED" }),
+    ...(statement.security === "INVOKER" ? { [viewOptionKeys.sqlSecurity]: "INVOKER" } : {}),
+  };
+  return {
+    ...(statement.columns === undefined ? {} : { columns: statement.columns }),
+    identity,
+    name: identity.name,
+    ...(Object.keys(options).length ? { options } : {}),
+    query: statement.query as unknown as SchemaValue,
+  };
+};
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const viewKeys = new Set(["columns", "identity", "name", "query"]);
+const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 
 /**
  * The `CREATE VIEW` statement of a view. Unsupported values fail with `EncodeError`; the caller
@@ -71,6 +88,30 @@ export const viewSyntax = (
     }
     const database = identity.schema as string | undefined;
     const label = `View ${relationLabel(view.identity)}`;
+    const options: unknown = view.options ?? {};
+    if (!isRecord(options)) {
+      return yield* refuse(`${label} has malformed options`);
+    }
+    const known: ReadonlySet<string> = new Set(Object.values(viewOptionKeys));
+    const [option] = Object.keys(options)
+      .filter((key) => !known.has(key))
+      .sort();
+    if (option !== undefined) {
+      // ADR 0020 Decision 6: an option this subset cannot write is refused, never dropped.
+      return yield* refuse(`${label} has option ${option}, which the subset cannot write`);
+    }
+    const security = options[viewOptionKeys.sqlSecurity];
+    if (security !== undefined && security !== "INVOKER") {
+      return yield* refuse(
+        `${label} has ${viewOptionKeys.sqlSecurity} ${JSON.stringify(security)}; the subset writes only "INVOKER"`,
+      );
+    }
+    const level = options[viewOptionKeys.checkOption];
+    if (level !== undefined && level !== "CASCADED" && level !== "LOCAL") {
+      return yield* refuse(
+        `${label} has ${viewOptionKeys.checkOption} ${JSON.stringify(level)}; the subset writes only "CASCADED" or "LOCAL"`,
+      );
+    }
     if (database !== undefined && !declared.has(database)) {
       return yield* refuse(`${label} is in an undeclared database ${database}`);
     }
@@ -85,12 +126,15 @@ export const viewSyntax = (
     if (!isRecord(view.query) || view.query["_tag"] !== "Query") {
       return yield* refuse(`${label} has a query unsupported by the subset`);
     }
+    // ADR 0021 Decision 4: the level is always written, as SHOW CREATE VIEW does.
     return {
       _tag: "CreateView" as const,
+      ...(level === undefined ? {} : { checkOption: { level } }),
       ...(view.columns === undefined ? {} : { columns: view.columns }),
       ...(database === undefined ? {} : { database }),
       name: view.name,
       query: view.query as unknown as Query,
+      ...(security === undefined ? {} : { security }),
     };
   });
 

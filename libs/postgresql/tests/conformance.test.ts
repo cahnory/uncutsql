@@ -97,9 +97,95 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 const valid = filesOf("valid");
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
+// Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.
+const parsesButInvalid = new Set([
+  "rejected/invalid/alter-default-generated.sql",
+  "rejected/invalid/alter-default-identity.sql",
+  "rejected/invalid/alter-sequence-undeclared.sql",
+  "rejected/invalid/alter-sequence-owner-schema.sql",
+  "rejected/invalid/references-undeclared-table.sql",
+  "rejected/invalid/references-undeclared-column.sql",
+  "rejected/invalid/view-undeclared-relation.sql",
+  "rejected/out-of-scope/alter-sequence-duplicate-owner.sql",
+  "rejected/invalid/sequence-increment-zero.sql",
+  "rejected/invalid/sequence-as-type.sql",
+  "rejected/invalid/sequence-min-max.sql",
+  "rejected/invalid/sequence-bound-type.sql",
+  "rejected/invalid/sequence-start-bounds.sql",
+  "rejected/invalid/sequence-cache-zero.sql",
+  "rejected/invalid/sequence-owner-schema.sql",
+  "rejected/invalid/sequence-owner-table.sql",
+  "rejected/invalid/sequence-owner-column.sql",
+  "rejected/invalid/sequence-name-collision.sql",
+  "rejected/invalid/function-argument-default-undeclared.sql",
+  "rejected/invalid/function-declared-later.sql",
+  "rejected/invalid/function-not-immutable-generated.sql",
+  "rejected/invalid/function-not-immutable-index.sql",
+  "rejected/invalid/function-not-immutable-predicate.sql",
+  "rejected/invalid/function-set-returning-check.sql",
+  "rejected/invalid/function-set-returning-default.sql",
+  "rejected/invalid/function-set-returning-generated.sql",
+  "rejected/invalid/function-set-returning-index.sql",
+  "rejected/invalid/function-undeclared-qualified.sql",
+  "rejected/invalid/function-undeclared.sql",
+  "rejected/invalid/function-virtual-user.sql",
+  "rejected/invalid/function-wrong-arity.sql",
+  "rejected/out-of-scope/function-ambiguous-builtin.sql",
+  "rejected/out-of-scope/function-trigger-check.sql",
+  "rejected/invalid/nextval-undeclared.sql",
+  "rejected/invalid/nextval-generated.sql",
+  "rejected/out-of-scope/sequence-owner-view.sql",
+  "rejected/out-of-scope/regclass-cast.sql",
+  "rejected/out-of-scope/nextval-text-argument.sql",
+  "rejected/out-of-scope/nextval-nested.sql",
+  "rejected/out-of-scope/nextval-check.sql",
+  "rejected/out-of-scope/currval-default.sql",
+  "rejected/out-of-scope/nextval-not-a-sequence.sql",
+]);
+
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const postgresqlCorpus: RuleCorpus = {
+  alterSequence: {
+    accepted: [
+      "ALTER SEQUENCE s OWNED BY t.c",
+      "alter sequence a.s owned by a.t.c",
+      'ALTER SEQUENCE "S" OWNED BY "T"."C"',
+    ],
+    rejected: [
+      "ALTER SEQUENCE s",
+      "ALTER SEQUENCE s OWNED BY t",
+      "ALTER SEQUENCE s OWNED BY NONE",
+      "ALTER SEQUENCE s RESTART",
+      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
+      "ALTER SEQUENCE s OWNED BY t.c RESTART",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+    ],
+  },
+  alterTable: {
+    accepted: [
+      "ALTER TABLE t ADD PRIMARY KEY (a)",
+      "ALTER TABLE ONLY s.t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES p (id) ON DELETE CASCADE",
+      "alter table t add constraint u unique nulls not distinct (a, b) deferrable",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+      "ALTER TABLE ONLY s.t ALTER COLUMN c SET DEFAULT 0",
+      "alter table t alter c set default a = b",
+    ],
+    rejected: [
+      "ALTER TABLE t",
+      "ALTER TABLE t ADD",
+      "ALTER TABLE t ADD COLUMN c int",
+      "ALTER TABLE IF EXISTS t ADD CHECK (a > 0)",
+      "ALTER TABLE t * ADD CHECK (a > 0)",
+      "ALTER TABLE t ADD CHECK (a > 0), ADD UNIQUE (a)",
+      "ALTER TABLE t ADD UNIQUE USING INDEX i",
+      "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
+      "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t ALTER c SET DEFAULT",
+      "ALTER TABLE t ALTER c DROP DEFAULT",
+      "CREATE TABLE t ()",
+    ],
+  },
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -187,23 +273,49 @@ const postgresqlCorpus: RuleCorpus = {
       `"A" int4 COLLATE "C" NOT NULL DEFAULT 0 CHECK ("A" >= 0)`,
       "b text ARRAY[2] UNIQUE REFERENCES p (b)",
       "exclude integer",
+      "a serial PRIMARY KEY",
     ],
-    rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial"],
+    rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
+  },
+  createFunction: {
+    accepted: [
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+      "create or replace function s.f(a int, out b text, c text = 'x') returns record language plpgsql stable strict security definer as $f$ begin end $f$",
+      "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
+    ],
+    rejected: [
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
+      "CREATE FUNCTION f() RETURNS integer AS 'x'",
+      "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql IMMUTABLE VOLATILE AS 'x'",
+      "CREATE FUNCTION f() RETURNS trigger LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $a$ x $b$",
+    ],
   },
   createIndex: {
     accepted: [
       "CREATE INDEX i ON t (a)",
       `create unique index if not exists "I" on s.t (a COLLATE "C" DESC NULLS LAST, lower(b), (a + 1)) where a > 0`,
       "CREATE INDEX i ON t (coalesce(a, b) ASC NULLS FIRST, (a))",
+      "CREATE INDEX i ON t USING btree (a)",
+      "create index i on s.t using GIN (a) where a is not null",
+      "CREATE INDEX i ON t (a text_pattern_ops, b pg_catalog.uuid_ops DESC)",
+      "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
+      "CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (b, c) WHERE a > 0",
     ],
     rejected: [
       "CREATE INDEX ON t (a)",
       "CREATE INDEX s.i ON t (a)",
       "CREATE INDEX CONCURRENTLY i ON t (a)",
-      "CREATE INDEX i ON t USING btree (a)",
+      "CREATE INDEX i ON t USING hnsw (a)",
+      "CREATE INDEX i ON t USING (a)",
       "CREATE INDEX i ON t (a + 1)",
-      "CREATE INDEX i ON t (a text_pattern_ops)",
-      "CREATE INDEX i ON t (a) INCLUDE (b)",
+      "CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
+      "CREATE INDEX i ON t (a public.text_ops)",
+      "CREATE INDEX i ON t (a text_ops(siglen = 8))",
+      "CREATE INDEX i ON t (a) INCLUDE (lower(b))",
+      "CREATE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
       "CREATE TABLE t ()",
     ],
   },
@@ -215,6 +327,29 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SCHEMA AUTHORIZATION r",
       "CREATE SCHEMA s CREATE TABLE t ()",
       "CREATE SCHEMA a.b",
+    ],
+  },
+  createSequence: {
+    accepted: [
+      "CREATE SEQUENCE s",
+      "create sequence if not exists app.s as int increment by -2 minvalue -10 maxvalue -1 start with -1 cache 5 cycle",
+      "CREATE SEQUENCE s NO MINVALUE NO MAXVALUE CACHE 1 NO CYCLE OWNED BY app.t.id",
+      "CREATE SEQUENCE s OWNED BY NONE",
+      "CREATE SEQUENCE s AS numeric",
+    ],
+    rejected: [
+      "CREATE SEQUENCE",
+      "CREATE TEMP SEQUENCE s",
+      "CREATE UNLOGGED SEQUENCE s",
+      "CREATE SEQUENCE s SEQUENCE NAME x",
+      "CREATE SEQUENCE s RESTART",
+      "CREATE SEQUENCE s LOGGED",
+      "CREATE SEQUENCE s INCREMENT 1 INCREMENT BY 2",
+      "CREATE SEQUENCE s AS int AS bigint",
+      "CREATE SEQUENCE s OWNED BY t",
+      "CREATE SEQUENCE s OWNED BY a.b.c.d",
+      "CREATE SEQUENCE s MINVALUE",
+      "CREATE SEQUENCE s (INCREMENT 1)",
     ],
   },
   createTable: {
@@ -233,6 +368,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v AS SELECT 1",
       `create view s."V" (a, b) as select x, y from s.t as u join t on u.id = t.id order by 1 limit 5`,
       "CREATE VIEW v (a) AS SELECT * FROM t UNION SELECT 1 EXCEPT ALL SELECT 2",
+      "CREATE MATERIALIZED VIEW v AS SELECT 1",
+      "create materialized view if not exists s.v (a) as select 1 with no data",
     ],
     rejected: [
       "CREATE VIEW v",
@@ -241,19 +378,49 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE OR REPLACE VIEW v AS SELECT 1",
       "CREATE TEMP VIEW v AS SELECT 1",
       "CREATE RECURSIVE VIEW v (n) AS SELECT 1",
-      "CREATE MATERIALIZED VIEW v AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+      "CREATE VIEW v AS SELECT 1 WITH NO DATA",
       "CREATE VIEW v WITH (security_barrier) AS SELECT 1",
       "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalFunction: {
+    accepted: [
+      "DECLARE EXTERNAL FUNCTION f() RETURNS void",
+      "declare external function s.f(a int, text[]) returns setof uuid stable",
+    ],
+    rejected: [
+      "DECLARE EXTERNAL FUNCTION f()",
+      "DECLARE EXTERNAL FUNCTION f(a int DEFAULT 1) RETURNS int",
+      "DECLARE EXTERNAL FUNCTION f() RETURNS int LANGUAGE sql",
+      "DECLARE EXTERNAL TABLE t ()",
+    ],
+  },
+  declareExternalTable: {
+    accepted: [
+      "DECLARE EXTERNAL TABLE t ()",
+      "declare external table s.t (a int not null primary key, b text unique, unique (a, b))",
+    ],
+    rejected: [
+      "DECLARE EXTERNAL TABLE t",
+      "DECLARE EXTERNAL TABLE t (a int NULL)",
+      "DECLARE EXTERNAL TABLE t (CHECK (true))",
+      "CREATE TABLE t ()",
+    ],
+  },
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
-    rejected: ["a AND b", "a IS NULL", "1 +"],
+    rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
   expression: {
-    accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
-    rejected: ["a AND", "(SELECT 1)", "1 +"],
+    accepted: [
+      "a AND b OR NOT c",
+      "a BETWEEN 1 AND 2",
+      "CASE WHEN a THEN 1 END",
+      "NOT EXISTS (SELECT 1) AND a IN (SELECT b FROM t)",
+    ],
+    rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],
@@ -274,17 +441,23 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT a, count(*) FROM t CROSS JOIN u WHERE a > 0 GROUP BY a HAVING count(*) > 1",
       "SELECT a UNION ALL SELECT b INTERSECT SELECT c EXCEPT SELECT d ORDER BY 1 DESC NULLS LAST LIMIT 10 OFFSET 2",
       "SELECT * FROM a FULL JOIN b ON a.x = b.x RIGHT JOIN c ON TRUE OFFSET 1 LIMIT 2",
+      "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE",
+      "SELECT 1 UNION (SELECT 2 LIMIT 1)",
+      "SELECT (SELECT 1), ARRAY(SELECT a FROM t) FROM u WHERE EXISTS (SELECT 1)",
+      "WITH x AS (SELECT 1), y (a) AS (SELECT * FROM x) SELECT * FROM y",
     ],
     rejected: [
       "SELECT",
-      "WITH x AS (SELECT 1) SELECT 1",
+      "WITH RECURSIVE x AS (SELECT 1) SELECT 1",
+      "WITH x AS (DELETE FROM t RETURNING 1) SELECT 1",
+      "WITH x AS (SELECT 1), x AS (SELECT 2) SELECT 1",
       "VALUES (1)",
       "SELECT * FROM (SELECT 1) x",
       "SELECT * FROM a, b",
       "SELECT DISTINCT ON (a) a",
       "SELECT a FROM t FOR UPDATE",
-      "SELECT 1 UNION (SELECT 2)",
-      "SELECT (SELECT 1)",
+      "SELECT * FROM (a JOIN b ON TRUE) AS j",
+      "SELECT * FROM LATERAL (SELECT 1) x",
     ],
   },
   schema: {
@@ -298,26 +471,59 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: [
       "CREATE TABLE a () CREATE TABLE b ()",
       "CREATE VIEW v AS SELECT 1 CREATE VIEW w AS SELECT 2",
-      ...rejected.map(source),
+      ...rejected.filter((file) => !parsesButInvalid.has(file)).map(source),
     ],
   },
   statement: {
     accepted: [
       table,
       "CREATE SCHEMA IF NOT EXISTS s",
+      "CREATE SEQUENCE s INCREMENT 2",
       "CREATE INDEX i ON t (a)",
       "CREATE UNIQUE INDEX i ON t (a)",
+      "ALTER TABLE ONLY t ADD PRIMARY KEY (a)",
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
+      "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
+      "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "DECLARE EXTERNAL TABLE s.t (a integer)",
+      "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
       "CREATE OR REPLACE VIEW v AS SELECT 1",
-      "CREATE MATERIALIZED VIEW v AS SELECT 1",
-      "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
+      "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
+      "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
       "DROP TABLE t",
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
+  },
+  "statements.ALTER_SEQUENCE.codec": {
+    accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
+    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
+  },
+  "statements.ALTER_TABLE.codec": {
+    accepted: [
+      "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
+      "ALTER TABLE t ADD UNIQUE (a)",
+    ],
+    rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
+  },
+  "statements.DECLARE_FUNCTION.codec": {
+    accepted: ["DECLARE EXTERNAL FUNCTION s.f(int) RETURNS int"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
+  },
+  "statements.DECLARE_TABLE.codec": {
+    accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
+  },
+  "statements.FUNCTION.codec": {
+    accepted: [
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS ''",
+      "CREATE OR REPLACE FUNCTION s.f(int) RETURNS int LANGUAGE sql AS 'x'",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x'"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''"],
@@ -326,6 +532,10 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
     rejected: ["CREATE TABLE t ()", "CREATE SCHEMA"],
+  },
+  "statements.SEQUENCE.codec": {
+    accepted: ["CREATE SEQUENCE s", "CREATE SEQUENCE IF NOT EXISTS app.s AS smallint CYCLE"],
+    rejected: ["CREATE TABLE t ()", "CREATE SEQUENCE"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -391,8 +601,14 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
   }
   for (const file of rejected) {
     const result = run(Effect.result(rule.decode(source(file))));
-    assert.ok(Result.isFailure(result), `${file} is accepted`);
-    if (file.startsWith("rejected/out-of-scope/")) {
+    // A file that parses can still be invalid for the model (an out-of-line default on an identity column).
+    const modelFailure =
+      Result.isSuccess(result) &&
+      Result.isFailure(
+        Effect.runSync(Effect.result(toDatabaseSchema(result.success as readonly Statement[]))),
+      );
+    assert.ok(Result.isFailure(result) || modelFailure, `${file} is accepted`);
+    if (Result.isFailure(result) && file.startsWith("rejected/out-of-scope/")) {
       assert.match(String(result.failure), /is not supported|are not supported/, file);
     }
   }
@@ -404,10 +620,13 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
 
-test("the schema corpus is every valid fixture", () => {
+// Until PGA-03-7 and PGA-03-8, the shared corpus leaves out the fixtures that declare a sequence.
+test("the schema corpus is every valid fixture without a sequence or serial column", () => {
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
-    valid.map((file) => `tests/fixtures/schema/${file}`),
+    valid
+      .filter((file) => !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)))
+      .map((file) => `tests/fixtures/schema/${file}`),
   );
 });
 

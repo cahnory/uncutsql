@@ -1,0 +1,2 @@
+CREATE TABLE t (a integer);
+CREATE FUNCTION f(r t) RETURNS integer LANGUAGE sql AS $$SELECT 1$$;

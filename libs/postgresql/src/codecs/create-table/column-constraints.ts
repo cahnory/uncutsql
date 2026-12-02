@@ -40,11 +40,17 @@ import type {
   UniqueColumnConstraint,
 } from "./types.ts";
 
-/** The codecs a constraint record reads: names and the two expressions. */
+/**
+ * The codecs a constraint record reads: names and one expression per position, each rejecting
+ * subqueries with a message naming that position.
+ */
 export interface ConstraintLexical {
+  /** The full expression of column and table `CHECK`. */
+  readonly checkExpression: Codec<Expression>;
   /** The `b_expr` of `DEFAULT`. */
   readonly defaultExpression: Codec<Expression>;
-  readonly expression: Codec<Expression>;
+  /** The full expression of `GENERATED ALWAYS AS (…)`. */
+  readonly generatedExpression: Codec<Expression>;
   readonly names: PostgresNames;
 }
 
@@ -151,8 +157,9 @@ const referencedColumn = (names: PostgresNames): Codec<string> =>
  * DEFAULT the `b_expr`, and REFERENCES the names. Forms are tried in record order.
  */
 export const postgresqlColumnConstraintMembers = ({
+  checkExpression,
   defaultExpression,
-  expression,
+  generatedExpression,
   names,
 }: ConstraintLexical): PostgresqlColumnConstraintMembers => {
   const column = referencedColumn(names);
@@ -193,12 +200,12 @@ export const postgresqlColumnConstraintMembers = ({
       "CHECK",
       words.check,
       (state) =>
-        Effect.map(decodeParenthesized(expression, state), (value) => ({
+        Effect.map(decodeParenthesized(checkExpression, state), (value) => ({
           _tag: "Check" as const,
           expression: value,
         })),
       (value: CheckColumnConstraint) =>
-        Effect.map(expression.encode(value.expression), (text) => `CHECK (${text})`),
+        Effect.map(checkExpression.encode(value.expression), (text) => `CHECK (${text})`),
     ),
     Default: member(
       "DEFAULT",
@@ -216,7 +223,7 @@ export const postgresqlColumnConstraintMembers = ({
       generatedLead,
       (state) =>
         Effect.gen(function* () {
-          const value = yield* decodeParenthesized(expression, state);
+          const value = yield* decodeParenthesized(generatedExpression, state);
           const storage =
             (yield* take(state, words.stored)) !== undefined
               ? ("STORED" as const)
@@ -228,7 +235,7 @@ export const postgresqlColumnConstraintMembers = ({
           if (value.storage !== "STORED" && value.storage !== "VIRTUAL") {
             return yield* encodeError(`Unknown generated column storage ${String(value.storage)}`);
           }
-          return `GENERATED ALWAYS AS (${yield* expression.encode(value.expression)}) ${value.storage}`;
+          return `GENERATED ALWAYS AS (${yield* generatedExpression.encode(value.expression)}) ${value.storage}`;
         }),
     ),
     Identity: member(

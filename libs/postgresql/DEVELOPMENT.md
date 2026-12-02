@@ -24,14 +24,14 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       procedures, SQLite rejection of namespace models and procedures, and CLI drift descriptions.
 - [x] 3. Lexical layer: identifiers, keywords, strings, numbers and operators. Bare names fold to
       lower case, and names are written bare only when they read back unchanged. `E''` strings
-      decode their escapes, and strings are always written as standard strings. Dollar quotes,
-      `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
+      decode their escapes, and strings are always written as standard strings. Dollar quotes
+      outside function bodies (item 13), `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
 - [x] 4. Type names: the closed list of built-in spellings from ADR 0003 Decision 3, with
       modifiers and arrays (`T[]`, `T[n]…`, `T ARRAY[n]`). Aliases decode to the canonical name
       (`int4` → `integer`), so formatting is canonical and round trips are stable; only
       `float(p)` stays in the AST and the model maps it to `real` or `double precision`. The
       model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
-      the dimension count. `serial`, user-defined, quoted and qualified names, interval fields and
+      the dimension count. `serial` (outside a column type, item 9c), user-defined, quoted and qualified names, interval fields and
       the other out-of-scope built-ins are rejected.
 - [x] 5. Expressions: the forms of ADR 0003 Decision 4 (literals and typed literals, column
       references, function calls with `*` and `DISTINCT`, `COALESCE`/`NULLIF`/`GREATEST`/`LEAST`,
@@ -40,8 +40,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       a member record that carries PostgreSQL's precedence table. The encoder adds parentheses
       only where the table requires them. `grammar.defaultExpression` is the `b_expr` that
       `DEFAULT` reads, so `1 NOT NULL` stops before `NOT NULL`, and its encoder parenthesizes
-      predicates, boolean operators and `COLLATE`. Subqueries, row constructors, subscripts,
-      `ANY`/`ALL`/`SOME`, `SIMILAR TO`, regex and JSON operators, `ISNULL`/`NOTNULL`,
+      predicates, boolean operators and `COLLATE`. Subqueries (until 10b), row constructors, subscripts,
+      `ANY`/`ALL`/`SOME` after operators other than comparisons (PGA-08-11-d adds the comparison form), `SIMILAR TO`, regex and JSON operators other than `->` and `->>` (10c),
+      `ISNULL`/`NOTNULL`,
       `AT TIME ZONE`, `EXTRACT`-style syntax, `FILTER`/`OVER`/aggregate `ORDER BY` and parameters are
       rejected. `postgresqlGrammar()` assembles a frozen record of codecs.
 - [x] 6. CREATE SCHEMA, CREATE TABLE and the schema document, with the conformance harness.
@@ -75,26 +76,326 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
       values with `EncodeError` and checks that its output maps back to the input model.
 - [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
-      [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
+    [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`, `USING`, operator classes, `INCLUDE`,
+      unqualified. `CONCURRENTLY`, `ONLY`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+- [x] 9b. CREATE SEQUENCE and nextval defaults (PGA-03-5-a, ADR 0022 Decisions 2 and 4):
+      `codecs/create-sequence.ts` keeps the written options, their order and `IF NOT EXISTS` (the
+      identity option codec of `clauses.ts` plus `AS` and `OWNED BY`). `regclass` is a cast target
+      only (`castTarget` in `type-name.ts`), checked against a string-literal operand in the cast
+      member; every other use stays rejected. `model/sequences.ts` builds `definition` (`dataType` always,
+      defaults omitted, shared with identity columns through `canonicalSequenceValues`, which
+      `migration/canonical.ts` also uses), the regclass name rules and the `NextValue` default
+      `{ _tag: "NextValue", sequence: { schema, name } }`, which `defaultSyntax` writes back as
+      `nextval('name'::regclass)`. `toDatabaseSchema` shares one relation name space across tables,
+      views, indexes and sequences. Diagnostics: `InvalidSequenceOptions`, `UndeclaredSequence`,
+      `NotASequence`, `UnboundSequenceReference` (also for a literal that is not a name),
+      `UnsupportedSequenceFunction`, `SequenceOwnerNotTable`, `SequenceOwnerSchema`, and the existing
+      `UndeclaredTable`, `UndeclaredColumn`, `NameTooLong`, `RelationNameCollision`,
+      `IgnoredIfNotExists`. `fromDatabaseSchema` writes sequences before the tables, with `AS` and
+      every non-default option; owners are written by PGA-03-6 (item 9d).
+      `tests/native/catalog.ts` compares them in `sequences`.
+- [x] 9c. `serial` types (PGA-03-5-b, ADR 0022 Decision 3): `serialTypeName` in
+      `codecs/type-name.ts` reads the six spellings only through `columnDefinitionRule`; the
+      `ColumnDefinition.type` AST is `SerialTypeName | TypeName` and keeps the spelling, while
+      `typeName` and the cast target still reject them by name. `toDatabaseSchema` expands a
+      serial column in `tableModel` (type, leading `NOT NULL` unless declared, trailing `Default`
+      with `NextValue`) and, in `createTable`, adds the owned sequence named by
+      `serialSequenceName` (= `makeObjectName`, shared with identity names). Collisions are checked
+      against a pre-scan of every relation the document declares and against earlier expansions
+      (`SerialSequenceNameCollision`); `InvalidSerialColumn` covers `DEFAULT`, `NULL`, identity,
+      generated and a later `SET DEFAULT`. `model/serial.ts` finds the columns whose model is
+      exactly an expansion (default last, sequence read by that default only) for
+      `fromDatabaseSchema`, which writes the spelling by integer type and omits the sequence;
+      `sameModel` compares sequences sorted, since a serial sequence is created with its table.
+      Native test: derived names, `NOT NULL` and the catalog equal to the explicit form (P1a,
+      P1b, P1e).
+- [x] 9d. ALTER SEQUENCE … OWNED BY (PGA-03-6, ADR 0022 Decision 2): `codecs/alter-sequence.ts`
+      under the dispatch key `ALTER_SEQUENCE`, with the owner codec shared with `CREATE SEQUENCE`
+      (`decodeSequenceOwner`, `encodeSequenceOwner`). Every other action is named like the corpus
+      classifier names it, from `tokensAt` and `isKeyword` of `alter-table.ts`
+      (`ALTER SEQUENCE … RESTART`, `… RENAME TO`, `… SET SCHEMA`, `… OWNER TO`, `… INCREMENT`,
+      `ALTER SEQUENCE IF EXISTS`, `OWNED BY NONE`, `multiple ALTER SEQUENCE options`). In
+      `toDatabaseSchema`, `alterSequence` sets `owner` in document order through the
+      `sequenceOwner` check that `CREATE SEQUENCE` shares, so both give the same model.
+      Diagnostics: `UndeclaredSequence`, `NotASequence`, `UndeclaredTable`, `UndeclaredColumn`,
+      `SequenceOwnerNotTable`, `SequenceOwnerSchema` and `DuplicateSequenceOwner` (owner already
+      set by `CREATE SEQUENCE`, an earlier `ALTER SEQUENCE` or a serial expansion; never an
+      override). `fromDatabaseSchema` writes every sequence that is not a serial expansion as a
+      `CREATE SEQUENCE` without `OWNED BY` before the tables and an owned one's
+      `ALTER SEQUENCE … OWNED BY` after all tables (`alterSequenceSyntax`), as `pg_dump` orders
+      them; no owned-sequence refusal remains. The language service reports the owner table and
+      column as references and does not outline the statement. Fixtures: `valid/alter-sequence.sql`
+      (with `pg_dump`'s spelling of a serial column), two `rejected/invalid` and three
+      `rejected/out-of-scope`.
+- [x] 9e. Sequence migrations (PGA-03-7, ADR 0022 Decision 5): `lowerMigration` adds phase 6a
+      (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE` of surviving
+      sequences whose owner is dropped or changes, `DROP IDENTITY`), phase 7b (`DROP SEQUENCE …
+    RESTRICT`, except for sequences dropped with their owner table or column), sequence renames
+      in phase 8 after column renames, phase 8b (`CREATE SEQUENCE`, then one `ALTER SEQUENCE` of
+      changed parameters per changed definition) and phase 11b (`OWNED BY`). `sequenceChange`
+      compares resolved parameters; a type change resets a bound at the old type's limit, as
+      PostgreSQL does, so `serial` → `bigserial` writes only `AS BIGINT`. `applyRenames` renames
+      sequences, their `NextValue` readers (defaults follow by OID, P8) and owners. The
+      `serial` ↔ identity switches need no special case beyond their `SequenceRestarted`
+      warnings. Native: pair cases `sequence-changes` and `sequence-switches`, both switches
+      restarting at `START`, a rolled-back `ALTER SEQUENCE`, and the `MINVALUE` check against the
+      current value; the corpus fixtures with sequences now migrate both ways.
+- [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
+      the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
+      written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
+      `codecs/create-index.ts`) parse; any other name, quoted `"GIN"` included, is a committed
+      error `(index access method <name> is not supported)`, keyed by the corpus as such. The model
+      stores a non-btree method as `options["postgresql:method"]` and never stores btree;
+      `indexSyntax` refuses `btree`, unknown values and keys of other dialects. The
+      `UnsupportedIndexMethodOption` diagnostic reports `UNIQUE`, several terms or a written
+      `ASC | DESC | NULLS` that the method's `pg_am` properties forbid (`methodCapabilities`, checked
+      against `pg_indexam_has_property` in the native suite). `sameIndexDefinition` and
+      `canonicalIndex` keep the options, so a method change is a drop and a create. The driver
+      reads `pg_am.amname`, omits btree and refuses other methods by name.
+- [x] 9b. Operator classes (PGA-08-4, ADR 0020 Decision 3): `IndexTerm.opclass` (`{ name,
+    schema? }`, `schema` only `pg_catalog`, kept as written) after `COLLATE`. Names come from
+      `operatorClasses` in `model/operator-classes.ts`, the `pg_catalog` classes of the six methods
+      with input type and `opcdefault`, checked against `pg_opclass` in the native suite. Another
+      name, another schema and parameters `name(…)` are committed errors
+      `(operator class <name> is not supported)` and `(an operator class with parameters is not
+    supported)`, replacing `(an operator class is not supported)`. The model term stores
+      `opclass` unqualified, except a class PostgreSQL would pick anyway: for a column term, the
+      default for its type and the method (`defaultOperatorClass`: `anyarray` for arrays, `text`
+      for `character varying`); for an expression term, any default class outside
+      `ambiguousDefaults` (`bpchar_ops`, `oid_ops` and their BRIN minmax forms, which PostgreSQL
+      also accepts on `text` or `integer` and then writes). The native suite checks both rules
+      against `pg_get_indexdef` for every supported type. A class of another method is an
+      `UnsupportedIndexMethodOption` diagnostic. `canonicalTerm` keeps `opclass`, so a class change
+      is a drop and a create. The driver reads `pg_index.indclass`, sets `opclass` only when
+      `pg_get_indexdef` writes it, and refuses classes outside `pg_catalog` or the table.
+      Remaining gap: an expression of an unsupported type (such as `oid`) with a default class
+      whose input differs (`int4_ops`) is written by PostgreSQL but omitted by the model, so it
+      shows as drift.
+- [x] 9c. `INCLUDE` (PGA-08-7, ADR 0020 Decision 4): `CreateIndex.include`, the column names in
+      written order, present exactly when `INCLUDE (…)` was written, read after the terms and
+      before `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` (still rejected) and `WHERE`. Only
+      plain column names parse. The model stores them as `options["postgresql:include"]` (an
+      empty list is never stored); `indexSyntax` refuses anything but a non-empty list of names.
+      `methodCapabilities.include` (`can_include`: btree, gist, spgist) drives an
+      `UnsupportedIndexMethodOption` diagnostic. `renameIndex` renames included columns,
+      `canonicalIndex` keeps the option, and lowering drops an index whose `INCLUDE` reads a
+      removed column; any other change of the list is a drop and a create. No diagnostic reports
+      an included column the table lacks, as for key columns. The driver reads the `indkey`
+      positions after `indnkeyatts` and matches ` INCLUDE (…)` in `pg_get_indexdef` before
+      ` WHERE`.
 - [x] 10. Views: the query family (`grammar.query`: SELECT cores, joins, `GROUP BY`/`HAVING`,
       `UNION | INTERSECT | EXCEPT [ALL]`, `ORDER BY`, `LIMIT`/`OFFSET`) and
       `CREATE VIEW [schema.]name [(columns)] AS query`. `OR REPLACE`, `TEMPORARY`, `RECURSIVE`,
-      `WITH (…)`, `WITH [CASCADED | LOCAL] CHECK OPTION` and `MATERIALIZED VIEW` are committed
-      parse errors naming the form; a column list longer than the result columns is rejected, as
+      `WITH (…)` and `WITH [CASCADED | LOCAL] CHECK OPTION` are committed parse errors naming the
+      form (`MATERIALIZED VIEW` is read since 10d); a column list longer than the result columns is rejected, as
       in PostgreSQL. In the model each view is `{ identity, name, columns?, query }` with the
       semantic query, where FROM tables always carry their schema. View names share the
       relation-name collision check with tables and indexes. `fromDatabaseSchema` writes views
       after the tables; native tests compare `pg_get_viewdef`.
+- [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0019 Decision 2):
+      `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
+      `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
+    join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
+      `Join.right` is a `FromItem`, a join there being written in parentheses. `querySyntax`
+      (`codecs/query/compound.ts`) reads a parenthesized query as an operand: without its own
+      `ORDER BY`/`LIMIT`/`OFFSET` it is its body; with them it is a `Query` operand
+      (`QueryOperand`), always written in parentheses. A compound is parenthesized only against
+      precedence or association. When the whole query is one parenthesized operand, its clauses
+      merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
+      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
+      `LATERAL` and table functions keep their messages, inside parentheses too.
+- [x] 10b. Subqueries (PGA-08-6, ADR 0019 Decision 2, ADR 0003 Decision 4): the expression ↔
+      query knot is tied once in `assemblePostgresqlGrammar` with `lazy(() => query)`, passed to
+      `postgresqlExpressionMembers` as its third argument (replacing the `rejectedSubqueries`
+      record), and the query still takes the expression as a parameter. `postgresqlSubqueryMembers`
+      builds `ScalarSubquery` `(query)`, `ExistsExpression` `EXISTS (query)`, `ArraySubquery`
+      `ARRAY(query)` (primary, `b_expr`) and `InSubquery` `expr [NOT] IN (query)` (predicate,
+      postfix, not `b_expr`), tried before every other form. `(` and `IN (` commit only before
+      `SELECT`/`VALUES`/`WITH`/`TABLE`, so `((SELECT 1))` is a parenthesized scalar subquery and
+      `IN ((SELECT 1), 2)` a list; `NOT EXISTS` is a `NotExpression`. DDL positions read
+      `withoutSubqueries(codec, position)`: a decoded `Query` source node is a committed error at
+      that query, `(PostgreSQL does not allow subqueries in <position>)`, for `CHECK constraints`,
+      `DEFAULT expressions`, `generated column expressions`, `index expressions` and
+      `index predicates`, and a subquery node fails encoding. So `ConstraintLexical` now has
+      `checkExpression`, `defaultExpression` and `generatedExpression`, `CreateIndexRules` a
+      `predicate`, and `grammar.defaultExpression` rejects subqueries while `grammar.expression`
+      accepts them. `resolveQuery` qualifies every `TableReference` at any depth, and
+      `viewReferences` walks the whole query, so tables read only in subqueries order view drops
+      and creates. AST change: `Expression` has the four new tags. `ANY`/`ALL`/`SOME`, derived
+      tables and `LATERAL` keep their messages inside subqueries.
+- [x] 10d. View `WITH` (PGA-08-11-e): `Query.with` holds `CommonTableExpression`s (`name`,
+      `columns?`, `query`), read by `querySyntax` (`codecs/query/compound.ts`) at every query
+      start, so parenthesized operands and subqueries accept it too. A query with `with` is a
+      `Query` operand, always parenthesized in a compound. `rewriteReferences`
+      (`model/views.ts`) tracks the CTE scope: a schema-less `TableReference` to a name in scope
+      stays unqualified in the model and is skipped by `viewReferences`. AST change: `Query.with`.
+- [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0019 Decision 2 step 5): both are in
+      `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
+      binary operator codec reads them as tokens and the encoder parenthesizes them only where the
+      table requires. AST change: `BinaryExpression.operator` includes `->` and `->>`. The other
+      JSON operators keep their `operator … is not supported` message. Fixture:
+      `valid/json-operators.sql`.
+- [x] 10e. Regular expression and JSON containment operators (PGA-08-12): `~ ~* !~ !~* @> ? #>`
+      join `binaryPrecedence` at level 7 (left associative, opaque). AST change:
+      `BinaryExpression.operator` includes them. Everything else (`#>>`, `<@`, `?|`, `?&`, `@?`,
+      `@@`, `#-`, prefix `~`) keeps the `operator … is not supported` message. Fixture:
+      `valid/regex-operators.sql`; migration pair `migrations/operator-changes`.
+- [x] 10d. Materialized views, syntax and model (PGA-08-9, ADR 0020 Decision 6):
+      `CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]`.
+      AST change: `CreateView` gains `materialized?: true`, `ifNotExists?: true` and
+      `withData?: boolean` (`WITH DATA` true, `WITH NO DATA` false), the last two on materialized
+      views only. `USING`, `WITH (…)` storage parameters and `TABLESPACE` are committed errors
+      naming the form. Core's `DatabaseView` gains the optional `options` map (contract of
+      `DatabaseIndex.options`, compared by `ViewChanged`); the model writes
+      `options: { "postgresql:materialized": true }` and nothing for `IF NOT EXISTS` or the DATA
+      clause, and `viewSyntax` refuses any other key or value. `IF NOT EXISTS` over a different
+      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is the
+      `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
+      MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
+      The Outline lists a materialized view as a view.
+- [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0020 Decision 6): the
+      PGA-08-9 refusal is gone. Materialized views share the view dependency graph; `DropView`
+      gains `materialized?: true` (`DROP MATERIALIZED VIEW`), and `CreateView` writes no DATA
+      clause, so PostgreSQL populates the view. Every create of a materialized view adds the
+      `MaterializedViewComputed` warning, worded "is recreated … recomputed by the new query"
+      when a materialized view of that name was dropped first, "is created … computed by its
+      query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
+      reads relkind `m` as that view and refuses an index on it as `index on materialized view
+    s.v.i`. Pair case: `migrations/materialized-views`.
+- [x] 12. Out-of-line constraints (PGA-03-1, ADR 0019 Decision 3): `alterTable` reads
+      `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
+      (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
+      `statementRule` dispatches `ALTER_<WORD>` members on `ALTER <word>` next to `CREATE <word>`;
+      rejections use the corpus classifier's form keys, so report keys stay stable.
+      `toDatabaseSchema` appends the constraint to its table in document order (`UndeclaredTable`,
+      `AlterTableTargetNotTable`, `DuplicateConstraintName`); `fromDatabaseSchema`, migrations and
+      the driver are unchanged. Native: `ONLY` and no `ONLY` give equal catalogs on a plain table.
+      PGA-03-2 adds the action `SetDefault` (`ALTER [COLUMN] c SET DEFAULT a_expr`), folded into the
+      column as a `Default` constraint (`UndeclaredColumn`, `DuplicateDefault`,
+      `InvalidColumnDefault` for identity and generated columns).
+- [x] 13. Function syntax (PGA-06-3, ADR 0023 Decisions 2 and 3): `createFunction` reads
+      `CREATE [OR REPLACE] FUNCTION [schema.]name (args) [RETURNS type | SETOF type | TABLE (…)] option …`
+      into `CreateFunction`, with no model mapping yet. Arguments are `[IN | OUT | INOUT | IN OUT] [name] type
+    [{DEFAULT | =} expr]` (defaults read as `b_expr`); results may also be `void`, `trigger` and, with
+      `OUT` arguments, `record`. Options come in any order and keep their spelling (`STRICT` or
+      `RETURNS NULL ON NULL INPUT`, `TO` or `=`, quoted `LANGUAGE`); a repeat is
+      `ConflictingFunctionOptions` and `RETURNS trigger` with `sql` is `InvalidFunctionResult`, both parse errors
+      for now. The body is `{ quoting: "dollar", tag, text } | { quoting: "standard", text } | { quoting: "escape", text }`
+      with the raw text (`functionBodyValue`, the only place a dollar quote is lexed: tags are case-sensitive, the
+      first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
+      stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
+      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types, row and user types,
+      `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
+      `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
+      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
+- [x] 14. Function model (PGA-06-4, ADR 0023 Decisions 1, 3 and 4): `src/model/functions.ts` maps each
+      `CreateFunction` to a `DatabaseFunction` in `toDatabaseSchema` and back in `fromDatabaseSchema`.
+      Identity is `public` or the written schema; `signature` lists the `IN` and `INOUT` argument types.
+      A type is `{ name, dimensions?: 1 }`: modifiers and array sizes are dropped, because PostgreSQL
+      discards them in function signatures and results (native test "PostgreSQL discards argument and result type modifiers",
+      so the hypothesis of Decision 1 holds); `float(p)` maps as for columns. `definition` keys: `arguments` (always,
+      `[]` when empty; `{ type, mode?: "out" | "inout", name?, default? }`, `default` the expression as a column default),
+      `language`, `returns` (always; `{ type, setOf? }` or `{ table: [{ name, type }] }`; with `OUT` arguments one gives its type,
+      several give `record`, and an explicit result that differs is `InvalidFunctionResult`), `body`, and,
+      only off PostgreSQL's defaults, `volatility`, `strict`, `security`, `parallel`, `cost` and `rows` (canonical
+      decimal strings via `canonicalDecimal`: `100.0` and `1e2` are `100`; `COST`/`ROWS` 0 is `InvalidFunctionOptions`),
+      `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
+      The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
+      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
+      `OR REPLACE` whose model equals the first), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
+      `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
+      `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
+      `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
+      sequences and before tables, each function after the functions its argument defaults call (any overload of the
+      called name; a cycle is refused). `dollarTagFor(body)` picks the tag: the first of `$$`, `$function$`,
+      `$function1$`, … whose first occurrence in `body + tag` is at its end; PGA-06-6 lowering reuses it. The model is
+      checked by reparsing, with functions compared as a set. The language service outlines functions
+      (kind `function`, new in `@uncutsql/core`'s `SchemaSymbolKind` and mapped to `SymbolKind.Function` in the VS Code
+      extension). `canonicalDatabaseSchema` keeps functions sorted by key. Migrations came with PGA-06-6 (item 15); the
+      shared schema corpus (`conformance/corpus.ts`) still leaves out fixtures that declare a function until the driver
+      introspects them (PGA-06-7). Tests: `tests/functions.test.ts`, `valid/functions*.sql`, native `functions` in the catalog snapshot.
+      `toDatabaseSchema` no longer reports `UnsupportedFunction`; a function in an undeclared schema is `UndeclaredNamespace`.
+- [x] 15. Function migrations (PGA-06-6, ADR 0023 Decision 6). `ReplaceFunction` lowers to
+      `CREATE OR REPLACE FUNCTION` (`replaceableInPlace`) when the result is the same (type,
+      `setOf`, and the names and types of two or more `OUT`/`TABLE` columns; one `TABLE` column is
+      `SETOF` its type), the input argument names are the same, and no input loses its default;
+      otherwise it is a drop and a create. The statement always carries the full definition
+      (`functionSyntax`, tag from `dollarTagFor`). Sets, computed from `functionDependents(before)`
+      and `calledFunctionKeys`: - recreated: replaced functions not changed in place, closed over the kept functions whose
+      argument default calls one (they are recreated too; removed callers drop in phase 7c); - in place: `CREATE OR REPLACE`; `changesResults` is true unless only `cost`, `rows` or
+      `parallel` differ. A kept function whose argument default calls a function dropped in
+      phase 9b is also written again in place, so its default resolves to a remaining overload; - gone: recreated and removed; rebuilding: gone plus in-place changes that change results.
+      Phases (ADR 0004 Decision 2, as amended): - 3: views and materialized views that call a gone function join the closure; - 4 and 12: indexes that call a rebuilding function are dropped and created from the after
+      model (`FunctionDependentsRebuilt`); - 6 and 11: `CHECK` constraints that call a rebuilding function are dropped and added again,
+      which revalidates the rows; - 6a: `DROP DEFAULT` for defaults that call a function dropped in 7c, then for stored
+      generated columns `DROP NOT NULL` (explicit NOT NULL only) and
+      `SET EXPRESSION AS (NULL::type)`, or `DROP EXPRESSION` when the after model ends the
+      generation (values kept), then `DROP COLUMN` of removed columns whose default or generation
+      calls one; - 7c: one `DROP FUNCTION s.f(types), … RESTRICT` of the recreated functions and their removed
+      argument-default callers, dependents first (`FunctionRecreated` for each recreated one); - 8c: `CREATE FUNCTION` for added and recreated functions and `CREATE OR REPLACE FUNCTION` for
+      in-place changes, after the functions their argument defaults call (`orderFunctions`); - 9: `SET DEFAULT` for released defaults and for defaults that call a removed function;
+      `SET EXPRESSION AS (expr)` for released generations and those of rebuilding functions,
+      then `SET NOT NULL` and the rename to the declared name of a released NOT NULL; - 9b: one `DROP FUNCTION … RESTRICT` of the other removed functions, dependents first.
+      Native result (recorded in the adoption record): `SET EXPRESSION AS (NULL::type)` releases
+      the dependency, including for `varchar(10)`, but fails with "contains null values" on a NOT
+      NULL column with rows, hence the `DROP NOT NULL` release. A primary-key column cannot drop
+      NOT NULL; such a generated key column still fails at apply. `UnsupportedFunction` now
+      reports only JSON-restored functions outside Decision 3 (another language, a type outside
+      the subset, a configuration other than `search_path`). `canonicalDatabaseSchema` reduces
+      argument defaults to `default: true` and keeps bodies exactly. Tests:
+      `tests/function-migrations.test.ts`; pair cases `function-replace` (P16, in place, seeded)
+      and `function-recreate` (P9, bigint result, NOT NULL stored generated column); native
+      section 5 of `tests/native/migrations.ts` (P7 and P14 cases, each drop and create shown to
+      fail as `CREATE OR REPLACE`, and an `sql` body that reads a table created later); the
+      corpus fixtures with functions now migrate both ways. Native migration scripts run with
+      `SET LOCAL check_function_bodies = off`, as the driver does.
+- [x] 16. External objects (PGA-02-5-a, ADR 0024 Decisions 2 and 3): `src/model/externals.ts` maps
+      `DECLARE EXTERNAL TABLE` and `FUNCTION` to `model.externals` and back. Tables have empty
+      options, no indexes, only `NotNull` column constraints and unnamed `PrimaryKey` and
+      `Unique` table constraints (column keys included), the primary key first; functions have a
+      `definition` of `returns` and `volatility` only, so their arity is that of the signature and
+      no argument has a default. `validateDatabase` gives `DuplicateExternal` and
+      `ExternalInManagedNamespace`; diagnostics locate objects by identity, as all model
+      diagnostics do. `fromDatabaseSchema` writes tables, then functions, each by key, after
+      `CREATE SCHEMA`, and refuses other content with `EncodeError`. Calls resolve to external
+      functions declared earlier. `canonicalDatabaseSchema` resolves implicit referenced columns
+      against external primary keys, then drops `externals`. Lowering never targets externals and
+      a view may read an external table. Lowering compares the resolved foreign keys of both
+      models: if the primary key of an external changes under an implicit reference, the next
+      generated migration drops and adds that foreign key. `toDatabaseSchema` resolves foreign key
+      targets, listed referenced columns and view `FROM` relations after reading the whole
+      document (PGA-02-5-b); `fromDatabaseSchema` and lowering therefore refuse JSON-restored
+      models with unresolved ones. `RetainedForeignKey` remains reachable when a managed table
+      becomes external, and `ViewReferencesMissingRelation` for a view that reads a sequence,
+      which lowering does not support. Tests: `tests/externals.test.ts`; native fixtures in
+      `tests/fixtures/schema/valid-external/`.
+- [x] 17. External objects in the language service and semantic resolver (PGA-02-6, ADR 0024
+      Decisions 2 and 6): see [Language service](#language-service). A foreign key to an external
+      table resolves against its declared keys; externals are not in `relations`. A call to an
+      external function is schema-qualified, so a default that calls one is not usable.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
+
+## External declarations
+
+`codecs/declare-external.ts` reads `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION`
+([ADR 0024, Decision 2](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md)) into
+`DeclareExternalTable` and `DeclareExternalFunction`, dispatched by the `DECLARE_TABLE` and
+`DECLARE_FUNCTION` statement members. The AST keeps column or table key spelling, argument names
+and the written volatility. Clauses and kinds outside the decision are committed errors
+(`… in an external declaration is not supported yet`, `DECLARE EXTERNAL VIEW is not supported yet`);
+argument modes (including `IN`), type modifiers on function types and `record` results are among
+them. The model is item 16 and the editor support item 17. Fixtures
+`rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
+to reject them.
 
 ## Language service
 
@@ -106,21 +407,39 @@ is synchronous and total:
 
 - a parse failure gives one diagnostic, one character wide, at the failure offset;
 - the Outline lists `CREATE SCHEMA` (namespace), `CREATE TABLE` (table, one column per column
-  definition), `CREATE INDEX` (index) and `CREATE VIEW` (view, one column per name in its column
-  list) flat in document order. `detail` is the written schema of a table or view, or of an
+  definition), `CREATE INDEX` (index), `CREATE FUNCTION` (function, without children) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
+  in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
+- external declarations: `DECLARE EXTERNAL TABLE` declares table and column keys as
+  `CREATE TABLE` does, with its key lists as rename occurrences, and is outlined as a table with
+  its columns. `DECLARE EXTERNAL FUNCTION` declares the function key and is outlined as a
+  function. Core has no symbol kind for externals, so `detail` is `external table` or
+  `external function`, followed by `in <schema>` when written;
+- view `FROM` items: each table name, at any depth, is a reference with the table key (written
+  schema or `public`), also for managed tables, because one document cannot tell them apart. An
+  unqualified name that a `WITH` of the view uses as a CTE reference gives none anywhere in that
+  view. The names stay in `unresolvedNames`, so rename still refuses a table that a view reads;
+- function calls: each `CREATE FUNCTION` declares the key `["pg_proc", namespace, name]`
+  (overloads share it; no `nameKey`, so it is not renamable), and each call whose name is declared
+  in the document is a reference with that key, `selection` on the name. `pg_proc` cannot be a
+  schema name, so the key never equals a table key. Built-in calls have no declaration and no
+  reference. `FunctionName` nodes are skipped by `unresolvedNames`;
+- the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
+  foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
   reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
-  View, index and query tables are not references, and model diagnostics (undeclared schema,
-  name length) are not reported.
+  View names, index targets and query columns are not references, and model diagnostics
+  (undeclared schema, name length) are not reported.
 - rename sites ([ADR 0018](../../docs/adr/0018-language-service-rename.md), Decisions 2, 3, 6):
   - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
     `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the
     `CREATE INDEX` target (table key, written schema or `public`) and each unparenthesized bare
-    index column (keyed in the target table). Parenthesized, function and expression terms are
-    not sites. The array is omitted when empty.
+    index column (keyed in the target table). `ALTER TABLE` adds its target (table key) and the
+    local columns of an added constraint or the `ALTER COLUMN` column (keyed in the altered
+    table). Parenthesized, function and expression terms are not sites. The array is omitted when
+    empty.
   - Sites are found by source node, not sibling order: `ConstraintColumns` wraps the local column
     list of table constraints only (not view column lists), and `IndexColumn` wraps the
     `Identifier` of a bare index column inside the term's `ColumnReference` node. Both are node
@@ -132,10 +451,11 @@ is synchronous and total:
   - `unresolvedNames` (omitted when empty, sorted by position) holds one entry per `Identifier`
     node, with `nameKey` the semantic name (bare folded, quoted verbatim). Contexts: `view`
     (everything after the view name), `check`, `default` and `generated` (column and table
-    constraints), `index` (expression terms, parenthesized terms, `WHERE`). The constraint
+    constraints, including those added by `ALTER TABLE`, and `ALTER COLUMN … SET DEFAULT`), `index`
+    (expression terms, parenthesized terms, `WHERE`). The constraint
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
-    literals, function names (no node) and type names (`TypeName` is not entered) are not
+    literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
     reported. Triggers, `CREATE TABLE AS` and `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
@@ -153,9 +473,26 @@ Nothing else appears outside the envelope, and an empty plan encodes to `""`.
 
 The driver accepts these body statements, matched on their leading keywords:
 
-- `CREATE SCHEMA`, `CREATE TABLE`, `CREATE VIEW`, `CREATE [UNIQUE] INDEX`;
-- `DROP SCHEMA`, `DROP TABLE`, `DROP VIEW`, `DROP INDEX`;
-- `ALTER TABLE` and `LOCK TABLE`.
+- `CREATE SCHEMA`, `CREATE SEQUENCE`, `CREATE TABLE`, `CREATE VIEW`,
+  `CREATE MATERIALIZED VIEW`, `CREATE [UNIQUE] INDEX`, `CREATE FUNCTION`,
+  `CREATE OR REPLACE FUNCTION`;
+- `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
+  `DROP INDEX`, `DROP FUNCTION`;
+- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
+
+Lowering writes `CREATE [OR REPLACE] FUNCTION s.f(args) RETURNS … LANGUAGE …` with every
+attribute and `AS $tag$body$tag$` (the tag of `dollarTagFor`), `DROP FUNCTION s.f(types), …
+RESTRICT`, and `ALTER TABLE … ALTER COLUMN c SET EXPRESSION AS (NULL::type)` to release a stored
+generated column. The driver runs each migration with `SET LOCAL check_function_bodies = off`,
+so function bodies are checked at their first call, not at apply. Statement splitting is
+unchanged: a dollar-quoted body is one token whatever it contains (`;`, an inner `$$` inside
+`$function$`, a tag that differs only in case).
+
+Lowering writes `CREATE SEQUENCE s.x AS type …` without `OWNED BY`, `DROP SEQUENCE a, b, …
+RESTRICT`, and `ALTER SEQUENCE` with exactly one of `RENAME TO`, `OWNED BY t.c | NONE` or the
+changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `START WITH`,
+`CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
+`nextval('name'::regclass)`, schema-qualified outside `public`.
 
 `CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
 `__uncutsql_` identifier, except in the drop-guard forms below.
@@ -172,6 +509,87 @@ Drop guards use three exact forms, all on `"__uncutsql_drop_guard"`:
 A failing check reports its reason in the server's `DETAIL`. This format is a contract: a change
 to it is a breaking change of this package and must be recorded in its README.
 
+Breaking changes:
+
+- PGA-02-5-b (ADR 0024 Decision 3): foreign key targets and view `FROM` relations that resolve to
+  no declared or external object give `UndeclaredTable`; listed referenced columns that the
+  target lacks give `UndeclaredColumn`. Both were accepted. This also applies to JSON-restored
+  models and to lock models in `lowerMigration`: a lock that holds such a reference cannot be
+  migrated from, and nothing upgrades it. `ViewReferencesMissingRelation` has a new message for a
+  view that reads a sequence.
+- PGA-02-5-a (ADR 0024): `MigrationDiagnosticCode` loses `UnsupportedExternal`; `DECLARE
+  EXTERNAL` and JSON-restored `externals` are accepted. Changed message: every
+  `UndeclaredNamespace` diagnostic ends with "; declare objects that another tool owns with
+  DECLARE EXTERNAL".
+- PGA-02-4: the `Statement` union gains `DeclareExternalTable` and `DeclareExternalFunction`, and
+  `PostgresqlStatementMembers` gains `DECLARE_TABLE` and `DECLARE_FUNCTION`.
+- PGA-02-2 (ADR 0024 Decision 3): `MigrationDiagnosticCode` gains `UnsupportedExternal`. Until
+  PGA-02-5, a JSON-restored model with `externals` is refused by name in `fromDatabaseSchema` and
+  in lowering of either model.
+- PGA-06-6 (ADR 0023 Decision 6): the script format accepts the leading keywords
+  `CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION` and `DROP FUNCTION`; an older driver refuses
+  scripts that contain them, so the dialect and the driver move together. The driver's migration
+  transaction adds `SET LOCAL check_function_bodies = off` (`transactionSettings`), so a body error
+  surfaces at the first call instead of at apply. Lowering no longer refuses functions:
+  `UnsupportedFunction` is now only for JSON-restored functions outside Decision 3. Plans gain the
+  operations `CreateFunction` and `DropFunctions` (`FunctionSignature`) and the warning codes
+  `FunctionDependentsRebuilt` and `FunctionRecreated`. A default released in phase 6a, or one
+  that calls a removed function, is set again in phase 9 even when unchanged.
+  `canonicalDatabaseSchema` reduces function argument defaults to `default: true`.
+- PGA-06-5 (ADR 0023 Decision 5): function calls in defaults (inline and `ALTER … SET DEFAULT`),
+  `CHECK` constraints, generated columns, index expressions and predicates, view queries and
+  argument defaults are resolved against `model/builtin-functions.ts` (the 2,788 names of
+  `pg_catalog`) and the functions declared earlier in the document. Two accepted forms become
+  `UndeclaredFunction`: an unqualified call to a name that is neither built-in nor declared
+  (`DEFAULT uuid_generate_v4()` without the extension), and a qualified call to an undeclared
+  function (`DEFAULT app.f()`). New diagnostics: `AmbiguousFunctionCall`, `FunctionNotImmutable`,
+  `UserFunctionInVirtualColumn`, `TriggerFunctionCall`, `SetReturningFunctionCall`. A resolved call
+  is qualified in the model (`schema: "public"`), so `f(a)` and `public.f(a)` are one value;
+  built-in calls are unchanged. `pg_catalog.f(…)` is written bare in the model when `public`
+  declares an `f` too, and `fromDatabaseSchema` writes such a call as `pg_catalog.f(…)`. Model
+  consumers that read `FunctionCall.schema` see `public` on user calls. New export:
+  `functionDependents(model)`. Source map: a `FunctionCall` node now starts with a `FunctionName`
+  child (the name tokens), which the language service reads; the AST and encoding are unchanged.
+- PGA-03-7 (ADR 0022 Decision 5): the script format accepts the leading keywords
+  `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE`; an older driver refuses scripts that
+  contain them, so the dialect and the driver move together. Lowering no longer refuses
+  sequences: the diagnostic code `UnsupportedSequence` is removed, and `SequenceOwnerSchema` and
+  `SequenceOwnerNotTable` are added for JSON-restored models. Plans gain the operations
+  `CreateSequence`, `DropSequences` and `AlterSequence` (`AlterSequenceAction`) and the warning
+  codes `SequenceDataLoss`, `SequenceRestarted` and `SequenceStartChanged`; adding an identity to
+  a column whose sequence default is dropped warns `SequenceRestarted` instead of `RowsMayFail`.
+  `DROP IDENTITY` moves from phase 9 to phase 6a, so it now precedes the other column work.
+  `canonicalDatabaseSchema` includes `sequences`, and `ImplicitSequenceNameCollision` and
+  `DerivedNameCollision` also count model sequences.
+- PGA-03-6 (ADR 0022 Decision 2): `ALTER SEQUENCE … OWNED BY` is accepted and `Statement` gains
+  `AlterSequence` (new codec `alterSequence`, grammar field and dispatch key `ALTER_SEQUENCE`).
+  `fromDatabaseSchema` no longer refuses an owned sequence. The generic "other statements are
+  not supported" message of `ALTER SEQUENCE` is replaced by one naming the action. New
+  diagnostic: `DuplicateSequenceOwner`; `UndeclaredSequence` and `NotASequence` also come from
+  `ALTER SEQUENCE`.
+
+- PGA-03-5-b (ADR 0022 Decision 3): `serial`, `smallserial`, `bigserial` and their `serial2/4/8`
+  aliases are accepted as a `CREATE TABLE` column type, so `ColumnDefinition.type` is
+  `SerialTypeName | TypeName` and a serial column adds an owned sequence to
+  `DatabaseSchema.sequences`. New diagnostics: `InvalidSerialColumn`,
+  `SerialSequenceNameCollision`. `fromDatabaseSchema` writes the serial spelling for an exact
+  expansion. The message of the other positions is now "only supported as the type of a CREATE
+  TABLE column".
+
+- PGA-03-5-a (ADR 0022 Decision 4) turns two accepted forms into diagnostics. `DEFAULT nextval('s')`
+  without an earlier `CREATE SEQUENCE s` gives `UndeclaredSequence`. `currval`, `lastval` and `setval`
+  in any schema expression, and `nextval` outside a whole column default, give
+  `UnsupportedSequenceFunction`. A `nextval('s')` default is now the model value `NextValue`, not
+  the call expression. Both are in the README too.
+- ADR 0005 amendment (PGA-03-9, ADR 0022 Decision 7): Decision 2's usable defaults include the
+  `NextValue` default, whatever the column type. A NOT NULL column with it (every `serial` column)
+  gets insert omission `allowed`, default `expression`, and inserts and updates allowed. Sequence
+  bounds do not narrow the column domain. The semantic contract gains no new kind of data.
+- PGA-08-10 adds the leading keywords `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW`
+  (ADR 0020 Decision 6). An older driver refuses scripts that contain them, so the dialect and
+  the driver move together. `REFRESH MATERIALIZED VIEW` is not accepted. Plans also gain the
+  `MaterializedViewComputed` warning code and the `DropView.materialized` field.
+
 ## Verification
 
 `pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
@@ -179,9 +597,16 @@ against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0
 
 - the server reports `server_version_num = 180007` (the first test);
 - every `tests/fixtures/schema/valid/*.sql` and `rejected/out-of-scope/*.sql` executes on a fresh
-  database, and every `rejected/invalid/*.sql` is rejected by PostgreSQL;
+  database, and every `rejected/invalid/*.sql` and `rejected/out-of-scope/external-*.sql`
+  (UncutSQL-only syntax) is rejected by PostgreSQL;
 - every valid fixture and its formatted form give equal catalog snapshots
   (`tests/native/catalog.ts`).
+
+`tests/fixtures/schema/valid-external/` holds valid fixtures that declare externals. The native
+checks treat them as valid fixtures: they run an optional `<fixture>.setup.sql`, which creates
+the unmanaged side, then the fixture without its `DECLARE` statements (any valid fixture may have
+a setup script). They are outside `valid/`, which the conformance corpus and the driver tests run
+as plain PostgreSQL.
 
 The server comes from the exact dev dependency `embedded-postgres` 18.7.0-beta.19, whose
 `@embedded-postgres/<os>-<cpu>` package is allowlisted under `allowBuilds` in

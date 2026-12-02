@@ -220,14 +220,20 @@ const mariadbCorpus: RuleCorpus = {
     ],
   },
   createIndex: {
-    accepted: ["CREATE INDEX i ON t (a)", "create unique index `U` on db.t (a(10) DESC, c ASC, b)"],
+    accepted: [
+      "CREATE INDEX i ON t (a)",
+      "create unique index `U` on db.t (a(10) DESC, c ASC, b)",
+      "CREATE INDEX i USING HASH ON t (a)",
+      "CREATE UNIQUE INDEX i ON t (a) using btree",
+    ],
     rejected: [
       "CREATE INDEX ON t (a)",
       "CREATE INDEX i ON t",
       "CREATE INDEX i ON a.b.c (x)",
       "CREATE INDEX i ON t ((lower(b)))",
       "CREATE FULLTEXT INDEX f ON t (b)",
-      "CREATE INDEX i USING BTREE ON t (a)",
+      "CREATE INDEX i USING HASH ON t (a) USING HASH",
+      "CREATE INDEX i ON t (a) USING RTREE",
       "CREATE INDEX i ON t (a) IGNORED",
       "CREATE OR REPLACE INDEX i ON t (a)",
       "CREATE TABLE t (a INT)",
@@ -380,21 +386,38 @@ const mariadbCorpus: RuleCorpus = {
     ],
   },
   "tableElements.Index": {
-    accepted: ["INDEX i (a)", "KEY k (a(10) DESC, b ASC)"],
+    accepted: [
+      "INDEX i (a)",
+      "KEY k (a(10) DESC, b ASC)",
+      "INDEX i (a) USING HASH",
+      "KEY k USING BTREE (a)",
+    ],
     rejected: [
       "INDEX (a)",
       "INDEX i",
       "KEY k (a(10) DESC, (lower(b)) ASC)",
-      "INDEX i (a) USING HASH",
+      "INDEX i USING HASH (a) USING BTREE",
       "INDEX i (a) IGNORED",
     ],
   },
   "tableElements.PrimaryKey": {
     accepted: ["PRIMARY KEY (a)", "PRIMARY KEY (a, b(4) DESC)"],
-    rejected: ["PRIMARY KEY", "PRIMARY KEY ()", "PRIMARY KEY ((a + 1))"],
+    rejected: [
+      "PRIMARY KEY",
+      "PRIMARY KEY ()",
+      "PRIMARY KEY ((a + 1))",
+      "PRIMARY KEY USING HASH (a)",
+      "PRIMARY KEY (a) USING HASH",
+    ],
   },
   "tableElements.Unique": {
-    accepted: ["UNIQUE (a)", "UNIQUE KEY u (a, b)", "UNIQUE INDEX u (a(3))"],
+    accepted: [
+      "UNIQUE (a)",
+      "UNIQUE KEY u (a, b)",
+      "UNIQUE INDEX u (a(3))",
+      "UNIQUE USING HASH (a)",
+      "UNIQUE KEY u (a) USING HASH",
+    ],
     rejected: ["UNIQUE", "UNIQUE u", "UNIQUE INDEX u ((a + 1))"],
   },
   tableOption: {
@@ -535,8 +558,13 @@ test("MariaDB grammars are independent of each other and of MySQL's grammar", ()
       const key = file.startsWith("../") ? file : file.slice("tests/fixtures/schema/".length);
       assert.equal(formatted, isolation.corpus.get(key), file);
       assert.deepEqual(run(writer.decode(formatted)), run(reader.decode(formatted)), file);
-      // MySQL's grammar reads every corpus file; it skips `/*m!` as a plain comment too.
-      assert.ok(Result.isSuccess(run(Effect.result(mysqlRule.decode(text)))), file);
+      // MySQL's grammar reads every corpus file but those with `USING HASH`, which it refuses
+      // (ADR 0021 Decision 2); it skips `/*m!` as a plain comment too.
+      assert.equal(
+        Result.isSuccess(run(Effect.result(mysqlRule.decode(text)))),
+        !/USING HASH/i.test(text),
+        file,
+      );
     }
   }
   // MySQL's grammar still reads the forms MariaDB rejects.

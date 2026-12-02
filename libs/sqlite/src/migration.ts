@@ -1,6 +1,7 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { externalObjects, functionLabel } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -58,7 +59,10 @@ export interface MigrationDiagnostic {
     | "UnsupportedRowCopy"
     | "RetainedForeignKey"
     | "ForeignKeyCycle"
-    | "UnsupportedNamespace";
+    | "UnsupportedNamespace"
+    | "UnsupportedSequence"
+    | "UnsupportedFunction"
+    | "UnsupportedExternal";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -383,6 +387,59 @@ const lowerMigrationOf = (
     if (namespaceDiagnostics.length) {
       return yield* Effect.fail(new MigrationPlanError({ diagnostics: namespaceDiagnostics }));
     }
+    // ADR 0022: sequences are refused by name, never dropped silently.
+    const sequenceDiagnostics = procedures.procedures.flatMap(
+      (procedure): MigrationDiagnostic[] => {
+        if (
+          procedure._tag !== "CreateSequence" &&
+          procedure._tag !== "DropSequence" &&
+          procedure._tag !== "AlterSequence" &&
+          procedure._tag !== "RenameSequence"
+        ) {
+          return [];
+        }
+        const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+        const { catalog, name, schema } = sequence.identity;
+        return [
+          {
+            code: "UnsupportedSequence" as const,
+            message: `Sequence ${[catalog, schema, name].filter((part) => part !== undefined).join(".")} cannot be written: SQLite has no sequences`,
+            table: { name: sequence.identity.name, schema: sequence.identity.catalog ?? "" },
+          },
+        ];
+      },
+    );
+    // ADR 0023: functions are refused by name, never dropped silently.
+    sequenceDiagnostics.push(
+      ...procedures.procedures.flatMap((procedure) => {
+        if (
+          procedure._tag !== "CreateFunction" &&
+          procedure._tag !== "DropFunction" &&
+          procedure._tag !== "ReplaceFunction"
+        ) {
+          return [];
+        }
+        const fn = "function" in procedure ? procedure.function : procedure.after;
+        return [
+          {
+            code: "UnsupportedFunction" as const,
+            message: `Function ${functionLabel(fn)} cannot be written: SQLite has no stored functions`,
+            table: { name: fn.identity.name, schema: fn.identity.catalog ?? "" },
+          },
+        ];
+      }),
+    );
+    // ADR 0024: externals never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...externalObjects(previous, next).map((item) => ({
+        code: "UnsupportedExternal" as const,
+        message: `${item.label} cannot be written: the SQLite subset has no external objects yet; remove the external declaration`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    if (sequenceDiagnostics.length) {
+      return yield* Effect.fail(new MigrationPlanError({ diagnostics: sequenceDiagnostics }));
+    }
     const {
       indexes: beforeIndexes,
       tables: before,
@@ -645,6 +702,14 @@ const lowerMigrationOf = (
         continue;
       }
       if ("namespace" in procedure || procedure._tag === "AlterNamespace") {
+        continue;
+      }
+      if (
+        "sequence" in procedure ||
+        procedure._tag.endsWith("Sequence") ||
+        "function" in procedure ||
+        procedure._tag === "ReplaceFunction"
+      ) {
         continue;
       }
       const model = "after" in procedure ? procedure.after : procedure.table;

@@ -1,7 +1,13 @@
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseTable } from "@uncutsql/core";
+import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 import { mysqlModel } from "@uncutsql/mysql";
-import type { ConstraintNameScope, ModelProfile, MysqlModel, UsableKeyPart } from "@uncutsql/mysql";
+import type {
+  ConstraintNameScope,
+  ImpliedIndexType,
+  ModelProfile,
+  MysqlModel,
+  UsableKeyPart,
+} from "@uncutsql/mysql";
 
 import { mariadbCharsets } from "./charsets.ts";
 
@@ -37,10 +43,102 @@ export const mariadbConstraintNameScope: ConstraintNameScope = Object.freeze({
 /** A `DESC` key part covers a foreign key; a prefix does not (P13). */
 export const mariadbUsableKeyPart: UsableKeyPart = (term) => term.length === undefined;
 
+/** InnoDB's longest BTREE key, in bytes; a longer unique key is stored as HASH. */
+export const maxBtreeKeyBytes = 3072;
+
+/** The most bytes a character takes in each charset of the subset. */
+const charsetBytes: Readonly<Record<string, number>> = Object.freeze({
+  ascii: 1,
+  latin1: 1,
+  utf8mb3: 3,
+  utf8mb4: 4,
+});
+
+const textTypes = new Set(["tinytext", "text", "mediumtext", "longtext"]);
+const blobTypes = new Set(["tinyblob", "blob", "mediumblob", "longblob"]);
+
+/** The key bytes of fixed-size types (the integer sizes follow the PGA-08-11-b probes). */
+const fixedBytes: Readonly<Record<string, number>> = Object.freeze({
+  bigint: 8,
+  boolean: 1,
+  date: 3,
+  double: 8,
+  float: 4,
+  int: 4,
+  mediumint: 3,
+  smallint: 2,
+  tinyint: 1,
+  year: 1,
+});
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The key bytes of one key part, or `undefined` when they cannot be told (an unknown charset,
+ * type or term). A part without a prefix on a TEXT or BLOB column is `Infinity`.
+ */
+const partBytes = (
+  term: unknown,
+  column: (key: string) => DatabaseColumn | undefined,
+): number | undefined => {
+  if (!isRecord(term) || typeof term["column"] !== "string") {
+    return undefined;
+  }
+  const type = column(term["column"])?.dataType;
+  if (!isRecord(type) || typeof type["name"] !== "string") {
+    return undefined;
+  }
+  const name = type["name"];
+  const prefix = typeof term["length"] === "number" ? term["length"] : undefined;
+  const length = prefix ?? (typeof type["length"] === "number" ? type["length"] : undefined);
+  if (textTypes.has(name) || blobTypes.has(name)) {
+    if (prefix === undefined) {
+      return Infinity;
+    }
+  }
+  if (name === "char" || name === "varchar" || textTypes.has(name)) {
+    const bytes = typeof type["charset"] === "string" ? charsetBytes[type["charset"]] : undefined;
+    return bytes === undefined || length === undefined ? undefined : length * bytes;
+  }
+  if (name === "binary" || name === "varbinary" || blobTypes.has(name)) {
+    return length;
+  }
+  return fixedBytes[name];
+};
+
+/**
+ * ADR 0021 Decision 2, confirmed by the PGA-08-11-b probes: MariaDB stores a `UNIQUE` key as
+ * `HASH` when a part is a TEXT or BLOB column without a prefix, or when its key bytes (characters
+ * × the charset's most bytes, binary lengths, integer sizes) exceed 3072. A key whose bytes cannot
+ * be told (an unresolved charset, a decimal or temporal part) is implied only by the first rule.
+ */
+export const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
+  if (!index.unique) {
+    return undefined;
+  }
+  let total = 0;
+  let known = true;
+  for (const term of index.terms) {
+    const bytes = partBytes(term, column);
+    if (bytes === Infinity) {
+      return "HASH";
+    }
+    if (bytes === undefined) {
+      known = false;
+    } else {
+      total += bytes;
+    }
+  }
+  return known && total > maxBtreeKeyBytes ? "HASH" : undefined;
+};
+
 /** MariaDB 12.3.4's model profile. */
 export const mariadbModelProfile: ModelProfile = Object.freeze({
   charsets: mariadbCharsets,
   constraintNameScope: mariadbConstraintNameScope,
+  impliedIndexType: mariadbImpliedIndexType,
+  indexTypes: Object.freeze(["HASH" as const]),
   usableKeyPart: mariadbUsableKeyPart,
 });
 

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { tableKey } from "@uncutsql/core";
+import { externalObjects, functionLabel, tableKey } from "@uncutsql/core";
 import type {
   DatabaseMigration,
   DatabaseNamespace,
@@ -167,6 +167,31 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           `Schema ${procedure.before.name} changes options, which DuckDB cannot alter; drop and recreate the schema`,
         ),
       ];
+    case "CreateSequence":
+    case "DropSequence":
+    case "AlterSequence":
+    case "RenameSequence": {
+      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+      return [
+        diagnostic(
+          "UnsupportedSequence",
+          identityOf(sequence.identity),
+          `Sequence ${[sequence.identity.schema, sequence.identity.name].filter((part) => part !== undefined).join(".")} cannot be written: the DuckDB subset has no sequences yet; remove the sequence`,
+        ),
+      ];
+    }
+    case "CreateFunction":
+    case "DropFunction":
+    case "ReplaceFunction": {
+      const fn = "function" in procedure ? procedure.function : procedure.after;
+      return [
+        diagnostic(
+          "UnsupportedFunction",
+          identityOf(fn.identity),
+          `Function ${functionLabel(fn)} cannot be written: the DuckDB subset has no functions yet; remove the function`,
+        ),
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {
@@ -372,7 +397,16 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const { procedures } = migration;
-    const early = [...procedures.flatMap(procedureDiagnostics), ...reservedNames(after)];
+    const early = [
+      ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0024: externals never produce procedures, so the models are checked.
+      ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExternal",
+        message: `${item.label} cannot be written: the DuckDB subset has no external objects yet; remove the external declaration`,
+        table: identityOf(item.identity),
+      })),
+      ...reservedNames(after),
+    ];
     if (early.length) {
       return yield* fail(early);
     }

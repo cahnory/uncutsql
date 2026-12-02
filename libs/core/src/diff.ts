@@ -1,12 +1,21 @@
 import { Data, Effect } from "effect";
 
-import { namespaceKey, namespaceOf, schemaValueEqual, tableKey } from "./model.ts";
+import {
+  functionKey,
+  functionLabel,
+  namespaceKey,
+  namespaceOf,
+  schemaValueEqual,
+  tableKey,
+} from "./model.ts";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
@@ -93,6 +102,22 @@ export type TriggerChange =
       readonly before: DatabaseTrigger;
     };
 
+export type SequenceChange =
+  | { readonly _tag: "SequenceAdded" | "SequenceRemoved"; readonly sequence: DatabaseSequence }
+  | {
+      readonly _tag: "SequenceChanged" | "SequenceRenamed";
+      readonly after: DatabaseSequence;
+      readonly before: DatabaseSequence;
+    };
+
+export type FunctionChange =
+  | { readonly _tag: "FunctionAdded" | "FunctionRemoved"; readonly function: DatabaseFunction }
+  | {
+      readonly _tag: "FunctionChanged";
+      readonly after: DatabaseFunction;
+      readonly before: DatabaseFunction;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -108,7 +133,14 @@ export interface DropGuard {
   readonly table: TableIdentity;
 }
 export interface DatabaseDiff {
-  readonly changes: readonly (NamespaceChange | TableChange | ViewChange | TriggerChange)[];
+  readonly changes: readonly (
+    | NamespaceChange
+    | TableChange
+    | ViewChange
+    | TriggerChange
+    | SequenceChange
+    | FunctionChange
+  )[];
   readonly dropGuards?: readonly DropGuard[];
 }
 
@@ -119,6 +151,21 @@ export const validateDatabase = (
   const diagnostics: DiffDiagnostic[] = [];
   const tables = new Set<string>();
   const indexes = new Set<string>();
+  const duplicateColumns = (table: DatabaseTable) => {
+    const columns = new Set<string>();
+    for (const column of table.columns) {
+      if (columns.has(column.key)) {
+        diagnostics.push({
+          code: "DuplicateColumn",
+          column: column.key,
+          message: `Duplicate column ${JSON.stringify(column.key)} in table ${tableKey(table.identity)}`,
+          side,
+          table: table.identity,
+        });
+      }
+      columns.add(column.key);
+    }
+  };
   for (const table of database.tables) {
     const id = tableKey(table.identity);
     if (tables.has(id)) {
@@ -130,19 +177,7 @@ export const validateDatabase = (
       });
     }
     tables.add(id);
-    const columns = new Set<string>();
-    for (const column of table.columns) {
-      if (columns.has(column.key)) {
-        diagnostics.push({
-          code: "DuplicateColumn",
-          column: column.key,
-          message: `Duplicate column ${JSON.stringify(column.key)} in table ${id}`,
-          side,
-          table: table.identity,
-        });
-      }
-      columns.add(column.key);
-    }
+    duplicateColumns(table);
   }
   for (const table of database.tables) {
     for (const index of table.indexes ?? []) {
@@ -192,6 +227,47 @@ export const validateDatabase = (
     }
     triggers.add(id);
   }
+  const sequences = new Set<string>();
+  for (const sequence of database.sequences ?? []) {
+    const id = tableKey(sequence.identity);
+    if (sequences.has(id)) {
+      diagnostics.push({
+        code: "DuplicateSequence",
+        message: `Duplicate sequence ${id}`,
+        side,
+        table: sequence.identity,
+      });
+    }
+    sequences.add(id);
+    const owner = sequence.owner;
+    if (owner) {
+      const ownerTable = database.tables.find(
+        (table) => tableKey(table.identity) === tableKey(owner.table),
+      );
+      if (!ownerTable?.columns.some((column) => column.key === owner.column)) {
+        diagnostics.push({
+          code: "UndeclaredSequenceOwner",
+          column: owner.column,
+          message: `Sequence ${id} is owned by ${tableKey(owner.table)} column ${JSON.stringify(owner.column)}, which is not in the model`,
+          side,
+          table: sequence.identity,
+        });
+      }
+    }
+  }
+  const functions = new Set<string>();
+  for (const fn of database.functions ?? []) {
+    const id = functionKey(fn);
+    if (functions.has(id)) {
+      diagnostics.push({
+        code: "DuplicateFunction",
+        message: `Duplicate function ${id}`,
+        side,
+        table: fn.identity,
+      });
+    }
+    functions.add(id);
+  }
   const namespaces = new Set<string>();
   for (const namespace of database.namespaces ?? []) {
     const id = namespaceKey(namespace.identity);
@@ -204,6 +280,45 @@ export const validateDatabase = (
       });
     }
     namespaces.add(id);
+  }
+  const externals = new Set<string>();
+  const external = (key: string, identity: TableIdentity, label: string, statement: string) => {
+    if (externals.has(key)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate ${label}`,
+        side,
+        table: identity,
+      });
+    }
+    externals.add(key);
+    const namespace = namespaceOf(identity);
+    if (namespace && namespaces.has(namespaceKey(namespace))) {
+      diagnostics.push({
+        code: "ExternalInManagedNamespace",
+        message: `External ${label} is in managed schema ${namespace.name}; declare it with ${statement}, or move it out of the managed scope`,
+        side,
+        table: identity,
+      });
+    }
+  };
+  for (const table of database.externals?.tables ?? []) {
+    const { catalog, name, schema } = table.identity;
+    external(
+      `table ${tableKey(table.identity)}`,
+      table.identity,
+      `table ${[catalog, schema, name].filter((part) => part !== undefined).join(".")}`,
+      "CREATE TABLE",
+    );
+    duplicateColumns(table);
+  }
+  for (const fn of database.externals?.functions ?? []) {
+    external(
+      `function ${functionKey(fn)}`,
+      fn.identity,
+      `function ${functionLabel(fn)}`,
+      "CREATE FUNCTION",
+    );
   }
   if (database.namespaces) {
     const undeclared = (identity: TableIdentity, owner: TableIdentity, role: string) => {
@@ -227,9 +342,57 @@ export const validateDatabase = (
       undeclared(trigger.identity, trigger.identity, "Trigger");
       undeclared(trigger.target, trigger.identity, "Target of trigger");
     }
+    for (const sequence of database.sequences ?? []) {
+      undeclared(sequence.identity, sequence.identity, "Sequence");
+      if (sequence.owner) {
+        undeclared(sequence.owner.table, sequence.identity, "Owner table of sequence");
+      }
+    }
+    for (const fn of database.functions ?? []) {
+      undeclared(fn.identity, fn.identity, "Function");
+    }
   }
   return diagnostics;
 };
+/**
+ * Checks an explicit list of managed schemas against the namespaces of a model built from schema
+ * files. Names are compared as catalog names, case-sensitively. The shape of the list (non-empty,
+ * unique, including `public`) is the caller's to validate.
+ */
+export const checkManagedScope = (
+  model: DatabaseSchema,
+  managedSchemas: readonly string[],
+): readonly DiffDiagnostic[] => {
+  const managed = new Set(managedSchemas);
+  const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
+  const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
+    code,
+    message,
+    side: "after",
+    table: { name },
+  });
+  return [
+    ...[...created]
+      .filter((name) => !managed.has(name))
+      .map((name) =>
+        diagnostic(
+          "UnmanagedSchema",
+          name,
+          `Schema ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
+        ),
+      ),
+    ...[...managed]
+      .filter((name) => name !== "public" && !created.has(name))
+      .map((name) =>
+        diagnostic(
+          "ManagedSchemaNotCreated",
+          name,
+          `Schema ${name} is in managedSchemas but no schema file creates it`,
+        ),
+      ),
+  ];
+};
+
 const constraintsEqual = (before: readonly Constraint[], after: readonly Constraint[]): boolean =>
   before.length === after.length &&
   before.every(
@@ -300,9 +463,152 @@ export const compareTable = (
     } else if (
       old.unique !== index.unique ||
       !schemaValueEqual(old.terms, index.terms) ||
-      !schemaValueEqual(old.where, index.where)
+      !schemaValueEqual(old.where, index.where) ||
+      !schemaValueEqual(old.options ?? {}, index.options ?? {})
     ) {
       changes.push({ _tag: "IndexChanged", after: index, before: old });
+    }
+  }
+  return changes;
+};
+
+/** Table and column renames of a migration, keyed by the table's key before the rename. */
+export interface SequenceRenames {
+  readonly columns: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly tables: ReadonlyMap<string, TableIdentity>;
+}
+
+/** Collect the table and column renames that a list of changes carries. */
+export const sequenceRenames = (changes: DatabaseDiff["changes"]): SequenceRenames => {
+  const tables = new Map<string, TableIdentity>();
+  const columns = new Map<string, Map<string, string>>();
+  for (const change of changes) {
+    if (change._tag !== "TableChanged" && change._tag !== "TableRenamed") {
+      continue;
+    }
+    const key = tableKey(change.before.identity);
+    if (change._tag === "TableRenamed") {
+      tables.set(key, change.after.identity);
+    }
+    for (const item of change.changes) {
+      if (item._tag === "ColumnRenamed") {
+        const renamed = columns.get(key) ?? new Map<string, string>();
+        renamed.set(item.before.key, item.after.key);
+        columns.set(key, renamed);
+      }
+    }
+  }
+  return { columns, tables };
+};
+
+/** The owner of a `before` sequence expressed in the `after` model, or its key when unowned. */
+const ownerAfterRenames = (sequence: DatabaseSequence, renames: SequenceRenames) => {
+  const owner = sequence.owner;
+  if (!owner) {
+    return undefined;
+  }
+  const source = tableKey(owner.table);
+  return {
+    column: renames.columns.get(source)?.get(owner.column) ?? owner.column,
+    table: renames.tables.get(source) ?? owner.table,
+  };
+};
+const ownerKey = (owner: { column: string; table: TableIdentity } | undefined) =>
+  owner ? JSON.stringify([tableKey(owner.table), owner.column]) : null;
+
+/** Function changes. A changed signature is another key: a removal and an addition. */
+export const diffFunctions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly FunctionChange[] => {
+  const changes: FunctionChange[] = [];
+  const oldFunctions = new Map((before.functions ?? []).map((item) => [functionKey(item), item]));
+  const newFunctions = new Map((after.functions ?? []).map((item) => [functionKey(item), item]));
+  for (const [key, fn] of oldFunctions) {
+    if (!newFunctions.has(key)) {
+      changes.push({ _tag: "FunctionRemoved", function: fn });
+    }
+  }
+  for (const [key, fn] of newFunctions) {
+    const old = oldFunctions.get(key);
+    if (!old) {
+      changes.push({ _tag: "FunctionAdded", function: fn });
+    } else if (!schemaValueEqual(old.definition, fn.definition)) {
+      changes.push({ _tag: "FunctionChanged", after: fn, before: old });
+    }
+  }
+  return changes;
+};
+
+/** Sequence changes. `renames` are the table and column renames the migration applies. */
+export const diffSequences = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+): readonly SequenceChange[] => {
+  const changes: SequenceChange[] = [];
+  const oldSequences = new Map(
+    (before.sequences ?? []).map((item) => [tableKey(item.identity), item]),
+  );
+  const newSequences = new Map(
+    (after.sequences ?? []).map((item) => [tableKey(item.identity), item]),
+  );
+  const removed: DatabaseSequence[] = [];
+  const added: DatabaseSequence[] = [];
+  for (const [key, sequence] of oldSequences) {
+    if (!newSequences.has(key)) {
+      removed.push(sequence);
+    }
+  }
+  for (const [key, sequence] of newSequences) {
+    const old = oldSequences.get(key);
+    if (!old) {
+      added.push(sequence);
+    } else if (
+      !schemaValueEqual(old.definition, sequence.definition) ||
+      ownerKey(ownerAfterRenames(old, renames)) !== ownerKey(sequence.owner)
+    ) {
+      changes.push({ _tag: "SequenceChanged", after: sequence, before: old });
+    }
+  }
+  const groupKey = (sequence: DatabaseSequence, owner: string) =>
+    JSON.stringify([namespaceOf(sequence.identity) ?? null, owner]);
+  const groups = new Map<string, { added: DatabaseSequence[]; removed: DatabaseSequence[] }>();
+  const group = (key: string) => {
+    const found = groups.get(key) ?? { added: [], removed: [] };
+    groups.set(key, found);
+    return found;
+  };
+  for (const sequence of removed) {
+    const owner = ownerKey(ownerAfterRenames(sequence, renames));
+    if (owner !== null) {
+      group(groupKey(sequence, owner)).removed.push(sequence);
+    }
+  }
+  for (const sequence of added) {
+    const owner = ownerKey(sequence.owner);
+    if (owner !== null) {
+      group(groupKey(sequence, owner)).added.push(sequence);
+    }
+  }
+  const paired = new Set<DatabaseSequence>();
+  for (const found of groups.values()) {
+    if (found.removed.length === 1 && found.added.length === 1) {
+      const [old] = found.removed;
+      const [next] = found.added;
+      paired.add(old!);
+      paired.add(next!);
+      changes.push({ _tag: "SequenceRenamed", after: next!, before: old! });
+    }
+  }
+  for (const sequence of removed) {
+    if (!paired.has(sequence)) {
+      changes.push({ _tag: "SequenceRemoved", sequence });
+    }
+  }
+  for (const sequence of added) {
+    if (!paired.has(sequence)) {
+      changes.push({ _tag: "SequenceAdded", sequence });
     }
   }
   return changes;
@@ -321,7 +627,7 @@ export const diffDatabases = (
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    const changes: (NamespaceChange | TableChange | ViewChange | TriggerChange)[] = [];
+    const changes: DatabaseDiff["changes"][number][] = [];
     const oldNamespaces = new Map(
       (before.namespaces ?? []).map((namespace) => [namespaceKey(namespace.identity), namespace]),
     );
@@ -378,7 +684,8 @@ export const diffDatabases = (
         changes.push({ _tag: "ViewAdded", view });
       } else if (
         !schemaValueEqual(old.columns ?? null, view.columns ?? null) ||
-        !schemaValueEqual(old.query, view.query)
+        !schemaValueEqual(old.query, view.query) ||
+        !schemaValueEqual(old.options ?? {}, view.options ?? {})
       ) {
         changes.push({ _tag: "ViewChanged", after: view, before: old });
       }
@@ -405,5 +712,7 @@ export const diffDatabases = (
         changes.push({ _tag: "TriggerChanged", after: trigger, before: old });
       }
     }
+    changes.push(...diffSequences(before, after));
+    changes.push(...diffFunctions(before, after));
     return { changes };
   });

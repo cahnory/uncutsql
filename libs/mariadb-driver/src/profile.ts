@@ -109,9 +109,10 @@ export const mariadbInspectionQueries: InspectionQueries = (databases) => {
   };
 };
 
-/** MariaDB 12.3.4's introspection. */
+/** MariaDB 12.3.4's introspection; `INDEX_TYPE` HASH is `mysql:using` (ADR 0021 Decision 2). */
 export const mariadbIntrospection: MysqlIntrospection = Object.freeze({
   columnDefault: mariadbColumnDefault,
+  indexTypes: Object.freeze(["HASH"]),
   parseColumnType: parseMariadbColumnType,
   queries: mariadbInspectionQueries,
 });

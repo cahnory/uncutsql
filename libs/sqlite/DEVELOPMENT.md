@@ -192,6 +192,9 @@ which currently applies migrations to persistent main SQLite databases. See the
 [workspace migration documentation](../../DEVELOPMENT.md#generate-migration-files-with-a-lock)
 for execution, drift-checking and rebuild limitations.
 
+A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
+in lowering of either model (`UnsupportedExternal`).
+
 The exported `dialect.resolveSemanticSchema` derives column types, read
 nullability, write policies and key relationships from a structural schema,
 including JSON-restored schemas, without a database connection. Its result

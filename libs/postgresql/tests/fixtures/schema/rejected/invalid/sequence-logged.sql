@@ -1,0 +1,2 @@
+-- PostgreSQL: LOGGED is a syntax error in CREATE SEQUENCE.
+CREATE SEQUENCE s LOGGED;

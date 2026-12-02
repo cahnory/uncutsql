@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
   comma,
@@ -27,25 +28,38 @@ import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
 /**
- * One index term: `column`, `(expr)` or a function call, then `[COLLATE collation] [ASC | DESC]
- * [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function call a
- * `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
- * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term.
+ * One index term: `column`, `(expr)` or a function call, then `[COLLATE collation] [opclass]
+ * [ASC | DESC] [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function
+ * call a `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
+ * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term. `opclass` is a
+ * built-in operator class (ADR 0020 Decision 3), qualified only by `pg_catalog`, as written.
  */
 export interface IndexTerm {
   readonly collation?: string;
   readonly expression: Expression;
   readonly nulls?: "FIRST" | "LAST";
+  readonly opclass?: OperatorClassName;
   readonly order?: "ASC" | "DESC";
 }
 
+/** An operator class name, unqualified or qualified by `pg_catalog`. */
+export interface OperatorClassName {
+  readonly name: string;
+  readonly schema?: "pg_catalog";
+}
+
 /**
- * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] ) [WHERE predicate]`.
- * The index name is unqualified: the index lives in its table's schema.
+ * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
+ * [INCLUDE ( column [, …] )] [WHERE predicate]`. The index name is unqualified: the index lives in
+ * its table's schema. `method` is the folded access method name, present exactly when `USING` was
+ * written (ADR 0020 Decision 1), so `USING btree` formats back as written. `include` holds the
+ * included columns in written order, present exactly when `INCLUDE` was written (Decision 4).
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
   readonly ifNotExists: boolean;
+  readonly include?: readonly string[];
+  readonly method?: IndexMethod;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
@@ -56,8 +70,11 @@ export interface CreateIndex {
 
 /** The codecs CREATE INDEX is built from. */
 export interface CreateIndexRules {
+  /** The expression of index terms. */
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
+  /** The expression of the `WHERE` predicate. */
+  readonly predicate: Codec<Expression>;
 }
 
 const words = {
@@ -66,11 +83,13 @@ const words = {
   create: keyword("CREATE"),
   desc: keyword("DESC"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  include: keyword("INCLUDE"),
   index: keyword("INDEX"),
   nullsFirst: phrase("NULLS FIRST"),
   nullsLast: phrase("NULLS LAST"),
   on: keyword("ON"),
   unique: keyword("UNIQUE"),
+  using: keyword("USING"),
   where: keyword("WHERE"),
 };
 
@@ -82,14 +101,20 @@ const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
 /** Forms after ON, outside the subset. */
 const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
 
-/** Forms between the table and the term list, outside the subset. */
-const rejectedMethods: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("USING"), "USING method"],
-];
+/**
+ * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0020
+ * Decision 2). Methods from extensions (`hnsw`, `ivfflat`, `bloom`, …) wait for PGA-05.
+ */
+export const indexMethods = ["brin", "btree", "gin", "gist", "hash", "spgist"] as const;
+
+/** A built-in index access method. */
+export type IndexMethod = (typeof indexMethods)[number];
+
+const isIndexMethod = (name: unknown): name is IndexMethod =>
+  (indexMethods as readonly unknown[]).includes(name);
 
 /** Index options after the term list, outside the subset. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INCLUDE"), "INCLUDE"],
   [phrase("NULLS NOT DISTINCT"), "NULLS NOT DISTINCT"],
   [phrase("NULLS DISTINCT"), "NULLS DISTINCT"],
   [keyword("WITH"), "WITH (…) storage parameters"],
@@ -175,10 +200,10 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
             return yield* rejectAt(start, termShape);
           }
         }
-        const ordered = yield* peekOrdering(state);
-        if (!ordered && (yield* peek(state, names.columnId))) {
-          return yield* rejectAt(state.cursor, unsupported("an operator class"));
-        }
+        const opclass =
+          !(yield* peekOrdering(state)) && (yield* peek(state, names.columnId))
+            ? yield* decodeOperatorClass(names, state)
+            : undefined;
         const order =
           (yield* take(state, words.asc)) !== undefined
             ? "ASC"
@@ -195,6 +220,7 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
           ...(collation === undefined ? {} : { collation }),
           expression: value,
           ...(nulls === undefined ? {} : { nulls }),
+          ...(opclass === undefined ? {} : { opclass }),
           ...(order === undefined ? {} : { order }),
         } as IndexTerm);
       }),
@@ -213,6 +239,19 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
         ];
         if (term.collation !== undefined) {
           parts.push(`COLLATE ${yield* names.columnId.encode(term.collation)}`);
+        }
+        if (term.opclass !== undefined) {
+          const { name, schema } = term.opclass;
+          if (
+            typeof name !== "string" ||
+            !operatorClassNames.has(name) ||
+            (schema !== undefined && schema !== "pg_catalog")
+          ) {
+            return yield* encodeError(`Unknown operator class ${JSON.stringify(term.opclass)}`);
+          }
+          parts.push(
+            `${schema === undefined ? "" : `${schema}.`}${yield* names.columnId.encode(name)}`,
+          );
         }
         if (term.order !== undefined) {
           if (term.order !== "ASC" && term.order !== "DESC") {
@@ -246,6 +285,34 @@ const decodeCollation = (
     return collation;
   });
 
+/**
+ * `[pg_catalog.]opclass` after a term. A class outside the built-in table (one from an extension),
+ * a class qualified by another schema (a user-defined one) and class parameters `(…)` are
+ * rejected with their name (ADR 0020 Decision 3).
+ */
+const decodeOperatorClass = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<OperatorClassName, ParseError> =>
+  Effect.gen(function* () {
+    const start = state.cursor;
+    const written = yield* decodeQualifiedName(names, state);
+    const label = `operator class ${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
+    // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
+    if (
+      (written.schema !== undefined && written.schema !== "pg_catalog") ||
+      !operatorClassNames.has(written.name)
+    ) {
+      return yield* rejectAt(start, unsupported(label));
+    }
+    if (yield* peek(state, openParen)) {
+      return yield* rejectAt(state.cursor, unsupported("an operator class with parameters"));
+    }
+    return written.schema === undefined
+      ? { name: written.name }
+      : { name: written.name, schema: "pg_catalog" };
+  });
+
 /** Whether an ordering clause (`ASC`, `DESC`, `NULLS FIRST | LAST`) starts at the reader. */
 const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
   Effect.gen(function* () {
@@ -258,13 +325,14 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
   });
 
 /**
- * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
- * [WHERE predicate]`. The predicate and parenthesized terms read the full `expression`. The forms
- * of ADR 0003 Decision 3's Out list, and an unnamed index, are rejected with committed errors; a
- * qualified index name is a committed error too, as in PostgreSQL.
+ * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method]
+ * ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
+ * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method outside
+ * `indexMethods` are rejected with committed errors; a qualified index name is a committed error
+ * too, as in PostgreSQL.
  */
 export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
-  const { expression, names } = rules;
+  const { names, predicate } = rules;
   const term = indexTermRule(rules);
   return located(
     "CreateIndex",
@@ -294,21 +362,42 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           yield* need(state, words.on);
           yield* rejectForms(state, rejectedTargets);
           const target = yield* decodeQualifiedName(names, state);
-          yield* rejectForms(state, rejectedMethods);
+          let method: IndexMethod | undefined;
+          if ((yield* take(state, words.using)) !== undefined) {
+            const start = state.cursor;
+            const found = yield* need(state, names.columnId);
+            if (!isIndexMethod(found)) {
+              // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
+              return yield* rejectAt(start, unsupported(`index access method ${found}`));
+            }
+            method = found;
+          }
           yield* need(state, openParen);
           const terms: IndexTerm[] = [];
           do {
             terms.push(yield* need(state, term));
           } while ((yield* take(state, comma)) !== undefined);
           yield* need(state, closeParen);
+          let include: string[] | undefined;
+          if ((yield* take(state, words.include)) !== undefined) {
+            // Only plain columns, as in PostgreSQL: no expression, collation or operator class.
+            yield* need(state, openParen);
+            include = [];
+            do {
+              include.push(yield* need(state, names.columnId));
+            } while ((yield* take(state, comma)) !== undefined);
+            yield* need(state, closeParen);
+          }
           yield* rejectForms(state, rejectedOptions);
           const where =
             (yield* take(state, words.where)) === undefined
               ? undefined
-              : yield* need(state, expression);
+              : yield* need(state, predicate);
           return finish(state, {
             _tag: "CreateIndex" as const,
             ifNotExists,
+            ...(include === undefined ? {} : { include }),
+            ...(method === undefined ? {} : { method }),
             name,
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             table: target.name,
@@ -329,11 +418,23 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
+          if (value.method !== undefined && !isIndexMethod(value.method)) {
+            return yield* encodeError(`Unknown index access method ${String(value.method)}`);
+          }
+          const included: string[] = [];
+          if (value.include !== undefined) {
+            for (const column of yield* nonEmpty(value.include, "included column")) {
+              included.push(yield* names.columnId.encode(column));
+            }
+          }
           return [
             `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
-            `${yield* names.columnId.encode(value.name)} ON ${target} (${parts.join(", ")})`,
-            value.where === undefined ? "" : ` WHERE ${yield* expression.encode(value.where)}`,
+            `${yield* names.columnId.encode(value.name)} ON ${target} `,
+            value.method === undefined ? "" : `USING ${value.method} `,
+            `(${parts.join(", ")})`,
+            value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,
+            value.where === undefined ? "" : ` WHERE ${yield* predicate.encode(value.where)}`,
           ].join("");
         }),
     }),

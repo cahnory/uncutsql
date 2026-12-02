@@ -11,10 +11,19 @@ import pg from "pg";
 
 import { document } from "@uncutsql/codec";
 
+import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import type { DataType, IndexMethod } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
+import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
+import { methodCapabilities } from "../src/model/indexes.ts";
+import {
+  ambiguousDefaults,
+  defaultOperatorClass,
+  operatorClasses,
+} from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
@@ -39,13 +48,27 @@ const native = (name: string, body: (t: TestContext) => Promise<void>): void => 
 const fixtures = new URL("./fixtures/schema/", import.meta.url);
 const filesOf = (directory: string): readonly string[] =>
   globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .filter((file) => !file.endsWith(".setup.sql"))
     .map((file) => `${directory}/${file}`)
     .toSorted();
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+/** The unmanaged side of a fixture: its optional `<fixture>.setup.sql`, run before it. */
+const setupOf = (file: string): string => {
+  const setup = new URL(file.replace(/\.sql$/, ".setup.sql"), fixtures);
+  return existsSync(setup) ? readFileSync(setup, "utf8") : "";
+};
+/** A document as PostgreSQL runs it: without its `DECLARE EXTERNAL` statements (ADR 0024). */
+const stripDeclarations = (text: string): string =>
+  text.replace(/^DECLARE EXTERNAL\b[^;]*;/gim, "");
+/** What creates a fixture's catalog in an empty database: its setup, then `text`. */
+const runnable = (file: string, text = source(file)): string =>
+  `${setupOf(file)}\n${stripDeclarations(text)}`;
 
 const schemaDocument = document(schema, trivia);
 const format = (text: string): string =>
   Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
+const convertModel = (text: string) =>
+  Effect.runSync(toDatabaseSchema(Effect.runSync(schemaDocument.decode(text))));
 
 // ---------------------------------------------------------------------------
 // 1. Version: always the first test.
@@ -174,7 +197,9 @@ test("configuration: a missing server fails with the underlying error and the re
 // ---------------------------------------------------------------------------
 // 2. Acceptance oracle.
 
-const valid = filesOf("valid");
+// `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
+// cannot run without a setup.
+const valid = [...filesOf("valid"), ...filesOf("valid-external")];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -182,15 +207,20 @@ test("the fixture directories are not empty", () => {
   assert.ok(valid.length >= 5 && invalid.length >= 5 && outOfScope.length >= 5);
 });
 
-for (const file of [...valid, ...outOfScope]) {
+// `DECLARE EXTERNAL` (ADR 0024) is UncutSQL syntax: PostgreSQL rejects it instead of creating.
+const uncutsqlOnly = outOfScope.filter((file) =>
+  file.startsWith("rejected/out-of-scope/external-"),
+);
+
+for (const file of [...valid, ...outOfScope.filter((item) => !uncutsqlOnly.includes(item))]) {
   native(`PostgreSQL accepts ${file}`, async () => {
     await server.withDatabase(async (client) => {
-      await client.query(source(file));
+      await client.query(runnable(file));
     });
   });
 }
 
-for (const file of invalid) {
+for (const file of [...invalid, ...uncutsqlOnly]) {
   native(`PostgreSQL rejects ${file}`, async () => {
     await server.withDatabase(async (client) => {
       await assert.rejects(client.query(source(file)), pg.DatabaseError);
@@ -242,13 +272,287 @@ native("catalog snapshots compare view definitions through pg_get_viewdef", asyn
   }
 });
 
+native(
+  "catalog snapshots tell materialized views from plain ones and compare their queries",
+  async () => {
+    const table = "CREATE TABLE t (a integer, b text);";
+    const reference = await snapshot(
+      `${table} CREATE MATERIALIZED VIEW m (x) AS SELECT a, b FROM t WHERE a > 0 WITH NO DATA`,
+    );
+    assert.equal(reference.views.length, 1);
+    for (const variant of [
+      "CREATE VIEW m (x) AS SELECT a, b FROM t WHERE a > 0",
+      "CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t WHERE a > 0 WITH NO DATA",
+      "CREATE MATERIALIZED VIEW m (x) AS SELECT a, b FROM t WHERE a >= 0 WITH NO DATA",
+    ]) {
+      assert.notDeepEqual(await snapshot(`${table} ${variant}`), reference, variant);
+    }
+  },
+);
+
+// ADR 0019 Decision 3 hypothesis: ONLY changes nothing on a table without inheritance or partitions.
+native("ALTER TABLE ONLY and ALTER TABLE give equal catalogs on a plain table", async () => {
+  const table = "CREATE TABLE t (a integer NOT NULL, b integer); CREATE TABLE u (a integer);";
+  const constraints = [
+    "ADD CONSTRAINT t_pkey PRIMARY KEY (a)",
+    "ADD CONSTRAINT t_uq UNIQUE (b)",
+    "ADD CONSTRAINT t_chk CHECK (b > 0)",
+    "ADD CONSTRAINT t_fk FOREIGN KEY (a) REFERENCES t (a)",
+  ];
+  const alter = (only: string) =>
+    `${table} ${constraints.map((item) => `ALTER TABLE ${only}t ${item};`).join(" ")}`;
+  const plain = await snapshot(alter(""));
+  assert.ok(plain.relations.length > 1);
+  assert.deepEqual(await snapshot(alter("ONLY ")), plain);
+  assert.notDeepEqual(await snapshot(table), plain);
+});
+
+native("catalog snapshots compare sequences and their owners", async () => {
+  const table = "CREATE TABLE t (id integer);";
+  const base = `${table} CREATE SEQUENCE s AS integer INCREMENT 2 MINVALUE 3 MAXVALUE 99 START 5 CACHE 4 CYCLE OWNED BY t.id`;
+  const reference = await snapshot(base);
+  assert.equal(reference.sequences.length, 1);
+  for (const [from, to] of [
+    ["AS integer", "AS smallint"],
+    ["INCREMENT 2", "INCREMENT 3"],
+    ["MINVALUE 3", "MINVALUE 4"],
+    ["MAXVALUE 99", "MAXVALUE 98"],
+    ["START 5", "START 6"],
+    ["CACHE 4", "CACHE 5"],
+    [" CYCLE", ""],
+    [" OWNED BY t.id", ""],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+native("catalog snapshots compare functions, their attributes and bodies", async () => {
+  const base = `CREATE FUNCTION f(a integer DEFAULT 1, OUT b text) STABLE STRICT SECURITY DEFINER PARALLEL SAFE COST 7 SET search_path = a, b LANGUAGE sql AS 'SELECT ''x'''`;
+  const reference = await snapshot(base);
+  assert.equal(reference.functions.length, 1);
+  for (const [from, to] of [
+    ["a integer", "a bigint"],
+    ["a integer", "x integer"],
+    ["DEFAULT 1", "DEFAULT 2"],
+    ["OUT b text", "OUT b varchar"],
+    ["STABLE", "IMMUTABLE"],
+    [" STRICT", ""],
+    ["SECURITY DEFINER", "SECURITY INVOKER"],
+    ["PARALLEL SAFE", "PARALLEL RESTRICTED"],
+    ["COST 7", "COST 8"],
+    ["a, b", "a, c"],
+    ["LANGUAGE sql AS 'SELECT ''x'''", "LANGUAGE sql AS 'SELECT ''x'' '"],
+    ["f(", "g("],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+// ADR 0023 Decision 1 (P2): PostgreSQL discards the modifiers and sizes of argument and result
+// types, so `varchar(10)` and `varchar` are the same overload and the model keeps no modifiers.
+native("PostgreSQL discards argument and result type modifiers", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(
+      `CREATE FUNCTION f(a varchar(10), b numeric(8, 2), c integer[3][], d char(4), e timestamp(3)) RETURNS varchar(5) LANGUAGE sql AS 'SELECT NULL'`,
+    );
+    const row = (
+      await client.query<{ arguments: string; result: string }>(
+        `SELECT pg_get_function_identity_arguments(oid) AS arguments, pg_get_function_result(oid) AS result FROM pg_proc WHERE proname = 'f'`,
+      )
+    ).rows[0]!;
+    assert.equal(
+      row.arguments,
+      "a character varying, b numeric, c integer[], d character, e timestamp without time zone",
+    );
+    assert.equal(row.result, "character varying");
+    // The same signature collides, and DROP resolves it without modifiers.
+    await assert.rejects(
+      client.query(
+        `CREATE FUNCTION f(a varchar, b numeric, c integer[], d bpchar, e timestamp) RETURNS text LANGUAGE sql AS 'SELECT NULL'`,
+      ),
+      pg.DatabaseError,
+    );
+    await client.query("DROP FUNCTION f(varchar, numeric, integer[], char, timestamp)");
+  });
+  const model = convertModel(
+    "CREATE FUNCTION f(a varchar(10), b numeric(8, 2), c integer[3][], d char(4), e timestamp(3)) RETURNS varchar(5) LANGUAGE sql AS 'SELECT NULL'",
+  );
+  assert.deepEqual(model.functions![0]!.signature, [
+    { name: "character varying" },
+    { name: "numeric" },
+    { dimensions: 1, name: "integer" },
+    { name: "character" },
+    { name: "timestamp without time zone" },
+  ]);
+});
+
+// ADR 0023 Decision 3 (P4): the search_path of a function is stored as the model normalizes it.
+native("a function's search_path is stored as the model normalizes it", async () => {
+  const cases = [
+    "app, public",
+    "'app', 'public'",
+    "APP, Public",
+    `"App", 'x y', "$user"`,
+    "''",
+    `'Mixed', "quoted""name"`,
+  ];
+  for (const path of cases) {
+    const text = `CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path TO ${path} AS 'SELECT 1'`;
+    const model = convertModel(text);
+    const stored = await server.withDatabase(async (client) => {
+      await client.query(text);
+      return (
+        await client.query<{ names: string[] }>(
+          `SELECT ARRAY(SELECT * FROM unnest(string_to_array(regexp_replace(c, '^search_path=', ''), ', '))) AS names FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
+        )
+      ).rows[0]!.names;
+    });
+    const written = (model.functions![0]!.definition["configuration"] as { search_path: string[] })
+      .search_path;
+    // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
+    const quoted = written.map((name) =>
+      /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
+    );
+    assert.deepEqual(stored, quoted, path);
+  }
+});
+
+// ADR 0023 Decisions 1 and 4: the signature, the derived result and the body of the model are
+// what PostgreSQL stores for the valid fixtures that declare functions.
+for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(source(name)))) {
+  native(`${file}: the functions of the model match pg_proc`, async () => {
+    const model = convertModel(source(file));
+    assert.ok(model.functions!.length > 0);
+    const rows = await server.withDatabase(async (client) => {
+      await client.query(source(file));
+      return (
+        await client.query<{
+          body: string;
+          name: string;
+          result: string;
+          schema: string;
+          types: string[];
+        }>(
+          `SELECT n.nspname AS schema, p.proname AS name, p.prosrc AS body,
+            format_type(p.prorettype, NULL) AS result,
+            ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS u(t, o) ORDER BY o) AS types
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`,
+        )
+      ).rows;
+    });
+    const typeText = (type: unknown) => {
+      const { dimensions, name } = type as { dimensions?: number; name: string };
+      return dimensions === undefined ? name : `${name}[]`;
+    };
+    const declared = model.functions!.map((fn) => {
+      const returns = fn.definition["returns"] as {
+        table?: { type: unknown }[];
+        type?: unknown;
+      };
+      return {
+        body: fn.definition["body"],
+        name: fn.name,
+        result:
+          returns.table === undefined
+            ? typeText(returns.type)
+            : returns.table.length === 1
+              ? typeText(returns.table[0]!.type)
+              : "record",
+        schema: fn.identity.schema,
+        types: (fn.signature as unknown[]).map(typeText),
+      };
+    });
+    const order = (items: readonly { name: string; schema?: string; types: string[] }[]) =>
+      items.toSorted((left, right) =>
+        JSON.stringify([left.schema, left.name, left.types]) <
+        JSON.stringify([right.schema, right.name, right.types])
+          ? -1
+          : 1,
+      );
+    assert.deepEqual(
+      order(rows.map((row) => ({ ...row }))),
+      order(declared as { name: string; schema: string; types: string[] }[]),
+    );
+  });
+}
+
+// ADR 0022 Decision 3 (P1a, P1b, P1e, P10): the model of a serial column has the sequence name,
+// NOT NULL and default PostgreSQL gives it, and equals the explicit owned-sequence form.
+native("serial columns give the derived sequence name, NOT NULL and default", async () => {
+  const long = (letter: string) => letter.repeat(40);
+  const cases: readonly string[] = [
+    "CREATE TABLE t (id serial)",
+    'CREATE TABLE "T" ("Id" bigserial)',
+    `CREATE TABLE ${long("a")} (${long("b")} smallserial)`,
+    `CREATE TABLE ${long("a")}x (b serial)`,
+    `CREATE TABLE t (${long("b")}y serial2, c serial8)`,
+  ];
+  for (const sql of cases) {
+    const model = Effect.runSync(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql))));
+    const actual = await snapshot(sql);
+    assert.deepEqual(
+      actual.sequences.map((item) => (item as { name: string }).name),
+      model.sequences!.map((item) => item.name),
+      sql,
+    );
+    assert.ok(
+      actual.columns.every((column) => (column as { notNull: boolean }).notNull),
+      sql,
+    );
+    const explicit = [
+      ...model.tables.flatMap((table) => [
+        `CREATE TABLE ${JSON.stringify(table.name)} (${table.columns
+          .map(
+            (column) =>
+              `${JSON.stringify(column.name)} ${(column.dataType as { name: string }).name} NOT NULL`,
+          )
+          .join(", ")});`,
+      ]),
+      ...model.sequences!.map(
+        (item) =>
+          `CREATE SEQUENCE ${JSON.stringify(item.name)} AS ${(item.definition as { dataType: string }).dataType} OWNED BY ${JSON.stringify(item.owner!.table.name)}.${JSON.stringify(item.owner!.column)};
+          ALTER TABLE ${JSON.stringify(item.owner!.table.name)} ALTER COLUMN ${JSON.stringify(item.owner!.column)} SET DEFAULT nextval(${`'${JSON.stringify(item.name).replaceAll("'", "''")}'`}::regclass);`,
+      ),
+    ].join("\n");
+    assert.deepEqual(await snapshot(explicit), actual, sql);
+  }
+});
+
+// ADR 0022 Decision 4 (P6): every spelling of a nextval default stores the same catalog value.
+native("every nextval spelling gives equal catalogs", async () => {
+  const create = (argument: string) =>
+    `CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval(${argument}))`;
+  const spellings = [
+    "'s'",
+    "'S'",
+    "'public.s'",
+    "'s'::regclass",
+    "CAST('s' AS regclass)",
+    "'\"s\"'",
+  ];
+  const reference = await snapshot(create("'s'::regclass"));
+  assert.deepEqual(
+    reference.columns.map((column) => (column as { default?: string }).default),
+    ["nextval('s'::regclass)"],
+  );
+  for (const spelling of spellings) {
+    assert.deepEqual(await snapshot(create(spelling)), reference, spelling);
+  }
+  assert.notDeepEqual(
+    await snapshot(
+      `CREATE SEQUENCE s; CREATE SEQUENCE u; CREATE TABLE t (a bigint DEFAULT nextval('u'))`,
+    ),
+    reference,
+  );
+});
+
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
-    const original = source(file);
-    const formatted = format(original);
-    const before = await snapshot(original);
+    const formatted = format(source(file));
+    const before = await snapshot(runnable(file));
     assert.ok(before.relations.length + before.schemas.length > 1, `${file} creates objects`);
-    assert.deepEqual(await snapshot(formatted), before);
+    assert.deepEqual(await snapshot(runnable(file, formatted)), before);
   });
 }
 
@@ -266,8 +570,10 @@ const fromModel = (text: string): string =>
 
 for (const file of valid) {
   native(`${file} and the statements of its JSON-restored model give equal catalogs`, async () => {
-    const original = source(file);
-    assert.deepEqual(await snapshot(fromModel(original)), await snapshot(original));
+    assert.deepEqual(
+      await snapshot(runnable(file, fromModel(source(file)))),
+      await snapshot(runnable(file)),
+    );
   });
 }
 
@@ -316,15 +622,160 @@ const derivedRows = (text: string) =>
       })),
   );
 
-const assertDerivedNames = async (text: string) => {
-  assert.deepEqual(sortRows(await constraintRows(text)), sortRows(derivedRows(text)));
+/** The constraints `text` creates over `setup` have the names its model derives. */
+const assertDerivedNames = async (text: string, setup = "") => {
+  const unmanaged = new Set(
+    (setup === "" ? [] : await constraintRows(setup)).map((row) => JSON.stringify(row)),
+  );
+  const created = (await constraintRows(`${setup}\n${stripDeclarations(text)}`)).filter(
+    (row) => !unmanaged.has(JSON.stringify(row)),
+  );
+  assert.deepEqual(sortRows(created), sortRows(derivedRows(text)));
 };
 
 for (const file of valid) {
   native(`${file}: PostgreSQL assigns the derived constraint names`, async () => {
-    await assertDerivedNames(source(file));
+    await assertDerivedNames(source(file), setupOf(file));
   });
 }
+
+native("the index access methods and their capabilities match pg_am (ADR 0020)", async () => {
+  const rows = await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer); CREATE INDEX i ON t (a)");
+    const definition = (
+      await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d")
+    ).rows[0]!.d;
+    // A btree index is always written with USING btree.
+    assert.equal(definition, "CREATE INDEX i ON public.t USING btree (a)");
+    return (
+      await client.query<{
+        amname: IndexMethod;
+        include: boolean;
+        multiColumn: boolean;
+        ordered: boolean;
+        unique: boolean;
+      }>(`SELECT amname,
+          pg_indexam_has_property(oid, 'can_include') AS include,
+          pg_indexam_has_property(oid, 'can_multi_col') AS "multiColumn",
+          pg_indexam_has_property(oid, 'can_order') AS ordered,
+          pg_indexam_has_property(oid, 'can_unique') AS "unique"
+        FROM pg_am WHERE amtype = 'i' ORDER BY amname`)
+    ).rows;
+  });
+  assert.deepEqual(
+    Object.fromEntries(rows.map(({ amname, ...capabilities }) => [amname, capabilities])),
+    methodCapabilities,
+  );
+});
+
+native("the built-in operator classes match pg_opclass (ADR 0020 Decision 3)", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ default: boolean; input: string; method: IndexMethod; name: string }>(
+          `SELECT am.amname AS method, c.opcname AS name, format_type(c.opcintype, NULL) AS input,
+            c.opcdefault AS "default"
+          FROM pg_opclass c JOIN pg_am am ON am.oid = c.opcmethod
+          JOIN pg_namespace n ON n.oid = c.opcnamespace
+          WHERE am.amtype = 'i' AND n.nspname = 'pg_catalog' ORDER BY 1, 2`,
+        )
+      ).rows,
+  );
+  const live: Record<string, Record<string, readonly [string, boolean]>> = {};
+  for (const row of rows) {
+    (live[row.method] ??= {})[row.name] = [row.input, row.default];
+  }
+  assert.deepEqual(live, operatorClasses);
+});
+
+native(
+  "PostgreSQL picks and omits the default operator classes the model normalizes away",
+  async () => {
+    // Every supported column type, and arrays, under every method.
+    const types = [
+      ...typeNames.filter((name) => name !== "float"),
+      "integer[]",
+      "text[]",
+      "uuid[]",
+    ];
+    const typeOf = (sql: string): DataType =>
+      sql.endsWith("[]")
+        ? { dimensions: 1, name: sql.slice(0, -2) as DataType["name"] }
+        : { name: sql as DataType["name"] };
+    await server.withDatabase(async (client) => {
+      const definition = async (sql: string): Promise<string | undefined> => {
+        await client.query("BEGIN");
+        try {
+          await client.query(sql);
+          return (await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d"))
+            .rows[0]!.d;
+        } catch {
+          return undefined;
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      };
+      const ambiguous: Record<string, string[]> = {};
+      for (const method of indexMethods) {
+        ambiguous[method] = [];
+        for (const type of types) {
+          const table = `CREATE TABLE t (c ${type}); `;
+          // Without a class, PostgreSQL picks the default the model computes, or fails.
+          const picked = await definition(`${table} CREATE INDEX i ON t USING ${method} (c)`);
+          const expected = defaultOperatorClass(method, typeOf(type));
+          assert.equal(picked !== undefined, expected !== undefined, `${method} ${type}`);
+          for (const [name, [, isDefault]] of Object.entries(operatorClasses[method])) {
+            const sql = `${table} CREATE INDEX i ON t USING ${method} (c ${name})`;
+            const written = await definition(sql);
+            if (written === undefined) {
+              continue;
+            }
+            // pg_get_indexdef omits exactly the class the column rule drops.
+            assert.equal(!written.includes(` ${name})`), name === expected, sql);
+            // On an expression, it omits a default class unless the class is ambiguous.
+            const onExpression = await definition(
+              `${table} CREATE INDEX i ON t USING ${method} ((c::${type}) ${name})`,
+            );
+            assert.equal(onExpression?.includes(` ${name})`), written.includes(` ${name})`), sql);
+            if (isDefault && written.includes(` ${name})`)) {
+              ambiguous[method].push(name);
+            }
+          }
+        }
+        ambiguous[method] = [...new Set(ambiguous[method])].toSorted();
+      }
+      assert.deepEqual(ambiguous, ambiguousDefaults);
+      // Qualified by pg_catalog, a class is written unqualified.
+      assert.equal(
+        await definition(
+          'CREATE TABLE t (a text); CREATE INDEX i ON t (a COLLATE "C" pg_catalog.text_pattern_ops DESC)',
+        ),
+        'CREATE INDEX i ON public.t USING btree (a COLLATE "C" text_pattern_ops DESC)',
+      );
+    });
+  },
+);
+
+native("PostgreSQL rejects what the index method capability diagnostics report", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer, b integer, j jsonb)");
+    for (const sql of [
+      "CREATE UNIQUE INDEX i ON t USING hash (a)",
+      "CREATE INDEX i ON t USING spgist (a, b)",
+      "CREATE INDEX i ON t USING brin (a ASC)",
+      "CREATE INDEX i ON t USING gin (j NULLS FIRST)",
+      "CREATE INDEX i ON t USING gin (j) INCLUDE (a)",
+      "CREATE INDEX i ON t USING hash (a) INCLUDE (b)",
+      "CREATE INDEX i ON t USING brin (a) INCLUDE (b)",
+    ]) {
+      await assert.rejects(client.query(sql), /does not support/, sql);
+    }
+    await assert.rejects(
+      client.query("CREATE INDEX i ON t USING gin (a text_pattern_ops)"),
+      /operator class "text_pattern_ops" does not exist for access method "gin"/,
+    );
+  });
+});
 
 native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary", async () => {
   const table = `"${"日".repeat(20)}"`;
@@ -369,6 +820,21 @@ native(
     );
   },
 );
+
+// ADR 0023 Decision 5: `builtin-functions.ts` equals the names in `pg_catalog`.
+native("builtin-functions.ts equals the distinct proname of pg_catalog", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ proname: string }>(
+          `SELECT DISTINCT proname FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+        )
+      ).rows,
+  );
+  const native = rows.map((row) => row.proname).toSorted();
+  assert.equal(native.length, 2788);
+  assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+});
 
 // ---------------------------------------------------------------------------
 // 7. Column facts (ADR 0005, Decision 2): write policies of identity and generated columns,
@@ -526,5 +992,10 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  valid.map((file) => ({ file, text: source(file) })),
+  valid.map((file) => ({
+    file,
+    runnable: runnable(file),
+    setup: setupOf(file),
+    text: source(file),
+  })),
 );

@@ -100,9 +100,10 @@ test("each transaction sets the session settings and a 5s lock timeout only when
     "SET LOCAL search_path = public",
     "SET LOCAL standard_conforming_strings = on",
     "SET LOCAL client_encoding = 'UTF8'",
+    "SET LOCAL check_function_bodies = off",
     "SET LOCAL lock_timeout = '5s'",
   ]);
-  assert.deepEqual(transactionSettings("1s"), transactionSettings("0").slice(0, 3));
+  assert.deepEqual(transactionSettings("1s"), transactionSettings("0").slice(0, 4));
 
   const fake = (values: Record<string, string>) => {
     const queries: string[] = [];

@@ -178,19 +178,28 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "create":
       return (
         second === "schema" ||
+        second === "sequence" ||
         second === "table" ||
         second === "view" ||
+        // ADR 0023 Decision 6: functions, with or without OR REPLACE.
+        second === "function" ||
+        (second === "or" && third === "replace" && fourth === "function") ||
+        (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
       );
     case "drop":
       return (
         second === "schema" ||
+        second === "sequence" ||
         second === "table" ||
         second === "view" ||
+        second === "function" ||
+        (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
     case "alter":
+      return second === "table" || second === "sequence";
     case "lock":
       return second === "table";
     default:

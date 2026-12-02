@@ -34,7 +34,18 @@ export class Orders extends Model.Class<Orders>("orders")({
 }) {
 }
 
+export const TicketsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"public\",\"tickets\",\"id\"]");
+export type TicketsId = typeof TicketsId.Type;
+
+export class Tickets extends Model.Class<Tickets>("tickets")({
+    ["id"]: sqlField(TicketsId, Schema.optionalKey(TicketsId), Schema.optionalKey(TicketsId)),
+    ["reference"]: sqlField(Schema.Number, Schema.optionalKey(Schema.Number), Schema.optionalKey(Schema.Number)),
+    ["subject"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String))
+}) {
+}
+
 export const tables = {
     ["accounts"]: Accounts,
-    ["orders"]: Orders
+    ["orders"]: Orders,
+    ["tickets"]: Tickets
 } as const;

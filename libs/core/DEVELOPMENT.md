@@ -14,6 +14,15 @@ fold case. Types and constraint properties use serializable structured values.
 Namespaced option keys retain dialect features without hardcoding their meaning.
 Object property order is ignored, while array order remains significant.
 
+`DatabaseIndex.options` (ADR 0020 Decision 2) has the contract of `DatabaseTable.options`
+but is optional: an absent map and `{}` are the same value, writers omit it when empty, and
+`IndexChanged` compares `options ?? {}`. Models, snapshots and CLI locks without it decode,
+validate and diff as before; an older CLI rejects a lock that has it as an unknown field.
+Each dialect writer refuses, naming the index and key, every option it cannot write.
+
+`DatabaseView.options` (ADR 0020 Decision 6) has the same contract, compared by `ViewChanged`.
+PostgreSQL writes `postgresql:materialized`; every other dialect refuses any view option by name.
+
 ```ts
 import { resolveMigrationDecisions, planDatabaseMigration } from "@uncutsql/core";
 
@@ -27,6 +36,72 @@ operations, dependency order, rebuild strategy and SQL rendering. Cross-dialect
 semantic equivalence is not inferred: adapters must agree on normalized values
 before comparison. Views carry a query, and triggers carry a target identity and a
 dialect-normalized definition. Changes to either trigger field produce a ReplaceTrigger procedure.
+
+### Sequences
+
+`DatabaseSchema.sequences` is optional; absent and `[]` are the same value, so existing models,
+snapshots and locks decode unchanged (the CLI lock keeps `formatVersion: 2`). A `DatabaseSequence`
+has a `TableIdentity` (sequences share the relation namespace), a dialect-normalized `definition`
+compared with `schemaValueEqual` (core never reads its keys, as for `DatabaseTrigger.definition`)
+and an optional typed `owner { table, column }`.
+
+- `validateDatabase`: `DuplicateSequence`, `UndeclaredNamespace` (the sequence and its owner table)
+  and `UndeclaredSequenceOwner` (owner table or column not in the model). Same-schema ownership is
+  a dialect rule.
+- Diff: `SequenceAdded`, `SequenceRemoved`, `SequenceChanged` (definition differs, or owner differs
+  after renames) and `SequenceRenamed`. Core emits a rename without a decision when exactly one
+  removed and one added sequence share a namespace and an owner after renames; the definition may
+  change too. Unowned sequences and ambiguous groups stay a drop and a create.
+- Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
+  compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
+  with `diffSequences(before, after, sequenceRenames(changes))`.
+- Procedures: `CreateSequence`, `DropSequence`, `AlterSequence` and `RenameSequence`, one per change.
+  `planDownMigration` swaps them.
+- Dialects without sequences refuse them by name in `fromDatabaseSchema` and in lowering
+  (`UnsupportedSequence`). PostgreSQL does the same until its model and migrations write them.
+
+### Functions
+
+`DatabaseSchema.functions` is optional like `sequences` (absent ≡ `[]`, writers omit it when empty,
+the CLI lock keeps `formatVersion: 2`). A `DatabaseFunction` has a `TableIdentity`, a
+dialect-normalized `signature` (the argument types that identify the overload, in order) and a
+dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads.
+`functionKey` is `JSON.stringify([catalog, schema, name, signature])`; `functionLabel` prints
+`schema.name(type, …)` for diagnostics.
+
+- `validateDatabase`: `DuplicateFunction` (same key) and `UndeclaredNamespace`. Functions share no
+  namespace with relations, so `RelationNameCollision` does not apply.
+- Diff: `FunctionAdded`, `FunctionRemoved` and `FunctionChanged` (definition differs). No renames:
+  a changed name or signature is a removal plus an addition. Functions never enter the decision
+  file, and `resolveMigrationDecisions` carries the changes through unchanged.
+- Procedures: `CreateFunction`, `DropFunction` and `ReplaceFunction`, one per change.
+  `planDownMigration` swaps them. Whether `ReplaceFunction` is `CREATE OR REPLACE` or a drop and a
+  create is the dialect's choice.
+- SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse functions by name and signature
+  in `fromDatabaseSchema` and in lowering (`UnsupportedFunction`). PostgreSQL writes and migrates
+  them since PGA-06-4 and PGA-06-6.
+
+### Externals and managed scope
+
+`DatabaseSchema.externals` ([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md))
+holds `tables` and `functions` outside the managed scope that the model references, as ordinary
+`DatabaseTable` and `DatabaseFunction` values. Absent, `{}` and empty lists are the same value;
+writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI lock keeps
+`formatVersion: 2`.
+
+- `validateDatabase`: `DuplicateExternal` (same `tableKey` or `functionKey`),
+  `ExternalInManagedNamespace` (the external's namespace is in `namespaces`) and
+  `DuplicateColumn` for external tables. Externals are exempt from `UndeclaredNamespace`.
+- `diffDatabases` ignores externals, so no procedure targets one.
+- `externalObjects(...models)` lists each external once, with a label for diagnostics.
+- `checkManagedScope(model, managedSchemas)` compares catalog names, case-sensitively, with the
+  model's namespaces: `UnmanagedSchema` (a namespace missing from the list) and
+  `ManagedSchemaNotCreated` (a listed schema other than `public` that the model does not have).
+  The caller validates the shape of the list.
+- `Dialect.supportsManagedSchemas`: when absent or `false`, the caller refuses a list of managed
+  schemas. No dialect sets it yet.
+- SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
+  `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 
 ```sh
 pnpm --filter @uncutsql/core check
@@ -85,7 +160,10 @@ Consumers can distinguish a known value (including a known absence) from an
 unknown or conditional fact.
 
 Key columns are ordered and use normalized column keys within their relation.
-Foreign-key targets carry a qualified identity even when unresolved. Unsupported
+Foreign-key targets carry a qualified identity even when unresolved. A resolved
+target may be an external table, which is absent from `relations`
+([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md)
+Decision 6): consumers that follow a target must accept that. Unsupported
 relations retain their identity and any declared column names. Diagnostics
 provide a stable code, severity, actionable message, and affected identities.
 Serialization, comparison, and migration planning continue to use the structural
@@ -150,5 +228,6 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 
 - [x] Represent views in serializable database snapshots, validate restored snapshots, and describe view changes in the diff and logical plan.
 - [x] Represent trigger snapshots, validate restored models and lower trigger diffs to logical procedures.
+- [x] Represent sequences with an owner, validate them, diff and rename them through their owner, and lower them to logical procedures (ADR 0022).
 
 See the [workspace roadmap](../../docs/roadmaps/workspace.md) for cross-project sequencing.

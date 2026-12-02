@@ -318,7 +318,9 @@ test("a $ at the start of a token is a committed dollar-quote error", () => {
     for (const codec of [identifier, stringValue, punctuation("(")] as Codec<unknown>[]) {
       const error = failure(codec, source);
       assert.equal(error.committed, true);
-      assert.deepEqual(error.expected, ["dollar-quoted strings are not supported"]);
+      assert.deepEqual(error.expected, [
+        "dollar-quoted strings outside function bodies are not supported yet",
+      ]);
     }
   }
 });
@@ -456,10 +458,10 @@ test("a<-1 lexes as a, <, - and 1", () => {
 
 test("an unknown operator token is rejected instead of being split", () => {
   const comparison = operatorOf(["<", ">", "="]);
-  const error = failure(comparison, "a @> b", 1);
+  const error = failure(comparison, "a <@ b", 1);
   assert.equal(error.committed, true);
   assert.equal(error.offset, 2);
-  assert.match(error.expected.join(), /@>/);
+  assert.match(error.expected.join(), /<@/);
   assert.equal(failure(operator(">"), ">= b").committed, false);
   assert.equal(failure(comparison, "a b", 1).committed, false);
 });
@@ -472,6 +474,6 @@ test("operator tokens stop before comments", () => {
 test("operator codecs encode their text", () => {
   assert.equal(encode(operator("<="), undefined), "<=");
   assert.equal(encode(operatorOf(["<", "<="]), "<="), "<=");
-  assert.ok(encodeFails(operatorOf(["<"]), "@>"));
+  assert.ok(encodeFails(operatorOf(["<"]), "<@"));
   assert.throws(() => operator("<-"), TypeError);
 });

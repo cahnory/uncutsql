@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, validateDatabase } from "@uncutsql/core";
+import { externalObjects, functionLabel, SchemaDiffError, validateDatabase } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -308,6 +308,48 @@ const fromDatabaseSchemaOf = (
   database: DatabaseSchema,
 ): Effect.Effect<SqliteModelObject[], SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
+    // ADR 0022: a model with sequences is refused by name, never written without them.
+    if (database.sequences?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.sequences
+            .map(
+              (item) =>
+                `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
+                  .filter((part) => part !== undefined)
+                  .join(".")} cannot be written: SQLite has no sequences`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0023: functions are refused by name, never written without them.
+    if (database.functions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.functions
+            .map(
+              (item) =>
+                `Function ${functionLabel(item)} cannot be written: SQLite has no stored functions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0024: externals are refused by name, never written without them.
+    const externals = externalObjects(database);
+    if (externals.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: externals
+            .map(
+              (item) =>
+                `${item.label} cannot be written: the SQLite subset has no external objects yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     const tables = yield* tablesFromDatabaseSchema(codecs, tableOptions, database);
     const indexes = yield* indexesFromDatabaseSchema(database, codecs.createIndex);
     return [

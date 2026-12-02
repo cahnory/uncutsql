@@ -8,6 +8,8 @@ import type {
   ColumnAttribute,
   ForeignKeyElement,
   IndexElement,
+  IndexType,
+  IndexUsing,
   KeyPart,
   PrimaryKeyElement,
   ReferentialAction,
@@ -15,6 +17,7 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { foldKey } from "./names.ts";
+import { usingOption } from "./profile.ts";
 
 /*
  * Constraints and keys of ADR 0009 Decision 4. A column's constraints are `kind` and semantic
@@ -118,14 +121,21 @@ export const foreignKeyModel = (
   });
 };
 
-/** The model of an index with its resolved name. */
+/**
+ * The model of an index with its resolved name. A written type other than `BTREE` is
+ * `mysql:using` (ADR 0021 Decisions 1 and 2); `BTREE`, the default, has no model value.
+ */
 export const indexModel = (
   name: string,
   unique: boolean,
   parts: readonly KeyPart[],
+  using?: IndexUsing,
 ): DatabaseIndex => ({
   key: foldKey(name),
   name,
+  ...(using === undefined || using.type === "BTREE"
+    ? {}
+    : { options: { [usingOption]: using.type } }),
   terms: parts.map(keyPartModel),
   unique,
   where: null,
@@ -335,13 +345,39 @@ export const tableConstraintSyntax = (
     }
   });
 
-/** The `UNIQUE KEY name (…)` or `INDEX name (…)` element of an index model. */
+/**
+ * The `UNIQUE KEY name (…)` or `INDEX name (…)` element of an index model. `mysql:using` is
+ * written as `USING type` after the key parts when `indexTypes` (the profile's) holds its value;
+ * every other option is refused by name.
+ */
 export const indexSyntax = (
   table: string,
   index: DatabaseIndex,
+  indexTypes: readonly IndexType[] = [],
 ): Effect.Effect<IndexElement | UniqueElement, EncodeError> =>
   Effect.gen(function* () {
     const label = `Index ${String(isRecord(index) ? index.name : index)} of ${table}`;
+    const options: unknown = isRecord(index) ? index.options : undefined;
+    let using: IndexUsing | undefined;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`${label} has malformed options`);
+      }
+      for (const option of Object.keys(options).sort()) {
+        if (option === usingOption && indexTypes.length > 0) {
+          const type = options[option];
+          if (!indexTypes.includes(type as IndexType)) {
+            return yield* refuse(
+              `${label} has ${usingOption} ${JSON.stringify(type)}, which the subset cannot write: it writes ${indexTypes.join(", ")}`,
+            );
+          }
+          using = { position: "after", type: type as IndexType };
+          continue;
+        }
+        // Invariant 2: an option this subset cannot write is refused, never dropped.
+        return yield* refuse(`${label} has option ${option}, which the subset cannot write`);
+      }
+    }
     if (
       !isRecord(index) ||
       typeof index.name !== "string" ||
@@ -349,14 +385,15 @@ export const indexSyntax = (
       typeof index.unique !== "boolean" ||
       index.where !== null ||
       !Array.isArray(index.terms) ||
-      !only(index, ["key", "name", "terms", "unique", "where"])
+      !only(index, ["key", "name", "options", "terms", "unique", "where"])
     ) {
       return yield* refuse(
         `${label} is unsupported by the subset: it needs a key equal to its folded name, a unique flag, key parts and a null where`,
       );
     }
     const keyParts = yield* Effect.forEach(index.terms, (part) => keyPartSyntax(label, part));
+    const typed = using === undefined ? {} : { using };
     return index.unique
-      ? { _tag: "Unique" as const, keyParts, name: index.name }
-      : { _tag: "Index" as const, keyParts, name: index.name };
+      ? { _tag: "Unique" as const, keyParts, name: index.name, ...typed }
+      : { _tag: "Index" as const, keyParts, name: index.name, ...typed };
   });

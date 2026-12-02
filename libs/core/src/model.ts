@@ -30,6 +30,11 @@ export interface DatabaseColumn {
 export interface DatabaseIndex {
   readonly key: string;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific index features without teaching core their meaning.
+   * Absent and `{}` are the same value; writers omit the field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   readonly terms: readonly SchemaValue[];
   readonly unique: boolean;
   readonly where: SchemaValue;
@@ -49,6 +54,11 @@ export interface DatabaseView {
   readonly columns?: readonly string[];
   readonly identity: TableIdentity;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific view features without teaching core their meaning.
+   * Absent and `{}` are the same value; writers omit the field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   readonly query: SchemaValue;
 }
 
@@ -59,6 +69,39 @@ export interface DatabaseTrigger {
   readonly name: string;
   /** Normalized identity of the table or view that owns this trigger. */
   readonly target: TableIdentity;
+}
+
+export interface SequenceOwner {
+  /** A column key of `table`. */
+  readonly column: string;
+  readonly table: TableIdentity;
+}
+
+export interface DatabaseSequence {
+  /**
+   * Dialect-normalized data type and parameters. Core compares it with `schemaValueEqual`
+   * and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** The column whose removal drops the sequence. */
+  readonly owner?: SequenceOwner;
+}
+
+export interface DatabaseFunction {
+  /**
+   * Dialect-normalized language, arguments, result, attributes and body. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /**
+   * Dialect-normalized types of the arguments that identify the function among overloads, in
+   * order. Together with `identity` it is the function's key.
+   */
+  readonly signature: readonly SchemaValue[];
 }
 
 /** A container of named objects one level below an optional catalog. Keys are already normalized by the dialect. */
@@ -74,9 +117,25 @@ export interface DatabaseNamespace {
   readonly options: { readonly [key: string]: SchemaValue };
 }
 
+export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly functions?: readonly DatabaseFunction[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly tables?: readonly DatabaseTable[];
+}
+
 export interface DatabaseSchema {
+  /**
+   * Objects outside the managed scope that the model references. Diff, procedures and lowering
+   * never create, alter or drop them. Absent and `{}` are the same value.
+   */
+  readonly externals?: DatabaseExternals;
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly functions?: readonly DatabaseFunction[];
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly sequences?: readonly DatabaseSequence[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
   readonly views?: readonly DatabaseView[];
@@ -84,6 +143,53 @@ export interface DatabaseSchema {
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
+
+export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
+  JSON.stringify([
+    fn.identity.catalog ?? null,
+    fn.identity.schema ?? null,
+    fn.identity.name,
+    fn.signature,
+  ]);
+
+/** `schema.name(type, …)` for diagnostics; signature entries that are not strings print as JSON. */
+export const functionLabel = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
+  `${[fn.identity.catalog, fn.identity.schema, fn.identity.name]
+    .filter((part) => part !== undefined)
+    .join(".")}(${fn.signature
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+    .join(", ")})`;
+
+export interface ExternalObject {
+  /** Set when the external is a function. */
+  readonly function?: DatabaseFunction;
+  readonly identity: TableIdentity;
+  /** `External table schema.name` or `External function schema.name(type, …)`. */
+  readonly label: string;
+}
+
+/** The external objects of the models, tables before functions, each listed once by its key. */
+export const externalObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly ExternalObject[] => {
+  const found = new Map<string, ExternalObject>();
+  for (const { externals } of databases) {
+    for (const { identity } of externals?.tables ?? []) {
+      const name = [identity.catalog, identity.schema, identity.name]
+        .filter((part) => part !== undefined)
+        .join(".");
+      found.set(`table ${tableKey(identity)}`, { identity, label: `External table ${name}` });
+    }
+    for (const fn of externals?.functions ?? []) {
+      found.set(`function ${functionKey(fn)}`, {
+        function: fn,
+        identity: fn.identity,
+        label: `External function ${functionLabel(fn)}`,
+      });
+    }
+  }
+  return [...found.values()];
+};
 
 export const namespaceKey = (namespace: NamespaceIdentity): string =>
   JSON.stringify([namespace.catalog ?? null, namespace.name]);

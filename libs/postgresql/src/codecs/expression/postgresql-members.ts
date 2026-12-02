@@ -14,6 +14,8 @@ import {
   stringValue,
 } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
+import type { Query } from "../query/types.ts";
+import { castTarget, regclassName } from "../type-name.ts";
 import type { TypeName } from "../type-name.ts";
 import {
   absurd,
@@ -24,20 +26,22 @@ import {
   infix,
   rejectAt,
   rejectedInfix,
+  tokenStart,
 } from "./members.ts";
 import type {
   ExpressionContext,
   ExpressionForm,
   ExpressionMember,
   ExpressionMembers,
+  InfixContinuation,
   InfixMember,
-  SubqueryMembers,
 } from "./members.ts";
 import { binaryPrecedence, leftOperand, logicalPrecedence, precedence } from "./precedence.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
-import { conditionalFunctions, sqlValueFunctions } from "./types.ts";
+import { conditionalFunctions, sqlValueFunctions, subqueryTags } from "./types.ts";
 import type {
   ArrayExpression,
+  ArraySubquery,
   BetweenExpression,
   BinaryExpression,
   BooleanLiteral,
@@ -48,15 +52,22 @@ import type {
   ColumnReference,
   ConditionalExpression,
   DistinctExpression,
+  ExistsExpression,
   Expression,
   FunctionCall,
   InExpression,
+  InSubquery,
   IsExpression,
   LogicalExpression,
   NotExpression,
   NullLiteral,
   NumericLiteral,
   PatternExpression,
+  QuantifiedComparison,
+  QuantifiedOperator,
+  QuantifiedSubquery,
+  Quantifier,
+  ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
   TypedLiteral,
@@ -107,7 +118,9 @@ const dot = punctuation(".");
 const doubleColon = punctuation("::");
 const star = operator("*");
 const words = {
+  all: keyword("ALL"),
   and: keyword("AND"),
+  any: keyword("ANY"),
   array: keyword("ARRAY"),
   as: keyword("AS"),
   asymmetric: keyword("ASYMMETRIC"),
@@ -138,6 +151,7 @@ const words = {
   over: keyword("OVER"),
   select: keyword("SELECT"),
   similar: keyword("SIMILAR"),
+  some: keyword("SOME"),
   symmetric: keyword("SYMMETRIC"),
   table: keyword("TABLE"),
   thenKeyword: keyword("THEN"),
@@ -149,8 +163,10 @@ const words = {
   within: keyword("WITHIN"),
 };
 
+const regclassOnly =
+  "supported syntax (regclass is not supported except as the cast of a string literal)";
+
 const unsupported = (what: string) => `supported syntax (${what} is not supported)`;
-const subqueriesUnsupported = unsupported("a subquery");
 
 /** One of `codecs`, tried in order; `undefined` when none matches. */
 const firstOf = (
@@ -221,9 +237,70 @@ interface Negated<A extends string> {
   readonly value: A;
 }
 
-/** The default subquery record: every form that reads a query is rejected. */
-export const rejectedSubqueries = (): SubqueryMembers<Expression> => {
-  const subqueryStart = (cursor: Cursor) =>
+/** The first source node of a query read inside an expression, depth first. */
+const firstQueryNode = (nodes: readonly SourceNode[]): SourceNode | undefined => {
+  for (const node of nodes) {
+    const found = node.kind === "Query" ? node : firstQueryNode(node.children);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+};
+
+/** Whether a value holds a subquery node anywhere. */
+const holdsSubquery = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(holdsSubquery)
+    : typeof value === "object" &&
+      value !== null &&
+      (subqueryTags.has(String((value as { _tag?: unknown })._tag)) ||
+        Object.values(value).some(holdsSubquery));
+
+/**
+ * `codec` in a position where PostgreSQL forbids subqueries: CHECK, DEFAULT, generated columns
+ * and index expressions and predicates. A subquery it reads is a committed error at the query,
+ * naming `position`; a subquery node is an encoding error.
+ */
+export const withoutSubqueries = (
+  codec: Codec<Expression>,
+  position: string,
+): Codec<Expression> => {
+  const message = `PostgreSQL does not allow subqueries in ${position}`;
+  return make<Expression>({
+    decode: (cursor) =>
+      Effect.flatMap(codec.decode(cursor), (result) => {
+        const query = firstQueryNode(result.nodes);
+        return query === undefined
+          ? Effect.succeed(result)
+          : Effect.fail(
+              parseError(
+                { ...cursor, offset: query.start },
+                `an expression without a subquery (${message})`,
+                true,
+              ),
+            );
+      }),
+    encode: (value) => (holdsSubquery(value) ? encodeError(message) : codec.encode(value)),
+  });
+};
+
+/** The members of the forms that read a query. */
+export interface PostgresqlSubqueryMembers {
+  readonly ArraySubquery: ExpressionMember<ArraySubquery, Expression>;
+  readonly ExistsExpression: ExpressionMember<ExistsExpression, Expression>;
+  readonly InSubquery: InfixMember<InSubquery, Expression>;
+  readonly QuantifiedComparison: InfixMember<QuantifiedComparison, Expression>;
+  readonly QuantifiedSubquery: InfixMember<QuantifiedSubquery, Expression>;
+  readonly ScalarSubquery: ExpressionMember<ScalarSubquery, Expression>;
+}
+
+/**
+ * Whether a query starts at `cursor`: `SELECT`, or `VALUES`, `WITH` and `TABLE`, which the query
+ * rejects by name. `((SELECT …))` is a parenthesized scalar subquery, not a query operand.
+ */
+const startsQuery = (cursor: Cursor): Effect.Effect<boolean, ParseError> =>
+  Effect.map(
     firstOf(
       [
         [words.select, "SELECT"],
@@ -232,55 +309,266 @@ export const rejectedSubqueries = (): SubqueryMembers<Expression> => {
         [words.table, "TABLE"],
       ],
       cursor,
-    );
-  const rejection = (
-    decode: (cursor: Cursor) => Effect.Effect<boolean, ParseError>,
-  ): ExpressionForm<Expression> => ({
+    ),
+    (found) => found !== undefined,
+  );
+
+/**
+ * Builds the subquery members: `(query)`, `EXISTS (query)`, `ARRAY(query)` and
+ * `expr [NOT] IN (query)`. `query` is the grammar's `lazy` query, so building them reads nothing;
+ * the assembly ties the knot. `EXISTS (` and `ARRAY(` commit to a query; `(` and `IN (` commit
+ * only before a query start, and are otherwise left to the parenthesized form and `InExpression`.
+ */
+export const postgresqlSubqueryMembers = (
+  context: ExpressionContext<Expression>,
+  query: Codec<Query>,
+): PostgresqlSubqueryMembers => {
+  const atAbovePredicate = context.at(precedence.predicate + 1);
+  /** `( query )` at `cursor`, committed. */
+  const parenthesized = (cursor: Cursor): Effect.Effect<Read<Query>, ParseError> =>
+    Effect.gen(function* () {
+      const open = yield* expect(openParen, cursor);
+      const inner = yield* expect(query, open.next);
+      const close = yield* expect(closeParen, inner.next);
+      return read(inner.value, close.next, inner.nodes);
+    });
+  /** `(` after `cursor` followed by a query start. */
+  const opensQuery = (cursor: Cursor): Effect.Effect<boolean, ParseError> =>
+    Effect.gen(function* () {
+      const open = yield* attempt(openParen, cursor);
+      return open !== undefined && (yield* startsQuery(open.next));
+    });
+  const encodeQuery = (value: unknown): Effect.Effect<string, EncodeError> =>
+    typeof value === "object" && value !== null && (value as { _tag?: unknown })._tag === "Query"
+      ? Effect.map(query.encode(value as Query), (sql) => `(${sql})`)
+      : encodeError("A subquery needs a query");
+  /** A primary form: `lead (query)`, or `(query)` without a lead. */
+  const primary = <Tag extends "ArraySubquery" | "ExistsExpression" | "ScalarSubquery">(
+    tag: Tag,
+    lead: Codec<void> | undefined,
+    prefix: string,
+  ): ExpressionMember<Extract<Expression, { readonly _tag: Tag }>, Expression> => ({
     bExpr: true,
     decode: (cursor) =>
-      Effect.flatMap(decode(cursor), (found) =>
-        found
-          ? Effect.fail(parseError(cursor, subqueriesUnsupported, true))
-          : Effect.fail(parseError(cursor, "expression")),
+      Effect.gen(function* () {
+        // `EXISTS (` and `ARRAY(` always read a query; a bare `(` only before a query start.
+        const after = lead === undefined ? cursor : (yield* attempt(lead, cursor))?.next;
+        const opens =
+          after !== undefined &&
+          (lead === undefined
+            ? yield* opensQuery(after)
+            : (yield* attempt(openParen, after)) !== undefined);
+        if (after === undefined || !opens) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const body = yield* parenthesized(after);
+        return built(
+          tag,
+          { _tag: tag, query: body.value } as Expression,
+          cursor,
+          body.next,
+          body.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.map(
+        encodeQuery((value as { readonly query?: unknown }).query),
+        (sql) => `${prefix}${sql}`,
       ),
-    encode: absurd,
     precedence: precedence.primary,
   });
+  const inOperator = make<boolean>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const not = yield* attempt(words.not, cursor);
+        const found = yield* words.in.decode(not?.next ?? cursor);
+        return read(not !== undefined, found.next);
+      }),
+    encode: unwritten,
+  });
+  const atAboveComparison = context.at(precedence.comparison + 1);
+  const quantifiedOperators = ["<", "<=", "<>", "=", ">", ">=", "!="];
+  // Reads any binary operator token (an unsupported one is rejected here as it is by
+  // `BinaryExpression`); only a comparison can be quantified.
+  const quantifiedOperator = operatorOf([...Object.keys(binaryPrecedence), "!="]);
+  /**
+   * `op ANY | SOME | ALL (` after a left operand: an array expression, or a query when `query`
+   * says which of the two members reads it. It applies only once the parenthesis is read, so
+   * other uses of the operator are left to `BinaryExpression`.
+   */
+  const quantified = <Node extends QuantifiedComparison | QuantifiedSubquery>(
+    query: boolean,
+    build: (
+      left: Read<Expression>,
+      operator: QuantifiedOperator,
+      quantifier: Quantifier,
+      body: Read<Expression | Query>,
+    ) => Node,
+  ): InfixContinuation<Expression> => ({
+    match: (left) =>
+      Effect.gen(function* () {
+        const token = yield* attempt(quantifiedOperator, left.next);
+        if (token === undefined || !quantifiedOperators.includes(token.value)) {
+          return undefined;
+        }
+        const operator = {
+          ...token,
+          value: (token.value === "!=" ? "<>" : token.value) as QuantifiedOperator,
+        };
+        const found = yield* firstOf(
+          [
+            [words.any, "ANY"],
+            [words.some, "SOME"],
+            [words.all, "ALL"],
+          ],
+          operator.next,
+        );
+        const open = found && (yield* attempt(openParen, found.next));
+        if (found === undefined || open === undefined) {
+          return undefined;
+        }
+        if ((yield* startsQuery(open.next)) !== query) {
+          return undefined;
+        }
+        return {
+          binding: precedence.comparison,
+          operatorStart: yield* tokenStart(left.next),
+          postfix: true,
+          read: (start: Cursor) =>
+            Effect.gen(function* () {
+              const body: Read<Expression | Query> = query
+                ? yield* parenthesized(found.next)
+                : yield* Effect.gen(function* () {
+                    const inner = yield* expect(context.expression, open.next);
+                    const close = yield* expect(closeParen, inner.next);
+                    return read<Expression | Query>(inner.value, close.next, inner.nodes);
+                  });
+              const value = build(left, operator.value, found.value as Quantifier, body);
+              return built(value._tag, value as Expression, start, body.next, [
+                ...left.nodes,
+                ...body.nodes,
+              ]);
+            }),
+        };
+      }),
+  });
+  const encodeQuantified = (
+    value: QuantifiedComparison | QuantifiedSubquery,
+    operand: Effect.Effect<string, EncodeError>,
+  ) =>
+    Effect.gen(function* () {
+      if (!quantifiedOperators.includes(value.operator) || String(value.operator) === "!=") {
+        return yield* encodeError(`Unsupported quantified operator: ${String(value.operator)}`);
+      }
+      if (!["ALL", "ANY", "SOME"].includes(value.quantifier)) {
+        return yield* encodeError(`Unknown quantifier: ${String(value.quantifier)}`);
+      }
+      const left = yield* atAboveComparison.encode(value.expression);
+      return `${left} ${value.operator} ${value.quantifier} ${yield* operand}`;
+    });
+  const QuantifiedComparison: InfixMember<QuantifiedComparison, Expression> = {
+    bExpr: false,
+    continuation: quantified(
+      false,
+      (left, operator, quantifier, body) =>
+        ({
+          _tag: "QuantifiedComparison",
+          array: body.value as Expression,
+          expression: left.value,
+          operator,
+          quantifier,
+        }) satisfies QuantifiedComparison,
+    ),
+    decode: undefined,
+    encode: (value) =>
+      encodeQuantified(
+        value,
+        Effect.map(context.expression.encode(value.array), (sql) => `(${sql})`),
+      ),
+    precedence: precedence.comparison,
+  };
+  const QuantifiedSubquery: InfixMember<QuantifiedSubquery, Expression> = {
+    bExpr: false,
+    continuation: quantified(
+      true,
+      (left, operator, quantifier, body) =>
+        ({
+          _tag: "QuantifiedSubquery",
+          expression: left.value,
+          operator,
+          quantifier,
+          query: body.value as Query,
+        }) satisfies QuantifiedSubquery,
+    ),
+    decode: undefined,
+    encode: (value) => encodeQuantified(value, encodeQuery(value.query)),
+    precedence: precedence.comparison,
+  };
   return {
-    ArraySubquery: rejection((cursor) =>
-      Effect.gen(function* () {
-        const array = yield* attempt(words.array, cursor);
-        return array !== undefined && (yield* attempt(openParen, array.next)) !== undefined;
-      }),
-    ),
-    Exists: rejection((cursor) =>
-      Effect.gen(function* () {
-        const exists = yield* attempt(words.exists, cursor);
-        return exists !== undefined && (yield* attempt(openParen, exists.next)) !== undefined;
-      }),
-    ),
-    ScalarSubquery: rejection((cursor) =>
-      Effect.gen(function* () {
-        const open = yield* attempt(openParen, cursor);
-        return open !== undefined && (yield* subqueryStart(open.next)) !== undefined;
-      }),
-    ),
+    ArraySubquery: primary("ArraySubquery", words.array, "ARRAY"),
+    ExistsExpression: primary("ExistsExpression", words.exists, "EXISTS "),
+    InSubquery: {
+      bExpr: false,
+      continuation: {
+        match: (left) =>
+          Effect.gen(function* () {
+            const operator = yield* attempt(inOperator, left.next);
+            if (operator === undefined || !(yield* opensQuery(operator.next))) {
+              return undefined;
+            }
+            return {
+              binding: precedence.predicate,
+              operatorStart: yield* tokenStart(left.next),
+              postfix: true,
+              read: (start: Cursor) =>
+                Effect.map(parenthesized(operator.next), (body) =>
+                  built(
+                    "InSubquery",
+                    {
+                      _tag: "InSubquery",
+                      expression: left.value,
+                      negated: operator.value,
+                      query: body.value,
+                    },
+                    start,
+                    body.next,
+                    [...left.nodes, ...body.nodes],
+                  ),
+                ),
+            };
+          }),
+      },
+      decode: undefined,
+      encode: (value) =>
+        Effect.gen(function* () {
+          const operand = yield* atAbovePredicate.encode(value.expression);
+          const sql = yield* encodeQuery(value.query);
+          return `${operand} ${value.negated === true ? "NOT " : ""}IN ${sql}`;
+        }),
+      precedence: precedence.predicate,
+    },
+    QuantifiedComparison,
+    QuantifiedSubquery,
+    ScalarSubquery: primary("ScalarSubquery", undefined, ""),
   };
 };
 
 /**
  * Builds PostgreSQL's expression members over a context (the expression at each precedence and
- * the whole expression) and the grammar's lexical codecs. `subqueries` are tried first.
+ * the whole expression), the grammar's lexical codecs and its query. The subquery members are
+ * tried first.
  *
  * Every operand codec is requested from `context.at` here, while the record is built.
  */
 export const postgresqlExpressionMembers = (
   context: ExpressionContext<Expression>,
   lexical: ExpressionLexical,
-  subqueries: SubqueryMembers<Expression>,
-): ExpressionMembers<Expression> & PostgresqlExpressionMembers => {
+  query: Codec<Query>,
+): ExpressionMembers<Expression> & PostgresqlExpressionMembers & PostgresqlSubqueryMembers => {
+  const subqueries = postgresqlSubqueryMembers(context, query);
   const { at, expression } = context;
   const { names, typeName } = lexical;
+  const castType = castTarget(typeName);
   const atUnary = at(precedence.unary);
   const atNot = at(precedence.not);
   const atCast = at(precedence.cast);
@@ -418,7 +706,12 @@ export const postgresqlExpressionMembers = (
         const name = yield* attempt(names.columnLabel, separator.next);
         const open = name && (yield* attempt(openParen, name.next));
         if (name !== undefined && open !== undefined) {
-          return { name: name.value, next: open.next, schema: schema.value };
+          return {
+            name: name.value,
+            names: [...schema.nodes, ...name.nodes],
+            next: open.next,
+            schema: schema.value,
+          };
         }
         return undefined;
       }
@@ -426,8 +719,26 @@ export const postgresqlExpressionMembers = (
       const open = name && (yield* attempt(openParen, name.next));
       return name === undefined || open === undefined
         ? undefined
-        : { name: name.value, next: open.next, schema: undefined };
+        : {
+            name: name.value,
+            names: name.nodes,
+            next: open.next,
+            schema: undefined,
+          };
     });
+
+  /** The `FunctionName` node of a call: the name tokens, which the language service resolves. */
+  const functionNameNode = (names: readonly SourceNode[]): readonly SourceNode[] =>
+    names.length === 0
+      ? []
+      : [
+          {
+            children: names,
+            end: names[names.length - 1]!.end,
+            kind: "FunctionName",
+            start: names[0]!.start,
+          },
+        ];
 
   const FunctionCall: ExpressionMember<FunctionCall, Expression> = {
     bExpr: true,
@@ -439,7 +750,7 @@ export const postgresqlExpressionMembers = (
         }
         let args: FunctionCall["arguments"] = [];
         let distinct = false;
-        let nodes: readonly SourceNode[] = [];
+        let nodes: readonly SourceNode[] = functionNameNode(head.names);
         let next = head.next;
         const all = yield* attempt(star, next);
         if (all !== undefined) {
@@ -450,7 +761,7 @@ export const postgresqlExpressionMembers = (
           distinct = distinctWord !== undefined;
           const list = yield* decodeList(expression, distinctWord?.next ?? next);
           args = list.value;
-          nodes = list.nodes;
+          nodes = [...nodes, ...list.nodes];
           next = list.next;
           if ((yield* attempt(words.order, next)) !== undefined) {
             return yield* rejectAt(next, unsupported("an aggregate ORDER BY"));
@@ -569,15 +880,19 @@ export const postgresqlExpressionMembers = (
       operator: doubleColon,
       postfix: true,
       read: (start, left, operator) =>
-        Effect.map(expect(typeName, operator.next), (type) =>
-          built(
+        Effect.gen(function* () {
+          const type = yield* expect(castType, operator.next);
+          if (type.value.name === regclassName && left.value._tag !== "StringLiteral") {
+            return yield* rejectAt(operator.next, regclassOnly);
+          }
+          return built(
             "CastExpression",
             { _tag: "CastExpression", expression: left.value, syntax: "::", type: type.value },
             start,
             type.next,
             [...left.nodes, ...type.nodes],
-          ),
-        ),
+          );
+        }),
     }),
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -585,7 +900,10 @@ export const postgresqlExpressionMembers = (
         const open = yield* expect(openParen, cast.next);
         const operand = yield* expect(expression, open.next);
         const as = yield* expect(words.as, operand.next);
-        const type = yield* expect(typeName, as.next);
+        const type = yield* expect(castType, as.next);
+        if (type.value.name === regclassName && operand.value._tag !== "StringLiteral") {
+          return yield* rejectAt(as.next, regclassOnly);
+        }
         const close = yield* expect(closeParen, type.next);
         return built(
           "CastExpression",
@@ -597,7 +915,7 @@ export const postgresqlExpressionMembers = (
       }),
     encode: (value) =>
       Effect.gen(function* () {
-        const type = yield* typeName.encode(value.type);
+        const type = yield* castType.encode(value.type);
         if (value.syntax === "CAST") {
           return `CAST(${yield* expression.encode(value.expression)} AS ${type})`;
         }
@@ -915,12 +1233,8 @@ export const postgresqlExpressionMembers = (
       postfix: true,
       read: (start, left, found) =>
         Effect.gen(function* () {
+          // `IN (query)` is `InSubquery`, matched first.
           const open = yield* expect(openParen, found.next);
-          for (const codec of [words.select, words.values, words.with, words.table]) {
-            if ((yield* attempt(codec, open.next)) !== undefined) {
-              return yield* rejectAt(open.next, subqueriesUnsupported);
-            }
-          }
           const list = yield* decodeList(expression, open.next);
           const close = yield* expect(closeParen, list.next);
           return built(
@@ -1234,7 +1548,7 @@ export const postgresqlExpressionMembers = (
           name === "row"
             ? "a row constructor"
             : ["all", "any", "some"].includes(name)
-              ? "ANY, ALL and SOME"
+              ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
               : `the ${uppercaseAscii(name)}(…) syntax`;
         return yield* Effect.fail(parseError(cursor, unsupported(what), true));
       }),

@@ -1,0 +1,3 @@
+{
+  "public.item.price": { "action": "rename", "target": "cost" }
+}

@@ -26,24 +26,179 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
-- **`CREATE [UNIQUE] INDEX name ON table (…) [WHERE …]`** on columns or expressions, with
-  `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+- **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
+  `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
+  and gives the same schema as writing the constraint inside the table; a constraint name already
+  on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
+  is accepted the same way: it sets the column default, and a column that already has a default or
+  is an identity or generated column is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
+  INDEX` and `NOT VALID` are rejected with a message naming them.
+- **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
+  must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
+  `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
+  already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
+  error: an owner is never replaced. Every other `ALTER SEQUENCE` action (`RESTART`, `RENAME TO`,
+  `SET SCHEMA`, `OWNER TO`, any sequence option), `IF EXISTS`, several actions and `OWNED BY NONE`
+  are rejected with a message naming them.
+- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
+  expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+  `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
+  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`. A changed method
+  recreates the index. `UNIQUE`, several columns or an ordering that the method does not support
+  (for example `UNIQUE` with `hash`) are reported before any migration runs. A term can name a
+  built-in operator class after its `COLLATE`, optionally qualified by `pg_catalog`, such as
+  `(name text_pattern_ops)` or `USING gin (data jsonb_path_ops)`. A class that PostgreSQL picks
+  anyway (`uuid_ops` on a `uuid` column) is the same index as no class. A changed class recreates
+  the index, and a class that does not belong to the method is reported. `INCLUDE (column, …)`
+  adds plain columns to the index, in the order written; the index stays unique on its terms only.
+  Renaming an included column keeps the index, other changes to the list recreate it, and
+  `INCLUDE` with `hash`, `gin` or `brin` is reported.
+- **`CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`** with `AS smallint | integer | bigint`,
+  `INCREMENT [BY]`, `MINVALUE` / `NO MINVALUE`, `MAXVALUE` / `NO MAXVALUE`, `START [WITH]`, `CACHE`,
+  `[NO] CYCLE` and `OWNED BY [schema.]table.column | NONE`, in any order, each at most once. The
+  owner table must be declared earlier, in the same schema, and be a table. Options that equal
+  PostgreSQL's defaults change nothing (`NO MINVALUE NO MAXVALUE CACHE 1`, as `pg_dump` writes
+  them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
+  `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
+  `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
+  `LOGGED` are rejected. A sequence shares its name space with tables, views and indexes.
+- **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
+  regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
+  when the whole default is the call. The sequence must be declared earlier; all spellings are the
+  same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
+  larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
+  and `setval` anywhere, are rejected.
+- **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
+  a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
+  `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named
+  `<table>_<column>_seq` in the table's schema (shortened as PostgreSQL does; mixed case is kept).
+  The model does not record the spelling, so the explicit `CREATE SEQUENCE … OWNED BY` form is the
+  same schema. Formatting keeps the spelling you wrote. They are rejected in arrays, casts, other
+  type positions and as `pg_catalog.serial`, and with `DEFAULT`, `NULL`, `GENERATED … AS IDENTITY`,
+  `GENERATED ALWAYS AS (…)` or a later `ALTER TABLE … SET DEFAULT`. If the derived name equals a
+  table, view, index or sequence of the same schema, or another serial column's, the schema is
+  refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
-  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`.
+  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+  `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
+  only the parentheses that change the meaning. Expressions in view queries can use subqueries:
+  scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The
+  quantified form with an array, `x = ANY (ARRAY[…])`, works anywhere an expression does (`op` is
+  `=`, `<>`, `<`, `<=`, `>` or `>=`); `SOME` is kept as written.
+  As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
+  expressions and predicates, with a message naming the position. Derived tables in `FROM`
+  (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
+  supported yet.
+  A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
+  operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that
+  name, and adds no dependency; the tables read in the CTE bodies do. A CTE sees the ones before
+  it. `WITH RECURSIVE`, `[NOT] MATERIALIZED`, `SEARCH` / `CYCLE` and `INSERT` / `UPDATE` /
+  `DELETE` / `MERGE` bodies are not supported yet; duplicate CTE names and a column list longer
+  than the query's columns are refused.
+- **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
+  queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
+  reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
+  `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
+  Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
+  and drift checks compare them. `REFRESH MATERIALIZED VIEW` stays your job, and schema files
+  refuse it. `USING`, `WITH (…)` storage parameters, `TABLESPACE` and indexes on a materialized
+  view are not supported yet; a live database with such an index is refused by name.
+
+**Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
+arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
+`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `PARALLEL`, `COST`, `ROWS` and
+`SET search_path`. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
+identified by its schema, name and input argument types, so overloads coexist. The body is opaque
+text: it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it
+does not know which tables or functions a body uses. Each function is declared once, with a
+signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
+first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
+built-in types below, `void` and `trigger` (`plpgsql` only); PostgreSQL ignores modifiers
+there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
+live database against a schema with functions does not yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
 usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
 
-**Not supported yet** (rejected with a message naming the form): `serial` types (use an
-identity column), enums, domains and other user-defined types, sequences, functions,
-triggers, materialized views, partitioned, inherited, temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, `USING` and `INCLUDE` on indexes, and expression forms
-such as subqueries, `ANY` / `ALL`, regular expressions and JSON operators.
+**Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
+triggers, indexes on materialized views, partitioned, inherited,
+temporary or unlogged tables,
+`EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
+`VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,
+`CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
+other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
+index storage parameters `WITH (…)`, access methods and operator classes from
+extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
+parameters on indexes, and expression forms
+such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
+operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?` and regular
+expression (`~`, `~*`, `!~`, `!~*`) ones, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
+
+**Changes that can break existing schema files.** `DEFAULT nextval('s')` without an earlier
+`CREATE SEQUENCE s` was accepted and is now an error (`UndeclaredSequence`): declare the sequence
+before the table. `DEFAULT currval(…)`, `lastval()` and `setval(…)` were accepted and are now
+errors (`UnsupportedSequenceFunction`). Migrations handle sequences; checking a live database
+against a schema with sequences does not yet.
+
+Function calls in defaults, `CHECK` constraints, generated columns, index expressions and
+predicates, views and argument defaults now resolve. An unqualified call to a name that is neither
+built-in nor declared (for example `DEFAULT uuid_generate_v4()` without a declared extension), and a
+qualified call to an undeclared function (`DEFAULT app.f()`), were accepted and are now errors
+(`UndeclaredFunction`): declare the function before the object that calls it. A call to a name
+that is both built-in and declared in `public` is an `AmbiguousFunctionCall`: write
+`public.f(…)` or `pg_catalog.f(…)`. Functions called from an index expression, an index predicate
+or a stored generated column must be `IMMUTABLE` (`FunctionNotImmutable`); a virtual generated
+column cannot call a user function (`UserFunctionInVirtualColumn`); a set-returning function
+(`SetReturningFunctionCall`) or a trigger function (`TriggerFunctionCall`) cannot be called in
+these expressions.
+
+Foreign key targets and the relations that views read now resolve. A `REFERENCES` to a table
+that no `CREATE TABLE` or `DECLARE EXTERNAL TABLE` declares, or a `FROM` item that names no
+declared table, view, sequence or external table, was accepted and is now an error
+(`UndeclaredTable`). A listed referenced column that the target does not declare is
+`UndeclaredColumn`. Declare the target, or declare it as external; this includes system catalogs
+that a view reads (`DECLARE EXTERNAL TABLE pg_catalog.pg_class (…)`). Declaration order does not
+matter, and column references inside view queries are not checked. If a migration lock written by
+an earlier version holds such a reference, the next `generate` fails with the same error, even
+after the files declare the target.
+
+### Objects that another tool owns
+
+Declare a table or function that UncutSQL must not manage, such as Supabase's `auth` objects, to
+reference it:
+
+```sql
+DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY, email text UNIQUE);
+DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;
+
+CREATE TABLE profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users,
+  created_by uuid DEFAULT auth.uid()
+);
+```
+
+- The object must be in a schema that the files do not create, and not in `public`
+  (`ExternalInManagedNamespace`). Declaring it twice is `DuplicateExternal`.
+- A table lists only what you rely on: columns (name, type, `NOT NULL`), `PRIMARY KEY` and
+  `UNIQUE`. A function lists its argument types, result and optional volatility; without one it
+  is `VOLATILE`, so it cannot be used in indexes or stored generated columns.
+- A function must be declared before its first call, and called with its schema and every
+  argument.
+- Migrations never create, alter or drop these objects. Changing only declarations generates no
+  migration.
+- `DECLARE` is not PostgreSQL: do not run schema files with `psql`.
+
+Generated code has no types for external tables. A foreign key to one is accepted, and its column
+takes no branded type from it.
+
+Not supported yet: external views, types, sequences and other kinds; checking column references
+inside view queries; checking at apply time that the objects exist; and ignoring unmanaged schemas
+in drift detection. Migrations also refuse a view that reads a sequence.
 
 ## How migrations are generated
 
@@ -52,6 +207,49 @@ dropping and renaming columns, changing a type when PostgreSQL has an implicit o
 cast, setting or dropping `NOT NULL`, defaults, identity and generated expressions, and adding
 or dropping constraints and indexes. Constraint names are always written explicitly, so that
 they stay stable. Views that depend on a changed table are dropped and recreated.
+A materialized view has no `CREATE OR REPLACE`: a changed query, or a switch between plain and
+materialized, drops and creates it. Each create recomputes its contents inside the migration
+transaction, which takes as long as its query; the script says so in a `-- WARNING:` line.
+
+Sequences are created, renamed (when their owner table or column is renamed), altered and dropped
+in place. A sequence owned by a dropped table or column goes with it. Changing `serial` to
+`bigserial` changes both the column and its sequence. Switching a column between `serial` and an
+identity works in either direction within one migration. The script never resets a sequence's
+current value, and its `-- WARNING:` lines say:
+
+- that a dropped sequence loses its current value;
+- that numbering restarts at `START` after a switch between `serial` and identity, or after
+  moving a sequence to another schema (which drops and creates it). Declare `START WITH` above
+  the current maximum, in the identity options or the `CREATE SEQUENCE`, to continue numbering;
+- that a changed `START WITH` sets the value a restart would use, not the next value.
+
+PostgreSQL refuses a new `MINVALUE` or `MAXVALUE` that excludes the sequence's current value, so
+such a migration fails and changes nothing.
+
+Functions are created before the tables, defaults and generated columns that call them, and
+dropped after their last caller. A changed function is replaced with `CREATE OR REPLACE FUNCTION`
+when PostgreSQL allows it: the same result (type, `SETOF`, and the names and types of two or more
+`OUT` or `TABLE` columns), the same input argument names, and no input argument that loses its
+default. The statement always states every attribute, because `CREATE OR REPLACE` resets the
+ones it leaves out. Any other change drops and creates the function, together with the views,
+indexes, `CHECK` constraints, defaults and generated columns that call it, and the functions whose
+argument defaults call it. The script's `-- WARNING:` lines say:
+
+- that a dropped and created function loses the privileges, ownership and comments set outside
+  UncutSQL (`FunctionRecreated`);
+- which indexes, `CHECK` constraints and stored generated columns are rebuilt (`FunctionDependentsRebuilt`).
+  PostgreSQL does not rebuild them when a body changes, so any change except `COST`, `ROWS` or
+  `PARALLEL` alone drops and recreates the indexes, re-adds the `CHECK` constraints and recomputes
+  the stored generated columns, which rewrites their table. A row that violates a re-added `CHECK`
+  fails the migration, which then changes nothing.
+
+Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
+read a table the same migration creates later. A body error appears at the function's first call.
+
+Scripts that create or drop materialized views, sequences or functions need
+`@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
+`CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
+`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION` and `DROP FUNCTION` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 
@@ -64,6 +262,7 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Change a type with no assignment cast (for example text → integer) | Add a new column, copy the data yourself, then remove the old one. |
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
+| Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
@@ -71,8 +270,10 @@ As with every dialect, removing or renaming a table or column needs your
 ## Editor support
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
-configuration selects it: syntax errors, an Outline of schemas, tables, indexes and views,
-and go to definition from `REFERENCES`.
+configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions
+and external declarations, and go to definition from `REFERENCES`, from the tables a view reads
+and from function calls in the file that declares the function. A table that a view reads cannot be
+renamed.
 
 ## Code generation
 

@@ -42,6 +42,22 @@ test("splitting recognizes dollar-quoted strings with and without tags", () => {
   );
 });
 
+// ADR 0023 Decision 6: function bodies are dollar-quoted constants.
+test("splitting keeps function bodies whole", () => {
+  const withSemicolons =
+    "CREATE FUNCTION public.f(a integer) RETURNS integer LANGUAGE plpgsql AS $$ BEGIN RETURN a; END; $$";
+  const innerDollars =
+    "CREATE FUNCTION public.g() RETURNS text LANGUAGE plpgsql AS $function$ BEGIN RETURN $$a;b$$; END $function$";
+  const caseTag =
+    "CREATE FUNCTION public.h() RETURNS text LANGUAGE sql AS $Tag$ SELECT '$tag$;' $Tag$";
+  assert.deepEqual(split(`${withSemicolons}; ${innerDollars};\n${caseTag}; SELECT 1`), [
+    withSemicolons,
+    innerDollars,
+    caseTag,
+    "SELECT 1",
+  ]);
+});
+
 test("splitting numbers statements and skips empty ones", () => {
   assert.deepEqual(Effect.runSync(splitScript(";; BEGIN ;; COMMIT")), [
     { number: 1, sql: "BEGIN" },
@@ -129,6 +145,16 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "DROP INDEX app.account_name_idx",
     "DROP VIEW app.names",
     "ALTER TABLE app.account ADD CONSTRAINT account_owner_fkey FOREIGN KEY (owner) REFERENCES app.person (id)",
+    // ADR 0022 Decision 5: sequences, a contract change of the script format.
+    "CREATE SEQUENCE app.account_id_seq AS integer START WITH 5",
+    "ALTER SEQUENCE app.account_id_seq AS bigint NO MAXVALUE",
+    "ALTER SEQUENCE app.account_id_seq OWNED BY app.account.id",
+    "ALTER SEQUENCE app.account_id_seq RENAME TO account_key_seq",
+    "DROP SEQUENCE app.a_seq, app.b_seq RESTRICT",
+    // ADR 0023 Decision 6: functions, a contract change of the script format.
+    "CREATE FUNCTION app.f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a; $$",
+    "CREATE OR REPLACE FUNCTION app.f(a integer) RETURNS integer LANGUAGE plpgsql AS $function$ BEGIN RETURN a; END $function$",
+    "DROP FUNCTION app.f(integer), app.g() RESTRICT",
     "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
     'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP',
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit contains data', 1 FROM public.audit LIMIT 1`,
@@ -159,15 +185,18 @@ test("the allowlist refuses every other statement", () => {
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
-    "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$",
+    "CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
+    "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
+    "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "DROP PROCEDURE p()",
+    "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
     "CREATE TEMPORARY TABLE scratch (a int)",
     "CREATE TEMP TABLE scratch (a int)",
     "CREATE UNLOGGED TABLE app.t (a int)",
     "CREATE OR REPLACE VIEW app.v AS SELECT 1",
-    "CREATE SEQUENCE app.s",
+    "CREATE TEMPORARY SEQUENCE app.s",
     "CREATE DATABASE other",
     "ALTER SCHEMA app RENAME TO b",
-    "ALTER SEQUENCE app.s RESTART",
     "INSERT INTO app.account (id) VALUES (1)",
     "DELETE FROM app.account",
     "UPDATE app.account SET name = 'x'",

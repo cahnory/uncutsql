@@ -1,0 +1,4 @@
+{
+  "public.old": { "action": "drop" },
+  "public.t": { "action": "rename", "target": "item" }
+}

@@ -40,7 +40,10 @@ const unsupported = (source: string, form: string) => {
   assert.ok(message.includes(`${form} is not supported`), `${source}: ${message}`);
 };
 
-const column = (name: string): Expression => ({ _tag: "ColumnReference", column: name });
+const column = (name: string): Expression => ({
+  _tag: "ColumnReference",
+  column: name,
+});
 const core = (name: string): SelectCore => ({
   _tag: "SelectCore",
   columns: [{ _tag: "ExpressionColumn", expression: column(name) }],
@@ -144,22 +147,158 @@ test("set operators: INTERSECT binds tighter, every level is left associative", 
       true,
     ),
   );
-  // A tree that would need parentheses cannot be written.
+  // A tree against precedence or association is written with the parentheses it needs.
   const nested = (outer: "INTERSECT" | "UNION", inner: QueryBody): Query => ({
     _tag: "Query",
     body: compound(core("a"), outer, inner),
   });
-  for (const value of [
-    nested("UNION", compound(core("b"), "UNION", core("c"))),
-    nested("INTERSECT", compound(core("b"), "INTERSECT", core("c"))),
-    nested("INTERSECT", compound(core("b"), "EXCEPT", core("c"))),
-    {
-      _tag: "Query",
-      body: compound(compound(core("a"), "UNION", core("b")), "INTERSECT", core("c")),
-    } as Query,
-  ]) {
-    assert.ok(Result.isFailure(run(Effect.result(full.encode(value)))));
+  for (const [value, text] of [
+    [
+      nested("UNION", compound(core("b"), "UNION", core("c"))),
+      "SELECT a UNION (SELECT b UNION SELECT c)",
+    ],
+    [
+      nested("INTERSECT", compound(core("b"), "INTERSECT", core("c"))),
+      "SELECT a INTERSECT (SELECT b INTERSECT SELECT c)",
+    ],
+    [
+      nested("INTERSECT", compound(core("b"), "EXCEPT", core("c"))),
+      "SELECT a INTERSECT (SELECT b EXCEPT SELECT c)",
+    ],
+    [
+      {
+        _tag: "Query",
+        body: compound(compound(core("a"), "UNION", core("b")), "INTERSECT", core("c")),
+      } as Query,
+      "(SELECT a UNION SELECT b) INTERSECT SELECT c",
+    ],
+  ] as const) {
+    assert.equal(encode(value), text);
+    assert.deepEqual(decode(text), value);
   }
+});
+
+test("parenthesized compound operands: redundant parentheses are not kept", () => {
+  // Parentheses that restate precedence or left association give the plain AST.
+  for (const [source, plain] of [
+    ["(SELECT a)", "SELECT a"],
+    ["((SELECT a)) ORDER BY 1", "SELECT a ORDER BY 1"],
+    ["(SELECT a) UNION (SELECT b)", "SELECT a UNION SELECT b"],
+    ["(SELECT a UNION SELECT b) EXCEPT SELECT c", "SELECT a UNION SELECT b EXCEPT SELECT c"],
+    ["SELECT a UNION (SELECT b INTERSECT SELECT c)", "SELECT a UNION SELECT b INTERSECT SELECT c"],
+    ["(SELECT a UNION SELECT b) LIMIT 1", "SELECT a UNION SELECT b LIMIT 1"],
+  ] as const) {
+    roundTrip(source, plain);
+    assert.deepEqual(decode(source), decode(plain), source);
+  }
+  // A right-nested compound keeps its parentheses.
+  roundTrip("SELECT a EXCEPT (SELECT b UNION ALL SELECT c)");
+  roundTrip(
+    "SELECT a INTERSECT ((SELECT b UNION SELECT c))",
+    "SELECT a INTERSECT (SELECT b UNION SELECT c)",
+  );
+});
+
+test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query operand", () => {
+  const value = roundTrip(
+    "(SELECT a FROM t) UNION (SELECT b FROM u ORDER BY b LIMIT 1)",
+    "SELECT a FROM t UNION (SELECT b FROM u ORDER BY b LIMIT 1)",
+  );
+  const body = value.body;
+  assert.equal(body._tag, "CompoundSelect");
+  if (body._tag === "CompoundSelect") {
+    assert.equal(body.left._tag, "SelectCore");
+    assert.equal(body.right._tag, "Query");
+    if (body.right._tag === "Query") {
+      assert.equal(body.right.limit, "1");
+      assert.equal(body.right.body._tag, "SelectCore");
+    }
+  }
+  roundTrip("(SELECT a LIMIT 1 OFFSET 2) INTERSECT SELECT b ORDER BY 1");
+  roundTrip("(SELECT a UNION SELECT b ORDER BY 1) INTERSECT SELECT c");
+  roundTrip(
+    "SELECT a UNION ((SELECT b OFFSET 1)) LIMIT 3",
+    "SELECT a UNION (SELECT b OFFSET 1) LIMIT 3",
+  );
+  // A whole query in parentheses forms one query with the outer clauses, as in PostgreSQL.
+  roundTrip("(SELECT a FROM t LIMIT 2) ORDER BY a", "SELECT a FROM t ORDER BY a LIMIT 2");
+  roundTrip("((SELECT a ORDER BY a) OFFSET 1) LIMIT 2", "SELECT a ORDER BY a LIMIT 2 OFFSET 1");
+  assert.ok(failure("(SELECT a LIMIT 1) LIMIT 2").includes("a single LIMIT clause"));
+  assert.ok(failure("(SELECT a ORDER BY a) ORDER BY a").includes("a single ORDER BY clause"));
+  assert.ok(failure("(SELECT a OFFSET 1) OFFSET 2").includes("a single OFFSET clause"));
+  // A Query operand without clauses is written as its body.
+  assert.equal(
+    encode({
+      _tag: "Query",
+      body: {
+        _tag: "CompoundSelect",
+        all: false,
+        left: core("a"),
+        operator: "UNION",
+        right: { _tag: "Query", body: core("b") },
+      },
+    }),
+    "SELECT a UNION SELECT b",
+  );
+  for (const source of [
+    "(SELECT a",
+    "(SELECT a))",
+    "()",
+    "SELECT a UNION (",
+    "(SELECT a) UNION ()",
+  ]) {
+    failure(source);
+  }
+  unsupported("SELECT 1 UNION (VALUES (1))", "VALUES");
+  unsupported("(SELECT 1 FOR UPDATE)", "a locking clause");
+});
+
+test("parenthesized joins: left nesting is not kept, right nesting is", () => {
+  const from = (source: string) => (decode(source).body as SelectCore).from;
+  // Parentheses that restate left association give the plain AST.
+  for (const [source, plain] of [
+    [
+      "SELECT * FROM (a JOIN b ON a.x = b.x) JOIN c ON b.y = c.y",
+      "SELECT * FROM a JOIN b ON a.x = b.x JOIN c ON b.y = c.y",
+    ],
+    ["SELECT * FROM ((a JOIN b ON TRUE))", "SELECT * FROM a JOIN b ON TRUE"],
+    [
+      "SELECT * FROM ((a CROSS JOIN b) LEFT JOIN c USING (id))",
+      "SELECT * FROM a CROSS JOIN b LEFT JOIN c USING (id)",
+    ],
+  ] as const) {
+    roundTrip(source, plain);
+    assert.deepEqual(from(source), from(plain), source);
+  }
+  // pg_get_viewdef writes every join in parentheses, its ON conditions too.
+  roundTrip(
+    "SELECT o.id FROM ((shop.orders o JOIN shop.customers c ON ((o.customer_id = c.id))) LEFT JOIN suppliers s ON ((s.name = c.name)))",
+    "SELECT o.id FROM shop.orders AS o JOIN shop.customers AS c ON o.customer_id = c.id LEFT JOIN suppliers AS s ON s.name = c.name",
+  );
+  // A right-nested join keeps its parentheses, at any depth.
+  const right = roundTrip("SELECT * FROM a LEFT JOIN (b JOIN c ON b.x = c.x) ON a.x = b.x");
+  const item = (right.body as SelectCore).from;
+  assert.equal(item?._tag === "Join" && item.right._tag, "Join");
+  roundTrip("SELECT * FROM a CROSS JOIN (b CROSS JOIN (c JOIN d USING (x)))");
+  roundTrip(
+    "SELECT * FROM (a JOIN (b JOIN c ON TRUE) ON TRUE) JOIN d ON TRUE",
+    "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE JOIN d ON TRUE",
+  );
+  // The parentheses must hold a join, and take no alias.
+  for (const source of [
+    "SELECT * FROM (a)",
+    "SELECT * FROM (a JOIN b ON TRUE",
+    "SELECT * FROM ()",
+  ]) {
+    failure(source);
+  }
+  unsupported("SELECT * FROM (a JOIN b ON TRUE) AS j", "an alias of a parenthesized join");
+  unsupported("SELECT * FROM (a JOIN b ON TRUE) j", "an alias of a parenthesized join");
+  // Derived tables, LATERAL and table functions stay rejected inside parentheses.
+  unsupported("SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
+  unsupported("SELECT * FROM ((SELECT 1)) x", "a derived table");
+  unsupported("SELECT * FROM a JOIN (LATERAL f() JOIN b ON TRUE) ON TRUE", "LATERAL");
+  unsupported("SELECT * FROM (a JOIN f() ON TRUE)", "a table function");
 });
 
 test("ORDER BY, LIMIT and OFFSET", () => {
@@ -177,13 +316,87 @@ test("ORDER BY, LIMIT and OFFSET", () => {
   assert.ok(failure("SELECT a LIMIT x").includes("an integer"));
 });
 
+test("WITH queries round trip and keep their structure", () => {
+  const value = roundTrip(
+    "WITH a AS (SELECT 1 AS x), b (y, z) AS (SELECT x, 2 FROM a) SELECT y FROM b JOIN a ON TRUE ORDER BY y LIMIT 1",
+  );
+  assert.deepEqual(
+    value.with?.map((item) => [item.name, item.columns]),
+    [
+      ["a", undefined],
+      ["b", ["y", "z"]],
+    ],
+  );
+  roundTrip("with a as (select 1) select * from a", "WITH a AS (SELECT 1) SELECT * FROM a");
+  // Nested WITH: in a CTE body, a parenthesized operand and a subquery.
+  roundTrip("WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) SELECT * FROM a");
+  roundTrip("(WITH a AS (SELECT 1) SELECT * FROM a) UNION SELECT 2");
+  roundTrip("SELECT 1 UNION (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip("SELECT (WITH a AS (SELECT 1) SELECT * FROM a), 2");
+  roundTrip("SELECT 1 WHERE EXISTS (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip("SELECT 1 WHERE 1 IN (WITH a AS (SELECT 1) SELECT * FROM a)");
+  roundTrip(
+    "WITH a AS (SELECT 1) (SELECT * FROM a) ORDER BY 1",
+    "WITH a AS (SELECT 1) SELECT * FROM a ORDER BY 1",
+  );
+  // Fewer column names rename the first columns only, as in PostgreSQL.
+  roundTrip("WITH a (x) AS (SELECT 1, 2) SELECT * FROM a");
+  roundTrip("WITH a (x, y) AS (SELECT * FROM t) SELECT * FROM a");
+});
+
+test("WITH queries reject the forms outside the subset by name", () => {
+  unsupported("WITH RECURSIVE a AS (SELECT 1) SELECT * FROM a", "WITH RECURSIVE");
+  unsupported("WITH a AS MATERIALIZED (SELECT 1) SELECT * FROM a", "MATERIALIZED");
+  unsupported("WITH a AS NOT MATERIALIZED (SELECT 1) SELECT * FROM a", "NOT MATERIALIZED");
+  unsupported(
+    "WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a",
+    "a data-modifying CTE (INSERT)",
+  );
+  unsupported(
+    "WITH a AS (UPDATE t SET x = 1 RETURNING *) SELECT 1",
+    "a data-modifying CTE (UPDATE)",
+  );
+  unsupported("WITH a AS (DELETE FROM t RETURNING *) SELECT 1", "a data-modifying CTE (DELETE)");
+  unsupported(
+    "WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1",
+    "a data-modifying CTE (MERGE)",
+  );
+  unsupported("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1", "SEARCH");
+  unsupported("WITH a AS (SELECT 1) CYCLE x SET c USING p SELECT 1", "CYCLE");
+  unsupported("WITH a AS (VALUES (1)) SELECT 1", "VALUES");
+  failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");
+});
+
+test("WITH queries reject duplicate names, long column lists and a second WITH", () => {
+  assert.ok(failure("WITH a AS (SELECT 1), a AS (SELECT 2) SELECT 1").includes("already used"));
+  assert.ok(
+    failure("WITH a (x, y) AS (SELECT 1) SELECT * FROM a").includes("at most 1 column name"),
+  );
+  assert.ok(
+    failure("WITH a AS (SELECT 1) (WITH b AS (SELECT 2) SELECT 1)").includes(
+      "a single WITH clause",
+    ),
+  );
+  failure("WITH a AS (SELECT 1)");
+  failure("WITH SELECT 1");
+  failure("WITH a () AS (SELECT 1) SELECT 1");
+  failure("WITH a AS SELECT 1");
+  failure("WITH a AS (SELECT 1),");
+  // Encoding refuses what decoding refuses.
+  const bad = (value: unknown) => Result.isFailure(run(Effect.result(full.encode(value as Query))));
+  const cte = { _tag: "CommonTableExpression", name: "a", query: decode("SELECT 1") };
+  const base = decode("SELECT 1");
+  assert.ok(bad({ ...base, with: [] }));
+  assert.ok(bad({ ...base, with: [cte, cte] }));
+  assert.ok(bad({ ...base, with: [{ ...cte, columns: ["x", "y"] }] }));
+  assert.ok(bad({ ...base, with: [{ ...cte, _tag: "Other" }] }));
+});
+
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("WITH x AS (SELECT 1) SELECT * FROM x", "WITH");
   unsupported("VALUES (1)", "VALUES");
   unsupported("SELECT 1 UNION VALUES (1)", "VALUES");
   unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
   unsupported("SELECT * FROM (VALUES (1)) AS x", "a derived table");
-  unsupported("SELECT * FROM (a JOIN b ON true)", "a parenthesized join");
   unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
   unsupported("SELECT * FROM LATERAL f()", "LATERAL");
   unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "LATERAL");
@@ -199,8 +412,6 @@ test("every Out form of Decision 4 is a committed error naming the form", () => 
   unsupported("SELECT a FROM t GROUP BY ROLLUP (a)", "GROUPING SETS (ROLLUP)");
   unsupported("SELECT a FROM t GROUP BY a, CUBE (a)", "GROUPING SETS (CUBE)");
   unsupported("SELECT a FROM t GROUP BY ()", "GROUPING SETS (an empty grouping set)");
-  unsupported("(SELECT 1)", "a parenthesized compound operand");
-  unsupported("SELECT 1 UNION (SELECT 2)", "a parenthesized compound operand");
   // Forms beside the Out list, rejected by name too.
   unsupported("SELECT * FROM a, b", "a comma-separated FROM list");
   unsupported("SELECT * FROM a NATURAL JOIN b", "NATURAL JOIN");
@@ -234,18 +445,32 @@ test("invalid queries are rejected", () => {
   }
 });
 
-test("subqueries stay out of expressions, in every position of a query", () => {
+test("subqueries read in every expression position of a query", () => {
   for (const source of [
-    "SELECT (SELECT 1)",
-    "SELECT a FROM t WHERE EXISTS (SELECT 1)",
-    "SELECT a FROM t WHERE a IN (SELECT b FROM u)",
-    "SELECT a FROM t JOIN u ON a = (SELECT 1)",
-    "SELECT ARRAY(SELECT 1)",
+    "SELECT (SELECT 1) AS one",
+    "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+    "SELECT a FROM t WHERE a NOT IN (SELECT b FROM u) AND a > 0",
+    "SELECT a FROM t JOIN u ON a = (SELECT max(c) FROM v)",
+    "SELECT ARRAY(SELECT b FROM u ORDER BY b) FROM t",
+    "SELECT a, count(*) FROM t GROUP BY a HAVING count(*) > (SELECT 1)",
+    "SELECT a FROM t ORDER BY (SELECT 1) DESC",
+    "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.b IN (SELECT c FROM v))",
   ]) {
-    assert.ok(failure(source).includes("a subquery is not supported"), source);
+    roundTrip(source);
   }
-  const result = run(Effect.result(document(expression).decode("(SELECT 1)")));
-  assert.ok(Result.isFailure(result));
+  assert.deepEqual(run(document(expression).decode("(SELECT 1)")), {
+    _tag: "ScalarSubquery",
+    query: decode("SELECT 1"),
+  });
+});
+
+test("derived tables and LATERAL stay rejected inside subqueries", () => {
+  unsupported("SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
+  assert.match(failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"), /LATERAL/);
+  assert.match(
+    failure("SELECT a FROM t WHERE a = ANY (SELECT 1 FROM (SELECT 1) x)"),
+    /derived table/,
+  );
 });
 
 test("query is a field of every grammar and reads alike in each", () => {

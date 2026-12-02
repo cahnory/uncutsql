@@ -496,7 +496,7 @@ test("partial publication reports written and pending paths and removes staging"
   assert.deepEqual(readdirSync(join(f.project, "out/second")), []);
 });
 
-test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fails on a missing foreign-key target", async (t) => {
+test("codegen loads the PostgreSQL dialect by path and reaches the mapper, external foreign-key targets included", async (t) => {
   const f = await fixture(t);
   // The CLI does not depend on @uncutsql/postgresql, so the dialect is loaded from its source.
   const postgresql = new URL("../../postgresql/src/index.ts", import.meta.url).href;
@@ -513,13 +513,16 @@ test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fail
     ["primary:child", "primary:child", "secondary:child"],
   );
 
-  f.put("desired.sql", 'CREATE TABLE "child" ("parent_id" integer REFERENCES "missing" ("id"));');
-  const callsBefore = f.calls.length;
-  const result = await Effect.runPromise(Effect.result(f.run()));
-  assert.ok(Result.isFailure(result));
-  assert.ok(result.failure instanceof CodegenError);
-  assert.equal(result.failure.code, "postgresql.foreign-key.missing-target");
-  assert.equal(f.calls.length, callsBefore);
+  // An external target resolves, and is not a relation.
+  f.put(
+    "desired.sql",
+    'DECLARE EXTERNAL TABLE "app"."parent" ("id" integer PRIMARY KEY); CREATE TABLE "child" ("parent_id" integer REFERENCES "app"."parent" ("id"));',
+  );
+  const external = await Effect.runPromise(f.run());
+  assert.deepEqual(
+    external.outputs.map((output) => output.artifacts[0]?.content.split("\n").at(-1)),
+    ["primary:child", "primary:child", "secondary:child"],
+  );
 });
 
 test("codegen loads the DuckDB dialect by path, reaches the mapper with a nested column, and fails on a permuted composite foreign key", async (t) => {

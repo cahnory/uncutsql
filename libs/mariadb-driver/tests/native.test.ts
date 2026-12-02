@@ -295,6 +295,7 @@ const unsupportedCases: readonly (readonly [string, string, string])[] = [
   ["CREATE TABLE t (g POINT NOT NULL, SPATIAL INDEX sp (g))", "SPATIAL index", "t.sp"],
   ["CREATE TABLE t (a INT, b INT INVISIBLE)", "invisible column", "t.b"],
   ["CREATE TABLE t (a INT, INDEX ia (a) IGNORED)", "invisible index", "t.ia"],
+  ["CREATE TABLE t (a INT NOT NULL, PRIMARY KEY (a) USING HASH)", "HASH primary key", "t.PRIMARY"],
   ["CREATE TABLE t (a BIT(1))", "column type bit(1)", "t.a"],
   ["CREATE TABLE t (a INT(11) ZEROFILL)", "column type int(11) unsigned zerofill", "t.a"],
   ["CREATE TABLE t (a UUID)", "column type uuid", "t.a"],
@@ -615,6 +616,85 @@ native(
         "Database catalog differs from the last applied migration: default <default>.t.a",
       );
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
+    });
+  },
+);
+
+native(
+  "index types: a HASH change recreates, a rename keeps the type, nothing drifts",
+  async () => {
+    // ADR 0021 Decisions 2 and 3 (probes I6, I9, I11): ub is HASH by the server's choice; the
+    // unrelated ADD COLUMN of step 4 keeps both HASH keys.
+    const base = "id INT PRIMARY KEY, x INT, body TEXT, UNIQUE KEY ub (body) USING HASH";
+    const { files, models } = migrationFiles([
+      `CREATE TABLE t (${base}); CREATE INDEX t_x ON t (x)`,
+      `CREATE TABLE t (${base}); CREATE INDEX t_x ON t (x) USING HASH`,
+      `CREATE TABLE t (${base}); CREATE INDEX t_y USING HASH ON t (x)`,
+      `CREATE TABLE t (${base}, extra INT); CREATE INDEX t_y USING HASH ON t (x)`,
+      `CREATE TABLE t (${base}, extra INT); CREATE INDEX t_y ON t (x)`,
+    ]);
+    assert.match(files[1]!.sql, /DROP INDEX t_x, ADD INDEX t_x \(x\) USING HASH/);
+    assert.match(files[2]!.sql, /RENAME INDEX t_x TO t_y/);
+    assert.doesNotMatch(files[2]!.sql, /DROP INDEX/);
+    assert.doesNotMatch(files[3]!.sql, /INDEX/);
+    assert.match(files[4]!.sql, /DROP INDEX t_y, ADD INDEX t_y \(x\)/);
+    const expected = ["t_x BTREE", "t_x HASH", "t_y HASH", "t_y HASH", "t_y BTREE"];
+    await withTarget(async (client, target) => {
+      for (let step = 1; step <= files.length; step++) {
+        await apply(target, files.slice(0, step), models[step]!);
+        const { live } = await readLive(client);
+        assert.deepEqual(
+          live.schema,
+          canonicalDatabaseSchema(models[step]!, live.defaults),
+          `${step}`,
+        );
+        const types = await rowsOf(
+          client,
+          "SELECT DISTINCT INDEX_NAME AS name, INDEX_TYPE AS type FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't' AND INDEX_NAME <> 'PRIMARY'",
+        );
+        assert.deepEqual(
+          types.map((row) => `${String(row["name"])} ${String(row["type"])}`).toSorted(),
+          [expected[step - 1]!, "ub HASH"],
+          `${step}`,
+        );
+      }
+    });
+  },
+);
+
+native(
+  "view characteristics: replaced on change, introspected without drift, drift detected",
+  async () => {
+    // ADR 0021 Decisions 4 and 5 (probes V2, V4).
+    const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL)";
+    const view = (head: string, tail: string) =>
+      `${table}; ${head} VIEW positive AS SELECT id, qty FROM items WHERE qty > 0${tail}`;
+    const { files, models } = migrationFiles([
+      view("CREATE", ""),
+      view("CREATE SQL SECURITY INVOKER", " WITH LOCAL CHECK OPTION"),
+      view("CREATE SQL SECURITY DEFINER", " WITH CHECK OPTION"),
+    ]);
+    assert.match(
+      files[1]!.sql,
+      /DROP VIEW positive;\nCREATE SQL SECURITY INVOKER VIEW positive AS .* WITH LOCAL CHECK OPTION;/,
+    );
+    assert.match(files[2]!.sql, /\nCREATE VIEW positive AS .* WITH CASCADED CHECK OPTION;/);
+    await withTarget(async (client, target) => {
+      for (let step = 1; step <= files.length; step++) {
+        await apply(target, files.slice(0, step), models[step]!);
+        const { live } = await readLive(client);
+        assert.deepEqual(
+          live.schema,
+          canonicalDatabaseSchema(models[step]!, live.defaults),
+          `${step}`,
+        );
+      }
+      // ALTER VIEW resets the characteristics it does not write (V4).
+      await client.query("ALTER VIEW positive AS SELECT id, qty FROM items WHERE qty > 0");
+      assert.match(
+        (await applyFailure(target, files, models[3]!)).message,
+        /^Database schema differs/,
+      );
     });
   },
 );

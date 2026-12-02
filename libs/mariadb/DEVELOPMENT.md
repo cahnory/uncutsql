@@ -63,6 +63,7 @@ the default instance and the published codecs are its fields.
 | `keyParts`           | `Expression` wrapped in `rejectingMember`                                                                | Row 17                |
 | `columnAttributes`   | `ConstraintCheck` wrapped in `rejectingMember`                                                           | P12                   |
 | `columnCombinations` | MySQL's rule, plus: no `NULL`, `NOT NULL` or `PRIMARY KEY` after `Generated`; at most one column `Check` | P11, P12              |
+| `indexTypes`         | `HASH` accepted (MySQL refuses it)                                                                       | ADR 0021, I1–I4       |
 
 The messages are exported constants of `src/grammar.ts` and `src/lexer/trivia.ts`; each names
 MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `trivia` and
@@ -74,11 +75,13 @@ MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `tri
 `mysqlModel(mariadbModelProfile)` call; it copies no MySQL model code. Option keys stay
 `mysql:charset` and `mysql:collation`.
 
-| Profile field         | MariaDB value                                                                                                    | ADR 0012 row, probe |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `charsets`            | `src/charsets.ts`: the subset's collations by full name, the `0900` aliases as their own names, MariaDB defaults | Rows 14, 15, P9     |
-| `constraintNameScope` | Per table: `CHECK` names, and each foreign key's constraint name, else its `index_name`                          | Row 23, P12, P13    |
-| `usableKeyPart`       | No prefix length; a `DESC` part covers a foreign key                                                             | Row 24, P13         |
+| Profile field         | MariaDB value                                                                                                    | ADR 0012 row, probe   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `charsets`            | `src/charsets.ts`: the subset's collations by full name, the `0900` aliases as their own names, MariaDB defaults | Rows 14, 15, P9       |
+| `constraintNameScope` | Per table: `CHECK` names, and each foreign key's constraint name, else its `index_name`                          | Row 23, P12, P13      |
+| `usableKeyPart`       | No prefix length; a `DESC` part covers a foreign key                                                             | Row 24, P13           |
+| `indexTypes`          | `["HASH"]`: `USING HASH` is `mysql:using: "HASH"`                                                                | ADR 0021, I1–I4       |
+| `impliedIndexType`    | `mariadbImpliedIndexType`: `HASH` for a long unique key (see below)                                              | ADR 0021, PGA-08-11-b |
 
 The charset table is `COLLATION_CHARACTER_SET_APPLICABILITY`'s `FULL_COLLATION_NAME`s (4, 10,
 219 and 262 rows), not `COLLATIONS` (4, 10, 35 and 78): only the former lists the `uca1400`
@@ -86,6 +89,15 @@ collations, the utf8 defaults among them. A charset declared without `COLLATE` t
 charset's default, whatever the table's or the database's collation. `utf8` and `utf8_…` mean
 `utf8mb3` (MySQL's charset rules). Derived constraint names (`CONSTRAINT_<n>`, column-named
 checks, numbered foreign keys) belong to [lowering](#lowering).
+
+Index types (PGA-08-11-b probes, recorded in
+[the adoption record](../../docs/postgresql-adoption.md#pga-08-11-b--mysql-and-mariadb-index-types)):
+`mariadbImpliedIndexType` gives `HASH` for a `UNIQUE` key with a `TEXT`/`BLOB` part without a
+prefix, or whose key bytes exceed 3072 (characters × the charset's most bytes, binary lengths,
+`int` 4, `bigint` 8, other fixed sizes from `fixedBytes`). A key with an unresolved charset or a
+`decimal`/temporal part is implied only by the first rule. A written `UNIQUE … USING HASH` that
+the rule does not imply is `UnsupportedIndexType`: the server turns it into a BTREE at the next
+`ALTER TABLE` of the table.
 
 ## Lowering
 
@@ -142,14 +154,16 @@ and refused on encode) and independence from MySQL's `grammar` and from a second
 
 - `valid/`: unnamed and column-level CHECKs, the same CHECK and foreign-key names in two tables,
   column-only key parts, generated columns with `UNIQUE` and `CHECK`, the LONGTEXT declaration
-  that row 9's message suggests, and `/*m!` and `/* M!` as plain comments;
+  that row 9's message suggests, `/*m!` and `/* M!` as plain comments, and `USING BTREE | HASH`
+  at both positions with an implied long-unique HASH (`index-types.sql`, which MySQL's grammar
+  refuses);
 - `rejected/invalid/` (the server refuses them too, per P7, P11, P12 and row 17): generated
   `NOT NULL` and `PRIMARY KEY`, `CONSTRAINT name` on a column CHECK, a second column CHECK, a
   functional key part, and `CAST(… AS JSON)`. The task first placed generated `NOT NULL`, the
   named column CHECK and functional key parts in `out-of-scope/`; the probes and the native oracle
   put them here;
 - `rejected/out-of-scope/` (the server accepts them): `/*M!`, `/*M!NNNNNN`, `UUID`, `INET4` and
-  `INET6`, `JSON`, and `PERSISTENT`.
+  `INET6`, `JSON`, `PERSISTENT`, and `PRIMARY KEY … USING HASH`.
 
 `tests/conformance/corpus.ts` (`./conformance`, unpublished) exports `schemas`: MySQL's valid
 fixtures from `@uncutsql/mysql/conformance` that the subset accepts (paths start with

@@ -258,6 +258,44 @@ test("usable defaults: SQL value functions and the closed list of functions", ()
   }
 });
 
+/** The facts of column `c` after `CREATE SEQUENCE s …` declares the sequence the default reads. */
+const sequenceColumn = (sequence: string, declaration: string): SemanticColumn => {
+  const { columns, diagnostics } = resolve(
+    `CREATE SEQUENCE s ${sequence}; CREATE TABLE t (c ${declaration})`,
+  );
+  assert.deepEqual(diagnostics, [], declaration);
+  const found = columns.find(({ name }) => name === "c");
+  assert.ok(found, declaration);
+  return found;
+};
+
+test("usable defaults: nextval never returns NULL, so a NOT NULL column is omittable", () => {
+  // ADR 0022 Decision 7: a serial column is omittable and writable, like a by-default identity.
+  const serial = {
+    computed: known(null),
+    default: known("expression"),
+    identityGeneration: known("none"),
+    insert: { allowed: known(true), explicitNull: known("rejected"), omission: known("allowed") },
+    readNullable: known(false),
+    update: { allowed: known(true), explicitNull: known("rejected") },
+  };
+  assert.deepEqual(policies(column("serial")), serial);
+  assert.deepEqual(policies(column("smallserial")), serial);
+  assert.deepEqual(policies(column("bigserial")), serial);
+  assert.deepEqual(policies(sequenceColumn("", "integer NOT NULL DEFAULT nextval('s')")), serial);
+  assert.deepEqual(policies(sequenceColumn("", "bigint NOT NULL DEFAULT nextval('s')")), serial);
+  // A nullable column with nextval is omittable too, and still accepts an explicit NULL.
+  assert.deepEqual(policies(sequenceColumn("", "integer DEFAULT nextval('s')")), {
+    ...ordinary(true, known("allowed")),
+    default: known("expression"),
+  });
+  // Sequence bounds do not narrow the column domain.
+  assert.deepEqual(
+    policies(sequenceColumn("MINVALUE 1 MAXVALUE 10", "smallint NOT NULL DEFAULT nextval('s')")),
+    serial,
+  );
+});
+
 const ordinary = (nullable: boolean, omitted: unknown) => ({
   computed: known(null),
   identityGeneration: known("none"),

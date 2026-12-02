@@ -330,10 +330,83 @@ test("renameExpression leaves references to other tables unchanged", () => {
 const fixtures = new URL("./fixtures/schema/valid/", import.meta.url);
 
 for (const file of globSync("*.sql", { cwd: fixtures }).toSorted()) {
+  const model = convert(readFileSync(new URL(file, fixtures), "utf8"));
   test(`the canonical form of valid/${file} is stable under JSON restoration`, () => {
-    const model = convert(readFileSync(new URL(file, fixtures), "utf8"));
     const result = canonical(model);
     assert.deepEqual(canonical(JSON.parse(JSON.stringify(model))), result);
     assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
   });
 }
+
+test("canonical sequences: sorted by identity, with definition and owner (ADR 0022)", () => {
+  const model = canonicalOf(`CREATE SCHEMA app;
+    CREATE SEQUENCE z START 5; CREATE TABLE t (id serial); CREATE SEQUENCE app.a AS integer`);
+  assert.deepEqual(model.sequences, [
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "a", schema: "app" },
+      name: "a",
+    },
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "t_id_seq", schema: "public" },
+      name: "t_id_seq",
+      owner: { column: "id", table: { name: "t", schema: "public" } },
+    },
+    {
+      definition: { dataType: "bigint", start: "5" },
+      identity: { name: "z", schema: "public" },
+      name: "z",
+    },
+  ]);
+  assert.equal(canonicalOf("CREATE TABLE t (a integer)").sequences, undefined);
+});
+
+test("canonical functions: sorted by key, defaults reduced to presence, bodies kept (ADR 0023)", () => {
+  const model = canonicalOf(`CREATE FUNCTION z(a integer DEFAULT 1 + 1) RETURNS integer
+      LANGUAGE sql AS $$ SELECT a $$;
+    CREATE FUNCTION b(t text, n integer DEFAULT length('x')) RETURNS text
+      LANGUAGE plpgsql STABLE AS $body$
+  BEGIN RETURN t; END;\r\n$body$`);
+  assert.deepEqual(
+    model.functions!.map((fn) => [fn.name, fn.definition["arguments"], fn.definition["body"]]),
+    [
+      [
+        "b",
+        [
+          { name: "t", type: { name: "text" } },
+          { default: true, name: "n", type: { name: "integer" } },
+        ],
+        "\n  BEGIN RETURN t; END;\r\n",
+      ],
+      ["z", [{ default: true, name: "a", type: { name: "integer" } }], " SELECT a "],
+    ],
+  );
+  assert.equal(model.functions![0]!.definition["volatility"], "stable");
+  assert.equal(canonicalOf("CREATE TABLE t (a integer)").functions, undefined);
+});
+
+test("applyRenames renames sequences, their nextval readers and their owners", () => {
+  const before = convert(`CREATE SEQUENCE t_id_seq AS integer;
+    CREATE TABLE t (id integer NOT NULL DEFAULT nextval('t_id_seq'), b bigint DEFAULT nextval('t_id_seq'));
+    ALTER SEQUENCE t_id_seq OWNED BY t.id`);
+  const renamed = applyRenames(before, {
+    columns: new Map([[tableKey({ name: "t", schema: "public" }), new Map([["id", "k"]])]]),
+    sequences: new Map([[tableKey({ name: "t_id_seq", schema: "public" }), "u_k_seq"]]),
+    tables: new Map([[tableKey({ name: "t", schema: "public" }), "u"]]),
+  });
+  assert.deepEqual(renamed.sequences, [
+    {
+      definition: { dataType: "integer" },
+      identity: { name: "u_k_seq", schema: "public" },
+      name: "u_k_seq",
+      owner: { column: "k", table: { name: "u", schema: "public" } },
+    },
+  ]);
+  for (const column of renamed.tables[0]!.columns) {
+    assert.deepEqual(
+      column.constraints.find((item) => item.kind === "Default")!.properties["expression"],
+      { _tag: "NextValue", sequence: { name: "u_k_seq", schema: "public" } },
+    );
+  }
+});

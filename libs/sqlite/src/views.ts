@@ -39,6 +39,21 @@ export const viewsFromDatabaseSchema = (
           );
         }
         names.add(key);
+        const options: unknown = view.options;
+        if (options !== undefined) {
+          const [option] =
+            typeof options === "object" && options !== null && !Array.isArray(options)
+              ? Object.keys(options).sort()
+              : ["(malformed)"];
+          if (option !== undefined) {
+            // ADR 0020 Decision 6: an option SQLite cannot write is refused, never dropped.
+            return yield* Effect.fail(
+              new EncodeError({
+                message: `View ${identity.catalog}.${view.name} has option ${option}, which SQLite cannot write`,
+              }),
+            );
+          }
+        }
         const ast: CreateView = {
           _tag: "CreateView",
           ifNotExists: false,

@@ -97,6 +97,87 @@ test("the query keeps joins, grouping, compounds and ORDER/LIMIT in canonical fo
   );
 });
 
+test("parenthesized joins and compound operands keep only the parentheses structure needs", () => {
+  roundTrip(
+    "CREATE VIEW v AS SELECT * FROM (a JOIN b ON (a.x = b.x)) JOIN c ON b.y = c.y",
+    "CREATE VIEW v AS SELECT * FROM a JOIN b ON a.x = b.x JOIN c ON b.y = c.y",
+  );
+  roundTrip(
+    "CREATE VIEW v AS SELECT * FROM a LEFT JOIN (b JOIN c USING (y)) ON a.x = b.x",
+    "CREATE VIEW v AS SELECT * FROM a LEFT JOIN (b JOIN c USING (y)) ON a.x = b.x",
+  );
+  roundTrip(
+    "CREATE VIEW v (x) AS (SELECT a FROM t) UNION (SELECT b FROM u LIMIT 1)",
+    "CREATE VIEW v (x) AS SELECT a FROM t UNION (SELECT b FROM u LIMIT 1)",
+  );
+  roundTrip(
+    "CREATE VIEW v AS SELECT a FROM t EXCEPT (SELECT b FROM u UNION SELECT c FROM w)",
+    "CREATE VIEW v AS SELECT a FROM t EXCEPT (SELECT b FROM u UNION SELECT c FROM w)",
+  );
+  // The column count follows the leftmost core, inside parentheses too.
+  assert.match(
+    failure("CREATE VIEW v (a, b) AS (SELECT 1 LIMIT 1) UNION SELECT 2"),
+    /at most 1 view column name/,
+  );
+  // pg_get_viewdef output, reindented on one line, parses.
+  roundTrip(
+    `CREATE VIEW v AS SELECT o.id, c.name FROM (shop.orders o JOIN shop.customers c ON ((o.customer_id = c.id))) UNION ( SELECT s.id, s.name FROM suppliers s ORDER BY s.name LIMIT 1)`,
+    "CREATE VIEW v AS SELECT o.id, c.name FROM shop.orders AS o JOIN shop.customers AS c ON o.customer_id = c.id UNION (SELECT s.id, s.name FROM suppliers AS s ORDER BY s.name LIMIT 1)",
+  );
+  unsupported("CREATE VIEW v AS SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
+  unsupported("CREATE VIEW v AS SELECT * FROM (a CROSS JOIN LATERAL f())", "LATERAL");
+});
+
+test("view queries read subqueries, as pg_get_viewdef writes them", () => {
+  roundTrip(
+    `CREATE VIEW v AS SELECT c.id, ( SELECT sum(o.total) AS sum FROM orders o WHERE (o.customer_id = c.id)) AS total, ARRAY( SELECT o.id FROM orders o ORDER BY o.id) AS ids FROM customers c WHERE ((EXISTS ( SELECT 1 FROM orders o WHERE (o.customer_id = c.id))) AND (NOT (c.id IN ( SELECT banned.id FROM banned))))`,
+    "CREATE VIEW v AS SELECT c.id, (SELECT sum(o.total) AS sum FROM orders AS o WHERE o.customer_id = c.id) AS total, ARRAY(SELECT o.id FROM orders AS o ORDER BY o.id) AS ids FROM customers AS c WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.id) AND NOT c.id IN (SELECT banned.id FROM banned)",
+  );
+  roundTrip(
+    "create view v as select a from t where not exists (select 1 from u) and a not in (select b from w)",
+    "CREATE VIEW v AS SELECT a FROM t WHERE NOT EXISTS (SELECT 1 FROM u) AND a NOT IN (SELECT b FROM w)",
+  );
+  unsupported("CREATE VIEW v AS SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
+  roundTrip(
+    "create view v as select a from t where a = any (array[20, 30]) and a <> all (select b from u)",
+    "CREATE VIEW v AS SELECT a FROM t WHERE a = ANY (ARRAY[20, 30]) AND a <> ALL (SELECT b FROM u)",
+  );
+});
+
+test("subqueries outside views are committed errors naming the position", () => {
+  for (const [source, position] of [
+    ["CREATE TABLE t (a integer CHECK (a IN (SELECT 1)))", "CHECK constraints"],
+    ["CREATE TABLE t (a integer, CHECK (EXISTS (SELECT 1)))", "CHECK constraints"],
+    ["CREATE TABLE t (a integer DEFAULT (SELECT 1))", "DEFAULT expressions"],
+    ["CREATE TABLE t (a integer DEFAULT 1 + (SELECT 1))", "DEFAULT expressions"],
+    [
+      "CREATE TABLE t (a integer, b integer[] GENERATED ALWAYS AS (ARRAY(SELECT a)) STORED)",
+      "generated column expressions",
+    ],
+    ["CREATE INDEX i ON t (((SELECT 1) + a))", "index expressions"],
+    ["CREATE INDEX i ON t (a) WHERE a NOT IN (SELECT 1)", "index predicates"],
+    ["CREATE INDEX i ON t (a) WHERE a = ANY (SELECT 1)", "index predicates"],
+    ["CREATE TABLE t (a integer CHECK (a > ALL (SELECT 1)))", "CHECK constraints"],
+  ] as const) {
+    const result = run(Effect.result(schemaDocument.decode(source)));
+    assert.ok(Result.isFailure(result), source);
+    assert.ok(result.failure.committed, source);
+    assert.match(
+      result.failure.message,
+      new RegExp(`does not allow subqueries in ${position}.* at 1:\\d+, found "SELECT`),
+      source,
+    );
+  }
+  // Encoding a subquery in those positions fails too.
+  const check = {
+    _tag: "Check",
+    expression: { _tag: "ScalarSubquery", query: one },
+  } as const;
+  const encoded = run(Effect.result(grammar.tableConstraint.encode(check)));
+  assert.ok(Result.isFailure(encoded));
+  assert.match(encoded.failure.message, /subqueries in CHECK constraints/);
+});
+
 test("a column list is at most as long as the query's result columns", () => {
   roundTrip("CREATE VIEW v (a) AS SELECT 1, 2", "CREATE VIEW v (a) AS SELECT 1, 2");
   roundTrip(
@@ -126,6 +207,67 @@ test("a column list is at most as long as the query's result columns", () => {
   );
 });
 
+// ADR 0020 Decision 6.
+test("CREATE MATERIALIZED VIEW keeps IF NOT EXISTS and WITH [NO] DATA as written", () => {
+  assert.deepEqual(
+    roundTrip(
+      "create materialized view if not exists s.m (a) as select 1 with no data",
+      "CREATE MATERIALIZED VIEW IF NOT EXISTS s.m (a) AS SELECT 1 WITH NO DATA",
+    ),
+    {
+      _tag: "CreateView",
+      columns: ["a"],
+      ifNotExists: true,
+      materialized: true,
+      name: "m",
+      query: one,
+      schema: "s",
+      withData: false,
+    },
+  );
+  assert.deepEqual(
+    roundTrip("CREATE MATERIALIZED VIEW m AS SELECT 1", "CREATE MATERIALIZED VIEW m AS SELECT 1"),
+    { _tag: "CreateView", materialized: true, name: "m", query: one },
+  );
+  roundTrip(
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 UNION SELECT 2 ORDER BY 1 WITH DATA",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 UNION SELECT 2 ORDER BY 1 WITH DATA",
+  );
+  // pg_dump writes the query parenthesized on its own lines.
+  roundTrip(
+    "CREATE MATERIALIZED VIEW public.m AS\n SELECT a\n   FROM public.t\n  WITH NO DATA",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t WITH NO DATA",
+  );
+  assert.match(
+    failure("CREATE MATERIALIZED VIEW m (a, b) AS SELECT 1 WITH DATA"),
+    /at most 1 view column name/,
+  );
+  for (const source of [
+    "CREATE MATERIALIZED VIEW m",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH NO",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1 WITH DATA WITH DATA",
+    "CREATE VIEW IF NOT EXISTS v AS SELECT 1",
+    "CREATE VIEW v AS SELECT 1 WITH DATA",
+    "CREATE MATERIALIZED m AS SELECT 1",
+  ]) {
+    failure(source);
+  }
+  // Encoding refuses the materialized-only fields on a plain view.
+  for (const value of [
+    { _tag: "CreateView", ifNotExists: true, name: "v", query: one },
+    { _tag: "CreateView", name: "v", query: one, withData: true },
+    { _tag: "CreateView", materialized: false, name: "v", query: one },
+  ]) {
+    assert.ok(Result.isFailure(run(Effect.result(views.encode(value as never)))));
+  }
+  // The schema document dispatches MATERIALIZED VIEW to this codec.
+  assert.deepEqual(
+    run(schemaDocument.decode("CREATE MATERIALIZED VIEW m AS SELECT 1;")).map((s) => s._tag),
+    ["CreateView"],
+  );
+});
+
 test("malformed statements are rejected", () => {
   for (const source of [
     "CREATE VIEW v",
@@ -133,7 +275,8 @@ test("malformed statements are rejected", () => {
     "CREATE VIEW AS SELECT 1",
     "CREATE VIEW a.b.c AS SELECT 1",
     "CREATE VIEW v AS SELECT 1 SELECT 2",
-    "CREATE VIEW v AS (SELECT 1)",
+    "CREATE VIEW v AS (SELECT 1",
+    "CREATE VIEW v AS (SELECT 1))",
   ]) {
     failure(source);
   }
@@ -145,7 +288,20 @@ test("every Out form is a committed error naming it", () => {
   unsupported("CREATE TEMP VIEW v AS SELECT 1", "TEMPORARY");
   unsupported("CREATE LOCAL TEMP VIEW v AS SELECT 1", "TEMPORARY");
   unsupported("CREATE RECURSIVE VIEW v (n) AS SELECT 1", "RECURSIVE");
-  unsupported("CREATE MATERIALIZED VIEW v AS SELECT 1", "MATERIALIZED VIEW");
+  unsupported(
+    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+    "USING access method of a materialized view",
+  );
+  unsupported(
+    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
+    "WITH (…) storage parameters of a materialized view",
+  );
+  unsupported("CREATE MATERIALIZED VIEW v TABLESPACE t AS SELECT 1", "TABLESPACE");
+  unsupported("CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1", "OR REPLACE");
+  unsupported(
+    "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
+    "WITH [CASCADED | LOCAL] CHECK OPTION",
+  );
   unsupported("CREATE VIEW v WITH (security_barrier) AS SELECT 1", "WITH (…) view options");
   unsupported("CREATE VIEW v (a) WITH (check_option = local) AS SELECT 1", "WITH (…) view options");
   for (const tail of [
@@ -156,7 +312,15 @@ test("every Out form is a committed error naming it", () => {
     unsupported(`CREATE VIEW v AS SELECT a FROM t ${tail}`, "WITH [CASCADED | LOCAL] CHECK OPTION");
   }
   // The query's own Out forms keep their messages.
-  unsupported("CREATE VIEW v AS WITH x AS (SELECT 1) SELECT 1", "WITH");
+  unsupported("CREATE VIEW v AS WITH RECURSIVE x AS (SELECT 1) SELECT 1", "WITH RECURSIVE");
+  roundTrip(
+    "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+    "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+  );
+  roundTrip(
+    "CREATE MATERIALIZED VIEW v AS WITH x (a) AS (SELECT 1) SELECT a FROM x WITH NO DATA",
+    "CREATE MATERIALIZED VIEW v AS WITH x (a) AS (SELECT 1) SELECT a FROM x WITH NO DATA",
+  );
 });
 
 test("the schema document dispatches CREATE VIEW by key word and _tag", () => {

@@ -3,17 +3,21 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Effect } from "effect";
 
+import { functionKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import type { DataType, DataTypeName } from "@uncutsql/postgresql";
+import { isOperatorClassOf } from "@uncutsql/postgresql";
+import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
@@ -22,9 +26,37 @@ import { describeCause, PostgresExecutionError } from "./error.ts";
 export const historySchema = "public";
 export const historyTable = "__uncutsql_migrations";
 
+/** An escape string literal, whatever `standard_conforming_strings` is. */
+export const literal = (value: string): string =>
+  `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
 /** User namespaces: not `pg_*` (system, toast and temporary schemas) nor `information_schema`. */
-export const userNamespace = (alias: string): string =>
+const userNamespace = (alias: string): string =>
   `${alias}.nspname NOT LIKE 'pg\\_%' AND ${alias}.nspname <> 'information_schema' AND ${alias}.oid <> pg_my_temp_schema()`;
+
+/** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */
+export const managedNamespace = (alias: string, scope: readonly string[]): string =>
+  `${alias}.nspname = ANY(ARRAY[${scope.map(literal).join(", ")}]::text[]) AND ${userNamespace(alias)}`;
+
+/** Not a member of an extension, for the row `oid` of the catalog `catalog`. */
+export const notExtensionOwned = (catalog: string, oid: string): string => `NOT EXISTS (
+  SELECT 1 FROM pg_depend member
+  WHERE member.classid = '${catalog}'::regclass AND member.objid = ${oid}
+    AND member.refclassid = 'pg_extension'::regclass AND member.deptype = 'e')`;
+
+/**
+ * Neither a member of an extension nor part of one, for the `pg_class` row `relation`: an index
+ * follows its table, and the relation of a composite type has no membership row of its own.
+ */
+export const notExtensionRelation = (relation: string): string =>
+  [
+    notExtensionOwned("pg_class", `${relation}.oid`),
+    notExtensionOwned(
+      "pg_class",
+      `ANY(SELECT x.indrelid FROM pg_index x WHERE x.indexrelid = ${relation}.oid)`,
+    ),
+    `(${relation}.relkind <> 'c' OR ${notExtensionOwned("pg_type", `${relation}.reltype`)})`,
+  ].join(" AND ");
 
 /** Not the history table, for a relation `relation` in namespace `namespace`. */
 export const notHistory = (namespace: string, relation: string): string =>
@@ -37,12 +69,42 @@ export const identityOwned = (relation: string): string => `EXISTS (
   WHERE dep.classid = 'pg_class'::regclass AND dep.objid = ${relation}.oid
     AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'i' AND owner.attidentity <> '')`;
 
-const queries = {
+/**
+ * The catalogs of namespaced objects the model does not cover (ADR 0024 Decision 4): kind,
+ * catalog, namespace column and name column.
+ */
+const unmodeledCatalogs = [
+  ["operator", "pg_operator", "oprnamespace", "oprname"],
+  ["operator class", "pg_opclass", "opcnamespace", "opcname"],
+  ["operator family", "pg_opfamily", "opfnamespace", "opfname"],
+  ["text search configuration", "pg_ts_config", "cfgnamespace", "cfgname"],
+  ["text search dictionary", "pg_ts_dict", "dictnamespace", "dictname"],
+  ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
+  ["text search template", "pg_ts_template", "tmplnamespace", "tmplname"],
+  ["conversion", "pg_conversion", "connamespace", "conname"],
+  ["extended statistics", "pg_statistic_ext", "stxnamespace", "stxname"],
+] as const;
+
+const queries = (scope: readonly string[]) => ({
   columns: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
+      CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
+      -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
+      (SELECT count(*) FROM pg_depend dep JOIN pg_class sc ON sc.oid = dep.refobjid
+        WHERE dep.classid = 'pg_attrdef'::regclass AND dep.objid = d.oid
+          AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n'
+          AND sc.relkind = 'S')::integer AS "sequenceReads",
+      (SELECT json_build_object('schema', sn.nspname, 'name', sc.relname)
+        FROM pg_depend dep
+        JOIN pg_class sc ON sc.oid = dep.refobjid
+        JOIN pg_namespace sn ON sn.oid = sc.relnamespace
+        WHERE dep.classid = 'pg_attrdef'::regclass AND dep.objid = d.oid
+          AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n' AND sc.relkind = 'S'
+          AND pg_get_expr(d.adbin, d.adrelid)
+            = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle
     FROM pg_attribute a
@@ -58,7 +120,8 @@ const queries = {
       LIMIT 1
     ) s ON true
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r'
-      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
   constraints: `
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
@@ -81,16 +144,33 @@ const queries = {
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
     LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
-    WHERE con.contype <> 'n' AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE con.contype <> 'n' AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
+  // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
+  // argument is IN.
   functions: `
-    SELECT n.nspname AS schema, p.proname AS name, p.prokind AS kind
-    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE ${userNamespace("n")}
-    ORDER BY n.nspname, p.proname`,
+    SELECT n.nspname AS schema, p.proname AS name, p.prokind::text AS kind, l.lanname AS language,
+      p.provolatile::text AS volatility, p.proisstrict AS strict, p.prosecdef AS "securityDefiner",
+      p.proleakproof AS leakproof, p.proparallel::text AS parallel, p.procost::text AS cost,
+      p.prorows::text AS rows, p.proretset AS "returnsSet",
+      format_type(p.prorettype, NULL) AS result,
+      ARRAY(SELECT format_type(u.type, NULL)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i)
+        ORDER BY u.i) AS "allTypes",
+      p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
+      pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
+      p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
+      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_language l ON l.oid = p.prolang
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
+    ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
+      t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       pg_get_indexdef(x.indexrelid) AS definition,
       format('CREATE %sINDEX %I ON %I.%I USING %I (',
@@ -103,28 +183,40 @@ const queries = {
           'option', x.indoption[k.i - 1],
           'collation', co.collname,
           'collationSql', quote_ident(co.collname),
+          'opclass', oc.opcname,
+          'opclassSql', quote_ident(oc.opcname),
+          'opclassSchema', ocn.nspname,
           'text', pg_get_indexdef(x.indexrelid, k.i, false)) ORDER BY k.i)
         FROM generate_series(1, x.indnkeyatts) k(i)
         LEFT JOIN pg_attribute a ON x.indkey[k.i - 1] <> 0 AND a.attrelid = x.indrelid
           AND a.attnum = x.indkey[k.i - 1]
-        LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]) AS terms
+        LEFT JOIN pg_collation co ON co.oid = x.indcollation[k.i - 1]
+        LEFT JOIN pg_opclass oc ON oc.oid = x.indclass[k.i - 1]
+        LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace) AS terms,
+      (SELECT json_agg(json_build_object('column', a.attname, 'sql', quote_ident(a.attname))
+          ORDER BY k.i)
+        FROM generate_series(x.indnkeyatts + 1, x.indnatts) k(i)
+        JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k.i - 1])
+        AS include
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
     JOIN pg_namespace n ON n.oid = t.relnamespace
     JOIN pg_am am ON am.oid = i.relam
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "t")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
   namespaces: `
-    SELECT n.nspname AS name FROM pg_namespace n WHERE ${userNamespace("n")} ORDER BY n.nspname`,
+    SELECT n.nspname AS name FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
+    ORDER BY n.nspname`,
   policies: `
     SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
     FROM pg_policy p
     JOIN pg_class c ON c.oid = p.polrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
@@ -135,39 +227,76 @@ const queries = {
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence"
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
   rules: `
     SELECT n.nspname AS schema, c.relname AS "table", r.rulename AS name
     FROM pg_rewrite r
     JOIN pg_class c ON c.oid = r.ev_class
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE r.rulename <> '_RETURN' AND ${userNamespace("n")}
+    WHERE r.rulename <> '_RETURN' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, r.rulename`,
+  // Sequences without an identity dependency, with the owner of their `deptype 'a'` dependency.
+  // `last_value` and `is_called` are data state and are never read.
+  sequences: `
+    SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
+      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
+      o."column" AS "ownerColumn"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_sequence s ON s.seqrelid = c.oid
+    LEFT JOIN LATERAL (
+      SELECT on_.nspname AS schema, oc.relname AS name, oc.relkind AS kind, oa.attname AS "column"
+      FROM pg_depend dep
+      JOIN pg_class oc ON oc.oid = dep.refobjid
+      JOIN pg_namespace on_ ON on_.oid = oc.relnamespace
+      JOIN pg_attribute oa ON oa.attrelid = oc.oid AND oa.attnum = dep.refobjsubid
+      WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid
+        AND dep.refclassid = 'pg_class'::regclass AND dep.refobjsubid > 0 AND dep.deptype = 'a'
+      LIMIT 1
+    ) o ON true
+    WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
+      AND ${notExtensionRelation("c")}
+    ORDER BY n.nspname, c.relname`,
   triggers: `
     SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE NOT t.tgisinternal AND ${userNamespace("n")}
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
   // Composite types are relations (kind `c`); array types are reported through their element.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype <> 'c' AND ${userNamespace("n")}
+    WHERE t.typtype <> 'c' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
     UNION ALL
     SELECT n.nspname, co.collname, 'collation'
     FROM pg_collation co
     JOIN pg_namespace n ON n.oid = co.collnamespace
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ORDER BY 1, 2`,
-} as const;
+  unmodeled: `${unmodeledCatalogs
+    .map(
+      ([kind, catalog, namespace, name], rank) => `
+    SELECT ${rank} AS rank, '${kind}' AS kind, n.nspname AS schema, o.${name} AS name
+    FROM ${catalog} o
+    JOIN pg_namespace n ON n.oid = o.${namespace}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned(catalog, "o.oid")}`,
+    )
+    .join("\n    UNION ALL")}
+    ORDER BY 1, 3, 4`,
+});
 
 type Row = Readonly<Record<string, unknown>>;
-type Rows = { readonly [K in keyof typeof queries]: readonly Row[] };
+type Rows = { readonly [K in keyof ReturnType<typeof queries>]: readonly Row[] };
 
 /** Runs one catalog query of `label`, failing with {@link PostgresExecutionError}. */
 export const catalogQuery = (
@@ -183,10 +312,26 @@ export const catalogQuery = (
     try: async () => (await session.query(sql)).rows,
   });
 
-const readRows = (session: PostgresSession): Effect.Effect<Rows, PostgresExecutionError> =>
+/** The names of every user namespace, managed or not. */
+export const listUserNamespaces = (
+  session: PostgresSession,
+): Effect.Effect<readonly string[], PostgresExecutionError> =>
+  Effect.map(
+    catalogQuery(
+      session,
+      "user namespaces",
+      `SELECT n.nspname AS name FROM pg_namespace n WHERE ${userNamespace("n")} ORDER BY 1`,
+    ),
+    (rows) => rows.map((row) => String(row["name"])),
+  );
+
+const readRows = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<Rows, PostgresExecutionError> =>
   Effect.gen(function* () {
     const rows: Record<string, readonly Row[]> = {};
-    for (const [name, sql] of Object.entries(queries)) {
+    for (const [name, sql] of Object.entries(queries(scope))) {
       rows[name] = yield* catalogQuery(session, name, sql);
     }
     return rows as Rows;
@@ -273,11 +418,12 @@ const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
   smallint: [-(2n ** 15n), 2n ** 15n - 1n],
 };
 
-/** The identity properties of the canonical model: sequence values that equal the defaults of the column type are left out. */
-const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> => {
-  const properties: Record<string, SchemaValue> = {
-    generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT",
-  };
+/** The sequence properties of the canonical model: values that equal the defaults of the type are left out. */
+const sequenceValues = (
+  row: Row,
+  type: DataType,
+  properties: Record<string, SchemaValue> = {},
+): Record<string, SchemaValue> => {
   const values = {
     cache: BigInt(text(row["cache"])),
     increment: BigInt(text(row["increment"])),
@@ -306,6 +452,35 @@ const identityProperties = (row: Row, type: DataType): Record<string, SchemaValu
     properties["cycle"] = true;
   }
   return properties;
+};
+
+/** The identity properties of the canonical model. */
+const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> =>
+  sequenceValues(row, type, { generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT" });
+
+const sequenceKey = (schema: unknown, name: unknown): string =>
+  JSON.stringify([text(schema), text(name)]);
+
+const sequenceFunction = /\b(?:nextval|currval|setval|lastval)\s*\(/i;
+
+/**
+ * Refuses a default that reads a sequence other than as `nextval('…'::regclass)` of a modeled
+ * sequence (ADR 0022 Decision 6). The sequence comes from the dependency, not from the text.
+ */
+const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
+  if (row["hasDefault"] !== true || row["generated"] !== "") {
+    return;
+  }
+  const found = row["nextval"] as { name: string; schema: string } | null;
+  const reads = Number(row["sequenceReads"]);
+  const exact = found !== null && reads === 1;
+  if (
+    (exact && sequences.has(sequenceKey(found.schema, found.name))) ||
+    (reads === 0 && !sequenceFunction.test(text(row["defaultText"])))
+  ) {
+    return;
+  }
+  unsupported("default reading a sequence", row["schema"], row["table"], row["name"]);
 };
 
 const columnModel = (row: Row): DatabaseColumn => {
@@ -426,24 +601,46 @@ interface TermRow {
   /** The collation name as `pg_get_indexdef` writes it (`quote_ident`). */
   readonly collationSql: string | null;
   readonly column: string | null;
+  readonly opclass: string;
+  readonly opclassSchema: string;
+  /** The operator class name as `pg_get_indexdef` writes it when it is visible (`quote_ident`). */
+  readonly opclassSql: string;
   readonly option: number;
   readonly text: string;
 }
 
 /**
+ * The built-in index access methods the dialect models (ADR 0020 Decision 2). An index of another
+ * method (one from an extension) is refused by name.
+ */
+const indexMethods: ReadonlySet<unknown> = new Set([
+  "brin",
+  "btree",
+  "gin",
+  "gist",
+  "hash",
+  "spgist",
+]);
+
+/**
  * The canonical model of an index. The explicit collation of each term, which only the
- * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), and the
- * absence of an operator class, `INCLUDE`, storage parameters and `NULLS NOT DISTINCT` are read
- * by matching `pg_get_indexdef` against the text of each term.
+ * definition states (as `pg_get_indexdef` writes it when it differs from the term's own), the
+ * operator class of each term (written only when it is not the default, ADR 0020 Decision 3), the
+ * `INCLUDE` list and the absence of storage parameters and `NULLS NOT DISTINCT` are read by
+ * matching `pg_get_indexdef` against the text of each term and included column. The access method
+ * is kept as `postgresql:method`, except btree, the default, which a parsed model never stores
+ * either; the included columns (`indkey` positions after `indnkeyatts`) as `postgresql:include`.
  */
 const indexModel = (row: Row): DatabaseIndex => {
   const name = text(row["name"]);
   const refuse = () => unsupported("index", row["schema"], name);
   const definition = text(row["definition"]);
   const header = text(row["header"]);
+  const method = row["method"];
+  const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
   if (
-    row["method"] !== "btree" ||
-    row["keyCount"] !== row["count"] ||
+    !indexMethods.has(method) ||
+    Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
     row["nullsNotDistinct"] === true ||
     !definition.startsWith(header)
   ) {
@@ -467,10 +664,19 @@ const indexModel = (row: Row): DatabaseIndex => {
     }
     const explicit =
       term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
+    // The definition writes the operator class only when it is not the default for the term.
+    // A class outside the built-in pg_catalog ones (from an extension or a user) is refused.
+    const opclass = take(` ${term.opclassSql}`) ? term.opclass : undefined;
+    if (
+      term.opclassSchema !== "pg_catalog" ||
+      !isOperatorClassOf(method as IndexMethod, term.opclass)
+    ) {
+      refuse();
+    }
     const descending = (term.option & 1) !== 0;
     const nullsFirst = (term.option & 2) !== 0;
     const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
-    // Anything else here is an operator class.
+    // Anything else here is an operator class parameter or a qualified class.
     if (descending && !take(" DESC")) {
       refuse();
     }
@@ -482,18 +688,25 @@ const indexModel = (row: Row): DatabaseIndex => {
       ...(descending ? { order: "DESC" } : {}),
       ...(nulls === undefined ? {} : { nulls }),
       ...(explicit === undefined ? {} : { collation: explicit }),
+      ...(opclass === undefined ? {} : { opclass }),
     };
   });
   const predicate = row["predicate"];
   if (
     !take(")") ||
+    (include.length > 0 && !take(` INCLUDE (${include.map((item) => item.sql).join(", ")})`)) ||
     definition.slice(position) !== (predicate === null ? "" : ` WHERE ${text(predicate)}`)
   ) {
     refuse();
   }
+  const options = {
+    ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
+    ...(method === "btree" ? {} : { "postgresql:method": text(method) }),
+  };
   return {
     key: name,
     name,
+    ...(Object.keys(options).length === 0 ? {} : { options }),
     terms,
     unique: row["unique"] === true,
     where: predicate === null ? null : true,
@@ -507,11 +720,12 @@ const relationKinds: Readonly<Record<string, string>> = {
   c: "composite type",
   f: "foreign table",
   I: "partitioned index",
-  m: "materialized view",
   p: "partitioned table",
-  S: "sequence",
   t: "TOAST table",
 };
+
+// ---------------------------------------------------------------------------
+// Functions (ADR 0023 Decision 7).
 
 const functionKinds: Readonly<Record<string, string>> = {
   a: "aggregate",
@@ -519,18 +733,209 @@ const functionKinds: Readonly<Record<string, string>> = {
   w: "window function",
 };
 
-const refuseUnsupported = (rows: Rows): void => {
+const polymorphicTypes: ReadonlySet<string> = new Set([
+  "anyarray",
+  "anycompatible",
+  "anycompatiblearray",
+  "anycompatiblemultirange",
+  "anycompatiblenonarray",
+  "anycompatiblerange",
+  "anyelement",
+  "anyenum",
+  "anymultirange",
+  "anynonarray",
+  "anyrange",
+]);
+
+/** The result types outside the column type list that the subset writes. */
+const specialResults: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
+
+/** A `real` as PostgreSQL writes it (`100`, `0.5`, `1e+06`) in the model's plain decimal form. */
+const plainDecimal = (value: string): string => {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(value);
+  if (match === null || match[3] === undefined) {
+    return value;
+  }
+  const digits = `${match[1]}${match[2] ?? ""}`;
+  const point = match[1]!.length + Number(match[3]);
+  if (point <= 0) {
+    return `0.${"0".repeat(-point)}${digits}`;
+  }
+  return point >= digits.length
+    ? digits + "0".repeat(point - digits.length)
+    : `${digits.slice(0, point)}.${digits.slice(point)}`;
+};
+
+const searchPathItem = /\s*(?:"((?:[^"]|"")*)"|([^",\s]+))\s*(,|$)/y;
+
+/**
+ * The schema names of a stored `search_path` value, read as PostgreSQL splits identifier lists
+ * (quoted names verbatim, others folded to lower case), or `undefined` when it is empty or not
+ * such a list.
+ */
+const searchPath = (value: string): readonly string[] | undefined => {
+  const names: string[] = [];
+  searchPathItem.lastIndex = 0;
+  for (;;) {
+    const match = searchPathItem.exec(value);
+    if (match === null) {
+      return undefined;
+    }
+    names.push(
+      match[1] === undefined
+        ? match[2]!.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+        : match[1].replaceAll('""', '"'),
+    );
+    if (match[3] === "") {
+      return names;
+    }
+  }
+};
+
+/** The model of a live function in the shape of `canonicalDatabaseSchema`, or its refusal. */
+const functionModel = (row: Row): DatabaseFunction => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const label = `${schema}.${name}`;
+  const refuse = (suffix: string) => unsupported("function", `${label} ${suffix}`);
+  const kind = functionKinds[text(row["kind"])];
+  if (kind !== undefined) {
+    unsupported(kind, label);
+  }
+  const language = text(row["language"]);
+  if (language !== "sql" && language !== "plpgsql") {
+    refuse(`in language ${language}`);
+  }
+  if (row["sqlBody"] === true) {
+    refuse("with SQL-standard body");
+  }
+  if (row["leakproof"] === true) {
+    unsupported("leakproof function", label);
+  }
+  if (row["support"] === true) {
+    refuse("with a SUPPORT function");
+  }
+  if (row["transform"] === true) {
+    refuse("with TRANSFORM");
+  }
+  const allTypes = strings(row["allTypes"]);
+  const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
+  const names = strings(row["names"]);
+  const result = text(row["result"]);
+  if (modes.includes("v")) {
+    refuse("with a VARIADIC argument");
+  }
+  if (result === "event_trigger") {
+    unsupported("event_trigger function", label);
+  }
+  const polymorphic = [...allTypes, result].find((type) => polymorphicTypes.has(type));
+  if (polymorphic !== undefined) {
+    refuse(`with polymorphic type ${polymorphic}`);
+  }
+  // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
+  const typeValue = (formatted: string, role: "argument" | "result"): SchemaValue => {
+    const type = parseFormatType(formatted, 0);
+    if (type === undefined) {
+      refuse(`with ${role} type ${formatted}`);
+    }
+    return type as unknown as SchemaValue;
+  };
+  const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
+  const inputs = modes.filter(isInput).length;
+  const firstDefault = inputs - Number(row["defaultCount"]);
+  const args: SchemaValue[] = [];
+  const signature: SchemaValue[] = [];
+  const columns: SchemaValue[] = [];
+  let input = 0;
+  allTypes.forEach((formatted, at) => {
+    const mode = modes[at];
+    const argumentName = names[at] ?? "";
+    if (mode === "t") {
+      columns.push({ name: argumentName, type: typeValue(formatted, "result") });
+      return;
+    }
+    const type = typeValue(formatted, "argument");
+    const defaulted = isInput(mode) && input >= firstDefault;
+    if (isInput(mode)) {
+      input += 1;
+      signature.push(type);
+    }
+    args.push({
+      type,
+      ...(mode === "o" ? { mode: "out" } : mode === "b" ? { mode: "inout" } : {}),
+      ...(argumentName === "" ? {} : { name: argumentName }),
+      ...(defaulted ? { default: true } : {}),
+    });
+  });
+  // As for column defaults: no model default reads a sequence other than a whole column default.
+  if (row["defaultText"] !== null && sequenceFunction.test(text(row["defaultText"]))) {
+    refuse("with an argument default reading a sequence");
+  }
+  const setOf = row["returnsSet"] === true;
+  const outputs = modes.filter((mode) => mode !== "i").length;
+  const returns: SchemaValue = modes.includes("t")
+    ? { table: columns }
+    : {
+        type:
+          specialResults.has(result) && (result !== "record" || outputs > 1)
+            ? { name: result }
+            : typeValue(result, "result"),
+        ...(setOf ? { setOf: true } : {}),
+      };
+  let configuration: SchemaValue | undefined;
+  for (const entry of strings(row["configuration"])) {
+    const separator = entry.indexOf("=");
+    const parameter = entry.slice(0, separator);
+    if (parameter !== "search_path") {
+      refuse(`with configuration ${parameter}`);
+    }
+    const path = searchPath(entry.slice(separator + 1));
+    if (path === undefined) {
+      refuse("with an empty or unreadable search_path");
+    }
+    configuration = { search_path: path! };
+  }
+  const volatility = row["volatility"];
+  const parallel = row["parallel"];
+  const cost = plainDecimal(text(row["cost"]));
+  const rows = plainDecimal(text(row["rows"]));
+  return {
+    // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
+    definition: {
+      arguments: args,
+      language,
+      returns,
+      ...(volatility === "i" ? { volatility: "immutable" } : {}),
+      ...(volatility === "s" ? { volatility: "stable" } : {}),
+      ...(row["strict"] === true ? { strict: true } : {}),
+      ...(row["securityDefiner"] === true ? { security: "definer" } : {}),
+      ...(parallel === "s" ? { parallel: "safe" } : {}),
+      ...(parallel === "r" ? { parallel: "restricted" } : {}),
+      ...(cost === "100" ? {} : { cost }),
+      ...(!setOf || rows === "1000" ? {} : { rows }),
+      ...(configuration === undefined ? {} : { configuration }),
+      body: text(row["body"]),
+    },
+    identity: { name, schema },
+    name,
+    signature,
+  };
+};
+
+/** Refuses the first unsupported live object, and returns the models of the functions. */
+const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
   for (const row of rows.relations) {
     const kind = text(row["kind"]);
     if (kind === "S" && row["identitySequence"] === true) {
       continue;
     }
-    if (!["r", "v", "i"].includes(kind)) {
+    if (!["r", "v", "m", "i", "S"].includes(kind)) {
       unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
     }
     if (row["persistence"] !== "p") {
+      const noun = kind === "S" ? "sequence" : "table";
       unsupported(
-        row["persistence"] === "u" ? "unlogged table" : "temporary table",
+        row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
         row["schema"],
         row["name"],
       );
@@ -552,18 +957,22 @@ const refuseUnsupported = (rows: Rows): void => {
       unsupported(kind, row["schema"], row["table"], row["name"]);
     }
   }
+  // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
+  const viewIndex = rows.indexes.find((row) => row["tableKind"] === "m");
+  if (viewIndex !== undefined) {
+    unsupported(
+      "index on materialized view",
+      viewIndex["schema"],
+      viewIndex["table"],
+      viewIndex["name"],
+    );
+  }
   const secured = rows.relations.find((row) => row["rowSecurity"] === true);
   if (secured !== undefined) {
     unsupported("row-level security", secured["schema"], secured["name"]);
   }
-  const [routine] = rows.functions;
-  if (routine !== undefined) {
-    unsupported(
-      functionKinds[text(routine["kind"])] ?? "function",
-      routine["schema"],
-      routine["name"],
-    );
-  }
+  // Before types, so that a function using a user type is the object named.
+  const functions = rows.functions.map(functionModel);
   const [type] = rows.types;
   if (type !== undefined) {
     const kind = text(type["kind"]);
@@ -573,6 +982,7 @@ const refuseUnsupported = (rows: Rows): void => {
       type["name"],
     );
   }
+  return functions;
 };
 
 // ---------------------------------------------------------------------------
@@ -596,11 +1006,60 @@ const namespaceModel = (name: string): DatabaseNamespace => ({
   options: name === "public" ? { "postgresql:predefined": true } : {},
 });
 
+const ownerKinds: Readonly<Record<string, string>> = {
+  f: "a foreign table column",
+  m: "a view column",
+  p: "a partitioned table column",
+  v: "a view column",
+};
+
+const sequenceModel = (row: Row): DatabaseSequence => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const type = parseFormatType(text(row["type"]), 0);
+  if (type === undefined || !Object.hasOwn(integerLimits, type.name)) {
+    unsupported("sequence", schema, name);
+  }
+  const dataType = type!;
+  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
+    unsupported(
+      "sequence",
+      schema,
+      `${name} owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
+    );
+  }
+  return {
+    definition: { dataType: dataType.name, ...sequenceValues(row, dataType) },
+    identity: { name, schema },
+    name,
+    ...(row["ownerColumn"] === null
+      ? {}
+      : {
+          owner: {
+            column: text(row["ownerColumn"]),
+            table: { name: text(row["ownerTable"]), schema: text(row["ownerSchema"]) },
+          },
+        }),
+  };
+};
+
 const buildModel = (rows: Rows): DatabaseSchema => {
-  refuseUnsupported(rows);
+  const functions = refuseUnsupported(rows).toSorted((left, right) =>
+    byCodePoint(functionKey(left), functionKey(right)),
+  );
+  const sequences = rows.sequences.map(sequenceModel);
+  const sequenceKeys = new Set(
+    sequences.map((sequence) => sequenceKey(sequence.identity.schema, sequence.name)),
+  );
+  rows.columns.forEach((row) => checkDefault(row, sequenceKeys));
   const columns = groupBy(rows.columns, columnModel);
   const constraints = groupBy(rows.constraints, constraintModel);
   const indexes = groupBy(rows.indexes, indexModel);
+  // After the model, so that an index using a user operator class is the object named.
+  const [other] = rows.unmodeled;
+  if (other !== undefined) {
+    unsupported(text(other["kind"]), other["schema"], other["name"]);
+  }
   const byIdentity = (left: Row, right: Row) =>
     byCodePoint(text(left["schema"]), text(right["schema"])) ||
     byCodePoint(text(left["name"]), text(right["name"]));
@@ -625,30 +1084,45 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       };
     });
   const views = relations
-    .filter((row) => row["kind"] === "v")
+    .filter((row) => row["kind"] === "v" || row["kind"] === "m")
     .map((row): DatabaseView => ({
       identity: { name: text(row["name"]), schema: text(row["schema"]) },
       name: text(row["name"]),
+      ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
       query: null,
     }));
   const namespaces = rows.namespaces
     .map((row) => text(row["name"]))
     .toSorted(byCodePoint)
     .map(namespaceModel);
-  return { namespaces, tables, ...(views.length ? { views } : {}) };
+  sequences.sort(
+    (left, right) =>
+      byCodePoint(left.identity.schema!, right.identity.schema!) ||
+      byCodePoint(left.name, right.name),
+  );
+  return {
+    ...(functions.length ? { functions } : {}),
+    namespaces,
+    ...(sequences.length ? { sequences } : {}),
+    tables,
+    ...(views.length ? { views } : {}),
+  };
 };
 
 /**
- * The canonical model of the database `session` is connected to, in the shape of
- * `canonicalDatabaseSchema` (ADR 0004 Decision 8): user namespaces, ordinary tables with their
- * columns, physical constraints and indexes, and views, without the history table and the
- * session's temporary schema. Objects outside the model fail with "Unsupported live schema
- * object <kind> <schema.name>"; ownership, grants and comments are ignored.
+ * The canonical model of the managed namespaces `scope` of the database `session` is connected
+ * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
+ * that exist, `sql` and `plpgsql` functions, sequences, ordinary tables with their columns,
+ * physical constraints and indexes, and views, without the history table, the session's temporary
+ * schema and the objects extensions own. Other objects of those namespaces fail with
+ * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
+ * ignored.
  */
 export const inspectDatabase = (
   session: PostgresSession,
+  scope: readonly string[],
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
-  Effect.flatMap(readRows(session), (rows) =>
+  Effect.flatMap(readRows(session, scope), (rows) =>
     Effect.try({
       catch: (cause) =>
         cause instanceof Unsupported

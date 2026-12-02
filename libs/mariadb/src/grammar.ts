@@ -13,6 +13,7 @@ import type {
   MysqlColumnCombination,
   MysqlColumnCombinations,
   MysqlGrammar,
+  MysqlIndexTypes,
   MysqlKeyPartMembers,
   MysqlLexicon,
   MysqlTypeNameMembers,
@@ -75,6 +76,12 @@ const castTypes = ({ json, real, year, ...rest }: MysqlCastTypes): MysqlCastType
   return { ...rest, float: "none" };
 };
 
+/** ADR 0021 Decision 2: MariaDB keeps `USING HASH` (probes I1, I2, I4). */
+const indexTypes = (base: MysqlIndexTypes): MysqlIndexTypes => ({
+  ...base,
+  HASH: { _tag: "Accepted" },
+});
+
 const keyParts = (base: MysqlKeyPartMembers): MysqlKeyPartMembers => ({
   ...base,
   Expression: rejectingMember(base.Expression, functionalKeyPartMessage),
@@ -106,7 +113,7 @@ const columnCombinations = (base: MysqlColumnCombinations): MysqlColumnCombinati
 
 /**
  * Builds an independent MariaDB 12.3 grammar: MySQL's assembly with MariaDB's comment rules,
- * keywords, type names, cast types, key parts and column attribute rules. Each call builds its own
+ * keywords, type names, cast types, index types, key parts and column attribute rules. Each call builds its own
  * frozen record of codecs; nothing is registered or shared.
  */
 export const mariadbGrammar = (): MariadbGrammar =>
@@ -114,6 +121,7 @@ export const mariadbGrammar = (): MariadbGrammar =>
     castTypes,
     columnAttributes,
     columnCombinations,
+    indexTypes,
     keyParts,
     lexicon,
     trivia: withMariadbComments,

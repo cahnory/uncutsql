@@ -1,10 +1,16 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterSequence,
+  alterTable,
   columnDefinition,
+  createFunction,
   createIndex,
   createSchema,
+  createSequence,
   createTable,
   createView,
+  declareExternalFunction,
+  declareExternalTable,
   expression,
   grammar,
   postgresqlGrammar,
@@ -23,6 +29,7 @@ export type {
   OrderTerm,
   Query,
   QueryBody,
+  QueryOperand,
   ResultColumn,
   SelectCore,
   SetOperator,
@@ -47,9 +54,51 @@ export type {
   MigrationWarning,
 } from "./migration/plan.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
-export type { CreateIndex, IndexTerm } from "./codecs/create-index.ts";
+export { functionDependents } from "./model/function-calls.ts";
+export type { FunctionDependent, FunctionDependentKind } from "./model/function-calls.ts";
+export type {
+  CreateIndex,
+  IndexMethod,
+  IndexTerm,
+  OperatorClassName,
+} from "./codecs/create-index.ts";
+export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
+export type { OperatorClass } from "./model/operator-classes.ts";
+export type { AlterSequence } from "./codecs/alter-sequence.ts";
+export type {
+  AlterTable,
+  AlterTableAddConstraint,
+  AlterTableSetDefault,
+  AlterTableStatementAction,
+} from "./codecs/alter-table.ts";
+export type {
+  CreateFunction,
+  FunctionArgument,
+  FunctionArgumentMode,
+  FunctionBody,
+  FunctionOption,
+  FunctionResult,
+  FunctionSearchPathValue,
+  FunctionStrictness,
+  FunctionType,
+} from "./codecs/create-function.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
+export type {
+  CreateSequence,
+  CreateSequenceOption,
+  SequenceAs,
+  SequenceOwnedBy,
+  SequenceOwnerName,
+} from "./codecs/create-sequence.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type {
+  DeclareExternalFunction,
+  DeclareExternalTable,
+  ExternalColumn,
+  ExternalFunctionArgument,
+  ExternalKey,
+  ExternalTableElement,
+} from "./codecs/declare-external.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
 export type { PostgresqlTableConstraintMembers } from "./codecs/create-table/table-constraints.ts";
@@ -83,6 +132,7 @@ export { binaryPrecedence, logicalPrecedence, precedence } from "./codecs/expres
 export type { BinaryOperator, LogicalOperator } from "./codecs/expression/precedence.ts";
 export type {
   ArrayExpression,
+  ArraySubquery,
   BetweenExpression,
   BinaryExpression,
   BooleanLiteral,
@@ -93,19 +143,32 @@ export type {
   ColumnReference,
   ConditionalExpression,
   DistinctExpression,
+  ExistsExpression,
   Expression,
   ExpressionNode,
   FunctionCall,
   InExpression,
+  InSubquery,
   IsExpression,
   LogicalExpression,
   NotExpression,
   NullLiteral,
   NumericLiteral,
   PatternExpression,
+  QuantifiedComparison,
+  QuantifiedOperator,
+  QuantifiedSubquery,
+  Quantifier,
+  ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
-export type { ArrayDimension, TypeName, TypeNameKey } from "./codecs/type-name.ts";
+export type {
+  ArrayDimension,
+  SerialSpelling,
+  SerialTypeName,
+  TypeName,
+  TypeNameKey,
+} from "./codecs/type-name.ts";

@@ -1,0 +1,45 @@
+{
+  "entries": [
+    {
+      "id": "dump",
+      "kind": "pg_dump",
+      "origin": "other",
+      "source": "https://example.invalid/fixtures/dump",
+      "revision": "fixture",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "18",
+      "files": [
+        {
+          "path": "01-header.sql",
+          "sha256": "5e616f077134c3ac46e1ad1ae4081c1d31956818bf53c930c45bee299f7e02ff"
+        },
+        {
+          "path": "02-objects.sql",
+          "sha256": "436dfe36cd566b5b34cda4c0eff4f47981d180a58febace2ddc061e5376add6c"
+        }
+      ]
+    },
+    {
+      "id": "accepted",
+      "kind": "ddl",
+      "origin": "application",
+      "source": "https://example.invalid/fixtures/accepted",
+      "revision": "fixture",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "postgresVersion": "unspecified",
+      "native": {
+        "detail": "2 statements executed",
+        "server": "18.7",
+        "status": "valid"
+      },
+      "files": [
+        {
+          "path": "schema.sql",
+          "sha256": "48afbb53e0c7fc1f2e2bc77c37d9e09364df333141f62a80ea9925f44dcf9a3f"
+        }
+      ]
+    }
+  ]
+}

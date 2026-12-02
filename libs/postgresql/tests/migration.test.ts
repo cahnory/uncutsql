@@ -22,6 +22,7 @@ import {
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
 import { castable, lossless } from "../src/migration/casts.ts";
+import { viewReferences } from "../src/migration/lower.ts";
 import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -84,9 +85,12 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
+  SequenceOwnerNotTable: true,
+  SequenceOwnerSchema: true,
   UnresolvedReference: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
+  UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
@@ -97,9 +101,15 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   ViewReferencesMissingRelation: true,
 };
 
+/**
+ * Codes that core validation reaches first in a planned migration, so they have a direct lowering
+ * test instead of a fixture: a sequence owned by a view is an `UndeclaredSequenceOwner` there.
+ */
+const directCodes: readonly MigrationDiagnosticCode[] = ["SequenceOwnerNotTable"];
+
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
-  assert.deepEqual([...codes].toSorted(), Object.keys(diagnosticCodes).toSorted());
+  assert.deepEqual([...codes, ...directCodes].toSorted(), Object.keys(diagnosticCodes).toSorted());
 });
 
 for (const name of cases) {
@@ -188,6 +198,119 @@ test("phase 3 drops affected views, dependents first, before tables (phase 7)", 
   );
   assertOrder(sql, ["DROP VIEW public.w", "DROP VIEW public.v", "DROP TABLE public.t"]);
   assert.doesNotMatch(sql, /VIEW public\.x/);
+});
+
+test("views read the tables inside nested joins", () => {
+  const tables =
+    "CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer);";
+  const view = "CREATE VIEW v AS SELECT u.a FROM ((u JOIN (w CROSS JOIN s.t) ON TRUE))";
+  const model = modelOf(`CREATE SCHEMA s; ${tables} ${view}`);
+  const found = model.views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.u", "public.w", "s.t"],
+  );
+  // Dropping the table of the right-nested join drops the view first.
+  const { sql } = dropCase(
+    `CREATE SCHEMA s; ${tables} ${view}`,
+    "CREATE SCHEMA s; CREATE TABLE u (a integer); CREATE TABLE w (a integer)",
+    ["s.t"],
+  );
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE s.t"]);
+});
+
+test("views read the tables inside subqueries", () => {
+  const tables =
+    "CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer); CREATE TABLE x (a integer);";
+  const view = `CREATE VIEW v AS SELECT (SELECT max(a) FROM s.t) AS m FROM u
+    WHERE EXISTS (SELECT 1 FROM w WHERE w.a IN (SELECT a FROM x))`;
+  const source = `CREATE SCHEMA s; ${tables} ${view}`;
+  const model = modelOf(source);
+  const found = model.views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.u", "public.w", "public.x", "s.t"],
+  );
+  // Dropping a table read only inside a nested subquery drops the view first.
+  const { sql } = dropCase(
+    source,
+    "CREATE SCHEMA s; CREATE TABLE s.t (a integer); CREATE TABLE u (a integer); CREATE TABLE w (a integer)",
+    ["public.x"],
+  );
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE public.x"]);
+});
+
+test("a view reads the tables in its CTE bodies, not the CTE names", () => {
+  const tables =
+    "CREATE TABLE t (a integer); CREATE TABLE u (a integer); CREATE TABLE c (a integer);";
+  // `c` is shadowed by the CTE everywhere in the query; `u` is read inside a CTE body and a subquery.
+  const view = `CREATE VIEW v AS WITH c AS (SELECT a FROM t), d AS (SELECT a FROM c)
+    SELECT a FROM d WHERE a IN (SELECT a FROM c) AND EXISTS (WITH e AS (SELECT a FROM u) SELECT a FROM e)`;
+  const found = modelOf(`${tables} ${view}`).views?.[0];
+  assert.ok(found !== undefined);
+  assert.deepEqual(
+    viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted(),
+    ["public.t", "public.u"],
+  );
+});
+
+test("a CTE hides a table of its name only where it is in scope", () => {
+  const tables = "CREATE TABLE t (a integer); CREATE TABLE c (a integer);";
+  const referencesOf = (view: string) => {
+    const found = modelOf(`${tables} ${view}`).views?.[0];
+    assert.ok(found !== undefined);
+    return viewReferences(found)
+      .map((item) => `${item.schema}.${item.name}`)
+      .toSorted();
+  };
+  // A CTE does not see itself: `c` in its own body is the table.
+  assert.deepEqual(referencesOf("CREATE VIEW v AS WITH c AS (SELECT a FROM c) SELECT a FROM c"), [
+    "public.c",
+  ]);
+  // A CTE does not see the ones after it.
+  assert.deepEqual(
+    referencesOf(
+      "CREATE VIEW v AS WITH d AS (SELECT a FROM c), c AS (SELECT a FROM t) SELECT a FROM d",
+    ),
+    ["public.c", "public.t"],
+  );
+  // A schema-qualified reference is always the table.
+  assert.deepEqual(
+    referencesOf("CREATE VIEW v AS WITH c AS (SELECT 1 AS a) SELECT a FROM public.c"),
+    ["public.c"],
+  );
+  // The scope ends with the query that holds the WITH.
+  assert.deepEqual(
+    referencesOf(
+      "CREATE VIEW v AS SELECT a FROM t WHERE EXISTS (WITH c AS (SELECT 1) SELECT 1 FROM c) AND a IN (SELECT a FROM c)",
+    ),
+    ["public.c", "public.t"],
+  );
+  // The model keeps a CTE reference unqualified and qualifies the tables.
+  const found = modelOf(`${tables} CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`)
+    .views?.[0];
+  assert.ok(found !== undefined);
+  const text = JSON.stringify(found.query);
+  assert.ok(text.includes('{"_tag":"TableReference","table":"t","schema":"public"}'), text);
+  assert.ok(text.includes('{"_tag":"TableReference","table":"c"}'), text);
+});
+
+test("dropping a table read in a CTE body drops the view first; a shadowed table does not", () => {
+  const tables = "CREATE TABLE t (a integer); CREATE TABLE c (a integer);";
+  const source = `${tables} CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`;
+  const { sql } = dropCase(source, "CREATE TABLE c (a integer)", ["public.t"]);
+  assertOrder(sql, ["DROP VIEW public.v", "DROP TABLE public.t"]);
+  // `c` is shadowed, so dropping it leaves the view alone.
+  const after = `CREATE TABLE t (a integer); CREATE VIEW v AS WITH c AS (SELECT a FROM t) SELECT a FROM c`;
+  assert.doesNotMatch(sqlOf(source, after), /DROP VIEW/);
 });
 
 test("all dropped tables go in one DROP TABLE, cycles and self-references included", () => {
@@ -394,6 +517,134 @@ test("an index equal modulo column renames is kept", () => {
   assert.deepEqual(statements(sql), ["ALTER TABLE public.t RENAME COLUMN a TO b;"]);
 });
 
+test("a changed access method drops and creates the index, a btree spelling changes nothing", () => {
+  const table = "CREATE TABLE t (a integer)";
+  assert.deepEqual(
+    statements(
+      sqlOf(`${table}; CREATE INDEX i ON t (a)`, `${table}; CREATE INDEX i ON t USING hash (a)`),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t USING hash (a);"],
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        `${table}; CREATE INDEX i ON t USING brin (a)`,
+      ),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t USING brin (a);"],
+  );
+  assert.equal(
+    sqlOf(`${table}; CREATE INDEX i ON t (a)`, `${table}; CREATE INDEX i ON t USING btree (a)`),
+    "",
+  );
+  // A column rename keeps an index whose method is unchanged, and recreates one whose method changes.
+  const rename = { "public.t.a": { action: "rename", target: "b" } } as const;
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        "CREATE TABLE t (b integer); CREATE INDEX i ON t USING hash (b)",
+        rename,
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN a TO b;"],
+  );
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t USING hash (a)`,
+        "CREATE TABLE t (b integer); CREATE INDEX i ON t (b)",
+        rename,
+      ).sql,
+    ),
+    [
+      "DROP INDEX public.i;",
+      "ALTER TABLE public.t RENAME COLUMN a TO b;",
+      "CREATE INDEX i ON public.t (b);",
+    ],
+  );
+});
+
+test("a changed operator class drops and creates the index, a default spelling changes nothing", () => {
+  const table = "CREATE TABLE t (a text, u uuid)";
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${table}; CREATE INDEX i ON t (a)`,
+        `${table}; CREATE INDEX i ON t (a text_pattern_ops)`,
+      ),
+    ),
+    ["DROP INDEX public.i;", "CREATE INDEX i ON public.t (a text_pattern_ops);"],
+  );
+  assert.equal(
+    sqlOf(
+      `${table}; CREATE INDEX i ON t (a, u)`,
+      `${table}; CREATE INDEX i ON t (a pg_catalog.text_ops, u uuid_ops)`,
+    ),
+    "",
+  );
+  // A column rename keeps an index whose class is unchanged.
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE INDEX i ON t (a text_pattern_ops)`,
+        "CREATE TABLE t (b text, u uuid); CREATE INDEX i ON t (b text_pattern_ops)",
+        { "public.t.a": { action: "rename", target: "b" } },
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN a TO b;"],
+  );
+});
+
+test("a changed INCLUDE list drops and creates the index, a renamed column keeps it", () => {
+  const table = "CREATE TABLE t (a integer, b integer, c integer)";
+  const recreated = (include: string) => [
+    "DROP INDEX public.i;",
+    `CREATE UNIQUE INDEX i ON public.t (a)${include};`,
+  ];
+  for (const [before, after] of [
+    ["", " INCLUDE (b)"],
+    [" INCLUDE (b)", ""],
+    [" INCLUDE (b, c)", " INCLUDE (c, b)"],
+    [" INCLUDE (b)", " INCLUDE (b, c)"],
+  ] as const) {
+    assert.deepEqual(
+      statements(
+        sqlOf(
+          `${table}; CREATE UNIQUE INDEX i ON t (a)${before}`,
+          `${table}; CREATE UNIQUE INDEX i ON t (a)${after}`,
+        ),
+      ),
+      recreated(after),
+    );
+  }
+  // A column rename renames the INCLUDE column too: the index is kept.
+  assert.deepEqual(
+    statements(
+      resolvedCase(
+        `${table}; CREATE UNIQUE INDEX i ON t (a) INCLUDE (b, c)`,
+        "CREATE TABLE t (a integer, x integer, c integer); CREATE UNIQUE INDEX i ON t (a) INCLUDE (x, c)",
+        { "public.t.b": { action: "rename", target: "x" } },
+      ).sql,
+    ),
+    ["ALTER TABLE public.t RENAME COLUMN b TO x;"],
+  );
+  // An index whose INCLUDE reads a dropped column is dropped before the column.
+  assertOrder(
+    resolvedCase(
+      `${table}; CREATE UNIQUE INDEX i ON t (a) INCLUDE (b, c)`,
+      "CREATE TABLE t (a integer, c integer); CREATE UNIQUE INDEX i ON t (a) INCLUDE (c)",
+      { "public.t.b": { action: "drop" } },
+    ).sql,
+    [
+      "DROP INDEX public.i;",
+      "ALTER TABLE public.t DROP COLUMN b;",
+      "CREATE UNIQUE INDEX i ON public.t (a) INCLUDE (c);",
+    ],
+  );
+});
+
 test("names of DEFAULT and NULL only change nothing", () => {
   assert.equal(
     sqlOf(
@@ -513,7 +764,7 @@ test("identity: SET NOT NULL before ADD IDENTITY, with a warning about the seque
   assert.match(plan.warnings[1]!.message, /fails if a row holds NULL/);
 });
 
-test("identity: DROP IDENTITY before DROP NOT NULL and before SET DEFAULT", () => {
+test("identity: DROP IDENTITY in phase 6a, before DROP NOT NULL and SET DEFAULT", () => {
   assert.deepEqual(
     statements(
       sqlOf(
@@ -523,11 +774,24 @@ test("identity: DROP IDENTITY before DROP NOT NULL and before SET DEFAULT", () =
     ),
     [
       "ALTER TABLE public.t ALTER COLUMN a DROP IDENTITY;",
-      "ALTER TABLE public.t ALTER COLUMN a DROP NOT NULL;",
       "ALTER TABLE public.t ALTER COLUMN b DROP IDENTITY;",
+      "ALTER TABLE public.t ALTER COLUMN a DROP NOT NULL;",
       "ALTER TABLE public.t ALTER COLUMN a SET DEFAULT 0;",
     ],
   );
+});
+
+test("identity: DROP IDENTITY of a renamed table uses the name before phase 8", () => {
+  const { sql } = resolvedCase(
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY)",
+    "CREATE TABLE u (a integer NOT NULL)",
+    { "public.t": { action: "rename", target: "u" } },
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.t ALTER COLUMN a DROP IDENTITY;",
+    "ALTER TABLE public.t RENAME TO u;",
+    "ALTER TABLE public.u RENAME CONSTRAINT t_a_not_null TO u_a_not_null;",
+  ]);
 });
 
 test("identity: changed generation and options are set, defaults spelled out change nothing", () => {
@@ -707,6 +971,314 @@ test("ALTER TABLE actions are written by the dialect's encoders", () => {
     encode({ _tag: "DropIndex", index: { name: "i", schema: "app" } }),
     "DROP INDEX app.i;",
   );
+});
+
+// ---------------------------------------------------------------------------
+// Materialized views (ADR 0020 Decision 6).
+
+const computed = (view: string) =>
+  `-- WARNING: Materialized view ${view} is created: its contents are computed by its query inside the migration transaction`;
+const recomputed = (view: string) =>
+  `-- WARNING: Materialized view ${view} is recreated: its contents are recomputed by the new query inside the migration transaction`;
+
+test("a materialized view is created WITH DATA by default and dropped by its kind", () => {
+  const table = "CREATE TABLE t (a integer)";
+  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t WITH NO DATA`;
+  const created = sqlOf(table, materialized);
+  assert.deepEqual(statements(created), [
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+  assert.ok(created.startsWith(`${computed("public.m")}\n`), created);
+  const plan = planOf(table, materialized);
+  assert.equal(plan.warnings[0]?.code, "MaterializedViewComputed");
+  const dropped = sqlOf(materialized, table);
+  assert.deepEqual(statements(dropped), ["DROP MATERIALIZED VIEW public.m;"]);
+  assert.doesNotMatch(dropped, /WARNING/);
+  // WITH [NO] DATA and IF NOT EXISTS have no model value: nothing changes.
+  assert.equal(
+    sqlOf(materialized, `${table}; CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a FROM t`),
+    "",
+  );
+});
+
+test("a changed materialized view query is a drop and a create, with its readers", () => {
+  const sql = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m; CREATE MATERIALIZED VIEW n AS SELECT a FROM v`,
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t;
+     CREATE VIEW v AS SELECT a FROM m; CREATE MATERIALIZED VIEW n AS SELECT a FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "DROP MATERIALIZED VIEW public.n;",
+    "DROP VIEW public.v;",
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a, b FROM public.t;",
+    "CREATE VIEW public.v AS SELECT a FROM public.m;",
+    "CREATE MATERIALIZED VIEW public.n AS SELECT a FROM public.v;",
+  ]);
+  assert.match(sql, new RegExp(`^${recomputed("public.m")}$`, "m"));
+  assert.match(sql, new RegExp(`^${recomputed("public.n")}$`, "m"));
+  assert.doesNotMatch(sql, /CREATE OR REPLACE/);
+});
+
+test("a change between plain and materialized drops one kind and creates the other", () => {
+  const table = "CREATE TABLE t (a integer)";
+  const plain = `${table}; CREATE VIEW m AS SELECT a FROM t`;
+  const materialized = `${table}; CREATE MATERIALIZED VIEW m AS SELECT a FROM t`;
+  assert.deepEqual(statements(sqlOf(plain, materialized)), [
+    "DROP VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+  assert.deepEqual(statements(sqlOf(materialized, plain)), [
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE VIEW public.m AS SELECT a FROM public.t;",
+  ]);
+});
+
+test("a materialized view reading a changed table is dropped before and created after it", () => {
+  const sql = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m`,
+    `CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t;
+     CREATE VIEW v AS SELECT a FROM m`,
+  );
+  assertOrder(sql, [
+    "DROP VIEW public.v",
+    "DROP MATERIALIZED VIEW public.m",
+    "ALTER TABLE public.t DROP COLUMN b",
+    "CREATE MATERIALIZED VIEW public.m",
+    "CREATE VIEW public.v",
+  ]);
+  assert.match(sql, new RegExp(`^${recomputed("public.m")}$`, "m"));
+});
+
+// ---------------------------------------------------------------------------
+// Sequences (ADR 0022 Decision 5): phases 6a, 7b, 8, 8b and 11b, retyping, switches, warnings.
+
+const warningsOf = (beforeSql: string, afterSql: string) =>
+  planOf(beforeSql, afterSql).warnings.map((item) => [item.code, item.column ?? null]);
+
+test("sequences: phase 8b creates without OWNED BY, phase 11b sets the owner", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer)",
+        "CREATE TABLE t (a integer); CREATE SEQUENCE s AS integer START WITH 5 INCREMENT BY 2 CACHE 3 CYCLE OWNED BY t.a",
+      ),
+    ),
+    [
+      "CREATE SEQUENCE public.s AS INTEGER START WITH 5 INCREMENT BY 2 CACHE 3 CYCLE;",
+      "ALTER SEQUENCE public.s OWNED BY public.t.a;",
+    ],
+  );
+});
+
+test("sequences: a created serial table is preceded by its sequence and followed by OWNED BY", () => {
+  assert.deepEqual(statements(sqlOf("", "CREATE TABLE t (id serial PRIMARY KEY)")), [
+    "CREATE SEQUENCE public.t_id_seq AS INTEGER;",
+    "CREATE TABLE public.t (\n  id INTEGER CONSTRAINT t_id_not_null NOT NULL CONSTRAINT t_pkey PRIMARY KEY DEFAULT nextval('t_id_seq'::regclass)\n);",
+    "ALTER SEQUENCE public.t_id_seq OWNED BY public.t.id;",
+  ]);
+});
+
+test("sequences: a sequence dropped with its owner table or column has no DROP SEQUENCE", () => {
+  assert.deepEqual(statements(sqlOf("CREATE TABLE t (id serial)", "")), ["DROP TABLE public.t;"]);
+  assert.deepEqual(warningsOf("CREATE TABLE t (id serial)", ""), [
+    ["TableDataLoss", null],
+    ["SequenceDataLoss", null],
+  ]);
+  assert.deepEqual(
+    statements(sqlOf("CREATE TABLE t (id serial, a integer)", "CREATE TABLE t (a integer)")),
+    ["ALTER TABLE public.t ALTER COLUMN id DROP DEFAULT;", "ALTER TABLE public.t DROP COLUMN id;"],
+  );
+  assert.match(
+    planOf("CREATE TABLE t (id serial)", "").warnings[1]!.message,
+    /^Sequence public\.t_id_seq is dropped: its current value is lost\.$/,
+  );
+});
+
+test("sequences: phase 6a releases defaults, then 7 drops tables, then 7b drops sequences", () => {
+  const sql = sqlOf(
+    `CREATE SEQUENCE s; CREATE SEQUENCE r;
+     CREATE TABLE t (a bigint DEFAULT nextval('s'), keep bigint DEFAULT nextval('s'));
+     CREATE TABLE u (b bigint DEFAULT nextval('s'))`,
+    "CREATE TABLE t (keep bigint)",
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.t ALTER COLUMN a DROP DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN keep DROP DEFAULT;",
+    "DROP TABLE public.u;",
+    "DROP SEQUENCE public.s, public.r RESTRICT;",
+    "ALTER TABLE public.t DROP COLUMN a;",
+  ]);
+});
+
+test("sequences: an owner that is dropped or changes is released in 6a and set in 11b", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer); CREATE TABLE u (b integer); CREATE SEQUENCE s OWNED BY t.a",
+        "CREATE TABLE u (b integer); CREATE SEQUENCE s OWNED BY u.b",
+      ),
+    ),
+    [
+      "ALTER SEQUENCE public.s OWNED BY NONE;",
+      "DROP TABLE public.t;",
+      "ALTER SEQUENCE public.s OWNED BY public.u.b;",
+    ],
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer); CREATE SEQUENCE s OWNED BY t.a",
+        "CREATE TABLE t (a integer); CREATE SEQUENCE s",
+      ),
+    ),
+    ["ALTER SEQUENCE public.s OWNED BY NONE;"],
+  );
+});
+
+test("sequences: phase 8 renames tables, then columns, then sequences, then constraints", () => {
+  const { plan, sql } = resolvedCase(
+    "CREATE TABLE t (id serial, a integer DEFAULT 0)",
+    "CREATE TABLE u (id serial, a integer DEFAULT 0)",
+    { "public.t": { action: "rename", target: "u" } },
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER TABLE public.t RENAME TO u;",
+    "ALTER SEQUENCE public.t_id_seq RENAME TO u_id_seq;",
+    "ALTER TABLE public.u RENAME CONSTRAINT t_id_not_null TO u_id_not_null;",
+  ]);
+  assert.deepEqual(plan.warnings, []);
+});
+
+test("sequences: phase 8b alters only changed parameters, with START moving with the bounds", () => {
+  const alter = (beforeSql: string, afterSql: string) => statements(sqlOf(beforeSql, afterSql));
+  assert.deepEqual(alter("CREATE SEQUENCE s", "CREATE SEQUENCE s INCREMENT 1 MINVALUE 3"), [
+    "ALTER SEQUENCE public.s MINVALUE 3 START WITH 3;",
+  ]);
+  assert.deepEqual(alter("CREATE SEQUENCE s", "CREATE SEQUENCE s AS integer"), [
+    "ALTER SEQUENCE public.s AS INTEGER;",
+  ]);
+  assert.deepEqual(alter("CREATE SEQUENCE s MAXVALUE 100 CACHE 5 CYCLE", "CREATE SEQUENCE s"), [
+    "ALTER SEQUENCE public.s NO MAXVALUE CACHE 1 NO CYCLE;",
+  ]);
+  assert.deepEqual(alter("CREATE SEQUENCE s", "CREATE SEQUENCE s INCREMENT -1"), [
+    "ALTER SEQUENCE public.s INCREMENT BY -1 NO MINVALUE NO MAXVALUE START WITH -1;",
+  ]);
+  assert.deepEqual(alter("CREATE SEQUENCE s AS integer MAXVALUE 70", "CREATE SEQUENCE s"), [
+    "ALTER SEQUENCE public.s AS BIGINT NO MAXVALUE;",
+  ]);
+  assert.deepEqual(alter("CREATE SEQUENCE s", "CREATE SEQUENCE s START 10"), [
+    "ALTER SEQUENCE public.s START WITH 10;",
+  ]);
+  assert.deepEqual(warningsOf("CREATE SEQUENCE s", "CREATE SEQUENCE s START 10"), [
+    ["SequenceStartChanged", null],
+  ]);
+  assert.deepEqual(warningsOf("CREATE SEQUENCE s", "CREATE SEQUENCE s CACHE 10"), []);
+  assert.ok(
+    statements(sqlOf("CREATE SEQUENCE s", "CREATE SEQUENCE s START 10")).every(
+      (line) => !line.includes("RESTART"),
+    ),
+  );
+});
+
+test("sequences: serial to bigserial alters the sequence in 8b and the column in 9", () => {
+  assert.deepEqual(
+    statements(sqlOf("CREATE TABLE t (id serial)", "CREATE TABLE t (id bigserial)")),
+    [
+      "ALTER SEQUENCE public.t_id_seq AS BIGINT;",
+      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT;",
+    ],
+  );
+});
+
+test("sequences: serial to identity drops the default and sequence, then adds the identity", () => {
+  const [beforeSql, afterSql] = [
+    "CREATE TABLE t (id serial)",
+    "CREATE TABLE t (id integer GENERATED BY DEFAULT AS IDENTITY (START WITH 5))",
+  ];
+  assert.deepEqual(statements(sqlOf(beforeSql, afterSql)), [
+    "ALTER TABLE public.t ALTER COLUMN id DROP DEFAULT;",
+    "DROP SEQUENCE public.t_id_seq RESTRICT;",
+    "ALTER TABLE public.t ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (START WITH 5);",
+  ]);
+  const plan = planOf(beforeSql, afterSql);
+  assert.deepEqual(
+    plan.warnings.map((item) => [item.code, item.column ?? null]),
+    [
+      ["SequenceRestarted", "id"],
+      ["SequenceDataLoss", null],
+    ],
+  );
+  assert.match(plan.warnings[0]!.message, /public\.t\.id .*restarts at START \(5\)/);
+});
+
+test("sequences: identity to serial drops the identity, then creates, sets and owns", () => {
+  const [beforeSql, afterSql] = [
+    "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY)",
+    "CREATE TABLE t (id serial)",
+  ];
+  assert.deepEqual(statements(sqlOf(beforeSql, afterSql)), [
+    "ALTER TABLE public.t ALTER COLUMN id DROP IDENTITY;",
+    "CREATE SEQUENCE public.t_id_seq AS INTEGER;",
+    "ALTER TABLE public.t ALTER COLUMN id SET DEFAULT nextval('t_id_seq'::regclass);",
+    "ALTER SEQUENCE public.t_id_seq OWNED BY public.t.id;",
+  ]);
+  assert.deepEqual(warningsOf(beforeSql, afterSql), [["SequenceRestarted", "id"]]);
+});
+
+test("sequences: a move to another schema is a drop and a create that restarts", () => {
+  const schemas = "CREATE SCHEMA a; CREATE SCHEMA b;";
+  const [beforeSql, afterSql] = [
+    `${schemas} CREATE SEQUENCE a.s`,
+    `${schemas} CREATE SEQUENCE b.s START 7`,
+  ];
+  assert.deepEqual(statements(sqlOf(beforeSql, afterSql)), [
+    "DROP SEQUENCE a.s RESTRICT;",
+    "CREATE SEQUENCE b.s AS BIGINT START WITH 7;",
+  ]);
+  const plan = planOf(beforeSql, afterSql);
+  assert.deepEqual(
+    plan.warnings.map((item) => item.code),
+    ["SequenceDataLoss", "SequenceRestarted"],
+  );
+  assert.match(plan.warnings[1]!.message, /a\.s moves to b\.s/);
+});
+
+test("sequences: ImplicitSequenceNameCollision considers model sequences (P4c)", () => {
+  const before = modelOf("CREATE TABLE t (id serial)");
+  const after = modelOf(
+    "CREATE TABLE t (id integer GENERATED BY DEFAULT AS IDENTITY); CREATE SEQUENCE t_id_seq AS integer",
+  );
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => [item.code, item.column]),
+    [["ImplicitSequenceNameCollision", "id"]],
+  );
+});
+
+test("sequences: SequenceOwnerNotTable for a JSON-restored owner that is a view", () => {
+  const model = modelOf("CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t");
+  const restored: DatabaseSchema = {
+    ...model,
+    sequences: [
+      {
+        definition: { dataType: "bigint" },
+        identity: { name: "s", schema: "public" },
+        name: "s",
+        owner: { column: "a", table: { name: "v", schema: "public" } },
+      },
+    ],
+  };
+  const result = lower({ procedures: [] }, restored, restored);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
+    [{ code: "SequenceOwnerNotTable", table: { name: "s", schema: "public" } }],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /v is a view, not a table; /);
 });
 
 test("the published codecs are the grammar's own", () => {

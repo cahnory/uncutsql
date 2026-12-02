@@ -1,0 +1,26 @@
+{
+  "name": "@uncutsql/postgresql-corpus",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "report": "node src/report.ts",
+    "check:types": "tsc --noEmit -p tsconfig.json",
+    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts"
+  },
+  "dependencies": {
+    "@uncutsql/codec": "workspace:*",
+    "@uncutsql/core": "workspace:*",
+    "@uncutsql/postgresql": "workspace:*",
+    "effect": "4.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/pg": "8.23.1",
+    "embedded-postgres": "18.7.0-beta.19",
+    "pg": "8.23.1"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

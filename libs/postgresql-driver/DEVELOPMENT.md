@@ -30,7 +30,7 @@ uncutsql down postgresql://app@db.example.com/app
 ```
 
 The workflow, lock and messages are those of every other dialect. The first migration starts
-from an empty database (`public` only); a nonempty database without history is refused.
+from an empty `public` schema; without history, a `public` schema holding objects is refused.
 
 ## Unsupported operations
 
@@ -44,7 +44,7 @@ Each call opens one `pg.Client` (no pool). Each migration runs in its own transa
 `BEGIN ISOLATION LEVEL READ COMMITTED`, the session settings below, then
 `pg_advisory_xact_lock(8461810105991786860)` (the bytes of `uncutsql`). Under the lock the driver
 creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint and inspects the
-database. A database without history must be empty (`public` only). Before executing, it checks
+database. Without history, `public` must be empty. Before executing, it checks
 the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
 fingerprint exactly. Body statements run one at a time, and an error names the statement number
 and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
@@ -52,6 +52,116 @@ and inspects again. After the last file it verifies the desired model, then reco
 row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
 fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
 history table.
+
+## Managed scope (ADR 0024 Decision 4)
+
+`inspectDatabase(session, scope)` and `catalogFingerprint(session, scope)` read only the
+namespaces named in `scope` (`managedNamespace` in `src/inspect.ts`; `pg_*`,
+`information_schema` and the session's temporary schema stay excluded).
+
+`runMigrations` chooses the scope:
+
+| Read                            | Scope                                                         |
+| ------------------------------- | ------------------------------------------------------------- |
+| the applied state before a step | the namespaces of the tip snapshot (`public` without history) |
+| after an up script              | those that still exist, plus the schemas the script created   |
+| after a down script             | the namespaces of the previous snapshot                       |
+| `desired` with nothing pending  | the namespaces of the tip snapshot                            |
+
+Created schemas are found by listing every user namespace before and after the script, in its
+transaction.
+
+Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
+(`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
+constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
+an extension's composite type. A managed column of an extension type (`column type citext
+public.t.a`) and an index with an extension operator class (`index public.i`) are still refused.
+
+In managed schemas, objects the model does not cover and no extension owns are refused as
+`Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
+`operator class`, `operator family`, `text search configuration`, `text search dictionary`,
+`text search parser`, `text search template`, `conversion` and `extended statistics`.
+
+History rows recorded earlier verify unchanged: their snapshots name every user namespace of
+their time, and the fingerprint entries are the same.
+
+### Breaking changes
+
+- `inspectDatabase` and `catalogFingerprint` require the managed namespace names.
+- Schemas outside the managed scope are no longer drift (they were a `NamespaceAdded` change or a
+  `schemas` fingerprint difference), and a database holding only unmanaged objects accepts a first
+  migration.
+- Extension-owned objects are ignored. Extension-owned functions were refused
+  (`function public.armor owned by extension pgcrypto`).
+- The unmodeled objects listed above are now refused; they were silently accepted.
+
+## External objects (ADR 0024 Decision 5)
+
+`checkExternals` (`src/externals.ts`) compares `desired.externals` with the catalog, without
+locks, in every up transaction of `runMigrations`: after history verification and before the
+script, including the final transaction with nothing pending. `down` does not run it.
+
+- Table: `relkind` `r` or `p`. Each declared column exists with the same `format_type` (modifiers
+  and dimensions included); declared `NOT NULL` requires `attnotnull`. A declared primary key
+  equals the live primary key's column set. A declared `UNIQUE` equals, in any order, the key
+  columns of a unique index that is valid, immediate (non-deferrable), not an exclusion
+  constraint, not partial and without expressions.
+- Function: found by `to_regprocedure` on its identity argument types, with `prokind 'f'`, the
+  same `pg_get_function_result` and `proretset`, and the same volatility when one is declared.
+- Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
+
+All mismatches are reported in one `PostgresExecutionError`, tables before functions, each in key
+order: `External objects do not match their declarations: <mismatch>; <mismatch>`.
+
+### Breaking changes
+
+- `apply` fails when an external of the lock is missing or incompatible, also with nothing
+  pending.
+
+## Sequences (ADR 0022 Decision 6)
+
+Introspection (`src/inspect.ts`) models every sequence of a managed namespace without an identity
+dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay inside their columns.
+
+- `definition.dataType` is `format_type(seqtypid)`; the parameters come from `pg_sequence` through
+  the function identity columns use, so defaults are omitted. `last_value` and `is_called` are never
+  read: the current value does not change the model or the fingerprint.
+- The owner is the `pg_depend` row (`classid = refclassid = pg_class`, `refobjsubid > 0`,
+  `deptype 'a'`). An owner that is not an ordinary table is refused:
+  `Unsupported live schema object sequence s.p owned by a view column`. Unlogged sequences are
+  refused as `unlogged sequence s.p`.
+- A default whose `pg_get_expr` text is exactly `nextval('<regclass>'::regclass)` of the sequence
+  its `pg_attrdef` dependency (`deptype 'n'`) names is the model's `Default` (presence only, as for
+  every default). Any other default that reads a sequence (`currval`, `setval`, `lastval`, a
+  `::text` argument, `nextval(…) + 1`, two sequences) is refused:
+  `Unsupported live schema object default reading a sequence s.t.a`. A function call found by name
+  in the text without a dependency is refused too.
+- The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
+  change: history rows written before it lack the entry, so the first migration after upgrading
+  reports `Database catalog differs from the last applied migration: sequences`.
+
+## Functions (ADR 0023 Decision 7)
+
+Introspection (`src/inspect.ts`) reads `pg_proc` in managed namespaces into `DatabaseFunction`s in
+the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omitted, argument
+defaults are `true` (presence only) and the body is `prosrc` verbatim.
+
+- Refused, each as `Unsupported live schema object …`: `aggregate s.f`, `procedure s.f`,
+  `window function s.f`, `leakproof function s.f`, `event_trigger function s.f`, and
+  `function s.f` followed by `in language c` (any but `sql` and `plpgsql`),
+  `with SQL-standard body`, `with a SUPPORT function`, `with TRANSFORM`,
+  `with a VARIADIC argument`, `with polymorphic type anyarray`, `with argument type t` or
+  `with result type t` (outside the column type list; `record` needs two `OUT` or `TABLE`
+  columns), `with configuration work_mem` (any but `search_path`),
+  `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
+- Extension-owned functions are excluded (see Managed scope).
+- `proconfig` `search_path` is split as PostgreSQL splits identifier lists.
+- Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
+  keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
+- The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
+  defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
+  history rows written before it lack the entry, so the first migration after upgrading reports
+  `Database catalog differs from the last applied migration: functions`.
 
 ## Targets
 
@@ -71,8 +181,9 @@ Every driver error masks the password of the target.
 ## Sessions
 
 Each migration transaction sets `search_path = public`, `standard_conforming_strings = on`,
-`client_encoding = 'UTF8'` and, when the session has no lock timeout, `lock_timeout = '5s'` with
-`SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
+`client_encoding = 'UTF8'`, `check_function_bodies = off` (ADR 0023 Decision 6: phase 8c creates
+`sql` functions before the tables their bodies read) and, when the session has no lock timeout,
+`lock_timeout = '5s'` with `SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
 PostgreSQL 18 are refused.
 
 ## Supported engine
@@ -86,15 +197,18 @@ errors (`src/index.ts`), because a server upgrade can change catalog text withou
 
 A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never
 executed: the driver owns the transaction. Body statements must start with an allowed form
-(`CREATE SCHEMA|TABLE|VIEW|[UNIQUE] INDEX`, `DROP SCHEMA|TABLE|VIEW|INDEX`, `ALTER TABLE`,
-`LOCK TABLE` and the drop-guard forms), never `CONCURRENTLY`, and must not name
+(`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE OR REPLACE FUNCTION`,
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
+and the drop-guard forms), never `CONCURRENTLY`, and must not name
 `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
 generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint, execution and conformance, 79 tests) runs in
-about 14 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
-`UNCUTSQL_POSTGRES=off` skips it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external
+(`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in
+about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
+`tests/external-scope.native.test.ts`, the PGA-02 acceptance, starts its own cluster.
+`UNCUTSQL_POSTGRES=off` skips both with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external
 server; any other value, a malformed URL or an embedded server that cannot start fails the run.
 
 ### Conformance

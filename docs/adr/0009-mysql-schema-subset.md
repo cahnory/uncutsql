@@ -176,6 +176,7 @@ A schema document is a sequence of statements separated by `;`, with an optional
   - `SET DEFAULT`: InnoDB rejects it;
   - `MATCH FULL | PARTIAL | SIMPLE`: InnoDB ignores it, so accepting it would be silent;
   - `FULLTEXT` and `SPATIAL`, `USING BTREE | HASH`, index options (`KEY_BLOCK_SIZE`, `COMMENT`, `VISIBLE`/`INVISIBLE`, `WITH PARSER`, `ENGINE_ATTRIBUTE`) and `[NOT] ENFORCED`.
+    Superseded in part by [ADR 0021](0021-mysql-index-types-and-view-characteristics.md) (PGA-08-11-b): `USING BTREE` is accepted on both servers, and `USING HASH` on MariaDB outside `PRIMARY KEY`.
 
 **Keys in the model.** Every key except `PRIMARY KEY` and `FOREIGN KEY` is an index in MySQL. So every form maps to one `DatabaseIndex`, keyed by its folded name: `UNIQUE` as a column attribute, `UNIQUE …` and `INDEX`/`KEY` in the table, and `CREATE [UNIQUE] INDEX`. Equal declarations therefore give equal models, whichever form they use.
 
@@ -212,12 +213,12 @@ Out:
 - the `BINARY`, `ASCII` and `UNICODE` attributes, `NATIONAL`/`NCHAR`/`NVARCHAR`, `LONG`/`LONG VARCHAR` and `SERIAL`;
 - `bit` and the spatial types.
 
-**CREATE INDEX** (`create-index.html`). `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. The index lives in its table's database and maps to the same `DatabaseIndex` as a table-level definition. Out: `FULLTEXT`, `SPATIAL`, `USING`, index options, and `ALGORITHM`/`LOCK`.
+**CREATE INDEX** (`create-index.html`). `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. The index lives in its table's database and maps to the same `DatabaseIndex` as a table-level definition. Out: `FULLTEXT`, `SPATIAL`, `USING`, index options, and `ALGORITHM`/`LOCK`. Superseded in part by ADR 0021 for `USING`, as above.
 
 **Views: in scope, as the last grammar slice** (`create-view.html`). `CREATE VIEW [db.]name [(column, …)] AS query`.
 
-- The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled.
-- Out: `OR REPLACE`, `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`.
+- The server records `DEFINER` and `SQL SECURITY`. They are server-derived and not modeled. Superseded in part by ADR 0021 Decision 4: a written `SQL SECURITY INVOKER` is modelled; `DEFINER` is not.
+- Out: `OR REPLACE`, `ALGORITHM`, `DEFINER`, `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION`. Superseded in part by ADR 0021 Decision 4: `SQL SECURITY` and the check option are in scope.
 - If the views slice does not fit one session, views move to a follow-up task. No earlier slice depends on them.
 
 **Out of scope, explicitly.**

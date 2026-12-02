@@ -1,12 +1,12 @@
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
-import type { KeyPart } from "../codecs/create-table/types.ts";
-import { indexModel, keyPartColumns, keyPartModel } from "./constraints.ts";
+import type { IndexType, IndexUsing, KeyPart } from "../codecs/create-table/types.ts";
+import { indexModel, keyPartColumns } from "./constraints.ts";
 import { relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
-import { mysqlUsableKeyPart } from "./profile.ts";
-import type { ColumnTerm, UsableKeyPart } from "./profile.ts";
+import { indexTypeOf, mysqlUsableKeyPart } from "./profile.ts";
+import type { ColumnTerm, ModelRules, UsableKeyPart } from "./profile.ts";
 import type { Report } from "./tables.ts";
 
 /*
@@ -24,7 +24,15 @@ export interface DeclaredKey {
   readonly name?: string;
   readonly parts: readonly KeyPart[];
   readonly unique: boolean;
+  readonly using?: IndexUsing;
 }
+
+/**
+ * The terms of the keys that can cover a foreign key: a `HASH` index covers none, since the
+ * server adds its own supporting index next to it (ADR 0021 Decision 2, probe I15).
+ */
+const coveringTerms = (indexes: readonly DatabaseIndex[]): readonly (readonly SchemaValue[])[] =>
+  indexes.filter((index) => indexTypeOf(index) === undefined).map((index) => index.terms);
 
 /** The generated key of a `FOREIGN KEY` of a `CREATE TABLE`, a candidate until survival. */
 export interface GeneratedKey {
@@ -164,13 +172,13 @@ export const tableIndexes = (
   spelling: (column: string) => string,
   usable: UsableKeyPart,
 ): TableKeys => {
-  const terms = new Map(
-    keys.flatMap((key) => (isGenerated(key) ? [] : [[key, key.parts.map(keyPartModel)] as const])),
+  const declared = keys.flatMap((key) =>
+    isGenerated(key) ? [] : [indexModel("", key.unique, key.parts, key.using)],
   );
   const survivors = new Set(
     surviving(
       keys.filter(isGenerated),
-      [...(primaryTerms === undefined ? [] : [primaryTerms]), ...terms.values()],
+      [...(primaryTerms === undefined ? [] : [primaryTerms]), ...coveringTerms(declared)],
       usable,
     ),
   );
@@ -197,7 +205,7 @@ export const tableIndexes = (
     }
     const name = key.name ?? freeName(derivedBase(key.parts, spelling), taken);
     taken.add(foldKey(name));
-    indexes.push(indexModel(name, key.unique, key.parts));
+    indexes.push(indexModel(name, key.unique, key.parts, key.using));
   }
   return { indexes, live };
 };
@@ -217,8 +225,10 @@ export const withIndex = (
 ): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `table ${relationLabel(table.identity)}`;
   const existing = table.indexes ?? [];
-  const index = indexModel(statement.name, statement.unique, statement.keyParts);
-  const remaining = live.filter((key) => !covers(index.terms, key.columns, usable));
+  const index = indexModel(statement.name, statement.unique, statement.keyParts, statement.using);
+  const remaining = live.filter(
+    (key) => !coveringTerms([index]).some((terms) => covers(terms, key.columns, usable)),
+  );
   const used = new Set([
     ...existing.map((item) => item.key),
     ...remaining.map((key) => foldKey(key.name)),
@@ -275,7 +285,7 @@ export const supportIndexes = (
         ? [item.properties["parts"]]
         : [],
     ),
-    ...(table.indexes ?? []).map((index) => index.terms),
+    ...coveringTerms(table.indexes ?? []),
   ];
   const spellings = new Map(table.columns.map((column) => [column.key, column.name]));
   const taken = new Set([primary, ...(table.indexes ?? []).map((index) => foldKey(index.name))]);
@@ -290,6 +300,46 @@ export const supportIndexes = (
       where: null,
     };
   });
+};
+
+/**
+ * Reports the index types a table's indexes use that the profile does not keep, and a `DESC` key
+ * part in an index the server stores as `HASH`, written or chosen by the server: the server drops
+ * the order, so the model would not read back (ADR 0021 Decision 2).
+ */
+export const checkIndexTypes = (
+  table: DatabaseTable,
+  report: Report,
+  rules: Pick<ModelRules, "impliedIndexType" | "indexTypes">,
+): void => {
+  const label = `table ${relationLabel(table.identity)}`;
+  const columns = new Map(table.columns.map((column) => [column.key, column]));
+  for (const index of table.indexes ?? []) {
+    const type = indexTypeOf(index);
+    if (type !== undefined && !rules.indexTypes.includes(type as IndexType)) {
+      report(
+        "UnsupportedIndexType",
+        `Index ${index.name} of ${label}: USING ${type} is not supported`,
+      );
+      continue;
+    }
+    const implied = rules.impliedIndexType(index, (key) => columns.get(key));
+    if (type === "HASH" && index.unique && implied !== "HASH") {
+      // PGA-08-11-b probe: a server that implies HASH turns such a key into a BTREE at the next ALTER TABLE.
+      report(
+        "UnsupportedIndexType",
+        `Index ${index.name} of ${label}: UNIQUE … USING HASH is kept only on a key the server stores as HASH anyway (a TEXT or BLOB part without a prefix, or more than 3072 bytes with declared charsets); the server turns this one into a BTREE at the next ALTER TABLE, so remove USING HASH`,
+      );
+      continue;
+    }
+    const hashed = type === "HASH" || (type === undefined && implied === "HASH");
+    if (hashed && index.terms.some((term) => isRecord(term) && term["order"] === "DESC")) {
+      report(
+        "UnsupportedIndexOrder",
+        `Index ${index.name} of ${label}: the server stores it as USING HASH, which drops DESC; remove DESC`,
+      );
+    }
+  }
 };
 
 /**

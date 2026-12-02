@@ -5,15 +5,16 @@ import type { Codec } from "@uncutsql/codec";
 
 import { encodeTableName, finish, need, outOfScope, reader, take } from "./create-table/clauses.ts";
 import type { RejectedForm } from "./create-table/clauses.ts";
-import { indexForms } from "./create-table/table-elements.ts";
-import type { KeyPart } from "./create-table/types.ts";
+import { indexForms, mysqlIndexTypes } from "./create-table/table-elements.ts";
+import type { MysqlIndexTypes } from "./create-table/table-elements.ts";
+import type { IndexUsing, KeyPart } from "./create-table/types.ts";
 import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
 
 /**
- * `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. The index lives in its table's
- * database and maps to the same model as a table-level index.
+ * `CREATE [UNIQUE] INDEX name [USING …] ON [db.]table (key_part, …) [USING …]`. The index lives
+ * in its table's database and maps to the same model as a table-level index.
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
@@ -23,10 +24,14 @@ export interface CreateIndex {
   readonly name: string;
   readonly table: string;
   readonly unique: boolean;
+  /** `USING BTREE | HASH` as written: `before` is between the name and `ON`. */
+  readonly using?: IndexUsing;
 }
 
 /** The codecs CREATE INDEX is built from. */
 export interface CreateIndexRules {
+  /** The index types of `USING`, MySQL's by default. */
+  readonly indexTypes?: MysqlIndexTypes;
   /** `( key_part [, …] )`, as in CREATE TABLE. */
   readonly keyParts: Codec<readonly KeyPart[]>;
   readonly names: MysqlNames;
@@ -34,16 +39,21 @@ export interface CreateIndexRules {
 }
 
 /**
- * Builds `CREATE [UNIQUE] INDEX name ON [db.]table (key_part, …)`. `FULLTEXT`, `SPATIAL`,
- * `USING`, index options and `ALGORITHM`/`LOCK` are committed errors naming them.
+ * Builds `CREATE [UNIQUE] INDEX name [USING …] ON [db.]table (key_part, …) [USING …]`.
+ * `FULLTEXT`, `SPATIAL`, a refused index type, a second `USING`, other index options and
+ * `ALGORITHM`/`LOCK` are committed errors naming them.
  */
 export const createIndexRule = ({
+  indexTypes = mysqlIndexTypes(),
   keyParts,
   names,
   syntax,
 }: CreateIndexRules): Codec<CreateIndex> => {
   const { decodeTableName, keyword, rejectForms } = syntax;
-  const { rejectedIndexOptions, rejectedIndexType } = indexForms(syntax);
+  const { decodeKeysWithUsing, decodeUsing, encodeUsing, rejectedIndexOptions } = indexForms(
+    syntax,
+    indexTypes,
+  );
   const words = {
     create: keyword("CREATE"),
     index: keyword("INDEX"),
@@ -76,10 +86,10 @@ export const createIndexRule = ({
             return yield* Effect.fail(parseError(cursor, "CREATE INDEX"));
           }
           const name = yield* need(state, names.identifier);
-          yield* rejectForms(state, rejectedIndexType);
+          const before = yield* decodeUsing(state, "before");
           yield* need(state, words.on);
           const { database, name: table } = yield* decodeTableName(names, state);
-          const parts = yield* need(state, keyParts);
+          const { parts, using } = yield* decodeKeysWithUsing(state, keyParts, before);
           yield* rejectForms(state, rejectedTails);
           return finish(state, {
             _tag: "CreateIndex" as const,
@@ -88,6 +98,7 @@ export const createIndexRule = ({
             name,
             table,
             unique,
+            ...(using === undefined ? {} : { using }),
           });
         }),
       encode: (value) =>
@@ -102,8 +113,10 @@ export const createIndexRule = ({
               ? { name: value.table }
               : { database: value.database, name: value.table },
           );
+          const before = yield* encodeUsing(value.using, "before");
           const parts = yield* keyParts.encode(value.keyParts);
-          return `CREATE ${value.unique ? "UNIQUE " : ""}INDEX ${name} ON ${target} ${parts}`;
+          const after = yield* encodeUsing(value.using, "after");
+          return `CREATE ${value.unique ? "UNIQUE " : ""}INDEX ${name}${before} ON ${target} ${parts}${after}`;
         }),
     }),
   );

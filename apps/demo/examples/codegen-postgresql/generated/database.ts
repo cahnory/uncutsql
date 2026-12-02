@@ -7,6 +7,8 @@ export type AccountsId = Brand<number, "[\"column\",null,null,\"public\",\"accou
 
 export type OrdersId = Brand<number, "[\"column\",null,null,\"public\",\"orders\",\"id\"]">;
 
+export type TicketsId = Brand<number, "[\"column\",null,null,\"public\",\"tickets\",\"id\"]">;
+
 export interface AccountsTable {
     "active": Generated<boolean>;
     "created_at": Generated<Date>;
@@ -25,7 +27,14 @@ export interface OrdersTable {
     "total": string;
 }
 
+export interface TicketsTable {
+    "id": Generated<TicketsId>;
+    "reference": Generated<number>;
+    "subject": string;
+}
+
 export interface DB {
     "accounts": AccountsTable;
     "orders": OrdersTable;
+    "tickets": TicketsTable;
 }

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import { externalObjects, functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -214,6 +214,31 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           ]
         : [];
     }
+    case "CreateSequence":
+    case "DropSequence":
+    case "AlterSequence":
+    case "RenameSequence": {
+      const sequence = "sequence" in procedure ? procedure.sequence : procedure.after;
+      return [
+        {
+          code: "UnsupportedSequence",
+          message: `Sequence ${relationLabel(sequence.identity)} cannot be written: the subset has no sequences; remove the sequence`,
+          table: sequence.identity,
+        },
+      ];
+    }
+    case "CreateFunction":
+    case "DropFunction":
+    case "ReplaceFunction": {
+      const fn = "function" in procedure ? procedure.function : procedure.after;
+      return [
+        {
+          code: "UnsupportedFunction",
+          message: `Function ${functionLabel(fn)} cannot be written: the MySQL subset has no functions yet; remove the function`,
+          table: fn.identity,
+        },
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {
@@ -385,7 +410,7 @@ const createTableSyntax = (
   deferred: ReadonlySet<Constraint>,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
-    const base = yield* tableSyntax(table, declared, rules.model.charsets);
+    const base = yield* tableSyntax(table, declared, rules.model.charsets, rules.model.indexTypes);
     const label = relationLabel(table.identity);
     const elements = base.elements as readonly TableElement[];
     const names = constraintNames(table, rules.derivedNames);
@@ -429,7 +454,7 @@ const createTableSyntax = (
     });
     const support = yield* Effect.forEach(
       supportIndexes(table, rules.model.usableKeyPart),
-      (index) => indexSyntax(label, index),
+      (index) => indexSyntax(label, index, rules.model.indexTypes),
     );
     return {
       ...base,
@@ -505,6 +530,12 @@ export const lowerMigrationOf = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
+      // ADR 0024: externals never produce procedures, so the models are checked.
+      ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExternal",
+        message: `${item.label} cannot be written: the MySQL subset has no external objects yet; remove the external declaration`,
+        table: item.identity,
+      })),
       ...reservedNames(rules, after),
       ...foreignKeyDiagnostics(rules, after),
     ];

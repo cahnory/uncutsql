@@ -195,6 +195,9 @@ const isUsable = (
         numericFits(domain, signed && expression["operator"] === "-", value)
       );
     }
+    case "NextValue":
+      // nextval never returns NULL: it fails when the sequence is exhausted (ADR 0022, Decision 7).
+      return true;
     case "SqlValueFunction":
       return nonNullValueFunctions.includes(expression["name"] as string);
     case "FunctionCall":

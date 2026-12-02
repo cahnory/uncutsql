@@ -1,6 +1,6 @@
 import { Effect, Equal } from "effect";
 
-import { CodegenError } from "@uncutsql/core";
+import { CodegenError, tableKey } from "@uncutsql/core";
 import type { ColumnIdentity, SemanticDatabaseSchema } from "@uncutsql/core";
 
 import { createTypeScriptBrandIdentity } from "./brand.ts";
@@ -125,6 +125,7 @@ export const applyTypeScriptBrands = (
         nodes.set(keyOf(column.identity), { column, parents: [], primary: false });
       }
     }
+    const relations = new Set(semantic.relations.map(({ identity }) => tableKey(identity)));
     for (const table of semantic.relations) {
       if (table.status !== "resolved" || table.kind !== "table") {
         continue;
@@ -138,7 +139,11 @@ export const applyTypeScriptBrands = (
         }
       }
       for (const fk of table.foreignKeys) {
-        if (fk.columns.length !== 1) {
+        // A resolved target that is not a relation is an external table: it passes on no brand.
+        if (
+          fk.columns.length !== 1 ||
+          (fk.target.status === "resolved" && !relations.has(tableKey(fk.target.table)))
+        ) {
           continue;
         }
         const identity = { key: fk.columns[0]!, table: table.identity };

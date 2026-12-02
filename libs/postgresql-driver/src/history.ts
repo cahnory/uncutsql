@@ -54,10 +54,12 @@ export const emptySchema: DatabaseSchema = {
 export const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   constraints: [],
+  functions: [],
   identitySequences: [],
   indexes: [],
   relations: [],
   schemas: [{ name: "public" }],
+  sequences: [],
   views: [],
 };
 
@@ -151,9 +153,11 @@ const decodeState = (row: Record<string, unknown>) =>
         if (
           typeof fingerprint !== "object" ||
           fingerprint === null ||
-          Object.keys(emptyFingerprint).some(
-            (key) => !Array.isArray((fingerprint as Record<string, unknown>)[key]),
-          )
+          Object.keys(emptyFingerprint).some((key) => {
+            const entry = (fingerprint as Record<string, unknown>)[key];
+            // Rows written before the `functions` entry lack it, and then report drift in it.
+            return !(Array.isArray(entry) || (key === "functions" && entry === undefined));
+          })
         ) {
           throw new Error("Expected a catalog fingerprint");
         }

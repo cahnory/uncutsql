@@ -1,0 +1,639 @@
+# PostgreSQL adoption records
+
+Detailed records for the [PostgreSQL adoption roadmap](roadmaps/postgresql-adoption.md).
+
+## PGA-01-1 — Corpus harness
+
+The harness lives in [apps/postgresql-corpus](../apps/postgresql-corpus/DEVELOPMENT.md) (method, manifest fields, license policy, form keys). `pnpm corpus:postgresql` writes [the corpus report](postgresql-corpus-report.md); `--check` fails when it is stale, and the package tests run that check.
+
+- Corpus: empty (`corpus/manifest.json` has no entries). Acceptance rate: n/a until entries are added.
+- Native PostgreSQL loading: added by [PGA-01-2](#pga-01-2--native-validity-check).
+
+## PGA-01-2 — Native validity check
+
+`pnpm corpus:postgresql --native` loads each entry into a fresh database on the pinned PostgreSQL 18.7 server (or `UNCUTSQL_POSTGRES_URL`) and records `valid`, `invalid` or `unverified` in the manifest `native` field; see [native mode](../apps/postgresql-corpus/DEVELOPMENT.md#native-mode). `pnpm check` reads only the recorded field.
+
+- Native probe results: none yet (the corpus is empty).
+
+## PGA-01-3 — DDL corpus entries
+
+Ten `ddl` entries from permissive upstream projects: five hand-written applications, two Prisma and three Drizzle migration histories. Sources and gaps (no Django or TypeORM entry) are listed in [corpus sources](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-sources); per-entry results in the [corpus report](postgresql-corpus-report.md).
+
+- Acceptance: 1 of 10 `ddl` schemas accepted unchanged (10.0%, `vercel-ai-chatbot`).
+- Native probe on PostgreSQL 18.7: 9 `valid`; `harbor` `invalid` because a migration alters golang-migrate's own `schema_migrations` table, which no migration creates.
+- Harness fix: data statements, `DO` blocks and transaction control are keyed by their first keyword, and `ALTER COLUMN … TYPE` without the type name, so table, CTE and type names no longer split one form into many keys.
+
+## PGA-01-4 — pg_dump corpus entries and ranked report
+
+Five schema-only `pg_dump` entries, each one file copied byte-for-byte at a pinned revision: two Rails `db/structure.sql` (`danbooru`, `feedbin`), a graphile-migrate dump (`graphile-starter`), the Pagila sample schema (`pagila`) and the Supabase PostgreSQL 17 image dump (`supabase-postgres`). Versions come from the `Dumped from database version` line; Rails strips it, so the two Rails entries are `unspecified`. Sources and gaps are in [corpus sources](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-sources); the ranked tables (ddl, pg_dump, overall, environment forms apart) are in the [corpus report](postgresql-corpus-report.md).
+
+- Acceptance: 0 of 5 `pg_dump` schemas, 1 of 15 overall (6.7%); `ddl` unchanged at 1 of 10.
+- Most blocking `pg_dump` forms: `USING method` on every index (5 schemas, 576 occurrences), `ALTER TABLE … ADD CONSTRAINT` (5), `COMMENT ON` (5), `CREATE EXTENSION` (5), `CREATE SEQUENCE` (4). Every dump also has `SET` and `set_config` environment forms.
+- Native probe on PostgreSQL 18.7: `danbooru`, `feedbin`, `graphile-starter` `valid`; `pagila` (`vector`) and `supabase-postgres` (`supabase_vault` and other Supabase extensions) `unverified`, since the server lacks those extensions.
+- Harness fix: the dialect's plural `(… are not supported)` messages now give form keys (`schema-qualified names`, `quoted type names`, `user-defined types`); they were keyed `CREATE TABLE`. The generic `(other statements are not supported)` still falls back to the leading keywords. psql `\restrict` lines, `SET`, `set_config` and `ALTER TABLE ONLY` needed no change.
+
+## PGA-01-5 — Adoption priorities ADR
+
+[ADR 0019](adr/0019-postgresql-adoption-priorities.md) orders PGA-02 to PGA-10 by the report's blocking forms (PGA-08, 03, 06, 02, 05, 07, 04, 09, 10), names PGA-08's first forms (index access methods, then operator classes), accepts out-of-line constraints, `SET DEFAULT` and `OWNED BY` declarations in schema files (PGA-03), and fixes how milestones record acceptance.
+
+- Corpus acceptance (baseline): ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). History: [corpus acceptance history](../apps/postgresql-corpus/DEVELOPMENT.md#corpus-acceptance-history).
+
+## PGA-08-1 — Index and materialized view model ADR
+
+[ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) adds optional namespaced `options` maps to `DatabaseIndex` and `DatabaseView`, with no lock version change. Other dialects refuse unknown keys by name. In the model, `USING btree` and default operator classes are normalized away. The other five built-in methods (`postgresql:method`) and `INCLUDE` (`postgresql:include`) become index options, and built-in operator classes stay in the term. A materialized view is a view with `postgresql:materialized`. It has no model value for `WITH [NO] DATA`, and indexes on it are out.
+
+- Slices: PGA-08-2, -3, -4, -7, -9 and -10 (files listed in Decision 7). Later planning must add two MySQL/MariaDB second-consumer slices (`mysql:using`, view characteristics) before PGA-08 closes. Indexes on materialized views are an optional third.
+- No coverage change: corpus acceptance stays at the PGA-01 baseline.
+
+## PGA-08-2 — Core index field
+
+`DatabaseIndex` gains the optional `options` map of ADR 0020 Decision 2. `decodeDatabaseSchema` validates it with `properties()`, `IndexChanged` compares `options ?? {}`, and `validateDatabase` and the lock `formatVersion` (2) are unchanged. A SQLite model JSON written before the field decodes and diffs unchanged (`libs/core/tests/diff.test.ts`).
+
+- Refusals: SQLite `indexesFromDatabaseSchema`, MySQL/MariaDB and DuckDB `indexSyntax`, and PostgreSQL `indexSyntax` (every key, until PGA-08-3) refuse a non-empty map with `Index <name> of <table> has option <key>, which <dialect> cannot write`. `fromDatabaseSchema`, `planMigration` and PostgreSQL's canonical form all reach these writers; each dialect's `tests/index-options.test.ts` covers both paths. The round-trip checks of MySQL, DuckDB and PostgreSQL `fromDatabaseSchema` treat `options: {}` as absent.
+- No coverage change: PostgreSQL parsing is unchanged, so corpus acceptance stays at the PGA-01 baseline.
+
+## PGA-08-3 — Index access methods
+
+`CREATE INDEX … USING method` parses for the six built-in methods. A non-btree method is the `postgresql:method` index option. `USING btree` and no `USING` give the same model, and the driver introspects `pg_am.amname` the same way. Other methods (`hnsw`, quoted `"GIN"`) fail with `(index access method <name> is not supported)`. See [ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
+
+- `pg_am` with `amtype = 'i'` holds exactly `brin`, `btree`, `gin`, `gist`, `hash` and `spgist`.
+- `pg_get_indexdef` writes `USING btree` for an index created without `USING`.
+- `USING GIN` folds to `gin`. `USING "GIN"`, `USING hnsw` (no such method without the extension) and `USING heap` (a table method) are rejected.
+- `pg_indexam_has_property` capabilities:
+
+  | Method | `can_unique` | `can_multi_col` | `can_order` | `can_include` |
+  | ------ | ------------ | --------------- | ----------- | ------------- |
+  | btree  | yes          | yes             | yes         | yes           |
+  | hash   | no           | no              | no          | no            |
+  | gin    | no           | yes             | no          | no            |
+  | gist   | no           | yes             | no          | yes           |
+  | spgist | no           | no              | no          | yes           |
+  | brin   | no           | yes             | no          | no            |
+
+  This corrects ADR 0020's hypothesis: `spgist`, not only `hash`, is single-column. An explicit `ASC` is refused too (`brin (a ASC)`), so the `UnsupportedIndexMethodOption` diagnostic reads the written ordering, not the model.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `USING method` before: rank 1, 10 schemas, 605 occurrences. After: gone. The 557 `btree`, 74 `gin` and 3 `gist` uses parse.
+- Newly exposed forms (overall table): `operator class` (5 schemas, 46), `regconfig` (1, 21, `to_tsvector('…'::regconfig, …)` in gin terms), `index access method hnsw` (1, 1), `ANY, ALL and SOME` (1, 3), `bit` (1, 1), and `CREATE INDEX` (1, 2: `WITH (fastupdate=off)` and a `::bpchar` cast, which the classifier keys by keyword). `INCLUDE` grows to 2 schemas and 4 occurrences, `operator ->` to 2 and 3. `model: UndeclaredTable` grows from 5 schemas (252) to 9 (366), because pg_dump indexes now parse and then reference tables that earlier rejected statements left undeclared.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5). Every schema that used `USING` is still blocked by other forms.
+
+## PGA-08-4 — Operator classes
+
+Index terms accept a built-in operator class after `COLLATE`, optionally qualified by `pg_catalog`. The model omits a class PostgreSQL would pick anyway, and the driver reads the class from `pg_index.indclass` only when `pg_get_indexdef` writes it. Extension classes, other schemas and parameters fail with `(operator class <name> is not supported)` or `(an operator class with parameters is not supported)`. See [ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) Decision 3 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`):
+
+- `pg_opclass` has 177 classes for the six built-in methods, all in `pg_catalog` (brin 72, btree 44, gin 4, gist 9, hash 41, spgist 7). The dialect's table equals it.
+- Column rule confirmed: for every supported type (and arrays) under every method, `pg_get_indexdef` omits exactly the class PostgreSQL picks without one. `character varying` picks the `text` class; arrays pick `array_ops`; `json` has no btree or hash default.
+- Expression rule refuted as stated: a default class is not only accepted on types where it is also the default. `bpchar_ops` (btree, hash) and `bpchar_minmax_ops` (brin) are accepted on `text` and `character varying` expressions, and `oid_ops` and `oid_minmax_ops` on `integer` ones, and are then written. These form `ambiguousDefaults`, kept on expression terms. Every other default class is omitted on an expression of any supported type, as on a column. Outside the supported types, `pg_cast` shows more sources (for example `oid` → `int4_ops`, ranges, enums, records); such an expression shows as drift.
+- `pg_catalog.text_pattern_ops` is written unqualified. `public.text_ops`, `text_ops` under `gin`, `text_ops` on a `uuid` column and `text_pattern_ops(siglen = 8)` are refused. BRIN `*_bloom_ops` and `*_minmax_multi_ops` take parameters, which stay out of scope.
+- `enum_ops` is a built-in `pg_catalog` class (`anyenum`), not a user one as ADR 0020 assumed. It parses; the enum column it indexes stays blocked by PGA-04.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `operator class` before: overall rank 10, 5 schemas, 46 occurrences. After: `uuid_ops`, `text_ops`, `jsonb_path_ops`, `text_pattern_ops` and `timestamp_ops` parse. Still blocking: `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17) and `operator class gin_trgm_ops` (DDL, 1 schema, 2), both from the `pg_trgm` extension (PGA-05). `vector_cosine_ops` stays behind `index access method hnsw`.
+- Rejected statements fall by 27 (danbooru 7, dittofeed 8, hatchet 1, temporal-visibility 11). `model: UndeclaredTable` grows from 9 schemas (366) to 10 (384), as indexes now parse and reference tables left undeclared.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-5 — Parenthesized joins and compound operands
+
+View queries accept `( join )` as a FROM item at any depth and parenthesized compound operands, with or without their own `ORDER BY`/`LIMIT`/`OFFSET`. Parentheses that restate left association or set-operator precedence keep no AST node, so `pg_get_viewdef` output (`FROM ((a JOIN b ON ((…))) JOIN c ON ((…)))`) and the plain text give the same model; the encoder writes parentheses only for a right-nested join, a compound against precedence, or an operand with its own clauses. A whole parenthesized query merges its clauses with the outer ones, each at most once, as PostgreSQL does. Derived tables, `LATERAL`, table functions and an alias on a parenthesized join stay rejected by name. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10a, which also records the AST change).
+
+Native checks on PostgreSQL 18.7: `valid/views-parenthesized.sql` is accepted and its formatted form gives equal `pg_get_viewdef` snapshots; `invalid/view-duplicate-limit.sql` and `invalid/view-parenthesized-table.sql` are rejected by both.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `parenthesized join` (pg_dump, 1 schema, 6) and `parenthesized compound operand` (1 schema, 2) are gone. Rejected statements fall by 7 (pagila 6, danbooru 1). One pagila view now stops at `ANY, ALL and SOME` (3 → 4 occurrences).
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-6 — Subqueries
+
+Expressions read scalar subqueries `(query)`, `[NOT] EXISTS (query)`, `ARRAY(query)` and `expr [NOT] IN (query)`, correlated or not, at any depth. The subquery members read the grammar's query through one `lazy` reference tied in `postgresqlGrammar()`; the grammar test still finds no codec built and no operand requested during round trips. View models qualify FROM tables inside subqueries, and `viewReferences` finds them, so view drops and creates follow tables read only in subqueries. CHECK, DEFAULT, generated columns and index expressions and predicates reject subqueries with a committed parse error `(PostgreSQL does not allow subqueries in <position>)` at the query. `ANY`/`ALL`/`SOME`, derived tables and `LATERAL` keep their messages inside subqueries. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10b, with the AST and rule changes).
+
+Native checks on PostgreSQL 18.7: `valid/views-subqueries.sql` (pg_get_viewdef layout and plain text) is accepted, and its formatted form gives equal `pg_get_viewdef` snapshots. The corpus migrations from and to an empty database pass for it. The `invalid/subquery-{check,table-check,default,generated,index-expression,index-predicate}.sql` fixtures are rejected by PostgreSQL and by the parser. The `migrations/subquery-views` pair changes a column type of a table read only in a `NOT IN` subquery: it drops and recreates that view and the view reading it from a scalar subquery, and the rows survive.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `subquery` (pg_dump, 1 schema, 1) is gone; that statement now stops at aggregate `FILTER` (1 schema, 1). Rejected statement counts are unchanged.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-7 — INCLUDE
+
+`CREATE INDEX … INCLUDE (column, …)` is accepted with plain columns, stored in written order as `postgresql:include` in the index options map, renamed with its columns, and introspected from `pg_index.indkey` after `indnkeyatts`. A change of the list drops and creates the index. See [ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) Decision 4 and the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 9c).
+
+Native probes on PostgreSQL 18.7 (`libs/postgresql/tests/native.test.ts`, `libs/postgresql-driver/tests/native.test.ts`):
+
+- `pg_indexam_has_property(…, 'can_include')` is true for btree, gist and spgist and false for brin, gin and hash, confirming the ADR hypothesis. PostgreSQL rejects `INCLUDE` on the other three with `does not support included columns`, which the model reports first.
+- `valid/index-include.sql` (btree, partial, gist on an expression, spgist, a quoted column) is accepted, and its formatted form and its JSON-restored model give equal catalogs.
+- The `migrations/index-include` pair renames an included column (the index is kept) and extends another index's list (drop and create); up, data and down pass.
+- Driver drift: live and declared models are equal, including order; a reordered, shortened or removed list is `IndexChanged`. `INCLUDE` followed by `WITH (…)` is still refused by name.
+
+Corpus (`pnpm corpus:postgresql`):
+
+- `INCLUDE` (ddl 1 schema, 3; pg_dump 1 schema, 1) is gone and no new form replaces it: rejected statements fall from 351 to 348 (hatchet) and 193 to 192 (feedbin).
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+## PGA-08-8 — JSON operators -> and ->>
+
+`->` and `->>` are binary operators at PostgreSQL's other-operator level, with `||`, left associative, wherever an expression is read: index terms, CHECK, DEFAULT and view queries. The other JSON and jsonb operators (`@>`, `?`, `#>`, `#>>`, `<@`, `?|`, `?&`) stay rejected with their current message, as ADR 0019 Decision 2 requires until the report shows them blocking. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10c).
+
+Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
+
+- `operator ->` and `operator ->>` are gone from the blocking forms. Behind them, `tsvector` (ddl 1 schema, 1 occurrence) is newly exposed.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+Native: `valid/json-operators.sql` (a CHECK with `->>` and an expression index on `((payload ->> 'kind'))`) passes the native oracle and the formatting fidelity tests.
+
+## PGA-08-9 — Materialized views: syntax and model
+
+`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS query [WITH [NO] DATA]` parses, formats and models as a `DatabaseView` with `options: { "postgresql:materialized": true }` (ADR 0020 Decision 6). Core's `DatabaseView` gains the optional `options` map; SQLite, MySQL, MariaDB and DuckDB refuse any view option by name. `USING`, `WITH (…)`, `TABLESPACE` and indexes on materialized views stay rejected by name. PostgreSQL lowering and canonicalization refuse materialized views until PGA-08-10. See the [maintainer note](../libs/postgresql/DEVELOPMENT.md) (item 10d).
+
+Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
+
+- `MATERIALIZED VIEW` is gone from the blocking forms. `pagila`'s `CREATE UNIQUE INDEX rental_category ON public.rental_by_category …` now reports `model: UnsupportedMaterializedViewIndex` instead of `UndeclaredTable`, as the ADR expects.
+- Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
+
+Native (PostgreSQL 18.7): `valid/views-materialized.sql` (`WITH NO DATA`, `WITH DATA`, `IF NOT EXISTS`, column lists, plain and materialized views reading each other) passes the native oracle and the formatting fidelity test. A catalog snapshot test tells a materialized view from a plain one and compares its `pg_get_viewdef`. The `USING heap`, `WITH (fillfactor = 70)` and `TABLESPACE pg_default` out-of-scope fixtures are accepted by PostgreSQL; `WITH CHECK OPTION` on a materialized view and `CREATE VIEW IF NOT EXISTS` are rejected by it. The native migration corpus and the driver's live-model tests skip the fixture until PGA-08-10.
+
+## PGA-08-10 — Materialized views: migrations and drift
+
+Migrations create (`WITH DATA`, by omitting the clause), drop and recreate materialized views in the view dependency graph, with a `MaterializedViewComputed` warning on each create (ADR 0020 Decision 6). A query change or a switch between plain and materialized is a drop and a create; readers of a recreated view, or of a changed table, are dropped first and created after it. The driver introspects relkind `m` as a view with `postgresql:materialized`, refuses an index on one by name, and accepts the `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW` leading keywords (a script format break, recorded in the [package DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#migration-script-format)). `REFRESH` stays the user's job.
+
+Corpus (`pnpm corpus:postgresql`): the report is unchanged; acceptance stays at 1 of 15. `pagila` stays blocked by its index on a materialized view.
+
+Native (PostgreSQL 18.7):
+
+- `valid/views-materialized.sql` now runs in the native migration corpus (empty → schema → empty), the driver executor conformance, and the live canonical model and fingerprint tests.
+- Pair case `migrations/materialized-views`: a query change with a dependent plain view, a dropped materialized view, a plain view turned materialized and a new one apply in one transaction over seeded rows; `check.sql` reads the populated views; the down script restores the original catalog.
+- Driver drift: after apply, the live model equals the declared one and a second apply finds no drift. Recreating the view with another query is reported by the catalog fingerprint (`views`); replacing it with a plain view is structural drift.
+
+## PGA-08-11-a — MySQL index types and view characteristics ADR
+
+[ADR 0021](adr/0021-mysql-index-types-and-view-characteristics.md) supplies the second consumers that ADR 0020 requires, using native probes on MySQL 8.4.13 and MariaDB 12.3.4 (results in the ADR).
+
+- Indexes: `USING BTREE` is accepted with no model value. MySQL rejects `USING HASH` because InnoDB drops it (note 3502). MariaDB keeps it and models it as `mysql:using: "HASH"`, introspected from `STATISTICS.INDEX_TYPE`. It is refused on a primary key and with `DESC`, and a change drops and recreates the index.
+- Views: `SQL SECURITY INVOKER` becomes `mysql:sqlSecurity`, and `WITH [CASCADED | LOCAL] CHECK OPTION` becomes `mysql:checkOption`. Defaults are omitted, and both are introspected from `information_schema.VIEWS`. A change drops and recreates the view. `ALGORITHM` and `DEFINER` stay rejected. This supersedes ADR 0009's "server-derived and not modeled" for `SQL SECURITY`.
+- Slices: index types and view characteristics, which are independent of each other. PGA-08 can close once both are done.
+- No coverage change: corpus acceptance stays at 1 of 15.
+
+## PGA-08-11-b — MySQL and MariaDB index types
+
+The index slice of [ADR 0021](adr/0021-mysql-index-types-and-view-characteristics.md) (Decisions 1 to 3). It makes MariaDB the second consumer of `DatabaseIndex.options`.
+
+- Syntax: `USING BTREE | HASH` before or after the key parts of `PRIMARY KEY`, `UNIQUE`, `INDEX`/`KEY` and `CREATE INDEX`. It is kept in the AST (`using: { type, position }`) and formats back where it was written. A second `USING`, `USING RTREE`, a quoted type and `PRIMARY KEY … USING HASH` are refused by name. MySQL also refuses `USING HASH` with `USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)`.
+- Model: `BTREE` has no value. On MariaDB, `HASH` is `mysql:using: "HASH"`, written back after the key parts. MySQL's writer keeps the PGA-08-2 refusal. `DESC` in a key stored as HASH is `UnsupportedIndexOrder`. A HASH index does not cover a foreign key.
+- Migration: a type change is a drop and add in the table's `ALTER TABLE`. A rename-only change stays `RENAME INDEX`, which keeps the type.
+- Driver: `STATISTICS.INDEX_TYPE` `HASH` is `mysql:using` on MariaDB. A HASH primary key is refused by name.
+- Native tests on MySQL 8.4.13 and MariaDB 12.3.4: the `index-types.sql` fixtures of both packages are introspected without drift and migrate through the executor. A MariaDB migration sequence (add HASH, rename, unrelated `ADD COLUMN`, remove HASH) shows no drift after each step.
+
+Probes (MariaDB 12.3.4, `INDEX_TYPE` of a `UNIQUE` key declared without `USING`). They confirm the long-unique hypothesis of ADR 0021 Decision 2, with a limit of 3072 bytes inclusive:
+
+| Key                                                 | Type         |
+| --------------------------------------------------- | ------------ |
+| `varchar(768)` utf8mb4 / `varchar(769)`             | BTREE / HASH |
+| `varchar(1024)` utf8mb3 / `varchar(1025)`           | BTREE / HASH |
+| `varchar(3072)` latin1 / `varchar(3073)`            | BTREE / HASH |
+| `varbinary(3072)` / `varbinary(3073)`               | BTREE / HASH |
+| `(int, varchar(767))` / `(int, varchar(768))`       | BTREE / HASH |
+| `(bigint, varchar(766))` / `(bigint, varchar(767))` | BTREE / HASH |
+| `text` prefix 768 / prefix 769 (utf8mb4)            | BTREE / HASH |
+| `blob`, `tinytext` without prefix                   | HASH         |
+| four `char(255)` + `char(3)` / `char(4)` utf8mb4    | BTREE / HASH |
+
+Narrowing of ADR 0021 Decision 2: on MariaDB, a written short `UNIQUE … USING HASH` (on `int`, or (`int`, `int`)) becomes a BTREE at the next `ALTER TABLE` of its table. This was probed with `ADD COLUMN`, `ADD INDEX`, `RENAME INDEX`, `COMMENT`, `ENGINE=InnoDB` and `ALTER COLUMN … SET DEFAULT`. CREATE INDEX does it too, so in a single CREATE TABLE plus CREATE INDEX file, the earlier short HASH key is already BTREE. Non-unique HASH keys and server-chosen HASH keys keep their type. `toDatabaseSchema` therefore reports `UnsupportedIndexType` for a `UNIQUE … USING HASH` that the long-unique rule does not imply. The byte count needs declared charsets, so a `varchar` key without one is refused. ADR 0021 has a revision note.
+
+Not covered: a non-unique key longer than 3072 bytes is cut to a prefix by MariaDB (note 1071, observed on `KEY k (varchar(1000)) USING HASH`, which reads back as `(a(768))`). This applies to BTREE keys too, and is outside this slice.
+
+Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
+
+## PGA-08-11-c — MySQL and MariaDB view characteristics
+
+The view slice of [ADR 0021](adr/0021-mysql-index-types-and-view-characteristics.md) (Decisions 4 and 5). It makes MySQL and MariaDB the second consumer of `DatabaseView.options`. With PGA-08-11-b, ADR 0020's second-consumer requirement is met.
+
+- Syntax: `CREATE SQL SECURITY {DEFINER | INVOKER} VIEW` and `… WITH [CASCADED | LOCAL] CHECK OPTION`, kept in the AST as written (`security`, `checkOption: { level? }`) and formatted to a fixed point. `OR REPLACE`, `ALGORITHM` and `DEFINER` stay refused by name.
+- Model: `mysql:sqlSecurity: "INVOKER"` and `mysql:checkOption: "CASCADED" | "LOCAL"`, defaults omitted. `fromDatabaseSchema` writes `SQL SECURITY INVOKER` and always the level. Other keys (for example `postgresql:materialized`) and other values are refused by name. MariaDB uses the shared code.
+- Migration: a characteristics-only change is a `ReplaceView`: `DROP VIEW` of the view and its readers, then `CREATE VIEW` in dependency order (pair case `view-characteristics`).
+- Driver: `information_schema.VIEWS.SECURITY_TYPE` and `CHECK_OPTION`, read by a new `views` inspection statement. The migration script check accepts `CREATE SQL SECURITY … VIEW`.
+- Native tests on MySQL 8.4.13 and MariaDB 12.3.4: the `view-characteristics.sql` fixture parses, formats and restores to equal catalogs (the snapshot now compares `SECURITY_TYPE` and `CHECK_OPTION`), and the live model equals the parsed one on both drivers. The migration pair case runs on both servers. A driver sequence (plain, `INVOKER` + `LOCAL`, `DEFINER` + bare check option) shows no drift after each step, and an out-of-band `ALTER VIEW` that resets the characteristics is reported as drift.
+
+Corpus acceptance stays at 1 of 15: no PostgreSQL form changes.
+
+## PGA-08-11-d — ANY, SOME and ALL comparisons
+
+`expr op ANY | SOME | ALL (…)` with `=`, `<>` (and `!=`), `<`, `<=`, `>` and `>=`.
+
+- AST: `QuantifiedComparison` (`expression`, `operator`, `quantifier`, `array`: any expression) and `QuantifiedSubquery` (`query` instead of `array`). The quantifier is kept as written: `SOME` is not normalized to `ANY`, so formatting is a fixed point (PostgreSQL itself prints `ANY`). The model stores expressions as source text, so the model is unchanged and has no `SOME`/`ANY` question; index predicates still compare by presence.
+- `(` followed by `SELECT`, `VALUES`, `WITH` or `TABLE` reads a query, otherwise an array expression (`ANY ((SELECT …))` is an array expression holding a scalar subquery). The form binds at the comparison level and ends with a token, so it may be followed by another operator; the encoder parenthesizes a quantified left operand (`(a = ANY (b)) = c`).
+- `QuantifiedSubquery` is a subquery node: accepted in view queries, rejected in CHECK, DEFAULT, generated columns and index expressions and predicates, naming the position.
+- Still rejected by name: `ANY`, `ALL` and `SOME` after other operators (`LIKE`, `ILIKE`, `+`, regular expressions) and without an operator.
+- Native: an index predicate `status = ANY (ARRAY[20, 30])` and views using `= ANY (ARRAY[…])`, `= SOME (SELECT …)` and `<> ALL (SELECT …)` apply on PostgreSQL and show no drift (`libs/postgresql-driver/tests/native.test.ts`).
+
+Corpus acceptance stays at 1 of 15 (6.7%): danbooru no longer reports `ANY, ALL and SOME` (the form left both rankings) but is blocked by other forms.
+
+## PGA-08-11-e — View WITH queries
+
+`WITH name [(column [, …])] AS (query) [, …]` before a view query (`CREATE VIEW`, `CREATE MATERIALIZED VIEW`).
+
+- AST: `Query.with` is a list of `CommonTableExpression` (`name`, `columns?`, `query`). The structure is kept as written, so formatting is a fixed point.
+- Subqueries in view expressions and parenthesized operands accept a `WITH` prefix too, as PostgreSQL does (same query codec). A `WITH` before a parenthesized query that has its own `WITH` is rejected, as in PostgreSQL.
+- Scope: a CTE sees the CTEs before it, not itself; the query holding the `WITH` (and its subqueries) sees them all. A schema-less `FROM` reference to a CTE name stays unqualified in the model and is not a view dependency, so a CTE shadows a table of that name; a schema-qualified reference is always the table. Tables read in CTE bodies are dependencies.
+- Rejected by name: `WITH RECURSIVE`, `MATERIALIZED` and `NOT MATERIALIZED`, `SEARCH`, `CYCLE`, data-modifying bodies (`INSERT`, `UPDATE`, `DELETE`, `MERGE`), duplicate CTE names, and a column list longer than the CTE's known columns (fewer names rename the first columns, as in PostgreSQL).
+- The report's `WITH` row (harbor, hoppscotch, umami) counts top-level `WITH … UPDATE | DELETE` statements. They are data operations, out of scope, and still rejected.
+- Native: views and a materialized view with CTEs apply with no drift, and a migration that changes a CTE query drops and recreates the view (`libs/postgresql-driver/tests/native.test.ts`). The live diff does not compare view queries; the fingerprint does.
+
+Corpus acceptance stays at 1 of 15 (6.7%); `docs/postgresql-corpus-report.md` is unchanged.
+
+## PGA-08-12 — Regular expression and JSON containment operators
+
+`~`, `~*`, `!~`, `!~*`, `@>`, `?` and `#>` are binary operators at the other-operator level, with `||`, `->` and `->>`: left associative, kept opaque in the model, accepted wherever an expression is read (CHECK, DEFAULT, index terms, view queries). `#>>`, `<@`, `?|`, `?&`, `@?`, `@@`, `#-` and a prefix `~` stay rejected with `operator X is not supported`. The lexer already scanned `?` as an operator character with maximal munch, so only `binaryPrecedence` changed.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+The report did not change: no corpus schema was blocked by these operators.
+
+Native: `valid/regex-operators.sql` (CHECK, DEFAULT, expression indexes and a view using each operator) passes the native oracle and the formatting and model fidelity tests. The migration pair `operator-changes` changes `~` to `~*` in a CHECK and `@>` to `?` in a view, and applies and reverts on PostgreSQL.
+
+## PGA-08 — Expression, index and view coverage (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Blockers left in the [report](postgresql-corpus-report.md):
+
+- `operator class gin_trgm_ops` (ddl, 1 schema, 2 occurrences) and `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17): extension operator classes, owner PGA-05 ([ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) Decision 3).
+- `index access method hnsw` (pg_dump, 1 schema, 1): extension access method, owner PGA-05 (ADR 0020 Decision 2).
+- `CREATE INDEX` (pg_dump, 1 schema, 2): includes storage parameters such as `WITH (fastupdate=off)` in danbooru, excluded by ADR 0020 Decision 5.
+- `model: UnsupportedMaterializedViewIndex` (pg_dump, 1 schema, 1): index on a materialized view, left rejected by ADR 0020 Decision 7.
+
+The report's `WITH` row (ddl, 3 schemas, 11 occurrences) counts top-level `WITH … UPDATE | DELETE` statements in harbor, hoppscotch and umami. They are data operations, out of scope.
+
+The regular expression operators and the JSON operators `@>`, `?` and `#>`, which were not in the report, are accepted by [PGA-08-12](#pga-08-12--regular-expression-and-json-containment-operators).
+
+Covered by the slice records above: `ANY`, `SOME` and `ALL` (PGA-08-11-d), view `WITH` (PGA-08-11-e), subqueries, parenthesized joins, `->` and `->>`, access methods, built-in operator classes, `INCLUDE`, materialized views, and the MySQL and MariaDB consumers of the index and view maps (PGA-08-11-b and -c).
+
+## PGA-03-1 — Out-of-line constraints
+
+`ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` ([ADR 0019](adr/0019-postgresql-adoption-priorities.md) Decision 3), with the table constraints `CREATE TABLE` accepts (`PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK`).
+
+- Syntax: `AlterTable { only?, schema?, table, action: { _tag: "AddConstraint", constraint } }`, kept as written (`ONLY`, qualification, `CONSTRAINT` name), so formatting is a fixed point. Statement dispatch reads `ALTER TABLE` next to `CREATE <key>` (`ALTER_TABLE` member); any other `ALTER` still gets the generic `(other statements are not supported)` message.
+- Rejected by name, as committed errors: `ADD COLUMN` and implicit columns, `ADD EXCLUDE`, every other action (`DROP …`, `RENAME …`, `ALTER COLUMN …`, `SET …`, `ATTACH PARTITION`, `ENABLE ROW LEVEL SECURITY`, `OWNER TO`), `IF EXISTS`, `table *`, a second action, `USING INDEX` and `NOT VALID`. A rejected action is named with the key the corpus classifier gives it (`ALTER TABLE … ALTER COLUMN … SET DEFAULT`), so the report keys of the still-rejected forms did not change; `IF EXISTS` and `*` are named only before an otherwise accepted action.
+- Model: `toDatabaseSchema` appends the constraint, in document order, to the target table's constraints, so the model equals the inline form written last in the element list. `fromDatabaseSchema` still writes inline constraints; migrations, diff and driver are unchanged.
+- Diagnostics: `UndeclaredTable` (no earlier `CREATE TABLE`), `AlterTableTargetNotTable` (a view or an index), `DuplicateConstraintName` (name already on the table, from a table or column constraint or an earlier `ALTER TABLE`; never an override) and `NameTooLong`. Foreign-key cycles between two tables map, since only the out-of-line form can write them.
+- Native probe (PostgreSQL 18.7): `ALTER TABLE ONLY t ADD …` and `ALTER TABLE t ADD …` give equal catalog snapshots on a plain table for primary key, unique, check and foreign key, confirming the ADR 0019 hypothesis (`libs/postgresql/tests/native.test.ts`). The fixture `alter-table-constraints.sql` passes the acceptance oracle, formatting fidelity and model fidelity.
+- Language service: the `REFERENCES` target table and columns of an out-of-line foreign key are references; `ALTER TABLE` is not in the Outline.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+`ALTER TABLE … ADD CONSTRAINT` (10 schemas, 420 occurrences) and `ALTER TABLE … ADD UNIQUE` (1, 2) left the report, but no schema becomes accepted. Newly exposed blocking forms:
+
+- `model: UndeclaredTable` (ddl 6 schemas, 277 → 348 occurrences; pg_dump 4, 109 → 187): the `ALTER TABLE` now parses, but its table's `CREATE TABLE` is rejected for another reason (`serial`, enums, `CREATE TYPE`, …).
+- `model: DuplicateConstraintName` (ddl, 1 schema, 1): hoppscotch drops a constraint with a rejected `DROP CONSTRAINT` and adds it again.
+
+Still blocking, owned by the rest of PGA-03: `ALTER TABLE … ALTER COLUMN … SET DEFAULT` (ddl 1 schema, 42; pg_dump 3, 99) and `ALTER SEQUENCE … OWNED BY` (pg_dump 3, 99).
+
+## PGA-03-2 — Out-of-line defaults
+
+`ALTER TABLE [ONLY] [schema.]table ALTER [COLUMN] column SET DEFAULT expression` ([ADR 0019](adr/0019-postgresql-adoption-priorities.md) Decision 3).
+
+- Syntax: action `SetDefault { column, expression, columnKeyword? }`, kept as written (the `COLUMN` word, `ONLY`), so formatting is a fixed point. The expression is the full `a_expr`, not the `b_expr` of an inline `DEFAULT`; subqueries are rejected as `DEFAULT expressions`. Every other `ALTER COLUMN` action stays rejected with the same corpus keys.
+- Model: `toDatabaseSchema` appends a `Default` constraint to the column, in document order, so the model equals the inline form. Diagnostics: `UndeclaredTable`, `AlterTableTargetNotTable`, `UndeclaredColumn`, `DuplicateDefault` (a second default is never an override) and `InvalidColumnDefault` (identity or generated column; PostgreSQL rejects both, confirmed by the `rejected/invalid/alter-default-*.sql` fixtures). `fromDatabaseSchema` writes the inline form and parenthesizes an `a_expr`-only default.
+- Fixture `valid/alter-table-defaults.sql` passes the acceptance oracle and the formatting and model fidelity checks. The two invalid fixtures parse and are rejected by the model, so conformance accepts either rejection.
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+`ALTER TABLE … ALTER COLUMN … SET DEFAULT` left the report. The `nextval('s'::regclass)` defaults it carried now block as `regclass` (pg_dump 4 schemas, 167 occurrences) and `model: UndeclaredTable` grows (ddl 348 → 364). `ALTER SEQUENCE … OWNED BY` remains.
+
+## PGA-03-3 — Sequences model ADR
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) decides how PGA-03 adds sequences. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Core: optional `DatabaseSchema.sequences` with a dialect-normalized `definition` (type, start, increment, bounds, cache, cycle, defaults omitted) and a typed `owner`. Diff changes: added, removed, changed and renamed. A rename is detected only through the owner. SQLite, MySQL, MariaDB and DuckDB refuse sequences by name. DuckDB and MariaDB are named as possible second consumers, not planned.
+- Syntax: `CREATE SEQUENCE [IF NOT EXISTS]` with its options and `OWNED BY`. `TEMP`, `UNLOGGED`, `SEQUENCE NAME` and `RESTART` stay rejected. In `ALTER SEQUENCE`, only `OWNED BY table.column` is accepted, folded in document order through a dispatch next to `ALTER TABLE`.
+- `serial` types expand to the pg_dump model: an owned `<table>_<column>_seq` sequence, `NOT NULL` and a `nextval` default. The spelling is kept only in the AST. A derived-name collision is a diagnostic, not a counter.
+- `nextval('name')` and `nextval('name'::regclass)` give one model value, and `regclass` is accepted only there. Two forms accepted today become diagnostics (breaking): an undeclared sequence (`UndeclaredSequence`), and `currval`, `setval` or `lastval` in schema expressions.
+- Migrations: four new phases. `serial`↔identity switches lower in one migration and warn that numbering restarts. Dropping a sequence warns about the lost value. Three new script keywords.
+- Driver: sequences from `pg_sequence`, owners from `pg_depend` `deptype 'a'` (identity `'i'` stays in identity columns), and `nextval` defaults from the `pg_attrdef` dependency.
+- Codegen: a `nextval` default is a usable default, so `serial` columns are optional on insert in Kysely and Effect SQL.
+- Slices: PGA-03-4 core, -5 syntax and model, -6 `OWNED BY` folding, -7 migrations, -8 driver and drift, -9 semantic and codegen.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-03-4 — Core sequences
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 1: `DatabaseSchema.sequences`, `DuplicateSequence`, `UndeclaredNamespace` and `UndeclaredSequenceOwner`, the four sequence changes and procedures. Maintainer notes are in [`libs/core/DEVELOPMENT.md`](../libs/core/DEVELOPMENT.md#sequences).
+
+- Table and column renames exist only after `resolveMigrationDecisions`, so `diffDatabases` compares owners without them and `resolveMigrationDecisions` recomputes the sequence changes with the decided renames.
+- Refusals: SQLite, MySQL, MariaDB and DuckDB refuse sequences by name in `fromDatabaseSchema` and in lowering (`UnsupportedSequence`). PostgreSQL does the same until PGA-03-5-a (model) and PGA-03-7 (lowering).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-03-5-a — CREATE SEQUENCE and nextval defaults
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2 without `ALTER SEQUENCE`, and Decision 4. Maintainer notes are in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9b).
+
+- `CREATE SEQUENCE` parses, formats as a fixed point and maps to `DatabaseSequence`. Its parameters equal identity parameters through one shared normalization (`canonicalSequenceValues`).
+- `nextval('s')`, `'s'::regclass` and `CAST('s' AS regclass)` give one `NextValue` default. `regclass` is accepted only as the cast of a string literal.
+- Breaking: an undeclared sequence in `nextval`, and `currval`, `lastval` and `setval`, become diagnostics (README and `DEVELOPMENT.md` of the package).
+- `fromDatabaseSchema` writes unowned sequences and `nextval` defaults. An owned sequence is refused by name until `ALTER SEQUENCE … OWNED BY` (PGA-03-6), which is also where `DuplicateSequenceOwner` becomes reachable: a `CREATE SEQUENCE` has one `OWNED BY` and PostgreSQL allows several sequences on one column.
+- Valid fixtures with sequences are excluded from the native migration tests until PGA-03-7 lowers sequences. The catalog snapshot compares sequences and their owners; a native test checks that the P6 `nextval` spellings give equal catalogs.
+- Native probes: the new fixtures were accepted or rejected by PostgreSQL 18.7 as classified (valid, `rejected/invalid`, `rejected/out-of-scope`).
+
+Corpus acceptance stays 1 of 15 (6.7%); `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `CREATE SEQUENCE` is no longer a blocking form of the DDL corpus and `regclass` no longer blocks any pg_dump schema; `ALTER SEQUENCE … OWNED BY` (PGA-03-6) and `serial` (PGA-03-5-b) still do.
+
+## PGA-03-5-b — serial types
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 3. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9c).
+
+- `smallserial`/`serial2`, `serial`/`serial4` and `bigserial`/`serial8` parse as a `CREATE TABLE` column type and format as written. Elsewhere they are rejected by name.
+- The model is the pg_dump form: integer type, `NOT NULL`, `NextValue` default and an owned sequence `<table>_<column>_seq` named with the shared `makeObjectName`. `id serial PRIMARY KEY` equals the explicit `CREATE SEQUENCE … OWNED BY` plus `SET DEFAULT nextval(…)` form.
+- Diagnostics: `InvalidSerialColumn` (with `DEFAULT`, `NULL`, identity, generated, or a later `SET DEFAULT`) and `SerialSequenceNameCollision`.
+- `fromDatabaseSchema` writes the spelling for an exact expansion and round-trips it.
+- Native (PostgreSQL 18.7): the derived name, `NOT NULL` and the catalog match the explicit form for the P1a, P1b and P1e cases.
+- `DuplicateSequenceOwner` does not exist yet; PGA-03-6 must treat a serial-expanded owner as already set.
+
+Corpus acceptance stays 1 of 15 (6.7%); [the report](postgresql-corpus-report.md) is refreshed. `serial` and `bigserial` no longer block any schema (they were forms 9 and 17), and `model: UndeclaredTable` drops from 6 to 4 schemas, so the next blockers are `ALTER TABLE … ADD COLUMN`, `CREATE FUNCTION` and `ALTER SEQUENCE`.
+
+## PGA-03-6 — ALTER SEQUENCE OWNED BY
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2, the `ALTER SEQUENCE` half. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9d).
+
+- `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column` parses, formats as a fixed point and folds into the sequence's `owner` in document order, so the model equals `CREATE SEQUENCE … OWNED BY`. The other actions are rejected under the corpus keys: `RESTART`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, any option, `IF EXISTS`, `OWNED BY NONE` and `multiple ALTER SEQUENCE options`. pg_dump's `ALTER TABLE seq OWNER TO` keeps its rejection.
+- Diagnostics: `UndeclaredSequence`, `UndeclaredTable`, `UndeclaredColumn`, `SequenceOwnerNotTable`, `SequenceOwnerSchema` and `DuplicateSequenceOwner` (from `CREATE SEQUENCE … OWNED BY`, an earlier `ALTER SEQUENCE` or a serial expansion; never an override). `CREATE SEQUENCE … OWNED BY` shares the owner checks.
+- pg_dump's spelling of a serial column (P10: `NOT NULL` table, `CREATE SEQUENCE … AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1`, `ALTER SEQUENCE … OWNED BY`, `ALTER TABLE ONLY … SET DEFAULT nextval(…)`) gives the model of `id serial PRIMARY KEY`, and `fromDatabaseSchema` writes it back as `serial`.
+- `fromDatabaseSchema` writes a non-serial owned sequence as `CREATE SEQUENCE` before the tables and `ALTER SEQUENCE … OWNED BY` after all tables. No owned-sequence refusal remains.
+- Language service: the owner table and column are references; `ALTER SEQUENCE` is not outlined.
+- Fixtures: `valid/alter-sequence.sql`, `rejected/invalid/alter-sequence-undeclared.sql` and `-owner-schema.sql`, `rejected/out-of-scope/alter-sequence-restart.sql`, `-owned-by-none.sql` and `-duplicate-owner.sql`. The native suite on PostgreSQL 18.7 accepts the valid and out-of-scope ones, rejects the invalid ones, and the valid one passes the formatting fidelity check.
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5; `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `ALTER SEQUENCE … OWNED BY` left the pg_dump blockers (3 schemas, 99 occurrences) and `model: UndeclaredTable` grows (pg_dump 126 → 136). The DDL form `ALTER SEQUENCE` is now keyed `ALTER SEQUENCE … AS`. The next pg_dump blockers are `COMMENT ON`, `CREATE EXTENSION`, `model: UndeclaredTable` and `CREATE FUNCTION`.
+
+## PGA-03-7 — Sequence migrations
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 5. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9e and the script format's breaking changes).
+
+- Lowering adds phases 6a (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE`, `DROP IDENTITY` moved from phase 9), 7b (`DROP SEQUENCE … RESTRICT`), sequence renames in phase 8, 8b (`CREATE SEQUENCE` without owner, one `ALTER SEQUENCE` of changed parameters) and 11b (`OWNED BY`). A sequence owned by a dropped table or column gets no `DROP SEQUENCE`. `RESTART` is never written.
+- `serial` → `bigserial` writes `ALTER SEQUENCE … AS BIGINT` and `ALTER COLUMN … TYPE BIGINT`; a type change resets a bound at the old type's limit, as PostgreSQL does, so no `NO MAXVALUE` is needed.
+- Warnings: `SequenceDataLoss`, `SequenceRestarted` (both switches, naming the column, and a move to another schema) and `SequenceStartChanged`. `ImplicitSequenceNameCollision` counts model sequences (P4c). `SequenceOwnerSchema` and `SequenceOwnerNotTable` refuse JSON-restored owners; `UnsupportedSequence` is gone.
+- `canonicalDatabaseSchema` includes sequences. The driver does not introspect them yet, so verifying a live database against a model with sequences reports drift until the driver slice.
+- The driver script format accepts `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE`.
+
+Native results (PostgreSQL 18.7):
+
+- Pair cases `sequence-changes` (P3, P4d, P7b, P8: rename with retype, parameter change, dropped and released owners, created owned sequence) and `sequence-switches` (P4a, P4b, P4e, P4f: both switches in one transaction with `START` above existing rows; `a_id_seq` reused, no `a_id_seq1`) reach the fresh catalog, keep data, and the down migration restores the original catalog.
+- Both switches with default options restart numbering at 1 (P4b, P4e).
+- Invariant 4 holds: a script with `ALTER SEQUENCE … AS INTEGER START WITH 50 INCREMENT BY 5 MAXVALUE 1000 CACHE 3 CYCLE` ended by `ROLLBACK` leaves the catalog and the next value unchanged.
+- P7b correction: besides `START`, PostgreSQL checks the current value against new bounds. `ALTER SEQUENCE s MINVALUE 3 START WITH 3` on a fresh sequence fails with `RESTART value (1) cannot be less than MINVALUE (3)`; it succeeds when the current value is within the bounds. Such a migration fails and rolls back; lowering does not warn about it.
+- The four valid corpus fixtures with sequences (`sequences`, `nextval-defaults`, `serial`, `alter-sequence`) now migrate from and to an empty database.
+
+Corpus acceptance stays 1 of 15 (6.7%): lowering does not change what parses and models.
+
+## PGA-03-8 — Sequence introspection and drift
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 6. Maintainer notes: [`libs/postgresql-driver/DEVELOPMENT.md`](../libs/postgresql-driver/DEVELOPMENT.md#sequences-adr-0022-decision-6).
+
+- Introspection returns non-identity sequences with normalized definitions and owners; `nextval` defaults are identified through the `pg_attrdef` dependency and match the text exactly. Other sequence reads, view-column owners and unlogged sequences are refused by name.
+- The catalog fingerprint gains a `sequences` entry; older history rows report drift in `sequences` once.
+- Native tests (PostgreSQL 18.7): the serial, explicit and `pg_dump` spellings give one model equal to `toDatabaseSchema`; schema-qualified and mixed-case names; a changed parameter, a changed owner, an added and a removed sequence give `SequenceChanged`, `SequenceAdded` or `SequenceRemoved` and a different fingerprint; `nextval` calls do not change the fingerprint. The four fixtures with sequences now match their live introspection.
+- A view-column owner cannot be created by PostgreSQL commands; the test writes the `pg_depend` row as a superuser.
+
+Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.
+
+## PGA-03-9 — nextval defaults in code generation
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 7. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (ADR 0005 amendment).
+
+- `NextValue` is a usable default in `semantic/columns.ts`. A NOT NULL column with it (every `serial` column) has insert omission `allowed`, default `expression`, `identityGeneration: none`, and allows inserts and updates. An explicit NULL is still rejected. A nullable column with it is omittable and accepts NULL.
+- Sequence bounds do not narrow the column domain. The mapper, the generators and the semantic contract are unchanged.
+- Tests: `semantic-columns.test.ts` (`serial`, `smallserial`, `bigserial`, explicit `nextval` on NOT NULL and nullable columns, bounded sequences) and `apps/demo/tests/codegen-postgresql.test.ts`. The demo schema `tickets.uncut.sql` adds a `serial` and an explicit `nextval` column; Kysely writes `Generated<…>` and Effect SQL `Schema.optionalKey` for both.
+
+Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.
+
+## PGA-03 — Sequences and serial types (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native driver tests (PGA-03-8), the migration tests (PGA-03-7) and the Kysely and Effect SQL `serial` optional-on-insert checks (PGA-03-9) pass: `@uncutsql/postgresql-driver` 162 tests, `@uncutsql/postgresql` 915, `@uncutsql/demo` 74.
+
+Blockers left in the [report](postgresql-corpus-report.md) that sequences had hidden or that PGA-03 leaves open:
+
+- `ALTER SEQUENCE … AS` (ddl, 1 schema, 5 occurrences) and `ALTER TABLE … ALTER COLUMN … DROP DEFAULT` (ddl, 1 schema, 3): migration operations. Schema files reject sequence options ([ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2). No milestone owns them; PGA-11 decides how migration histories are handled.
+- `ALTER TABLE … ADD COLUMN` (ddl, 5 schemas, 110): migration operation, no milestone ([ADR 0019](adr/0019-postgresql-adoption-priorities.md) Decision 1).
+- `CREATE FUNCTION` (ddl 5 schemas, pg_dump 4): PGA-06.
+- `COMMENT ON` (pg_dump, 5 schemas): PGA-09.
+- `CREATE EXTENSION`, `operator class public.gin_trgm_ops` and `index access method hnsw` (pg_dump): PGA-05.
+- `CREATE TRIGGER` (pg_dump, 2 schemas): PGA-07.
+- `CREATE TYPE … AS ENUM` (pg_dump, 1 schema): PGA-04.
+- `ALTER TABLE … ATTACH PARTITION`, `CREATE POLICY` and `ALTER TABLE … ENABLE ROW LEVEL SECURITY` (pg_dump): PGA-15 candidates.
+
+Slice records: [PGA-03-1](#pga-03-1--out-of-line-constraints), [PGA-03-2](#pga-03-2--out-of-line-defaults), [PGA-03-3](#pga-03-3--sequences-model-adr), [PGA-03-4](#pga-03-4--core-sequences), [PGA-03-5-a](#pga-03-5-a--create-sequence-and-nextval-defaults), [PGA-03-5-b](#pga-03-5-b--serial-types), [PGA-03-6](#pga-03-6--alter-sequence-owned-by), [PGA-03-7](#pga-03-7--sequence-migrations), [PGA-03-8](#pga-03-8--sequence-introspection-and-drift), [PGA-03-9](#pga-03-9--nextval-defaults-in-code-generation).
+
+## PGA-06-1 — Functions model ADR
+
+[ADR 0023](adr/0023-postgresql-functions.md) decides how PGA-06 adds functions. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Core: optional `DatabaseSchema.functions`, keyed by schema, name and signature (input argument types), so overloads are distinct. The dialect-normalized `definition` holds language, arguments, result, attributes, `search_path` and body, with defaults omitted. Diff changes: added, removed and changed, with no renames. SQLite, MySQL, MariaDB and DuckDB refuse functions by name. MySQL, MariaDB and DuckDB macros are named as possible second consumers, not planned.
+- Lexer: dollar-quoted strings with PostgreSQL's tag rules, accepted only as function bodies. The AST keeps the quoting and the tag, so formatting is a fixed point.
+- Syntax: `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql` with `IN`/`OUT`/`INOUT` arguments, defaults, `RETURNS` type, `SETOF` or `TABLE`, volatility, strictness, security, `PARALLEL`, `COST`, `ROWS` and `SET search_path`. Other languages, `VARIADIC`, polymorphic, row and user types, `LEAKPROOF`, `WINDOW`, other `SET`s and SQL-standard bodies are rejected as not yet supported. A second declaration is `DuplicateFunction`, unless it is an identical `OR REPLACE`. `DROP FUNCTION` and `ALTER FUNCTION … OWNER TO` stay rejected.
+- Bodies are the string constant's value verbatim, equal to `prosrc`. They are never folded, analyzed or rewritten.
+- Calls in defaults, `CHECK` constraints, generated columns, indexes, views and argument defaults resolve against a native-checked list of built-in names and earlier declarations, and are qualified in the model. New diagnostics: `UndeclaredFunction` (breaking), `AmbiguousFunctionCall`, `FunctionNotImmutable`, `UserFunctionInVirtualColumn`, `TriggerFunctionCall` and `SetReturningFunctionCall`.
+- Migrations: `CREATE OR REPLACE` when the result, input names and defaults allow it, otherwise drop and create through new phases 7c, 8c and 9b. Indexes, `CHECK` constraints and stored generated columns that depend on a changed function are rebuilt, because PostgreSQL leaves them stale. Everything runs in one transaction. Three new script keywords, and `check_function_bodies` is off in migration transactions.
+- Driver: functions from `pg_proc`. Aggregates, procedures, window functions, other languages and extension-owned functions are refused by name. The fingerprint gains a `functions` entry.
+- Codegen: no change. User-function defaults stay non-usable.
+- Slices: PGA-06-2 core, -3 lexer and syntax, -4 model, -5 references, -6 migrations, -7 driver and drift, -8 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-2 — Core functions
+
+- Core: `DatabaseFunction`, `functionKey`, `functionLabel` and optional `DatabaseSchema.functions` ([ADR 0023](adr/0023-postgresql-functions.md) Decision 1), strict decoding, `DuplicateFunction` and `UndeclaredNamespace`, `FunctionAdded`, `FunctionRemoved` and `FunctionChanged` without renames, and the procedures `CreateFunction`, `DropFunction` and `ReplaceFunction`, down-migrated by swapping. Details in `libs/core/DEVELOPMENT.md`.
+- Refusal: SQLite, MySQL, MariaDB, DuckDB and, until PGA-06-4 and PGA-06-6, PostgreSQL refuse a model with functions in `fromDatabaseSchema` and in lowering (`UnsupportedFunction`), naming `schema.name(signature)`. Fixtures `unsupported-function` in mysql, duckdb and postgresql.
+- Unchanged: existing models, snapshots and locks decode and diff as before.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-3 — Dollar quotes and CREATE FUNCTION syntax
+
+- Lexer: `$tag$…$tag$` as `functionBodyValue`, accepted only after `AS` in `CREATE FUNCTION`. Elsewhere the rejection reads "dollar-quoted strings outside function bodies are not supported yet".
+- Syntax: `createFunction` and `CreateFunction` for the whole Decision 3 subset, with the written form kept. Repeated options and `RETURNS trigger` with `sql` are parse errors named `ConflictingFunctionOptions` and `InvalidFunctionResult`. Each excluded form is rejected by name.
+- Model: `toDatabaseSchema` reports `UnsupportedFunction` until PGA-06-4. Fixtures: `rejected/out-of-scope/function-*.sql` and `dollar-quote-outside-function.sql`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-4 — Functions model
+
+- Model: `toDatabaseSchema` and `fromDatabaseSchema` map `CREATE [OR REPLACE] FUNCTION` to `DatabaseFunction` ([ADR 0023](adr/0023-postgresql-functions.md) Decisions 1, 3 and 4), with defaults omitted, derived results, normalized `search_path` and decoded bodies. Output follows pg_dump's clause order, with the first of `$$`, `$function$`, `$function1$`, … that the body cannot close early. The outline lists functions. Details in `libs/postgresql/DEVELOPMENT.md` item 14.
+- Type modifiers: native test on PostgreSQL 18.7 confirms the hypothesis of Decision 1. `varchar(10)`, `numeric(8, 2)`, `integer[3][]`, `char(4)` and `timestamp(3)` in arguments and results are stored as `character varying`, `numeric`, `integer[]`, `character` and `timestamp without time zone`. The same signature written with and without modifiers collides. The model keeps no modifiers and one array dimension.
+- Native: functions are in the catalog snapshot (signature, arguments with defaults, result, language, attributes, `proconfig`, `prosrc`). The two valid fixtures `functions.sql` and `functions-plpgsql.sql` pass the acceptance, formatting and JSON-restored model checks, and their signatures, results and bodies match `pg_proc`. They are left out of the native migration tests and of the shared schema corpus until PGA-06-6.
+- Not done here: call resolution in defaults (PGA-06-5) and lowering (PGA-06-6). Ordering by argument-default calls matches names without resolving them.
+
+Corpus acceptance stays 1 of 15 (6.7%), as before. `UnsupportedFunction` no longer blocks 5 schemas. The next blockers are `ALTER TABLE … ADD COLUMN` (5 schemas), `model: UndeclaredTable` (4), `DO`, `CREATE TYPE … AS ENUM`, `UPDATE` and `CREATE TRIGGER` (4 each). `model: DuplicateFunction` blocks 2 schemas: their `CREATE OR REPLACE` copies differ, which is a replacement history that belongs to migrations. See [the corpus report](postgresql-corpus-report.md).
+
+## PGA-06-5 — Function references
+
+- Resolution ([ADR 0023](adr/0023-postgresql-functions.md) Decision 5): `src/model/function-calls.ts` resolves `FunctionCall` nodes in defaults, `CHECK` constraints, generated columns, index expressions and predicates, views and argument defaults. A call to a declared function is qualified in the model; built-in calls (`src/model/builtin-functions.ts`, 2,788 names) are unchanged. Breaking: unknown and undeclared calls are `UndeclaredFunction`. Details and the breaking-change record are in `libs/postgresql/DEVELOPMENT.md`.
+- Native: the built-in list equals `SELECT DISTINCT proname FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace` (a test in `native.test.ts`). Probes on PostgreSQL 18.7 confirm the hypothesis for set-returning functions: `SETOF` and `RETURNS TABLE` functions are rejected in a default, a `CHECK`, a generated column, an index expression, an index predicate and an argument default ("set-returning functions are not allowed in …"). A trigger function in a `CHECK` is accepted at creation. A trigger function as a default is rejected (type `trigger`). `lower('A')` with a declared `public.lower(integer[])` is accepted. A virtual generated column calling an immutable user function, and a volatile function in a stored generated column, an index expression or an index predicate, are rejected.
+- Fixtures: `valid/function-calls.sql` has calls in every position. `rejected/invalid/function-*.sql` (12 files) are rejected by PostgreSQL and by the model. `rejected/out-of-scope/function-ambiguous-builtin.sql` and `function-trigger-check.sql` are accepted by PostgreSQL and refused by the model (`AmbiguousFunctionCall`, `TriggerFunctionCall`).
+- `functionDependents(model)` maps a function key to its dependents (kinds: view, materialized view, index, check constraint, column default, generated column, function argument default). A call with several candidates depends on all of them. PGA-06-6 lowering uses it; triggers join it in PGA-07.
+- Language service: each `CREATE FUNCTION` declares `["pg_proc", schema, name]` and each call to a declared name is a reference to it. The parser adds a `FunctionName` source node to calls.
+
+Corpus acceptance stays 1 of 15 (6.7%). Two schemas now report `model: UndeclaredFunction` (3 calls) and one reports `model: AmbiguousFunctionCall` (4 calls); they were already blocked by other forms. See [the corpus report](postgresql-corpus-report.md).
+
+## PGA-06-6 — Function migrations
+
+- Lowering ([ADR 0023](adr/0023-postgresql-functions.md) Decision 6): `ReplaceFunction` is `CREATE OR REPLACE FUNCTION` when the result, the input argument names and the input defaults allow it, otherwise a drop and a create. In-place changes other than `cost`, `rows` or `parallel` alone rebuild the dependent indexes and `CHECK` constraints and recompute stored generated columns. Phases 3, 4, 6, 6a, 7c, 8c, 9, 9b, 11 and 12 follow Decision 6. Warnings `FunctionDependentsRebuilt` and `FunctionRecreated`. Details, phase rules and breaking changes are in `libs/postgresql/DEVELOPMENT.md` item 15.
+- Driver: the script accepts `CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION` and `DROP FUNCTION`, and each migration transaction sets `check_function_bodies = off`.
+- Native probes on PostgreSQL 18.7:
+  - `ALTER COLUMN … SET EXPRESSION AS (NULL::type)` releases a stored generated column's dependency, so `DROP FUNCTION … RESTRICT` succeeds after it. This was checked for `integer` and `varchar(10)` with rows. The Decision 6 hypothesis holds.
+  - On a `NOT NULL` column with rows, the release fails ("column "g" of relation "t" contains null values"). Lowering therefore drops the explicit `NOT NULL` in phase 6a and restores it, with its declared name, in phase 9 after `SET EXPRESSION AS (expr)`. A generated column in a primary key cannot drop `NOT NULL`, so such a migration still fails at apply.
+  - Renaming one of two `TABLE` columns fails with "cannot change return type of existing function". The Decision 6 hypothesis holds.
+  - `TABLE (a integer)` can be replaced in place by `SETOF integer`.
+  - Naming a previously unnamed input argument is accepted in place, and removing a name is refused. Lowering treats any name change as a drop and create.
+  - `DROP FUNCTION g, f` succeeds in either order when `g`'s argument default calls `f`.
+- Native tests: pair cases `function-replace` (P16: index and stored values rebuilt after a body change on 200 rows, cost-only change, added and removed functions) and `function-recreate` (P9: `bigint` result, view, index, `CHECK`, default, `NOT NULL` stored generated column, an argument-default caller and a removed column). Each applies in one transaction, and its down migration restores the catalog. Eleven P7 and P14 cases each show that the lowering choice applies, and that each drop and create fails as `CREATE OR REPLACE`. An `sql` body reads a table that the same migration creates later (P10). The valid fixtures with functions now migrate both ways.
+
+There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-7 — Function introspection and drift
+
+[ADR 0023](adr/0023-postgresql-functions.md) Decision 7. Maintainer notes, refusal messages and the breaking change: [`libs/postgresql-driver/DEVELOPMENT.md`](../libs/postgresql-driver/DEVELOPMENT.md#functions-adr-0023-decision-7).
+
+- Introspection models `sql` and `plpgsql` functions, refuses the other forms and extension-owned functions by name, and the catalog fingerprint gains a `functions` entry. Applied history accepts rows without that entry, so they report drift in `functions`.
+- Beyond the ADR list, `SUPPORT`, `TRANSFORM` and argument defaults reading a sequence are refused, so that none is silently dropped.
+- Native tests (PostgreSQL 18.7): every accepted option and body quoting, overloads and every column type introspect to the canonical `toDatabaseSchema` model; all valid fixtures match; body-only, volatility and `search_path` changes give `FunctionChanged`, additions and removals `FunctionAdded` and `FunctionRemoved`, each with a different fingerprint; an argument default value changes the fingerprint only. `pgcrypto` and `citext` are available on the embedded server and refused.
+- A body change on an applied database is reported by the structural check (`Database schema differs (applied)`), before the fingerprint.
+- Open limit: `COST` and `ROWS` are `real` in the catalog, so a value with more digits than `real` keeps (`123456789`) does not round-trip. The dialect's canonical model would have to round it.
+
+There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-8 — Closure
+
+Native results (PostgreSQL 18.7) for the roadmap acceptance, with `k(integer)` changed from `$1 * 2` to `$1 * 3` under `CHECK (k(a) < 100)` and an index on `k(a)` (P8):
+
+- Pair case `function-body-change` (rows 1 to 33): the one-transaction migration reaches the fresh catalog, an index scan answers with the new body, the `CHECK` is validated and rejects 34, and the down migration restores the original catalog.
+- Violating variant (rows 1 to 40, `tests/native/migrations.ts`): re-adding the `CHECK` fails, and after the rollback the catalog is unchanged and the index answers with the old body.
+
+No defect was found. There is no coverage change.
+
+## PGA-06 — Functions (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native migration cases (PGA-06-8) pass. `@uncutsql/postgresql` 1071 tests, `@uncutsql/postgresql-driver` 198.
+
+Function blockers left in the [corpus](postgresql-corpus-report.md):
+
+- Row and user types in function signatures (`CREATE FUNCTION`, `hatchet`, 9 statements): PGA-04 for user types; row types also need a later decision on function-to-table dependencies ([ADR 0023](adr/0023-postgresql-functions.md) Decision 3).
+- Schema-qualified type names in function signatures (`graphile-starter` 14, `pagila` 1): table row types as above; the extension type `public.citext` is PGA-05.
+- `anyarray` and `anyelement` (`hatchet`, 2 statements): no milestone, PGA-15 candidate.
+- `RETURNS event_trigger` (`supabase-postgres`, 6 statements) and `CREATE EVENT TRIGGER`: no milestone, PGA-15 candidate.
+- `CREATE TRIGGER` (ddl 4 schemas, pg_dump 2): PGA-07.
+- `model: UndeclaredFunction`: `uuid_generate_v4` from an extension (`feedbin`) is PGA-05; `group_concat` (`pagila`) is an aggregate, and `CREATE AGGREGATE` has no milestone (PGA-15 candidate).
+- `model: AmbiguousFunctionCall` (`danbooru`, 4 calls to `lower`): intended; the schema must qualify the call (ADR 0023 Decision 5).
+- `model: DuplicateFunction` (`atuin-server`, `hoppscotch`) and `DROP FUNCTION`: migration history operations; PGA-11 decides how histories are handled.
+
+The other blockers of the report keep the owners of the [PGA-03 milestone record](#pga-03--sequences-and-serial-types-milestone).
+
+Slice records: [PGA-06-1](#pga-06-1--functions-model-adr), [PGA-06-2](#pga-06-2--core-functions), [PGA-06-3](#pga-06-3--dollar-quotes-and-create-function-syntax), [PGA-06-4](#pga-06-4--functions-model), [PGA-06-5](#pga-06-5--function-references), [PGA-06-6](#pga-06-6--function-migrations), [PGA-06-7](#pga-06-7--function-introspection-and-drift), [PGA-06-8](#pga-06-8--closure).
+
+## PGA-02-1 — Managed scope ADR
+
+[ADR 0024](adr/0024-postgresql-managed-scope-and-external-objects.md) decides how PGA-02 limits UncutSQL to its managed schemas and lets schema files reference other tools' objects. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Configuration: an optional CLI key, `managedSchemas`. Without it, the scope is `public` plus the schemas the files create. With it, the list is authoritative and must include `public`; the files are checked against it (`UnmanagedSchema`, `ManagedSchemaNotCreated`). Only PostgreSQL supports it, and the other dialects refuse it by name. The scope equals the model's namespaces, so the driver reads it from snapshots and needs no option. The history table stays in `public`.
+- Syntax: `DECLARE EXTERNAL TABLE` (columns, types, `NOT NULL`, `PRIMARY KEY`, `UNIQUE`) and `DECLARE EXTERNAL FUNCTION` (argument types, result, volatility). Every other clause or kind is rejected as not supported yet.
+- Core: optional `DatabaseSchema.externals` with `tables` and `functions`. Diff, procedures and lowering ignore it, and the canonical form drops it. New diagnostics: `DuplicateExternal` and `ExternalInManagedNamespace`. The other dialects refuse it with `UnsupportedExternal`.
+- References: foreign keys, view `FROM` items and calls resolve against declared and external objects. Breaking: a foreign key or view target that resolves to nothing, mapped silently today, becomes `UndeclaredTable` or `UndeclaredColumn`.
+- Driver: introspection and the fingerprint read only the snapshot's namespaces plus those a migration creates. They exclude extension-owned objects (`deptype 'e'`), which replaces PGA-06-7's refusal of extension functions. Operators, operator classes and families, text search objects, conversions and extended statistics in managed schemas are newly refused. A database with only unmanaged objects counts as empty. History rows keep their format and verify unchanged.
+- Apply check: every up transaction, including one with nothing pending, checks the lock's externals before running the script. Tables must have the declared columns with exact types, `NOT NULL` and keys; functions must have the declared signature, result and volatility. All mismatches are reported in one error. `down` and `verify` do not run the check.
+- Codegen: no output change. Foreign keys to externals resolve semantically.
+- Slices: PGA-02-2 core, -3 CLI config, -4 syntax, -5 model and references, -6 language service and semantics, -7 scoped introspection, -8 apply check, -9 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-2 — Core externals and managed scope
+
+- Core: `DatabaseSchema.externals`, its strict decoding, `DuplicateExternal`, `ExternalInManagedNamespace`, `externalObjects`, `checkManagedScope` and `Dialect.supportsManagedSchemas` ([core notes](../libs/core/DEVELOPMENT.md#externals-and-managed-scope)). No dialect sets the flag and no command calls the check yet (PGA-02-3).
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and PostgreSQL refuse non-empty externals in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-3 — Managed schemas configuration
+
+- CLI: `managedSchemas` in `UncutConfig` and `config.schema.json`; every command that loads a dialect refuses it without `supportsManagedSchemas`, which the PostgreSQL record now sets.
+- `generate`, `diff <schema>` and `codegen` report `UnmanagedSchema` and `ManagedSchemaNotCreated` ([CLI notes](../libs/cli/DEVELOPMENT.md#managed-schemas)).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-4 — DECLARE EXTERNAL syntax
+
+- PostgreSQL parses and formats `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION` (ADR 0024 Decision 2) and rejects the excluded clauses and kinds by name ([notes](../libs/postgresql/DEVELOPMENT.md#external-declarations)).
+- `toDatabaseSchema` refuses each declaration with `UnsupportedExternal` until PGA-02-5.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-5-a — External objects in the model
+
+- PostgreSQL maps declarations to `DatabaseSchema.externals` and back, resolves calls and implicit foreign key columns against them, drops them from the canonical model and lowers without targeting them ([notes](../libs/postgresql/DEVELOPMENT.md#progress-at-a-glance), item 16). Foreign key and view target checks are PGA-02-5-b.
+- Native (PostgreSQL 18.7): the `valid-external/external-objects` fixture, over its setup script and without its `DECLARE` statements, passes acceptance, formatting, JSON-restored model, derived-name and migration checks, from and to the unmanaged side alone.
+- The fixture is outside `valid/` because the shared corpus and the driver tests run those files as plain PostgreSQL.
+
+Corpus acceptance (`pnpm corpus:postgresql`, report unchanged): 1 of 15 (6.7%).
+
+## PGA-02-5-b — Undeclared reference targets
+
+- `toDatabaseSchema` refuses unresolved foreign key targets, referenced columns and view relations ([breaking changes](../libs/postgresql/DEVELOPMENT.md#migration-script-format)).
+- Rejected fixtures: `rejected/invalid/references-undeclared-table`, `references-undeclared-column` and `view-undeclared-relation`.
+- Open: a lock that already holds an unresolved reference cannot be migrated from, because ADR 0024 defines no upgrade. Views that read a sequence are modelled but refused by lowering.
+- Corpus: `model: UndeclaredTable` rises from 424 to 538 occurrences (DDL 288 to 316, pg_dump 136 to 222), 103 from foreign keys and 11 from views; none names a relation that the parsed statements declare, and no `model: UndeclaredColumn` comes from foreign keys. Schemas blocked are unchanged.
+
+Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).
+
+## PGA-02-6 — Language service and semantics
+
+- External declarations are declared, outlined and referenced; foreign keys to external tables resolve and generated Kysely and Effect SQL code does not change ([notes](../libs/postgresql/DEVELOPMENT.md#progress-at-a-glance), item 17).
+- ADR 0024 Decision 2 expects view `FROM` items to reference tables, which they did not for any table. They now do, for managed tables too. Rename of a table that a view reads is still refused (ADR 0018).
+- ADR 0024 Decision 6 says no generator reads foreign keys, but the TypeScript mapper's branding does: it now skips a resolved target outside `relations` instead of failing with `typescript-unresolved-brand-target`.
+- Core has no external symbol kind, so the Outline distinguishes externals by `detail`.
+- Open: the VS Code hover counts view reads under "foreign key references" (as it already counts calls and sequence owners). Calls resolve to a function declared in the same file only, as for `CREATE FUNCTION`.
+
+## PGA-02-7 — Scoped introspection and drift
+
+- The driver reads only managed namespaces, ignores extension-owned objects and refuses the unmodeled catalogs by name ([notes and breaking changes](../libs/postgresql-driver/DEVELOPMENT.md#managed-scope-adr-0024-decision-4)).
+- Native (PostgreSQL 18.7): `pgcrypto`, `citext`, `uuid-ossp`, `pg_trgm`, `btree_gist`, `hstore` and `pg_stat_statements` in `public` introspect as an empty `public`, with the empty fingerprint.
+- ADR 0024 hypothesis confirmed: on 1000 tables (5000 columns), a column query took a median 3.42 ms of execution with `ANY` over a literal array and 3.43 ms with the old filter (60 runs each).
+
+## PGA-02-8 — Apply-time external check
+
+- Every up transaction of the driver checks the lock's externals before its script ([rules and breaking change](../libs/postgresql-driver/DEVELOPMENT.md#external-objects-adr-0024-decision-5)).
+- Native (PostgreSQL 18.7): refusals, accepted targets (partitioned table, unique index), failures in the first, a later and a nothing-pending transaction, and `down` without the check.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-9 — Closure
+
+Native results (PostgreSQL 18.7, `libs/postgresql-driver/tests/external-scope.native.test.ts`), with `auth.users` and `auth.uid()` created outside UncutSQL and declared external, and `public.profiles` and a view referencing them:
+
+- The generated migrations (creation, then an added column) and their down scripts apply. No statement targets `auth`.
+- The catalog rows of `auth` are equal before and after, apart from the two internal RI triggers that the foreign key adds to `auth.users` and its rollback removes (ADR 0024, P2). The comparison also omits `pg_class.relhastriggers` and the size statistics.
+- After another table is added in `auth`, `apply` with nothing pending passes both drift verification and the external check.
+- A column added to `public.profiles` outside the migrations is drift.
+
+No defect was found. There is no coverage change.
+
+## PGA-02 — Managed scope and external objects (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native closure test (PGA-02-9) passes. `@uncutsql/postgresql` 1116 tests, `@uncutsql/postgresql-driver` 224.
+
+PGA-02 has no report form of its own. Scope-related blockers left in the [corpus](postgresql-corpus-report.md):
+
+- `model: UndeclaredTable` (8 schemas, 538 occurrences): none names a relation that the parsed statements declare ([PGA-02-5-b](#pga-02-5-b--undeclared-reference-targets)). It clears as the forms that reject the declaring statements are covered.
+- `CREATE EXTENSION` (8 schemas), extension operator classes and the `hnsw` access method: PGA-05.
+- `GRANT`, `REVOKE` and `OWNER TO` (environment forms): PGA-11 ignores them.
+- `CREATE TRIGGER`, including triggers that call external functions: PGA-07.
+
+The other blockers keep the owners of the [PGA-03](#pga-03--sequences-and-serial-types-milestone) and [PGA-06](#pga-06--functions-milestone) milestone records.
+
+Slice records: [PGA-02-1](#pga-02-1--managed-scope-adr), [PGA-02-2](#pga-02-2--core-externals-and-managed-scope), [PGA-02-3](#pga-02-3--managed-schemas-configuration), [PGA-02-4](#pga-02-4--declare-external-syntax), [PGA-02-5-a](#pga-02-5-a--external-objects-in-the-model), [PGA-02-5-b](#pga-02-5-b--undeclared-reference-targets), [PGA-02-6](#pga-02-6--language-service-and-semantics), [PGA-02-7](#pga-02-7--scoped-introspection-and-drift), [PGA-02-8](#pga-02-8--apply-time-external-check), [PGA-02-9](#pga-02-9--closure).

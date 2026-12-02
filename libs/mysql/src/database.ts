@@ -1,7 +1,14 @@
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import {
+  externalObjects,
+  functionLabel,
+  SchemaDiffError,
+  schemaValueEqual,
+  tableKey,
+  validateDatabase,
+} from "@uncutsql/core";
 import type {
   DatabaseNamespace,
   DatabaseSchema,
@@ -17,11 +24,11 @@ import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
-import { schema } from "./grammar.ts";
+import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
-import { checkFormDependence, withIndex } from "./model/indexes.ts";
+import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
@@ -373,6 +380,7 @@ const toSchema = (
         (code, message) => report(table.identity, code, message),
         rules.usableKeyPart,
       );
+      checkIndexTypes(table, (code, message) => report(table.identity, code, message), rules);
     }
     const result: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),
@@ -395,13 +403,24 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * are written in dependency order. An empty index list is none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
+  // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
-    return (indexes?.length ? table : rest) as unknown as SchemaValue;
+    return (indexes?.length
+      ? {
+          ...rest,
+          indexes: indexes.map(({ options, ...index }) =>
+            options === undefined || Object.keys(options).length === 0
+              ? index
+              : { ...index, options },
+          ),
+        }
+      : rest) as unknown as SchemaValue;
   };
   const viewsOf = (schema: DatabaseSchema) =>
     (schema.views ?? [])
-      .map((view) => [tableKey(view.identity), view] as const)
+      // ADR 0020: an absent view options map and `{}` are the same value.
+      .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
   return (
     schemaValueEqual(
@@ -413,7 +432,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   );
 };
 
-const schemaDocument = document(schema, trivia);
+const schemaDocument = document(familyGrammar.schema, trivia);
 
 /**
  * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
@@ -435,6 +454,42 @@ const fromSchema = (
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
     }
+    // ADR 0022: sequences are refused by name, never written without them.
+    if (model.sequences?.length) {
+      return yield* refuse(
+        model.sequences
+          .map(
+            (item) =>
+              `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
+                .filter((part) => part !== undefined)
+                .join(".")} cannot be written: the subset has no sequences`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0023: functions are refused by name, never written without them.
+    if (model.functions?.length) {
+      return yield* refuse(
+        model.functions
+          .map(
+            (item) =>
+              `Function ${functionLabel(item)} cannot be written: the MySQL subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0024: externals are refused by name, never written without them.
+    const externals = externalObjects(model);
+    if (externals.length) {
+      return yield* refuse(
+        externals
+          .map(
+            (item) =>
+              `${item.label} cannot be written: the MySQL subset has no external objects yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.triggers?.length) {
       return yield* refuse("Database model contains triggers, which the subset does not support");
     }
@@ -446,7 +501,7 @@ const fromSchema = (
     );
     const declared = new Set(databases.map((item) => item.name));
     const tables = yield* Effect.forEach(model.tables, (table) =>
-      tableSyntax(table, declared, rules.charsets),
+      tableSyntax(table, declared, rules.charsets, rules.indexTypes),
     );
     const views = yield* viewsInDependencyOrder(
       yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared)),

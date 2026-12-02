@@ -2,8 +2,7 @@ import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 
 import { resolveConfig, UsageError } from "../config.ts";
-import { loadDialect } from "../plugins.ts";
-import { readSchemaWith } from "../schema-input.ts";
+import { loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { root, schemaPath } from "./shared.ts";
 
 const readInput = (path: string | undefined) =>
@@ -12,7 +11,7 @@ const readInput = (path: string | undefined) =>
       return yield* new UsageError({ message: "Expected a schema path or - for stdin." });
     }
     const config = yield* resolveConfig(yield* root, process.cwd());
-    const dialect = yield* loadDialect(config.dialect);
+    const dialect = yield* loadConfiguredDialect(config);
     const statements = yield* readSchemaWith(dialect, path ?? config.schema ?? "-", process.stdin);
     return { dialect, statements };
   });

@@ -89,9 +89,12 @@ export const foreignKeyName = (table: string, columns: readonly string[]): strin
 export const notNullName = (table: string, column: string): string =>
   makeObjectName(table, column, "not_null");
 
-/** `<table>_<column>_seq`: the implicit sequence of an identity column. */
+/** `<table>_<column>_seq`: the implicit sequence of an identity or serial column. */
 export const identitySequenceName = (table: string, column: string): string =>
   makeObjectName(table, column, "seq");
+
+/** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
+export const serialSequenceName = identitySequenceName;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -260,9 +263,15 @@ const counter = () => {
   };
 };
 
-/** The relation names of a namespace other than identity sequences: tables, indexes and views. */
+/**
+ * The relation names of a namespace other than identity sequences: tables, indexes, views and
+ * model sequences (ADR 0022 Decision 5).
+ */
 const relationNames = (model: DatabaseSchema) => {
   const names = counter();
+  for (const sequence of model.sequences ?? []) {
+    names.add(schemaOf(sequence.identity), sequence.name);
+  }
   for (const table of model.tables) {
     const schema = schemaOf(table.identity);
     names.add(schema, table.name);
@@ -309,8 +318,8 @@ export const derivedNameCollisions = (model: DatabaseSchema): readonly NameColli
 
 /**
  * Identity columns whose implicit sequence name (`<table>_<column>_seq`) is already a relation
- * of the namespace, including a primary-key or unique index or another identity sequence (the
- * future `ImplicitSequenceNameCollision`). PostgreSQL would silently pick another name.
+ * of the namespace, including a primary-key or unique index, a model sequence or another identity
+ * sequence (`ImplicitSequenceNameCollision`). PostgreSQL would silently pick another name (P4c).
  */
 export const implicitSequenceCollisions = (model: DatabaseSchema): readonly NameCollision[] => {
   const relations = relationNames(model);

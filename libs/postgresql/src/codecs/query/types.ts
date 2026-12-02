@@ -34,15 +34,17 @@ export type JoinKind = "CROSS" | "FULL" | "INNER" | "LEFT" | "RIGHT";
 
 /**
  * `left kind JOIN right ON expr | USING (columns)`, or `left CROSS JOIN right`. Joins are left
- * associative, so `right` is always a table: `a JOIN b ON … JOIN c ON …` has the first join as the
- * `left` of the second. A CROSS join has neither `on` nor `using`; every other kind has exactly one.
+ * associative: `a JOIN b ON … JOIN c ON …` and `(a JOIN b ON …) JOIN c ON …` both have the first
+ * join as the `left` of the second, and no node keeps the parentheses. A join as `right` comes
+ * from a parenthesized join, `a JOIN (b JOIN c ON …) ON …`, and is written in parentheses. A CROSS
+ * join has neither `on` nor `using`; every other kind has exactly one.
  */
 export interface Join {
   readonly _tag: "Join";
   readonly kind: JoinKind;
   readonly left: FromItem;
   readonly on?: Expression;
-  readonly right: TableReference;
+  readonly right: FromItem;
   readonly using?: readonly string[];
 }
 
@@ -68,20 +70,26 @@ export type SetOperator = "EXCEPT" | "INTERSECT" | "UNION";
 
 /**
  * `left operator [ALL] right`. `INTERSECT` binds tighter than `UNION` and `EXCEPT`, and every
- * operator is left associative. Parenthesized operands are out of the subset, so a tree that would
- * need them (a compound `right` of the same or a looser level, or a `UNION`/`EXCEPT` operand of
- * `INTERSECT`) cannot be written.
+ * operator is left associative. No node keeps parentheses: `(SELECT …)` is its core, and a
+ * compound operand is written in parentheses only when precedence needs them (a compound `right`
+ * of the same or a looser level, or a `UNION`/`EXCEPT` operand of `INTERSECT`).
  */
 export interface CompoundSelect {
   readonly _tag: "CompoundSelect";
   readonly all: boolean;
-  readonly left: QueryBody;
+  readonly left: QueryOperand;
   readonly operator: SetOperator;
-  readonly right: QueryBody;
+  readonly right: QueryOperand;
 }
 
 /** A SELECT core or a compound of cores. */
 export type QueryBody = CompoundSelect | SelectCore;
+
+/**
+ * An operand of a compound: a body, or a parenthesized query with its own `ORDER BY`, `LIMIT` or
+ * `OFFSET` (at least one), always written in parentheses.
+ */
+export type QueryOperand = Query | QueryBody;
 
 /** `expr [ASC | DESC] [NULLS FIRST | LAST]`. */
 export interface OrderTerm {
@@ -91,8 +99,23 @@ export interface OrderTerm {
 }
 
 /**
- * A query: a body followed by `[ORDER BY term [, …]] [LIMIT n] [OFFSET n]`. `LIMIT` and `OFFSET`
- * hold unsigned integers as their source text and are written in that order.
+ * `name [(column [, …])] AS (query)`: a non-recursive common table expression. A FROM reference
+ * to `name` without a schema, in the query that holds the `WITH` and in the CTEs after this one,
+ * reads the CTE and hides any table of that name. Fewer column names than the query has columns
+ * rename the first ones, as in PostgreSQL; more are rejected.
+ */
+export interface CommonTableExpression {
+  readonly _tag: "CommonTableExpression";
+  /** At least one name when present. */
+  readonly columns?: readonly string[];
+  readonly name: string;
+  readonly query: Query;
+}
+
+/**
+ * A query: `[WITH cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT n] [OFFSET n]`. `LIMIT`
+ * and `OFFSET` hold unsigned integers as their source text and are written in that order. A query
+ * with a `WITH` is always written in parentheses as a compound operand.
  */
 export interface Query {
   readonly _tag: "Query";
@@ -101,4 +124,6 @@ export interface Query {
   readonly offset?: string;
   /** At least one term when present. */
   readonly orderBy?: readonly OrderTerm[];
+  /** At least one CTE when present, with distinct names. */
+  readonly with?: readonly CommonTableExpression[];
 }

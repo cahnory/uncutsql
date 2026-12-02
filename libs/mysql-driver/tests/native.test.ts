@@ -217,6 +217,23 @@ for (const fixture of schemas) {
   );
 }
 
+native(
+  "USING HASH written to MySQL reads back as the BTREE of the model (ADR 0021, I1)",
+  async () => {
+    // InnoDB builds a BTREE and keeps no type, which is why the grammar refuses USING HASH.
+    const sql =
+      "CREATE TABLE t (a INT, b INT, KEY ka (a) USING HASH, UNIQUE KEY ub USING HASH (b))";
+    const model = modelOf(
+      "CREATE TABLE t (a INT, b INT, KEY ka (a), UNIQUE KEY ub USING BTREE (b))",
+    );
+    await withSchema(sql, async (session) => {
+      const live = await Effect.runPromise(inspectDatabase(session));
+      assert.deepEqual(live.schema, canonicalDatabaseSchema(model, live.defaults));
+      assert.ok(live.schema.tables[0]!.indexes!.every((index) => index.options === undefined));
+    });
+  },
+);
+
 native("live column types cover the closed list, enum quoting included", async () => {
   const sql = String.raw`CREATE TABLE ty (a TINYINT, b TINYINT UNSIGNED, c MEDIUMINT, d BOOL,
     e DECIMAL(12, 4), f FLOAT, g DOUBLE, h DATE, i YEAR, j TIME(2), k TIMESTAMP(6) NULL,
@@ -1159,6 +1176,43 @@ native(
         `Database catalog differs from the last applied migration: default ${defaultDatabase}.t.a. The server changed from MySQL 8.4.0 to ${serverVersion}: a server upgrade can change catalog text without a schema change`,
       );
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
+    });
+  },
+);
+
+native(
+  "view characteristics: replaced on change, introspected without drift, drift detected",
+  async () => {
+    // ADR 0021 Decisions 4 and 5 (probes V2, V4).
+    const table = "CREATE TABLE items (id INT PRIMARY KEY, qty INT NOT NULL)";
+    const view = (head: string, tail: string) =>
+      `${table}; ${head} VIEW positive AS SELECT id, qty FROM items WHERE qty > 0${tail}`;
+    const { files, models } = migrationFiles([
+      view("CREATE", ""),
+      view("CREATE SQL SECURITY INVOKER", " WITH LOCAL CHECK OPTION"),
+      view("CREATE SQL SECURITY DEFINER", " WITH CHECK OPTION"),
+    ]);
+    assert.match(
+      files[1]!.sql,
+      /DROP VIEW positive;\nCREATE SQL SECURITY INVOKER VIEW positive AS .* WITH LOCAL CHECK OPTION;/,
+    );
+    assert.match(files[2]!.sql, /\nCREATE VIEW positive AS .* WITH CASCADED CHECK OPTION;/);
+    await withTarget(async (client, target) => {
+      for (let step = 1; step <= files.length; step++) {
+        await apply(target, files.slice(0, step), models[step]!);
+        const { live } = await read(client);
+        assert.deepEqual(
+          live.schema,
+          canonicalDatabaseSchema(models[step]!, live.defaults),
+          `${step}`,
+        );
+      }
+      // ALTER VIEW resets the characteristics it does not write (V4).
+      await client.query("ALTER VIEW positive AS SELECT id, qty FROM items WHERE qty > 0");
+      assert.match(
+        (await applyFailure(target, files, models[3]!)).message,
+        /^Database schema differs/,
+      );
     });
   },
 );

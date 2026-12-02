@@ -537,7 +537,7 @@ As for PostgreSQL (ADR 0004 Decision 5), the server's deparsed text is outside t
 
    `src/inspect.ts` reads `SCHEMATA`, `TABLES`, `COLUMNS`, `STATISTICS`, `TABLE_CONSTRAINTS`, `KEY_COLUMN_USAGE`, `REFERENTIAL_CONSTRAINTS`, `CHECK_CONSTRAINTS` and `VIEWS` into that shape. It parses `COLUMN_TYPE` against the closed type list of ADR 0009 Decision 4. `fromDatabaseSchema` refuses canonical models.
 
-2. **Catalog fingerprint** (`src/catalog.ts`). It holds the `INFORMATION_SCHEMA` text that the canonical model drops: `CHECK_CLAUSE`, `GENERATION_EXPRESSION`, `COLUMN_DEFAULT` with `EXTRA`, `STATISTICS.EXPRESSION` and `VIEW_DEFINITION`. Values are relativized to the connection's database as `libs/mysql/tests/native/catalog.ts:59-82` does. It excludes the history tables and view `DEFINER`/`SECURITY_TYPE`. Moving the test snapshot into the driver as runtime code follows ADR 0008, which kept PostgreSQL's two copies apart.
+2. **Catalog fingerprint** (`src/catalog.ts`). It holds the `INFORMATION_SCHEMA` text that the canonical model drops: `CHECK_CLAUSE`, `GENERATION_EXPRESSION`, `COLUMN_DEFAULT` with `EXTRA`, `STATISTICS.EXPRESSION` and `VIEW_DEFINITION`. Values are relativized to the connection's database as `libs/mysql/tests/native/catalog.ts:59-82` does. It excludes the history tables and view `DEFINER`/`SECURITY_TYPE`. Superseded in part by ADR 0021 Decision 5: `SECURITY_TYPE` and `CHECK_OPTION` are in the canonical model. Moving the test snapshot into the driver as runtime code follows ADR 0008, which kept PostgreSQL's two copies apart.
 
 **Which databases are introspected.** The server may hold databases of other applications. The driver introspects:
 

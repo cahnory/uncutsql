@@ -89,9 +89,9 @@ const joinText: Readonly<Record<JoinKind, string>> = {
 
 /**
  * Builds `[schema.]table [[AS] alias]`. An alias is a `ColId`, as PostgreSQL's `alias_clause`,
- * so join key words never read as aliases. Derived tables, parenthesized joins, table functions,
- * column alias lists and the Out forms of ADR 0003 Decision 4 are committed errors; anything else
- * that is not a name fails uncommitted.
+ * so join key words never read as aliases. Derived tables, table functions, column alias lists
+ * and the Out forms of ADR 0003 Decision 4 are committed errors; anything else that is not a name,
+ * a parenthesized join included, fails uncommitted.
  */
 export const tableReferenceRule = (names: PostgresNames): Codec<TableReference> =>
   located(
@@ -108,7 +108,7 @@ export const tableReferenceRule = (names: PostgresNames): Codec<TableReference> 
                 return yield* rejectAt(start, unsupported("a derived table"));
               }
             }
-            return yield* rejectAt(start, unsupported("a parenthesized join"));
+            return yield* Effect.fail(parseError(start, "a table name"));
           }
           if (!(yield* peek(state, names.columnId))) {
             return yield* Effect.fail(parseError(start, "a table name"));
@@ -199,8 +199,12 @@ const encodeFromItem = (
     if (!Object.hasOwn(joinText, join.kind)) {
       return yield* encodeError(`Unknown join kind ${String(join.kind)}`);
     }
+    // Left associative: a join on the left needs no parentheses, a join on the right does.
     const left = yield* encodeFromItem(table, rules, join.left);
-    const right = yield* table.encode(join.right);
+    const right =
+      typeof join.right === "object" && join.right !== null && join.right._tag === "Join"
+        ? `(${yield* encodeFromItem(table, rules, join.right)})`
+        : yield* table.encode(join.right);
     const head = `${left} ${joinText[join.kind]} ${right}`;
     if (join.kind === "CROSS") {
       return join.on === undefined && join.using === undefined
@@ -221,50 +225,88 @@ const encodeFromItem = (
   });
 
 /**
- * Builds the FROM item: a table followed by joins, read left associatively. `ON` reads the full
+ * Builds the FROM item: a table or a parenthesized join, followed by joins, read left
+ * associatively. `( join )` nests to any depth and keeps no node of its own; it must hold a join,
+ * as PostgreSQL's `joined_table`, and an alias after it is a committed error. `ON` reads the full
  * expression. A comma-separated list and `NATURAL JOIN` are committed errors: ADR 0003 Decision 4
  * lists only joins.
  */
-export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Codec<FromItem> =>
-  make<FromItem>({
+export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Codec<FromItem> => {
+  /** A table or `( join )`; `undefined` when neither starts and `required` is false. */
+  const decodePrimary = (
+    state: Reader,
+    required: boolean,
+  ): Effect.Effect<FromItem | undefined, ParseError> =>
+    Effect.gen(function* () {
+      const found = yield* take(state, table);
+      if (found !== undefined) {
+        return found.value;
+      }
+      const start = state.cursor;
+      if ((yield* take(state, openParen)) === undefined) {
+        return required ? yield* rejectAt(start, "a table name") : undefined;
+      }
+      const inner = yield* decodeTree(state, true);
+      if (inner?._tag !== "Join") {
+        return yield* rejectAt(state.cursor, "JOIN");
+      }
+      yield* need(state, closeParen);
+      if ((yield* peek(state, words.as)) || (yield* peek(state, rules.names.columnId))) {
+        return yield* rejectAt(state.cursor, unsupported("an alias of a parenthesized join"));
+      }
+      return inner;
+    });
+
+  const decodeTree = (
+    state: Reader,
+    required: boolean,
+  ): Effect.Effect<FromItem | undefined, ParseError> =>
+    Effect.gen(function* () {
+      const first = yield* decodePrimary(state, required);
+      if (first === undefined) {
+        return undefined;
+      }
+      let item: FromItem = first;
+      while (true) {
+        yield* rejectForms(state, rejectedJoins);
+        const kind = yield* decodeJoinKind(state);
+        if (kind === undefined) {
+          return item;
+        }
+        const right = (yield* decodePrimary(state, true)) as FromItem;
+        if (kind === "CROSS") {
+          item = { _tag: "Join", kind, left: item, right };
+        } else if ((yield* take(state, words.on)) !== undefined) {
+          item = {
+            _tag: "Join",
+            kind,
+            left: item,
+            on: yield* need(state, rules.expression),
+            right,
+          };
+        } else if ((yield* take(state, words.using)) !== undefined) {
+          item = {
+            _tag: "Join",
+            kind,
+            left: item,
+            right,
+            using: yield* decodeUsing(rules.names, state),
+          };
+        } else {
+          return yield* rejectAt(state.cursor, "ON or USING");
+        }
+      }
+    });
+
+  return make<FromItem>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
-        const first = yield* take(state, table);
-        if (first === undefined) {
-          return yield* Effect.fail(parseError(cursor, "a table name"));
-        }
-        let item: FromItem = first.value;
-        while (true) {
-          yield* rejectForms(state, rejectedJoins);
-          const kind = yield* decodeJoinKind(state);
-          if (kind === undefined) {
-            break;
-          }
-          const right = yield* need(state, table);
-          if (kind === "CROSS") {
-            item = { _tag: "Join", kind, left: item, right };
-          } else if ((yield* take(state, words.on)) !== undefined) {
-            item = {
-              _tag: "Join",
-              kind,
-              left: item,
-              on: yield* need(state, rules.expression),
-              right,
-            };
-          } else if ((yield* take(state, words.using)) !== undefined) {
-            item = {
-              _tag: "Join",
-              kind,
-              left: item,
-              right,
-              using: yield* decodeUsing(rules.names, state),
-            };
-          } else {
-            return yield* rejectAt(state.cursor, "ON or USING");
-          }
-        }
-        return finish(state, item);
+        const item = yield* decodeTree(state, false);
+        return item === undefined
+          ? yield* Effect.fail(parseError(cursor, "a table name"))
+          : finish(state, item);
       }),
     encode: (value) => encodeFromItem(table, rules, value),
   });
+};

@@ -375,6 +375,7 @@ const catalogSession = (introspection: MysqlIntrospection) => {
         ? []
         : [{ db: "shop", engine: "InnoDB", name: "tmp", options: "", type: "TEMPORARY", ...pair }]),
     ],
+    [sql.views]: () => [],
   };
   return fakeSession((statement) => {
     if (statement.startsWith("SELECT DATABASE() AS db, @@character_set_server")) {

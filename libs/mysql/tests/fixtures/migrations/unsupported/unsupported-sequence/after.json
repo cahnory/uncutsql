@@ -1,0 +1,6 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "sequences": [{ "definition": {}, "identity": { "name": "s" }, "name": "s" }]
+  }
+}

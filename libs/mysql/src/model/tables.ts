@@ -13,6 +13,7 @@ import type {
   ColumnAttribute,
   ColumnDefinition,
   CreateTable,
+  IndexType,
   KeyPart,
   TableElement,
   TableOption,
@@ -134,6 +135,9 @@ export const tableModel = (
         columnModel(element);
         break;
       case "PrimaryKey":
+        if (element.using?.type === "HASH") {
+          report("UnsupportedIndexType", `${label}: PRIMARY KEY … USING HASH is not supported`);
+        }
         setPrimaryKey(element.keyParts);
         break;
       case "Unique":
@@ -145,11 +149,17 @@ export const tableModel = (
               : { name: element.constraint }
             : { name: element.name }),
           parts: element.keyParts,
+          ...(element.using === undefined ? {} : { using: element.using }),
           unique: true,
         });
         break;
       case "Index":
-        keys.push({ name: element.name, parts: element.keyParts, unique: false });
+        keys.push({
+          name: element.name,
+          parts: element.keyParts,
+          unique: false,
+          ...(element.using === undefined ? {} : { using: element.using }),
+        });
         break;
       case "ForeignKey": {
         const model = foreignKeyModel(element, identity.schema);
@@ -331,12 +341,13 @@ export const columnSyntax = (
  * The `CREATE TABLE` of a table model, qualified by its database when it has one, with both
  * `CHARACTER SET` and `COLLATE` when the model has them. A catalog, an undeclared database,
  * unknown options or values the subset cannot write fail with `EncodeError`. `charsets` checks
- * the charset pairs, MySQL's table by default.
+ * the charset pairs, MySQL's table by default; `indexTypes` are the index types the profile writes.
  */
 export const tableSyntax = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   charsets: CharsetRules = mysqlCharsetRules,
+  indexTypes: readonly IndexType[] = [],
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
     const identity = isRecord(table) && isRecord(table.identity) ? table.identity : undefined;
@@ -372,7 +383,7 @@ export const tableSyntax = (
     );
     const primary = constraints.filter((item) => item._tag === "PrimaryKey");
     const indexes = yield* Effect.forEach(table.indexes ?? [], (index) =>
-      indexSyntax(label, index),
+      indexSyntax(label, index, indexTypes),
     );
     const options: TableOption[] =
       pair === undefined

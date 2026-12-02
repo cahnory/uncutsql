@@ -188,12 +188,14 @@ const queryValue = (
 /**
  * The `SET LOCAL` statements of each migration transaction, given the session's `lock_timeout`. A
  * `lock_timeout` set through the target's `options` is kept; `0` (no timeout) becomes `5s`, as
- * the SQLite driver's 5000 ms busy timeout.
+ * the SQLite driver's 5000 ms busy timeout. Function bodies are not checked at creation, as in
+ * pg_dump, because an `sql` body may read a table a later statement creates (ADR 0023 Decision 6).
  */
 export const transactionSettings = (lockTimeout: string): readonly string[] => [
   "SET LOCAL search_path = public",
   "SET LOCAL standard_conforming_strings = on",
   "SET LOCAL client_encoding = 'UTF8'",
+  "SET LOCAL check_function_bodies = off",
   ...(lockTimeout.trim() === "0" ? ["SET LOCAL lock_timeout = '5s'"] : []),
 ];
 

@@ -8,6 +8,36 @@ import { fileURLToPath } from "node:url";
 
 const example = fileURLToPath(new URL("../examples/codegen-postgresql", import.meta.url));
 
+test("a foreign key to an external table changes no generated PostgreSQL code", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-postgresql-external-demo-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  cpSync(example, cwd, { recursive: true });
+  symlinkSync(
+    fileURLToPath(new URL("../node_modules", import.meta.url)),
+    join(cwd, "node_modules"),
+    "dir",
+  );
+  writeFileSync(join(cwd, "package.json"), '{"type":"module"}');
+  const generate = (schema: string) => {
+    writeFileSync(join(cwd, "schema/profiles.uncut.sql"), schema);
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(import.meta.resolve("@uncutsql/cli/bin")), "codegen"],
+      { cwd, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return ["database.ts", "models.ts"].map((file) =>
+      readFileSync(join(cwd, "generated", file), "utf8"),
+    );
+  };
+  // Branding is on: the primary key keeps its own brand and takes none from the external table.
+  const without = generate("CREATE TABLE profiles (id uuid PRIMARY KEY, owner uuid);");
+  const external = generate(`DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY);
+CREATE TABLE profiles (id uuid PRIMARY KEY REFERENCES auth.users, owner uuid REFERENCES auth.users);`);
+  assert.match(external[0]!, /ProfilesId/);
+  assert.deepEqual(external, without);
+});
+
 test("PostgreSQL codegen demo generates offline, matches checked-in outputs and compiles", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-postgresql-codegen-demo-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
@@ -46,6 +76,15 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   assert.match(database, /"customer_id": AccountsId;/);
   assert.match(database, /"reviewer_id": Generated<AccountsId \| null>/);
   assert.match(database, /\\"public\\",\\"accounts\\",\\"id\\"/);
+  // ADR 0022 Decision 7: serial and nextval columns are omittable and writable on insert.
+  assert.match(database, /"id": Generated<TicketsId>/);
+  assert.match(database, /"reference": Generated<number>/);
+  const models = readFileSync(join(cwd, "generated/models.ts"), "utf8");
+  assert.match(models, /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\)/);
+  assert.match(
+    models,
+    /\["reference"\]: sqlField\(Schema\.Number, Schema\.optionalKey\(Schema\.Number\)/,
+  );
   assert.doesNotMatch(database, /order_totals/i);
   assert.equal(run("--check").status, 0);
 

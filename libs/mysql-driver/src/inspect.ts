@@ -188,7 +188,8 @@ export type InspectionQuery =
   | "schemata"
   | "statistics"
   | "tableConstraints"
-  | "tables";
+  | "tables"
+  | "views";
 
 /**
  * The introspection statements for `databases`, a list of string literals (`'shop', 'audit'`).
@@ -239,6 +240,22 @@ const mysqlInspectionQueries: InspectionQueries = (databases) => {
     LEFT JOIN INFORMATION_SCHEMA.COLLATION_CHARACTER_SET_APPLICABILITY c
       ON c.COLLATION_NAME = t.TABLE_COLLATION
     WHERE ${inList("t.TABLE_SCHEMA")}`,
+    views: `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS name, SECURITY_TYPE AS security,
+      CHECK_OPTION AS checkOption
+    FROM INFORMATION_SCHEMA.VIEWS WHERE ${inList("TABLE_SCHEMA")}`,
+  };
+};
+
+/**
+ * The `DatabaseView.options` of a `VIEWS` row (ADR 0021 Decision 5): `INVOKER` and a `LOCAL` or
+ * `CASCADED` check option, the defaults `DEFINER` and `NONE` omitted.
+ */
+const viewOptions = (row: Row | undefined): { readonly [key: string]: SchemaValue } => {
+  const security = text(row?.["security"]).toUpperCase();
+  const check = text(row?.["checkOption"]).toUpperCase();
+  return {
+    ...(check === "LOCAL" || check === "CASCADED" ? { "mysql:checkOption": check } : {}),
+    ...(security === "INVOKER" ? { "mysql:sqlSecurity": "INVOKER" } : {}),
   };
 };
 
@@ -273,6 +290,11 @@ const mysqlColumnDefault: ColumnDefaultReader = ({ columnDefault, extra, typeNam
 export interface MysqlIntrospection {
   /** Reads `COLUMN_DEFAULT` with `EXTRA`. */
   readonly columnDefault: ColumnDefaultReader;
+  /**
+   * The `INDEX_TYPE`s besides `BTREE` that the server keeps (none when absent), read as `mysql:using` on an index
+   * that is not the primary key (ADR 0021 Decision 2). Any other type is refused by name.
+   */
+  readonly indexTypes?: readonly string[];
   /** The model data type of a `COLUMN_TYPE`, or `undefined` for an unsupported type. */
   readonly parseColumnType: (
     columnType: string,
@@ -283,6 +305,8 @@ export interface MysqlIntrospection {
 /** MySQL 8.4's introspection. */
 export const mysqlIntrospection: MysqlIntrospection = Object.freeze({
   columnDefault: mysqlColumnDefault,
+  // InnoDB in MySQL builds every index as BTREE and keeps no other type (ADR 0021, I1).
+  indexTypes: Object.freeze([]),
   parseColumnType,
   queries: mysqlInspectionQueries,
 });
@@ -372,7 +396,8 @@ const tableKey = (db: unknown, name: unknown): string => JSON.stringify([text(db
  * snapshot or the progress snapshot names) into the canonical model, with the charset defaults.
  * Other databases are ignored, and so are the history tables. An unsupported live object fails
  * with "Unsupported live schema object <kind> <db.name>". `CHECK` names come from
- * `TABLE_CONSTRAINTS` and view identities from `TABLES`; the check clauses and view definitions
+ * `TABLE_CONSTRAINTS`, view identities from `TABLES` and view characteristics from `VIEWS`
+ * (ADR 0021 Decision 5); the check clauses and view definitions
  * belong to `catalogFingerprint`. Requires a session set up by the driver. `introspection`
  * replaces the statements, the `COLUMN_TYPE` parser and the `COLUMN_DEFAULT` reader.
  */
@@ -425,6 +450,9 @@ export const inspectDatabase = (
 
     const tables = new Map<string, TableEntry>();
     const views: DatabaseView[] = [];
+    const viewRows = new Map(
+      (yield* read("views")).map((row) => [tableKey(row["db"], row["name"]), row] as const),
+    );
     for (const row of yield* read("tables")) {
       const db = text(row["db"]);
       const name = text(row["name"]);
@@ -432,7 +460,13 @@ export const inspectDatabase = (
         continue;
       }
       if (text(row["type"]) === "VIEW") {
-        views.push({ identity: identityOf(db, name), name, query: null });
+        const options = viewOptions(viewRows.get(tableKey(db, name)));
+        views.push({
+          identity: identityOf(db, name),
+          name,
+          ...(Object.keys(options).length ? { options } : {}),
+          query: null,
+        });
         continue;
       }
       if (text(row["type"]) !== "BASE TABLE") {
@@ -464,8 +498,16 @@ export const inspectDatabase = (
       }
       const name = text(row["name"]);
       const indexType = text(row["indexType"]).toUpperCase();
-      if (indexType === "FULLTEXT" || indexType === "SPATIAL") {
-        return yield* Effect.fail(unsupported(`${indexType} index`, `${table.label}.${name}`));
+      if (
+        indexType !== "BTREE" &&
+        (name === "PRIMARY" || !(introspection.indexTypes ?? []).includes(indexType))
+      ) {
+        return yield* Effect.fail(
+          unsupported(
+            name === "PRIMARY" ? `${indexType} primary key` : `${indexType} index`,
+            `${table.label}.${name}`,
+          ),
+        );
       }
       if (text(row["visible"]) === "NO") {
         return yield* Effect.fail(unsupported("invisible index", `${table.label}.${name}`));
@@ -488,12 +530,14 @@ export const inspectDatabase = (
           ...order,
         };
       });
+      const indexType = text(rows[0]!["indexType"]).toUpperCase();
       if (name === "PRIMARY") {
         table.constraints.push({ kind: "PrimaryKey", properties: { name, parts: terms } });
       } else {
         table.indexes.push({
           key: foldKey(name),
           name,
+          ...(indexType === "BTREE" ? {} : { options: { "mysql:using": indexType } }),
           terms,
           unique: Number(rows[0]!["nonUnique"]) === 0,
           where: null,

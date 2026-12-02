@@ -1,13 +1,15 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   SchemaValue,
@@ -15,10 +17,20 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { externalStatements } from "../model/externals.ts";
+import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
+import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import {
+  alterSequenceSyntax,
+  integerOf as bigint,
+  canonicalSequenceValues,
+  integerLimits,
+  sequenceSyntax,
+} from "../model/sequences.ts";
 import { tableStatements } from "../model/tables.ts";
-import { viewSyntax } from "../model/views.ts";
+import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
   foreignKeyName,
@@ -65,7 +77,7 @@ const constraintName = (item: Constraint): string => String(item.properties["nam
  * The physical constraints of a table: the `Check`, `Unique`, `PrimaryKey` and `ForeignKey`
  * entries of its column and table constraints, as table constraints with resolved names, sorted
  * by name. A column `REFERENCES` becomes a one-column `ForeignKey`, and omitted referenced columns
- * resolve to the target's primary key in `model`. Placement, declaration order, `Null` markers
+ * resolve to the primary key of the target, a table or external table of `model`. Placement, declaration order, `Null` markers
  * and default spellings are dropped. NOT NULL stays a column property.
  */
 export const physicalConstraints = (
@@ -79,8 +91,14 @@ export const physicalConstraints = (
     : Effect.succeed(constraints);
 };
 
+/** The tables a foreign key can reference: external tables (ADR 0024) and the model's own. */
 const tablesByKey = (model: DatabaseSchema): ReadonlyMap<string, DatabaseTable> =>
-  new Map(model.tables.map((table) => [resolvedTableKey(table.identity), table]));
+  new Map(
+    [...(model.externals?.tables ?? []), ...model.tables].map((table) => [
+      resolvedTableKey(table.identity),
+      table,
+    ]),
+  );
 
 const physicalSet = (
   table: DatabaseTable,
@@ -229,9 +247,32 @@ const physicalSet = (
 export interface Renames {
   /** `tableKey` of the before identity (with its schema) → before column name → after name. */
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
+  readonly sequences?: ReadonlyMap<string, string>;
   /** `tableKey` of the before identity (with its schema) → after name, in the same schema. */
   readonly tables?: ReadonlyMap<string, string>;
 }
+
+/** A `nextval` default's sequence reference, renamed with the migration's sequence renames. */
+const renameNextValue = (
+  record: { readonly [key: string]: SchemaValue },
+  renames: Renames,
+): SchemaValue => {
+  const sequence = record["sequence"];
+  if (
+    !isRecord(sequence) ||
+    typeof sequence["name"] !== "string" ||
+    typeof sequence["schema"] !== "string"
+  ) {
+    return record;
+  }
+  const target = renames.sequences?.get(
+    resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] }),
+  );
+  return target === undefined
+    ? record
+    : { ...record, sequence: { ...(sequence as Properties), name: target } };
+};
 
 const noColumns: ReadonlyMap<string, string> = new Map();
 
@@ -257,6 +298,9 @@ export const renameExpression = (
       return node;
     }
     const record = node as { readonly [key: string]: SchemaValue };
+    if (record["_tag"] === "NextValue") {
+      return renameNextValue(record, renames);
+    }
     if (record["_tag"] === "ColumnReference" && typeof record["column"] === "string") {
       const qualifier = record["table"];
       const own =
@@ -313,6 +357,18 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
 
 const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({
   ...index,
+  // ADR 0020 Decision 4: the INCLUDE columns are renamed with the table's columns.
+  ...(index.options?.[includeOption] === undefined
+    ? {}
+    : {
+        options: {
+          ...index.options,
+          [includeOption]: renameColumns(
+            index.options[includeOption],
+            renames.columns?.get(resolvedTableKey(table)) ?? noColumns,
+          ),
+        },
+      }),
   terms: index.terms.map((term) =>
     isRecord(term) && term["expression"] !== undefined
       ? {
@@ -333,10 +389,35 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
  * constraint and index columns, referenced tables and columns, and the column references of
  * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
  * names are kept, so the physical set of the result holds the derived names after the renames.
- * View queries are left unchanged.
+ * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
+ * table and column renames. View queries are left unchanged.
  */
 export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
+  ...(model.sequences === undefined
+    ? {}
+    : {
+        sequences: model.sequences.map((sequence): DatabaseSequence => {
+          const name = renames.sequences?.get(resolvedTableKey(sequence.identity));
+          const owner = sequence.owner;
+          const ownerKey = owner === undefined ? undefined : resolvedTableKey(owner.table);
+          return {
+            ...sequence,
+            ...(name === undefined ? {} : { identity: { ...sequence.identity, name }, name }),
+            ...(owner === undefined || ownerKey === undefined
+              ? {}
+              : {
+                  owner: {
+                    column: renames.columns?.get(ownerKey)?.get(owner.column) ?? owner.column,
+                    table: {
+                      ...owner.table,
+                      name: renames.tables?.get(ownerKey) ?? owner.table.name,
+                    },
+                  },
+                }),
+          };
+        }),
+      }),
   tables: model.tables.map((table): DatabaseTable => {
     const key = resolvedTableKey(table.identity);
     const columns = renames.columns?.get(key) ?? noColumns;
@@ -370,32 +451,18 @@ const withoutName = (item: Constraint): SchemaValue => {
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
   schemaValueEqual(withoutName(left), withoutName(right));
 
-/** Whether two indexes have the same definition, whatever their names. */
+/**
+ * Whether two indexes have the same definition, whatever their names. Options take part, an
+ * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename.
+ */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { terms: left.terms, unique: left.unique, where: left.where },
-    { terms: right.terms, unique: right.unique, where: right.where },
+    { options: left.options ?? {}, terms: left.terms, unique: left.unique, where: left.where },
+    { options: right.options ?? {}, terms: right.terms, unique: right.unique, where: right.where },
   );
 
 // ---------------------------------------------------------------------------
 // Canonical model (ADR 0004 Decision 5, "Live introspection", item 1).
-
-const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
-  bigint: [-(2n ** 63n), 2n ** 63n - 1n],
-  integer: [-(2n ** 31n), 2n ** 31n - 1n],
-  smallint: [-(2n ** 15n), 2n ** 15n - 1n],
-};
-
-const bigint = (value: SchemaValue | undefined): bigint | undefined => {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  try {
-    return BigInt(value);
-  } catch {
-    return undefined;
-  }
-};
 
 /**
  * The identity properties without its name and without the sequence values that equal the
@@ -403,40 +470,19 @@ const bigint = (value: SchemaValue | undefined): bigint | undefined => {
  * value when ascending, minimum the type's smallest value and maximum -1 when descending, and
  * start at the minimum (ascending) or maximum (descending).
  */
-const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaValue): Properties => {
-  const result: Properties = pick(properties, [
-    "generation",
-    "start",
-    "increment",
-    "minValue",
-    "maxValue",
-    "cache",
-    "cycle",
-  ]);
-  const limits = isRecord(dataType) ? integerLimits[String(dataType["name"])] : undefined;
-  const increment = properties["increment"] === undefined ? 1n : bigint(properties["increment"]);
-  if (limits === undefined || increment === undefined || increment === 0n) {
-    return result;
-  }
-  const ascending = increment > 0n;
-  const minDefault = ascending ? 1n : limits[0];
-  const maxDefault = ascending ? limits[1] : -1n;
-  const min = bigint(properties["minValue"]) ?? minDefault;
-  const max = bigint(properties["maxValue"]) ?? maxDefault;
-  const defaults: Readonly<Record<string, bigint>> = {
-    cache: 1n,
-    increment: 1n,
-    maxValue: maxDefault,
-    minValue: minDefault,
-    start: ascending ? min : max,
-  };
-  for (const [key, value] of Object.entries(defaults)) {
-    if (bigint(result[key]) === value) {
-      delete result[key];
-    }
-  }
-  return result;
-};
+const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaValue): Properties =>
+  canonicalSequenceValues(
+    pick(properties, [
+      "generation",
+      "start",
+      "increment",
+      "minValue",
+      "maxValue",
+      "cache",
+      "cycle",
+    ]),
+    isRecord(dataType) ? String(dataType["name"]) : "",
+  );
 
 /** The resolved sequence of an identity column: every option, with the type's defaults applied. */
 export interface IdentitySequence {
@@ -529,13 +575,18 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
       : undefined;
   return {
     ...(column === undefined ? { expression: null } : { column }),
-    ...pick(record, ["order", "nulls", "collation"]),
+    ...pick(record, ["order", "nulls", "collation", "opclass"]),
   };
 };
 
 const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   key: index.name,
   name: index.name,
+  // The access method and INCLUDE columns; an empty map stays absent, as introspection omits
+  // btree and an index without INCLUDE.
+  ...(index.options === undefined || Object.keys(index.options).length === 0
+    ? {}
+    : { options: index.options }),
   terms: index.terms.map(canonicalTerm),
   unique: index.unique,
   where: index.where === null ? null : true,
@@ -565,11 +616,34 @@ const canonicalTable = (
   };
 };
 
+// The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
+  ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
   query: null,
 });
+
+/**
+ * A function with each argument default reduced to its presence (`default: true`): the catalog
+ * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
+ */
+const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
+  const args = fn.definition["arguments"];
+  return Array.isArray(args)
+    ? {
+        ...fn,
+        definition: {
+          ...fn.definition,
+          arguments: args.map((argument) =>
+            isRecord(argument) && argument["default"] !== undefined
+              ? { ...argument, default: true }
+              : argument,
+          ),
+        },
+      }
+    : fn;
+};
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -578,6 +652,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
  * - namespaces as declared, sorted by name;
+ * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
@@ -585,8 +660,15 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - the physical constraint set as table constraints sorted by resolved name, with `Check`
  *   reduced to its name;
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
- *   order, nulls and collation, and `where` reduced to `true` or `null`;
- * - views reduced to their identity and name, with `query: null`.
+ *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
+ *   and non-empty options (the
+ *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
+ * - views reduced to their identity and name, with `query: null`, and the
+ *   `postgresql:materialized` option of a materialized view kept;
+ * - functions sorted by key, with each argument default reduced to `default: true` and the body
+ *   kept exactly (ADR 0023 Decision 6);
+ * - no externals: they resolve implicit referenced columns, then are dropped (ADR 0024
+ *   Decision 3).
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -610,6 +692,9 @@ export const canonicalDatabaseSchema = (
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
+      return yield* refuse("Database model contains malformed sequences");
+    }
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
@@ -617,6 +702,7 @@ export const canonicalDatabaseSchema = (
       );
     }
     yield* Effect.forEach(model.namespaces, namespaceStatement);
+    yield* externalStatements(model);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
     const tables = tablesByKey(model);
@@ -633,8 +719,36 @@ export const canonicalDatabaseSchema = (
     const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
       byCodePoint(left.name, right.name),
     );
+    const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
+      Effect.gen(function* () {
+        yield* sequenceSyntax(sequence, declared);
+        const owner = yield* alterSequenceSyntax(sequence);
+        return {
+          definition: sequence.definition,
+          identity: { name: sequence.name, schema: sequence.identity.schema! },
+          name: sequence.name,
+          ...(owner === undefined
+            ? {}
+            : {
+                owner: {
+                  column: owner.owner.column,
+                  table: { name: owner.owner.table, schema: owner.owner.schema! },
+                },
+              }),
+        } satisfies DatabaseSequence;
+      }),
+    )).toSorted((left, right) => byIdentity(left.identity, right.identity));
+    if (model.functions !== undefined && !Array.isArray(model.functions)) {
+      return yield* refuse("Database model contains malformed functions");
+    }
+    yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
+    const functions = (model.functions ?? [])
+      .map(canonicalFunction)
+      .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
     return {
       namespaces,
+      ...(functions.length ? { functions } : {}),
+      ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
     };

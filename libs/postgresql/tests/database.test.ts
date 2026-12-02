@@ -293,6 +293,55 @@ test("views have schema-qualified identities, optional columns and a resolved se
   assert.ok(!("views" in convert("CREATE TABLE t ()")));
 });
 
+test("FROM tables inside subqueries carry their schema, and the model round-trips", () => {
+  const model =
+    convert(`CREATE SCHEMA app; CREATE TABLE app.t (a integer); CREATE TABLE u (b integer);
+    CREATE VIEW v AS SELECT (SELECT max(a) FROM app.t) AS m, ARRAY(SELECT b FROM u) AS bs FROM u
+    WHERE EXISTS (SELECT 1 FROM app.t WHERE t.a IN (SELECT b FROM public.u))`);
+  const text = JSON.stringify(model.views![0]!.query);
+  const references = [...text.matchAll(/\{"_tag":"TableReference",[^}]*\}/g)].map(([found]) =>
+    JSON.parse(found),
+  );
+  assert.deepEqual(references, [
+    { _tag: "TableReference", schema: "app", table: "t" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+    { _tag: "TableReference", schema: "app", table: "t" },
+    { _tag: "TableReference", schema: "public", table: "u" },
+  ]);
+  const written = write(model);
+  assert.match(
+    written,
+    /CREATE VIEW public\.v AS SELECT \(SELECT max\(a\) FROM app\.t\) AS m, ARRAY\(SELECT b FROM public\.u\) AS bs FROM public\.u WHERE EXISTS \(SELECT 1 FROM app\.t WHERE t\.a IN \(SELECT b FROM public\.u\)\);/,
+  );
+  assert.deepEqual(convert(written), model);
+});
+
+test("CTE references stay unqualified, shadow tables, and the model round-trips", () => {
+  const model = convert(`CREATE TABLE t (a integer); CREATE TABLE c (a integer);
+    CREATE VIEW v AS WITH c AS (SELECT a FROM t), d (x) AS (SELECT a FROM c) SELECT x FROM d JOIN public.c ON TRUE`);
+  const text = JSON.stringify(model.views![0]!.query);
+  const references = [...text.matchAll(/\{"_tag":"TableReference",[^}]*\}/g)].map(([found]) =>
+    JSON.parse(found),
+  );
+  const sorted = references.toSorted((a, b) =>
+    `${a.table}.${a.schema}`.localeCompare(`${b.table}.${b.schema}`),
+  );
+  assert.deepEqual(sorted, [
+    { _tag: "TableReference", schema: "public", table: "c" },
+    { _tag: "TableReference", table: "c" },
+    { _tag: "TableReference", table: "d" },
+    { _tag: "TableReference", schema: "public", table: "t" },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(model)), model);
+  const written = write(model);
+  assert.match(
+    written,
+    /CREATE VIEW public\.v AS WITH c AS \(SELECT a FROM public\.t\), d \(x\) AS \(SELECT a FROM c\) SELECT x FROM d JOIN public\.c ON TRUE;/,
+  );
+  assert.deepEqual(convert(written), model);
+});
+
 test("view diagnostics: undeclared schemas, long names and relation-name collisions", () => {
   assert.deepEqual(codes("CREATE VIEW app.v AS SELECT 1"), ["UndeclaredNamespace"]);
   // Statements are read in order: the schema must exist before its view.
@@ -345,7 +394,10 @@ test("fromDatabaseSchema writes views after the tables with qualified names", ()
     ["view without schema", { ...view, identity: { name: "v" } }],
     ["undeclared namespace", { ...view, identity: { name: "v", schema: "other" } }],
     ["identity name", { ...view, name: "V" }],
-    ["unknown field", { ...view, options: {} }],
+    ["unknown field", { ...view, comment: "x" }],
+    ["malformed options", { ...view, options: ["postgresql:materialized"] }],
+    ["other dialect option", { ...view, options: { "mysql:algorithm": "MERGE" } }],
+    ["materialized false", { ...view, options: { "postgresql:materialized": false } }],
     ["empty columns", { ...view, columns: [] }],
     ["column type", { ...view, columns: [1] }],
     ["too many columns", { ...view, columns: ["x", "y"] }],
@@ -371,6 +423,75 @@ test("fromDatabaseSchema writes views after the tables with qualified names", ()
     assert.ok(Result.isFailure(result), label);
     assert.equal(result.failure._tag, "EncodeError", `${label}: ${result.failure.message}`);
   }
+});
+
+// ADR 0020 Decision 6.
+test("a materialized view is a view with postgresql:materialized; DATA clauses have no model value", () => {
+  const base = "CREATE TABLE t (a integer)";
+  const model = convert(`${base}; CREATE MATERIALIZED VIEW m (x) AS SELECT a FROM t WITH NO DATA`);
+  assert.deepEqual(model.views, [
+    {
+      columns: ["x"],
+      identity: { name: "m", schema: "public" },
+      name: "m",
+      options: { "postgresql:materialized": true },
+      query: convert(`${base}; CREATE VIEW m (x) AS SELECT a FROM t`).views![0]!.query,
+    },
+  ]);
+  for (const sql of [
+    "CREATE MATERIALIZED VIEW m (x) AS SELECT a FROM t",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS m (x) AS SELECT a FROM t WITH DATA",
+  ]) {
+    assert.deepEqual(convert(`${base}; ${sql}`), model, sql);
+  }
+  // fromDatabaseSchema writes it without a DATA clause, and an empty options map is no option.
+  assert.match(
+    write(model),
+    /\nCREATE MATERIALIZED VIEW public\.m \(x\) AS SELECT a FROM public\.t;$/,
+  );
+  const plain = convert(`${base}; CREATE VIEW m (x) AS SELECT a FROM t`);
+  const emptied = { ...plain, views: [{ ...plain.views![0]!, options: {} }] };
+  assert.equal(write(emptied), write(plain));
+});
+
+test("materialized view diagnostics: IF NOT EXISTS, collisions and indexes", () => {
+  const base = "CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW m AS SELECT a FROM t";
+  // IF NOT EXISTS over an equal definition is no-op; over a different one it would be skipped.
+  assert.equal(
+    convert(`${base}; CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a FROM t WITH NO DATA`)
+      .views?.length,
+    1,
+  );
+  for (const sql of [
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a + 1 FROM t",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS t AS SELECT 1",
+    "CREATE VIEW n AS SELECT 1; CREATE MATERIALIZED VIEW IF NOT EXISTS n AS SELECT 1",
+  ]) {
+    assert.deepEqual(codes(`${base}; ${sql}`), ["IgnoredIfNotExists"], sql);
+  }
+  for (const sql of [
+    "CREATE VIEW m AS SELECT 1",
+    "CREATE MATERIALIZED VIEW m AS SELECT 1",
+    "CREATE TABLE m ()",
+    "CREATE INDEX m ON t (a)",
+    "CREATE INDEX i ON t (a); CREATE MATERIALIZED VIEW i AS SELECT 1",
+  ]) {
+    assert.deepEqual(codes(`${base}; ${sql}`), ["RelationNameCollision"], sql);
+  }
+  // ADR 0020: indexes on materialized views are a named diagnostic, not UndeclaredTable.
+  const result = Effect.runSync(
+    Effect.result(toDatabaseSchema(parse(`${base}; CREATE UNIQUE INDEX i ON m (a)`))),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => [item.code, item.message]),
+    [
+      [
+        "UnsupportedMaterializedViewIndex",
+        "Index public.i is on materialized view public.m: indexes on materialized views are not supported yet",
+      ],
+    ],
+  );
 });
 
 test("column constraints map to their AST kind with semantic properties", () => {
@@ -444,7 +565,8 @@ test("column constraints map to their AST kind with semantic properties", () => 
 });
 
 test("table constraints map to their AST kind with semantic properties", () => {
-  const model = table(`CREATE SCHEMA s; CREATE TABLE s.t (a integer, b integer,
+  const model =
+    table(`CREATE TABLE u (x integer); CREATE SCHEMA s; CREATE TABLE s.t (a integer, b integer,
     CONSTRAINT t_pk PRIMARY KEY (a, b), UNIQUE NULLS NOT DISTINCT (b), CHECK (a <> b),
     FOREIGN KEY (a) REFERENCES u (x) ON UPDATE RESTRICT INITIALLY DEFERRED)`);
   assert.deepEqual(model.constraints, [
@@ -587,6 +709,11 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
     ["index where", withTable({ indexes: [{ ...index, where: "id > 0" }] })],
     [
       "unknown index term field",
+      withTable({ indexes: [{ ...index, terms: [{ ...term, x: 1 }] }] }),
+    ],
+    [
+      // The default class of an integer column, which the model never stores.
+      "default operator class",
       withTable({ indexes: [{ ...index, terms: [{ ...term, opclass: "int4_ops" }] }] }),
     ],
     ["ascending order", withTable({ indexes: [{ ...index, terms: [{ ...term, order: "ASC" }] }] })],
@@ -644,4 +771,145 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
   );
   assert.ok(Result.isFailure(duplicate));
   assert.equal(duplicate.failure._tag, "SchemaDiffError");
+});
+
+test("an out-of-line constraint gives the model of the inline form written last", () => {
+  const out = (action: string, columns = "a integer, b integer, c text") =>
+    `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (${columns}); ALTER TABLE ONLY public.t ADD ${action}`;
+  const inline = (element: string, columns = "a integer, b integer, c text") =>
+    `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (${columns}, ${element})`;
+  for (const element of [
+    "CONSTRAINT t_pkey PRIMARY KEY (a, b)",
+    "PRIMARY KEY (a)",
+    "CONSTRAINT t_uq UNIQUE NULLS NOT DISTINCT (a) DEFERRABLE",
+    "UNIQUE (b, c)",
+    "CONSTRAINT t_chk CHECK (a > 0 AND c IS NOT NULL)",
+    "CHECK (b < 10)",
+    "CONSTRAINT t_fk FOREIGN KEY (a) REFERENCES p (id) MATCH FULL ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED",
+    "FOREIGN KEY (a) REFERENCES p",
+  ]) {
+    assert.deepEqual(convert(out(element)), convert(inline(element)), element);
+  }
+  // Statement order is the constraint order, and a column's own constraints stay first.
+  assert.deepEqual(
+    convert(
+      "CREATE TABLE t (a integer PRIMARY KEY, b integer); ALTER TABLE t ADD UNIQUE (b); ALTER TABLE t ADD CHECK (a > 0)",
+    ),
+    convert("CREATE TABLE t (a integer PRIMARY KEY, b integer, UNIQUE (b), CHECK (a > 0))"),
+  );
+  // fromDatabaseSchema writes the same inline statements for both spellings.
+  const model = convert(out("CONSTRAINT t_pkey PRIMARY KEY (a)"));
+  assert.equal(write(model), write(convert(inline("CONSTRAINT t_pkey PRIMARY KEY (a)"))));
+  assert.deepEqual(convert(write(model)), model);
+});
+
+test("foreign keys can form a cycle between two tables only out of line", () => {
+  const cycle =
+    "CREATE TABLE a (id integer PRIMARY KEY, b_id integer); CREATE TABLE b (id integer PRIMARY KEY, a_id integer); " +
+    "ALTER TABLE ONLY a ADD CONSTRAINT a_b FOREIGN KEY (b_id) REFERENCES b (id); " +
+    "ALTER TABLE ONLY b ADD CONSTRAINT b_a FOREIGN KEY (a_id) REFERENCES a (id)";
+  const model = convert(cycle);
+  assert.deepEqual(
+    model.tables.map((item) => (item.constraints ?? []).map((c) => c.kind)),
+    [["ForeignKey"], ["ForeignKey"]],
+  );
+});
+
+test("ALTER TABLE diagnostics: undeclared and later-declared targets, views, indexes and names", () => {
+  assert.deepEqual(codes("ALTER TABLE t ADD PRIMARY KEY (a)"), ["UndeclaredTable"]);
+  // Statements are read in order: the table must exist before the ALTER TABLE.
+  assert.deepEqual(codes("ALTER TABLE t ADD PRIMARY KEY (a); CREATE TABLE t (a integer)"), [
+    "UndeclaredTable",
+  ]);
+  assert.deepEqual(
+    codes("CREATE SCHEMA app; CREATE TABLE t (a integer); ALTER TABLE app.t ADD PRIMARY KEY (a)"),
+    ["UndeclaredTable"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t; ALTER TABLE v ADD CHECK (a > 0)",
+    ),
+    ["AlterTableTargetNotTable"],
+  );
+  assert.deepEqual(
+    codes("CREATE TABLE t (a integer); CREATE INDEX i ON t (a); ALTER TABLE i ADD CHECK (a > 0)"),
+    ["AlterTableTargetNotTable"],
+  );
+  // A constraint name is never overridden: table constraints, column constraints and earlier ALTERs.
+  for (const sql of [
+    "CREATE TABLE t (a integer, CONSTRAINT k CHECK (a > 0)); ALTER TABLE t ADD CONSTRAINT k UNIQUE (a)",
+    "CREATE TABLE t (a integer CONSTRAINT k CHECK (a > 0)); ALTER TABLE t ADD CONSTRAINT K UNIQUE (a)",
+    "CREATE TABLE t (a integer); ALTER TABLE t ADD CONSTRAINT k UNIQUE (a); ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0)",
+  ]) {
+    assert.deepEqual(codes(sql), ["DuplicateConstraintName"], sql);
+  }
+  // The same name is free on another table.
+  assert.equal(
+    convert(
+      "CREATE TABLE t (a integer); CREATE TABLE u (a integer); ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0); ALTER TABLE u ADD CONSTRAINT k CHECK (a > 0)",
+    ).tables.length,
+    2,
+  );
+  // Name-length checks apply as for inline constraints.
+  assert.ok(
+    codes(
+      `CREATE TABLE t (a integer); ALTER TABLE t ADD CONSTRAINT ${"a".repeat(64)} CHECK (a > 0)`,
+    ).includes("NameTooLong"),
+  );
+});
+
+test("an out-of-line default gives the model of the inline default and round-trips", () => {
+  const out = convert(
+    'CREATE TABLE t (a integer, b text); ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT lower("x"); ALTER TABLE t ALTER a SET DEFAULT 1 + 2',
+  );
+  assert.deepEqual(
+    out,
+    convert('CREATE TABLE t (a integer DEFAULT 1 + 2, b text DEFAULT lower("x"))'),
+  );
+  // The default goes after the constraints the column already has.
+  assert.deepEqual(
+    convert("CREATE TABLE t (a integer NOT NULL); ALTER TABLE t ALTER a SET DEFAULT 1"),
+    convert("CREATE TABLE t (a integer NOT NULL DEFAULT 1)"),
+  );
+  // An a_expr-only default is parenthesized by the inline writer.
+  const wide = convert(
+    "CREATE TABLE t (a boolean); ALTER TABLE t ALTER a SET DEFAULT true AND false",
+  );
+  assert.deepEqual(convert(write(wide)), wide);
+  assert.deepEqual(convert(write(out)), out);
+});
+
+test("ALTER COLUMN SET DEFAULT diagnostics", () => {
+  assert.deepEqual(codes("ALTER TABLE t ALTER a SET DEFAULT 1"), ["UndeclaredTable"]);
+  assert.deepEqual(codes("CREATE TABLE t (a integer); ALTER TABLE t ALTER b SET DEFAULT 1"), [
+    "UndeclaredColumn",
+  ]);
+  assert.deepEqual(
+    codes("CREATE TABLE t (a integer DEFAULT 0); ALTER TABLE t ALTER a SET DEFAULT 1"),
+    ["DuplicateDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); ALTER TABLE t ALTER a SET DEFAULT 1; ALTER TABLE t ALTER a SET DEFAULT 2",
+    ),
+    ["DuplicateDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); ALTER TABLE t ALTER a SET DEFAULT 1",
+    ),
+    ["InvalidColumnDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a) STORED); ALTER TABLE t ALTER b SET DEFAULT 1",
+    ),
+    ["InvalidColumnDefault"],
+  );
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t; ALTER TABLE v ALTER a SET DEFAULT 1",
+    ),
+    ["AlterTableTargetNotTable"],
+  );
 });

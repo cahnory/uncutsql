@@ -35,6 +35,20 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
+  // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
+  functions: `
+    SELECT n.nspname AS schema, p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS signature,
+      pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
+      l.lanname AS language, p.provolatile AS volatility, p.proisstrict AS strict,
+      p.prosecdef AS definer, p.proparallel AS parallel, p.procost AS cost, p.prorows AS rows,
+      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_language l ON l.oid = p.prolang
+    WHERE p.prokind = 'f' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
       s.seqtypid::regtype::text AS type, s.seqstart AS start, s.seqincrement AS increment,
@@ -67,6 +81,24 @@ const queries = {
     FROM pg_namespace
     WHERE ${userSchema("nspname")}
     ORDER BY nspname`,
+  // Sequences declared by CREATE SEQUENCE: those of identity columns have their own query. The
+  // owner is the column the sequence depends on automatically (OWNED BY).
+  sequences: `
+    SELECT n.nspname AS schema, c.relname AS name, s.seqtypid::regtype::text AS type,
+      s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
+      s.seqcache AS cache, s.seqcycle AS cycle,
+      oc.relname AS "ownerTable", oa.attname AS "ownerColumn"
+    FROM pg_sequence s
+    JOIN pg_class c ON c.oid = s.seqrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_depend o ON o.classid = 'pg_class'::regclass AND o.objid = s.seqrelid
+      AND o.refclassid = 'pg_class'::regclass AND o.deptype = 'a'
+    LEFT JOIN pg_class oc ON oc.oid = o.refobjid
+    LEFT JOIN pg_attribute oa ON oa.attrelid = o.refobjid AND oa.attnum = o.refobjsubid
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid = 'pg_class'::regclass
+        AND i.objid = s.seqrelid AND i.deptype = 'i')
+      AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

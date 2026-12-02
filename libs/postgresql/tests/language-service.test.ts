@@ -260,12 +260,15 @@ test("references within the same document and spans of the reference nodes", () 
   assert.deepEqual(definitions(analysis.references[1]!, analysis), []);
 });
 
-test("views, index targets and query tables are not references", () => {
+test("view FROM items are references; index targets and query columns are not", () => {
   const source =
     "CREATE TABLE t (a integer); CREATE INDEX i ON t (a); CREATE VIEW v AS SELECT a FROM t;";
   const analysis = analyze(source);
   assert.deepEqual(analysis.diagnostics, []);
-  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.references.map((reference) => [reference.key, text(source, reference)]),
+    [['["public","t"]', "t"]],
+  );
   assert.deepEqual(
     analysis.declarations.map((declaration) => JSON.parse(declaration.key)),
     [
@@ -273,6 +276,45 @@ test("views, index targets and query tables are not references", () => {
       ["public", "t", "a"],
     ],
   );
+});
+
+test("a materialized view is a view entry of the outline, with its columns", () => {
+  const source =
+    "CREATE TABLE t (a integer); CREATE MATERIALIZED VIEW IF NOT EXISTS s.m (x) AS SELECT a FROM t WITH NO DATA;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const symbol = analysis.symbols[1]!;
+  assert.deepEqual(
+    [symbol.kind, symbol.name, symbol.detail, text(source, symbol.selection)],
+    ["view", "m", "s", "m"],
+  );
+  assert.deepEqual(
+    symbol.children.map((child) => [child.kind, child.name]),
+    [["column", "x"]],
+  );
+});
+
+test("the Outline lists functions with their written schema", () => {
+  const source = [
+    "CREATE FUNCTION add_one(a integer) RETURNS integer LANGUAGE sql AS 'SELECT a + 1';",
+    'CREATE OR REPLACE FUNCTION app."Mixed"(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS $$SELECT a$$;',
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.detail,
+      text(source, symbol.selection),
+      symbol.children.length,
+    ]),
+    [
+      ["function", "add_one", undefined, "add_one", 0],
+      ["function", "Mixed", "app", '"Mixed"', 0],
+    ],
+  );
+  assert.ok(text(source, analysis.symbols[0]!.range)!.startsWith("CREATE FUNCTION add_one"));
 });
 
 test("analyze is total on malformed input", () => {
@@ -481,4 +523,175 @@ test("name() limits names to 63 UTF-8 bytes and refuses empty or NUL", () => {
   assert.equal(name!(""), undefined);
   assert.equal(name!("   "), undefined);
   assert.equal(name!("a\u0000b"), undefined);
+});
+
+test("an out-of-line foreign key references its target table and columns; ALTER TABLE is not outlined", () => {
+  const source =
+    "CREATE TABLE orders (account integer, code text);\n" +
+    "ALTER TABLE ONLY orders ADD CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE;\n" +
+    "ALTER TABLE orders ADD PRIMARY KEY (account);\n" +
+    "ALTER TABLE orders ADD COLUMN x integer;";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.diagnostics.map((item) => item.start),
+    [source.indexOf("ADD COLUMN")],
+  );
+  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders ADD COLUMN"));
+  const result = analyze(valid);
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(
+    result.symbols.map((symbol) => symbol.name),
+    ["orders"],
+  );
+  assert.deepEqual(navigate(valid, "app.accounts", parent), ["accounts"]);
+  assert.deepEqual(navigate(valid, "id, Code", parent), ["id"]);
+  assert.deepEqual(navigate(valid, "Code)", parent), ["code"]);
+  assert.equal(referenceAt(result, valid.indexOf("orders ADD")), undefined);
+  assert.equal(referenceAt(result, valid.indexOf("account, code")), undefined);
+  assert.equal(result.declarations.length, 3);
+});
+
+test("ALTER TABLE reports its target and constraint columns as occurrences, for rename", () => {
+  const source =
+    'ALTER TABLE ONLY App.T ADD CONSTRAINT pk PRIMARY KEY (A, "b");\n' +
+    "ALTER TABLE t ADD FOREIGN KEY (c) REFERENCES u (x);\n" +
+    "ALTER TABLE ONLY t ALTER COLUMN D SET DEFAULT 0;";
+  assert.deepEqual(sites(source), [
+    ["App.T", ["app", "t"], "T"],
+    ["A", ["app", "t", "a"], undefined],
+    ['"b"', ["app", "t", "b"], undefined],
+    ["t", ["public", "t"], "t"],
+    ["c", ["public", "t", "c"], undefined],
+    ["t", ["public", "t"], "t"],
+    ["D", ["public", "t", "d"], undefined],
+  ]);
+  // The referenced table and columns stay references.
+  assert.deepEqual(
+    analyze(source).references.map((reference) => text(source, reference)),
+    ["u", "x"],
+  );
+});
+
+test("ALTER TABLE reports CHECK and SET DEFAULT expressions as unresolved names", () => {
+  assert.deepEqual(
+    unresolved(
+      "ALTER TABLE t ADD CONSTRAINT ck CHECK (a > b);\n" +
+        "ALTER TABLE t ALTER COLUMN c SET DEFAULT (d + 1);",
+    ),
+    [
+      ["check", "a", "a"],
+      ["check", "b", "b"],
+      ["default", "d", "d"],
+    ],
+  );
+});
+
+test("ALTER SEQUENCE … OWNED BY references the owner table and column and is not outlined", () => {
+  const source =
+    "CREATE TABLE app.t (Id integer);\nCREATE SEQUENCE app.s;\nALTER SEQUENCE app.s OWNED BY app.t.Id;";
+  const result = analyze(source);
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(
+    result.symbols.map((symbol) => symbol.name),
+    ["t"],
+  );
+  const self = { analysis: result, source };
+  assert.deepEqual(navigate(source, "app.t.Id", self), ["t"]);
+  assert.deepEqual(navigate(source, "Id;", self), ["Id"]);
+  assert.deepEqual(
+    result.references.map((reference) => text(source, reference)),
+    ["app.t", "Id"],
+  );
+  const bare = "CREATE TABLE t (id integer);\nALTER SEQUENCE s OWNED BY t.id;";
+  assert.deepEqual(
+    analyze(bare).references.map((reference) => reference.key),
+    [JSON.stringify(["public", "t"]), JSON.stringify(["public", "t", "id"])],
+  );
+});
+
+const externalSource = [
+  'DECLARE EXTERNAL TABLE Auth.Users (ID uuid NOT NULL PRIMARY KEY, "Email" text, UNIQUE ("Email", id));',
+  "DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;",
+  "DECLARE EXTERNAL FUNCTION audit() RETURNS trigger;",
+].join("\n");
+const externalDocument = { analysis: analyze(externalSource), source: externalSource };
+
+test("external declarations declare table, column and function keys", () => {
+  const { analysis } = externalDocument;
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      JSON.parse(declaration.key),
+      declaration.nameKey,
+      text(externalSource, declaration.selection),
+    ]),
+    [
+      [["auth", "users"], "users", "Users"],
+      [["auth", "users", "id"], "id", "ID"],
+      [["auth", "users", "Email"], "Email", '"Email"'],
+      [["pg_proc", "auth", "uid"], undefined, "uid"],
+      [["pg_proc", "public", "audit"], undefined, "audit"],
+    ],
+  );
+  assert.deepEqual(analysis.references, []);
+  assert.equal(analysis.unresolvedNames, undefined);
+  assert.deepEqual(sites(externalSource), [
+    ['"Email"', ["auth", "users", "Email"], undefined],
+    ["id", ["auth", "users", "id"], undefined],
+  ]);
+});
+
+test("the Outline lists external tables, with their columns, and external functions", () => {
+  assert.deepEqual(
+    externalDocument.analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.detail,
+      symbol.children.map((child) => child.name),
+    ]),
+    [
+      ["table", "users", "external table in auth", ["id", "Email"]],
+      ["function", "uid", "external function in auth", []],
+      ["function", "audit", "external function", []],
+    ],
+  );
+});
+
+test("foreign keys, view FROM items, ALTER TABLE and calls reach external declarations", () => {
+  const source = [
+    "CREATE TABLE profiles (id uuid REFERENCES auth.users (ID), owner uuid DEFAULT auth.uid());",
+    "ALTER TABLE profiles ADD FOREIGN KEY (owner) REFERENCES AUTH.users;",
+    "CREATE VIEW v AS SELECT u.id FROM auth.USERS AS u WHERE u.id = auth.UID();",
+  ].join("\n");
+  assert.deepEqual(navigate(source, "auth.users (", externalDocument), ["Users"]);
+  assert.deepEqual(navigate(source, "ID)", externalDocument), ["ID"]);
+  assert.deepEqual(navigate(source, "AUTH.users", externalDocument), ["Users"]);
+  assert.deepEqual(navigate(source, "auth.USERS", externalDocument), ["Users"]);
+  // Calls resolve within a document, as for CREATE FUNCTION.
+  const whole = `${externalSource}\n${source}`;
+  const analysis = analyze(whole);
+  const self = { analysis, source: whole };
+  assert.deepEqual(navigate(whole, "auth.uid());", self), ["uid"]);
+  assert.deepEqual(navigate(whole, "auth.UID()", self), ["uid"]);
+  // Rename edits the references by name token; the use in a view makes hosts refuse it.
+  assert.deepEqual(
+    analysis.references
+      .filter((reference) => reference.key === JSON.stringify(["auth", "users"]))
+      .map((reference) => text(whole, reference.selection)),
+    ["users", "users", "USERS"],
+  );
+  assert.ok(analysis.unresolvedNames?.some((use) => use.nameKey === "users"));
+});
+
+test("view FROM items in subqueries and joins are references; names a WITH shadows are not", () => {
+  const source = [
+    "CREATE VIEW v AS WITH c AS (SELECT 1) SELECT (SELECT 1 FROM s.d) FROM c JOIN e ON true;",
+    "CREATE MATERIALIZED VIEW m AS WITH f AS (SELECT 1 FROM s.f) SELECT 1 FROM f;",
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.references.map((reference) => text(source, reference)),
+    ["s.d", "e", "s.f"],
+  );
 });

@@ -25,6 +25,11 @@ export interface UncutConfig {
   readonly dialect?: string;
   readonly driver?: string;
   readonly generators?: Readonly<Record<string, GeneratorConfig>>;
+  /**
+   * Catalog names of the schemas UncutSQL manages, case-sensitive; must include `public`. Without
+   * it: `public` and the schemas the schema files create. PostgreSQL only.
+   */
+  readonly managedSchemas?: readonly string[];
   readonly mappers?: Readonly<Record<string, MapperConfig>>;
   /** Directory containing numbered migrations and the lock, relative to this config. */
   readonly migrations?: string;
@@ -90,6 +95,25 @@ const validateCodegenEntries = <K extends keyof typeof codegenFields>(
   return value as NonNullable<UncutConfig[K]>;
 };
 
+const validateManagedSchemas = (value: unknown) => {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    !value.every((name) => typeof name === "string" && name.length > 0)
+  ) {
+    throw new Error("managedSchemas must be a nonempty list of nonempty schema names");
+  }
+  const duplicate = value.find((name, index) => value.indexOf(name) !== index);
+  if (duplicate !== undefined) {
+    throw new Error(`managedSchemas lists ${JSON.stringify(duplicate)} more than once`);
+  }
+  if (!value.includes("public")) {
+    throw new Error(
+      'managedSchemas must include "public": an unmanaged public schema is not supported yet',
+    );
+  }
+};
+
 const pathFields = ["$schema", "dialect", "driver", "schema", "migrations", "decisions"];
 const validate = (value: unknown) => {
   if (!record(value)) {
@@ -104,6 +128,10 @@ const validate = (value: unknown) => {
     }
     if (key === "generators") {
       generators = validateCodegenEntries(key, field);
+      continue;
+    }
+    if (key === "managedSchemas") {
+      validateManagedSchemas(field);
       continue;
     }
     if (!pathFields.includes(key)) {
@@ -164,9 +192,16 @@ export async function discoverInitConfigs(cwd: string) {
         }
       } else if (
         record(value) &&
-        ["dialect", "driver", "schema", "migrations", "decisions", "mappers", "generators"].some(
-          (key) => key in value,
-        )
+        [
+          "dialect",
+          "driver",
+          "schema",
+          "migrations",
+          "decisions",
+          "managedSchemas",
+          "mappers",
+          "generators",
+        ].some((key) => key in value)
       ) {
         validate(value);
         found.push(name);

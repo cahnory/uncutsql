@@ -90,9 +90,12 @@ const column = (value: unknown, path: string) => {
 };
 const index = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["key", "name", "unique", "terms", "where"], path);
+  fields(item, ["key", "name", "unique", "terms", "where", "options"], path);
   text(item.key, `${path}.key`);
   text(item.name, `${path}.name`);
+  if (Object.hasOwn(item, "options")) {
+    properties(item.options, `${path}.options`);
+  }
   if (typeof item.unique !== "boolean") {
     fail(`${path}.unique`, "a boolean");
   }
@@ -117,13 +120,37 @@ const trigger = (value: unknown, path: string) => {
   identity(item.target, `${path}.target`);
   semanticValue(item.definition, `${path}.definition`);
 };
+const sequence = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["identity", "name", "definition", "owner"], path);
+  identity(item.identity, `${path}.identity`);
+  text(item.name, `${path}.name`);
+  properties(item.definition, `${path}.definition`);
+  if (Object.hasOwn(item, "owner")) {
+    const owner = record(item.owner, `${path}.owner`);
+    fields(owner, ["column", "table"], `${path}.owner`);
+    text(owner.column, `${path}.owner.column`);
+    identity(owner.table, `${path}.owner.table`);
+  }
+};
+const databaseFunction = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["identity", "name", "signature", "definition"], path);
+  identity(item.identity, `${path}.identity`);
+  text(item.name, `${path}.name`);
+  array(item.signature, `${path}.signature`, semanticValue);
+  properties(item.definition, `${path}.definition`);
+};
 const view = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "columns", "query"], path);
+  fields(item, ["identity", "name", "columns", "query", "options"], path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
   if (Object.hasOwn(item, "columns")) {
     array(item.columns, `${path}.columns`, text);
+  }
+  if (Object.hasOwn(item, "options")) {
+    properties(item.options, `${path}.options`);
   }
   semanticValue(item.query, `${path}.query`);
 };
@@ -152,6 +179,17 @@ const table = (value: unknown, path: string) => {
   properties(item.options, `${path}.options`);
 };
 
+const externals = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["functions", "tables"], path);
+  if (Object.hasOwn(item, "functions")) {
+    array(item.functions, `${path}.functions`, databaseFunction);
+  }
+  if (Object.hasOwn(item, "tables")) {
+    array(item.tables, `${path}.tables`, table);
+  }
+};
+
 /** Validate external/JSON-restored models before core or a dialect consumes them. */
 export const decodeDatabaseSchema = (
   value: unknown,
@@ -163,7 +201,17 @@ export const decodeDatabaseSchema = (
         : new SchemaModelError({ message: "Invalid database model", path: "$database" }),
     try: () => {
       const database = record(value, "$database");
-      fields(database, ["namespaces", "tables", "views", "triggers"], "$database");
+      fields(
+        database,
+        ["namespaces", "tables", "views", "triggers", "sequences", "functions", "externals"],
+        "$database",
+      );
+      if (Object.hasOwn(database, "externals")) {
+        externals(database.externals, "$database.externals");
+      }
+      if (Object.hasOwn(database, "functions")) {
+        array(database.functions, "$database.functions", databaseFunction);
+      }
       if (Object.hasOwn(database, "namespaces")) {
         array(database.namespaces, "$database.namespaces", namespace);
       }
@@ -173,6 +221,9 @@ export const decodeDatabaseSchema = (
       }
       if (Object.hasOwn(database, "triggers")) {
         array(database.triggers, "$database.triggers", trigger);
+      }
+      if (Object.hasOwn(database, "sequences")) {
+        array(database.sequences, "$database.sequences", sequence);
       }
       return value as DatabaseSchema;
     },

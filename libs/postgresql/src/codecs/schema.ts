@@ -6,18 +6,34 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterSequence } from "./alter-sequence.ts";
+import type { AlterTable } from "./alter-table.ts";
+import type { CreateFunction } from "./create-function.ts";
+import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
+import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
+import type { DeclareExternalFunction, DeclareExternalTable } from "./declare-external.ts";
 
 /** A schema statement. */
-export type Statement = CreateIndex | CreateSchema | CreateTable | CreateView;
+export type Statement =
+  | AlterSequence
+  | AlterTable
+  | CreateFunction
+  | CreateIndex
+  | CreateSchema
+  | CreateSequence
+  | CreateTable
+  | CreateView
+  | DeclareExternalFunction
+  | DeclareExternalTable;
 
-/** A statement kind: the codec of the statements read after `CREATE` and its key. */
+/** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
-  /** Reads from `CREATE` and writes the whole statement, without terminator. */
+  /** Reads from the leading word and writes the whole statement, without terminator. */
   readonly codec: Codec<A>;
   /** Words accepted between `CREATE` and the key, for dispatch only; the codec judges them. */
   readonly modifiers: readonly string[];
@@ -27,21 +43,60 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
+  readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
+  /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
+  readonly ALTER_TABLE: StatementMember<AlterTable>;
+  /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
+  readonly DECLARE_FUNCTION: StatementMember<DeclareExternalFunction>;
+  /** Under `DECLARE_TABLE`, the key of the statements read after `DECLARE EXTERNAL TABLE`. */
+  readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
+  readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
+  readonly SEQUENCE: StatementMember<CreateSequence>;
   readonly TABLE: StatementMember<CreateTable>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterSequence: Codec<AlterSequence>;
+  readonly alterTable: Codec<AlterTable>;
+  readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
+  readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
+  readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
 }): PostgresqlStatementMembers => ({
+  ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
+  ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  DECLARE_FUNCTION: {
+    codec: codecs.declareExternalFunction,
+    modifiers: [],
+    tags: { DeclareExternalFunction: true },
+  },
+  DECLARE_TABLE: {
+    codec: codecs.declareExternalTable,
+    modifiers: [],
+    tags: { DeclareExternalTable: true },
+  },
+  FUNCTION: {
+    codec: codecs.createFunction,
+    modifiers: ["or", "replace"],
+    tags: { CreateFunction: true },
+  },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
+  SEQUENCE: {
+    codec: codecs.createSequence,
+    // Rejected by the CREATE SEQUENCE codec with a message naming them.
+    modifiers: ["temp", "temporary", "unlogged"],
+    tags: { CreateSequence: true },
+  },
   TABLE: {
     codec: codecs.createTable,
     // Rejected by the CREATE TABLE codec with a message naming them.
@@ -89,16 +144,29 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
  */
 export const statementRule = (members: PostgresqlStatementMembers): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
-  const keys = Object.keys(record);
+  // `ALTER_<WORD>` keys dispatch on `ALTER <word>`, `DECLARE_<WORD>` keys on
+  // `DECLARE EXTERNAL <word>` and plain keys on `CREATE <word>`.
+  const alterPrefix = "ALTER_";
+  const declarePrefix = "DECLARE_";
+  const prefixed = (key: string) => key.startsWith(alterPrefix) || key.startsWith(declarePrefix);
+  const keys = Object.keys(record).filter((key) => !prefixed(key));
+  const wordsAfter = (prefix: string) =>
+    Object.keys(record)
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length));
+  const alterKeys = wordsAfter(alterPrefix);
+  const declareKeys = wordsAfter(declarePrefix);
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
-  for (const key of keys) {
-    if (!/^[A-Z]+$/.test(key)) {
+  for (const key of Object.keys(record)) {
+    if (!/^(?:ALTER_|DECLARE_)?[A-Z]+$/.test(key)) {
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
-    for (const modifier of member.modifiers) {
-      modifiers.add(modifier);
+    if (!prefixed(key)) {
+      for (const modifier of member.modifiers) {
+        modifiers.add(modifier);
+      }
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
@@ -107,14 +175,70 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
       writers.set(tag, member.codec);
     }
   }
-  const expected = `${keys.slice(0, -1).join(", ")}${keys.length > 1 ? " or " : ""}${keys.at(-1)} (other statements are not supported)`;
+  const list = (items: readonly string[]) =>
+    `${items.slice(0, -1).join(", ")}${items.length > 1 ? " or " : ""}${items.at(-1)} (other statements are not supported)`;
+  const expected = list(keys);
+  const expectedAlter = list(alterKeys);
+  const expectedDeclare = list(declareKeys);
+  /** `DECLARE EXTERNAL <kind>`; another kind is rejected by name. */
+  const declaration = (start: Cursor, afterDeclare: Cursor) =>
+    Effect.gen(function* () {
+      const at = (yield* trivia.decode(afterDeclare)).next;
+      const external = word(at);
+      if (external?.word !== "external") {
+        return yield* Effect.fail(
+          parseError(at, "EXTERNAL (other DECLARE statements are not supported)", true),
+        );
+      }
+      const kindAt = (yield* trivia.decode(external.next)).next;
+      const kind = word(kindAt);
+      if (kind === undefined) {
+        return yield* Effect.fail(parseError(kindAt, expectedDeclare, true));
+      }
+      const key = `${declarePrefix}${kind.word.toUpperCase()}`;
+      if (Object.hasOwn(record, key)) {
+        return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
+      }
+      // `MATERIALIZED VIEW`, `FOREIGN TABLE` and `EVENT TRIGGER` are named in full.
+      const second = ["event", "foreign", "materialized"].includes(kind.word)
+        ? word((yield* trivia.decode(kind.next)).next)
+        : undefined;
+      const name = [kind.word, ...(second === undefined ? [] : [second.word])]
+        .join(" ")
+        .toUpperCase();
+      return yield* Effect.fail(
+        parseError(
+          kindAt,
+          `supported syntax (DECLARE EXTERNAL ${name} is not supported yet)`,
+          true,
+        ),
+      );
+    });
   return make<Statement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const start = (yield* trivia.decode(cursor)).next;
         const create = word(start);
+        if (create?.word === "alter" && alterKeys.length > 0) {
+          const after = (yield* trivia.decode(create.next)).next;
+          const found = word(after);
+          const key = found?.word.toUpperCase();
+          const member =
+            key === undefined || !Object.hasOwn(record, `${alterPrefix}${key}`)
+              ? undefined
+              : record[`${alterPrefix}${key}`];
+          if (member === undefined) {
+            return yield* Effect.fail(parseError(after, expectedAlter, true));
+          }
+          return (yield* member.codec.decode(start)) as Read<Statement>;
+        }
+        if (create?.word === "declare" && declareKeys.length > 0) {
+          return yield* declaration(start, create.next);
+        }
         if (create?.word !== "create") {
-          return yield* Effect.fail(parseError(start, "CREATE"));
+          return yield* Effect.fail(
+            parseError(start, alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE"),
+          );
         }
         let next = (yield* trivia.decode(create.next)).next;
         let found = word(next);
@@ -124,6 +248,15 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const key = found?.word.toUpperCase();
         const member = key === undefined || !Object.hasOwn(record, key) ? undefined : record[key];
+        const rejectedForm =
+          found === undefined || !Object.hasOwn(rejectedCreateForms, found.word)
+            ? undefined
+            : rejectedCreateForms[found.word];
+        if (member === undefined && rejectedForm !== undefined) {
+          return yield* Effect.fail(
+            parseError(next, `supported syntax (${rejectedForm} is not supported yet)`, true),
+          );
+        }
         if (member === undefined) {
           return yield* Effect.fail(parseError(next, expected, true));
         }

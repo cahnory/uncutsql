@@ -68,8 +68,16 @@ test("FULLTEXT, SPATIAL, USING, index options and ALGORITHM/LOCK are named error
   for (const [source, form] of [
     ["CREATE FULLTEXT INDEX f ON t (b)", "FULLTEXT"],
     ["CREATE SPATIAL INDEX s ON t (g)", "SPATIAL"],
-    ["CREATE INDEX i USING BTREE ON t (a)", "USING BTREE \\| HASH"],
-    ["CREATE INDEX i ON t (a) USING HASH", "USING BTREE \\| HASH"],
+    [
+      "CREATE INDEX i USING HASH ON t (a)",
+      "USING HASH \\(InnoDB in MySQL builds a BTREE index and does not keep the type\\)",
+    ],
+    [
+      "CREATE INDEX i ON t (a) USING HASH",
+      "USING HASH \\(InnoDB in MySQL builds a BTREE index and does not keep the type\\)",
+    ],
+    ["CREATE INDEX i ON t (a) USING RTREE", "USING RTREE"],
+    ["CREATE INDEX i USING BTREE ON t (a) USING BTREE", "a second USING on the same index"],
     ["CREATE INDEX i ON t (a) COMMENT 'x'", "COMMENT"],
     ["CREATE INDEX i ON t (a) INVISIBLE", "INVISIBLE"],
     ["CREATE INDEX i ON t (a) KEY_BLOCK_SIZE = 8", "KEY_BLOCK_SIZE"],

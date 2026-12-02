@@ -1,6 +1,6 @@
 // Native checks against the dialect's test server (ADR 0003 Decision 6, ADR 0004 Decision 8).
-// Every native check of the driver lives in this one file so that a test run starts one cluster
-// (`node --test` runs each file in its own process). `UNCUTSQL_POSTGRES=off` skips them with
+// The native checks of the driver live in this file so that they share one cluster; the PGA-02
+// acceptance is in `external-scope.native.test.ts`. `UNCUTSQL_POSTGRES=off` skips them with
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -43,8 +43,9 @@ import {
   verifyServerVersion,
 } from "../src/connection.ts";
 import { PostgresExecutionError } from "../src/error.ts";
+import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
-import { inspectDatabase } from "../src/inspect.ts";
+import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 
 const server = nativeServer();
 
@@ -99,10 +100,12 @@ native("a url() target connects, passes the version check and sets up a transact
     assert.equal(await shown("search_path"), "public");
     assert.equal(await shown("standard_conforming_strings"), "on");
     assert.equal(await shown("client_encoding"), "UTF8");
+    assert.equal(await shown("check_function_bodies"), "off");
     assert.equal(await shown("lock_timeout"), "5s");
     await client.query("ROLLBACK");
     // SET LOCAL lasts until the end of the transaction only.
     assert.equal(await shown("lock_timeout"), "0");
+    assert.equal(await shown("check_function_bodies"), "on");
   } finally {
     await client.end();
   }
@@ -112,8 +115,8 @@ native("a url() target connects, passes the version check and sets up a transact
 // Live canonical model (ADR 0004 Decision 8, item 1).
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
-const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 
 const declared = (text: string) =>
   Effect.runSync(
@@ -123,13 +126,20 @@ const declared = (text: string) =>
     }),
   );
 
+/** Every user namespace, so that a check manages the whole database unless it names a scope. */
+const userNamespaces = (client: pg.Client) => Effect.runPromise(listUserNamespaces(client));
+
+const inspected = async (client: pg.Client) =>
+  inspectDatabase(client, await userNamespaces(client));
+
 /** The live canonical model and fingerprint, read in one transaction as the driver does. */
-const read = async (client: pg.Client) => {
+const read = async (client: pg.Client, managed?: readonly string[]) => {
   await client.query("BEGIN");
   try {
     await Effect.runPromise(setUpTransaction(client));
-    const model = await Effect.runPromise(inspectDatabase(client));
-    const fingerprint = await Effect.runPromise(catalogFingerprint(client));
+    const scope = managed ?? (await userNamespaces(client));
+    const model = await Effect.runPromise(inspectDatabase(client, scope));
+    const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
     // The previous search_path is restored.
     assert.equal((await client.query("SHOW search_path")).rows[0]?.search_path, "public");
     return { fingerprint, model };
@@ -147,7 +157,7 @@ const live = (text: string) =>
 const failure = async (text: string): Promise<string> =>
   server.withDatabase(async (client) => {
     await client.query(text);
-    const result = await Effect.runPromise(Effect.flip(inspectDatabase(client)));
+    const result = await Effect.runPromise(Effect.flip(await inspected(client)));
     return result.message;
   });
 
@@ -173,8 +183,31 @@ native("an empty database has the canonical model of an empty schema", async () 
 
 const table = "CREATE TABLE t (a integer);";
 const unsupportedCases: readonly (readonly [string, string])[] = [
-  ["CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a", "materialized view public.mv"],
-  ["CREATE SEQUENCE s", "sequence public.s"],
+  [
+    "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
+    "index on materialized view public.mv.i",
+  ],
+  ["CREATE UNLOGGED SEQUENCE s", "unlogged sequence public.s"],
+  [
+    "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + 1",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s'::text)",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT setval('s', 1)",
+    "default reading a sequence public.t.a",
+  ],
+  [
+    "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + nextval('s')",
+    "default reading a sequence public.t.a",
+  ],
   ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
   ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
@@ -187,18 +220,139 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
   [`${table} ALTER TABLE t ENABLE ROW LEVEL SECURITY`, "row-level security public.t"],
-  ["CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'", "function public.f"],
   ["CREATE PROCEDURE pr() LANGUAGE sql AS 'SELECT 1'", "procedure public.pr"],
+  ["CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer)", "aggregate public.total"],
+  [
+    `CREATE FUNCTION w() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`,
+    "window function public.w",
+  ],
+  [
+    `CREATE FUNCTION c(integer, integer) RETURNS integer LANGUAGE internal AS 'int4pl'`,
+    "function public.c in language internal",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql RETURN 1",
+    "function public.f with SQL-standard body",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+    "function public.f with SQL-standard body",
+  ],
+  [
+    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1'",
+    "leakproof function public.f",
+  ],
+  [
+    "CREATE FUNCTION f(a text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'",
+    "function public.f with a SUPPORT function",
+  ],
+  [
+    "CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with a VARIADIC argument",
+  ],
+  [
+    "CREATE FUNCTION f(a anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with polymorphic type anyelement",
+  ],
+  [
+    "CREATE FUNCTION f(a anyarray) RETURNS anyelement LANGUAGE sql AS 'SELECT $1[1]'",
+    "function public.f with polymorphic type anyarray",
+  ],
+  [
+    `${table} CREATE FUNCTION f(a t) RETURNS integer LANGUAGE sql AS 'SELECT 1'`,
+    "function public.f with argument type t",
+  ],
+  [
+    `${table} CREATE FUNCTION f() RETURNS SETOF t LANGUAGE sql AS 'SELECT * FROM t'`,
+    "function public.f with result type t",
+  ],
+  [
+    "CREATE TYPE mood AS ENUM ('ok'); CREATE FUNCTION f(a mood) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with argument type mood",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
+    "function public.f with result type inet",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS record LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with result type record",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'",
+    "event_trigger function public.f",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public SET work_mem = '1MB' AS 'SELECT 1'",
+    "function public.f with configuration work_mem",
+  ],
+  [
+    "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
+    "function public.f with an argument default reading a sequence",
+  ],
   ["CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok')", "type app.mood"],
   ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
   ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
   ["CREATE TABLE t (a interval year)", "column type interval year public.t.a"],
-  [`${table} CREATE INDEX h ON t USING hash (a)`, "index public.h"],
-  [`CREATE TABLE t (a text); CREATE INDEX o ON t (a text_pattern_ops)`, "index public.o"],
-  [`${table} CREATE INDEX i ON t (a) INCLUDE (a)`, "index public.i"],
+  [
+    // An access method outside the six built-in ones, as an extension would add.
+    `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
+      CREATE OPERATOR CLASS int4_hash2 DEFAULT FOR TYPE integer USING hash2 AS
+        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
+      CREATE INDEX h ON t USING hash2 (a)`,
+    "index public.h",
+  ],
+  [
+    // An operator class outside the built-in ones, as an extension or a user would add.
+    `${table} CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
+        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
+      CREATE INDEX o ON t USING hash (a int4_hash2)`,
+    "index public.o",
+  ],
+  [
+    `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
+    "index public.o",
+  ],
+  // INCLUDE is modelled (ADR 0020 Decision 4); what follows it still is not.
+  [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
+  [
+    "CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq)",
+    "operator public.===",
+  ],
+  [
+    `CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
+      OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
+    "operator class public.int4_hash2",
+  ],
+  ["CREATE OPERATOR FAMILY fam USING btree", "operator family public.fam"],
+  [
+    "CREATE TEXT SEARCH CONFIGURATION my_cfg (COPY = simple)",
+    "text search configuration public.my_cfg",
+  ],
+  [
+    "CREATE TEXT SEARCH DICTIONARY my_dict (TEMPLATE = simple)",
+    "text search dictionary public.my_dict",
+  ],
+  [
+    `CREATE TEXT SEARCH PARSER my_parser (START = prsd_start, GETTOKEN = prsd_nexttoken,
+      END = prsd_end, LEXTYPES = prsd_lextype)`,
+    "text search parser public.my_parser",
+  ],
+  [
+    "CREATE TEXT SEARCH TEMPLATE my_template (LEXIZE = dsimple_lexize)",
+    "text search template public.my_template",
+  ],
+  [
+    "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
+    "conversion public.my_conversion",
+  ],
+  [
+    "CREATE TABLE t (a integer, b integer); CREATE STATISTICS st ON a, b FROM t",
+    "extended statistics public.st",
+  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
   [`${table} ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0) NOT VALID`, "constraint public.t.k"],
   [`${table} ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0) NOT ENFORCED`, "constraint public.t.k"],
@@ -321,8 +475,410 @@ native(
 
 native("the fingerprint is read inside a transaction only", async () => {
   await server.withDatabase(async (client) => {
-    const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client)));
+    const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client, ["public"])));
     assert.match(error.message, /inside a transaction/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sequences (ADR 0022 Decision 6).
+
+// The three spellings of P10 for the same model.
+const serialSpelling = "CREATE TABLE t (id serial PRIMARY KEY, v text);";
+const explicitSpelling = `CREATE SEQUENCE t_id_seq AS integer OWNED BY NONE;
+  CREATE TABLE t (id integer DEFAULT nextval('t_id_seq'::regclass) NOT NULL PRIMARY KEY, v text);
+  ALTER SEQUENCE t_id_seq OWNED BY t.id;`;
+const dumpSpelling = `CREATE TABLE public.t (id integer NOT NULL, v text);
+  CREATE SEQUENCE public.t_id_seq AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+  ALTER SEQUENCE public.t_id_seq OWNED BY public.t.id;
+  ALTER TABLE ONLY public.t ALTER COLUMN id SET DEFAULT nextval('public.t_id_seq'::regclass);
+  ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);`;
+
+for (const [name, text] of [
+  ["serial", serialSpelling],
+  ["explicit", explicitSpelling],
+  ["pg_dump", dumpSpelling],
+] as const) {
+  native(
+    `sequences: the ${name} spelling introspects to the model of toDatabaseSchema`,
+    async () => {
+      const { model } = await live(text);
+      assert.deepEqual(model, declared(serialSpelling));
+      assert.deepEqual(model.sequences, [
+        {
+          definition: { dataType: "integer" },
+          identity: { name: "t_id_seq", schema: "public" },
+          name: "t_id_seq",
+          owner: { column: "id", table: { name: "t", schema: "public" } },
+        },
+      ]);
+    },
+  );
+}
+
+native("sequences: schema-qualified and mixed-case names, parameters and no owner", async () => {
+  const text = `CREATE SCHEMA "Ap"; CREATE SCHEMA other;
+    CREATE SEQUENCE "Ap"."My Seq" AS smallint INCREMENT BY -2 MINVALUE -100 MAXVALUE 50 START 10 CACHE 5 CYCLE;
+    CREATE SEQUENCE other.free AS bigint;
+    CREATE TABLE "Ap"."T" ("Id" bigserial PRIMARY KEY, n bigint DEFAULT nextval('"Ap"."My Seq"'::regclass));`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  const mine = model.sequences?.find((sequence) => sequence.name === "My Seq");
+  assert.deepEqual(mine?.definition, {
+    cache: "5",
+    cycle: true,
+    dataType: "smallint",
+    increment: "-2",
+    maxValue: "50",
+    minValue: "-100",
+    start: "10",
+  });
+  assert.equal(mine?.owner, undefined);
+  assert.equal(model.sequences?.length, 3);
+});
+
+native("sequences: identity sequences stay inside their columns", async () => {
+  const text = "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b serial);";
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(
+    model.sequences?.map((sequence) => sequence.name),
+    ["t_b_seq"],
+  );
+});
+
+native("sequences: a sequence owned by a view column is refused by name", async () => {
+  const message = await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t");
+    await client.query("CREATE SEQUENCE p");
+    // PostgreSQL's own commands refuse a view owner: the dependency is written as a superuser.
+    await client.query(`INSERT INTO pg_depend VALUES ('pg_class'::regclass, 'p'::regclass, 0,
+      'pg_class'::regclass, 'v'::regclass, 1, 'a')`);
+    return (await Effect.runPromise(Effect.flip(await inspected(client)))).message;
+  });
+  assert.equal(message, "Unsupported live schema object sequence public.p owned by a view column");
+});
+
+native(
+  "sequences: drift on a changed parameter, a changed owner, added and removed sequences",
+  async () => {
+    const base = "CREATE TABLE t (a integer, b integer); CREATE SEQUENCE s OWNED BY t.a;";
+    const reference = await live(base);
+    // The verifier's direction: expected (the applied model) against the live one.
+    const changes = (other: DatabaseSchema) =>
+      Effect.runSync(diffDatabases(reference.model, other)).changes.map((change) => change._tag);
+    assert.deepEqual(changes((await live(base)).model), []);
+    for (const [changed, tags] of [
+      [base.replace("s OWNED", "s INCREMENT BY 2 OWNED"), ["SequenceChanged"]],
+      [base.replace("t.a", "t.b"), ["SequenceChanged"]],
+      [base.replace(" OWNED BY t.a", ""), ["SequenceChanged"]],
+      [`${base} CREATE SEQUENCE extra;`, ["SequenceAdded"]],
+      [base.replace("CREATE SEQUENCE s OWNED BY t.a;", ""), ["SequenceRemoved"]],
+    ] as const) {
+      const other = await live(changed);
+      assert.deepEqual(changes(other.model), tags, changed);
+      assert.notDeepEqual(other.fingerprint, reference.fingerprint, changed);
+    }
+  },
+);
+
+native("sequences: the current value is data and does not change the fingerprint", async () => {
+  const before = await live("CREATE SEQUENCE s;");
+  const after = await server.withDatabase(async (client) => {
+    await client.query("CREATE SEQUENCE s; SELECT nextval('s'), nextval('s')");
+    return read(client);
+  });
+  assert.deepEqual(after, before);
+});
+
+// ---------------------------------------------------------------------------
+// Functions (ADR 0023 Decision 7).
+
+const sqlFunction = (name: string, clauses: string, body = "'SELECT 1'") =>
+  `CREATE FUNCTION ${name}() RETURNS integer LANGUAGE sql ${clauses} AS ${body};`;
+
+const roundTrips: readonly (readonly [string, string])[] = [
+  [
+    "volatility, strictness, security and parallel safety",
+    [
+      sqlFunction("a", "IMMUTABLE STRICT SECURITY DEFINER PARALLEL SAFE"),
+      sqlFunction("b", "STABLE RETURNS NULL ON NULL INPUT EXTERNAL SECURITY DEFINER"),
+      sqlFunction("c", "VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE"),
+      sqlFunction("d", "PARALLEL RESTRICTED EXTERNAL SECURITY INVOKER"),
+    ].join("\n"),
+  ],
+  [
+    "cost and rows",
+    [
+      sqlFunction("a", "COST 100"),
+      sqlFunction("b", "COST 0.5"),
+      sqlFunction("c", "COST 1e6"),
+      sqlFunction("d", "COST 1234567"),
+      sqlFunction("e", "COST 0.00001"),
+      "CREATE FUNCTION f() RETURNS SETOF integer LANGUAGE sql ROWS 1000 AS 'SELECT 1';",
+      "CREATE FUNCTION g() RETURNS SETOF integer LANGUAGE sql ROWS 1 AS 'SELECT 1';",
+      "CREATE FUNCTION h() RETURNS TABLE (a integer) LANGUAGE sql ROWS 2500000 AS 'SELECT 1';",
+    ].join("\n"),
+  ],
+  [
+    "search_path",
+    `CREATE SCHEMA app;
+    ${sqlFunction("a", "SET search_path = app, public")}
+    ${sqlFunction("b", "SET search_path TO 'App', \"Mixed\", 'x y', 'a,b', 'q\"q'")}
+    ${sqlFunction("c", "SET search_path TO ''")}
+    ${sqlFunction("d", 'SET search_path = "$user", PUBLIC, pg_temp, "select"')}`,
+  ],
+  [
+    "body quoting",
+    [
+      sqlFunction("a", "", "$$\n\n  SELECT 1 -- note  \n\n$$"),
+      sqlFunction("b", "", "$$SELECT\r\n1\r\n$$"),
+      sqlFunction("c", "", "$_$SELECT length($$a$$)$_$"),
+      sqlFunction("d", "", "$Tag$SELECT length($tag$x$tag$)$Tag$"),
+      sqlFunction("e", "", "'SELECT length(''it''''s'')'"),
+      sqlFunction("f", "", "E'SELECT\\n\\t1'"),
+      sqlFunction("g", "", "$$SELECT length('é \\ ✓')$$"),
+    ].join("\n"),
+  ],
+  [
+    "arguments, results, overloads and names",
+    `CREATE SCHEMA "Ap";
+    CREATE FUNCTION f(integer) RETURNS integer LANGUAGE 'sql' AS 'SELECT $1';
+    CREATE FUNCTION f(text, b integer = 2) RETURNS integer LANGUAGE sql AS 'SELECT b';
+    CREATE FUNCTION f(a integer, b integer) RETURNS integer LANGUAGE sql AS 'SELECT a';
+    CREATE FUNCTION f() RETURNS void LANGUAGE sql AS '';
+    CREATE FUNCTION "Ap"."Mixed Name"("A b" integer DEFAULT 1, IN c text DEFAULT 'x, y')
+      RETURNS text LANGUAGE sql AS 'SELECT c';
+    CREATE FUNCTION g(INOUT a bigint, OUT b text, c integer DEFAULT 3, OUT d boolean)
+      LANGUAGE sql AS 'SELECT a, ''b'', true';
+    CREATE FUNCTION h(OUT a integer, OUT b integer) RETURNS SETOF record LANGUAGE sql
+      AS 'SELECT 1, 2';
+    CREATE FUNCTION i(INOUT integer) RETURNS integer LANGUAGE sql AS 'SELECT $1';
+    CREATE FUNCTION j() RETURNS TABLE ("Id" integer) LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION k(n integer) RETURNS TABLE (id integer, tags text[]) LANGUAGE sql
+      AS 'SELECT n, ARRAY[''a'']';
+    CREATE FUNCTION l() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';`,
+  ],
+  [
+    "every column type and arrays",
+    `CREATE FUNCTION every(a bigint, b boolean, c bytea, d character(3), e character varying(9),
+      f date, g double precision, h integer, i interval, j json, k jsonb, l numeric(10, 2),
+      m real, n smallint, o text, p timestamp, q timestamptz, r time, s timetz, t uuid,
+      u varchar(2)[], v timestamp(3) with time zone[][]) RETURNS character(4)[]
+      LANGUAGE sql AS 'SELECT NULL::character(4)[]';`,
+  ],
+];
+
+for (const [name, text] of roundTrips) {
+  native(`functions: ${name} introspect to the model of toDatabaseSchema`, async () => {
+    const { model } = await live(text);
+    assert.ok(model.functions!.length > 0);
+    assert.deepEqual(model, declared(text));
+  });
+}
+
+native("functions: drift on a body or attribute change, added and removed functions", async () => {
+  const base = `CREATE FUNCTION f(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS 'SELECT a';`;
+  const reference = await live(base);
+  const changes = (other: DatabaseSchema) =>
+    Effect.runSync(diffDatabases(reference.model, other)).changes.map((change) => change._tag);
+  assert.deepEqual(changes((await live(base)).model), []);
+  for (const [changed, tags] of [
+    [base.replace("SELECT a", "SELECT a "), ["FunctionChanged"]],
+    [base.replace("sql", "sql STABLE"), ["FunctionChanged"]],
+    [base.replace("sql", "sql SET search_path = public"), ["FunctionChanged"]],
+    [`${base} ${sqlFunction("extra", "")}`, ["FunctionAdded"]],
+    ["", ["FunctionRemoved"]],
+  ] as const) {
+    const other = await live(changed || "SELECT 1");
+    assert.deepEqual(changes(other.model), tags, changed);
+    assert.notDeepEqual(other.fingerprint.functions, reference.fingerprint.functions, changed);
+  }
+  // The model keeps only the presence of an argument default; the fingerprint its expression.
+  const other = await live(base.replace("DEFAULT 1", "DEFAULT 2"));
+  assert.deepEqual(other.model, reference.model);
+  assert.notDeepEqual(other.fingerprint.functions, reference.fingerprint.functions);
+});
+
+native("functions: the fingerprint holds qualified names and no OIDs", async () => {
+  const text = `CREATE FUNCTION seed() RETURNS integer LANGUAGE sql AS 'SELECT 7';
+    CREATE FUNCTION f(a integer DEFAULT seed()) RETURNS integer LANGUAGE sql AS 'SELECT a';`;
+  const first = await live(text);
+  const second = await server.withDatabase(async (client) => {
+    // Shifts the OIDs of the functions that follow.
+    await client.query("CREATE TABLE gap (a integer); DROP TABLE gap");
+    await client.query(text);
+    return read(client);
+  });
+  assert.deepEqual(second.fingerprint, first.fingerprint);
+  assert.equal(first.fingerprint.functions[0]!["arguments"], "a integer DEFAULT public.seed()");
+});
+
+// ---------------------------------------------------------------------------
+// Managed scope and extension-owned objects (ADR 0024 Decision 4).
+
+const extensions = [
+  "pgcrypto",
+  "citext",
+  "uuid-ossp",
+  "pg_trgm",
+  "btree_gist",
+  "hstore",
+  "pg_stat_statements",
+] as const;
+
+/** A native check that is skipped when the server lacks one of the `required` extensions. */
+const withExtensions = (
+  name: string,
+  required: readonly string[],
+  body: (client: pg.Client) => Promise<void>,
+): void => {
+  test(name, { skip: server.skip }, async (context) => {
+    await server.withDatabase(async (client) => {
+      const { rows } = await client.query("SELECT name FROM pg_available_extensions");
+      const available = new Set(rows.map((row) => row.name as string));
+      const missing = required.filter((extension) => !available.has(extension));
+      if (missing.length > 0) {
+        context.skip(`not available on this server: ${missing.join(", ")}`);
+        return;
+      }
+      for (const extension of required) {
+        await client.query(`CREATE EXTENSION "${extension}"`);
+      }
+      await body(client);
+    });
+  });
+};
+
+withExtensions("extensions in public introspect as an empty public", extensions, async (client) => {
+  const { fingerprint, model } = await read(client, ["public"]);
+  assert.deepEqual(model, declared(""));
+  assert.deepEqual(fingerprint, emptyFingerprint);
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  const target = await urlOf(client);
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+});
+
+withExtensions(
+  "relations and composite types added to an extension go with their attached rows",
+  ["citext"],
+  async (client) => {
+    await client.query(`CREATE TABLE owned (a serial PRIMARY KEY, b integer CHECK (b > 0));
+      CREATE INDEX owned_b ON owned (b);
+      CREATE TRIGGER tr BEFORE UPDATE ON owned FOR EACH ROW
+        EXECUTE FUNCTION suppress_redundant_updates_trigger();
+      CREATE POLICY pol ON owned USING (true);
+      CREATE RULE r AS ON DELETE TO owned DO INSTEAD NOTHING;
+      CREATE TYPE pair AS (a integer);
+      ALTER EXTENSION citext ADD SEQUENCE owned_a_seq;
+      ALTER EXTENSION citext ADD TABLE owned;
+      ALTER EXTENSION citext ADD TYPE pair`);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(model, declared(""));
+    assert.deepEqual(fingerprint, emptyFingerprint);
+  },
+);
+
+for (const [extension, text, object] of [
+  ["citext", "CREATE TABLE t (a citext)", "column type citext public.t.a"],
+  [
+    "pg_trgm",
+    "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
+    "index public.i",
+  ],
+] as const) {
+  withExtensions(
+    `a managed object using extension ${extension} is refused`,
+    [extension],
+    async (client) => {
+      await client.query(text);
+      const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+      assert.equal(error.message, `Unsupported live schema object ${object}`);
+    },
+  );
+}
+
+/** Objects of every kind in the schema `auth`, some of which a managed schema would refuse. */
+const unmanaged = `CREATE SCHEMA auth;
+  CREATE TABLE auth.users (id integer PRIMARY KEY, address inet);
+  CREATE TYPE auth.mood AS ENUM ('ok');
+  CREATE FUNCTION auth.uid() RETURNS integer LANGUAGE sql RETURN 1;
+  CREATE OPERATOR auth.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);
+  CREATE TEXT SEARCH CONFIGURATION auth.my_cfg (COPY = simple)`;
+
+native("objects of unmanaged schemas are never read", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(unmanaged);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(model, declared(""));
+    assert.deepEqual(fingerprint, emptyFingerprint);
+    // A first migration applies, and later changes outside the scope are not drift.
+    const { files, models } = migrationFiles(steps.slice(0, 1));
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    await client.query("ALTER TABLE auth.users ADD COLUMN x integer; CREATE SCHEMA other");
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+    const [row] = await historyRows(client);
+    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public" }]);
+    assert.deepEqual(
+      await Effect.runPromise(
+        rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+      ),
+      { appliedIds: [], lastAppliedId: 0, rolledBackId: 1 },
+    );
+    assert.equal(await tableExists(client, "auth.users"), true);
+  });
+});
+
+native("a schema created by one migration and dropped by a later one stays in scope", async () => {
+  const base = "CREATE TABLE t (a integer)";
+  const { files, models } = migrationFiles([
+    base,
+    `${base}; CREATE SCHEMA tmp; CREATE TABLE tmp.u (b text)`,
+    { action: "drop", schema: base },
+  ]);
+  assert.match(files[2]!.sql, /DROP SCHEMA tmp/);
+  // A removal has no generated down script: this one restores the previous schema.
+  files[2] = {
+    ...files[2]!,
+    down: { sql: "BEGIN;\nCREATE SCHEMA tmp;\nCREATE TABLE tmp.u (b text);\nCOMMIT;\n" },
+  };
+  await server.withDatabase(async (client) => {
+    await client.query(unmanaged);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[3]!), {
+      appliedIds: [1, 2, 3],
+      lastAppliedId: 3,
+    });
+    const recorded = (await historyRows(client)).map((row) =>
+      JSON.parse(row.catalog_json).schemas.map((schema: { name: string }) => schema.name),
+    );
+    assert.deepEqual(recorded, [["public"], ["public", "tmp"], ["public"]]);
+    // Rollback reads the scope of the previous snapshot: `tmp` returns, then leaves.
+    for (const id of [3, 2]) {
+      await Effect.runPromise(
+        rollbackMigration(
+          target,
+          [files[id - 1]!],
+          models[id - 1]!,
+          verify,
+          await checkpointOf(target),
+        ),
+      );
+      assert.deepEqual(
+        (await read(client, id === 3 ? ["public", "tmp"] : ["public"])).model,
+        declared(id === 3 ? `${base}; CREATE SCHEMA tmp; CREATE TABLE tmp.u (b text)` : base),
+      );
+      assert.equal(await tableExists(client, "tmp.u"), id === 3);
+    }
+    // A managed schema dropped outside a migration is drift.
+    await apply(target, files.slice(0, 2), models[2]!);
+    await client.query("DROP SCHEMA tmp CASCADE");
+    assert.match(
+      (await applyFailure(target, files, models[3]!)).message,
+      /^Database schema differs \(applied\)/,
+    );
   });
 });
 
@@ -613,9 +1169,208 @@ native(
   },
 );
 
+native("functions: applied, drifted on a body-only change, then rolled back", async () => {
+  const schema = "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1';";
+  const { files, models } = migrationFiles([schema, `${schema} CREATE TABLE t (a integer);`]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 2'");
+    // The body is part of the canonical model, so the structural check reports it first.
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    await client.query("CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+    // A history row written before the fingerprint had functions.
+    await client.query(`UPDATE public."__uncutsql_migrations"
+      SET catalog_json = (catalog_json::jsonb - 'functions')::text`);
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "Database catalog differs from the last applied migration: functions",
+    );
+  });
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[2]!);
+    const start = await checkpointOf(target);
+    await Effect.runPromise(rollbackMigration(target, [files[1]!], models[1]!, verify, start));
+    assert.deepEqual((await read(client)).model, declared(schema));
+  });
+});
+
+native(
+  "drift: an applied materialized view has none, a changed query or kind differs",
+  async () => {
+    const schema = `CREATE TABLE t (a integer, b integer);
+      CREATE MATERIALIZED VIEW m AS SELECT a FROM t WITH NO DATA;
+      CREATE VIEW v AS SELECT a FROM m`;
+    const { files, models } = migrationFiles([schema]);
+    assert.match(
+      files[0]!.sql,
+      /^CREATE MATERIALIZED VIEW public\.m AS SELECT a FROM public\.t;$/m,
+    );
+    await server.withDatabase(async (client) => {
+      const target = await urlOf(client);
+      await apply(target, files, models[1]!);
+      const { model } = await read(client);
+      assert.deepEqual(model, declared(schema));
+      assert.deepEqual(
+        model.views?.map((view) => view.options),
+        [{ "postgresql:materialized": true }, undefined],
+      );
+      // Created WITH DATA: the view can be read right after apply.
+      await client.query("SELECT a FROM m");
+      // Applying again with no new file finds no drift.
+      await apply(target, files, models[1]!);
+      // A changed query is expression-only: the catalog fingerprint reports it.
+      await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
+        CREATE MATERIALIZED VIEW m AS SELECT b AS a FROM t; CREATE VIEW v AS SELECT a FROM m`);
+      assert.equal(
+        (await applyFailure(target, files, models[1]!)).message,
+        "Database catalog differs from the last applied migration: views",
+      );
+      // A plain view in place of the materialized one is structural drift.
+      await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
+        CREATE VIEW m AS SELECT a FROM t; CREATE VIEW v AS SELECT a FROM m`);
+      assert.match(
+        (await applyFailure(target, files, models[1]!)).message,
+        /^Database schema differs \(applied\)/,
+      );
+    });
+  },
+);
+
+native("drift: a non-btree index matches its declaration, a changed method differs", async () => {
+  const schema = "CREATE TABLE d (a integer, b jsonb)";
+  const text = `${schema}; CREATE INDEX d_b ON d USING gin (b); CREATE INDEX d_a ON d USING hash (a)`;
+  const { model } = await live(text);
+  assert.deepEqual(model.tables[0]!.indexes, declared(text).tables[0]!.indexes);
+  assert.deepEqual(model.tables[0]!.indexes![0]!.options, { "postgresql:method": "hash" });
+  // USING btree is introspected without options, like an index declared without USING.
+  assert.deepEqual(
+    (await live(`${schema}; CREATE INDEX d_a ON d USING btree (a)`)).model,
+    declared(`${schema}; CREATE INDEX d_a ON d (a)`),
+  );
+  const changed = declared(
+    `${schema}; CREATE INDEX d_b ON d USING gin (b); CREATE INDEX d_a ON d USING brin (a)`,
+  );
+  const diff = Effect.runSync(diffDatabases(changed, model));
+  assert.deepEqual(
+    diff.changes.flatMap((change) =>
+      change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+    ),
+    ["IndexChanged"],
+  );
+});
+
+native("drift: INCLUDE matches its declaration in order, a changed list differs", async () => {
+  const schema = `CREATE TABLE d (a integer, b text, "C" integer, lo integer, hi integer)`;
+  const text = `${schema}; CREATE UNIQUE INDEX d_a ON d (a DESC) INCLUDE ("C", b) WHERE a > 0;
+    CREATE INDEX d_span ON d USING gist (int4range(lo, hi)) INCLUDE (a)`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(
+    model.tables[0]!.indexes!.map((index) => index.options),
+    [
+      { "postgresql:include": ["C", "b"] },
+      { "postgresql:include": ["a"], "postgresql:method": "gist" },
+    ],
+  );
+  const tags = (changed: string) =>
+    Effect.runSync(diffDatabases(declared(changed), model)).changes.flatMap((change) =>
+      change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+    );
+  assert.deepEqual(tags(text), []);
+  for (const changed of [
+    text.replace(`INCLUDE ("C", b)`, `INCLUDE (b, "C")`),
+    text.replace(`INCLUDE ("C", b)`, `INCLUDE ("C")`),
+    text.replace(` INCLUDE ("C", b)`, ""),
+  ]) {
+    assert.deepEqual(tags(changed), ["IndexChanged"], changed);
+  }
+});
+
+native("drift: ANY and ALL in an index predicate and in views apply with none", async () => {
+  const text = `CREATE TABLE d (status integer, k integer);
+    CREATE TABLE ks (k integer);
+    CREATE INDEX d_status ON d (k) WHERE status = ANY (ARRAY[20, 30]);
+    CREATE VIEW d_any AS SELECT k FROM d WHERE status = ANY (ARRAY[20, 30]);
+    CREATE VIEW d_some AS SELECT k FROM d WHERE status = SOME (SELECT k FROM ks);
+    CREATE VIEW d_all AS SELECT k FROM d WHERE status <> ALL (SELECT k FROM ks)`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.deepEqual(Effect.runSync(diffDatabases(declared(text), model)).changes, []);
+});
+
+native(
+  "drift: an explicit default operator class matches none, a changed class differs",
+  async () => {
+    const schema = "CREATE TABLE d (u uuid, v varchar(5), j jsonb)";
+    const text = `${schema}; CREATE INDEX d_u ON d (u uuid_ops, (lower(v)) text_ops);
+    CREATE INDEX d_v ON d (v COLLATE "C" varchar_pattern_ops DESC);
+    CREATE INDEX d_j ON d USING gin (j jsonb_path_ops)`;
+    const { model } = await live(text);
+    assert.deepEqual(model, declared(text));
+    assert.deepEqual(
+      model.tables[0]!.indexes!.map((index) => index.terms),
+      [
+        [{ column: "j", opclass: "jsonb_path_ops" }],
+        [{ column: "u" }, { expression: null }],
+        [{ collation: "C", column: "v", opclass: "varchar_pattern_ops", order: "DESC" }],
+      ],
+    );
+    // The spelling without the default classes gives the same live and declared models.
+    const bare = `${schema}; CREATE INDEX d_u ON d (u, (lower(v)));
+    CREATE INDEX d_v ON d (v COLLATE "C" varchar_pattern_ops DESC);
+    CREATE INDEX d_j ON d USING gin (j jsonb_path_ops)`;
+    assert.deepEqual((await live(bare)).model, model);
+    assert.deepEqual(declared(bare), model);
+    const changed = declared(text.replace("jsonb_path_ops", "jsonb_ops"));
+    const diff = Effect.runSync(diffDatabases(changed, model));
+    assert.deepEqual(
+      diff.changes.flatMap((change) =>
+        change._tag === "TableChanged" ? change.changes.map((inner) => inner._tag) : [change._tag],
+      ),
+      ["IndexChanged"],
+    );
+  },
+);
+
+native("views with WITH queries apply with no drift and migrate on a changed CTE", async () => {
+  const tables = `CREATE TABLE t (a integer, b integer); CREATE TABLE c (a integer);`;
+  // `c` is a CTE in the views, not the table; the tables are read inside the CTE bodies only.
+  const views = (column: string) => `
+    CREATE VIEW v AS WITH c AS (SELECT ${column} AS a FROM t), d (x) AS (SELECT a FROM c)
+      SELECT x FROM d WHERE x IN (WITH e AS (SELECT a FROM c) SELECT a FROM e);
+    CREATE MATERIALIZED VIEW m AS WITH s AS (SELECT a, b FROM t) SELECT a FROM s WITH NO DATA`;
+  const first = `${tables} ${views("a")}`;
+  const second = `${tables} ${views("b")}`;
+  const { model } = await live(first);
+  assert.deepEqual(model, declared(first));
+  assert.deepEqual(Effect.runSync(diffDatabases(declared(first), model)).changes, []);
+  const { files, models } = migrationFiles([first, second]);
+  assert.match(
+    files[0]!.sql,
+    /CREATE VIEW public\.v AS WITH c AS \(SELECT a AS a FROM public\.t\)/,
+  );
+  assert.match(
+    files[1]!.sql,
+    /DROP VIEW public\.v;[\s\S]*CREATE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
+  );
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    assert.deepEqual((await read(client)).model, declared(first));
+    await apply(target, files, models[2]!);
+    assert.deepEqual((await read(client)).model, declared(second));
+    await client.query("SELECT x FROM v");
+  });
+});
+
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
-  for (const setup of ["CREATE TABLE x (a integer)", "CREATE SCHEMA app"]) {
+  for (const setup of ["CREATE TABLE x (a integer)", "CREATE VIEW x AS SELECT 1 AS a"]) {
     await server.withDatabase(async (client) => {
       await client.query(setup);
       const target = await urlOf(client);
@@ -701,3 +1456,153 @@ native("drop guards abort on data with the DETAIL reason, and drop empty tables"
     assert.equal(await tableExists(client, "audit"), false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Apply-time check of external objects (ADR 0024 Decision 5).
+
+const externalDeclarations = `DECLARE EXTERNAL TABLE auth.users
+    (id uuid PRIMARY KEY, email character varying(255) NOT NULL UNIQUE);
+  DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;`;
+const referencing = `${externalDeclarations}
+  CREATE TABLE profiles (id uuid DEFAULT auth.uid() REFERENCES auth.users)`;
+const authUsers =
+  "CREATE TABLE auth.users (id uuid PRIMARY KEY, email character varying(255) NOT NULL UNIQUE)";
+const authUid =
+  "CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS 'SELECT NULL::uuid'";
+const authSetup = `CREATE SCHEMA auth; ${authUsers}; ${authUid}`;
+const mismatch = "External objects do not match their declarations: ";
+
+/** Applies a migration that uses the externals after the other tool's `setup`. */
+const refusedExternals = (setup: string, message: string) => async () => {
+  const { files, models } = migrationFiles([referencing]);
+  await server.withDatabase(async (client) => {
+    await client.query(setup);
+    const target = await urlOf(client);
+    const error = await applyFailure(target, files, models[1]!);
+    assert.equal(error.message, `${mismatch}${message}`);
+    assert.deepEqual(error.appliedIds, []);
+    // The first transaction commits nothing, the history table included.
+    assert.equal(await tableExists(client, "profiles"), false);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+  });
+};
+
+const refusals: readonly (readonly [string, string, string])[] = [
+  ["a missing table", `CREATE SCHEMA auth; ${authUid}`, "table auth.users is missing"],
+  [
+    "a relation of another kind",
+    `CREATE SCHEMA auth; CREATE VIEW auth.users AS SELECT 1 AS id; ${authUid}`,
+    "table auth.users is not an ordinary or partitioned table",
+  ],
+  [
+    "a renamed column",
+    `${authSetup}; ALTER TABLE auth.users RENAME email TO mail`,
+    "table auth.users column email is missing; table auth.users has no unique key on (email)",
+  ],
+  [
+    "a changed type and nullability",
+    `${authSetup}; ALTER TABLE auth.users ALTER email TYPE text, ALTER email DROP NOT NULL`,
+    "table auth.users column email is text, declared character varying(255); table auth.users column email is nullable, declared NOT NULL",
+  ],
+  [
+    "missing keys",
+    `${authSetup}; ALTER TABLE auth.users DROP CONSTRAINT users_pkey, DROP CONSTRAINT users_email_key;
+      CREATE UNIQUE INDEX ON auth.users (email) WHERE email <> '';
+      CREATE UNIQUE INDEX ON auth.users (email, id)`,
+    "table auth.users has no primary key on (id); table auth.users has no unique key on (email)",
+  ],
+  [
+    "a deferrable key",
+    `${authSetup}; ALTER TABLE auth.users DROP CONSTRAINT users_email_key, ADD UNIQUE (email) DEFERRABLE`,
+    "table auth.users has no unique key on (email)",
+  ],
+  ["a missing function", `CREATE SCHEMA auth; ${authUsers}`, "function auth.uid() is missing"],
+  [
+    "a procedure",
+    `CREATE SCHEMA auth; ${authUsers}; CREATE PROCEDURE auth.uid() LANGUAGE sql AS 'SELECT 1'`,
+    "function auth.uid() is not an ordinary function",
+  ],
+  [
+    "another function result and volatility",
+    `CREATE SCHEMA auth; ${authUsers};
+      CREATE FUNCTION auth.uid() RETURNS SETOF text LANGUAGE sql AS 'SELECT NULL::text'`,
+    "function auth.uid() returns SETOF text, declared uuid; function auth.uid() is volatile, declared stable",
+  ],
+  [
+    "every mismatch in key order",
+    "CREATE SCHEMA auth",
+    "table auth.users is missing; function auth.uid() is missing",
+  ],
+];
+
+for (const [name, setup, message] of refusals) {
+  native(`apply refuses ${name} among the externals`, refusedExternals(setup, message));
+}
+
+native("externals accept extra live objects and a unique index as a key", async () => {
+  const { files, models } = migrationFiles([referencing]);
+  await server.withDatabase(async (client) => {
+    await client.query(`${authSetup};
+      ALTER TABLE auth.users DROP CONSTRAINT users_email_key, ADD COLUMN extra integer NOT NULL;
+      CREATE UNIQUE INDEX ON auth.users (email) INCLUDE (extra)`);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native("externals accept a partitioned table, arrays, modifiers and arguments", async () => {
+  const { files, models } = migrationFiles([
+    `DECLARE EXTERNAL TABLE auth.events
+       (at timestamp(3) with time zone, kind integer, tags text[], amount numeric(10, 2),
+        UNIQUE (kind, at));
+     DECLARE EXTERNAL FUNCTION auth.pick(text[], character varying) RETURNS SETOF uuid;
+     CREATE TABLE seen (at timestamp(3) with time zone, kind integer,
+       FOREIGN KEY (kind, at) REFERENCES auth.events (kind, at))`,
+  ]);
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE SCHEMA auth;
+      CREATE TABLE auth.events (at timestamptz(3), kind integer, tags text[], amount numeric(10, 2),
+        UNIQUE (at, kind)) PARTITION BY RANGE (at);
+      CREATE FUNCTION auth.pick(text[], varchar) RETURNS SETOF uuid IMMUTABLE LANGUAGE sql
+        AS 'SELECT NULL::uuid'`);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native(
+  "externals are checked with nothing pending and between migrations, not by down",
+  async () => {
+    const { files, models } = migrationFiles([
+      referencing,
+      `${referencing}; CREATE TABLE other (a integer)`,
+    ]);
+    await server.withDatabase(async (client) => {
+      await client.query(authSetup);
+      const target = await urlOf(client);
+      await apply(target, files.slice(0, 1), models[1]!);
+      // The second migration's transaction commits; the final verification then fails.
+      await client.query(`CREATE FUNCTION public.drift() RETURNS event_trigger LANGUAGE plpgsql
+        AS 'BEGIN ALTER TABLE auth.users ALTER email DROP NOT NULL; END';
+      ALTER EXTENSION plpgsql ADD FUNCTION public.drift();
+      CREATE EVENT TRIGGER drift ON ddl_command_end WHEN TAG IN ('CREATE TABLE')
+        EXECUTE FUNCTION public.drift()`);
+      const between = await applyFailure(target, files, models[2]!);
+      assert.equal(
+        between.message,
+        `${mismatch}table auth.users column email is nullable, declared NOT NULL; migrations 2 were committed before this failure`,
+      );
+      assert.deepEqual(between.appliedIds, [2]);
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        `${mismatch}table auth.users column email is nullable, declared NOT NULL`,
+      );
+      assert.deepEqual(
+        await Effect.runPromise(
+          rollbackMigration(target, [files[1]!], models[1]!, verify, await checkpointOf(target)),
+        ),
+        { appliedIds: [], lastAppliedId: 1, rolledBackId: 2 },
+      );
+    });
+  },
+);

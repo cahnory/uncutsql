@@ -14,6 +14,7 @@
     "bench:dialects": "node scripts/bench/dialect-baseline.ts",
     "build": "pnpm -r --if-present run build",
     "changeset": "changeset",
+    "corpus:postgresql": "pnpm --filter @uncutsql/postgresql-corpus report",
     "release:version": "node scripts/release/version.ts",
     "release:checklist": "node scripts/release/checklist.ts",
     "release:placeholders": "node scripts/release/placeholders.ts",

@@ -15,6 +15,7 @@ import type { TypeNameKey } from "../codecs/type-name.ts";
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
+import { indexTypeOf, usingOption } from "../model/profile.ts";
 import { constraintNames, primaryKeyName, supportIndexes } from "./names.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
@@ -220,9 +221,22 @@ const canonicalTable = (
           : [],
       ),
   );
-  const indexes = physical.indexes.map(canonicalIndex);
+  const columns = table.columns.map((column) => canonicalColumn(column, pair, keyColumns));
+  const byKey = new Map(columns.map((column) => [column.key, column]));
+  // ADR 0021 Decision 2: the type the server chooses for an index declared without one.
+  const indexes = physical.indexes.map((index) => {
+    const implied =
+      indexTypeOf(index) === undefined
+        ? rules.model.impliedIndexType(index, (key) => byKey.get(key))
+        : undefined;
+    return canonicalIndex(
+      implied === undefined
+        ? index
+        : { ...index, options: { ...index.options, [usingOption]: implied } },
+    );
+  });
   return {
-    columns: table.columns.map((column) => canonicalColumn(column, pair, keyColumns)),
+    columns,
     constraints: physical.constraints.map((item) =>
       item.kind === "Check"
         ? { kind: "Check", properties: { name: item.properties["name"]! } }
@@ -238,6 +252,9 @@ const canonicalTable = (
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: view.identity,
   name: view.name,
+  ...(view.options !== undefined && Object.keys(view.options).length
+    ? { options: view.options }
+    : {}),
   query: null,
 });
 
@@ -256,8 +273,11 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  *   has no `Default`: the server stores it as no default (`COLUMN_DEFAULT` NULL, empty `EXTRA`);
  *   `NOT NULL DEFAULT NULL` is rejected by the server, so it never exists live;
  * - the physical constraint set of `physicalTable`, with each `Check` reduced to its name;
- * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`;
- * - views reduced to their identity and name, with `query: null`.
+ * - `indexes ∪ supportIndexes` sorted by name, with expression terms `{ expression: null }`,
+ *   their `mysql:using` kept and, under a profile with `impliedIndexType`, the type the server
+ *   chooses added to an index declared without one;
+ * - views reduced to their identity, name and non-empty `options` (ADR 0021 Decision 5), with
+ *   `query: null`.
  *
  * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,
  * defaults, expression terms, named primary keys and views.

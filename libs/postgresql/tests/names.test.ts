@@ -66,7 +66,8 @@ test("column and table constraints resolve to explicit or derived names", () => 
       note text NULL CHECK (note <> '' AND length(note) < 100),
       label text UNIQUE NOT NULL,
       UNIQUE (p, q), FOREIGN KEY (p, q) REFERENCES parent, CHECK (p < q),
-      CONSTRAINT named CHECK (p > 0))`),
+      CONSTRAINT named CHECK (p > 0));
+      CREATE TABLE parent (id integer PRIMARY KEY)`),
     [
       ["PrimaryKey", "child_pkey", true],
       ["ForeignKey", "child_p_fkey", true],

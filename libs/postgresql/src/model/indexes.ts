@@ -3,8 +3,11 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 
-import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
+import { indexMethods } from "../codecs/create-index.ts";
+import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { DataType } from "./data-type.ts";
+import { isDefaultOperatorClass, isOperatorClassOf } from "./operator-classes.ts";
 
 /*
  * Indexes of ADR 0003 Decision 5. `key` is the index name, already folded by the decoder; terms
@@ -18,43 +21,155 @@ type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;
 
-/** The semantic value of one index term. */
-const termModel = (term: IndexTerm): SchemaValue => {
+/** The type of a column of the index's table, `undefined` when the table has no such column. */
+export type ColumnTypes = (column: string) => DataType | undefined;
+
+/** The column a term indexes, through top-level unqualified `COLLATE`s, as PostgreSQL reads it. */
+const termColumn = (expression: Expression): string | undefined => {
+  let current = expression;
+  while (current._tag === "CollateExpression" && current.schema === undefined) {
+    current = current.expression;
+  }
+  return current._tag === "ColumnReference" && current.table === undefined
+    ? current.column
+    : undefined;
+};
+
+/**
+ * Whether the written operator class of `term` is the one PostgreSQL picks without it, so that
+ * the model omits it (ADR 0020 Decision 3). A column of unknown type keeps its class.
+ */
+const defaultClass = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
+  if (term.opclass === undefined) {
+    return false;
+  }
+  const column = termColumn(term.expression);
+  if (column === undefined) {
+    return isDefaultOperatorClass(method, term.opclass.name, undefined);
+  }
+  const type = columnTypes(column);
+  return type !== undefined && isDefaultOperatorClass(method, term.opclass.name, type);
+};
+
+/** The semantic value of one index term of an index of `method`. */
+const termModel = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
     ...(term.collation === undefined ? {} : { collation: term.collation }),
     expression: value(term.expression),
     ...(nulls === (descending ? "FIRST" : "LAST") ? {} : { nulls }),
+    ...(term.opclass === undefined || defaultClass(method, term, columnTypes)
+      ? {}
+      : { opclass: term.opclass.name }),
     ...(descending ? { order: "DESC" } : {}),
   };
   return properties;
 };
 
-/** The model of a `CREATE INDEX` statement, attached to its table by the caller. */
-export const indexModel = (statement: CreateIndex): DatabaseIndex => ({
-  key: statement.name,
-  name: statement.name,
-  terms: statement.terms.map(termModel),
-  unique: statement.unique,
-  where: statement.where === undefined ? null : value(statement.where),
-});
+/** The index option that holds a non-default access method (ADR 0020 Decision 2). */
+export const methodOption = "postgresql:method";
+
+/** The index option that holds the `INCLUDE` columns in written order (ADR 0020 Decision 4). */
+export const includeOption = "postgresql:include";
+
+/**
+ * What each built-in access method allows, from `pg_indexam_has_property` on PostgreSQL 18.7
+ * (`can_include`, `can_unique`, `can_multi_col`, `can_order`; see docs/postgresql-adoption.md,
+ * PGA-08-3 and PGA-08-7).
+ */
+export const methodCapabilities: Readonly<
+  Record<
+    IndexMethod,
+    {
+      readonly include: boolean;
+      readonly multiColumn: boolean;
+      readonly ordered: boolean;
+      readonly unique: boolean;
+    }
+  >
+> = {
+  brin: { include: false, multiColumn: true, ordered: false, unique: false },
+  btree: { include: true, multiColumn: true, ordered: true, unique: true },
+  gin: { include: false, multiColumn: true, ordered: false, unique: false },
+  gist: { include: true, multiColumn: true, ordered: false, unique: false },
+  hash: { include: false, multiColumn: false, ordered: false, unique: false },
+  spgist: { include: true, multiColumn: false, ordered: false, unique: false },
+};
+
+/**
+ * The combinations of `statement` that its access method forbids, as PostgreSQL would refuse them
+ * when the migration runs: `UNIQUE`, several terms, a written `ASC`, `DESC` or `NULLS`, or
+ * `INCLUDE`.
+ */
+export const methodViolations = (statement: CreateIndex): readonly string[] => {
+  const method = statement.method ?? "btree";
+  const allowed = methodCapabilities[method];
+  return [
+    ...(statement.unique && !allowed.unique ? ["unique indexes"] : []),
+    ...(statement.terms.length > 1 && !allowed.multiColumn ? ["multicolumn indexes"] : []),
+    ...(statement.include !== undefined && !allowed.include ? ["included columns"] : []),
+    ...(!allowed.ordered &&
+    statement.terms.some((term) => term.order !== undefined || term.nulls !== undefined)
+      ? ["ASC, DESC and NULLS options"]
+      : []),
+  ]
+    .map((what) => `access method ${method} does not support ${what}`)
+    .concat(
+      statement.terms.flatMap(({ opclass }) =>
+        opclass === undefined || isOperatorClassOf(method, opclass.name)
+          ? []
+          : [`operator class ${opclass.name} does not exist for access method ${method}`],
+      ),
+    );
+};
+
+/**
+ * The model of a `CREATE INDEX` statement, attached to its table by the caller. `USING btree` and
+ * no `USING` give the same model: btree is the default and is never stored. A written operator
+ * class that PostgreSQL would pick anyway is omitted; `columnTypes` gives the types of the
+ * table's columns for that rule. `INCLUDE` columns are kept in written order as `includeOption`.
+ */
+export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): DatabaseIndex => {
+  const options: Properties = {
+    ...(statement.include === undefined || statement.include.length === 0
+      ? {}
+      : { [includeOption]: [...statement.include] }),
+    ...(statement.method === undefined || statement.method === "btree"
+      ? {}
+      : { [methodOption]: statement.method }),
+  };
+  return {
+    key: statement.name,
+    name: statement.name,
+    ...(Object.keys(options).length === 0 ? {} : { options }),
+    terms: statement.terms.map((term) => termModel(statement.method ?? "btree", term, columnTypes)),
+    unique: statement.unique,
+    where: statement.where === undefined ? null : value(statement.where),
+  };
+};
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const termKeys = new Set(["collation", "expression", "nulls", "order"]);
+const termKeys = new Set(["collation", "expression", "nulls", "opclass", "order"]);
 
-const termSyntax = (label: string, term: SchemaValue): Effect.Effect<IndexTerm, EncodeError> => {
+const termSyntax = (
+  label: string,
+  method: IndexMethod,
+  term: SchemaValue,
+): Effect.Effect<IndexTerm, EncodeError> => {
   if (
     !isRecord(term) ||
     Object.keys(term).some((key) => !termKeys.has(key)) ||
     !isRecord(term["expression"]) ||
     (term["collation"] !== undefined && typeof term["collation"] !== "string") ||
     (term["order"] !== undefined && term["order"] !== "DESC") ||
-    (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST")
+    (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST") ||
+    (term["opclass"] !== undefined &&
+      (typeof term["opclass"] !== "string" || !isOperatorClassOf(method, term["opclass"])))
   ) {
     return refuse(`${label} has an index term unsupported by PostgreSQL`);
   }
@@ -62,6 +177,7 @@ const termSyntax = (label: string, term: SchemaValue): Effect.Effect<IndexTerm, 
     ...(term["collation"] === undefined ? {} : { collation: term["collation"] as string }),
     expression: term["expression"] as unknown as Expression,
     ...(term["nulls"] === undefined ? {} : { nulls: term["nulls"] as "FIRST" | "LAST" }),
+    ...(term["opclass"] === undefined ? {} : { opclass: { name: term["opclass"] as string } }),
     ...(term["order"] === undefined ? {} : { order: "DESC" as const }),
   });
 };
@@ -89,10 +205,54 @@ export const indexSyntax = (
         `${label} is unsupported by PostgreSQL: it needs a key equal to its name, a unique flag, terms and a where value`,
       );
     }
-    const terms = yield* Effect.forEach(index.terms, (term) => termSyntax(label, term));
+    const options: unknown = index.options;
+    let method: IndexMethod | undefined;
+    let include: readonly string[] | undefined;
+    if (options !== undefined) {
+      if (!isRecord(options)) {
+        return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
+      }
+      const [option] = Object.keys(options)
+        .filter((key) => key !== methodOption && key !== includeOption)
+        .sort();
+      if (option !== undefined) {
+        return yield* refuse(
+          `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,
+        );
+      }
+      const written = options[methodOption];
+      if (written !== undefined) {
+        // btree is the default and is never stored, so that equal indexes have equal models.
+        if (written === "btree" || !(indexMethods as readonly unknown[]).includes(written)) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not a non-default built-in access method (${indexMethods.filter((name) => name !== "btree").join(", ")})`,
+          );
+        }
+        method = written as IndexMethod;
+      }
+      const included = options[includeOption];
+      if (included !== undefined) {
+        // An empty list is never stored, so that equal indexes have equal models.
+        if (
+          !Array.isArray(included) ||
+          included.length === 0 ||
+          included.some((column) => typeof column !== "string" || column === "")
+        ) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${includeOption} ${JSON.stringify(included)}, which is not a non-empty list of column names`,
+          );
+        }
+        include = included as readonly string[];
+      }
+    }
+    const terms = yield* Effect.forEach(index.terms, (term) =>
+      termSyntax(label, method ?? "btree", term),
+    );
     return {
       _tag: "CreateIndex" as const,
       ifNotExists: false,
+      ...(include === undefined ? {} : { include }),
+      ...(method === undefined ? {} : { method }),
       name: index.name,
       schema,
       table,

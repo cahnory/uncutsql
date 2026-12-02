@@ -1,10 +1,18 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterSequenceRule } from "./codecs/alter-sequence.ts";
+import type { AlterSequence } from "./codecs/alter-sequence.ts";
+import { alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTable } from "./codecs/alter-table.ts";
+import { createFunctionRule } from "./codecs/create-function.ts";
+import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
+import { createSequenceRule } from "./codecs/create-sequence.ts";
+import type { CreateSequence } from "./codecs/create-sequence.ts";
 import {
   columnConstraintRule,
   postgresqlColumnConstraintMembers,
@@ -24,11 +32,16 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import {
+  declareExternalFunctionRule,
+  declareExternalTableRule,
+} from "./codecs/declare-external.ts";
+import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
   postgresqlExpressionMembers,
-  rejectedSubqueries,
+  withoutSubqueries,
 } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
@@ -44,6 +57,10 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
+  /** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`. */
+  readonly alterSequence: Codec<AlterSequence>;
+  /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
+  readonly alterTable: Codec<AlterTable>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
@@ -51,30 +68,42 @@ export interface PostgresqlGrammar {
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
   /**
+   * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
+   * of ADR 0023 Decision 3, with the body kept raw.
+   */
+  readonly createFunction: Codec<CreateFunction>;
+  /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
    * [WHERE predicate]`.
    */
   readonly createIndex: Codec<CreateIndex>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
+  /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
+  readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
+  readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
-   * `NOT NULL`. Its encoder parenthesizes any node outside `b_expr`.
+   * `NOT NULL`. Its encoder parenthesizes any node outside `b_expr`. It rejects subqueries, as
+   * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
-  /** The full expression of ADR 0003 Decision 4. */
+  /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
   /**
    * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
-   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions; expressions never read it.
+   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
@@ -109,46 +138,87 @@ export const postgresqlGrammarRules: PostgresqlGrammarRules = Object.freeze({
 
 /**
  * Assembles a grammar from its factories: the composition root of the dialect. It copies the
- * lexicon, builds the names and the type name once, then the expression. The expression's
- * self-reference is tied once here with `lazy`; decoding and encoding build nothing.
+ * lexicon, builds the names and the type name once, then the expression and the query. The
+ * expression's self-reference and the expression ↔ query knot are tied once here with `lazy`;
+ * decoding and encoding build nothing.
  */
 export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): PostgresqlGrammar => {
   const lexicon = copyLexicon(postgresLexicon);
   const names = rules.postgresNames(lexicon);
   const type = rules.typeName();
   const expression: Codec<Expression> = lazy(() => family.expression);
-  const subqueries = rejectedSubqueries();
+  // The expression ↔ query knot: subquery members read the query through this reference, tied
+  // here once; the query takes the expression as a parameter.
+  const subquery: Codec<Query> = lazy(() => query);
   const lexical = { columnNameKeywords: lexicon.columnName, names, typeName: type };
   const family: ExpressionFamily<Expression> = rules.expressionFamily({
     expression,
-    members: (context) => rules.expressionMembers(context, lexical, subqueries),
+    members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
-  // Statements: each member record is built once, a plain record inside the assembly.
-  const constraintLexical = { defaultExpression: family.defaultExpression, expression, names };
+  const query = rules.query({ expression, lexicon, names });
+  // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
+  // forbids subqueries outside views, so every DDL position reads a guarded expression.
+  const checkExpression = withoutSubqueries(expression, "CHECK constraints");
+  const defaultExpression = withoutSubqueries(family.defaultExpression, "DEFAULT expressions");
+  const constraintLexical = {
+    checkExpression,
+    defaultExpression,
+    generatedExpression: withoutSubqueries(expression, "generated column expressions"),
+    names,
+  };
   const columnConstraints = Object.freeze(postgresqlColumnConstraintMembers(constraintLexical));
   const columnConstraint = columnConstraintRule(columnConstraints, names);
   const tableConstraints = Object.freeze(postgresqlTableConstraintMembers(constraintLexical));
   const tableConstraint = tableConstraintRule(tableConstraints, names);
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
+  const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
-  const createIndex = createIndexRule({ expression, names });
-  // Queries take the expression as a parameter; the subset has no subquery, so no knot.
-  const query = rules.query({ expression, lexicon, names });
+  const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
+  const createIndex = createIndexRule({
+    expression: withoutSubqueries(expression, "index expressions"),
+    names,
+    predicate: withoutSubqueries(expression, "index predicates"),
+  });
   const createView = createViewRule({ names, query });
+  const alterTable = alterTableRule({
+    names,
+    setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
+    tableConstraint,
+  });
+  const alterSequence = alterSequenceRule(names);
+  const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
+  const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const statements = Object.freeze(
-    postgresqlStatementMembers({ createIndex, createSchema, createTable, createView }),
+    postgresqlStatementMembers({
+      alterSequence,
+      alterTable,
+      createFunction,
+      createIndex,
+      createSchema,
+      createSequence,
+      createTable,
+      createView,
+      declareExternalFunction,
+      declareExternalTable,
+    }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterSequence,
+    alterTable,
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    createFunction,
     createIndex,
     createSchema,
+    createSequence,
     createTable,
     createView,
-    defaultExpression: family.defaultExpression,
+    declareExternalFunction,
+    declareExternalTable,
+    defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
     names,
@@ -181,11 +251,23 @@ export const query: Codec<Query> = grammar.query;
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
 
+/** `ALTER SEQUENCE … OWNED BY` of the default grammar. */
+export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
+
+/** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
+export const alterTable: Codec<AlterTable> = grammar.alterTable;
+
+/** `CREATE FUNCTION` of the default grammar. */
+export const createFunction: Codec<CreateFunction> = grammar.createFunction;
+
 /** `CREATE INDEX` of the default grammar. */
 export const createIndex: Codec<CreateIndex> = grammar.createIndex;
 
 /** `CREATE SCHEMA` of the default grammar. */
 export const createSchema: Codec<CreateSchema> = grammar.createSchema;
+
+/** `CREATE SEQUENCE` of the default grammar. */
+export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
@@ -201,3 +283,10 @@ export const tableConstraint: Codec<TableConstraint> = grammar.tableConstraint;
 
 /** A type name of the default grammar, as `CREATE TABLE` writes it. */
 export const typeName: Codec<TypeName> = grammar.typeName;
+
+/** `DECLARE EXTERNAL FUNCTION` of the default grammar. */
+export const declareExternalFunction: Codec<DeclareExternalFunction> =
+  grammar.declareExternalFunction;
+
+/** `DECLARE EXTERNAL TABLE` of the default grammar. */
+export const declareExternalTable: Codec<DeclareExternalTable> = grammar.declareExternalTable;

@@ -1,7 +1,14 @@
 import { Effect } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import {
+  externalObjects,
+  functionLabel,
+  SchemaDiffError,
+  schemaValueEqual,
+  tableKey,
+  validateDatabase,
+} from "@uncutsql/core";
 import type {
   DatabaseNamespace,
   DatabaseSchema,
@@ -297,7 +304,8 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   const after = restored.namespaces ?? [];
   const viewsOf = (schema: DatabaseSchema) =>
     (schema.views ?? [])
-      .map((view) => [tableKey(view.identity), view] as const)
+      // ADR 0020: an absent view options map and `{}` are the same value.
+      .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
   return (
     schemaValueEqual(viewsOf(model), viewsOf(restored)) &&
@@ -307,12 +315,22 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
-    schemaValueEqual(
-      model.tables as unknown as SchemaValue,
-      restored.tables as unknown as SchemaValue,
-    )
+    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable))
   );
 };
+
+// ADR 0020: an absent index options map and `{}` are the same value.
+const comparable = (table: DatabaseTable): SchemaValue =>
+  (table.indexes === undefined
+    ? table
+    : {
+        ...table,
+        indexes: table.indexes.map(({ options, ...index }) =>
+          options === undefined || Object.keys(options).length === 0
+            ? index
+            : { ...index, options },
+        ),
+      }) as unknown as SchemaValue;
 
 const schemaDocument = document(schema, trivia);
 
@@ -340,6 +358,42 @@ export const fromDatabaseSchema = (
     }
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
+    }
+    // ADR 0022: sequences are refused by name, never written without them.
+    if (model.sequences?.length) {
+      return yield* refuse(
+        model.sequences
+          .map(
+            (item) =>
+              `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
+                .filter((part) => part !== undefined)
+                .join(".")} cannot be written: the DuckDB subset has no sequences yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0023: functions are refused by name, never written without them.
+    if (model.functions?.length) {
+      return yield* refuse(
+        model.functions
+          .map(
+            (item) =>
+              `Function ${functionLabel(item)} cannot be written: the DuckDB subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0024: externals are refused by name, never written without them.
+    const externals = externalObjects(model);
+    if (externals.length) {
+      return yield* refuse(
+        externals
+          .map(
+            (item) =>
+              `${item.label} cannot be written: the DuckDB subset has no external objects yet`,
+          )
+          .join("; "),
+      );
     }
     if (model.triggers?.length) {
       return yield* refuse(

@@ -1,0 +1,2 @@
+CREATE TABLE a (x integer);
+CREATE VIEW v AS SELECT d.x FROM (a JOIN (SELECT x FROM a) d USING (x));

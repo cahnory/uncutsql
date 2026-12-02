@@ -136,7 +136,9 @@ brand requests require global branding.
 The named `mapper` plugin runs value mapping and brand resolution together.
 Single-column primary keys receive a brand. A foreign key inherits the
 referenced identity through chains and shared primary/foreign keys. Composite
-membership alone leaves the component types plain. Cycles need an unambiguous
+membership alone leaves the component types plain. A foreign key whose resolved
+target is not in the semantic `relations` (an external table) passes on no
+brand. Cycles need an unambiguous
 root. Conflicting roots and incompatible mapped bases carry column diagnostics.
 
 ## Brand identity

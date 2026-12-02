@@ -1,4 +1,5 @@
-import type { TypeName } from "../type-name.ts";
+import type { Query } from "../query/types.ts";
+import type { CastTypeName, TypeName } from "../type-name.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
 
 /**
@@ -96,7 +97,7 @@ export interface CastExpression {
   readonly _tag: "CastExpression";
   readonly expression: Expression;
   readonly syntax: "::" | "CAST";
-  readonly type: TypeName;
+  readonly type: CastTypeName;
 }
 
 /** Unary `+` or `-`. */
@@ -197,9 +198,72 @@ export interface ArrayExpression {
   readonly elements: readonly Expression[];
 }
 
+/** `(query)`: a scalar subquery. */
+export interface ScalarSubquery {
+  readonly _tag: "ScalarSubquery";
+  readonly query: Query;
+}
+
+/** `EXISTS (query)`. `NOT EXISTS` is a `NotExpression` around it. */
+export interface ExistsExpression {
+  readonly _tag: "ExistsExpression";
+  readonly query: Query;
+}
+
+/** `ARRAY(query)`. */
+export interface ArraySubquery {
+  readonly _tag: "ArraySubquery";
+  readonly query: Query;
+}
+
+/** `expr [NOT] IN (query)`. */
+export interface InSubquery {
+  readonly _tag: "InSubquery";
+  readonly expression: Expression;
+  readonly negated: boolean;
+  readonly query: Query;
+}
+
+/** The comparison operators a quantified comparison accepts (`!=` reads as `<>`). */
+export type QuantifiedOperator = "<" | "<=" | "<>" | "=" | ">" | ">=";
+
+/** `ANY`, `SOME` or `ALL`, as written: `SOME` is not normalized to `ANY`. */
+export type Quantifier = "ALL" | "ANY" | "SOME";
+
+/** `expr op ANY | SOME | ALL (array_expr)`. */
+export interface QuantifiedComparison {
+  readonly _tag: "QuantifiedComparison";
+  readonly array: Expression;
+  readonly expression: Expression;
+  readonly operator: QuantifiedOperator;
+  readonly quantifier: Quantifier;
+}
+
+/** `expr op ANY | SOME | ALL (query)`. */
+export interface QuantifiedSubquery {
+  readonly _tag: "QuantifiedSubquery";
+  readonly expression: Expression;
+  readonly operator: QuantifiedOperator;
+  readonly quantifier: Quantifier;
+  readonly query: Query;
+}
+
+/**
+ * The tags of the nodes that read a query. PostgreSQL accepts them in view queries only: CHECK,
+ * DEFAULT, generated columns and index expressions and predicates reject them.
+ */
+export const subqueryTags: ReadonlySet<string> = new Set([
+  "ArraySubquery",
+  "ExistsExpression",
+  "InSubquery",
+  "QuantifiedSubquery",
+  "ScalarSubquery",
+]);
+
 /** A PostgreSQL expression of the ADR 0003 subset. */
 export type Expression =
   | ArrayExpression
+  | ArraySubquery
   | BetweenExpression
   | BinaryExpression
   | BooleanLiteral
@@ -209,14 +273,19 @@ export type Expression =
   | ColumnReference
   | ConditionalExpression
   | DistinctExpression
+  | ExistsExpression
   | FunctionCall
   | InExpression
+  | InSubquery
   | IsExpression
   | LogicalExpression
   | NotExpression
   | NullLiteral
   | NumericLiteral
   | PatternExpression
+  | QuantifiedComparison
+  | QuantifiedSubquery
+  | ScalarSubquery
   | SqlValueFunction
   | StringLiteral
   | TypedLiteral

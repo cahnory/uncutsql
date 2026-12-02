@@ -158,6 +158,18 @@ path order. Each file contains complete statements and can omit its final semico
 An empty directory produces an error. Use an empty SQL file to express an empty schema.
 Use an explicit `-` to read stdin when a project schema is configured.
 
+## Managed schemas
+
+`managedSchemas` ([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md),
+Decision 1) is shape-checked by `resolveConfig`. Commands load dialects through
+`loadConfiguredDialect`, which refuses the key without `Dialect.supportsManagedSchemas`.
+`toDesiredSchema` runs core `checkManagedScope` on the project's schema for `generate` (including
+decision preparation), `diff <schema>` and `codegen`. Comparisons of two explicit paths are not
+checked. The dialect, driver and language service never receive the list.
+
+`generateMigration`, `prepareGeneratedDecisions` and `compareGeneratedSchema` take the list as an
+optional last argument.
+
 ## Configure mapper profiles and generators
 
 Use `mappers` to name reusable application profiles and `generators` to name
