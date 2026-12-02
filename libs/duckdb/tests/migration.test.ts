@@ -12,7 +12,12 @@ import { EncodeError } from "@uncutsql/codec";
 import { planDownMigration } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 
-import { encodeMigration, lowerMigration, MigrationPlanError } from "../src/index.ts";
+import {
+  encodeMigration,
+  fromDatabaseSchema,
+  lowerMigration,
+  MigrationPlanError,
+} from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
 import { scriptStatements } from "./native/migrations.ts";
 import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
@@ -71,6 +76,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
+  UnsupportedExternal: true,
   UnsupportedFunction: true,
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
@@ -109,6 +115,14 @@ for (const name of cases) {
     }
   });
 }
+
+test("fromDatabaseSchema refuses externals by name", () => {
+  const model = caseModel(new URL("unsupported-external/", unsupported), "after");
+  assert.throws(
+    () => Effect.runSync(fromDatabaseSchema(model)),
+    /External table auth\.users cannot be written: the DuckDB subset has no external objects yet/,
+  );
+});
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {
   const before = modelOf("");

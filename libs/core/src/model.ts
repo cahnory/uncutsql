@@ -117,7 +117,19 @@ export interface DatabaseNamespace {
   readonly options: { readonly [key: string]: SchemaValue };
 }
 
+export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly functions?: readonly DatabaseFunction[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly tables?: readonly DatabaseTable[];
+}
+
 export interface DatabaseSchema {
+  /**
+   * Objects outside the managed scope that the model references. Diff, procedures and lowering
+   * never create, alter or drop them. Absent and `{}` are the same value.
+   */
+  readonly externals?: DatabaseExternals;
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly functions?: readonly DatabaseFunction[];
   /** Absent means namespaces are not declared and no namespace check runs. */
@@ -147,6 +159,37 @@ export const functionLabel = (fn: Pick<DatabaseFunction, "identity" | "signature
     .join(".")}(${fn.signature
     .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
     .join(", ")})`;
+
+export interface ExternalObject {
+  /** Set when the external is a function. */
+  readonly function?: DatabaseFunction;
+  readonly identity: TableIdentity;
+  /** `External table schema.name` or `External function schema.name(type, …)`. */
+  readonly label: string;
+}
+
+/** The external objects of the models, tables before functions, each listed once by its key. */
+export const externalObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly ExternalObject[] => {
+  const found = new Map<string, ExternalObject>();
+  for (const { externals } of databases) {
+    for (const { identity } of externals?.tables ?? []) {
+      const name = [identity.catalog, identity.schema, identity.name]
+        .filter((part) => part !== undefined)
+        .join(".");
+      found.set(`table ${tableKey(identity)}`, { identity, label: `External table ${name}` });
+    }
+    for (const fn of externals?.functions ?? []) {
+      found.set(`function ${functionKey(fn)}`, {
+        function: fn,
+        identity: fn.identity,
+        label: `External function ${functionLabel(fn)}`,
+      });
+    }
+  }
+  return [...found.values()];
+};
 
 export const namespaceKey = (namespace: NamespaceIdentity): string =>
   JSON.stringify([namespace.catalog ?? null, namespace.name]);

@@ -179,6 +179,17 @@ const table = (value: unknown, path: string) => {
   properties(item.options, `${path}.options`);
 };
 
+const externals = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["functions", "tables"], path);
+  if (Object.hasOwn(item, "functions")) {
+    array(item.functions, `${path}.functions`, databaseFunction);
+  }
+  if (Object.hasOwn(item, "tables")) {
+    array(item.tables, `${path}.tables`, table);
+  }
+};
+
 /** Validate external/JSON-restored models before core or a dialect consumes them. */
 export const decodeDatabaseSchema = (
   value: unknown,
@@ -192,9 +203,12 @@ export const decodeDatabaseSchema = (
       const database = record(value, "$database");
       fields(
         database,
-        ["namespaces", "tables", "views", "triggers", "sequences", "functions"],
+        ["namespaces", "tables", "views", "triggers", "sequences", "functions", "externals"],
         "$database",
       );
+      if (Object.hasOwn(database, "externals")) {
+        externals(database.externals, "$database.externals");
+      }
       if (Object.hasOwn(database, "functions")) {
         array(database.functions, "$database.functions", databaseFunction);
       }

@@ -576,6 +576,9 @@ container or download.
 
 ## Boundaries
 
+A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and in
+lowering of either model (`UnsupportedExternal`).
+
 `scripts/check-codegen-boundaries.ts` lists `duckdb` with `codec`, `conformance` and `core`. Its
 `src/` may not import `@duckdb/*` or `duckdb`, and `conformance` stays client-free. Only
 `tests/` imports `@duckdb/node-api`.

@@ -1,6 +1,13 @@
 import { Data, Effect } from "effect";
 
-import { functionKey, namespaceKey, namespaceOf, schemaValueEqual, tableKey } from "./model.ts";
+import {
+  functionKey,
+  functionLabel,
+  namespaceKey,
+  namespaceOf,
+  schemaValueEqual,
+  tableKey,
+} from "./model.ts";
 import type {
   Constraint,
   DatabaseColumn,
@@ -144,6 +151,21 @@ export const validateDatabase = (
   const diagnostics: DiffDiagnostic[] = [];
   const tables = new Set<string>();
   const indexes = new Set<string>();
+  const duplicateColumns = (table: DatabaseTable) => {
+    const columns = new Set<string>();
+    for (const column of table.columns) {
+      if (columns.has(column.key)) {
+        diagnostics.push({
+          code: "DuplicateColumn",
+          column: column.key,
+          message: `Duplicate column ${JSON.stringify(column.key)} in table ${tableKey(table.identity)}`,
+          side,
+          table: table.identity,
+        });
+      }
+      columns.add(column.key);
+    }
+  };
   for (const table of database.tables) {
     const id = tableKey(table.identity);
     if (tables.has(id)) {
@@ -155,19 +177,7 @@ export const validateDatabase = (
       });
     }
     tables.add(id);
-    const columns = new Set<string>();
-    for (const column of table.columns) {
-      if (columns.has(column.key)) {
-        diagnostics.push({
-          code: "DuplicateColumn",
-          column: column.key,
-          message: `Duplicate column ${JSON.stringify(column.key)} in table ${id}`,
-          side,
-          table: table.identity,
-        });
-      }
-      columns.add(column.key);
-    }
+    duplicateColumns(table);
   }
   for (const table of database.tables) {
     for (const index of table.indexes ?? []) {
@@ -271,6 +281,45 @@ export const validateDatabase = (
     }
     namespaces.add(id);
   }
+  const externals = new Set<string>();
+  const external = (key: string, identity: TableIdentity, label: string, statement: string) => {
+    if (externals.has(key)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate ${label}`,
+        side,
+        table: identity,
+      });
+    }
+    externals.add(key);
+    const namespace = namespaceOf(identity);
+    if (namespace && namespaces.has(namespaceKey(namespace))) {
+      diagnostics.push({
+        code: "ExternalInManagedNamespace",
+        message: `External ${label} is in managed schema ${namespace.name}; declare it with ${statement}, or move it out of the managed scope`,
+        side,
+        table: identity,
+      });
+    }
+  };
+  for (const table of database.externals?.tables ?? []) {
+    const { catalog, name, schema } = table.identity;
+    external(
+      `table ${tableKey(table.identity)}`,
+      table.identity,
+      `table ${[catalog, schema, name].filter((part) => part !== undefined).join(".")}`,
+      "CREATE TABLE",
+    );
+    duplicateColumns(table);
+  }
+  for (const fn of database.externals?.functions ?? []) {
+    external(
+      `function ${functionKey(fn)}`,
+      fn.identity,
+      `function ${functionLabel(fn)}`,
+      "CREATE FUNCTION",
+    );
+  }
   if (database.namespaces) {
     const undeclared = (identity: TableIdentity, owner: TableIdentity, role: string) => {
       const namespace = namespaceOf(identity);
@@ -305,6 +354,45 @@ export const validateDatabase = (
   }
   return diagnostics;
 };
+/**
+ * Checks an explicit list of managed schemas against the namespaces of a model built from schema
+ * files. Names are compared as catalog names, case-sensitively. The shape of the list (non-empty,
+ * unique, including `public`) is the caller's to validate.
+ */
+export const checkManagedScope = (
+  model: DatabaseSchema,
+  managedSchemas: readonly string[],
+): readonly DiffDiagnostic[] => {
+  const managed = new Set(managedSchemas);
+  const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
+  const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
+    code,
+    message,
+    side: "after",
+    table: { name },
+  });
+  return [
+    ...[...created]
+      .filter((name) => !managed.has(name))
+      .map((name) =>
+        diagnostic(
+          "UnmanagedSchema",
+          name,
+          `Schema ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
+        ),
+      ),
+    ...[...managed]
+      .filter((name) => name !== "public" && !created.has(name))
+      .map((name) =>
+        diagnostic(
+          "ManagedSchemaNotCreated",
+          name,
+          `Schema ${name} is in managedSchemas but no schema file creates it`,
+        ),
+      ),
+  ];
+};
+
 const constraintsEqual = (before: readonly Constraint[], after: readonly Constraint[]): boolean =>
   before.length === after.length &&
   before.every(

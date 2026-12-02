@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  externalObjects,
   functionLabel,
   SchemaDiffError,
   schemaValueEqual,
@@ -378,6 +379,18 @@ export const fromDatabaseSchema = (
           .map(
             (item) =>
               `Function ${functionLabel(item)} cannot be written: the DuckDB subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0024: externals are refused by name, never written without them.
+    const externals = externalObjects(model);
+    if (externals.length) {
+      return yield* refuse(
+        externals
+          .map(
+            (item) =>
+              `${item.label} cannot be written: the DuckDB subset has no external objects yet`,
           )
           .join("; "),
       );

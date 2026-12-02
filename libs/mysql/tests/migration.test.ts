@@ -12,6 +12,7 @@ import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 
 import {
   encodeMigration,
+  fromDatabaseSchema,
   grammar,
   lowerMigration,
   MigrationPlanError,
@@ -80,6 +81,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "ReservedName",
   "RetainedForeignKey",
   "UnresolvedCharset",
+  "UnsupportedExternal",
   "UnsupportedFunction",
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",
@@ -139,6 +141,14 @@ test("drop guards are the first statements, numbered per script", () => {
   // The guards vanish with the drops: no cleanup statement.
   assert.equal(statements.filter((line) => line.includes("__uncutsql_guard_")).length, 2);
   assert.ok(statements.includes("ALTER TABLE person DROP COLUMN note, DROP COLUMN x"), text);
+});
+
+test("fromDatabaseSchema refuses externals by name", () => {
+  const model = caseModel(new URL("unsupported-external/", unsupported), "after");
+  assert.throws(
+    () => Effect.runSync(fromDatabaseSchema(model)),
+    /External table auth\.users cannot be written: the MySQL subset has no external objects yet/,
+  );
 });
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {

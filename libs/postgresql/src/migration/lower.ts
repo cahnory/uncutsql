@@ -34,6 +34,7 @@ import { calledFunctionKeys, functionDependents } from "../model/function-calls.
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
+import { externalRefusals, functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
@@ -404,15 +405,6 @@ type Properties = { readonly [key: string]: SchemaValue };
 const isProperties = (value: unknown): value is Properties =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const functionTypeLabel = (type: SchemaValue): string =>
-  isProperties(type) && typeof type["name"] === "string"
-    ? `${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
-    : JSON.stringify(type);
-
-/** `schema.name(type, …)`, with the type names of the model. */
-const functionText = (fn: DatabaseFunction): string =>
-  `${schemaOf(fn.identity)}.${fn.name}(${fn.signature.map(functionTypeLabel).join(", ")})`;
-
 const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
   const args = fn.definition["arguments"];
   return Array.isArray(args) ? args.filter(isProperties) : [];
@@ -742,6 +734,12 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0024: externals never produce procedures, so the models are checked.
+      ...externalRefusals(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExternal",
+        message: `${item.message}; remove the external declaration`,
+        table: qualified(item.identity),
+      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(

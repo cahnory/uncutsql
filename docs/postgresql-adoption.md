@@ -550,3 +550,10 @@ Slice records: [PGA-06-1](#pga-06-1--functions-model-adr), [PGA-06-2](#pga-06-2-
 - Slices: PGA-02-2 core, -3 CLI config, -4 syntax, -5 model and references, -6 language service and semantics, -7 scoped introspection, -8 apply check, -9 closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-2 — Core externals and managed scope
+
+- Core: `DatabaseSchema.externals`, its strict decoding, `DuplicateExternal`, `ExternalInManagedNamespace`, `externalObjects`, `checkManagedScope` and `Dialect.supportsManagedSchemas` ([core notes](../libs/core/DEVELOPMENT.md#externals-and-managed-scope)). No dialect sets the flag and no command calls the check yet (PGA-02-3).
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and PostgreSQL refuse non-empty externals in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

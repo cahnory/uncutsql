@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
+import { externalObjects, functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -530,6 +530,12 @@ export const lowerMigrationOf = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
+      // ADR 0024: externals never produce procedures, so the models are checked.
+      ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExternal",
+        message: `${item.label} cannot be written: the MySQL subset has no external objects yet; remove the external declaration`,
+        table: item.identity,
+      })),
       ...reservedNames(rules, after),
       ...foreignKeyDiagnostics(rules, after),
     ];

@@ -1,0 +1,16 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "externals": {
+      "tables": [
+        {
+          "columns": [],
+          "constraints": [],
+          "identity": { "name": "users", "schema": "auth" },
+          "name": "users",
+          "options": {}
+        }
+      ]
+    }
+  }
+}

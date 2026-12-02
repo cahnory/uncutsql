@@ -59,6 +59,7 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { indexModel, methodViolations } from "./model/indexes.ts";
+import { externalRefusals } from "./model/labels.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -1081,6 +1082,11 @@ export const fromDatabaseSchema = (
     }
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
+    }
+    // ADR 0024: externals are refused by name, never written without them.
+    const externals = externalRefusals(model);
+    if (externals.length) {
+      return yield* refuse(externals.map((item) => item.message).join("; "));
     }
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {

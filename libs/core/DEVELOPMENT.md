@@ -81,6 +81,28 @@ dialect-normalized `definition` that core compares with `schemaValueEqual` and n
   in `fromDatabaseSchema` and in lowering (`UnsupportedFunction`). PostgreSQL writes and migrates
   them since PGA-06-4 and PGA-06-6.
 
+### Externals and managed scope
+
+`DatabaseSchema.externals` ([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md))
+holds `tables` and `functions` outside the managed scope that the model references, as ordinary
+`DatabaseTable` and `DatabaseFunction` values. Absent, `{}` and empty lists are the same value;
+writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI lock keeps
+`formatVersion: 2`.
+
+- `validateDatabase`: `DuplicateExternal` (same `tableKey` or `functionKey`),
+  `ExternalInManagedNamespace` (the external's namespace is in `namespaces`) and
+  `DuplicateColumn` for external tables. Externals are exempt from `UndeclaredNamespace`.
+- `diffDatabases` ignores externals, so no procedure targets one.
+- `externalObjects(...models)` lists each external once, with a label for diagnostics.
+- `checkManagedScope(model, managedSchemas)` compares catalog names, case-sensitively, with the
+  model's namespaces: `UnmanagedSchema` (a namespace missing from the list) and
+  `ManagedSchemaNotCreated` (a listed schema other than `public` that the model does not have).
+  The caller validates the shape of the list.
+- `Dialect.supportsManagedSchemas`: when absent or `false`, the caller refuses a list of managed
+  schemas. No dialect sets it yet.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, for now, PostgreSQL refuse non-empty
+  externals in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build

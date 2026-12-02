@@ -465,6 +465,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-02-2 (ADR 0024 Decision 3): `MigrationDiagnosticCode` gains `UnsupportedExternal`. Until
+  PGA-02-5, a JSON-restored model with `externals` is refused by name in `fromDatabaseSchema` and
+  in lowering of either model.
 - PGA-06-6 (ADR 0023 Decision 6): the script format accepts the leading keywords
   `CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION` and `DROP FUNCTION`; an older driver refuses
   scripts that contain them, so the dialect and the driver move together. The driver's migration

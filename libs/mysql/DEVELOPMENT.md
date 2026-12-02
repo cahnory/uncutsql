@@ -496,6 +496,8 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Known limits
 
+- A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
+  in lowering of either model (`UnsupportedExternal`), by MariaDB too.
 - MySQL compares column names with its accent-insensitive system collation. Two non-ASCII column
   names that collide only under that collation (`é` and `e`) are rejected by the server, not by
   `toDatabaseSchema`, which folds ASCII letters only.

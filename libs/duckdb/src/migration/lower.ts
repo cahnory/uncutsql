@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { functionLabel, tableKey } from "@uncutsql/core";
+import { externalObjects, functionLabel, tableKey } from "@uncutsql/core";
 import type {
   DatabaseMigration,
   DatabaseNamespace,
@@ -397,7 +397,16 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const { procedures } = migration;
-    const early = [...procedures.flatMap(procedureDiagnostics), ...reservedNames(after)];
+    const early = [
+      ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0024: externals never produce procedures, so the models are checked.
+      ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExternal",
+        message: `${item.label} cannot be written: the DuckDB subset has no external objects yet; remove the external declaration`,
+        table: identityOf(item.identity),
+      })),
+      ...reservedNames(after),
+    ];
     if (early.length) {
       return yield* fail(early);
     }

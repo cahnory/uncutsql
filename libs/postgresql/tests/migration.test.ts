@@ -14,6 +14,7 @@ import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 import {
   columnDefinition,
   encodeMigration,
+  fromDatabaseSchema,
   grammar,
   lowerMigration,
   MigrationPlanError,
@@ -90,6 +91,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnresolvedReference: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
+  UnsupportedExternal: true,
   UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
   UnsupportedNamespace: true,
@@ -134,6 +136,14 @@ for (const name of cases) {
     }
   });
 }
+
+test("fromDatabaseSchema refuses externals by name", () => {
+  const model = caseModel(new URL("unsupported-external/", unsupported), "after");
+  assert.throws(
+    () => Effect.runSync(fromDatabaseSchema(model)),
+    /External table auth\.users cannot be written: the PostgreSQL subset has no external objects yet; External function auth\.uid\(\) cannot be written/,
+  );
+});
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {
   const before = modelOf("");

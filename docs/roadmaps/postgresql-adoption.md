@@ -86,6 +86,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 - [ ] Let the configuration declare which schemas UncutSQL manages, with `public` as the default.
   - PGA-02-1: scope, external declarations, introspection and apply check decided in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md); [record](../postgresql-adoption.md#pga-02-1--managed-scope-adr).
 - [ ] Let schema files declare external objects (for example `auth.users` in Supabase) that foreign keys, views and triggers can reference without UncutSQL creating, altering or dropping them.
+  - PGA-02-2: core externals and checkManagedScope; [record](../postgresql-adoption.md#pga-02-2--core-externals-and-managed-scope).
 - [ ] Make drift detection and introspection ignore unmanaged schemas and objects owned by extensions (`pg_depend` with `deptype = 'e'`).
 - [ ] Check at apply time that every declared external object exists with compatible columns.
 

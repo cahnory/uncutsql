@@ -38,6 +38,11 @@ export interface Dialect<
    * `false`, a migration with guards is refused before lowering.
    */
   readonly supportsDropGuards?: boolean;
+  /**
+   * When `true`, a project may list the schemas it manages (ADR 0024 Decision 1). When absent or
+   * `false`, the caller refuses such a list by name.
+   */
+  readonly supportsManagedSchemas?: boolean;
   readonly toDatabaseSchema: (
     ast: Ast,
     side?: DiffDiagnostic["side"],

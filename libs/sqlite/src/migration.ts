@@ -1,7 +1,7 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionLabel } from "@uncutsql/core";
+import { externalObjects, functionLabel } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -61,7 +61,8 @@ export interface MigrationDiagnostic {
     | "ForeignKeyCycle"
     | "UnsupportedNamespace"
     | "UnsupportedSequence"
-    | "UnsupportedFunction";
+    | "UnsupportedFunction"
+    | "UnsupportedExternal";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -427,6 +428,14 @@ const lowerMigrationOf = (
           },
         ];
       }),
+    );
+    // ADR 0024: externals never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...externalObjects(previous, next).map((item) => ({
+        code: "UnsupportedExternal" as const,
+        message: `${item.label} cannot be written: the SQLite subset has no external objects yet; remove the external declaration`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
     );
     if (sequenceDiagnostics.length) {
       return yield* Effect.fail(new MigrationPlanError({ diagnostics: sequenceDiagnostics }));
