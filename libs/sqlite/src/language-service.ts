@@ -1,8 +1,11 @@
 import { Effect } from "effect";
 
 import type { SourceNode } from "@uncutsql/codec";
+import { nameSpan } from "@uncutsql/core";
 import type {
   LanguageService,
+  SchemaAnalysis,
+  SchemaCompletion,
   SchemaDeclaration,
   SchemaDiagnostic,
   SchemaName,
@@ -14,7 +17,7 @@ import type {
 } from "@uncutsql/core";
 
 import { grammar } from "./grammar.ts";
-import { uppercaseAscii } from "./lexer/characters.ts";
+import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";
 
@@ -63,7 +66,7 @@ const constraintContexts: Partial<Record<string, SchemaNameContext>> = {
 
 const span = ({ end, start }: { end: number; start: number }) => ({ end, start });
 
-const analyze = (source: string) => {
+const analyze = (source: string): SchemaAnalysis => {
   const declarations: SchemaDeclaration[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
   const references: SchemaReference[] = [];
@@ -213,8 +216,11 @@ const analyze = (source: string) => {
     }
     declarations.push({
       key: tableKey,
+      kind: "table",
+      scope: keyOf(namespace),
       selection: symbol.selection,
-      ...(renamable ? { nameKey: uppercaseAscii(symbol.name), scope: keyOf(namespace) } : {}),
+      text: textOf(symbol.name),
+      ...(renamable ? { nameKey: uppercaseAscii(symbol.name) } : {}),
     });
     for (const column of descendants(node, "ColumnDefinition")) {
       const selection = span(column.children[0]!);
@@ -222,8 +228,11 @@ const analyze = (source: string) => {
       symbol.children.push({ children: [], kind: "column", name, range: span(column), selection });
       declarations.push({
         key: keyOf(namespace, symbol.name, name),
+        kind: "column",
+        scope: tableKey,
         selection,
-        ...(renamable ? { nameKey: uppercaseAscii(name), scope: tableKey } : {}),
+        text: textOf(name),
+        ...(renamable ? { nameKey: uppercaseAscii(name) } : {}),
       });
     }
     for (const list of descendants(node, "ConstraintColumns")) {
@@ -292,6 +301,15 @@ const identifierToken = (input: string) => {
   return name;
 };
 
+const doubleQuoted = (value: string) => `"${value.replaceAll('"', '""')}"`;
+
+/** The SQL text inserted for a declared name: bare only when every site reads it back as itself. */
+const textOf = (value: string) =>
+  // A bare index term TRUE or FALSE is a literal, although the name codecs accept both words.
+  identifierToken(value) === value && !/^(?:true|false)$/i.test(value)
+    ? value
+    : doubleQuoted(value);
+
 const name = (raw: string): SchemaName | undefined => {
   try {
     const input = raw.trim();
@@ -300,14 +318,95 @@ const name = (raw: string): SchemaName | undefined => {
     }
     const token = identifierToken(input);
     return token === undefined
-      ? { nameKey: uppercaseAscii(input), text: `"${input.replaceAll('"', '""')}"` }
+      ? { nameKey: uppercaseAscii(input), text: doubleQuoted(input) }
       : { nameKey: uppercaseAscii(token), text: input };
   } catch {
     return undefined;
   }
 };
 
-/** SQLite schema language service: diagnostics, Outline symbols, foreign-key navigation and rename data. */
+const placeholder = "uncutsql_completion";
+const closers = [")", "));", ");", ";"];
+const foreignKeyTail = ") REFERENCES uncutsql_target);";
+const indexTail = " (uncutsql_target);";
+/** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
+const maxBoundaries = 4;
+const maxScan = 64 * 1024;
+
+/** The typed prefix: identifier characters ending at `offset`, with one opening quote before them. */
+const prefixStart = (source: string, offset: number) => {
+  let start = offset;
+  while (start > 0 && identifierPart.test(source[start - 1]!)) {
+    start -= 1;
+  }
+  return start > 0 && '"[`'.includes(source[start - 1]!) ? start - 1 : start;
+};
+
+/** Statement starts before `end`, nearest first: after a `;`, or the document start. */
+const boundaries = (source: string, end: number) => {
+  const found: number[] = [];
+  for (let at = end; at >= Math.max(0, end - maxScan) && found.length < maxBoundaries; at -= 1) {
+    if (at === 0 || source[at - 1] === ";") {
+      found.push(at);
+    }
+  }
+  return found;
+};
+
+/** Completes the statement with a placeholder name and reads the site `analyze` reports for it. */
+const complete = (source: string, offset: number): SchemaCompletion | undefined => {
+  if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
+    return undefined;
+  }
+  const start = prefixStart(source, offset);
+  let previous = start - 1;
+  while (previous >= 0 && /\s/.test(source[previous]!)) {
+    previous -= 1;
+  }
+  const inList = source[previous] === "(" || source[previous] === ",";
+  const tails = [...closers, inList ? foreignKeyTail : indexTail];
+  for (const boundary of boundaries(source, start)) {
+    const head = source.slice(boundary, start);
+    const end = head.length + placeholder.length;
+    for (const tail of tails) {
+      const analysis = analyze(head + placeholder + tail);
+      const [failure] = analysis.diagnostics;
+      if (failure !== undefined) {
+        // No tail can repair a failure before the placeholder.
+        if (failure.start < head.length) {
+          break;
+        }
+        continue;
+      }
+      const site = [...analysis.references, ...(analysis.occurrences ?? [])].find((reference) => {
+        const named = nameSpan(reference);
+        return named.start === head.length && named.end === end;
+      });
+      if (site === undefined) {
+        continue;
+      }
+      const parts = JSON.parse(site.key) as string[];
+      return {
+        declarations: analysis.declarations
+          .filter((declaration) => declaration.selection.end <= head.length)
+          .map((declaration) => ({
+            ...declaration,
+            selection: {
+              end: declaration.selection.end + boundary,
+              start: declaration.selection.start + boundary,
+            },
+          })),
+        // Keys are `[namespace, table]` or `[namespace, table, column]`.
+        expected: parts.length === 3 ? "column" : "table",
+        scope: JSON.stringify(parts.slice(0, -1)),
+        span: { end: offset, start },
+      };
+    }
+  }
+  return undefined;
+};
+
+/** SQLite schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
 export const languageService: LanguageService = {
   analyze: (source) => {
     try {
@@ -321,6 +420,13 @@ export const languageService: LanguageService = {
         references: [],
         symbols: [],
       };
+    }
+  },
+  complete: (source, offset) => {
+    try {
+      return complete(source, offset);
+    } catch {
+      return undefined;
     }
   },
   name,

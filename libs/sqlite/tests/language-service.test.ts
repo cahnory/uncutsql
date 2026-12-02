@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { definitions, referenceAt } from "@uncutsql/core";
+import { completionCandidates, definitions, referenceAt } from "@uncutsql/core";
 
 import { languageService } from "../src/index.ts";
 import { languageService as subpathService } from "../src/language-service.ts";
@@ -225,7 +225,7 @@ test("reports key, foreign key and index sites as occurrences with the reference
   }
 });
 
-test("declares nameKey and scope except for temporary tables", () => {
+test("declares scope everywhere and nameKey except for temporary tables", () => {
   const analysis = analyze(
     [
       "CREATE TABLE Main.Users (Id, `Full Name`);",
@@ -245,10 +245,10 @@ test("declares nameKey and scope except for temporary tables", () => {
       [["MAIN", "USERS", "ID"], "ID", ["MAIN", "USERS"]],
       [["MAIN", "USERS", "FULL NAME"], "FULL NAME", ["MAIN", "USERS"]],
       [["MAIN", "COPY"], "COPY", ["MAIN"]],
-      [["TEMP", "TMP"], undefined, undefined],
-      [["TEMP", "TMP", "C"], undefined, undefined],
-      [["TEMP", "OTHER"], undefined, undefined],
-      [["TEMP", "OTHER", "C"], undefined, undefined],
+      [["TEMP", "TMP"], undefined, ["TEMP"]],
+      [["TEMP", "TMP", "C"], undefined, ["TEMP", "TMP"]],
+      [["TEMP", "OTHER"], undefined, ["TEMP"]],
+      [["TEMP", "OTHER", "C"], undefined, ["TEMP", "OTHER"]],
     ],
   );
   assert.equal(analyze("CREATE TABLE").occurrences, undefined);
@@ -367,6 +367,224 @@ test("matches constraint contexts by tag, not by sibling order", () => {
       ["check", "x3", "X3"],
     ],
   );
+});
+
+/** The completion at `▮`, with keys decoded and the replaced prefix as text. */
+const completeAt = (marked: string) => {
+  const offset = marked.indexOf("▮");
+  assert.ok(offset >= 0, marked);
+  const source = marked.slice(0, offset) + marked.slice(offset + 1);
+  const completion = languageService.complete!(source, offset);
+  if (completion === undefined) {
+    return undefined;
+  }
+  assert.equal(completion.span.end, offset, marked);
+  assert.equal(completion.qualify, undefined, marked);
+  return {
+    candidates: completionCandidates(completion, [
+      { declarations: completion.declarations ?? [] },
+      // The earlier lines stand for the rest of the project.
+      analyze(source.slice(0, source.lastIndexOf("\n") + 1)),
+    ]).map((candidate) => candidate.text),
+    expected: completion.expected,
+    prefix: source.slice(completion.span.start, completion.span.end),
+    scope: JSON.parse(completion.scope) as string[],
+  };
+};
+
+const assertSites = (cases: [string, "column" | "table", string[], string, string[]][]) => {
+  for (const [sql, expected, scope, prefix, candidates] of cases) {
+    assert.deepEqual(completeAt(sql), { candidates, expected, prefix, scope }, sql);
+  }
+};
+
+test("completes referenced tables and columns in the declaring namespace", () => {
+  const p = "CREATE TABLE p (k, l);\n";
+  assertSites([
+    [`${p}CREATE TABLE c (x REFERENCES ▮`, "table", ["MAIN"], "", ["c", "p"]],
+    [`${p}CREATE TABLE c (x REFERENCES pa▮`, "table", ["MAIN"], "pa", ["c", "p"]],
+    [`${p}CREATE TABLE c (x, FOREIGN KEY (x) REFERENCES ▮`, "table", ["MAIN"], "", ["c", "p"]],
+    [`${p}CREATE TABLE c (x REFERENCES p (▮`, "column", ["MAIN", "P"], "", ["k", "l"]],
+    [`${p}CREATE TABLE c (x REFERENCES p (k, ▮`, "column", ["MAIN", "P"], "", ["k", "l"]],
+    [
+      `${p}CREATE TABLE c (x, FOREIGN KEY (x) REFERENCES p (k,l▮`,
+      "column",
+      ["MAIN", "P"],
+      "l",
+      ["k", "l"],
+    ],
+    // The table being created is declared by the probed statement itself.
+    ["CREATE TABLE tree (id, parent REFERENCES ▮", "table", ["MAIN"], "", ["tree"]],
+    [
+      "CREATE TABLE tree (id, parent REFERENCES tree (▮",
+      "column",
+      ["MAIN", "TREE"],
+      "",
+      ["id", "parent"],
+    ],
+    ["CREATE TABLE aux.c (x REFERENCES ▮", "table", ["AUX"], "", ["c"]],
+  ]);
+});
+
+test("completes local columns of key constraints", () => {
+  const head = "CREATE TABLE t (a, b, ";
+  const local = (sql: string, prefix = ""): [string, "column", string[], string, string[]] => [
+    sql,
+    "column",
+    ["MAIN", "T"],
+    prefix,
+    ["a", "b"],
+  ];
+  assertSites([
+    local(`${head}PRIMARY KEY (▮`),
+    local(`${head}PRIMARY KEY (a, ▮`),
+    local(`${head}PRIMARY KEY (a DESC,b▮`, "b"),
+    local(`${head}UNIQUE (▮`),
+    local(`${head}CONSTRAINT u UNIQUE (a,▮`),
+    // Only the FOREIGN KEY tail parses these.
+    local(`${head}FOREIGN KEY (▮`),
+    local(`${head}FOREIGN KEY (a, ▮`),
+    local(`${head}FOREIGN KEY (a▮`, "a"),
+  ]);
+});
+
+test("completes index targets and bare index terms", () => {
+  const t = "CREATE TABLE t (a, b);\n";
+  const columns: [string[], string[]] = [
+    ["MAIN", "T"],
+    ["a", "b"],
+  ];
+  assertSites([
+    // Only the index tail parses the targets.
+    [`${t}CREATE INDEX i ON ▮`, "table", ["MAIN"], "", ["t"]],
+    [`${t}CREATE UNIQUE INDEX IF NOT EXISTS i ON t▮`, "table", ["MAIN"], "t", ["t"]],
+    [`${t}CREATE INDEX aux.i ON ▮`, "table", ["AUX"], "", []],
+    [`${t}CREATE INDEX i ON t (▮`, "column", columns[0], "", columns[1]],
+    [`${t}CREATE INDEX i ON t (a, ▮`, "column", columns[0], "", columns[1]],
+    [`${t}CREATE INDEX i ON t (a DESC, b▮`, "column", columns[0], "b", columns[1]],
+  ]);
+});
+
+test("completes temp sites with temp tables only", () => {
+  const schema = "CREATE TABLE m (k); CREATE TEMP TABLE s (v);\n";
+  assertSites([
+    [`${schema}CREATE TEMP TABLE c (x REFERENCES ▮`, "table", ["TEMP"], "", ["c", "s"]],
+    [`${schema}CREATE TABLE temp.c (x REFERENCES s (▮`, "column", ["TEMP", "S"], "", ["v"]],
+    [`${schema}CREATE INDEX temp.i ON ▮`, "table", ["TEMP"], "", ["s"]],
+    [`${schema}CREATE INDEX temp.i ON s (▮`, "column", ["TEMP", "S"], "", ["v"]],
+    [`${schema}CREATE INDEX i ON ▮`, "table", ["MAIN"], "", ["m"]],
+    ["CREATE TEMP TABLE c (x, UNIQUE (▮", "column", ["TEMP", "C"], "", ["x"]],
+  ]);
+});
+
+test("quotes inserted text as needed and replaces an opening quote with the prefix", () => {
+  const schema = 'CREATE TABLE "Order" ([first name], Users, `a"b`, "true", current_time_);\n';
+  const texts = ['"first name"', "Users", '"a""b"', '"true"', "current_time_"];
+  for (const prefix of ["", '"', "[", "`", '"Us', "[Us", "`Us", "Us"]) {
+    const completion = completeAt(`${schema}CREATE INDEX i ON "order" (${prefix}▮`);
+    assert.equal(completion?.prefix, prefix);
+    assert.deepEqual(completion?.candidates, texts);
+  }
+  assert.deepEqual(completeAt(`${schema}CREATE INDEX i ON [▮`)?.candidates, ['"Order"']);
+  // Every inserted text reads back as the declared name at the site.
+  const head = `${schema}CREATE INDEX i ON "Order" (`;
+  const completion = languageService.complete!(head, head.length)!;
+  const candidates = completionCandidates(completion, [analyze(schema)]);
+  assert.equal(candidates.length, 5);
+  for (const candidate of candidates) {
+    for (const sql of [
+      `${head}${candidate.text});`,
+      `${schema}CREATE TABLE c (x REFERENCES "Order" (${candidate.text}));`,
+    ]) {
+      const analysis = analyze(sql);
+      assert.deepEqual(analysis.diagnostics, [], sql);
+      assert.ok(
+        [...analysis.references, ...(analysis.occurrences ?? [])].some(
+          (site) => site.key === candidate.key,
+        ),
+        sql,
+      );
+    }
+  }
+});
+
+test("declares kind, text and TEMP scope without nameKey", () => {
+  const analysis = analyze("CREATE TABLE Users (Id, `order`); CREATE TEMP TABLE Tmp (`x y`);");
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      declaration.kind,
+      declaration.text,
+      JSON.parse(declaration.scope!),
+      declaration.nameKey,
+    ]),
+    [
+      ["table", "Users", ["MAIN"], "USERS"],
+      ["column", "Id", ["MAIN", "USERS"], "ID"],
+      ["column", '"order"', ["MAIN", "USERS"], "ORDER"],
+      ["table", "Tmp", ["TEMP"], undefined],
+      ["column", '"x y"', ["TEMP", "TMP"], undefined],
+    ],
+  );
+  const candidates = completionCandidates(
+    { expected: "column", scope: analysis.declarations[3]!.key, span: { end: 0, start: 0 } },
+    [analysis],
+  );
+  assert.deepEqual(
+    candidates.map((candidate) => candidate.text),
+    ['"x y"'],
+  );
+});
+
+test("reads only the statement before the cursor", () => {
+  // Unfinished or broken text elsewhere does not matter.
+  assertSites([
+    ["CREATE TABLE (;\nCREATE TABLE c (x REFERENCES ▮", "table", ["MAIN"], "", ["c"]],
+    ["CREATE TABLE c (x REFERENCES ▮ ) garbage (", "table", ["MAIN"], "", ["c"]],
+    // The nearest `;` is inside a string: the previous boundary is used.
+    ["CREATE TABLE c (x DEFAULT 'a;b', y REFERENCES ▮", "table", ["MAIN"], "", ["c"]],
+    ["CREATE TABLE c (x DEFAULT ';;;', y REFERENCES ▮", "table", ["MAIN"], "", ["c"]],
+  ]);
+  // Four boundaries and 64 KiB bound the scan.
+  assert.equal(completeAt("CREATE TABLE c (x DEFAULT ';;;;', y REFERENCES ▮"), undefined);
+  assert.equal(completeAt(`CREATE TABLE c (${" ".repeat(65536)}x REFERENCES ▮`), undefined);
+  // The returned declarations carry offsets in the whole document.
+  const source = "CREATE TABLE a (b);\nCREATE TABLE c (x, UNIQUE (";
+  const completion = languageService.complete!(source, source.length)!;
+  assert.deepEqual(
+    completion.declarations?.map(({ selection }) => source.slice(selection.start, selection.end)),
+    ["c", "x"],
+  );
+});
+
+test("offers no completion outside the listed sites", () => {
+  const t = "CREATE TABLE t (a, b);\n";
+  for (const sql of [
+    "▮",
+    "CREATE ▮",
+    "CREATE TABLE ▮",
+    "CREATE TABLE c (▮",
+    "CREATE TABLE c (x ▮",
+    "CREATE TABLE c (x, ▮",
+    "CREATE TABLE c (x REFERENCES▮",
+    "CREATE TABLE c (x REFERENCES main.▮",
+    "CREATE TABLE c (x COLLATE ▮",
+    "CREATE TABLE c (x CHECK (▮",
+    "CREATE TABLE c (x DEFAULT (▮",
+    "CREATE TABLE c (x, y AS (▮",
+    "CREATE TABLE c (x, PRIMARY KEY (x COLLATE ▮",
+    `${t}CREATE INDEX i ON t (a COLLATE ▮`,
+    `${t}CREATE INDEX i ON t (lower(▮`,
+    `${t}CREATE INDEX i ON t (a + ▮`,
+    `${t}CREATE INDEX i ON t (a) WHERE ▮`,
+    `${t}CREATE VIEW v AS SELECT ▮`,
+    `${t}CREATE VIEW v AS SELECT a FROM ▮`,
+    `${t}CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT ▮`,
+    `${t}CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; INSERT INTO t (▮`,
+    'CREATE TABLE c (x REFERENCES "my ta▮',
+  ]) {
+    assert.equal(completeAt(sql), undefined, sql);
+  }
+  assert.equal(languageService.complete!("", 1), undefined);
 });
 
 test("reports nothing for plain declarations", () => {
