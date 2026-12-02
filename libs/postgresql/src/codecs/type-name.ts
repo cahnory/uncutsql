@@ -5,10 +5,12 @@ import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
+import { postgresLexicon } from "../lexer/lexicon.ts";
 import { trivia } from "../lexer/trivia.ts";
 import { extensionType } from "../model/extensions/catalog.ts";
 import type { ExtensionType } from "../model/extensions/entry.ts";
-import { identifier, keyword, lexeme, numberValue, punctuation } from "./lexical.ts";
+import { supportedBuiltinTypes, unsupportedBuiltinTypes } from "./builtin-type-names.ts";
+import { identifier, keyword, lexeme, numberValue, postgresNames, punctuation } from "./lexical.ts";
 
 /**
  * The base names a type-name AST can hold. Aliases decode to the name of their family
@@ -65,6 +67,7 @@ export interface BuiltinTypeName {
   readonly modifiers?: readonly number[];
   readonly name: TypeNameKey;
   readonly schema?: never;
+  readonly userDefined?: never;
 }
 
 /**
@@ -77,14 +80,32 @@ export interface ExtensionTypeName {
   readonly modifiers?: readonly number[];
   readonly name: string;
   readonly schema?: string;
+  readonly userDefined?: never;
 }
 
-/** A type name: built-in, or provided by a catalog extension. */
-export type TypeName = BuiltinTypeName | ExtensionTypeName;
+/**
+ * A type the schema declares (ADR 0028 Decision 1), as written: `schema` is omitted when the name
+ * is unqualified. The codec does not resolve the name. `userDefined` tells it apart from a
+ * built-in type of the same name, such as `"integer"` in quotes.
+ */
+export interface UserTypeName {
+  readonly dimensions?: readonly ArrayDimension[];
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema?: string;
+  readonly userDefined: true;
+}
 
-/** Whether `type` names a built-in type rather than an extension type. */
+/** A type name: built-in, provided by a catalog extension, or declared by the schema. */
+export type TypeName = BuiltinTypeName | ExtensionTypeName | UserTypeName;
+
+/** Whether `type` names a user type. */
+export const isUserTypeName = (type: object): type is UserTypeName =>
+  (type as { readonly userDefined?: unknown }).userDefined === true;
+
+/** Whether `type` names a built-in type rather than an extension or user type. */
 export const isBuiltinTypeName = (type: { readonly name: string }): type is BuiltinTypeName =>
-  (typeNames as readonly string[]).includes(type.name);
+  !isUserTypeName(type) && (typeNames as readonly string[]).includes(type.name);
 
 /** The `regclass` target of a cast of a string literal. */
 export interface RegclassTypeName {
@@ -93,6 +114,10 @@ export interface RegclassTypeName {
 
 /** The target type of a cast: a type name, or `regclass`. */
 export type CastTypeName = RegclassTypeName | TypeName;
+
+/** Whether a cast target is the built-in `regclass`, and not a user type of that name. */
+export const isRegclass = (type: CastTypeName | undefined): type is RegclassTypeName =>
+  type?.name === regclassName && !isUserTypeName(type);
 
 /** The most type modifiers each name accepts. */
 const maxModifiers: Readonly<Record<TypeNameKey, number>> = {
@@ -149,50 +174,24 @@ const singleWords: Readonly<Record<string, TypeNameKey>> = {
   varchar: "character varying",
 };
 
-/** Built-in names outside ADR 0003's subset, rejected with a committed error. */
-const outOfScope: ReadonlySet<string> = new Set([
-  "serial",
-  "serial2",
-  "serial4",
-  "serial8",
-  "smallserial",
-  "bigserial",
-  "money",
-  "inet",
-  "cidr",
-  "macaddr",
-  "macaddr8",
-  "point",
-  "line",
-  "lseg",
-  "box",
-  "path",
-  "polygon",
-  "circle",
-  "bit",
-  "varbit",
-  "tsvector",
-  "tsquery",
-  "xml",
-  "oid",
-  "regclass",
-  "regconfig",
-  "regdictionary",
-  "regnamespace",
-  "regoper",
-  "regoperator",
-  "regproc",
-  "regprocedure",
-  "regrole",
-  "regtype",
-  "regcollation",
-  "xid",
-  "xid8",
-  "cid",
-  "tid",
-  "pg_lsn",
-  "name",
-]);
+const names = postgresNames(postgresLexicon);
+
+const unsupportedBuiltins: ReadonlySet<string> = new Set(unsupportedBuiltinTypes);
+const supportedBuiltins: ReadonlySet<string> = new Set(supportedBuiltinTypes);
+
+/** The element name of an array type name (`_int4`), or the name itself. */
+const elementName = (name: string): string => (name.startsWith("_") ? name.slice(1) : name);
+
+/** Whether `pg_catalog` has a type of this name that the dialect does not support. */
+const isUnsupportedBuiltin = (name: string): boolean =>
+  unsupportedBuiltins.has(elementName(name)) ||
+  (name.startsWith("_") && supportedBuiltins.has(elementName(name)));
+
+const unsupportedType = (name: string): string =>
+  `built-in type name (type ${name} is not supported yet)`;
+
+const quotedBuiltin = (name: string): string =>
+  `type name (the quoted spelling "${name}" of a built-in or extension type is not supported yet)`;
 
 const intervalFields: ReadonlySet<string> = new Set([
   "year",
@@ -358,10 +357,9 @@ const decodeBase = (
         ),
       );
     }
-    if (outOfScope.has(first)) {
-      return yield* Effect.fail(
-        parseError(start, `built-in type name (${first} is not supported)`, true),
-      );
+    // Unquoted `char` is `character`; the internal type `"char"` is only reached quoted.
+    if (!Object.hasOwn(singleWords, first) && isUnsupportedBuiltin(first)) {
+      return yield* Effect.fail(parseError(start, unsupportedType(first), true));
     }
     if (first === "double") {
       const precision = yield* expect(precisionKeyword, cursor);
@@ -392,12 +390,7 @@ const decodeBase = (
       }
       return read({ modifiers: modifiers.value, name: "character" }, modifiers.next);
     }
-    const name = Object.hasOwn(singleWords, first) ? singleWords[first] : undefined;
-    if (name === undefined) {
-      return yield* Effect.fail(
-        parseError(start, "built-in type name (user-defined types are not supported)"),
-      );
-    }
+    const name = singleWords[first]!;
     const modifiers = yield* decodeModifiers(cursor, maxModifiers[name], first);
     if (name === "interval") {
       const field = yield* attempt(word, modifiers.next);
@@ -507,31 +500,114 @@ const decodeExtensionType = (
     );
   });
 
+/** Whether the unquoted word `first` starts a built-in spelling, supported or not. */
+const isBuiltinWord = (first: string): boolean =>
+  Object.hasOwn(singleWords, first) ||
+  Object.hasOwn(serialTypes, first) ||
+  ["bpchar", "character", "double", "time", "timestamp"].includes(first) ||
+  isUnsupportedBuiltin(first);
+
+/** `%TYPE` and `%ROWTYPE` copy another object's type; they are not names. */
+const copiedType = /^%[\s]*(?:row)?type\b/i;
+
+/** A user type after its name: no modifiers, then array dimensions. */
+const decodeUserType = (
+  schema: string | undefined,
+  name: string,
+  cursor: Cursor,
+): Effect.Effect<Read<TypeName>, ParseError> =>
+  Effect.gen(function* () {
+    const after = yield* tokenStart(cursor);
+    const rest = after.source.slice(after.offset);
+    const problem = rest.startsWith("(")
+      ? "type name (user type names take no modifiers)"
+      : rest.startsWith(".")
+        ? "type name (a three-part type name is not supported yet)"
+        : copiedType.test(rest)
+          ? "type name (%TYPE and %ROWTYPE are not supported yet)"
+          : undefined;
+    if (problem !== undefined) {
+      return yield* Effect.fail(parseError(after, problem, true));
+    }
+    const dimensions = yield* decodeDimensions(cursor);
+    return read<TypeName>(
+      {
+        name,
+        ...(schema === undefined ? {} : { schema }),
+        ...(dimensions.value.length === 0 ? {} : { dimensions: dimensions.value }),
+        userDefined: true,
+      },
+      dimensions.next,
+    );
+  });
+
+/** `schema.name` after the dot: a catalog extension's type or a user type. */
+const decodeQualifiedType = (
+  start: Cursor,
+  schema: string,
+  cursor: Cursor,
+): Effect.Effect<Read<TypeName>, ParseError> =>
+  Effect.gen(function* () {
+    const at = yield* tokenStart(cursor);
+    const found = yield* expect(names.columnLabel, cursor);
+    const quoted = at.source[at.offset] === '"';
+    const provided = extensionType(found.value);
+    if (provided !== undefined && !quoted) {
+      return yield* decodeExtensionType(schema, provided.value, found.next);
+    }
+    if (schema === "pg_catalog") {
+      return yield* Effect.fail(
+        parseError(start, unsupportedType(`pg_catalog.${found.value}`), true),
+      );
+    }
+    if (provided !== undefined) {
+      return yield* Effect.fail(parseError(at, quotedBuiltin(found.value), true));
+    }
+    return yield* decodeUserType(schema, found.value, found.next);
+  });
+
+/** A quoted unqualified name: a user type, unless it is the name of a type that already exists. */
+const decodeQuotedType = (
+  start: Cursor,
+  cursor: Cursor,
+): Effect.Effect<Read<TypeName>, ParseError> =>
+  Effect.gen(function* () {
+    const found = yield* identifier.decode(cursor);
+    if (isUnsupportedBuiltin(found.value)) {
+      return yield* Effect.fail(parseError(start, unsupportedType(found.value), true));
+    }
+    // PostgreSQL reads a quoted `"serial"` as serial, so it is not a user type either.
+    if (
+      supportedBuiltins.has(found.value) ||
+      Object.hasOwn(serialTypes, found.value) ||
+      extensionType(found.value) !== undefined
+    ) {
+      return yield* Effect.fail(parseError(start, quotedBuiltin(found.value), true));
+    }
+    return yield* decodeUserType(undefined, found.value, found.next);
+  });
+
 const decodeTypeName = (cursor: Cursor): Effect.Effect<Read<TypeName>, ParseError> =>
   Effect.gen(function* () {
     const start = yield* tokenStart(cursor);
-    // `schema.name` is only an extension type of the catalog (ADR 0026 Decision 3).
     const qualifier = yield* attempt(identifier, cursor);
     const separator = qualifier && (yield* attempt(dot, qualifier.next));
     if (qualifier !== undefined && separator !== undefined) {
-      const name = yield* attempt(word, separator.next);
-      const provided = name && extensionType(name.value);
-      if (name === undefined || provided === undefined) {
-        return yield* Effect.fail(
-          parseError(start, "built-in type name (schema-qualified names are not supported)", true),
-        );
-      }
-      return yield* decodeExtensionType(qualifier.value, provided.value, name.next);
+      return yield* decodeQualifiedType(start, qualifier.value, separator.next);
     }
     if (start.source[start.offset] === '"') {
-      return yield* Effect.fail(
-        parseError(start, "built-in type name (quoted type names are not supported)", true),
-      );
+      return yield* decodeQuotedType(start, cursor);
     }
     const first = yield* word.decode(cursor);
     const provided = extensionType(first.value);
     if (provided !== undefined) {
       return yield* decodeExtensionType(undefined, provided.value, first.next);
+    }
+    if (!isBuiltinWord(first.value)) {
+      const name = yield* attempt(names.typeFunctionName, cursor);
+      return name === undefined
+        ? yield* Effect.fail(parseError(start, "type name"))
+        : yield* decodeUserType(undefined, name.value, name.next);
     }
     const base = yield* decodeBase(start, first.value, first.next);
     const extra = yield* attempt(openParen, base.next);
@@ -599,6 +675,42 @@ const encodeExtensionBase = (value: ExtensionTypeName): Effect.Effect<string, En
     return `${qualifier}${name}${modifierText}`;
   });
 
+/** `[schema.]name` of a user type; it is quoted where the bare word would read otherwise. */
+const encodeUserBase = (value: UserTypeName): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const { modifiers, name, schema } = value as {
+      readonly modifiers?: unknown;
+      readonly name: unknown;
+      readonly schema?: unknown;
+    };
+    if (typeof name !== "string" || name === "") {
+      return yield* invalid("a user type needs a name");
+    }
+    if (modifiers !== undefined) {
+      return yield* invalid("user type names take no modifiers");
+    }
+    if (schema === undefined) {
+      if (
+        isUnsupportedBuiltin(name) ||
+        supportedBuiltins.has(name) ||
+        Object.hasOwn(serialTypes, name) ||
+        extensionType(name) !== undefined
+      ) {
+        return yield* invalid(`${name} names a built-in or extension type`);
+      }
+      const text = yield* names.typeFunctionName.encode(name);
+      // Bare `double` would start `double precision`.
+      return text === "double" ? `"${text}"` : text;
+    }
+    if (typeof schema !== "string" || schema === "") {
+      return yield* invalid("the schema of a user type must be a non-empty name");
+    }
+    if (schema === "pg_catalog" || extensionType(name) !== undefined) {
+      return yield* invalid(`${schema}.${name} names a built-in or extension type`);
+    }
+    return `${yield* identifier.encode(schema)}.${yield* names.columnLabel.encode(name)}`;
+  });
+
 const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (typeof value !== "object" || value === null) {
@@ -606,7 +718,9 @@ const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
     }
     const { dimensions, name } = value;
     let typeText: string;
-    if (isBuiltinTypeName(value) && value.schema === undefined) {
+    if (isUserTypeName(value)) {
+      typeText = yield* encodeUserBase(value);
+    } else if (isBuiltinTypeName(value) && value.schema === undefined) {
       const modifierText = yield* encodeModifiers(value.modifiers, maxModifiers[value.name], name);
       // `WITHOUT TIME ZONE` is the default and is not written.
       const zone = / (with(?:out)?) time zone$/.exec(name);
@@ -639,7 +753,8 @@ const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
  *
  * The extension catalog's types (ADR 0026 Decision 3) are accepted too, unqualified or qualified by
  * one schema, with the catalog's modifier rule. They are written in lower case with their
- * qualifier as given. Any other qualified, quoted or unknown name is rejected.
+ * qualifier as given. Any other `[schema.]name` is a user type (ADR 0028 Decision 1), without
+ * modifiers; the other `pg_catalog` types are rejected by name.
  */
 export const typeName = (): Codec<TypeName> =>
   Object.freeze(
@@ -668,7 +783,9 @@ export interface SerialTypeName {
 
 /** The serial spelling of a type AST, or `undefined` for any other type. */
 export const serialSpelling = (type: { readonly name: string }): SerialSpelling | undefined =>
-  Object.hasOwn(serialTypes, type.name) ? (type.name as SerialSpelling) : undefined;
+  !isUserTypeName(type) && Object.hasOwn(serialTypes, type.name)
+    ? (type.name as SerialSpelling)
+    : undefined;
 
 /**
  * `smallserial`, `serial` and `bigserial` with their `serial2`/`serial4`/`serial8` aliases,
@@ -741,6 +858,6 @@ export const castTarget = (base: Codec<TypeName>): Codec<CastTypeName> =>
           return yield* base.decode(cursor);
         }),
       encode: (value) =>
-        value?.name === regclassName ? Effect.succeed("regclass") : base.encode(value as TypeName),
+        isRegclass(value) ? Effect.succeed("regclass") : base.encode(value as TypeName),
     }),
   );

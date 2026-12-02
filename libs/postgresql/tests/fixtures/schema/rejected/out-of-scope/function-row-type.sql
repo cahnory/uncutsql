@@ -1,2 +1,2 @@
 CREATE TABLE t (a integer);
-CREATE FUNCTION f(r t) RETURNS integer LANGUAGE sql AS $$SELECT 1$$;
+CREATE FUNCTION f(r t.a%TYPE) RETURNS integer LANGUAGE sql AS $$SELECT 1$$;

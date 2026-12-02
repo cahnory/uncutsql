@@ -16,6 +16,19 @@ test("uses the normalized name of an unsupported clause", () => {
   assert.equal(unsupportedForm("Expected ( at 1:1"), undefined);
 });
 
+test("keys a rejected type by its name, and a quoted spelling by the quoting", () => {
+  assert.equal(
+    unsupportedForm("Expected built-in type name (type inet is not supported yet) at 1:19"),
+    "inet",
+  );
+  assert.equal(
+    unsupportedForm(
+      'Expected type name (the quoted spelling "int4" of a built-in or extension type is not supported yet) at 1:19',
+    ),
+    "quoted built-in type names",
+  );
+});
+
 test("uses plural unsupported names but not the generic statement list", () => {
   // Messages produced by pg_dump column types such as `public.citext` and `CREATE SEQUENCE`.
   const qualified =

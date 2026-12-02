@@ -187,7 +187,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     "ALTER INDEX i RENAME TO j",
     "ALTER VIEW v RENAME TO w",
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    "ALTER TYPE x ADD VALUE 'y'",
+    "ALTER DOMAIN x DROP NOT NULL",
   ]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),
@@ -200,8 +200,8 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     /CREATE or ALTER/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE TYPE x"),
-    /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER or VIEW \(other statements are not supported\)/,
+    failure(documents as unknown as typeof statements, "CREATE DOMAIN x AS text"),
+    /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

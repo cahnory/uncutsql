@@ -146,7 +146,9 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
 [Extensions](#extensions).
 
-**Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
+**Not supported yet** (rejected with a message naming the form): enums (`CREATE TYPE … AS ENUM`,
+`ALTER TYPE … ADD VALUE`, `DECLARE EXTERNAL TYPE` and user type names are read and formatted, but a
+schema that uses them is refused as `UnsupportedEnum`), domains and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,

@@ -12,12 +12,20 @@ export interface Form {
 
 const unsupportedPattern = /\(([^()]+?) (?:is|are) not supported\)/;
 
+/** The rejections of a type by its name, whose form key is the name or the quoting. */
+const typePattern = /\(type ([^()\s]+) is not supported yet\)/;
+const quotedTypePattern = /\(the quoted spelling "[^"]*" of a built-in or extension type /;
+
 /**
- * The `<what>` of a dialect `(<what> is|are not supported)` message, normalized. The generic
- * `(other statements are not supported)` names no form, so leading keywords decide instead.
+ * The `<what>` of a dialect `(<what> is|are not supported)` message, normalized, or the type of a
+ * type-name rejection. The generic `(other statements are not supported)` names no form, so
+ * leading keywords decide instead.
  */
 export const unsupportedForm = (message: string): string | undefined => {
-  const what = unsupportedPattern.exec(message)?.[1];
+  if (quotedTypePattern.test(message)) {
+    return "quoted built-in type names";
+  }
+  const what = typePattern.exec(message)?.[1] ?? unsupportedPattern.exec(message)?.[1];
   return what === undefined || /^other statements$/i.test(what.trim())
     ? undefined
     : what

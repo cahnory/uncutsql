@@ -24,6 +24,7 @@ import { encodeError, rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { functionBodyValue, keyword, numberValue, operator, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import { isUserTypeName } from "./type-name.ts";
 import type { TypeName } from "./type-name.ts";
 
 export type { FunctionBody } from "../lexer/strings.ts";
@@ -184,10 +185,13 @@ const notYet = (what: string): string => `supported syntax (${what} is not suppo
 
 type Position = "argument" | "result" | "setof";
 
+/** Whether `type` is `record`, `trigger` or `void`, and not a user type of that name. */
+export const isSpecialType = (type: FunctionType | undefined): boolean =>
+  type !== undefined && !isUserTypeName(type) && specialTypes.has(type.name);
+
 /**
  * A function type. `void`, `trigger` and `record` are results only, and `record` only after
- * `SETOF`; pseudo-types are rejected by name. An unknown word is an uncommitted failure, so the
- * caller decides: it is a row or user type, or the name before the type of an argument.
+ * `SETOF`; pseudo-types are rejected by name.
  */
 export const functionType = (base: Codec<TypeName>, position: Position): Codec<FunctionType> =>
   make<FunctionType>({
@@ -195,8 +199,11 @@ export const functionType = (base: Codec<TypeName>, position: Position): Codec<F
       Effect.gen(function* () {
         const at = yield* tokenStart(cursor);
         const end = scanWord(at.source, at.offset);
+        // `internal.name` is a user type in schema `internal`.
         const word =
-          end === undefined ? undefined : lowercaseAscii(at.source.slice(at.offset, end));
+          end === undefined || at.source[end] === "."
+            ? undefined
+            : lowercaseAscii(at.source.slice(at.offset, end));
         if (word !== undefined && pseudoTypes.has(word)) {
           return yield* rejectAt(at, notYet(`the pseudo-type ${word}`));
         }
@@ -212,25 +219,29 @@ export const functionType = (base: Codec<TypeName>, position: Position): Codec<F
         return (yield* base.decode(cursor)) as Read<FunctionType>;
       }),
     encode: (value) =>
-      specialTypes.has((value as { readonly name?: string } | null)?.name ?? "")
+      isSpecialType(value ?? undefined)
         ? Effect.succeed(value.name.toUpperCase())
         : base.encode(value as TypeName),
   });
 
-/** The row or user type the grammar leaves to a later decision. */
-export const rejectUserType = (state: Reader): Effect.Effect<never, ParseError> =>
-  Effect.gen(function* () {
-    const at = yield* tokenStart(state.cursor);
-    return yield* Effect.fail(
-      parseError(
-        at,
-        scanWord(at.source, at.offset) === undefined && at.source[at.offset] !== '"'
-          ? "type name"
-          : notYet("row and user types"),
-        true,
-      ),
-    );
-  });
+/** The committed failure where no type name starts. */
+export const missingType = (state: Reader): Effect.Effect<never, ParseError> =>
+  Effect.flatMap(tokenStart(state.cursor), (at) => rejectAt(at, "type name"));
+
+/** The second word of the built-in spellings whose first word could also name an argument. */
+const continuations: Readonly<Record<string, readonly string[]>> = {
+  bit: ["varying"],
+  character: ["varying"],
+  time: ["without"],
+  timestamp: ["without"],
+};
+
+/** Whether `name type` is really one built-in spelling, such as `character varying`. */
+const continuesType = (name: string, type: FunctionType): boolean =>
+  isUserTypeName(type) &&
+  type.schema === undefined &&
+  Object.hasOwn(continuations, name) &&
+  continuations[name]!.includes(type.name);
 
 /**
  * `[name] type` of an argument. `name type` is tried first, then the type alone:
@@ -245,13 +256,17 @@ export const readArgument = (
     const probe: Reader = { cursor: state.cursor, nodes: [] };
     const argumentName = yield* take(probe, names.columnId);
     const namedType = argumentName === undefined ? undefined : yield* take(probe, argumentType);
-    if (argumentName !== undefined && namedType !== undefined) {
+    if (
+      argumentName !== undefined &&
+      namedType !== undefined &&
+      !continuesType(argumentName.value, namedType.value)
+    ) {
       state.cursor = probe.cursor;
       state.nodes.push(...probe.nodes);
       return { name: argumentName.value, type: namedType.value as TypeName };
     }
     const found = yield* take(state, argumentType);
-    return found === undefined ? yield* rejectUserType(state) : { type: found.value as TypeName };
+    return found === undefined ? yield* missingType(state) : { type: found.value as TypeName };
   });
 
 const isOutput = (argument: FunctionArgument): boolean =>
@@ -281,14 +296,14 @@ export const createFunctionRule = ({
   const resultType = functionType(typeName, "result");
   const setofType = functionType(typeName, "setof");
 
-  /** `type` of a result or a column; an unknown word is a user type. */
+  /** `type` of a result or a column. */
   const required = (
     state: Reader,
     codec: Codec<FunctionType>,
   ): Effect.Effect<FunctionType, ParseError> =>
     Effect.gen(function* () {
       const found = yield* take(state, codec);
-      return found === undefined ? yield* rejectUserType(state) : found.value;
+      return found === undefined ? yield* missingType(state) : found.value;
     });
 
   const decodeArgument = (state: Reader): Effect.Effect<FunctionArgument, ParseError> =>
@@ -632,7 +647,10 @@ export const createFunctionRule = ({
           if (!groups.has("As")) {
             return yield* rejectAt(cursor, "AS (a function needs a body)");
           }
-          const written = returns?.kind === "type" ? returns.type.name : undefined;
+          const written =
+            returns?.kind === "type" && !isUserTypeName(returns.type)
+              ? returns.type.name
+              : undefined;
           if (written === "record" && !hasOutput) {
             return yield* rejectAt(
               cursor,

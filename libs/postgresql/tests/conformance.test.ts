@@ -155,6 +155,19 @@ const parsesButInvalid = new Set([
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
+const alterType = {
+  accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
+  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
+};
+const createEnumType = {
+  accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
+  rejected: ["CREATE TYPE t", "CREATE TYPE t AS ENUM ('a', 'a')", "CREATE TABLE t ()"],
+};
+const declareExternalType = {
+  accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
+  rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
+};
+
 const postgresqlCorpus: RuleCorpus = {
   alterSequence: {
     accepted: [
@@ -196,6 +209,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterType,
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -287,6 +301,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
+  createEnumType,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -446,6 +461,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalType,
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
@@ -547,6 +563,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
   },
+  "statements.ALTER_TYPE.codec": alterType,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
@@ -559,6 +576,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
+  "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
@@ -590,6 +608,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
+  "statements.TYPE.codec": createEnumType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
@@ -633,7 +652,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   typeName: {
     accepted: ["integer", "varchar(10)", "timestamp with time zone[]"],
-    rejected: ["serial", "public.integer", "money"],
+    rejected: ["serial", "pg_catalog.integer", "money"],
   },
 };
 

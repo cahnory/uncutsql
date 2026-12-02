@@ -937,3 +937,26 @@ Core part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 2, without the de
 - SQLite, MySQL, MariaDB, DuckDB and PostgreSQL refuse enum models (`UnsupportedEnum`). Lowering reports it as a diagnostic code; `fromDatabaseSchema` and `canonicalDatabaseSchema` prefix their `EncodeError` message with it. SQLite has no `canonicalDatabaseSchema`, and MySQL's, which is synchronous, throws.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-3 — Enum syntax
+
+Syntax of [ADR 0028](adr/0028-postgresql-enums.md) Decision 1, without the model: `toDatabaseSchema` refuses enum statements and user type names (`UnsupportedEnum`) and checks the rest of the document with `text` in their place. Accepted and rejected forms: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md), item 20.
+
+Choices beyond the ADR:
+
+- A quoted spelling of a supported built-in, serial or extension type (`"int4"`, `"citext"`, `"serial"`) stays rejected: PostgreSQL reads it as that type, so it cannot be a user type.
+- The corpus classifier keys the new "type X is not supported yet" message by `X`, and the quoted spellings as `quoted built-in type names`.
+
+Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%).
+
+| Form (overall)           | Before (schemas / occurrences) | After   |
+| ------------------------ | ------------------------------ | ------- |
+| `CREATE TYPE … AS ENUM`  | 5 / 75                         | gone    |
+| `quoted type names`      | 3 / 49                         | gone    |
+| `user-defined types`     | 2 / 35                         | gone    |
+| `schema-qualified names` | 2 / 15                         | gone    |
+| `ALTER TYPE`             | 2 / 2                          | 1 / 1   |
+| `model: UnsupportedEnum` | —                              | 6 / 185 |
+| `model: UndeclaredTable` | 7 / 542                        | 5 / 323 |
+
+Rejected statements fall for atuin-server (17 to 15), dittofeed (115 to 98), graphile-starter (194 to 181), hatchet (182 to 65), hoppscotch (53 to 41) and pagila (184 to 182). The report also gains `EXCLUDE` and `model: UnboundSequenceReference` and counts more `PARTITION BY`.

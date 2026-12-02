@@ -13,7 +13,7 @@ import {
   rejectExtensionForms,
 } from "./create-extension.ts";
 import type { ExtensionVersion } from "./create-extension.ts";
-import { functionType, readArgument, rejectUserType } from "./create-function.ts";
+import { functionType, isSpecialType, missingType, readArgument } from "./create-function.ts";
 import type { FunctionType } from "./create-function.ts";
 import {
   closeParen,
@@ -31,6 +31,7 @@ import {
   take,
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
+import { encodeEnumDefinition, readEnumDefinition } from "./create-type.ts";
 import { encodeError, rejectAt, tokenStart } from "./expression/members.ts";
 import { keyword, operator, punctuation } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
@@ -94,6 +95,14 @@ export interface DeclareExternalExtension {
   readonly with?: true;
 }
 
+/** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )` (ADR 0028 Decision 1). */
+export interface DeclareExternalType {
+  readonly _tag: "DeclareExternalType";
+  readonly labels: readonly string[];
+  readonly name: string;
+  readonly schema: string;
+}
+
 /** The codecs the external declarations are built from. */
 export interface DeclareExternalRules {
   readonly names: PostgresNames;
@@ -125,6 +134,7 @@ const words = {
   schema: keyword("SCHEMA"),
   setof: keyword("SETOF"),
   table: keyword("TABLE"),
+  type: keyword("TYPE"),
   unique: keyword("UNIQUE"),
   version: keyword("VERSION"),
   with: keyword("WITH"),
@@ -312,6 +322,37 @@ export const declareExternalExtensionRule = (
     }),
   );
 
+const unqualifiedType = "a schema-qualified name (an external type must be qualified)";
+
+/** Builds `DECLARE EXTERNAL TYPE … AS ENUM`; the name must be qualified. */
+export const declareExternalTypeRule = (names: PostgresNames): Codec<DeclareExternalType> =>
+  located(
+    "DeclareExternalType",
+    make<DeclareExternalType>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* decodeHead(state, words.type, "DECLARE EXTERNAL TYPE");
+          yield* rejectForms(state, [[phrase("IF NOT EXISTS"), "IF NOT EXISTS"]]);
+          const at = yield* tokenStart(state.cursor);
+          const { name, schema } = yield* decodeQualifiedName(names, state);
+          if (schema === undefined) {
+            return yield* rejectAt(at, unqualifiedType);
+          }
+          const labels = yield* readEnumDefinition(state);
+          return finish(state, { _tag: "DeclareExternalType" as const, labels, name, schema });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (typeof value.schema !== "string") {
+            return yield* encodeError("DECLARE EXTERNAL TYPE needs a schema-qualified name");
+          }
+          const target = yield* encodeTarget(names, value);
+          return `DECLARE EXTERNAL TYPE ${target} ${yield* encodeEnumDefinition(value.labels)}`;
+        }),
+    }),
+  );
+
 /** Builds `DECLARE EXTERNAL TABLE`; the clauses outside ADR 0024 Decision 2 are rejected by name. */
 export const declareExternalTableRule = ({
   names,
@@ -445,7 +486,7 @@ export const declareExternalFunctionRule = ({
 
   /** Rejects the forms of a type that a declaration cannot carry. */
   const checkType = (type: FunctionType): string | undefined =>
-    type.name === "record"
+    isSpecialType(type) && type.name === "record"
       ? "a record result"
       : (type as TypeName).modifiers === undefined
         ? undefined
@@ -480,7 +521,7 @@ export const declareExternalFunctionRule = ({
       const at = yield* tokenStart(state.cursor);
       const found = yield* take(state, kind === "setof" ? setofType : resultType);
       if (found === undefined) {
-        return yield* rejectUserType(state);
+        return yield* missingType(state);
       }
       const problem = checkType(found.value);
       if (problem !== undefined) {

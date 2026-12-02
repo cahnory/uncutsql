@@ -44,8 +44,8 @@ import type {
   DeclareExternalTable,
 } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
-import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
-import type { TypeName } from "./codecs/type-name.ts";
+import { isUserTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type { TypeName, UserTypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
@@ -273,6 +273,112 @@ const tableModel = (
   };
 };
 
+/** The object a statement's diagnostics are reported on. */
+const statementIdentity = (statement: Statement): TableIdentity => {
+  switch (statement._tag) {
+    case "AlterTable":
+    case "CreateTrigger":
+      return relationIdentity(statement.schema, statement.table);
+    case "CreateIndex":
+      return relationIdentity(
+        relationIdentity(statement.schema, statement.table).schema,
+        statement.name,
+      );
+    case "CreateExtension":
+    case "CreateSchema":
+    case "DeclareExternalExtension":
+      return { name: statement.name };
+    default:
+      return relationIdentity(statement.schema, statement.name);
+  }
+};
+
+/** The statements that declare or extend an enum type, as written. */
+const enumStatements: Partial<Record<Statement["_tag"], string>> = {
+  AlterTypeAddValue: "ALTER TYPE … ADD VALUE",
+  CreateEnumType: "CREATE TYPE",
+  DeclareExternalType: "DECLARE EXTERNAL TYPE",
+};
+
+/** Every user type name under `value`, with the column that has it. */
+function* userTypes(
+  value: unknown,
+  column?: string,
+): Generator<{ readonly column?: string; readonly type: UserTypeName }> {
+  if (typeof value !== "object" || value === null) {
+    return;
+  }
+  if (isUserTypeName(value)) {
+    yield { type: value, ...(column === undefined ? {} : { column }) };
+    return;
+  }
+  const { _tag: tag, name } = value as { readonly _tag?: unknown; readonly name?: unknown };
+  const owner =
+    (tag === "ColumnDefinition" || tag === "Column") && typeof name === "string" ? name : column;
+  for (const item of Object.values(value)) {
+    yield* userTypes(item, owner);
+  }
+}
+
+/**
+ * ADR 0028: until the model writes enum types, every statement that declares or extends one and
+ * every user type name in a type position is refused.
+ */
+const enumRefusals = (statements: readonly Statement[], side: Side): readonly DiffDiagnostic[] => {
+  const found = new Map<string, DiffDiagnostic>();
+  for (const statement of statements) {
+    const table = statementIdentity(statement);
+    const refuseType = (what: string, column?: string) => {
+      const diagnostic: DiffDiagnostic = {
+        code: "UnsupportedEnum",
+        message: `${what}: PostgreSQL enum types are not supported yet`,
+        side,
+        table,
+        ...(column === undefined ? {} : { column }),
+      };
+      found.set(JSON.stringify(diagnostic), diagnostic);
+    };
+    const declaration = enumStatements[statement._tag];
+    if (declaration !== undefined) {
+      refuseType(`${declaration} ${table.schema}.${table.name}`);
+      continue;
+    }
+    for (const { column, type } of userTypes(statement)) {
+      const name = type.schema === undefined ? type.name : `${type.schema}.${type.name}`;
+      refuseType(`User type ${name} in ${table.schema}.${table.name}`, column);
+    }
+  }
+  return [...found.values()];
+};
+
+/** `value` with every user type name replaced by `text`, keeping its dimensions. */
+const withoutUserTypes = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(withoutUserTypes);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  if (isUserTypeName(value)) {
+    return {
+      name: "text",
+      ...(value.dimensions === undefined ? {} : { dimensions: value.dimensions }),
+    };
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, withoutUserTypes(item)]),
+  );
+};
+
+/**
+ * The statements the model reads while enum types are refused: the others, with `text` for each
+ * user type, so that the rest of the document is still checked.
+ */
+const withoutEnums = (statements: readonly Statement[]): readonly Statement[] =>
+  statements
+    .filter((statement) => enumStatements[statement._tag] === undefined)
+    .map((statement) => withoutUserTypes(statement) as Statement);
+
 /**
  * Maps a PostgreSQL schema document to the shared model (ADR 0003 Decision 5). Identities have no
  * catalog: `schema` is the namespace, and unqualified names resolve to `public`. `namespaces`
@@ -283,11 +389,12 @@ const tableModel = (
  * It fails with a `SchemaDiffError` listing every diagnostic.
  */
 export const toDatabaseSchema = (
-  statements: readonly Statement[],
+  source: readonly Statement[],
   side: Side = "after",
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
-    const diagnostics: DiffDiagnostic[] = [];
+    const diagnostics: DiffDiagnostic[] = [...enumRefusals(source, side)];
+    const statements = diagnostics.length === 0 ? source : withoutEnums(source);
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
       diagnostics.push({
         code,
@@ -1121,25 +1228,6 @@ export const toDatabaseSchema = (
             `Constraint trigger ${trigger.name} on ${trigger.target.schema}.${trigger.target.name} has the name of a constraint of the table`,
           );
         }
-      }
-    };
-    /** The object a statement's diagnostics are reported on. */
-    const statementIdentity = (statement: Statement): TableIdentity => {
-      switch (statement._tag) {
-        case "AlterTable":
-        case "CreateTrigger":
-          return relationIdentity(statement.schema, statement.table);
-        case "CreateIndex":
-          return relationIdentity(
-            relationIdentity(statement.schema, statement.table).schema,
-            statement.name,
-          );
-        case "CreateExtension":
-        case "CreateSchema":
-        case "DeclareExternalExtension":
-          return { name: statement.name };
-        default:
-          return relationIdentity(statement.schema, statement.name);
       }
     };
     for (const written of statements) {

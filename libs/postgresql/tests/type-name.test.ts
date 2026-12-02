@@ -274,8 +274,8 @@ test("serial names are committed errors outside a CREATE TABLE column type", () 
   }
 });
 
-test("user-defined names fail without committing", () => {
-  for (const source of ["mytype", "status_enum", "int4range", "postgis", '""', "123", ""]) {
+test("what is not a name fails without committing", () => {
+  for (const source of ['""', "123", "", "select", "precision"]) {
     const error = failure(source);
     if (source !== '""') {
       assert.ok(!error.committed, source);
@@ -283,11 +283,64 @@ test("user-defined names fail without committing", () => {
   }
 });
 
-test("quoted and schema-qualified names are rejected", () => {
-  for (const source of ['"int4"', '"integer"', "pg_catalog.int4", "public.mytype", "int4 . x"]) {
+test("user type names are read as written, as a fixed point", () => {
+  for (const [source, ast, text] of [
+    ["Status", { name: "status" }, "status"],
+    ["status_enum[]", { dimensions: [{}], name: "status_enum" }, "status_enum[]"],
+    ["status [3] []", { dimensions: [{ size: 3 }, {}], name: "status" }, "status[3][]"],
+    ["status ARRAY", { dimensions: [{}], name: "status" }, "status[]"],
+    ["status array[4]", { dimensions: [{ size: 4 }], name: "status" }, "status[4]"],
+    ['"Status"', { name: "Status" }, '"Status"'],
+    ['"select"', { name: "select" }, '"select"'],
+    ['"integer"', { name: "integer" }, '"integer"'],
+    ['"double"', { name: "double" }, '"double"'],
+    ['"My App"."Mixed Type"', { name: "Mixed Type", schema: "My App" }, '"My App"."Mixed Type"'],
+    ['"public"."Role"[]', { dimensions: [{}], name: "Role", schema: "public" }, 'public."Role"[]'],
+    ["public.mytype", { name: "mytype", schema: "public" }, "public.mytype"],
+    ["public.tsvector", { name: "tsvector", schema: "public" }, "public.tsvector"],
+    ["extensions.int4", { name: "int4", schema: "extensions" }, "extensions.int4"],
+    ["app.select", { name: "select", schema: "app" }, 'app."select"'],
+    ["postgis", { name: "postgis" }, "postgis"],
+  ] as const) {
+    const expected = { ...ast, userDefined: true };
+    assert.deepEqual(decode(source), expected, source);
+    assert.equal(encode(decode(source)), text, source);
+    assert.deepEqual(decode(text), expected, source);
+    assert.equal(encode(JSON.parse(JSON.stringify(expected)) as TypeName), text, source);
+  }
+});
+
+test("user type names take no modifiers and have at most two parts", () => {
+  for (const [source, offset, expected] of [
+    ["status(3)", 6, "type name (user type names take no modifiers)"],
+    ["public.status (3)", 14, "type name (user type names take no modifiers)"],
+    ["a.b.c", 3, "type name (a three-part type name is not supported yet)"],
+    ["t%ROWTYPE", 1, "type name (%TYPE and %ROWTYPE are not supported yet)"],
+  ] as const) {
     const error = failure(source);
     assert.ok(error.committed, source);
-    assert.match(error.expected.join(), /quoted|schema-qualified/, source);
+    assert.deepEqual([error.offset, error.expected], [offset, [expected]], source);
+  }
+});
+
+test("built-in names do not read as user types", () => {
+  for (const [source, offset, expected] of [
+    ["inet", 0, "built-in type name (type inet is not supported yet)"],
+    ["money[]", 0, "built-in type name (type money is not supported yet)"],
+    ["_int4", 0, "built-in type name (type _int4 is not supported yet)"],
+    ["int4range", 0, "built-in type name (type int4range is not supported yet)"],
+    ['"tsvector"', 0, "built-in type name (type tsvector is not supported yet)"],
+    ['"char"', 0, "built-in type name (type char is not supported yet)"],
+    ["pg_catalog.int4", 0, "built-in type name (type pg_catalog.int4 is not supported yet)"],
+  ] as const) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.deepEqual([error.offset, error.expected], [offset, [expected]], source);
+  }
+  for (const source of ['"int4"', '"citext"', '"serial"', 'public."citext"']) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.match(error.expected.join(), /quoted spelling/, source);
   }
 });
 
@@ -465,11 +518,19 @@ test("fromDataType qualifies an extension type unless its schema is public", () 
   }
 });
 
-test("other qualified, quoted or unknown names stay rejected", () => {
-  for (const source of ["public.mytype", "extensions.int4", '"citext"', "public.tsvector"]) {
-    const error = failure(source);
-    assert.ok(error.committed, source);
-    assert.match(error.expected.join(), /quoted|schema-qualified/, source);
+test("encoding validates user type ASTs", () => {
+  for (const value of [
+    { name: "", userDefined: true },
+    { name: "int4", userDefined: true },
+    { name: "inet", userDefined: true },
+    { name: "serial", userDefined: true },
+    { name: "citext", userDefined: true },
+    { modifiers: [1], name: "status", userDefined: true },
+    { name: "int4", schema: "pg_catalog", userDefined: true },
+    { name: "citext", schema: "public", userDefined: true },
+    { name: "status", schema: "", userDefined: true },
+  ]) {
+    assert.ok(encodeFails(value), JSON.stringify(value));
   }
 });
 

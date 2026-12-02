@@ -34,17 +34,21 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createTriggerRule } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
   declareExternalExtensionRule,
   declareExternalFunctionRule,
   declareExternalTableRule,
+  declareExternalTypeRule,
 } from "./codecs/declare-external.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
@@ -70,12 +74,16 @@ export interface PostgresqlGrammar {
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
   readonly alterTable: Codec<AlterTable>;
+  /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
+  readonly alterType: Codec<AlterTypeAddValue>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly createEnumType: Codec<CreateEnumType>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
   /**
@@ -104,6 +112,8 @@ export interface PostgresqlGrammar {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
+  /** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly declareExternalType: Codec<DeclareExternalType>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
@@ -210,10 +220,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
+  const declareExternalType = declareExternalTypeRule(names);
+  const createEnumType = createEnumTypeRule(names);
+  const alterType = alterTypeRule(names);
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterSequence,
       alterTable,
+      alterType,
+      createEnumType,
       createExtension,
       createFunction,
       createIndex,
@@ -225,15 +240,18 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalExtension,
       declareExternalFunction,
       declareExternalTable,
+      declareExternalType,
     }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
     alterSequence,
     alterTable,
+    alterType,
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    createEnumType,
     createExtension,
     createFunction,
     createIndex,
@@ -245,6 +263,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalExtension,
     declareExternalFunction,
     declareExternalTable,
+    declareExternalType,
     defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -283,6 +302,15 @@ export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
 /** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
+
+/** `ALTER TYPE … ADD VALUE` of the default grammar. */
+export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;
+
+/** `CREATE TYPE … AS ENUM` of the default grammar. */
+export const createEnumType: Codec<CreateEnumType> = grammar.createEnumType;
+
+/** `DECLARE EXTERNAL TYPE` of the default grammar. */
+export const declareExternalType: Codec<DeclareExternalType> = grammar.declareExternalType;
 
 /** `CREATE EXTENSION` of the default grammar. */
 export const createExtension: Codec<CreateExtension> = grammar.createExtension;

@@ -31,8 +31,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       (`int4` → `integer`), so formatting is canonical and round trips are stable; only
       `float(p)` stays in the AST and the model maps it to `real` or `double precision`. The
       model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
-      the dimension count. `serial` (outside a column type, item 9c), user-defined, quoted and qualified names, interval fields and
-      the other out-of-scope built-ins are rejected.
+      the dimension count. `serial` (outside a column type, item 9c), interval fields and
+      the other out-of-scope built-ins are rejected. User type names are item 20.
 - [x] 5. Expressions: the forms of ADR 0003 Decision 4 (literals and typed literals, column
       references, function calls with `*` and `DISTINCT`, `COALESCE`/`NULLIF`/`GREATEST`/`LEAST`,
       SQL value functions, casts, unary and binary operators, `IS`, `BETWEEN`, `IN`,
@@ -291,7 +291,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       with the raw text (`functionBodyValue`, the only place a dollar quote is lexed: tags are case-sensitive, the
       first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
       stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
-      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types, row and user types,
+      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types (row and user type names are item 20),
       `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
       `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
       `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
@@ -402,6 +402,27 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `rejected/out-of-scope/trigger-*.sql`.
 - [x] 19. Trigger model and references (PGA-07-4, ADR 0027 Decisions 2 and 3): see
       [Triggers](#triggers).
+- [x] 20. Enum syntax (PGA-04-3, ADR 0028 Decision 1): `codecs/create-type.ts` reads
+      `CREATE TYPE [schema.]name AS ENUM ([label, …])` (`createEnumType`) and
+      `ALTER TYPE [schema.]name ADD VALUE label [{BEFORE | AFTER} label]` (`alterType`);
+      `declareExternalType` reads `DECLARE EXTERNAL TYPE schema.name AS ENUM (…)`. Labels are string
+      constants of at most 63 bytes, distinct within a list; formatting writes standard strings.
+      After the built-in spellings and the extension catalog's types, `typeName` reads any other
+      `[schema.]name`, quoted or not, as `UserTypeName` (`userDefined: true`), with array
+      dimensions and without modifiers; it does not resolve the name. An unquoted unqualified name
+      is a `type_function_name`. `codecs/builtin-type-names.ts` lists the `pg_catalog` types (a
+      native test asserts it): the unsupported ones, quoted or not, and any `pg_catalog.` name are
+      "type X is not supported yet", and a quoted spelling of a supported, serial or extension type
+      is rejected too. In an argument list, `character varying`, `bit varying` and
+      `time`/`timestamp without …` are one type, not a name and a type. A typed literal
+      (`type 'text'`) has no user type form. Rejected by name: `DROP TYPE`, `ALTER TYPE …` `RENAME
+      VALUE`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE
+      IF NOT EXISTS`; composite, range, base and shell types; `%TYPE`, `%ROWTYPE` and three-part
+      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Until PGA-04-4-a,
+      `toDatabaseSchema` reports `UnsupportedEnum` for each of the three statements and each user
+      type name, and checks the rest of the document with `text` in their place. Cross-statement
+      duplicates and `BEFORE`/`AFTER` labels are not checked yet. Tests: `tests/enum-syntax.test.ts`,
+      `tests/type-name.test.ts`, `tests/enums.test.ts`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -816,6 +837,14 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-3 (ADR 0028 Decision 1): `Statement` gains `CreateEnumType`, `AlterTypeAddValue` and
+  `DeclareExternalType`, `PostgresqlStatementMembers` gains `TYPE`, `ALTER_TYPE` and
+  `DECLARE_TYPE`, and `TypeName` gains `UserTypeName` (`userDefined: true`; `isBuiltinTypeName` is
+  false for it). Unknown, quoted and qualified type names parse and fail in `toDatabaseSchema`
+  (`UnsupportedEnum`) instead of in the parser. Changed messages: "built-in type name (X is not
+  supported)" is "built-in type name (type X is not supported yet)"; "user-defined types", "quoted
+  type names", "schema-qualified names" and "row and user types" rejections are gone; the
+  expected-statement lists add `TYPE`; `DROP TYPE` is rejected by name.
 - PGA-07-6 (ADR 0027 Decision 4): scripts may contain `CREATE [CONSTRAINT] TRIGGER` and
   `DROP TRIGGER`, which older drivers refuse. `MigrationOperation` gains `CreateTrigger` and
   `DropTrigger`. `canonicalDatabaseSchema` returns `triggers` instead of refusing them. Changed

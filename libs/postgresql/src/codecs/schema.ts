@@ -17,18 +17,22 @@ import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
 } from "./declare-external.ts";
 
 /** A schema statement. */
 export type Statement =
   | AlterSequence
   | AlterTable
+  | AlterTypeAddValue
+  | CreateEnumType
   | CreateExtension
   | CreateFunction
   | CreateIndex
@@ -39,7 +43,8 @@ export type Statement =
   | CreateView
   | DeclareExternalExtension
   | DeclareExternalFunction
-  | DeclareExternalTable;
+  | DeclareExternalTable
+  | DeclareExternalType;
 
 /** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -57,12 +62,16 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
+  /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
+  readonly ALTER_TYPE: StatementMember<AlterTypeAddValue>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
   readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
   /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
   readonly DECLARE_FUNCTION: StatementMember<DeclareExternalFunction>;
   /** Under `DECLARE_TABLE`, the key of the statements read after `DECLARE EXTERNAL TABLE`. */
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
+  /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
+  readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
@@ -70,6 +79,7 @@ export interface PostgresqlStatementMembers {
   readonly SEQUENCE: StatementMember<CreateSequence>;
   readonly TABLE: StatementMember<CreateTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
+  readonly TYPE: StatementMember<CreateEnumType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -77,6 +87,8 @@ export interface PostgresqlStatementMembers {
 export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
+  readonly alterType: Codec<AlterTypeAddValue>;
+  readonly createEnumType: Codec<CreateEnumType>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -88,9 +100,11 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
+  readonly declareExternalType: Codec<DeclareExternalType>;
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  ALTER_TYPE: { codec: codecs.alterType, modifiers: [], tags: { AlterTypeAddValue: true } },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
     modifiers: [],
@@ -105,6 +119,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.declareExternalTable,
     modifiers: [],
     tags: { DeclareExternalTable: true },
+  },
+  DECLARE_TYPE: {
+    codec: codecs.declareExternalType,
+    modifiers: [],
+    tags: { DeclareExternalType: true },
   },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
@@ -131,6 +150,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["constraint", "or", "replace"],
     tags: { CreateTrigger: true },
   },
+  TYPE: { codec: codecs.createEnumType, modifiers: [], tags: { CreateEnumType: true } },
   VIEW: {
     codec: codecs.createView,
     // Rejected by the CREATE VIEW codec with a message naming them.
@@ -266,17 +286,17 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "declare" && declareKeys.length > 0) {
           return yield* declaration(start, create.next);
         }
-        if (
-          create?.word === "drop" &&
-          word((yield* trivia.decode(create.next)).next)?.word === "trigger"
-        ) {
-          return yield* Effect.fail(
-            parseError(
-              start,
-              "supported syntax (DROP TRIGGER is not supported yet: a schema file declares the end state; remove the CREATE TRIGGER instead)",
-              true,
-            ),
-          );
+        if (create?.word === "drop") {
+          const dropped = word((yield* trivia.decode(create.next)).next)?.word.toUpperCase();
+          if (dropped === "TRIGGER" || dropped === "TYPE") {
+            return yield* Effect.fail(
+              parseError(
+                start,
+                `supported syntax (DROP ${dropped} is not supported yet: a schema file declares the end state; remove the CREATE ${dropped} instead)`,
+                true,
+              ),
+            );
+          }
         }
         if (create?.word !== "create") {
           return yield* Effect.fail(

@@ -260,10 +260,9 @@ test("excluded forms are rejected by name as not supported yet", () => {
     [sql(`) RETURNS anyelement ${tail}`), /anyelement/],
     [sql(`) RETURNS event_trigger ${tail}`), /event_trigger/],
     [sql(`a record) RETURNS int ${tail}`), /record as an argument type is not supported yet/],
-    [sql(`a foo) RETURNS int ${tail}`), /row and user types is not supported yet/],
-    [sql(`) RETURNS foo ${tail}`), /row and user types is not supported yet/],
-    [sql(`) RETURNS SETOF foo ${tail}`), /row and user types is not supported yet/],
-    [sql(`) RETURNS s.foo ${tail}`), /schema-qualified/],
+    [sql(`a t%ROWTYPE) RETURNS int ${tail}`), /%TYPE and %ROWTYPE are not supported yet/],
+    [sql(`) RETURNS s.t.c%TYPE ${tail}`), /three-part type name is not supported yet/],
+    [sql(`) RETURNS select ${tail}`), /Expected type name/],
     [sql(`) RETURNS int WINDOW ${tail}`), /WINDOW is not supported yet/],
     [sql(`) RETURNS int LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
     [sql(`) RETURNS int NOT LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
@@ -296,7 +295,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /CREATE EVENT TRIGGER is not supported yet/,
     ],
     ["DROP FUNCTION f()", /CREATE or ALTER/],
-    ["ALTER FUNCTION f() OWNER TO me", /SEQUENCE or TABLE/],
+    ["ALTER FUNCTION f() OWNER TO me", /SEQUENCE, TABLE or TYPE/],
   ];
   for (const [source, pattern] of cases) {
     assert.match(failure(source), pattern, source);
@@ -306,7 +305,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
 test("the statement alternatives list FUNCTION", () => {
   assert.match(
     failure("CREATE FOO x"),
-    /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER or VIEW/,
+    /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
   );
 });
 

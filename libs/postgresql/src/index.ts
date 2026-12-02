@@ -2,7 +2,9 @@ export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
   alterSequence,
   alterTable,
+  alterType,
   columnDefinition,
+  createEnumType,
   createExtension,
   createFunction,
   createIndex,
@@ -14,6 +16,7 @@ export {
   declareExternalExtension,
   declareExternalFunction,
   declareExternalTable,
+  declareExternalType,
   expression,
   grammar,
   postgresqlGrammar,
@@ -98,6 +101,7 @@ export type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
+export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 export type {
   CreateFunction,
   FunctionArgument,
@@ -130,6 +134,7 @@ export type {
   DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
   ExternalColumn,
   ExternalFunctionArgument,
   ExternalKey,
@@ -201,7 +206,7 @@ export type {
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
-export { isBuiltinTypeName } from "./codecs/type-name.ts";
+export { isBuiltinTypeName, isUserTypeName } from "./codecs/type-name.ts";
 export type {
   ArrayDimension,
   BuiltinTypeName,
@@ -210,4 +215,5 @@ export type {
   SerialTypeName,
   TypeName,
   TypeNameKey,
+  UserTypeName,
 } from "./codecs/type-name.ts";

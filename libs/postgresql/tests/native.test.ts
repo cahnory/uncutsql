@@ -11,6 +11,10 @@ import pg from "pg";
 
 import { document } from "@uncutsql/codec";
 
+import {
+  supportedBuiltinTypes,
+  unsupportedBuiltinTypes,
+} from "../src/codecs/builtin-type-names.ts";
 import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
 import {
@@ -962,6 +966,29 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   const native = rows.map((row) => row.proname).toSorted();
   assert.equal(native.length, 2788);
   assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+});
+
+// ADR 0028 Decision 1: `builtin-type-names.ts` equals the types of `pg_catalog`.
+native("builtin-type-names.ts equals the type names of pg_catalog", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ array: boolean; typname: string }>(
+          `SELECT t.typname, EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
+             FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace`,
+        )
+      ).rows,
+  );
+  const names = rows.filter((row) => !row.array).map((row) => row.typname);
+  assert.deepEqual(
+    [...supportedBuiltinTypes, ...unsupportedBuiltinTypes].toSorted(),
+    names.toSorted(),
+  );
+  // The codec reads every array type as `_` and a listed name.
+  const listed = new Set(names);
+  for (const { typname } of rows.filter((row) => row.array)) {
+    assert.ok(typname.startsWith("_") && listed.has(typname.slice(1)), typname);
+  }
 });
 
 // ADR 0027 Decision 3: the built-in trigger functions and aggregates equal those of pg_catalog.
