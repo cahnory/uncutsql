@@ -15,7 +15,6 @@ import type { DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 import {
   canonicalDatabaseSchema,
   fromDatabaseSchema,
-  MigrationPlanError,
   schema,
   toDatabaseSchema,
 } from "../src/index.ts";
@@ -26,7 +25,7 @@ import {
 } from "../src/model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../src/model/extensions/entry.ts";
 import { trivia } from "../src/tokens.ts";
-import { modelOf, script, upMigration } from "./workflow.ts";
+import { modelOf } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
 
@@ -299,17 +298,4 @@ test("the canonical form keeps managed extensions and drops external ones", () =
     ["citext", "pg_trgm"],
   );
   assert.equal(canonical.externals, undefined);
-});
-
-test("migrations refuse managed and external extensions", () => {
-  const empty = modelOf("");
-  for (const sql of ["CREATE EXTENSION citext", "DECLARE EXTERNAL EXTENSION citext SCHEMA x"]) {
-    const after = modelOf(sql);
-    const result = Effect.runSync(Effect.result(script(upMigration(empty, after), empty, after)));
-    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, sql);
-    assert.deepEqual(
-      result.failure.diagnostics.map((item) => item.code),
-      ["UnsupportedExtension"],
-    );
-  }
 });

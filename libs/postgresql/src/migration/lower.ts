@@ -1,10 +1,11 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { extensionObjects, functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseMigration,
   DatabaseNamespace,
@@ -31,6 +32,9 @@ import {
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { extensionByName } from "../model/extensions/catalog.ts";
+import { orderExtensions } from "../model/extensions/declarations.ts";
+import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
@@ -75,7 +79,8 @@ import type {
  * collation, NOT NULL, default, identity and generation changes, the physical constraint set
  * compared modulo renames, index changes of surviving tables and views, the sequence phases
  * 6a, 7b, 8b and 11b of ADR 0022 Decision 5, and the function phases 7c, 8c and 9b of ADR 0023
- * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12.
+ * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, and the extension
+ * phases 2b and 12b of ADR 0026 Decision 5.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -520,6 +525,51 @@ const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignatur
     return { identity: qualified(fn.identity), types };
   });
 
+/**
+ * The extension operations of ADR 0026 Decision 5: `ensure` (creates and version updates) in
+ * requirement then name order, and `drop` in the reverse order. External extensions never produce
+ * procedures. `lookup` is replaceable because no catalog entry requires another.
+ */
+export const extensionOperations = (
+  procedures: readonly MigrationProcedure[],
+  lookup: (name: string) => ExtensionEntry | undefined = extensionByName,
+): {
+  readonly drop: readonly MigrationOperation[];
+  readonly ensure: readonly MigrationOperation[];
+} => {
+  const ensured = new Map<DatabaseExtension, MigrationOperation>();
+  const removed: DatabaseExtension[] = [];
+  for (const procedure of procedures) {
+    if (procedure._tag === "CreateExtension") {
+      const { name, schema, version } = procedure.extension;
+      ensured.set(procedure.extension, {
+        _tag: "CreateExtension",
+        definition: {
+          _tag: "CreateExtension",
+          ifNotExists: false,
+          name,
+          schema: schema ?? defaultNamespace,
+          ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
+        },
+      });
+    } else if (procedure._tag === "UpdateExtension") {
+      // An update is only reported when the new model pins a version.
+      const { name, version } = procedure.after;
+      ensured.set(procedure.after, { _tag: "UpdateExtension", name, version: version! });
+    } else if (procedure._tag === "DropExtension") {
+      removed.push(procedure.extension);
+    }
+  }
+  return {
+    drop: orderExtensions(removed, lookup)
+      .toReversed()
+      .map((extension) => ({ _tag: "DropExtension", name: extension.name })),
+    ensure: orderExtensions([...ensured.keys()], lookup).map((extension) =>
+      ensured.get(extension)!,
+    ),
+  };
+};
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
@@ -554,6 +604,16 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           table: { name: procedure.before.name },
         },
       ];
+    case "MoveExtension": {
+      const { name, schema = defaultNamespace } = procedure.before;
+      return [
+        {
+          code: "UnsupportedExtensionChange",
+          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: moving an extension is not supported yet`,
+          table: { name, schema },
+        },
+      ];
+    }
     case "CreateFunction":
     case "DropFunction":
       return functionDiagnostics(procedure.function);
@@ -729,16 +789,6 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
-      // Refused until PGA-05-8 (ADR 0026). External extensions never produce procedures, so the
-      // models are checked.
-      ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedExtension",
-        message: `Extension ${item.name} cannot be migrated: PostgreSQL migrations do not support extensions yet; remove the extension`,
-        table:
-          item.schema === undefined
-            ? { name: item.name }
-            : { name: item.name, schema: item.schema },
-      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -1949,6 +1999,9 @@ export const lowerMigration = (
         });
       }
     }
+    // Phase 2b: create and update extensions, before anything that may use their objects.
+    const extensions = extensionOperations(procedures);
+    operations.push(...extensions.ensure);
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
@@ -2222,6 +2275,8 @@ export const lowerMigration = (
         }
       }
     }
+    // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
+    operations.push(...extensions.drop);
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {

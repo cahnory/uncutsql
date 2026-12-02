@@ -90,7 +90,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnresolvedReference: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
-  UnsupportedExtension: true,
+  UnsupportedExtensionChange: true,
   UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
   UnsupportedNamespace: true,
@@ -130,6 +130,10 @@ for (const name of cases) {
       expectedOf(name),
     );
     for (const item of result.failure.diagnostics) {
+      // ADR 0026 Decision 5 fixes this message, which offers no remedy.
+      if (item.code === "UnsupportedExtensionChange") {
+        continue;
+      }
       // Every message names the object and the remedy.
       assert.match(item.message, /; [a-z]/, item.message);
     }

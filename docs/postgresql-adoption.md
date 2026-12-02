@@ -716,3 +716,12 @@ Indexes accept the catalog access methods and operator classes, checked against 
 - Corpus ([report](postgresql-corpus-report.md)): `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17 occurrences), `operator class gin_trgm_ops` (ddl, 1 and 2) and `index access method hnsw` (pg_dump, 1 and 1) are gone. Rejected statements: `danbooru` 71 → 54, `hoppscotch` 57 → 55 and `pagila` 201 → 200. `model: UndeclaredTable` in pg_dump went from 191 to 194 occurrences.
 
 Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.
+
+## PGA-05-8 — Extension migrations
+
+Planning creates, updates and drops managed extensions as [ADR 0026](adr/0026-postgresql-extensions.md#decision-5--migrations) Decision 5 decides, and refuses a schema change with `UnsupportedExtensionChange`. Phases and breaking changes are in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-catalog).
+
+- Not run natively: the driver refuses the three statements until PGA-05-10. The ADR's hypothesis that pinning the installed version is accepted as a no-op is unverified.
+- A managed extension redeclared with `DECLARE EXTERNAL EXTENSION` is a removal in core's diff, so the migration drops it. ADR 0026 does not cover this handover.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

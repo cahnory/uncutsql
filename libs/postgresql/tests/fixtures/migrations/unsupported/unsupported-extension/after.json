@@ -1,7 +1,0 @@
-{
-  "sql": "CREATE TABLE t (a integer);",
-  "merge": {
-    "extensions": [{ "name": "hstore", "schema": "public" }],
-    "externals": { "extensions": [{ "name": "citext", "schema": "extensions" }] }
-  }
-}

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { grammar } from "../grammar.ts";
@@ -180,6 +181,20 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       case "DropSchema":
         return `DROP SCHEMA ${yield* name(operation.name)}`;
+      case "CreateExtension":
+        return yield* grammar.createExtension.encode({
+          ...operation.definition,
+          ifNotExists: false,
+        });
+      case "UpdateExtension": {
+        const version = yield* encodeExtensionVersion(grammar.names, {
+          kind: "string",
+          value: operation.version,
+        });
+        return `ALTER EXTENSION ${yield* name(operation.name)} UPDATE TO ${version}`;
+      }
+      case "DropExtension":
+        return `DROP EXTENSION ${yield* name(operation.name)}`;
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
       case "DropTables": {

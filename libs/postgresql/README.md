@@ -23,8 +23,8 @@ To apply those migrations, also install
 - **`CREATE SCHEMA name`.** `public` always exists and must not be declared.
 - **`CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`** and
   **`DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`**. See
-  [Extensions](#extensions): their types and functions are usable, and migrations refuse them so
-  far.
+  [Extensions](#extensions): their types and functions are usable, and migrations create, update
+  and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
@@ -188,7 +188,18 @@ DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
 
 Schema files can declare extensions, and formatting keeps them as written. A declared extension
 makes its types, functions, index access methods and operator classes usable (see below).
-**Migrations refuse any schema with an extension** (`UnsupportedExtension`), managed or external.
+
+Migrations handle extensions declared with `CREATE EXTENSION`, and never touch external ones:
+
+- A new extension is created with `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, after new
+  schemas and before everything else. A removed one is dropped with `DROP EXTENSION name`, after
+  all other drops. Neither uses `IF NOT EXISTS` or `CASCADE`, so the migration fails if the server
+  disagrees. A down migration recreates an unpinned extension at the server's default version.
+- A changed or newly pinned `VERSION` runs `ALTER EXTENSION name UPDATE TO 'v'`. It has no down
+  migration. Removing a pin changes nothing.
+- Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
+- `@uncutsql/postgresql-driver` does not apply these three statements yet: it refuses a script
+  that has one.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another

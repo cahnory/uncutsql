@@ -1,4 +1,0 @@
-[
-  { "code": "UnsupportedExtension", "table": { "name": "hstore", "schema": "public" } },
-  { "code": "UnsupportedExtension", "table": { "name": "citext", "schema": "extensions" } }
-]

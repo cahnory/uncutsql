@@ -3,6 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
@@ -37,6 +38,10 @@ export type MigrationOperation =
   | { readonly _tag: "LockTable"; readonly table: TableIdentity } // drop guards only
   | { readonly _tag: "CheckEmpty"; readonly column?: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateSchema" | "DropSchema"; readonly name: string }
+  /** With an explicit `SCHEMA`, never `IF NOT EXISTS` or `CASCADE` (ADR 0026 Decision 5). */
+  | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
+  | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
+  | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
@@ -131,7 +136,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
-  | "UnsupportedExtension"
+  | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"

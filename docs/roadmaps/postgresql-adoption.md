@@ -143,6 +143,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
 - [ ] Never alter or drop objects owned by an extension.
   - PGA-05-1: phase-ordered migrations that only name extension objects as references, decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-5--migrations).
+  - PGA-05-8: migrations create, update and drop managed extensions; the driver applies them from PGA-05-10. [record](../postgresql-adoption.md#pga-05-8--extension-migrations).
 
 **Acceptance:** a schema with `citext` and `vector` columns and a GIN or HNSW index can be generated and applied natively, wherever the test environment provides those extensions.
 

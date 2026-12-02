@@ -1295,7 +1295,7 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
-// Migrations refuse extensions until PGA-05-8.
+// Migrations of schemas with extensions run natively from PGA-05-10.
 migrationTests(
   native,
   server,

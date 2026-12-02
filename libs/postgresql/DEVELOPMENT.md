@@ -420,9 +420,21 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - `extensionPositions` gives each extension's first declaring statement, for the use-before-
   declaration checks of the slices that resolve extension objects.
 - `canonicalDatabaseSchema` keeps managed extensions and drops external ones.
-- Lowering refuses a model with either kind (`UnsupportedExtension`) until PGA-05-8.
-- The `valid-external/extensions.sql` fixture is left out of the native migration oracle until
-  then. Language service support is PGA-05-12.
+- Fixtures with extensions are left out of the native migration oracle until the driver accepts
+  their statements (PGA-05-10). Language service support is PGA-05-12.
+
+Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
+
+- 2b, right after `CREATE SCHEMA`: `CREATE EXTENSION` and `ALTER EXTENSION … UPDATE TO` in one
+  list, ordered by requirements, then name (`orderExtensions`).
+- 12b, after every other drop and before `DROP SCHEMA`: `DROP EXTENSION`, in the reverse order. No
+  data decision, since no catalog extension has configuration tables.
+- No per-object dependency is tracked. A wrong order fails at the server and rolls back.
+- `UpdateExtension` has no down migration (`planDownMigration` in core). `MoveExtension` is
+  `UnsupportedExtensionChange`. External extensions produce no procedures. A managed extension
+  that becomes external is a removal in core's diff, so it is dropped.
+- Tests: `tests/extension-migrations.test.ts`. No catalog entry requires another, so the
+  requirement order is tested with a replaced catalog lookup.
 
 - Types exclude the array types (`arrays` records them). They include index storage types
   (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
@@ -497,8 +509,7 @@ ADR 0026 Decision 3 (types) and Decision 4, from PGA-05-5:
 - Migrations (`migration/casts.ts`): the cast table has no extension casts. `castable` accepts
   only the same schema and name (a modifier change), and `lossless` is false when the modifier
   changes. Every other change involving an extension type is `UnsupportedTypeChange` with its own
-  message. Lowering refuses every model with an extension until PGA-05-8 and re-reads both
-  models, so `tests/extension-types.test.ts` checks `castable`, `lossless` and the
+  message. `tests/extension-types.test.ts` checks `castable`, `lossless` and the
   `ALTER COLUMN TYPE` text directly.
 - Semantics (`semantic/column-type.ts`): extension types and their arrays are `opaque`, with
   `postgresql.type.opaque` naming the qualified type (`public.citext`). The contract is unchanged.
@@ -657,6 +668,10 @@ The driver accepts these body statements, matched on their leading keywords:
   `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
 
+Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
+TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver does not
+accept these three forms until PGA-05-10.
+
 Lowering writes `CREATE [OR REPLACE] FUNCTION s.f(args) RETURNS … LANGUAGE …` with every
 attribute and `AS $tag$body$tag$` (the tag of `dollarTagFor`), `DROP FUNCTION s.f(types), …
 RESTRICT`, and `ALTER TABLE … ALTER COLUMN c SET EXPRESSION AS (NULL::type)` to release a stored
@@ -688,6 +703,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-8 (ADR 0026 Decision 5): scripts may contain the three extension statements above.
+  `MigrationOperation` gains `CreateExtension`, `UpdateExtension` and `DropExtension`.
+  `MigrationDiagnosticCode` replaces `UnsupportedExtension` with `UnsupportedExtensionChange`
+  ("Extension X moves from schema A to B: moving an extension is not supported yet").
 - PGA-05-7 (ADR 0026 Decision 3): `CreateIndex.method` is a `string` and
   `OperatorClassName.schema` any schema. `isOperatorClassOf` and `defaultOperatorClass` take any
   method name. A column term relying on an undeclared extension's default class (`USING gist (id)`
