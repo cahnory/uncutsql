@@ -19,6 +19,7 @@ import type {
 
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { punctuation } from "./codecs/lexical.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
@@ -285,6 +286,64 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     }
     return used;
   };
+  /** A `CREATE TRIGGER`: its declaration and symbol, and the names it uses (ADR 0027 Decision 6). */
+  const addTrigger = (outer: SourceNode, statement: CreateTrigger) => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    // The relation comes first and the executed function last; `WHEN` lies between them.
+    const written = node.children.filter((child) => child.kind === "QualifiedName");
+    const target = written[0]!;
+    const executed = written.at(-1)!;
+    // The direct identifiers before `ON` are the trigger name and the `UPDATE OF` columns; those
+    // after it name transition tables or are arguments.
+    const direct = identifiers(node);
+    const [nameNode, ...updated] = direct.filter((child) => child.start < target.start);
+    const relation = qualified(target);
+    const table = [relation.schema ?? defaultNamespace, nameOf(relation.name)];
+    const trigger = nameOf(nameNode!);
+    analysis.symbols.push({
+      children: [],
+      detail: `on ${table.join(".")}`,
+      kind: "trigger",
+      name: trigger,
+      range: span(outer),
+      selection: span(nameNode!),
+    });
+    analysis.declarations.push({
+      key: keyOf("pg_trigger", ...table, trigger),
+      kind: "trigger",
+      nameKey: trigger,
+      scope: keyOf(...table),
+      selection: span(nameNode!),
+      text: textOf(trigger),
+    });
+    analysis.references.push({
+      ...span(target),
+      key: keyOf(...table),
+      selection: span(relation.name),
+    });
+    const addColumnUse = (column: SourceNode) => {
+      analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+    };
+    updated.forEach(addColumnUse);
+    const resolved = new Set<SourceNode>([nameNode!, ...updated, target, executed]);
+    for (const reference of descendants(node, "ColumnReference")) {
+      const [qualifier, column, ...others] = identifiers(reference);
+      if (column !== undefined && others.length === 0 && /^(?:old|new)$/.test(nameOf(qualifier!))) {
+        addColumnUse(column);
+        resolved.add(reference);
+      }
+    }
+    // A transition table name declares a name that only the function body reads. An identifier
+    // argument may name a column, as those of `tsvector_update_trigger` do.
+    const afterTarget = direct.filter((child) => child.start > target.start);
+    for (const transition of afterTarget.slice(0, statement.referencing?.length ?? 0)) {
+      resolved.add(transition);
+    }
+    report("trigger", identifiersIn(node, resolved));
+    addCalls(node);
+    const { name, schema } = qualified(executed);
+    calls.push({ name, schema, span: executed });
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
     addTypes(outer);
     if (outer.kind === "AlterTable") {
@@ -342,6 +401,13 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
         start: (schema ?? table).start,
       });
       analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
+      continue;
+    }
+    if (outer.kind === "CreateTrigger") {
+      // Completion inside trigger statements is not offered, so none of their names is a site.
+      if (!completing) {
+        addTrigger(outer, parsed.success.value[position] as CreateTrigger);
+      }
       continue;
     }
     const kind = kinds[outer.kind];

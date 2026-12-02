@@ -398,8 +398,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER`, `CONSTRAINT TRIGGER … FROM`,
       whole-row `OLD`, `NEW`, `OLD.*` and `NEW.*` in `WHEN` (the expression grammar has no whole-row
       reference), `INITIALLY` written before `[NOT] DEFERRABLE`, and exponent arguments.
-      `CREATE EVENT TRIGGER` keeps its rejection. The language service reports nothing for a trigger
-      until PGA-07-5. Tests: `tests/create-trigger.test.ts`, `rejected/out-of-scope/trigger-*.sql`.
+      `CREATE EVENT TRIGGER` keeps its rejection. Tests: `tests/create-trigger.test.ts`,
+      `rejected/out-of-scope/trigger-*.sql`.
 - [x] 19. Trigger model and references (PGA-07-4, ADR 0027 Decisions 2 and 3): see
       [Triggers](#triggers).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
@@ -679,6 +679,21 @@ is synchronous and total:
   user function that shares a catalog name and is declared in another document is read as the
   extension's. Tests: `tests/extension-language-service.test.ts`;
 
+- triggers ([ADR 0027](../../docs/adr/0027-postgresql-triggers.md) Decision 6):
+  - `CREATE TRIGGER` declares `["pg_trigger", schema, relation, name]` with kind `trigger`,
+    `nameKey` and `scope` the relation key, so it is renamable and only the declaration changes.
+    Columns share that scope, so a rename to a name that a trigger or column of the relation has
+    is refused, although PostgreSQL would allow a trigger named like a column;
+  - it is outlined as a top-level `trigger` with `detail` `on schema.relation`, in document order,
+    so after the relations in canonical files;
+  - references: the `ON` relation (table key, `selection` on the name), the `UPDATE OF` columns and
+    `OLD.c`/`NEW.c` (column keys; the qualifier is nothing), and the executed function and `WHEN`
+    calls, resolved as other calls. A view target or view column has no declaration to go to;
+  - `unresolvedNames`, context `trigger`: other column references in `WHEN` (every part) and bare
+    or quoted word arguments, which may name columns (`tsvector_update_trigger`). String arguments
+    and transition table names are not reported;
+  - completion mode skips the whole statement, and no completion context expects a trigger.
+    Tests: `tests/language-service-triggers.test.ts`;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
@@ -711,7 +726,8 @@ is synchronous and total:
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
-    reported. Triggers, `CREATE TABLE AS` and `TEMP` are outside the subset.
+    reported. The `trigger` context is described under triggers (below). `CREATE TABLE AS` and
+    `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the

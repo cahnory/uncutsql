@@ -849,3 +849,13 @@ Native results on PostgreSQL 18.7:
 - Every case of `fixtures/trigger-cases.ts` not marked `postgresAccepts` is refused by PostgreSQL.
 
 [Corpus report](postgresql-corpus-report.md): `model: UnsupportedTrigger` (6 schemas, 78 statements) is gone. `model: UndeclaredTable` rises from 316 to 334 occurrences in ddl and 194 to 208 in pg_dump (same schema counts), and `model: DuplicateTrigger` appears once in ddl. Corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-5 — Trigger language service
+
+Language service part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 6; the contract is in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md#language-service).
+
+- The Outline stays in document order; in canonical files triggers follow the relations.
+- Bare and quoted word arguments of the executed function are unresolved names (invariant 8): `tsvector_update_trigger` takes column names. Transition table names and string arguments are not reported.
+- Limit of the decided `scope` (the relation's key, which columns also use): VS Code refuses to rename a trigger to a column name of its relation, or a column to a trigger name, though PostgreSQL allows both. A separate scope key for triggers would lift it.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

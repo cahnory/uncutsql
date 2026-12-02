@@ -180,6 +180,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); native function body changes app
   - PGA-07-2: core `DatabaseTrigger.scope`, `triggerKey`, target validation and rename-aware diff; [record](../postgresql-adoption.md#pga-07-2--core-triggers).
   - PGA-07-3: `CREATE TRIGGER` parses and formats, other trigger forms are rejected by name; the model still refuses triggers; [record](../postgresql-adoption.md#pga-07-3--trigger-syntax).
   - PGA-07-4: triggers are modelled, validated and written back; migrations and the driver still refuse them; [record](../postgresql-adoption.md#pga-07-4--trigger-model-and-references).
+  - PGA-07-5: the language service declares, outlines, references and renames through triggers; [record](../postgresql-adoption.md#pga-07-5--trigger-language-service).
 - [ ] Order trigger and function changes around table and view changes. Inspect live triggers to detect drift.
 - [ ] Add the common `updated_at` trigger pattern to a demo.
 
