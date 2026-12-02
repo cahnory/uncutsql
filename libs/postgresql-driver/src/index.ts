@@ -26,6 +26,7 @@ import {
   verifyServerVersion,
 } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
+import { checkExternals } from "./externals.ts";
 import { forgetMigration, query, readHistory, recordMigration } from "./history.ts";
 import type { HistorySession, HistoryState } from "./history.ts";
 import { inspectDatabase, listUserNamespaces } from "./inspect.ts";
@@ -290,6 +291,10 @@ const runMigrations = <V extends Error, RV>(
                   history.tip,
                   "the last applied migration",
                 );
+                // ADR 0024 Decision 5: every up transaction, including one with nothing pending.
+                if (!down) {
+                  yield* checkExternals(session, desired);
+                }
                 const next = nextMigration(run, migrations, history.lastId);
                 if (!next) {
                   if (!down) {

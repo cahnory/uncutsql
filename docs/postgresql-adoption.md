@@ -602,3 +602,10 @@ Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).
 - The driver reads only managed namespaces, ignores extension-owned objects and refuses the unmodeled catalogs by name ([notes and breaking changes](../libs/postgresql-driver/DEVELOPMENT.md#managed-scope-adr-0024-decision-4)).
 - Native (PostgreSQL 18.7): `pgcrypto`, `citext`, `uuid-ossp`, `pg_trgm`, `btree_gist`, `hstore` and `pg_stat_statements` in `public` introspect as an empty `public`, with the empty fingerprint.
 - ADR 0024 hypothesis confirmed: on 1000 tables (5000 columns), a column query took a median 3.42 ms of execution with `ANY` over a literal array and 3.43 ms with the old filter (60 runs each).
+
+## PGA-02-8 — Apply-time external check
+
+- Every up transaction of the driver checks the lock's externals before its script ([rules and breaking change](../libs/postgresql-driver/DEVELOPMENT.md#external-objects-adr-0024-decision-5)).
+- Native (PostgreSQL 18.7): refusals, accepted targets (partitioned table, unique index), failures in the first, a later and a nothing-pending transaction, and `down` without the check.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

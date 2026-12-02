@@ -95,6 +95,29 @@ their time, and the fingerprint entries are the same.
   (`function public.armor owned by extension pgcrypto`).
 - The unmodeled objects listed above are now refused; they were silently accepted.
 
+## External objects (ADR 0024 Decision 5)
+
+`checkExternals` (`src/externals.ts`) compares `desired.externals` with the catalog, without
+locks, in every up transaction of `runMigrations`: after history verification and before the
+script, including the final transaction with nothing pending. `down` does not run it.
+
+- Table: `relkind` `r` or `p`. Each declared column exists with the same `format_type` (modifiers
+  and dimensions included); declared `NOT NULL` requires `attnotnull`. A declared primary key
+  equals the live primary key's column set. A declared `UNIQUE` equals, in any order, the key
+  columns of a unique index that is valid, immediate (non-deferrable), not an exclusion
+  constraint, not partial and without expressions.
+- Function: found by `to_regprocedure` on its identity argument types, with `prokind 'f'`, the
+  same `pg_get_function_result` and `proretset`, and the same volatility when one is declared.
+- Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
+
+All mismatches are reported in one `PostgresExecutionError`, tables before functions, each in key
+order: `External objects do not match their declarations: <mismatch>; <mismatch>`.
+
+### Breaking changes
+
+- `apply` fails when an external of the lock is missing or incompatible, also with nothing
+  pending.
+
 ## Sequences (ADR 0022 Decision 6)
 
 Introspection (`src/inspect.ts`) models every sequence of a managed namespace without an identity

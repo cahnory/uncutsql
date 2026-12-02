@@ -1456,3 +1456,153 @@ native("drop guards abort on data with the DETAIL reason, and drop empty tables"
     assert.equal(await tableExists(client, "audit"), false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Apply-time check of external objects (ADR 0024 Decision 5).
+
+const externalDeclarations = `DECLARE EXTERNAL TABLE auth.users
+    (id uuid PRIMARY KEY, email character varying(255) NOT NULL UNIQUE);
+  DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;`;
+const referencing = `${externalDeclarations}
+  CREATE TABLE profiles (id uuid DEFAULT auth.uid() REFERENCES auth.users)`;
+const authUsers =
+  "CREATE TABLE auth.users (id uuid PRIMARY KEY, email character varying(255) NOT NULL UNIQUE)";
+const authUid =
+  "CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS 'SELECT NULL::uuid'";
+const authSetup = `CREATE SCHEMA auth; ${authUsers}; ${authUid}`;
+const mismatch = "External objects do not match their declarations: ";
+
+/** Applies a migration that uses the externals after the other tool's `setup`. */
+const refusedExternals = (setup: string, message: string) => async () => {
+  const { files, models } = migrationFiles([referencing]);
+  await server.withDatabase(async (client) => {
+    await client.query(setup);
+    const target = await urlOf(client);
+    const error = await applyFailure(target, files, models[1]!);
+    assert.equal(error.message, `${mismatch}${message}`);
+    assert.deepEqual(error.appliedIds, []);
+    // The first transaction commits nothing, the history table included.
+    assert.equal(await tableExists(client, "profiles"), false);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+  });
+};
+
+const refusals: readonly (readonly [string, string, string])[] = [
+  ["a missing table", `CREATE SCHEMA auth; ${authUid}`, "table auth.users is missing"],
+  [
+    "a relation of another kind",
+    `CREATE SCHEMA auth; CREATE VIEW auth.users AS SELECT 1 AS id; ${authUid}`,
+    "table auth.users is not an ordinary or partitioned table",
+  ],
+  [
+    "a renamed column",
+    `${authSetup}; ALTER TABLE auth.users RENAME email TO mail`,
+    "table auth.users column email is missing; table auth.users has no unique key on (email)",
+  ],
+  [
+    "a changed type and nullability",
+    `${authSetup}; ALTER TABLE auth.users ALTER email TYPE text, ALTER email DROP NOT NULL`,
+    "table auth.users column email is text, declared character varying(255); table auth.users column email is nullable, declared NOT NULL",
+  ],
+  [
+    "missing keys",
+    `${authSetup}; ALTER TABLE auth.users DROP CONSTRAINT users_pkey, DROP CONSTRAINT users_email_key;
+      CREATE UNIQUE INDEX ON auth.users (email) WHERE email <> '';
+      CREATE UNIQUE INDEX ON auth.users (email, id)`,
+    "table auth.users has no primary key on (id); table auth.users has no unique key on (email)",
+  ],
+  [
+    "a deferrable key",
+    `${authSetup}; ALTER TABLE auth.users DROP CONSTRAINT users_email_key, ADD UNIQUE (email) DEFERRABLE`,
+    "table auth.users has no unique key on (email)",
+  ],
+  ["a missing function", `CREATE SCHEMA auth; ${authUsers}`, "function auth.uid() is missing"],
+  [
+    "a procedure",
+    `CREATE SCHEMA auth; ${authUsers}; CREATE PROCEDURE auth.uid() LANGUAGE sql AS 'SELECT 1'`,
+    "function auth.uid() is not an ordinary function",
+  ],
+  [
+    "another function result and volatility",
+    `CREATE SCHEMA auth; ${authUsers};
+      CREATE FUNCTION auth.uid() RETURNS SETOF text LANGUAGE sql AS 'SELECT NULL::text'`,
+    "function auth.uid() returns SETOF text, declared uuid; function auth.uid() is volatile, declared stable",
+  ],
+  [
+    "every mismatch in key order",
+    "CREATE SCHEMA auth",
+    "table auth.users is missing; function auth.uid() is missing",
+  ],
+];
+
+for (const [name, setup, message] of refusals) {
+  native(`apply refuses ${name} among the externals`, refusedExternals(setup, message));
+}
+
+native("externals accept extra live objects and a unique index as a key", async () => {
+  const { files, models } = migrationFiles([referencing]);
+  await server.withDatabase(async (client) => {
+    await client.query(`${authSetup};
+      ALTER TABLE auth.users DROP CONSTRAINT users_email_key, ADD COLUMN extra integer NOT NULL;
+      CREATE UNIQUE INDEX ON auth.users (email) INCLUDE (extra)`);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native("externals accept a partitioned table, arrays, modifiers and arguments", async () => {
+  const { files, models } = migrationFiles([
+    `DECLARE EXTERNAL TABLE auth.events
+       (at timestamp(3) with time zone, kind integer, tags text[], amount numeric(10, 2),
+        UNIQUE (kind, at));
+     DECLARE EXTERNAL FUNCTION auth.pick(text[], character varying) RETURNS SETOF uuid;
+     CREATE TABLE seen (at timestamp(3) with time zone, kind integer,
+       FOREIGN KEY (kind, at) REFERENCES auth.events (kind, at))`,
+  ]);
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE SCHEMA auth;
+      CREATE TABLE auth.events (at timestamptz(3), kind integer, tags text[], amount numeric(10, 2),
+        UNIQUE (at, kind)) PARTITION BY RANGE (at);
+      CREATE FUNCTION auth.pick(text[], varchar) RETURNS SETOF uuid IMMUTABLE LANGUAGE sql
+        AS 'SELECT NULL::uuid'`);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native(
+  "externals are checked with nothing pending and between migrations, not by down",
+  async () => {
+    const { files, models } = migrationFiles([
+      referencing,
+      `${referencing}; CREATE TABLE other (a integer)`,
+    ]);
+    await server.withDatabase(async (client) => {
+      await client.query(authSetup);
+      const target = await urlOf(client);
+      await apply(target, files.slice(0, 1), models[1]!);
+      // The second migration's transaction commits; the final verification then fails.
+      await client.query(`CREATE FUNCTION public.drift() RETURNS event_trigger LANGUAGE plpgsql
+        AS 'BEGIN ALTER TABLE auth.users ALTER email DROP NOT NULL; END';
+      ALTER EXTENSION plpgsql ADD FUNCTION public.drift();
+      CREATE EVENT TRIGGER drift ON ddl_command_end WHEN TAG IN ('CREATE TABLE')
+        EXECUTE FUNCTION public.drift()`);
+      const between = await applyFailure(target, files, models[2]!);
+      assert.equal(
+        between.message,
+        `${mismatch}table auth.users column email is nullable, declared NOT NULL; migrations 2 were committed before this failure`,
+      );
+      assert.deepEqual(between.appliedIds, [2]);
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        `${mismatch}table auth.users column email is nullable, declared NOT NULL`,
+      );
+      assert.deepEqual(
+        await Effect.runPromise(
+          rollbackMigration(target, [files[1]!], models[1]!, verify, await checkpointOf(target)),
+        ),
+        { appliedIds: [], lastAppliedId: 1, rolledBackId: 2 },
+      );
+    });
+  },
+);

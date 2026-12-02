@@ -32,6 +32,11 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   reported as drift. In a managed schema, an object UncutSQL does not support (such as an
   operator, a text search configuration or extended statistics) is refused by name, as are
   columns of extension types and indexes using extension operator classes.
+- **External objects are checked.** `apply` fails, listing every mismatch, when a declared
+  external table or function is missing or incompatible: columns need the declared types (modifiers
+  included), `NOT NULL` and keys; functions need the declared argument types, result and any
+  declared volatility. Extra columns and keys are accepted. The check also runs when nothing is
+  pending, but not on `down`. Privileges are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas or owned by extensions do not
   count. A `public` schema that already has tables but no UncutSQL history is refused: `adopt`,
   `extract` and `compact` are not available for PostgreSQL yet.
