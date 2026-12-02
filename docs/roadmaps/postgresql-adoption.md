@@ -91,6 +91,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### PGA-03 — Sequences and `serial` types
 
+- PGA-03 closed: corpus acceptance 1 of 15 (6.7%); see [the milestone record](../postgresql-adoption.md#pga-03--sequences-and-serial-types-milestone).
 - [x] Support `CREATE SEQUENCE` with its options and `OWNED BY`, and `nextval` defaults.
   - Done: [ADR 0022](../adr/0022-postgresql-sequences-and-serial.md) model ([PGA-03-3](../postgresql-adoption.md#pga-03-3--sequences-model-adr)), core `DatabaseSchema.sequences` with refusal in the other dialects ([PGA-03-4](../postgresql-adoption.md#pga-03-4--core-sequences)), `CREATE SEQUENCE` and `nextval` defaults ([PGA-03-5-a](../postgresql-adoption.md#pga-03-5-a--create-sequence-and-nextval-defaults)), driver introspection and drift ([PGA-03-8](../postgresql-adoption.md#pga-03-8--sequence-introspection-and-drift)).
 - [x] Accept `smallserial`, `serial` and `bigserial` as the shorthand PostgreSQL expands them to (an owned sequence plus a default). Record the spelling so that formatting preserves it.

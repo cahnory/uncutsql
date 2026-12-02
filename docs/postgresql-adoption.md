@@ -408,3 +408,22 @@ Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.
 - Tests: `semantic-columns.test.ts` (`serial`, `smallserial`, `bigserial`, explicit `nextval` on NOT NULL and nullable columns, bounded sequences) and `apps/demo/tests/codegen-postgresql.test.ts`. The demo schema `tickets.uncut.sql` adds a `serial` and an explicit `nextval` column; Kysely writes `Generated<…>` and Effect SQL `Schema.optionalKey` for both.
 
 Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.
+
+## PGA-03 — Sequences and serial types (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native driver tests (PGA-03-8), the migration tests (PGA-03-7) and the Kysely and Effect SQL `serial` optional-on-insert checks (PGA-03-9) pass: `@uncutsql/postgresql-driver` 162 tests, `@uncutsql/postgresql` 915, `@uncutsql/demo` 74.
+
+Blockers left in the [report](postgresql-corpus-report.md) that sequences had hidden or that PGA-03 leaves open:
+
+- `ALTER SEQUENCE … AS` (ddl, 1 schema, 5 occurrences) and `ALTER TABLE … ALTER COLUMN … DROP DEFAULT` (ddl, 1 schema, 3): migration operations. Schema files reject sequence options ([ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2). No milestone owns them; PGA-11 decides how migration histories are handled.
+- `ALTER TABLE … ADD COLUMN` (ddl, 5 schemas, 110): migration operation, no milestone ([ADR 0019](adr/0019-postgresql-adoption-priorities.md) Decision 1).
+- `CREATE FUNCTION` (ddl 5 schemas, pg_dump 4): PGA-06.
+- `COMMENT ON` (pg_dump, 5 schemas): PGA-09.
+- `CREATE EXTENSION`, `operator class public.gin_trgm_ops` and `index access method hnsw` (pg_dump): PGA-05.
+- `CREATE TRIGGER` (pg_dump, 2 schemas): PGA-07.
+- `CREATE TYPE … AS ENUM` (pg_dump, 1 schema): PGA-04.
+- `ALTER TABLE … ATTACH PARTITION`, `CREATE POLICY` and `ALTER TABLE … ENABLE ROW LEVEL SECURITY` (pg_dump): PGA-15 candidates.
+
+Slice records: [PGA-03-1](#pga-03-1--out-of-line-constraints), [PGA-03-2](#pga-03-2--out-of-line-defaults), [PGA-03-3](#pga-03-3--sequences-model-adr), [PGA-03-4](#pga-03-4--core-sequences), [PGA-03-5-a](#pga-03-5-a--create-sequence-and-nextval-defaults), [PGA-03-5-b](#pga-03-5-b--serial-types), [PGA-03-6](#pga-03-6--alter-sequence-owned-by), [PGA-03-7](#pga-03-7--sequence-migrations), [PGA-03-8](#pga-03-8--sequence-introspection-and-drift), [PGA-03-9](#pga-03-9--nextval-defaults-in-code-generation).
