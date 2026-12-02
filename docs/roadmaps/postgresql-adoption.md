@@ -134,6 +134,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-2: core `DatabaseSchema.extensions` and external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
 - [ ] Allow types and functions provided by extensions (for example `citext`, `hstore`, `vector`, PostGIS `geometry`) when the extension is declared. Model them as named external types, `opaque` for code generation unless a mapping profile says otherwise.
   - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
+  - PGA-05-3: catalog of the 11 initial extensions, contrib entries checked natively (`vector` unverified); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).
 - [ ] Before applying, check that each extension is available on the server, and report a clear error if it is not.
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
 - [ ] Never alter or drop objects owned by an extension.

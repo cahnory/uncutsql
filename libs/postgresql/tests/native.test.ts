@@ -13,8 +13,14 @@ import { document } from "@uncutsql/codec";
 
 import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
-import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
-import type { DataType, IndexMethod } from "../src/index.ts";
+import {
+  extensionByName,
+  extensionCatalog,
+  fromDatabaseSchema,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
+import type { DataType, ExtensionEntry, ExtensionVolatility, IndexMethod } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
@@ -834,6 +840,179 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   const native = rows.map((row) => row.proname).toSorted();
   assert.equal(native.length, 2788);
   assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+});
+
+// ADR 0026 Decision 3: the extension catalog equals the members of each extension.
+
+/** A catalog object as text, whatever the order of its keys. */
+const canonical = (item: unknown): string =>
+  JSON.stringify(item, (_, value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).toSorted(([left], [right]) => (left < right ? -1 : 1)),
+        )
+      : value,
+  );
+
+/** An entry with its lists in one order, to compare as values. */
+const sortedEntry = (entry: ExtensionEntry): ExtensionEntry => {
+  const sorted = <A>(items: readonly A[]): readonly A[] =>
+    items.toSorted((left, right) => (canonical(left) < canonical(right) ? -1 : 1));
+  return {
+    ...entry,
+    accessMethods: sorted(entry.accessMethods),
+    functions: sorted(entry.functions),
+    operatorClasses: sorted(entry.operatorClasses),
+    requires: sorted(entry.requires),
+    types: sorted(entry.types),
+  };
+};
+
+/**
+ * Creates `name` in the database of `client` and reads its catalog entry from the server, with the
+ * generation query of DEVELOPMENT.md. A type with `typmodin` gets the modifier rule of `known`.
+ */
+const liveExtension = async (
+  client: pg.Client,
+  name: string,
+  known: ExtensionEntry,
+): Promise<ExtensionEntry> => {
+  await client.query(`CREATE EXTENSION ${client.escapeIdentifier(name)}`);
+  const rows = async <R extends pg.QueryResultRow>(sql: string): Promise<R[]> =>
+    (await client.query<R>(sql, [name])).rows;
+  const member = (catalog: string) => `EXISTS (SELECT FROM pg_depend d
+    JOIN pg_extension e ON e.oid = d.refobjid
+    WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = '${catalog}'::regclass
+      AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`;
+  const [extension] = await rows<{ config: unknown; requires: string[] | null; trusted: boolean }>(
+    `SELECT v.requires::text[] AS requires, v.trusted, e.extconfig AS config FROM pg_extension e
+    JOIN pg_available_extensions a ON a.name = e.extname
+    JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+    WHERE e.extname = $1`,
+  );
+  // ADR 0026 Decision 5 relies on this: no catalog extension has configuration tables.
+  assert.equal(extension!.config, null, `${name}: extconfig`);
+  const types = await rows<{ arrays: boolean; modified: boolean; name: string }>(
+    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified
+    FROM pg_type x WHERE ${member("pg_type")}
+      AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid)`,
+  );
+  const functions = await rows<{
+    arguments: string[];
+    defaults: number;
+    kind: string;
+    name: string;
+    result: string;
+    variadic: boolean;
+    volatility: ExtensionVolatility;
+  }>(
+    `SELECT proname AS name,
+      ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes) WITH ORDINALITY AS u(t, i)
+        ORDER BY i) AS arguments,
+      pg_get_function_result(oid) AS result,
+      CASE provolatile WHEN 'i' THEN 'immutable' WHEN 's' THEN 'stable' ELSE 'volatile' END
+        AS volatility,
+      pronargdefaults AS defaults, provariadic <> 0 AS variadic, prokind AS kind
+    FROM pg_proc x WHERE ${member("pg_proc")}
+      AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
+      AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
+        (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout))`,
+  );
+  const operatorClasses = await rows<{
+    default: boolean;
+    input: string;
+    method: string;
+    name: string;
+  }>(
+    `SELECT am.amname AS method, x.opcname AS name, format_type(x.opcintype, NULL) AS input,
+      x.opcdefault AS "default"
+    FROM pg_opclass x JOIN pg_am am ON am.oid = x.opcmethod WHERE ${member("pg_opclass")}`,
+  );
+  const methods = await rows<{ amname: string }>(
+    `SELECT amname FROM pg_am x WHERE ${member("pg_am")}`,
+  );
+  return {
+    accessMethods: methods.map((row) => row.amname),
+    functions: functions.map((fn) => {
+      assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
+      return {
+        arguments: fn.arguments,
+        name: fn.name,
+        result: fn.result,
+        volatility: fn.volatility,
+        ...(fn.defaults > 0 ? { defaults: fn.defaults } : {}),
+        ...(fn.variadic ? { variadic: true as const } : {}),
+        ...(fn.kind === "a" ? { aggregate: true as const } : {}),
+      };
+    }),
+    name,
+    operatorClasses,
+    requires: extension!.requires ?? [],
+    trusted: extension!.trusted,
+    types: types.map((type) => ({
+      arrays: type.arrays,
+      modifier: type.modified
+        ? (known.types.find((found) => found.name === type.name)?.modifier ?? "none")
+        : "none",
+      name: type.name,
+    })),
+  };
+};
+
+const availableExtension = async (client: pg.Client, name: string): Promise<boolean> =>
+  (await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [name])).rowCount ===
+  1;
+
+for (const entry of extensionCatalog.filter(({ name }) => name !== "vector")) {
+  native(`the extension catalog entry of ${entry.name} matches the server`, async () => {
+    await server.withDatabase(async (client) => {
+      // A missing contrib extension is a packaging regression, never a skip.
+      assert.ok(
+        await availableExtension(client, entry.name),
+        `contrib extension ${entry.name} is not in pg_available_extensions`,
+      );
+      assert.deepEqual(
+        sortedEntry(await liveExtension(client, entry.name, entry)),
+        sortedEntry(entry),
+      );
+    });
+  });
+}
+
+native("the extension catalog entry of vector matches the server", async (t) => {
+  await server.withDatabase(async (client) => {
+    if (!(await availableExtension(client, "vector"))) {
+      t.skip("extension vector is not available on this server");
+      return;
+    }
+    const entry = extensionByName("vector")!;
+    const live = await liveExtension(client, "vector", entry);
+    // The hand-written entry lists the documented functions: each one must exist as written. The
+    // others are reported, to complete the entry.
+    const signatures = (found: ExtensionEntry) =>
+      new Set(sortedEntry(found).functions.map(canonical));
+    const written = signatures(entry);
+    const served = signatures(live);
+    assert.deepEqual(
+      [...written].filter((fn) => !served.has(fn)),
+      [],
+    );
+    for (const fn of [...served].filter((fn) => !written.has(fn))) {
+      t.diagnostic(`vector function not in the catalog: ${fn}`);
+    }
+    assert.deepEqual(
+      sortedEntry({ ...live, functions: [] }),
+      sortedEntry({ ...entry, functions: [] }),
+    );
+    for (const type of entry.types) {
+      assert.ok(type.modifier !== "none", type.name);
+      const { max, min } = type.modifier;
+      await client.query(`SELECT NULL::${type.name}(${min}), NULL::${type.name}(${max})`);
+      for (const outside of [min - 1, max + 1]) {
+        await assert.rejects(client.query(`SELECT NULL::${type.name}(${outside})`));
+      }
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

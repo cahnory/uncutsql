@@ -1,0 +1,79 @@
+// The closed extension catalog of ADR 0026 Decision 3, as dialect data, with its lookups. A lookup
+// searches the whole catalog: the caller checks that the owning extension is declared.
+import { contribExtensions } from "./contrib.ts";
+import type {
+  ExtensionEntry,
+  ExtensionFunction,
+  ExtensionOperatorClass,
+  ExtensionType,
+} from "./entry.ts";
+import { vectorExtension } from "./vector.ts";
+
+/** The supported extensions, in name order. */
+export const extensionCatalog: readonly ExtensionEntry[] = [
+  ...contribExtensions,
+  vectorExtension,
+].toSorted((left, right) => (left.name < right.name ? -1 : 1));
+
+/** A catalog object with the extension that provides it. */
+export interface Provided<A> {
+  readonly extension: ExtensionEntry;
+  readonly value: A;
+}
+
+const provided = <A>(
+  objects: (extension: ExtensionEntry) => readonly A[],
+): readonly Provided<A>[] =>
+  extensionCatalog.flatMap((extension) =>
+    objects(extension).map((value) => ({ extension, value })),
+  );
+
+const extensions = new Map(extensionCatalog.map((extension) => [extension.name, extension]));
+const types = new Map(
+  provided((extension) => extension.types).map((found) => [found.value.name, found]),
+);
+const functions = new Map<string, Provided<ExtensionFunction>[]>();
+for (const found of provided((extension) => extension.functions)) {
+  const overloads = functions.get(found.value.name);
+  if (overloads === undefined) {
+    functions.set(found.value.name, [found]);
+  } else {
+    overloads.push(found);
+  }
+}
+const accessMethods = new Map(
+  provided((extension) => extension.accessMethods).map((found) => [found.value, found.extension]),
+);
+const operatorClasses = provided((extension) => extension.operatorClasses);
+const classKey = (method: string, rest: string): string => JSON.stringify([method, rest]);
+const classesByName = new Map(
+  operatorClasses.map((found) => [classKey(found.value.method, found.value.name), found]),
+);
+const defaultClasses = new Map(
+  operatorClasses
+    .filter((found) => found.value.default)
+    .map((found) => [classKey(found.value.method, found.value.input), found]),
+);
+
+export const extensionByName = (name: string): ExtensionEntry | undefined => extensions.get(name);
+
+export const extensionType = (name: string): Provided<ExtensionType> | undefined => types.get(name);
+
+/** Every overload of `name`, whatever the extension. */
+export const extensionFunctions = (name: string): readonly Provided<ExtensionFunction>[] =>
+  functions.get(name) ?? [];
+
+/** The extension that provides the index access method `name`. */
+export const accessMethodExtension = (name: string): ExtensionEntry | undefined =>
+  accessMethods.get(name);
+
+export const extensionOperatorClass = (
+  method: string,
+  name: string,
+): Provided<ExtensionOperatorClass> | undefined => classesByName.get(classKey(method, name));
+
+/** The default class of `method` for the input type `input`, as `format_type` writes it. */
+export const extensionDefaultOperatorClass = (
+  method: string,
+  input: string,
+): Provided<ExtensionOperatorClass> | undefined => defaultClasses.get(classKey(method, input));

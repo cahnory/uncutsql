@@ -664,3 +664,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - MariaDB is named through the new optional `ModelProfile.subsetName` of `@uncutsql/mysql`.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-3 — Extension catalog
+
+The closed catalog of [ADR 0026](adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available) Decision 3 is dialect data, not used yet; details and the generation query in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-catalog).
+
+- Verified natively on PostgreSQL 18.7 for the ten contrib extensions, at their default versions: types and arrays, functions with arguments, results, defaults and volatility, operator classes with defaults, access methods (none), `requires` (none) and `trusted` (false only for `pg_stat_statements` and `pgstattuple`). `extconfig` is NULL for all ten.
+- Not verified: the `vector` entry, including `extconfig`. The embedded server has no pgvector, so its check was skipped.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

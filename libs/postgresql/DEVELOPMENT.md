@@ -397,6 +397,61 @@ them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
 
+## Extension catalog
+
+`src/model/extensions/` holds the closed catalog of
+[ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
+`contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
+(the assembled catalog and its lookups, exported from the package). Lookups search the whole
+catalog, so a caller checks that the owning extension is declared. Nothing uses the catalog yet.
+
+- Types exclude the array types (`arrays` records them). They include index storage types
+  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
+  operators, casts and operator families are not listed.
+- Functions include aggregates (`aggregate`), and leave out those with an `internal` argument or
+  result and type input/output functions.
+- No catalog extension has configuration tables (`pg_extension.extconfig` is NULL), which
+  ADR 0026 Decision 5 relies on. The native suite checks it.
+- **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
+  dimension bounds (16,000 for `vector` and `halfvec`, 1,000,000,000 for `sparsevec`), documented
+  functions (no cast or operator support functions), `hnsw`, `ivfflat`, operator classes and
+  `trusted = false`.
+
+Generation: on PostgreSQL 18.7, run `CREATE EXTENSION <name>` in a fresh database, then these
+queries with `$1 = <name>`. `<member of C>` stands for
+`EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = 'C'::regclass AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`.
+
+```sql
+-- requires, trusted (default version) and configuration tables
+SELECT v.requires::text[], v.trusted, e.extconfig FROM pg_extension e
+JOIN pg_available_extensions a ON a.name = e.extname
+JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+WHERE e.extname = $1;
+-- types; `modified` is false for every contrib type
+SELECT typname, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified FROM pg_type x
+WHERE <member of pg_type> AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid);
+-- functions
+SELECT proname, ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes)
+    WITH ORDINALITY AS u(t, i) ORDER BY i) AS arguments,
+  pg_get_function_result(oid), provolatile, pronargdefaults, provariadic <> 0, prokind
+FROM pg_proc x WHERE <member of pg_proc>
+  AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
+  AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
+    (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout));
+-- operator classes
+SELECT am.amname, x.opcname, format_type(x.opcintype, NULL), x.opcdefault FROM pg_opclass x
+JOIN pg_am am ON am.oid = x.opcmethod WHERE <member of pg_opclass>;
+-- index access methods
+SELECT amname FROM pg_am x WHERE <member of pg_am>;
+```
+
+`tests/native.test.ts` runs the same queries and compares each entry. A contrib extension missing
+from `pg_available_extensions` fails the run, as a packaging regression. The `vector` check is
+skipped with "extension vector is not available on this server" unless
+`UNCUTSQL_POSTGRES_URL` points to a server with pgvector. It then requires equal types, methods,
+operator classes, requirements and trust, checks the dimension bounds and that every listed
+function exists, and reports unlisted functions as diagnostics.
+
 ## Language service
 
 `languageService` (from `@uncutsql/postgresql` and `@uncutsql/postgresql/language-service`)

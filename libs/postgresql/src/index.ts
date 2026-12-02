@@ -64,6 +64,24 @@ export type {
 } from "./codecs/create-index.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
+export {
+  accessMethodExtension,
+  extensionByName,
+  extensionCatalog,
+  extensionDefaultOperatorClass,
+  extensionFunctions,
+  extensionOperatorClass,
+  extensionType,
+} from "./model/extensions/catalog.ts";
+export type { Provided } from "./model/extensions/catalog.ts";
+export type {
+  ExtensionEntry,
+  ExtensionFunction,
+  ExtensionOperatorClass,
+  ExtensionType,
+  ExtensionTypeModifier,
+  ExtensionVolatility,
+} from "./model/extensions/entry.ts";
 export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
   AlterTable,

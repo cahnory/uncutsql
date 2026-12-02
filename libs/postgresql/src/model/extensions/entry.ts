@@ -1,0 +1,71 @@
+/** The accepted type modifiers of an extension type: none, or one integer within bounds. */
+export type ExtensionTypeModifier =
+  | "none"
+  | { readonly kind: "positive integer"; readonly max: number; readonly min: number };
+
+export interface ExtensionType {
+  /** Whether PostgreSQL has an array type for it. */
+  readonly arrays: boolean;
+  readonly modifier: ExtensionTypeModifier;
+  readonly name: string;
+}
+
+export type ExtensionVolatility = "immutable" | "stable" | "volatile";
+
+/** One overload of a function callable from SQL. */
+export interface ExtensionFunction {
+  readonly aggregate?: true;
+  /** The input argument types, as `format_type` writes them under `search_path = public`. */
+  readonly arguments: readonly string[];
+  /** How many trailing arguments have a default. */
+  readonly defaults?: number;
+  readonly name: string;
+  /** As `pg_get_function_result` writes it, for example `SETOF record`. */
+  readonly result: string;
+  readonly variadic?: true;
+  readonly volatility: ExtensionVolatility;
+}
+
+export interface ExtensionOperatorClass {
+  /** Whether it is the default class of its method for `input`. */
+  readonly default: boolean;
+  /** `format_type(opcintype)`. */
+  readonly input: string;
+  readonly method: string;
+  readonly name: string;
+}
+
+/** What one declared extension makes available (ADR 0026 Decision 3). */
+export interface ExtensionEntry {
+  /** The index access methods it provides. */
+  readonly accessMethods: readonly string[];
+  readonly functions: readonly ExtensionFunction[];
+  readonly name: string;
+  readonly operatorClasses: readonly ExtensionOperatorClass[];
+  readonly requires: readonly string[];
+  /** Whether a non-superuser with `CREATE` on the database may create it. */
+  readonly trusted: boolean;
+  readonly types: readonly ExtensionType[];
+}
+
+type FunctionFlags = Pick<ExtensionFunction, "aggregate" | "defaults" | "variadic">;
+
+const functionOf =
+  (volatility: ExtensionVolatility) =>
+  (
+    name: string,
+    args: readonly string[],
+    result: string,
+    flags: FunctionFlags = {},
+  ): ExtensionFunction => ({ arguments: args, name, result, volatility, ...flags });
+
+export const immutable = functionOf("immutable");
+export const stable = functionOf("stable");
+export const volatile = functionOf("volatile");
+
+export const operatorClass = (
+  method: string,
+  name: string,
+  input: string,
+  isDefault = false,
+): ExtensionOperatorClass => ({ default: isDefault, input, method, name });
