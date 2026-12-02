@@ -29,7 +29,7 @@ import {
   foreignKeyReferences,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
-import { fromDataType } from "../model/data-type.ts";
+import { dataTypeLabel, fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
@@ -46,7 +46,7 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, lossless } from "./casts.ts";
+import { castable, involvesExtensionType, lossless } from "./casts.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -252,7 +252,10 @@ const sequenceOwnerDiagnostics = (
   for (const table of model.tables) {
     for (const index of table.indexes ?? []) {
       others.set(
-        resolvedTableKey({ name: index.name, schema: schemaOf(table.identity) }),
+        resolvedTableKey({
+          name: index.name,
+          schema: schemaOf(table.identity),
+        }),
         "an index",
       );
     }
@@ -310,7 +313,11 @@ const sequenceChange = (
   const next = resolvedSequence(after);
   const type = before["dataType"] === after["dataType"] ? undefined : String(after["dataType"]);
   if (old === undefined || next === undefined) {
-    return { options: [], start: false, ...(type === undefined ? {} : { type }) };
+    return {
+      options: [],
+      start: false,
+      ...(type === undefined ? {} : { type }),
+    };
   }
   const oldLimits = integerLimits[String(before["dataType"])];
   const newLimits = integerLimits[String(after["dataType"])];
@@ -452,7 +459,10 @@ const resultShape = (fn: DatabaseFunction): SchemaValue => {
   }
   const outputs = argumentsOf(fn)
     .filter((argument) => argument["mode"] === "out" || argument["mode"] === "inout")
-    .map((argument) => ({ name: argument["name"] ?? null, type: argument["type"] ?? null }));
+    .map((argument) => ({
+      name: argument["name"] ?? null,
+      type: argument["type"] ?? null,
+    }));
   return {
     ...(outputs.length >= 2 ? { columns: outputs } : {}),
     setOf: returns["setOf"] === true,
@@ -500,7 +510,9 @@ const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignatur
       const type = fromDataType(entry);
       if (Result.isFailure(type)) {
         return yield* Effect.fail(
-          new EncodeError({ message: `Function ${functionText(fn)}: ${type.failure.message}` }),
+          new EncodeError({
+            message: `Function ${functionText(fn)}: ${type.failure.message}`,
+          }),
         );
       }
       types.push(type.success);
@@ -639,8 +651,7 @@ const constraintColumns = (item: Constraint): readonly string[] =>
     ? expressionColumns(item.properties["expression"])
     : stringList(item.properties["columns"]);
 
-const typeLabel = (type: DataType): string =>
-  `${type.name}${type.modifiers === undefined ? "" : `(${type.modifiers.join(", ")})`}${"[]".repeat(type.dimensions ?? 0)}`;
+const typeLabel = (type: DataType): string => dataTypeLabel(type);
 
 /**
  * The `SET GENERATED` and `SET` sequence options that turn one identity into another, comparing
@@ -652,7 +663,10 @@ const identityChange = (
   after: Constraint,
   beforeType: SchemaValue,
   afterType: SchemaValue,
-): { readonly generation?: Generation; readonly options: readonly SequenceOption[] } => {
+): {
+  readonly generation?: Generation;
+  readonly options: readonly SequenceOption[];
+} => {
   const generation = after.properties["generation"] as Generation;
   const old = identitySequence(before.properties, beforeType);
   const next = identitySequence(after.properties, afterType);
@@ -995,8 +1009,10 @@ export const lowerMigration = (
     const constraintDrops: MigrationOperation[] = [];
     const tableRenameOps: MigrationOperation[] = [];
     const columnRenameOps: MigrationOperation[] = [];
-    const constraintRenames: { readonly key: string; readonly operation: MigrationOperation }[] =
-      [];
+    const constraintRenames: {
+      readonly key: string;
+      readonly operation: MigrationOperation;
+    }[] = [];
     const columnWork: MigrationOperation[] = [];
     /** Phase 6a: `DROP DEFAULT` of defaults reading a removed sequence, and `DROP IDENTITY`. */
     const defaultReleases: MigrationOperation[] = [];
@@ -1121,7 +1137,9 @@ export const lowerMigration = (
           const type = fromDataType(column.dataType);
           if (Result.isFailure(type)) {
             return yield* Effect.fail(
-              new EncodeError({ message: `Column ${column.name}: ${type.failure.message}` }),
+              new EncodeError({
+                message: `Column ${column.name}: ${type.failure.message}`,
+              }),
             );
           }
           generationReleases.push(
@@ -1142,7 +1160,11 @@ export const lowerMigration = (
 
       // Phase 8: the table, then its columns.
       if (oldId.name !== newId.name) {
-        tableRenameOps.push({ _tag: "RenameTable", table: oldId, target: newId.name });
+        tableRenameOps.push({
+          _tag: "RenameTable",
+          table: oldId,
+          target: newId.name,
+        });
         touched.add(newKey);
         viewSeeds.add(oldKey);
       }
@@ -1225,8 +1247,8 @@ export const lowerMigration = (
       const alterationWarnings: MigrationWarning[] = [];
       for (const pair of pairs) {
         const name = pair.after.name;
-        const beforeType = pair.renamed.dataType as DataType;
-        const afterType = pair.after.dataType as DataType;
+        const beforeType = pair.renamed.dataType as unknown as DataType;
+        const afterType = pair.after.dataType as unknown as DataType;
         const typeChanged = !schemaValueEqual(pair.renamed.dataType, pair.after.dataType);
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
@@ -1234,9 +1256,11 @@ export const lowerMigration = (
           const dimensions = [beforeType.dimensions ?? 0, afterType.dimensions ?? 0];
           report(
             "UnsupportedTypeChange",
-            dimensions[0] === dimensions[1]
-              ? `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`
-              : `Column ${name} of ${label(newId)} changes its array dimension count from ${dimensions[0]} to ${dimensions[1]}; add a new column, copy the data outside uncutsql, then remove the old column`,
+            dimensions[0] !== dimensions[1]
+              ? `Column ${name} of ${label(newId)} changes its array dimension count from ${dimensions[0]} to ${dimensions[1]}; add a new column, copy the data outside uncutsql, then remove the old column`
+              : involvesExtensionType(beforeType, afterType)
+                ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
+                : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (typeChanged || collationChanged) {
@@ -1257,7 +1281,9 @@ export const lowerMigration = (
           const type = fromDataType(pair.after.dataType);
           if (Result.isFailure(type)) {
             return yield* Effect.fail(
-              new EncodeError({ message: `Column ${name}: ${type.failure.message}` }),
+              new EncodeError({
+                message: `Column ${name}: ${type.failure.message}`,
+              }),
             );
           }
           const target = collation ?? (collationChanged && !typeChanged ? "default" : undefined);
@@ -1409,7 +1435,11 @@ export const lowerMigration = (
           const derived = notNullName(newId.name, name);
           if (targetNotNull !== undefined && targetNotNull !== derived) {
             target.push(
-              on(newId, { _tag: "RenameConstraint", name: derived, target: targetNotNull }),
+              on(newId, {
+                _tag: "RenameConstraint",
+                name: derived,
+                target: targetNotNull,
+              }),
             );
           }
           if (!releasedNotNulls.has(pair.before.name)) {
@@ -1549,21 +1579,31 @@ export const lowerMigration = (
         if (item.kind !== "NotNull" && current !== target && !droppedNames.has(item.name)) {
           constraintRenames.push({
             key: JSON.stringify([newKey, item.name]),
-            operation: on(newId, { _tag: "RenameConstraint", name: current, target }),
+            operation: on(newId, {
+              _tag: "RenameConstraint",
+              name: current,
+              target,
+            }),
           });
         }
       }
       constraintRenames.push(...notNullRenames);
       for (const item of addedConstraints.filter((entry) => entry.kind !== "ForeignKey")) {
         constraintAdds.push(
-          on(newId, { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) }),
+          on(newId, {
+            _tag: "AddConstraint",
+            constraint: yield* tableConstraintSyntax(item),
+          }),
         );
       }
       for (const item of [...inline, ...addedConstraints].filter(
         (entry) => entry.kind === "ForeignKey",
       )) {
         foreignKeyAdds.push(
-          on(newId, { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) }),
+          on(newId, {
+            _tag: "AddConstraint",
+            constraint: yield* tableConstraintSyntax(item),
+          }),
         );
       }
       for (const [item, entry] of matched) {
@@ -1584,7 +1624,10 @@ export const lowerMigration = (
       const dropIndex = (name: string) => {
         if (!droppedIndexes.has(name)) {
           droppedIndexes.add(name);
-          indexDrops.push({ _tag: "DropIndex", index: { name, schema: oldId.schema } });
+          indexDrops.push({
+            _tag: "DropIndex",
+            index: { name, schema: oldId.schema },
+          });
         }
       };
       for (const change of changes) {
@@ -1710,7 +1753,10 @@ export const lowerMigration = (
         });
         foreignKeyAdds.push({
           _tag: "AlterTable",
-          action: { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) },
+          action: {
+            _tag: "AddConstraint",
+            constraint: yield* tableConstraintSyntax(item),
+          },
           table,
         });
         redropped.add(JSON.stringify([resolvedTableKey(table), current]));
@@ -1897,7 +1943,10 @@ export const lowerMigration = (
     // Phase 2: create namespaces.
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
-        operations.push({ _tag: "CreateSchema", name: procedure.namespace.name });
+        operations.push({
+          _tag: "CreateSchema",
+          name: procedure.namespace.name,
+        });
       }
     }
     // Phase 3: drop affected views.
@@ -2096,7 +2145,10 @@ export const lowerMigration = (
       for (const item of constraints.filter((entry) => entry.kind === "ForeignKey")) {
         operations.push({
           _tag: "AlterTable",
-          action: { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(item) },
+          action: {
+            _tag: "AddConstraint",
+            constraint: yield* tableConstraintSyntax(item),
+          },
           table: qualified(table.identity),
         });
       }
@@ -2111,7 +2163,10 @@ export const lowerMigration = (
           _tag: "AlterSequence",
           action: {
             _tag: "OwnedBy",
-            owner: { column: sequence.owner.column, table: qualified(sequence.owner.table) },
+            owner: {
+              column: sequence.owner.column,
+              table: qualified(sequence.owner.table),
+            },
           },
           sequence: qualified(sequence.identity),
         });
@@ -2126,7 +2181,10 @@ export const lowerMigration = (
           _tag: "AlterSequence",
           action: {
             _tag: "OwnedBy",
-            owner: { column: next.owner.column, table: qualified(next.owner.table) },
+            owner: {
+              column: next.owner.column,
+              table: qualified(next.owner.table),
+            },
           },
           sequence: qualified(next.identity),
         });
@@ -2146,7 +2204,10 @@ export const lowerMigration = (
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
-        operations.push({ _tag: "CreateView", definition: yield* viewSyntax(view, declared) });
+        operations.push({
+          _tag: "CreateView",
+          definition: yield* viewSyntax(view, declared),
+        });
         // ADR 0020 Decision 6: created WITH DATA, so the query runs inside the transaction.
         if (isMaterialized(view)) {
           const previous = viewDrops.includes(key) ? beforeViews.get(key) : undefined;

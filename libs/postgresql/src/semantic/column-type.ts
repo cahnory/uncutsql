@@ -7,8 +7,8 @@ import type {
   SemanticValueDomain,
 } from "@uncutsql/core";
 
-import { fromDataType, toDataType } from "../model/data-type.ts";
-import type { DataType, DataTypeName } from "../model/data-type.ts";
+import { dataTypeLabel, fromDataType, toDataType } from "../model/data-type.ts";
+import type { BuiltinDataType, DataType, DataTypeName } from "../model/data-type.ts";
 
 /** A diagnostic without its subject. The caller attaches the column subject. */
 export type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
@@ -18,7 +18,7 @@ export interface ColumnTypeResolution {
   readonly type: SemanticColumnType;
 }
 
-type DomainOf = (type: DataType) => SemanticValueDomain;
+type DomainOf = (type: BuiltinDataType) => SemanticValueDomain;
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
 const unknown = { status: "unknown" } as const;
@@ -84,7 +84,11 @@ export const columnTypeDomains = {
       ? { kind: "decimal" }
       : {
           kind: "decimal",
-          precision: { digits: modifiers[0] ?? 0, radix: 10, scale: modifiers[1] ?? 0 },
+          precision: {
+            digits: modifiers[0] ?? 0,
+            radix: 10,
+            scale: modifiers[1] ?? 0,
+          },
         },
   real: fixed(real),
   smallint: fixed(smallint),
@@ -96,12 +100,17 @@ export const columnTypeDomains = {
   uuid: fixed(text),
 } satisfies Record<DataTypeName, DomainOf>;
 
-/** `format_type`-style spelling of a model value, such as `integer[]` or `interval(3)`. */
-const formatDataType = (type: DataType): string =>
-  `${type.name}${type.modifiers === undefined ? "" : `(${type.modifiers.join(",")})`}${"[]".repeat(type.dimensions ?? 0)}`;
+/**
+ * `format_type`-style spelling of a model value, such as `integer[]` or `interval(3)`. An
+ * extension type is always qualified (`public.citext`), so the message names it unambiguously.
+ */
+const formatDataType = (type: DataType): string => dataTypeLabel(type, ",");
 
+/** Arrays and extension types (ADR 0026 Decision 4) are opaque. */
 const domainOf = (type: DataType): SemanticValueDomain =>
-  type.dimensions === undefined ? columnTypeDomains[type.name](type) : opaque;
+  type.dimensions === undefined && type.schema === undefined
+    ? columnTypeDomains[type.name](type)
+    : opaque;
 
 /** The canonical model value of a JSON-restored `dataType`, or the reason it is refused. */
 const canonicalDataType = (
@@ -134,7 +143,11 @@ export const resolveColumnType = (dataType: unknown): ColumnTypeResolution => {
           severity: "error",
         },
       ],
-      type: { declared: unknown, enforcement: unknown, possibleValues: unknown },
+      type: {
+        declared: unknown,
+        enforcement: unknown,
+        possibleValues: unknown,
+      },
     };
   }
   const type = model.success;

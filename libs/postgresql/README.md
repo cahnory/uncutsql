@@ -116,14 +116,16 @@ text: it is compared exactly, whitespace and comments included, and UncutSQL nev
 does not know which tables or functions a body uses. Each function is declared once, with a
 signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
 first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
-built-in types below, `void` and `trigger` (`plpgsql` only); PostgreSQL ignores modifiers
-there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
+built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
+PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
 live database against a schema with functions does not yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
-usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
+usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them. The types of a
+declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
+[Extensions](#extensions).
 
 **Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
 triggers, indexes on materialized views, partitioned, inherited,
@@ -178,10 +180,10 @@ CREATE EXTENSION "uuid-ossp";
 DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
 ```
 
-Schema files can declare extensions, and formatting keeps them as written. That is all for now:
-**types, functions, index access methods and operator classes of extensions are not supported
-yet, and migrations refuse any schema with an extension** (`UnsupportedExtension`), managed or
-external.
+Schema files can declare extensions, and formatting keeps them as written. A declared extension
+makes its types usable (see below). **Functions, index access methods and operator classes of
+extensions are not supported yet, and migrations refuse any schema with an extension**
+(`UnsupportedExtension`), managed or external.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
@@ -194,6 +196,43 @@ external.
 - Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
 - `CASCADE` and `FROM old_version` are not supported yet: declare each required extension with its
   own `CREATE EXTENSION`.
+
+**Extension types.** The types of the supported extensions can be used anywhere a type goes:
+columns, arrays (`citext[]`), casts (`'x'::citext`), function arguments and results, and external
+declarations.
+
+```sql
+CREATE EXTENSION citext;
+CREATE EXTENSION vector;
+DECLARE EXTERNAL EXTENSION hstore SCHEMA extensions;
+CREATE TABLE documents (
+  email citext NOT NULL,
+  tags public.citext[],
+  attributes extensions.hstore,
+  embedding vector(1536)
+);
+```
+
+- The extension must be declared before the statement that uses its type, by `CREATE EXTENSION`
+  or `DECLARE EXTERNAL EXTENSION`. Otherwise you get `UndeclaredType`, for example "Type citext is
+  provided by extension citext, which no CREATE EXTENSION or DECLARE EXTERNAL EXTENSION declares".
+- An unqualified type needs its extension in `public`. Otherwise qualify it with the extension's
+  schema: "Type citext: extension citext is in schema extensions; write extensions.citext".
+  `public.citext` and `citext` are the same type. Generated files write the qualifier only
+  outside `public`, as `pg_dump` does.
+- Modifiers follow the extension. `citext` and `hstore` take none ("citext without type
+  modifiers"). `vector`, `halfvec` and `sparsevec` take an optional dimension count ("vector with
+  one positive integer modifier"), up to 16,000 for `vector` and `halfvec`. `vector(1536)` and
+  `vector(768)` are different types.
+- Code generation sees these columns as opaque, with the warning `postgresql.type.opaque` naming
+  the type (`public.citext`). Map them with a per-column override in the mapper profile.
+- Once migrations accept extensions, a dimension change of one type (`vector(1536)` to
+  `vector(768)`) will be a column type change. A change between an extension type and another type,
+  such as `text` to `citext`, will be refused (`UnsupportedTypeChange`): add a new column and copy
+  the data yourself.
+- Reading a live database does not support columns of extension types yet.
+- `tsvector`, other quoted or qualified type names, and the types of other extensions stay
+  rejected.
 
 ### Objects that another tool owns
 

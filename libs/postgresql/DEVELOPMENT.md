@@ -403,8 +403,8 @@ to reject them.
 [ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
 `contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
 (the assembled catalog and its lookups, exported from the package). Lookups search the whole
-catalog, so a caller checks that the owning extension is declared. Only the declarations use the
-catalog so far (names and `requires`).
+catalog, so a caller checks that the owning extension is declared. The declarations use names and
+`requires`, and [extension types](#extension-types) use the types.
 
 Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 
@@ -470,6 +470,46 @@ skipped with "extension vector is not available on this server" unless
 `UNCUTSQL_POSTGRES_URL` points to a server with pgvector. It then requires equal types, methods,
 operator classes, requirements and trust, checks the dimension bounds and that every listed
 function exists, and reports unlisted functions as diagnostics.
+
+### Extension types
+
+ADR 0026 Decision 3 (types) and Decision 4, from PGA-05-5:
+
+- Codec (`codecs/type-name.ts`): a catalog type name, unqualified or after `schema.` (any
+  identifier, quoted included), gives an `ExtensionTypeName` `{ name, schema?, modifiers?,
+  dimensions? }`, with `schema` as written. The catalog's modifier rule is a committed parse error
+  ("citext without type modifiers", "vector with one positive integer modifier"). Encoding writes
+  the name in lower case after its qualifier. Every other qualified or quoted name keeps its
+  rejection. Since the codec is shared, extension types are accepted in columns, casts, typed
+  literals, function arguments and results, external declarations and `AS` of a sequence (the
+  sequence model refuses them).
+- Model (`model/data-type.ts`): `ExtensionDataType` has `schema`, the qualifier or `public`.
+  `toDataType` checks the dimension bounds with pgvector's messages ("dimensions for type vector
+  cannot exceed 16000"). `fromDataType` drops the `public` qualifier, as `format_type` does under
+  the migrations' `search_path`. A function type keeps `schema` and drops modifiers.
+- Resolution (`model/extensions/types.ts`): `toDatabaseSchema` runs `resolveExtensionTypes` on
+  each statement before reading it. Every `type` field of the ASTs is a type name. A failure is
+  `UndeclaredType`, on the statement's object, with the column for table columns and their
+  constraints. The extension must be declared by an earlier statement (otherwise "… which is
+  declared later"). An unqualified type needs its extension in `public`, and a qualifier must be
+  the extension's schema. The pass also drops the `public` qualifier from every type name in the
+  AST, so casts in expressions such as `'x'::public.citext` and `'x'::citext` give one model.
+- Migrations (`migration/casts.ts`): the cast table has no extension casts. `castable` accepts
+  only the same schema and name (a modifier change), and `lossless` is false when the modifier
+  changes. Every other change involving an extension type is `UnsupportedTypeChange` with its own
+  message. Lowering refuses every model with an extension until PGA-05-8 and re-reads both
+  models, so `tests/extension-types.test.ts` checks `castable`, `lossless` and the
+  `ALTER COLUMN TYPE` text directly.
+- Semantics (`semantic/column-type.ts`): extension types and their arrays are `opaque`, with
+  `postgresql.type.opaque` naming the qualified type (`public.citext`). The contract is unchanged.
+- Not yet: driver introspection maps built-in `format_type` names only. The default operator
+  classes of extension types (index terms) are PGA-05-6.
+- Tests: `tests/type-name.test.ts` (codec, modifiers, `fromDataType`) and
+  `tests/extension-types.test.ts` (positions, resolution, written form, canonical form, cast
+  rules, semantics). Native fixtures: `valid-external/extension-types.sql` (public `citext`,
+  `hstore`, `citext[]`, casts and a function) and `extension-types-external.sql` (external
+  `citext` in `extensions`, with a setup). The native `pg_proc` check leaves out extension
+  members. `public.vector(20)` is tested without a server.
 
 ## Language service
 
@@ -599,6 +639,13 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-5 (ADR 0026 Decisions 3 and 4): `TypeName` is `BuiltinTypeName | ExtensionTypeName`
+  and `DataType` is `BuiltinDataType | ExtensionDataType`. Their `name` is a plain string unless
+  narrowed (`isBuiltinTypeName`, `schema === undefined`). Catalog type names parse where
+  "user-defined types are not supported" was reported, and `schema.<catalog type>` parses where
+  "schema-qualified names are not supported" was. Lowering's `UnsupportedTypeChange` has a second
+  message for extension types: "Column c of s.t: changing A to B is not supported, because the
+  casts of extension types are not known yet; …".
 - PGA-05-4 (ADR 0026): `Statement` gains `CreateExtension` and `DeclareExternalExtension`, and
   `PostgresqlStatementMembers` gains `EXTENSION` and `DECLARE_EXTENSION`; exhaustive switches and
   hand-built member records must add them. The list of expected statements in parse errors names

@@ -20,7 +20,13 @@ import {
   schema,
   toDatabaseSchema,
 } from "../src/index.ts";
-import type { DataType, ExtensionEntry, ExtensionVolatility, IndexMethod } from "../src/index.ts";
+import type {
+  DataType,
+  DataTypeName,
+  ExtensionEntry,
+  ExtensionVolatility,
+  IndexMethod,
+} from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
@@ -155,7 +161,10 @@ test("configuration: UNCUTSQL_POSTGRES=off skips with a visible reason", () => {
     reason: offReason,
   });
   assert.equal(
-    resolveServerConfig({ UNCUTSQL_POSTGRES: "off", UNCUTSQL_POSTGRES_URL: "postgres://h/d" }).kind,
+    resolveServerConfig({
+      UNCUTSQL_POSTGRES: "off",
+      UNCUTSQL_POSTGRES_URL: "postgres://h/d",
+    }).kind,
     "off",
   );
   assert.match(offReason, /UNCUTSQL_POSTGRES=off/);
@@ -168,7 +177,10 @@ test("configuration: UNCUTSQL_POSTGRES=off skips with a visible reason", () => {
 
 test("configuration: UNCUTSQL_POSTGRES_URL selects an external server", () => {
   const url = "postgres://user:secret@db.example:5433/admin?sslmode=disable";
-  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES_URL: url }), { kind: "external", url });
+  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES_URL: url }), {
+    kind: "external",
+    url,
+  });
   assert.throws(
     () => resolveServerConfig({ UNCUTSQL_POSTGRES_URL: "mysql://h/d" }),
     /postgres:\/\/ or postgresql:\/\//,
@@ -413,8 +425,11 @@ native("a function's search_path is stored as the model normalizes it", async ()
         )
       ).rows[0]!.names;
     });
-    const written = (model.functions![0]!.definition["configuration"] as { search_path: string[] })
-      .search_path;
+    const written = (
+      model.functions![0]!.definition["configuration"] as {
+        search_path: string[];
+      }
+    ).search_path;
     // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
     const quoted = written.map((name) =>
       /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
@@ -430,7 +445,7 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
     const model = convertModel(source(file));
     assert.ok(model.functions!.length > 0);
     const rows = await server.withDatabase(async (client) => {
-      await client.query(source(file));
+      await client.query(runnable(file));
       return (
         await client.query<{
           body: string;
@@ -443,13 +458,21 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
             format_type(p.prorettype, NULL) AS result,
             ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS u(t, o) ORDER BY o) AS types
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`,
+          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+            AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+              AND d.objid = p.oid AND d.deptype = 'e')`,
         )
       ).rows;
     });
+    // `format_type` qualifies an extension type outside `public` (ADR 0026 Decision 3).
     const typeText = (type: unknown) => {
-      const { dimensions, name } = type as { dimensions?: number; name: string };
-      return dimensions === undefined ? name : `${name}[]`;
+      const { dimensions, name, schema } = type as {
+        dimensions?: number;
+        name: string;
+        schema?: string;
+      };
+      const base = schema === undefined || schema === "public" ? name : `${schema}.${name}`;
+      return dimensions === undefined ? base : `${base}[]`;
     };
     const declared = model.functions!.map((fn) => {
       const returns = fn.definition["returns"] as {
@@ -599,7 +622,12 @@ const constraintRows = (text: string) =>
   server.withDatabase(async (client) => {
     await client.query(text);
     return (
-      await client.query<{ name: string; schema: string; table: string; type: string }>(
+      await client.query<{
+        name: string;
+        schema: string;
+        table: string;
+        type: string;
+      }>(
         `SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type
         FROM pg_constraint con
         JOIN pg_class c ON c.oid = con.conrelid
@@ -678,7 +706,12 @@ native("the built-in operator classes match pg_opclass (ADR 0020 Decision 3)", a
   const rows = await server.withDatabase(
     async (client) =>
       (
-        await client.query<{ default: boolean; input: string; method: IndexMethod; name: string }>(
+        await client.query<{
+          default: boolean;
+          input: string;
+          method: IndexMethod;
+          name: string;
+        }>(
           `SELECT am.amname AS method, c.opcname AS name, format_type(c.opcintype, NULL) AS input,
             c.opcdefault AS "default"
           FROM pg_opclass c JOIN pg_am am ON am.oid = c.opcmethod
@@ -706,8 +739,8 @@ native(
     ];
     const typeOf = (sql: string): DataType =>
       sql.endsWith("[]")
-        ? { dimensions: 1, name: sql.slice(0, -2) as DataType["name"] }
-        : { name: sql as DataType["name"] };
+        ? { dimensions: 1, name: sql.slice(0, -2) as DataTypeName }
+        : { name: sql as DataTypeName };
     await server.withDatabase(async (client) => {
       const definition = async (sql: string): Promise<string | undefined> => {
         await client.query("BEGIN");
@@ -805,7 +838,11 @@ native(
     const rows = await server.withDatabase(
       async (client) =>
         (
-          await client.query<{ context: string; source: string; target: string }>(
+          await client.query<{
+            context: string;
+            source: string;
+            target: string;
+          }>(
             `SELECT format_type(castsource, NULL) AS source, format_type(casttarget, NULL) AS target,
             castcontext AS context
           FROM pg_cast
@@ -884,7 +921,11 @@ const liveExtension = async (
     JOIN pg_extension e ON e.oid = d.refobjid
     WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = '${catalog}'::regclass
       AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`;
-  const [extension] = await rows<{ config: unknown; requires: string[] | null; trusted: boolean }>(
+  const [extension] = await rows<{
+    config: unknown;
+    requires: string[] | null;
+    trusted: boolean;
+  }>(
     `SELECT v.requires::text[] AS requires, v.trusted, e.extconfig AS config FROM pg_extension e
     JOIN pg_available_extensions a ON a.name = e.extname
     JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
@@ -892,7 +933,11 @@ const liveExtension = async (
   );
   // ADR 0026 Decision 5 relies on this: no catalog extension has configuration tables.
   assert.equal(extension!.config, null, `${name}: extconfig`);
-  const types = await rows<{ arrays: boolean; modified: boolean; name: string }>(
+  const types = await rows<{
+    arrays: boolean;
+    modified: boolean;
+    name: string;
+  }>(
     `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified
     FROM pg_type x WHERE ${member("pg_type")}
       AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid)`,
@@ -1028,8 +1073,14 @@ const columnFacts = (text: string) =>
 
 native("an ALWAYS identity rejects an explicit insert and an update", async () => {
   const text = "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY, v text)";
-  assert.deepEqual(columnFacts(text)[0]?.insert.allowed, { status: "known", value: false });
-  assert.deepEqual(columnFacts(text)[0]?.update.allowed, { status: "known", value: false });
+  assert.deepEqual(columnFacts(text)[0]?.insert.allowed, {
+    status: "known",
+    value: false,
+  });
+  assert.deepEqual(columnFacts(text)[0]?.update.allowed, {
+    status: "known",
+    value: false,
+  });
   await server.withDatabase(async (client) => {
     await client.query(text);
     await client.query("INSERT INTO t (v) VALUES ('a')");

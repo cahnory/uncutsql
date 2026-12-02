@@ -100,7 +100,10 @@ export const dollarTagFor = (body: string): string => {
   }
 };
 
-/** The type value of the model: the column `dataType` shape without modifiers. */
+/**
+ * The type value of the model: the column `dataType` shape without modifiers. An extension type
+ * keeps its schema (ADR 0026 Decision 3).
+ */
 const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties => {
   if (specialTypes.includes(type.name)) {
     return { name: type.name };
@@ -113,6 +116,7 @@ const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties 
   // PostgreSQL discards modifiers and array sizes: `varchar(10)[3][]` is `character varying[]`.
   return {
     name: data.success.name,
+    ...(data.success.schema === undefined ? {} : { schema: data.success.schema }),
     ...(data.success.dimensions === undefined ? {} : { dimensions: 1 }),
   };
 };
@@ -224,7 +228,9 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
         break;
       }
       case "SetSearchPath":
-        definition["configuration"] = { search_path: option.values.map((item) => item.value) };
+        definition["configuration"] = {
+          search_path: option.values.map((item) => item.value),
+        };
         break;
       case "As": {
         const value = bodyValue(option.body);
@@ -243,7 +249,13 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
   // `body` is last, after the optional keys.
   return {
     function: {
-      definition: { arguments: arguments_, language, returns, ...definition, body },
+      definition: {
+        arguments: arguments_,
+        language,
+        returns,
+        ...definition,
+        body,
+      },
       identity,
       name: identity.name,
       signature,
@@ -349,11 +361,16 @@ export const functionSyntax = (
         ...(raw["default"] === undefined
           ? {}
           : {
-              default: { expression: raw["default"] as Expression, operator: "DEFAULT" as const },
+              default: {
+                expression: raw["default"] as Expression,
+                operator: "DEFAULT" as const,
+              },
             }),
         ...(raw["mode"] === undefined
           ? {}
-          : { mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const) }),
+          : {
+              mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const),
+            }),
         ...(raw["name"] === undefined ? {} : { name: raw["name"] as string }),
         type: type as TypeName,
       });
@@ -393,14 +410,20 @@ export const functionSyntax = (
       if (volatility !== "immutable" && volatility !== "stable") {
         return yield* refuse(`Function ${label} has an unsupported volatility`);
       }
-      options.push({ _tag: "Volatility", value: volatility === "stable" ? "STABLE" : "IMMUTABLE" });
+      options.push({
+        _tag: "Volatility",
+        value: volatility === "stable" ? "STABLE" : "IMMUTABLE",
+      });
     }
     const parallel = definition["parallel"];
     if (parallel !== undefined) {
       if (parallel !== "safe" && parallel !== "restricted") {
         return yield* refuse(`Function ${label} has an unsupported parallel safety`);
       }
-      options.push({ _tag: "Parallel", value: parallel === "safe" ? "SAFE" : "RESTRICTED" });
+      options.push({
+        _tag: "Parallel",
+        value: parallel === "safe" ? "SAFE" : "RESTRICTED",
+      });
     }
     if (definition["strict"] !== undefined) {
       if (definition["strict"] !== true) {

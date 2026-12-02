@@ -89,7 +89,22 @@ export const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): b
  */
 export const castable = (before: DataType, after: DataType): boolean =>
   (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
-  (before.name === after.name || hasAssignmentCast(before.name, after.name));
+  (sameBase(before, after) ||
+    (before.schema === undefined &&
+      after.schema === undefined &&
+      hasAssignmentCast(before.name, after.name)));
+
+/**
+ * Whether both types have one base type, so only modifiers differ. An extension type is the same
+ * only with the same schema and name: the table above has no extension casts, so a change between
+ * an extension type and another type is refused (ADR 0026 Decision 3).
+ */
+export const sameBase = (before: DataType, after: DataType): boolean =>
+  before.name === after.name && before.schema === after.schema;
+
+/** Whether the change involves an extension type. */
+export const involvesExtensionType = (before: DataType, after: DataType): boolean =>
+  before.schema !== undefined || after.schema !== undefined;
 
 /** Types whose every value the target type holds exactly, by base name. */
 const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
@@ -114,6 +129,13 @@ const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
  * narrowing and gets a `TypeConversion` warning (conservative).
  */
 export const lossless = (before: DataType, after: DataType): boolean => {
+  if (before.schema !== undefined || after.schema !== undefined) {
+    // An extension type's modifier (pgvector's dimension count) rejects values of another one.
+    return (
+      sameBase(before, after) &&
+      JSON.stringify(before.modifiers ?? []) === JSON.stringify(after.modifiers ?? [])
+    );
+  }
   if (before.name === after.name) {
     switch (before.name) {
       case "character varying":

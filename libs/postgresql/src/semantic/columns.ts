@@ -63,6 +63,7 @@ const modelType = (value: unknown, ast: boolean): DataType | undefined => {
 
 const sameType = (left: DataType, right: DataType): boolean =>
   left.name === right.name &&
+  left.schema === right.schema &&
   (left.dimensions ?? 0) === (right.dimensions ?? 0) &&
   JSON.stringify(left.modifiers ?? []) === JSON.stringify(right.modifiers ?? []);
 
@@ -78,7 +79,10 @@ const decimal = (text: unknown): { digits: bigint; scale: number } | undefined =
     return undefined;
   }
   const fraction = match[2] ?? "";
-  return { digits: BigInt(`${match[1]}${fraction}`), scale: fraction.length - exponent };
+  return {
+    digits: BigInt(`${match[1]}${fraction}`),
+    scale: fraction.length - exponent,
+  };
 };
 
 const power = (exponent: number): bigint => 10n ** BigInt(exponent);
@@ -213,7 +217,10 @@ const isUsable = (
   }
 };
 
-type DefaultResolution = { readonly kind: SemanticColumn["default"]; readonly usable: boolean };
+type DefaultResolution = {
+  readonly kind: SemanticColumn["default"];
+  readonly usable: boolean;
+};
 
 const resolveDefault = (
   constraint: Constraint | undefined,
@@ -233,7 +240,10 @@ const resolveDefault = (
   ) {
     return { kind: known("null"), usable: false };
   }
-  return { kind: known("expression"), usable: isUsable(expression, column, domain) };
+  return {
+    kind: known("expression"),
+    usable: isUsable(expression, column, domain),
+  };
 };
 
 const resolveComputed = (constraint: Constraint | undefined): SemanticColumn["computed"] => {
@@ -250,11 +260,19 @@ const resolveComputed = (constraint: Constraint | undefined): SemanticColumn["co
 type WritePolicies = Pick<SemanticColumn, "insert" | "update">;
 
 const rejectedWrites: WritePolicies = {
-  insert: { allowed: known(false), explicitNull: known("rejected"), omission: known("allowed") },
+  insert: {
+    allowed: known(false),
+    explicitNull: known("rejected"),
+    omission: known("allowed"),
+  },
   update: { allowed: known(false), explicitNull: known("rejected") },
 };
 const byDefaultIdentityWrites: WritePolicies = {
-  insert: { allowed: known(true), explicitNull: known("rejected"), omission: known("allowed") },
+  insert: {
+    allowed: known(true),
+    explicitNull: known("rejected"),
+    omission: known("allowed"),
+  },
   update: { allowed: known(true), explicitNull: known("rejected") },
 };
 const unknownWrites: WritePolicies = {

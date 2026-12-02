@@ -8,7 +8,7 @@ import type { SchemaValue } from "@uncutsql/core";
 
 import { typeName, typeNames } from "../src/codecs/type-name.ts";
 import type { TypeName } from "../src/codecs/type-name.ts";
-import { toDataType } from "../src/model/data-type.ts";
+import { fromDataType, toDataType } from "../src/model/data-type.ts";
 import type { DataType } from "../src/model/data-type.ts";
 
 const codec = typeName();
@@ -56,7 +56,12 @@ const failure = (source: string): ParseError => {
   );
   if (Result.isSuccess(result)) {
     // A partial read: the caller's next token fails. Return a synthetic uncommitted error.
-    return new ParseError({ committed: false, expected: ["end"], offset: 0, source });
+    return new ParseError({
+      committed: false,
+      expected: ["end"],
+      offset: 0,
+      source,
+    });
   }
   assert.ok(result.failure instanceof ParseError);
   return result.failure;
@@ -150,7 +155,10 @@ test("model values are schema values", () => {
 
 test("aliases decode to the canonical AST name, and formatting writes it", () => {
   assert.deepEqual(decode("int4"), { name: "integer" });
-  assert.deepEqual(decode("decimal(5, 2)"), { modifiers: [5, 2], name: "numeric" });
+  assert.deepEqual(decode("decimal(5, 2)"), {
+    modifiers: [5, 2],
+    name: "numeric",
+  });
   assert.deepEqual(decode("bpchar(4)"), { modifiers: [4], name: "character" });
   assert.deepEqual(decode("float(10)"), { modifiers: [10], name: "float" });
   assert.equal(encode(decode("int4")), "INTEGER");
@@ -173,7 +181,9 @@ test("decode → encode → decode is stable for every accepted fixture", () => 
 });
 
 test("trivia and comments may separate the words of a type", () => {
-  assert.deepEqual(decode("  double /* x */ precision"), { name: "double precision" });
+  assert.deepEqual(decode("  double /* x */ precision"), {
+    name: "double precision",
+  });
   assert.deepEqual(decode("timestamp -- c\n with\ttime zone"), {
     name: "timestamp with time zone",
   });
@@ -191,7 +201,10 @@ test("numeric and other modifiers are bounded", () => {
   assert.match(modelError("numeric(0)"), /precision/);
   assert.match(modelError("numeric(1001)"), /precision/);
   assert.match(modelError("numeric(10, 1001)"), /scale/);
-  assert.deepEqual(model("numeric(1000, 1000)"), { modifiers: [1000, 1000], name: "numeric" });
+  assert.deepEqual(model("numeric(1000, 1000)"), {
+    modifiers: [1000, 1000],
+    name: "numeric",
+  });
   assert.match(modelError("varchar(0)"), /length/);
   assert.match(modelError("char(10485761)"), /length/);
   assert.match(modelError("timestamp(7)"), /precision/);
@@ -200,8 +213,14 @@ test("numeric and other modifiers are bounded", () => {
 });
 
 test("array sizes stay in the AST but only the count reaches the model", () => {
-  assert.deepEqual(decode("int[2][]"), { dimensions: [{ size: 2 }, {}], name: "integer" });
-  assert.deepEqual(decode("int ARRAY[5]"), { dimensions: [{ size: 5 }], name: "integer" });
+  assert.deepEqual(decode("int[2][]"), {
+    dimensions: [{ size: 2 }, {}],
+    name: "integer",
+  });
+  assert.deepEqual(decode("int ARRAY[5]"), {
+    dimensions: [{ size: 5 }],
+    name: "integer",
+  });
   assert.deepEqual(decode("int ARRAY"), { dimensions: [{}], name: "integer" });
   assert.equal(encode(decode("int ARRAY[5]")), "INTEGER[5]");
   assert.equal(encode(decode("int array")), "INTEGER[]");
@@ -256,7 +275,7 @@ test("serial names are committed errors outside a CREATE TABLE column type", () 
 });
 
 test("user-defined names fail without committing", () => {
-  for (const source of ["mytype", "status_enum", "citext", "int4range", '""', "123", ""]) {
+  for (const source of ["mytype", "status_enum", "int4range", "postgis", '""', "123", ""]) {
     const error = failure(source);
     if (source !== '""') {
       assert.ok(!error.committed, source);
@@ -319,6 +338,149 @@ test("encoding validates the AST", () => {
     { dimensions: [], name: "text" },
     { dimensions: [{ size: -1 }], name: "text" },
     { dimensions: [null], name: "text" },
+  ]) {
+    assert.ok(encodeFails(value), JSON.stringify(value));
+  }
+});
+
+test("catalog extension types parse unqualified and qualified by one schema", () => {
+  assert.deepEqual(decode("citext"), { name: "citext" });
+  assert.deepEqual(decode("CITEXT"), { name: "citext" });
+  assert.deepEqual(decode("public.citext"), {
+    name: "citext",
+    schema: "public",
+  });
+  assert.deepEqual(decode('"Ext".hstore'), { name: "hstore", schema: "Ext" });
+  assert.deepEqual(decode("extensions . citext[]"), {
+    dimensions: [{}],
+    name: "citext",
+    schema: "extensions",
+  });
+  assert.deepEqual(decode("hstore ARRAY"), {
+    dimensions: [{}],
+    name: "hstore",
+  });
+  assert.deepEqual(decode("vector"), { name: "vector" });
+  assert.deepEqual(decode("vector ( 1536 )"), {
+    modifiers: [1536],
+    name: "vector",
+  });
+  assert.deepEqual(decode("public.vector(20)"), {
+    modifiers: [20],
+    name: "vector",
+    schema: "public",
+  });
+  assert.deepEqual(decode("halfvec(3)[]"), {
+    dimensions: [{}],
+    modifiers: [3],
+    name: "halfvec",
+  });
+  assert.deepEqual(decode("sparsevec(5)"), {
+    modifiers: [5],
+    name: "sparsevec",
+  });
+});
+
+test("extension types format in lower case with their qualifier, as a fixed point", () => {
+  for (const [source, text] of [
+    ["CITEXT", "citext"],
+    ["Public.CITEXT", "public.citext"],
+    ['"Ext".hstore[3]', '"Ext".hstore[3]'],
+    ["extensions.citext ARRAY", "extensions.citext[]"],
+    ["public.vector( 20 )", "public.vector(20)"],
+    ["vector(1536)[]", "vector(1536)[]"],
+  ] as const) {
+    const ast = decode(source);
+    assert.equal(encode(ast), text, source);
+    assert.deepEqual(decode(text), ast, source);
+    assert.equal(encode(JSON.parse(JSON.stringify(ast)) as TypeName), text, source);
+  }
+});
+
+test("extension types follow the catalog's modifier rule", () => {
+  for (const [source, expected] of [
+    ["citext(1)", "citext without type modifiers"],
+    ["public.hstore(2)", "hstore without type modifiers"],
+    ["vector()", "vector with one positive integer modifier"],
+    ["vector(0)", "vector with one positive integer modifier"],
+    ["vector(1, 2)", "vector with one positive integer modifier"],
+    ["vector(1.5)", "vector with one positive integer modifier"],
+    ["vector(x)", "vector with one positive integer modifier"],
+    ["vector(3", "vector with one positive integer modifier"],
+    ["vector(3)(4)", "vector with one positive integer modifier"],
+    ["public.halfvec(-1)", "halfvec with one positive integer modifier"],
+  ] as const) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.deepEqual(error.expected, [expected], source);
+  }
+});
+
+test("extension types map to a model value with their schema", () => {
+  assert.deepEqual(model("citext"), { name: "citext", schema: "public" });
+  assert.deepEqual(model("public.citext"), {
+    name: "citext",
+    schema: "public",
+  });
+  assert.deepEqual(model("extensions.citext[][]"), {
+    dimensions: 2,
+    name: "citext",
+    schema: "extensions",
+  });
+  assert.deepEqual(model("vector(1536)"), {
+    modifiers: [1536],
+    name: "vector",
+    schema: "public",
+  });
+  assert.notDeepEqual(model("vector(1536)"), model("vector(768)"));
+  assert.match(modelError("vector(16001)"), /^dimensions for type vector cannot exceed 16000$/);
+  assert.deepEqual(model("vector(16000)"), {
+    modifiers: [16000],
+    name: "vector",
+    schema: "public",
+  });
+});
+
+test("fromDataType qualifies an extension type unless its schema is public", () => {
+  assert.deepEqual(fromDataType({ name: "citext", schema: "public" }).pipe(Result.getOrThrow), {
+    name: "citext",
+  });
+  assert.deepEqual(
+    fromDataType({
+      dimensions: 1,
+      modifiers: [3],
+      name: "vector",
+      schema: "ext",
+    }).pipe(Result.getOrThrow),
+    { dimensions: [{}], modifiers: [3], name: "vector", schema: "ext" },
+  );
+  for (const value of [
+    { name: "citext" },
+    { name: "citext", schema: "" },
+    { name: "citext", schema: 1 },
+    { name: "integer", schema: "public" },
+    { name: "mytype", schema: "public" },
+  ]) {
+    assert.ok(Result.isFailure(fromDataType(value)), JSON.stringify(value));
+  }
+});
+
+test("other qualified, quoted or unknown names stay rejected", () => {
+  for (const source of ["public.mytype", "extensions.int4", '"citext"', "public.tsvector"]) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.match(error.expected.join(), /quoted|schema-qualified/, source);
+  }
+});
+
+test("encoding validates extension type ASTs", () => {
+  for (const value of [
+    { modifiers: [1], name: "citext" },
+    { modifiers: [0], name: "vector" },
+    { modifiers: [1, 2], name: "vector" },
+    { name: "mytype", schema: "public" },
+    { name: "integer", schema: "public" },
+    { name: "citext", schema: "" },
   ]) {
     assert.ok(encodeFails(value), JSON.stringify(value));
   }

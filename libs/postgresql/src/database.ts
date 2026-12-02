@@ -56,11 +56,13 @@ import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
 import {
   extensionModel,
+  extensionPositions,
   extensionProblems,
   extensionStatements,
   orderExtensions,
   requirementProblems,
 } from "./model/extensions/declarations.ts";
+import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -128,7 +130,10 @@ const tableModel = (
   identity: TableIdentity,
   report: (code: string, message: string, column?: string) => void,
   hooks: TableHooks,
-): { readonly serials: readonly SerialColumn[]; readonly table: DatabaseTable } => {
+): {
+  readonly serials: readonly SerialColumn[];
+  readonly table: DatabaseTable;
+} => {
   const serials: SerialColumn[] = [];
   const names = (owner: string, items: readonly string[], column?: string) => {
     for (const name of items) {
@@ -277,7 +282,13 @@ export const toDatabaseSchema = (
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
-      diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
+      diagnostics.push({
+        code,
+        message,
+        side,
+        table,
+        ...(column === undefined ? {} : { column }),
+      });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
       predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
@@ -997,9 +1008,42 @@ export const toDatabaseSchema = (
         );
         return;
       }
-      relations.set(key, { ...table, constraints: [...(table.constraints ?? []), model] });
+      relations.set(key, {
+        ...table,
+        constraints: [...(table.constraints ?? []), model],
+      });
     };
-    for (const statement of statements) {
+    // Extension types resolve against the extensions declared before their statement (ADR 0026
+    // Decision 3); their names take the model form before the statement is read.
+    const declaredExtensions = extensionPositions(statements);
+    const typeScope = {
+      declared: (name: string) => declaredExtensions.has(name),
+      earlier: (name: string) =>
+        [...extensions, ...externalExtensions].find((extension) => extension.name === name),
+    };
+    /** The object a statement's diagnostics are reported on. */
+    const statementIdentity = (statement: Statement): TableIdentity => {
+      switch (statement._tag) {
+        case "AlterTable":
+          return relationIdentity(statement.schema, statement.table);
+        case "CreateIndex":
+          return relationIdentity(
+            relationIdentity(statement.schema, statement.table).schema,
+            statement.name,
+          );
+        case "CreateExtension":
+        case "CreateSchema":
+        case "DeclareExternalExtension":
+          return { name: statement.name };
+        default:
+          return relationIdentity(statement.schema, statement.name);
+      }
+    };
+    for (const written of statements) {
+      const { problems, statement } = resolveExtensionTypes(written, typeScope);
+      for (const problem of problems) {
+        report(statementIdentity(statement), "UndeclaredType", problem.message, problem.column);
+      }
       switch (statement._tag) {
         case "AlterSequence":
           alterSequence(statement);

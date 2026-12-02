@@ -80,7 +80,7 @@ const argumentCount = (call: Record_): number | undefined =>
 
 const typeLabel = (type: unknown): string =>
   isRecord(type) && typeof type["name"] === "string"
-    ? `${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
+    ? `${typeof type["schema"] === "string" ? `${type["schema"]}.` : ""}${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
     : JSON.stringify(type);
 
 const label = (fn: DatabaseFunction): string =>

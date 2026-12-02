@@ -55,7 +55,12 @@ export type {
   MigrationPlan,
   MigrationWarning,
 } from "./migration/plan.ts";
-export type { DataType, DataTypeName } from "./model/data-type.ts";
+export type {
+  BuiltinDataType,
+  DataType,
+  DataTypeName,
+  ExtensionDataType,
+} from "./model/data-type.ts";
 export { functionDependents } from "./model/function-calls.ts";
 export type { FunctionDependent, FunctionDependentKind } from "./model/function-calls.ts";
 export type {
@@ -187,8 +192,11 @@ export type {
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
+export { isBuiltinTypeName } from "./codecs/type-name.ts";
 export type {
   ArrayDimension,
+  BuiltinTypeName,
+  ExtensionTypeName,
   SerialSpelling,
   SerialTypeName,
   TypeName,

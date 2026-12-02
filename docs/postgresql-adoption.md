@@ -682,3 +682,15 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Corpus ([report](postgresql-corpus-report.md)): `CREATE EXTENSION` no longer blocks any schema (before: 8 schemas, 19 occurrences). The one new form is `model: UnknownExtension` (pg_dump, 1 schema, 1 occurrence: `supabase_vault`).
 
 Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.
+
+## PGA-05-5 — Extension types
+
+The catalog's types are accepted in every type position, resolved against the declared extensions and mapped to `opaque`, as [ADR 0026](adr/0026-postgresql-extensions.md) Decision 3 (types) and Decision 4 decide. Details are in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-types). Breaking changes: `TypeName` and `DataType` are now unions.
+
+- Native, PostgreSQL 18.7, with `citext` and `hstore`: the `valid-external/extension-types.sql` fixture (public types, `citext[]`, casts and a function) and `extension-types-external.sql` (an external `citext` in schema `extensions`) are accepted. Each gives equal catalogs as written, formatted and rewritten from its JSON-restored model. Their function signatures and results match `pg_proc`. The full native suite passes, with 1 test skipped (pgvector).
+- Not verified natively: `public.vector(20)` (the server has no pgvector) and every migration that changes an extension-typed column. Lowering refuses models with extensions until PGA-05-8, so only the cast rules and the `ALTER COLUMN TYPE` text are tested.
+- Changes between an extension type and another type are refused with `UnsupportedTypeChange`, because the catalog has no casts. Only a modifier change of one extension type (`vector(1536)` to `vector(768)`) is lowered, with a `TypeConversion` warning.
+- Corpus ([report](postgresql-corpus-report.md)): in pg_dump, `schema-qualified names` went from 3 schemas and 25 occurrences to 2 schemas and 15 occurrences (`public.hstore`, `public.citext`, `public.vector(20)` are read). Rejected statements: feedbin 19 → 17, graphile-starter 214 → 209 and pagila 202 → 201. In pg_dump, `CREATE TABLE` went from 1 schema and 1 occurrence to 2 schemas and 3 occurrences. These tables now get past their `public.citext` columns and stop at `OPERATOR(public.~)` in a CHECK (PGA-08 grammar).
+- Open: driver introspection still maps only built-in `format_type` names, so a live column of an extension type is not represented yet.
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.

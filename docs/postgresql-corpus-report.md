@@ -66,29 +66,29 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `COMMENT ON`                                  | 5       | 64          |
-| 2    | `model: UndeclaredTable`                      | 4       | 222         |
-| 3    | `schema-qualified names`                      | 3       | 25          |
-| 4    | `CREATE TRIGGER`                              | 2       | 31          |
-| 5    | `model: UndeclaredFunction`                   | 2       | 3           |
-| 6    | `INSERT`                                      | 2       | 2           |
-| 7    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 8    | `regconfig`                                   | 1       | 21          |
-| 9    | `operator class public.gin_trgm_ops`          | 1       | 17          |
-| 10   | `CREATE POLICY`                               | 1       | 12          |
-| 11   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 12   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 13   | `CREATE FUNCTION`                             | 1       | 6           |
-| 14   | `inet`                                        | 1       | 6           |
-| 15   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 16   | `CREATE DOMAIN`                               | 1       | 2           |
-| 17   | `CREATE INDEX`                                | 1       | 2           |
-| 18   | `ALTER INDEX`                                 | 1       | 1           |
-| 19   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 20   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 21   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 22   | `CREATE OPERATOR`                             | 1       | 1           |
-| 23   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 24   | `CREATE TABLE`                                | 1       | 1           |
+| 2    | `model: UndeclaredTable`                      | 3       | 191         |
+| 3    | `CREATE TRIGGER`                              | 2       | 31          |
+| 4    | `schema-qualified names`                      | 2       | 15          |
+| 5    | `CREATE TABLE`                                | 2       | 3           |
+| 6    | `model: UndeclaredFunction`                   | 2       | 3           |
+| 7    | `INSERT`                                      | 2       | 2           |
+| 8    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 9    | `regconfig`                                   | 1       | 21          |
+| 10   | `operator class public.gin_trgm_ops`          | 1       | 17          |
+| 11   | `CREATE POLICY`                               | 1       | 12          |
+| 12   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 13   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 14   | `CREATE FUNCTION`                             | 1       | 6           |
+| 15   | `inet`                                        | 1       | 6           |
+| 16   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 17   | `CREATE DOMAIN`                               | 1       | 2           |
+| 18   | `CREATE INDEX`                                | 1       | 2           |
+| 19   | `ALTER INDEX`                                 | 1       | 1           |
+| 20   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 21   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 22   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 23   | `CREATE OPERATOR`                             | 1       | 1           |
+| 24   | `CREATE PUBLICATION`                          | 1       | 1           |
 | 25   | `CREATE TYPE … AS ENUM`                       | 1       | 1           |
 | 26   | `FILTER`                                      | 1       | 1           |
 | 27   | `PARTITION BY`                                | 1       | 1           |
@@ -104,7 +104,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 8       | 538         |
+| 1    | `model: UndeclaredTable`                      | 7       | 507         |
 | 2    | `CREATE TRIGGER`                              | 6       | 78          |
 | 3    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
 | 4    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
@@ -115,10 +115,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 9    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
 | 10   | `quoted type names`                           | 3       | 49          |
 | 11   | `DROP INDEX`                                  | 3       | 31          |
-| 12   | `schema-qualified names`                      | 3       | 25          |
-| 13   | `DROP TABLE`                                  | 3       | 18          |
-| 14   | `WITH`                                        | 3       | 11          |
-| 15   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
+| 12   | `DROP TABLE`                                  | 3       | 18          |
+| 13   | `WITH`                                        | 3       | 11          |
+| 14   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`   | 3       | 7           |
+| 15   | `CREATE TABLE`                                | 3       | 4           |
 | 16   | `user-defined types`                          | 2       | 35          |
 | 17   | `ALTER TABLE … ALTER COLUMN … TYPE`           | 2       | 26          |
 | 18   | `PARTITION BY`                                | 2       | 26          |
@@ -126,13 +126,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 20   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
 | 21   | `CREATE FUNCTION`                             | 2       | 17          |
 | 22   | `ALTER TABLE … RENAME COLUMN`                 | 2       | 16          |
-| 23   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
-| 24   | `DROP TRIGGER`                                | 2       | 6           |
-| 25   | `model: DuplicateFunction`                    | 2       | 3           |
-| 26   | `model: UndeclaredFunction`                   | 2       | 3           |
-| 27   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
-| 28   | `ALTER TYPE`                                  | 2       | 2           |
-| 29   | `CREATE TABLE`                                | 2       | 2           |
+| 23   | `schema-qualified names`                      | 2       | 15          |
+| 24   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
+| 25   | `DROP TRIGGER`                                | 2       | 6           |
+| 26   | `model: DuplicateFunction`                    | 2       | 3           |
+| 27   | `model: UndeclaredFunction`                   | 2       | 3           |
+| 28   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
+| 29   | `ALTER TYPE`                                  | 2       | 2           |
 | 30   | `model: DuplicateConstraintName`              | 2       | 2           |
 | 31   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
 | 32   | `regconfig`                                   | 1       | 21          |
@@ -196,13 +196,13 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 19       | no       | valid on 18.7                                                                                      |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 71       | no       | valid on 18.7                                                                                      |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 115      | no       | valid on 18.7                                                                                      |
-| feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 19       | no       | valid on 18.7                                                                                      |
-| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 214      | no       | valid on 18.7                                                                                      |
+| feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 17       | no       | valid on 18.7                                                                                      |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 209      | no       | valid on 18.7                                                                                      |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 303      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 208      | no       | valid on 18.7                                                                                      |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 57       | no       | valid on 18.7                                                                                      |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 202      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 201      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 41       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 1        | no       | valid on 18.7                                                                                      |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      |
