@@ -156,6 +156,32 @@ node apps/demo/examples/codegen/effect-sql.ts
 The Effect SQL models and Kysely interfaces share the default branded IDs. A second Kysely module uses plain keys. Generation only reads the desired schemas. The separate
 exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
 
+## PostgreSQL `account_plan` enum
+
+[`examples/codegen-postgresql/schema/accounts.uncut.sql`](examples/codegen-postgresql/schema/accounts.uncut.sql)
+declares the plan of an account as an enum:
+
+```sql
+CREATE TYPE account_plan AS ENUM ('free', 'pro');
+
+CREATE TABLE accounts (
+  -- other columns
+  plan account_plan NOT NULL DEFAULT 'free'
+);
+```
+
+- Generated code types `plan` as `"free" | "pro"`, as for the `enum('free', 'pro')`
+  column of the MySQL and DuckDB demos.
+- Add a label in the list, at the position where it should sort. The migration
+  uses `ALTER TYPE … ADD VALUE`.
+- A new label cannot be used in the migration that adds it, for example as the
+  default. Generate and apply the migration that adds it, then make the change
+  that uses it.
+- Labels cannot be removed or reordered. Declare the wanted labels under a new
+  type name and point the columns to it: the migration converts them through
+  `text`, which rewrites the table and fails on rows holding a removed label.
+- `apply` fails if the labels were changed in the database.
+
 ## PostgreSQL `updated_at` trigger
 
 [`examples/codegen-postgresql/schema/tickets.uncut.sql`](examples/codegen-postgresql/schema/tickets.uncut.sql)

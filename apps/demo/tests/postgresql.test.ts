@@ -4,7 +4,7 @@
 // `UNCUTSQL_POSTGRES=off` skips the file with its reason.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -195,6 +195,107 @@ test(
           disabled.stderr,
           /Unsupported live schema object disabled trigger public\.tickets\.tickets_set_updated_at/,
         );
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
+// ADR 0028 Decision 7: the account_plan enum of the codegen demo.
+test(
+  "the demo's account_plan enum grows over two migrations and refuses removal and drift",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      const url = target.url(client.database!);
+      const cwd = project();
+      const ok = (args: string[]) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const insert = (plan: string) =>
+        client.query("INSERT INTO accounts (email, plan) VALUES ($1, $2)", [
+          `${plan}@example.org`,
+          plan,
+        ]);
+      const migrations = () => readdirSync(join(cwd, "migrations")).sort();
+      try {
+        cpSync(
+          fileURLToPath(new URL("../examples/codegen-postgresql/schema", import.meta.url)),
+          join(cwd, "schema"),
+          { recursive: true },
+        );
+        const accounts = join(cwd, "schema", "accounts.uncut.sql");
+        const original = readFileSync(accounts, "utf8");
+        const declare = (labels: readonly string[], fallback: string) => {
+          const changed = original
+            .replace(
+              "ENUM ('free', 'pro')",
+              `ENUM (${labels.map((label) => `'${label}'`).join(", ")})`,
+            )
+            .replace("DEFAULT 'free'", `DEFAULT '${fallback}'`);
+          assert.notEqual(changed, original);
+          writeFileSync(accounts, changed);
+        };
+        const refused = (message: RegExp) => {
+          const before = migrations();
+          const result = run(cwd, ["generate", "schema"]);
+          assert.equal(result.status, 1, result.stdout);
+          assert.match(result.stderr, message);
+          assert.deepEqual(migrations(), before);
+        };
+
+        ok(["generate", "schema"]);
+        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        await insert("pro");
+
+        declare(["free", "pro", "team"], "team");
+        refused(
+          /value 'team' added to public\.account_plan cannot be used in the same migration \(default of public\.accounts\.plan\)/,
+        );
+
+        declare(["trial", "free", "pro", "team"], "free");
+        ok(["generate", "schema"]);
+        const script = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+        assert.equal(script.match(/\bADD VALUE\b/g)?.length, 2, script);
+        assert.doesNotMatch(script, /\bTABLE\b/);
+        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        for (const plan of ["team", "free", "trial"]) {
+          await insert(plan);
+        }
+        const { rows } = await client.query(
+          "SELECT plan::text AS label FROM accounts ORDER BY accounts.plan",
+        );
+        assert.deepEqual(
+          rows.map((row) => row.label),
+          ["trial", "free", "pro", "team"],
+        );
+
+        // The labels are committed, so the default may now use one.
+        declare(["trial", "free", "pro", "team"], "team");
+        ok(["generate", "schema"]);
+        assert.equal(ok(["apply", url]), "Applied 000003.sql.\n");
+        await client.query("INSERT INTO accounts (email) VALUES ('default@example.org')");
+        assert.equal(
+          (await client.query("SELECT plan FROM accounts WHERE email = 'default@example.org'"))
+            .rows[0].plan,
+          "team",
+        );
+
+        declare(["free", "pro", "team"], "team");
+        refused(
+          /cannot remove or reorder the values of public\.account_plan\. Declare the wanted values under a new type name[\s\S]*A later migration can rename the new type back/,
+        );
+
+        declare(["trial", "free", "pro", "team"], "team");
+        assert.equal(ok(["apply", url]), "Database is up to date.\n");
+        await client.query("ALTER TYPE account_plan ADD VALUE 'enterprise'");
+        const drift = run(cwd, ["apply", url]);
+        assert.equal(drift.status, 1);
+        assert.match(drift.stderr, /last applied snapshot: EnumChanged .*"account_plan"/);
       } finally {
         rmSync(cwd, { recursive: true });
       }

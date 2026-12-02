@@ -1080,3 +1080,40 @@ PostgreSQL part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 6: [Postgre
 - The PostgreSQL and MySQL domain comparison is in `apps/demo/tests/enum-domains.test.ts`: dialect packages cannot depend on each other.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-11 — Closure
+
+The PostgreSQL codegen demo gains `account_plan` ([ADR 0028](adr/0028-postgresql-enums.md) Decision 7); `plan` is generated identically for the PostgreSQL, MySQL and DuckDB demos. No PostgreSQL migrations or lock are checked in, so only the generated code changed.
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`):
+
+- The demo schema applies and accepts an account with plan `'pro'`.
+- Adding `'team'` as the new default is refused: "value 'team' added to public.account_plan cannot be used in the same migration (default of public.accounts.plan)".
+- Adding `'trial'` before `'free'` and `'team'` after `'pro'` gives two `ADD VALUE` statements and no table statement. After the apply, `ORDER BY plan` gives `trial, free, pro, team`.
+- `'team'` becomes the default in the next migration. This step keeps `'trial'`: the ADR's step-2 copy, taken literally, would remove it.
+- Removing `'trial'` is refused with the way forward through a new type.
+- A label added by hand makes `apply` fail with `Database schema differs from the last applied snapshot: EnumChanged {"name":"account_plan","schema":"public"}`. The model comparison runs before the fingerprint, so the `enums` entry is not named.
+
+No defect was found in enum support. The CLI prints migration diagnostics without their code (`NewEnumValueUsed`, `UnsupportedEnumValueRemoval`), for every code and dialect, so the native test matches the messages.
+
+The corpus report is regenerated without changes: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+## PGA-04 — Enums (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native demo test (PGA-04-11) passes, and the PostgreSQL and MySQL enums resolve to equal domains (`apps/demo/tests/enum-domains.test.ts`). `@uncutsql/postgresql` 1527 tests passed and 1 skipped, `@uncutsql/postgresql-driver` 271 passed and 2 skipped.
+
+`CREATE TYPE … AS ENUM`, quoted type names and `ALTER TYPE … ADD VALUE` are no longer rejected. Enum-related blockers left in the [corpus](postgresql-corpus-report.md) and open items:
+
+- `model: UndeclaredType` (4 schemas, 31): enums that `dittofeed` creates inside `DO` blocks, and table row types used as types (`graphile-starter`, `hatchet`, `pagila`). Row types have no milestone.
+- `ALTER TYPE … RENAME TO` (`hoppscotch`, 1): a migration history operation; PGA-11 decides how histories are handled.
+- `CREATE TYPE … AS RANGE` (1): PGA-15 candidate. `ALTER TYPE … OWNER TO` (`pagila`, 1) is an environment form.
+- Not supported, no milestone: the other forms rejected by [ADR 0028](adr/0028-postgresql-enums.md) Decision 1, composite, base and shell types (composite types are a PGA-15 candidate), retyping generated columns to or from an enum ([PGA-04-7](#pga-04-7--retyping-through-enums)), and literal union types for enum arrays.
+- Language service: a type used outside its declaring file cannot be navigated to or renamed ([PGA-04-5](#pga-04-5--enum-language-service)): no milestone.
+- Outside PostgreSQL, no milestone: MySQL introspection of `enum` members outside the Basic Multilingual Plane ([PGA-04-9](#pga-04-9--allowed-values-in-the-semantic-contract)), the decisions JSON schema's missing snapshot fields ([PGA-04-2-b](#pga-04-2-b--enum-decisions)) and the missing diagnostic codes in CLI output (PGA-04-11).
+- The extract-parse round trip of enums: PGA-11.
+
+The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone), [PGA-07](#pga-07--triggers-milestone) and [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) milestone records.
+
+Slice records: [PGA-04-1](#pga-04-1--enums-model-adr), [PGA-04-2-a](#pga-04-2-a--core-enums), [PGA-04-2-b](#pga-04-2-b--enum-decisions), [PGA-04-3](#pga-04-3--enum-syntax), [PGA-04-4-a](#pga-04-4-a--enum-model), [PGA-04-4-b](#pga-04-4-b--enum-literals-and-enum_ops), [PGA-04-5](#pga-04-5--enum-language-service), [PGA-04-6-a](#pga-04-6-a--enum-migrations), [PGA-04-6-b](#pga-04-6-b--carried-enum-renames-and-new-values), [PGA-04-7](#pga-04-7--retyping-through-enums), [PGA-04-8](#pga-04-8--enum-introspection-and-drift), [PGA-04-9](#pga-04-9--allowed-values-in-the-semantic-contract), [PGA-04-10](#pga-04-10--enum-semantic-resolution), [PGA-04-11](#pga-04-11--closure).

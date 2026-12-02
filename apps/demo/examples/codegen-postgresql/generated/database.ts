@@ -15,6 +15,7 @@ export interface AccountsTable {
     "display_name": GeneratedAlways<string | null>;
     "email": string;
     "id": GeneratedAlways<AccountsId>;
+    "plan": Generated<"free" | "pro">;
     "public_id": Generated<string>;
 }
 
