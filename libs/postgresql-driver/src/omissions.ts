@@ -1,0 +1,202 @@
+// The omissions of `extract` (ADR 0031 Decisions 2 and 3): the refusals of `inspectForExtract`
+// and the dependents of the units they drop.
+import { Effect } from "effect";
+
+import type { DatabaseSchema, ExtractOmission } from "@uncutsql/core";
+
+import type { PostgresSession } from "./connection.ts";
+import type { PostgresExecutionError } from "./error.ts";
+import { catalogQuery, constraintIndexTable, unitAddress, unmodeledCatalogs } from "./inspect.ts";
+import type { ExtractInspection, ModelUnit, Refusal } from "./inspect.ts";
+
+/** One `pg_depend` row of type `n` or `a`, between the units of its two ends. */
+export interface UnitDependency {
+  readonly dependent: string;
+  readonly referenced: string;
+}
+
+const categoryOrder = { dependent: 2, unmanaged: 1, unsupported: 0 } as const;
+
+const byCodePoint = (left: string, right: string): number => {
+  const a = Array.from(left, (character) => character.codePointAt(0)!);
+  const b = Array.from(right, (character) => character.codePointAt(0)!);
+  const index = a.findIndex((point, position) => point !== b[position]);
+  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
+};
+
+/** By category (unsupported, unmanaged, dependent), then by name in code-point order. */
+export const sortOmissions = (omitted: readonly ExtractOmission[]): readonly ExtractOmission[] =>
+  omitted.toSorted(
+    (left, right) =>
+      categoryOrder[left.category] - categoryOrder[right.category] ||
+      byCodePoint(left.name, right.name) ||
+      byCodePoint(left.kind, right.kind),
+  );
+
+export const omissionOfRefusal = ({ category, kind, name, suffix }: Refusal): ExtractOmission => ({
+  category,
+  kind,
+  name,
+  ...(suffix === undefined ? {} : { detail: suffix }),
+});
+
+/**
+ * The units of `units` that depend on a unit dropped by `refusals`, transitively, each with a
+ * `dependent` omission whose detail names one omitted object it depends on: a nearest one, the
+ * first in omission order.
+ */
+export const dependentUnits = (
+  refusals: readonly Refusal[],
+  units: ReadonlyMap<string, Pick<ModelUnit, "kind" | "name">>,
+  dependencies: readonly UnitDependency[],
+): ReadonlyMap<string, ExtractOmission> => {
+  const dependents = new Map<string, string[]>();
+  for (const { dependent, referenced } of dependencies) {
+    dependents.set(referenced, [...(dependents.get(referenced) ?? []), dependent]);
+  }
+  const label = ({ kind, name }: { readonly kind: string; readonly name: string }) =>
+    `${kind} ${name}`;
+  const inOrder = <A extends { readonly kind: string; readonly name: string }>(
+    items: readonly A[],
+  ) =>
+    items.toSorted(
+      (left, right) => byCodePoint(left.name, right.name) || byCodePoint(left.kind, right.kind),
+    );
+  const dropped = new Set(refusals.flatMap(({ unit }) => (unit === undefined ? [] : [unit])));
+  const found = new Map<string, ExtractOmission>();
+  let level = inOrder(
+    refusals.flatMap(({ kind, name, unit }) => (unit === undefined ? [] : [{ kind, name, unit }])),
+  );
+  while (level.length) {
+    const next: { kind: string; name: string; unit: string }[] = [];
+    for (const omitted of level) {
+      for (const address of dependents.get(omitted.unit) ?? []) {
+        const unit = units.get(address);
+        if (unit === undefined || dropped.has(address)) {
+          continue;
+        }
+        dropped.add(address);
+        const { kind, name } = unit;
+        found.set(address, { category: "dependent", detail: label(omitted), kind, name });
+        next.push({ kind, name, unit: address });
+      }
+    }
+    level = inOrder(next);
+  }
+  return found;
+};
+
+/** `model` without the objects of `omitted`. */
+const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseSchema => {
+  const kept = <A extends object>(items: readonly A[]) =>
+    items.filter((item) => !omitted.has(item));
+  const { enums, extensions, functions, namespaces, sequences, tables, triggers, views } = model;
+  const optional = <K extends string, A extends object>(
+    key: K,
+    items: readonly A[] | undefined,
+  ) => {
+    const remaining = kept(items ?? []);
+    return (remaining.length ? { [key]: remaining } : {}) as { readonly [P in K]?: A[] };
+  };
+  return {
+    ...optional("extensions", extensions),
+    ...optional("enums", enums),
+    ...optional("functions", functions),
+    ...(namespaces === undefined ? {} : { namespaces }),
+    ...optional("sequences", sequences),
+    tables: kept(tables).map((table) => {
+      if (!table.indexes?.some((index) => omitted.has(index))) {
+        return table;
+      }
+      const { indexes, ...rest } = table;
+      const remaining = kept(indexes);
+      return remaining.length ? { ...rest, indexes: remaining } : rest;
+    }),
+    ...optional("views", views),
+    ...optional("triggers", triggers),
+  };
+};
+
+/**
+ * The unit of every catalog row that can be one end of a dependency between units: constraints,
+ * defaults, row types, array types, `_RETURN` rules and the indexes of constraints belong to
+ * their relation or type, and identity sequences to their table. Other rules and policies have no
+ * unit.
+ */
+const dependencyQuery = (): string => {
+  const own = (catalog: string, where = "true") =>
+    `SELECT '${catalog}'::regclass AS classid, o.oid AS objid,
+      ${unitAddress(catalog, "o.oid")} AS unit FROM ${catalog} o WHERE ${where}`;
+  const addresses = [
+    `SELECT 'pg_class'::regclass AS classid, c.oid AS objid, ${unitAddress(
+      "pg_class",
+      `COALESCE(${constraintIndexTable("c")},
+        (SELECT d.refobjid FROM pg_depend d
+          JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+          WHERE c.relkind = 'S' AND d.classid = 'pg_class'::regclass AND d.objid = c.oid
+            AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'i' AND a.attidentity <> ''
+          LIMIT 1),
+        c.oid)`,
+    )} AS unit FROM pg_class c`,
+    `SELECT 'pg_type'::regclass, t.oid, CASE WHEN base.typrelid <> 0
+        THEN ${unitAddress("pg_class", "base.typrelid")}
+        ELSE ${unitAddress("pg_type", "base.oid")} END
+      FROM pg_type t
+      LEFT JOIN pg_type element ON element.oid = t.typelem AND element.typarray = t.oid
+      JOIN pg_type base ON base.oid = COALESCE(element.oid, t.oid)`,
+    `SELECT 'pg_constraint'::regclass, k.oid, CASE WHEN k.conrelid <> 0
+        THEN ${unitAddress("pg_class", "k.conrelid")}
+        ELSE ${unitAddress("pg_type", "k.contypid")} END FROM pg_constraint k`,
+    `SELECT 'pg_attrdef'::regclass, d.oid, ${unitAddress("pg_class", "d.adrelid")}
+      FROM pg_attrdef d`,
+    `SELECT 'pg_rewrite'::regclass, r.oid, ${unitAddress("pg_class", "r.ev_class")}
+      FROM pg_rewrite r WHERE r.rulename = '_RETURN'`,
+    own("pg_trigger"),
+    own("pg_proc"),
+    own("pg_collation"),
+    ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
+  ];
+  return `
+    WITH address AS (${addresses.join("\n    UNION ALL ")})
+    SELECT DISTINCT a.unit AS dependent, b.unit AS referenced
+    FROM pg_depend d
+    JOIN address a ON a.classid = d.classid AND a.objid = d.objid
+    JOIN address b ON b.classid = d.refclassid AND b.objid = d.refobjid
+    WHERE d.deptype IN ('n', 'a') AND a.unit <> b.unit
+    ORDER BY 1, 2`;
+};
+
+export interface ExtractModel {
+  /** The model without the refused units and their dependents. */
+  readonly model: DatabaseSchema;
+  readonly omitted: readonly ExtractOmission[];
+}
+
+/**
+ * Omits the dependents of the units that `inspection` refused, read from `pg_depend`, and returns
+ * every omission in order. Must run in the transaction of the inspection.
+ */
+export const omitDependents = (
+  session: PostgresSession,
+  inspection: ExtractInspection,
+): Effect.Effect<ExtractModel, PostgresExecutionError> =>
+  Effect.map(catalogQuery(session, "dependencies", dependencyQuery()), (rows) => {
+    const dependents = dependentUnits(
+      inspection.refusals,
+      inspection.units,
+      rows.map((row) => ({
+        dependent: String(row["dependent"]),
+        referenced: String(row["referenced"]),
+      })),
+    );
+    const objects = new Set(
+      [...dependents.keys()].map((unit) => inspection.units.get(unit)!.object),
+    );
+    return {
+      model: without(inspection.model, objects),
+      omitted: sortOmissions([
+        ...inspection.refusals.map(omissionOfRefusal),
+        ...dependents.values(),
+      ]),
+    };
+  });

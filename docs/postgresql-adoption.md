@@ -1400,3 +1400,15 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Tested with a fake driver in `libs/cli/tests/extract.test.ts`. PostgreSQL `extract` is PGA-11-6.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-3 — Collecting introspection
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decisions 3 and 4, in `libs/postgresql-driver` ([units and categories](../libs/postgresql-driver/DEVELOPMENT.md#collecting-introspection-adr-0031-decisions-3-and-4)). Not exported through `extract` yet.
+
+- `inspectForExtract` and `omitDependents` are separate, so PGA-11-4 to -6 can add refusals (with a unit address) before dependents are computed.
+- `inspectDatabase` keeps its messages and model; its queries gained columns only.
+- Collecting, the relation checks skip the indexes of constraints, which belong to their table: a partitioned table with a primary key is one omission.
+- Indexes and triggers of an omitted table are listed as dependents, as are the sequences it owns.
+- Native tests (PostgreSQL 18.7, `tests/extract.native.test.ts`): ADR tests 3 (without the view definition), 4, 5 and 8, dropped sequences and functions, and the attribute reads.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

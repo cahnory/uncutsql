@@ -38,6 +38,31 @@ from an empty `public` schema; without history, a `public` schema holding object
 adoption", "Driver does not support compaction" and "Driver does not support schema extraction."
 Existing nonempty databases cannot be brought under uncutsql yet.
 
+## Collecting introspection (ADR 0031 Decisions 3 and 4)
+
+Not exported yet; `extract` will use it.
+
+- `inspectForExtract(session, scope)` (`src/inspect.ts`) runs the queries and checks of
+  `inspectDatabase` in the same order. It records each `Refusal` instead of failing, drops its unit
+  and returns `{ model, refusals, units }`.
+- `omitDependents(session, inspection)` (`src/omissions.ts`) runs in the same transaction. It
+  returns the model without dependents, and every `ExtractOmission`.
+- Units: table, view, materialized view, sequence, function, enum, extension, index, trigger and
+  comment. A refused column, constraint or default drops its table. An invalid index or an
+  unrepresentable comment drops only itself. Units are addressed as `<catalog>:<oid>` (the `unit`
+  column of the queries); the index of a constraint belongs to its table.
+- Categories:
+  - `unsupported`: the refusals, with the message suffix as `detail`; and the attributes only
+    `inspectForExtract` reads, whose object is kept: `storage parameter <name>` (tables,
+    materialized views, indexes, `toast.` ones included), `column statistics target`,
+    `column storage`, `replica identity`, `tablespace <name>` and `clustered index`.
+  - `unmanaged`: `row-level security` (detail `enabled`, `forced` or `enabled, forced`),
+    `policy` and `rule`. The table is kept.
+  - `dependent`: units that depend on a dropped unit through `pg_depend` `n` or `a` rows,
+    transitively. `detail` names one nearest omitted object. Function bodies record no dependency.
+- Order: category as above, then name in code-point order.
+- Roles, grants and ownership are not read.
+
 ## Execution
 
 Each call opens one `pg.Client` (no pool). `apply` and `down` first take the migration lock (see
