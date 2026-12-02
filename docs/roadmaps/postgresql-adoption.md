@@ -121,26 +121,24 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 
 - [x] Support `CREATE TYPE … AS ENUM` and columns, arrays, defaults and casts that use enum types.
   - PGA-04-1: design in [ADR 0028](../adr/0028-postgresql-enums.md), slices PGA-04-2 to PGA-04-11; [record](../postgresql-adoption.md#pga-04-1--enums-model-adr).
-  - PGA-04-2-a: core has the `enums` kind, and every dialect refuses it by name until PostgreSQL writes it; [record](../postgresql-adoption.md#pga-04-2-a--core-enums).
-  - PGA-04-2-b: the decision file asks enum and value rename questions; [record](../postgresql-adoption.md#pga-04-2-b--enum-decisions).
-  - PGA-04-3: the enum statements and user type names parse and format, and the model refuses them; [record](../postgresql-adoption.md#pga-04-3--enum-syntax).
-  - PGA-04-4-a: schema files model enums, external enums and their references; migrations still refuse them; [record](../postgresql-adoption.md#pga-04-4-a--enum-model).
-  - PGA-04-4-b: unknown enum literals are refused and `enum_ops` is accepted on enum columns; [record](../postgresql-adoption.md#pga-04-4-b--enum-literals-and-enum_ops).
-  - PGA-04-5: the language service declares, outlines, references and renames enum types, within one document; [record](../postgresql-adoption.md#pga-04-5--enum-language-service).
+  - PGA-04-2-a: core `enums` kind; [record](../postgresql-adoption.md#pga-04-2-a--core-enums). PGA-04-2-b: enum and value rename decisions; [record](../postgresql-adoption.md#pga-04-2-b--enum-decisions).
+  - PGA-04-3: enum statements and user type names parse and format; [record](../postgresql-adoption.md#pga-04-3--enum-syntax).
+  - PGA-04-4-a: schema files model enums, external enums and references; [record](../postgresql-adoption.md#pga-04-4-a--enum-model). PGA-04-4-b: unknown literals refused, `enum_ops` accepted; [record](../postgresql-adoption.md#pga-04-4-b--enum-literals-and-enum_ops).
+  - PGA-04-5: language service for enum types within one document; [record](../postgresql-adoption.md#pga-04-5--enum-language-service).
 - [x] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
-  - PGA-04-6-a: enum types and labels are migrated, and removal and reordering are refused; renames are not carried into dependents yet; [record](../postgresql-adoption.md#pga-04-6-a--enum-migrations).
-  - PGA-04-7: columns are retyped to, from and between enums, which completes the way forward of a removal; [record](../postgresql-adoption.md#pga-04-7--retyping-through-enums).
-  - PGA-04-8: the PostgreSQL driver introspects enums, reports their drift and checks external enums, so it applies these migrations; [record](../postgresql-adoption.md#pga-04-8--enum-introspection-and-drift).
+  - PGA-04-6-a: enum types and labels migrate; removal and reordering refused; [record](../postgresql-adoption.md#pga-04-6-a--enum-migrations).
+  - PGA-04-7: columns retype to, from and between enums (the removal's way forward); [record](../postgresql-adoption.md#pga-04-7--retyping-through-enums).
+  - PGA-04-8: PostgreSQL driver introspects enums, reports drift, checks externals; [record](../postgresql-adoption.md#pga-04-8--enum-introspection-and-drift).
 - [x] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
-  - PGA-04-6-b: such plans are refused (`NewEnumValueUsed`), and enum and value renames are carried into dependents without rebuilds; [record](../postgresql-adoption.md#pga-04-6-b--carried-enum-renames-and-new-values).
+  - PGA-04-6-b: such plans are refused (`NewEnumValueUsed`); enum and value renames carry into dependents; [record](../postgresql-adoption.md#pga-04-6-b--carried-enum-renames-and-new-values).
 - [x] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.
-  - PGA-04-9: the refinement is in core, MySQL, DuckDB and the TypeScript mapper; PostgreSQL is PGA-04-10; [record](../postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract).
-  - PGA-04-10: PostgreSQL enum columns resolve to their labels and their string defaults are usable; enum arrays stay opaque; [record](../postgresql-adoption.md#pga-04-10--enum-semantic-resolution).
-  - PGA-04-11: `accounts.plan` in the PostgreSQL demo, with a native CLI acceptance test; [record](../postgresql-adoption.md#pga-04-11--closure).
+  - PGA-04-9: refinement in core, MySQL, DuckDB and the TypeScript mapper; [record](../postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract).
+  - PGA-04-10: PostgreSQL enum columns resolve to their labels; enum arrays stay opaque; [record](../postgresql-adoption.md#pga-04-10--enum-semantic-resolution).
+  - PGA-04-11: `accounts.plan` in the PostgreSQL demo with a native CLI acceptance test; [record](../postgresql-adoption.md#pga-04-11--closure).
 
 **Acceptance:** native tests cover adding a value followed by its use. Code generation produces the same literal union for a PostgreSQL enum and an equivalent MySQL `enum`.
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's enum gains labels natively and a later migration uses one; see the [milestone record](../postgresql-adoption.md#pga-04--enums-milestone).
+Closed: corpus acceptance stays 1 of 15; see the [milestone record](../postgresql-adoption.md#pga-04--enums-milestone).
 
 ### PGA-05 — Extensions and extension-provided types
 
