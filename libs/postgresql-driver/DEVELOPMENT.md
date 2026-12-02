@@ -281,6 +281,31 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   (`type s.t`, `column type …`, `function s.f with argument type …`).
 - A first migration on a `public` holding only an enum is refused as a nonempty database.
 
+## Comments (ADR 0029 Decision 4)
+
+- Introspection reads the `pg_description` text of every object it models into `comment`, and
+  view and materialized view column comments into `columnComments`. `pg_shdescription`,
+  extension-owned objects and unmanaged namespaces are not read.
+- `public`'s `standard public schema`, and an extension comment equal to
+  `pg_available_extension_versions.comment` of the installed version, read as no comment
+  (`namespaceComment` and `extensionComment` in `src/inspect.ts`).
+- Comments the model cannot hold are refused as `comment on <kind> <name> cannot be represented:
+  …`: on `NOT NULL` constraints, constraint triggers' `pg_constraint` rows, indexes of primary key
+  and unique constraints and identity sequences.
+- The catalog fingerprint has a `comments` entry, one row per managed comment: `kind` (`schema`,
+  `extension`, `table`, `view`, `materialized view`, `sequence`, `index`, `column`, `constraint`,
+  `trigger`, `function` or `type`), `schema`, `name`, `sub` (column, constraint, trigger or
+  function identity arguments, otherwise null) and `comment`. Default comments have no row, and
+  there are no OIDs. A history row without the entry decodes it as empty.
+- Comments do not make a database without history nonempty. A non-default comment on `public`
+  there is a schema difference.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `comments` entry. A comment set by hand on a database with
+  older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
+- `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:

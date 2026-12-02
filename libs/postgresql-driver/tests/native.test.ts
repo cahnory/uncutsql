@@ -385,14 +385,169 @@ for (const [text, object] of unsupportedCases) {
   });
 }
 
-native("introspection ignores grants and comments", async () => {
+native("introspection ignores grants", async () => {
   const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
   const { model } = await live(`${text};
-    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC;
-    COMMENT ON SCHEMA app IS 'app'; COMMENT ON TABLE app.t IS 'note';
-    COMMENT ON COLUMN app.t.a IS 'key'; COMMENT ON CONSTRAINT t_pkey ON app.t IS 'pk'`);
+    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`);
   assert.deepEqual(model, declared(text));
 });
+
+// ---------------------------------------------------------------------------
+// Comments (ADR 0029 Decision 4).
+
+/** `model` without extension versions, which declared models do not pin. */
+const unversioned = (model: DatabaseSchema): DatabaseSchema =>
+  model.extensions === undefined
+    ? model
+    : { ...model, extensions: model.extensions.map(({ version: _, ...rest }) => rest) };
+
+/** A comment on every target kind (ADR 0029 Decision 1). */
+const commented = `
+CREATE SCHEMA app;
+CREATE EXTENSION citext;
+CREATE TYPE app.mood AS ENUM ('ok');
+CREATE SEQUENCE app.counter;
+CREATE FUNCTION app.f(x integer, y public.citext) RETURNS integer LANGUAGE sql AS 'select 1';
+CREATE FUNCTION app.f(x integer) RETURNS integer LANGUAGE sql AS 'select 1';
+CREATE FUNCTION app.touch() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+CREATE TABLE app.t (
+  id serial,
+  a integer CHECK (a > 0),
+  b integer,
+  PRIMARY KEY (id),
+  UNIQUE (a),
+  FOREIGN KEY (b) REFERENCES app.t (id)
+);
+CREATE INDEX t_b ON app.t (b);
+CREATE VIEW app.v AS SELECT t.a, t.b AS other FROM app.t;
+CREATE MATERIALIZED VIEW app.m AS SELECT t.a FROM app.t;
+CREATE TRIGGER touched BEFORE UPDATE ON app.t FOR EACH ROW EXECUTE FUNCTION app.touch();
+COMMENT ON SCHEMA public IS 'the public schema';
+COMMENT ON SCHEMA app IS 'schema';
+COMMENT ON EXTENSION citext IS 'extension';
+COMMENT ON TYPE app.mood IS 'type';
+COMMENT ON SEQUENCE app.counter IS 'sequence';
+COMMENT ON SEQUENCE app.t_id_seq IS 'serial';
+COMMENT ON FUNCTION app.f(integer, public.citext) IS 'function';
+COMMENT ON TABLE app.t IS 'table';
+COMMENT ON COLUMN app.t.a IS 'column';
+COMMENT ON CONSTRAINT t_pkey ON app.t IS 'primary key';
+COMMENT ON CONSTRAINT t_a_check ON app.t IS 'check';
+COMMENT ON CONSTRAINT t_a_key ON app.t IS 'unique';
+COMMENT ON CONSTRAINT t_b_fkey ON app.t IS 'foreign key';
+COMMENT ON INDEX app.t_b IS 'index';
+COMMENT ON VIEW app.v IS 'view';
+COMMENT ON COLUMN app.v.other IS 'view column';
+COMMENT ON MATERIALIZED VIEW app.m IS 'materialized view';
+COMMENT ON COLUMN app.m.a IS 'materialized column';
+COMMENT ON TRIGGER touched ON app.t IS 'trigger';
+`;
+
+/** Quoted names, and texts with quotes, backslashes, dollars and line breaks. */
+const quotedComments = `
+CREATE SCHEMA "My App";
+CREATE TABLE "My App"."order" ("Group" integer CONSTRAINT "A Check" CHECK ("Group" > 0), b text);
+CREATE INDEX "An Index" ON "My App"."order" ("Group");
+COMMENT ON SCHEMA "My App" IS 'it''s a "schema"';
+COMMENT ON TABLE "My App"."order" IS 'first
+  second */ -- end
+';
+COMMENT ON COLUMN "My App"."order"."Group" IS E'windows\\r\\nline\\ttab \\\\n';
+COMMENT ON COLUMN "My App"."order".b IS ' ';
+COMMENT ON CONSTRAINT "A Check" ON "My App"."order" IS $note$$$ nested $$$note$;
+COMMENT ON INDEX "My App"."An Index" IS 'é 漢 🎉';
+`;
+
+/** The comments PostgreSQL already gives: the model holds none. */
+const defaultComments = `
+CREATE EXTENSION citext;
+COMMENT ON SCHEMA public IS 'standard public schema';
+COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';
+`;
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: the live model of ${name} equals the declared model`, async () => {
+    const { fingerprint, model } = await live(text);
+    assert.deepEqual(unversioned(model), declared(text));
+    assert.deepEqual(JSON.parse(JSON.stringify(fingerprint)), fingerprint);
+    if (name === "defaultComments") {
+      assert.deepEqual(fingerprint.comments, []);
+    }
+  });
+}
+
+native("comments: the fingerprint has one row per comment, by names", async () => {
+  const { fingerprint } = await live(`CREATE SCHEMA app;
+    CREATE FUNCTION app.f(x integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    CREATE TABLE app.t (a integer CONSTRAINT k CHECK (a > 0));
+    COMMENT ON FUNCTION app.f(integer) IS 'function';
+    COMMENT ON COLUMN app.t.a IS 'column';
+    COMMENT ON CONSTRAINT k ON app.t IS 'constraint'`);
+  assert.deepEqual(fingerprint.comments, [
+    { comment: "column", kind: "column", name: "t", schema: "app", sub: "a" },
+    { comment: "constraint", kind: "constraint", name: "t", schema: "app", sub: "k" },
+    { comment: "function", kind: "function", name: "f", schema: "app", sub: "x integer" },
+  ]);
+});
+
+native("comments: missing default comments read as none", async () => {
+  const text = "CREATE EXTENSION citext";
+  const { fingerprint, model } = await live(`${text};
+    COMMENT ON EXTENSION citext IS NULL; COMMENT ON SCHEMA public IS NULL`);
+  assert.deepEqual(unversioned(model), declared(text));
+  assert.deepEqual(fingerprint.comments, []);
+});
+
+native("comments: those of extension-owned and unmanaged objects are not read", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE EXTENSION citext;
+      COMMENT ON TYPE public.citext IS 'member type';
+      COMMENT ON FUNCTION public.citext_cmp(public.citext, public.citext) IS 'member function';
+      CREATE TABLE owned (a integer);
+      ALTER EXTENSION citext ADD TABLE owned;
+      COMMENT ON TABLE owned IS 'member table';
+      COMMENT ON COLUMN owned.a IS 'member column';
+      CREATE SCHEMA auth;
+      CREATE TABLE auth.users (id integer PRIMARY KEY);
+      COMMENT ON SCHEMA auth IS 'external schema';
+      COMMENT ON TABLE auth.users IS 'external table';
+      COMMENT ON COLUMN auth.users.id IS 'external column';
+      COMMENT ON INDEX auth.users_pkey IS 'external index'`);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(unversioned(model), declared("CREATE EXTENSION citext"));
+    assert.deepEqual(fingerprint.comments, []);
+  });
+});
+
+const unrepresentableComments: readonly (readonly [string, string])[] = [
+  [
+    "CREATE TABLE t (a integer NOT NULL); COMMENT ON CONSTRAINT t_a_not_null ON t IS 'x'",
+    "comment on constraint public.t.t_a_not_null cannot be represented: it is a NOT NULL constraint; remove the comment",
+  ],
+  [
+    "CREATE TABLE t (a integer PRIMARY KEY); COMMENT ON INDEX t_pkey IS 'x'",
+    "comment on index public.t_pkey cannot be represented: it is the index of constraint t_pkey; remove the comment, or comment on the constraint",
+  ],
+  [
+    "CREATE TABLE t (a integer UNIQUE); COMMENT ON INDEX t_a_key IS 'x'",
+    "comment on index public.t_a_key cannot be represented: it is the index of constraint t_a_key; remove the comment, or comment on the constraint",
+  ],
+  [
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); COMMENT ON SEQUENCE t_a_seq IS 'x'",
+    "comment on sequence public.t_a_seq cannot be represented: it is the sequence of an identity column; remove it",
+  ],
+  [
+    `${triggerFunction} ${table} CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t
+      FOR EACH ROW EXECUTE FUNCTION f(); COMMENT ON CONSTRAINT x ON t IS 'x'`,
+    "comment on constraint public.t.x cannot be represented: it belongs to a constraint trigger; remove the comment, or comment on the trigger",
+  ],
+];
+
+for (const [text, message] of unrepresentableComments) {
+  native(`introspection refuses a ${message.split(":")[0]}`, async () => {
+    assert.equal(await failure(text), message);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Exclusions: the history table, its constraints and index, and the session's temporary schema.
@@ -1588,6 +1743,57 @@ const fingerprintFailure = async (
   desired: DatabaseSchema,
 ) =>
   (await Effect.runPromise(Effect.flip(applyMigrations(target, files, desired, anyModel)))).message;
+
+// ---------------------------------------------------------------------------
+// Comment drift (ADR 0029 Decision 4).
+
+const commentedSteps = [
+  `CREATE EXTENSION citext; CREATE TABLE t (a integer, b integer);
+    COMMENT ON TABLE t IS 'table'; COMMENT ON COLUMN t.a IS 'column'`,
+];
+
+native("comments: one added, changed or removed by hand is drift", async () => {
+  await server.withDatabase(async (client) => {
+    const { files, models } = migrationFiles(commentedSteps);
+    const desired = models[1]!;
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, desired), { appliedIds: [1], lastAppliedId: 1 });
+    const drift = "Database catalog differs from the last applied migration: comments";
+    for (const [change, undo] of [
+      ["COLUMN t.b IS 'by hand'", "COLUMN t.b IS NULL"],
+      ["TABLE t IS 'changed'", "TABLE t IS 'table'"],
+      ["COLUMN t.a IS NULL", "COLUMN t.a IS 'column'"],
+      ["SCHEMA public IS 'mine'", "SCHEMA public IS 'standard public schema'"],
+      ["EXTENSION citext IS 'mine'", "EXTENSION citext IS NULL"],
+    ]) {
+      await client.query(`COMMENT ON ${change}`);
+      assert.equal(await fingerprintFailure(target, files, desired), drift, change);
+      assert.match(
+        (await applyFailure(target, files, desired)).message,
+        /^Database schema differs \(applied\)/,
+        change,
+      );
+      await client.query(`COMMENT ON ${undo}`);
+      assert.deepEqual(await apply(target, files, desired), { appliedIds: [], lastAppliedId: 1 });
+    }
+  });
+});
+
+native("comments: a history row without the entry reports a comment set by hand", async () => {
+  await server.withDatabase(async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    const desired = models[1]!;
+    const target = await urlOf(client);
+    await apply(target, files, desired);
+    await removeFingerprintEntries(client, ["comments"]);
+    assert.deepEqual(await apply(target, files, desired), { appliedIds: [], lastAppliedId: 1 });
+    await client.query("COMMENT ON TABLE t IS 'by hand'");
+    assert.equal(
+      await fingerprintFailure(target, files, desired),
+      "Database catalog differs from the last applied migration: comments",
+    );
+  });
+});
 
 /**
  * The PGA-05 roadmap acceptance (ADR 0026 Decision 9): generates the migration of `schema`,

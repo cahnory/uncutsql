@@ -61,6 +61,13 @@ test("a history row written before the fingerprint had enums decodes them as emp
   assert.deepEqual(tip.fingerprint, emptyFingerprint);
 });
 
+test("a history row written before the fingerprint had comments decodes them as empty", async () => {
+  const { comments, ...older } = emptyFingerprint;
+  assert.deepEqual(comments, []);
+  const { tip } = await Effect.runPromise(readHistory(history(older), false, false));
+  assert.deepEqual(tip.fingerprint, emptyFingerprint);
+});
+
 test("the fingerprint has the entries of the empty one, with one row per enum", async () => {
   const row = { labels: '["a", "b"]', name: "status", schema: "public" };
   const queries: string[] = [];

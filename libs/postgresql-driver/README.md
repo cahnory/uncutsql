@@ -36,6 +36,13 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   reported. Columns and function signatures may use them, and external enums of other schemas.
   A live database with an enum owned by an extension in a managed schema is refused, with the type
   named. Domains, composite and range types are still refused.
+- **Comments.** Comments on the objects of managed schemas are read and checked for drift: one
+  added, changed or removed outside UncutSQL is reported, including one set before your driver
+  read comments. Declare it with `COMMENT ON` in your schema files or remove it. The default
+  comments of `public` and of extensions count as no comment. A live database is refused, with the
+  object named, for a comment on a `NOT NULL` constraint, a constraint trigger's constraint, the
+  index of a primary key or unique constraint, or an identity column's sequence. Comments on
+  extension-owned objects, unmanaged schemas and external objects are ignored.
 - **Extensions.** Columns, function arguments and results and indexes may use the types, index
   methods and operator classes of the
   [supported extensions](../postgresql/README.md#extensions), wherever they are installed; those

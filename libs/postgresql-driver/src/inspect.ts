@@ -77,6 +77,34 @@ export const identityOwned = (relation: string): string => `EXISTS (
     AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'i' AND owner.attidentity <> '')`;
 
 /**
+ * The `pg_description` text of the row `oid` of the catalog `catalog`, or of its column
+ * `subobject`, or NULL (ADR 0029 Decision 4).
+ */
+export const description = (catalog: string, oid: string, subobject = "0"): string =>
+  `(SELECT note.description FROM pg_description note
+  WHERE note.classoid = '${catalog}'::regclass AND note.objoid = ${oid}
+    AND note.objsubid = ${subobject})`;
+
+/**
+ * The comment of the `pg_namespace` row `namespace`: NULL for a member of an extension and for
+ * the default comment of `public`.
+ */
+export const namespaceComment = (namespace: string): string => `CASE
+  WHEN NOT ${notExtensionOwned("pg_namespace", `${namespace}.oid`)} THEN NULL
+  WHEN ${namespace}.nspname = 'public'
+    THEN NULLIF(${description("pg_namespace", `${namespace}.oid`)}, 'standard public schema')
+  ELSE ${description("pg_namespace", `${namespace}.oid`)} END`;
+
+/**
+ * The comment of the `pg_extension` row `extension`: NULL for the default one of its installed
+ * version.
+ */
+export const extensionComment = (extension: string): string => `NULLIF(
+  ${description("pg_extension", `${extension}.oid`)},
+  (SELECT available.comment FROM pg_available_extension_versions available
+    WHERE available.name = ${extension}.extname AND available.version = ${extension}.extversion))`;
+
+/**
  * The catalogs of namespaced objects the model does not cover (ADR 0024 Decision 4): kind,
  * catalog, namespace column and name column.
  */
@@ -152,7 +180,8 @@ const queries = (scope: readonly string[]) => ({
           AND pg_get_expr(d.adbin, d.adrelid)
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
-      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle
+      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      ${description("pg_class", "c.oid", "a.attnum")} AS comment
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -183,7 +212,8 @@ const queries = (scope: readonly string[]) => ({
       ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, i)
         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
         ORDER BY k.i) AS "referencedColumns",
-      COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct"
+      COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct",
+      ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -200,7 +230,8 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS schema, t.typname AS name,
       ${owningExtension("pg_type", "t.oid", "ex.extname")} AS extension,
       COALESCE(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
-        FILTER (WHERE e.oid IS NOT NULL), ARRAY[]::text[]) AS labels
+        FILTER (WHERE e.oid IS NOT NULL), ARRAY[]::text[]) AS labels,
+      ${description("pg_type", "t.oid")} AS comment
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
     LEFT JOIN pg_enum e ON e.enumtypid = t.oid
@@ -209,7 +240,8 @@ const queries = (scope: readonly string[]) => ({
     ORDER BY n.nspname, t.typname`,
   // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
   extensions: `
-    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
+    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version,
+      ${extensionComment("e")} AS comment
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
     WHERE ${managedNamespace("n", scope)}
@@ -237,7 +269,8 @@ const queries = (scope: readonly string[]) => ({
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
       p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
-      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform
+      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform,
+      ${description("pg_proc", "p.oid")} AS comment
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
@@ -280,7 +313,8 @@ const queries = (scope: readonly string[]) => ({
           ORDER BY k.i)
         FROM generate_series(x.indnkeyatts + 1, x.indnatts) k(i)
         JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k.i - 1])
-        AS include
+        AS include,
+      ${description("pg_class", "i.oid")} AS comment
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -292,7 +326,8 @@ const queries = (scope: readonly string[]) => ({
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
   namespaces: `
-    SELECT n.nspname AS name FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
+    SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
+    FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
     ORDER BY n.nspname`,
   policies: `
     SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
@@ -307,7 +342,8 @@ const queries = (scope: readonly string[]) => ({
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
       EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid OR h.inhparent = c.oid)
         AS inherits,
-      c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence"
+      c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
+      ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
@@ -328,7 +364,7 @@ const queries = (scope: readonly string[]) => ({
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
-      o."column" AS "ownerColumn"
+      o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -358,7 +394,8 @@ const queries = (scope: readonly string[]) => ({
       t.tginitdeferred AS deferred, t.tgenabled AS enabled, t.tgparentid <> 0 AS "onPartition",
       t.tgconstrrelid <> 0 AS "hasFrom", fn.nspname AS "functionSchema",
       f.proname AS "functionName",
-      ${owningExtension("pg_proc", "f.oid", "ex.extname")} AS "functionExtension"
+      ${owningExtension("pg_proc", "f.oid", "ex.extname")} AS "functionExtension",
+      ${description("pg_trigger", "t.oid")} AS comment
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -392,6 +429,45 @@ const queries = (scope: readonly string[]) => ({
     )
     .join("\n    UNION ALL")}
     ORDER BY 1, 3, 4`,
+  // ADR 0029 Decision 4: comments on managed objects that the model cannot hold them for: those
+  // of NOT NULL constraints and constraint triggers, of the indexes of primary key and unique
+  // constraints and of identity sequences.
+  unrepresentedComments: `
+    SELECT 0 AS rank, con.contype::text AS reason, n.nspname AS schema, c.relname AS "table",
+      con.conname AS name
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE con.contype IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")} AND ${description("pg_constraint", "con.oid")} IS NOT NULL
+    UNION ALL
+    SELECT 1, 'index', n.nspname, k.conname, i.relname
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    JOIN pg_constraint k ON k.conindid = x.indexrelid AND k.conrelid = x.indrelid
+      AND k.contype IN ('p', 'u')
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${description("pg_class", "i.oid")} IS NOT NULL
+    UNION ALL
+    SELECT 2, 'sequence', n.nspname, NULL, c.relname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND ${identityOwned("c")}
+      AND ${notExtensionRelation("c")} AND ${description("pg_class", "c.oid")} IS NOT NULL
+    ORDER BY 1, 3, 4, 5`,
+  // The commented columns of views and materialized views; those of tables are read with them.
+  viewColumnComments: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
+      ${description("pg_class", "c.oid", "a.attnum")} AS comment
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('v', 'm')
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+      AND ${description("pg_class", "c.oid", "a.attnum")} IS NOT NULL
+    ORDER BY n.nspname, c.relname, a.attnum`,
 });
 
 type Row = Readonly<Record<string, unknown>>;
@@ -436,21 +512,50 @@ const readRows = (
     return rows as Rows;
   });
 
-/** Unsupported live object: "Unsupported live schema object <kind> <schema.name>". */
-class Unsupported {
-  readonly kind: string;
-  readonly name: string;
-  constructor(kind: string, name: string) {
-    this.kind = kind;
-    this.name = name;
+/** A live database that the model cannot hold, with the message that names the object. */
+class Refusal {
+  readonly message: string;
+  constructor(message: string) {
+    this.message = message;
   }
 }
 
+/** Unsupported live object: "Unsupported live schema object <kind> <schema.name>". */
 const unsupported = (kind: string, ...names: readonly unknown[]): never => {
-  throw new Unsupported(kind, names.map(String).join("."));
+  throw new Refusal(`Unsupported live schema object ${kind} ${names.map(String).join(".")}`);
 };
 
 const text = (value: unknown): string => String(value);
+
+const commentOf = (row: Row): { readonly comment?: string } =>
+  typeof row["comment"] === "string" ? { comment: row["comment"] } : {};
+
+/** `model` with the comment of its row. */
+const withComment =
+  <A extends object>(model: (row: Row) => A) =>
+  (row: Row): A & { readonly comment?: string } => ({ ...model(row), ...commentOf(row) });
+
+/** Refuses a row of `unrepresentedComments`: "comment on <kind> <name> cannot be represented: …". */
+const refuseComment = (row: Row): never => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const reason = text(row["reason"]);
+  const [object, why] =
+    reason === "index"
+      ? [
+          `index ${schema}.${name}`,
+          `it is the index of constraint ${text(row["table"])}; remove the comment, or comment on the constraint`,
+        ]
+      : reason === "sequence"
+        ? [`sequence ${schema}.${name}`, "it is the sequence of an identity column; remove it"]
+        : [
+            `constraint ${schema}.${text(row["table"])}.${name}`,
+            reason === "n"
+              ? "it is a NOT NULL constraint; remove the comment"
+              : "it belongs to a constraint trigger; remove the comment, or comment on the trigger",
+          ];
+  throw new Refusal(`comment on ${object} cannot be represented: ${why}`);
+};
 
 const byCodePoint = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -1163,7 +1268,7 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
     unsupported("row-level security", secured["schema"], secured["name"]);
   }
   // Before types, so that a function using a user type is the object named.
-  const functions = rows.functions.map(functionModel);
+  const functions = rows.functions.map(withComment(functionModel));
   const owned = rows.enums.find((row) => row["extension"] !== null);
   if (owned !== undefined) {
     unsupported(
@@ -1331,18 +1436,22 @@ const buildModel = (rows: Rows): DatabaseSchema => {
   const functions = refuseUnsupported(rows).toSorted((left, right) =>
     byCodePoint(functionKey(left), functionKey(right)),
   );
-  const sequences = rows.sequences.map(sequenceModel);
+  const sequences = rows.sequences.map(withComment(sequenceModel));
   const sequenceKeys = new Set(
     sequences.map((sequence) => sequenceKey(sequence.identity.schema, sequence.name)),
   );
   rows.columns.forEach((row) => checkDefault(row, sequenceKeys));
-  const columns = groupBy(rows.columns, columnModel);
-  const constraints = groupBy(rows.constraints, constraintModel);
-  const indexes = groupBy(rows.indexes, indexModel);
+  const columns = groupBy(rows.columns, withComment(columnModel));
+  const constraints = groupBy(rows.constraints, withComment(constraintModel));
+  const indexes = groupBy(rows.indexes, withComment(indexModel));
   // After the model, so that an index using a user operator class is the object named.
   const [other] = rows.unmodeled;
   if (other !== undefined) {
     unsupported(text(other["kind"]), other["schema"], other["name"]);
+  }
+  const [hidden] = rows.unrepresentedComments;
+  if (hidden !== undefined) {
+    refuseComment(hidden);
   }
   const byIdentity = (left: Row, right: Row) =>
     byCodePoint(text(left["schema"]), text(right["schema"])) ||
@@ -1357,6 +1466,7 @@ const buildModel = (rows: Rows): DatabaseSchema => {
         byCodePoint(left.name, right.name),
       );
       return {
+        ...commentOf(row),
         columns: columns.get(key) ?? [],
         constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
           byCodePoint(text(left.properties["name"]), text(right.properties["name"])),
@@ -1367,28 +1477,39 @@ const buildModel = (rows: Rows): DatabaseSchema => {
         options: {},
       };
     });
+  const viewColumnComments = groupBy(rows.viewColumnComments, (row) => [
+    text(row["name"]),
+    text(row["comment"]),
+  ]);
   const views = relations
     .filter((row) => row["kind"] === "v" || row["kind"] === "m")
-    .map((row): DatabaseView => ({
-      identity: { name: text(row["name"]), schema: text(row["schema"]) },
-      name: text(row["name"]),
-      ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
-      query: null,
-    }));
+    .map((row): DatabaseView => {
+      const columnComments = viewColumnComments.get(tableKey(row, "name"));
+      return {
+        ...commentOf(row),
+        ...(columnComments === undefined
+          ? {}
+          : { columnComments: Object.fromEntries(columnComments) }),
+        identity: { name: text(row["name"]), schema: text(row["schema"]) },
+        name: text(row["name"]),
+        ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
+        query: null,
+      };
+    });
   const namespaces = rows.namespaces
-    .map((row) => text(row["name"]))
-    .toSorted(byCodePoint)
-    .map(namespaceModel);
+    .toSorted((left, right) => byCodePoint(text(left["name"]), text(right["name"])))
+    .map(withComment((row) => namespaceModel(text(row["name"]))));
   sequences.sort(
     (left, right) =>
       byCodePoint(left.identity.schema!, right.identity.schema!) ||
       byCodePoint(left.name, right.name),
   );
   const triggers = rows.triggers
-    .map(triggerModel)
+    .map(withComment(triggerModel))
     .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
   const extensions = rows.extensions
     .map((row) => ({
+      ...commentOf(row),
       name: text(row["name"]),
       schema: text(row["schema"]),
       version: text(row["version"]),
@@ -1397,6 +1518,7 @@ const buildModel = (rows: Rows): DatabaseSchema => {
   const enums = rows.enums
     .toSorted((left, right) => byCodePoint(tableKey(left, "name"), tableKey(right, "name")))
     .map((row): DatabaseEnum => ({
+      ...commentOf(row),
       identity: { name: text(row["name"]), schema: text(row["schema"]) },
       name: text(row["name"]),
       values: strings(row["labels"]),
@@ -1419,11 +1541,11 @@ const buildModel = (rows: Rows): DatabaseSchema => {
  * that exist, their extensions with their versions, enum types, `sql` and `plpgsql` functions,
  * sequences, ordinary tables with their columns, physical constraints and indexes, views and
  * triggers, without the history table, the session's temporary schema and the objects extensions
- * own (an extension-owned enum is refused). Columns and functions may use enums of any namespace,
+ * own (an extension-owned enum is refused), with the comments of those objects (ADR 0029 Decision 4;
+ * default comments read as none, and a comment the model cannot hold is refused). Columns and functions may use enums of any namespace,
  * and with indexes the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
- * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
- * ignored.
+ * "Unsupported live schema object <kind> <schema.name>"; ownership and grants are ignored.
  */
 export const inspectDatabase = (
   session: PostgresSession,
@@ -1432,10 +1554,8 @@ export const inspectDatabase = (
   Effect.flatMap(readRows(session, scope), (rows) =>
     Effect.try({
       catch: (cause) =>
-        cause instanceof Unsupported
-          ? new PostgresExecutionError({
-              message: `Unsupported live schema object ${cause.kind} ${cause.name}`,
-            })
+        cause instanceof Refusal
+          ? new PostgresExecutionError({ message: cause.message })
           : new PostgresExecutionError({
               message: `Cannot read the database catalog: ${describeCause(cause)}`,
             }),

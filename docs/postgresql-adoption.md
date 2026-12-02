@@ -1202,6 +1202,15 @@ Phase 12c writes the after comment of every object the plan drops and creates ([
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-09-7 — Comment introspection and drift
+
+The PostgreSQL driver introspects comments, folds default ones away, refuses those the model cannot hold and fingerprints them in a new `comments` entry ([driver notes and breaking changes](../libs/postgresql-driver/DEVELOPMENT.md#comments-adr-0029-decision-4)).
+
+- Native, PostgreSQL 18.7: the live models of the commented fixtures equal the declared ones; comments added, changed and removed by hand are drift, also against a history row without the entry.
+- Beyond ADR 0029 Decision 4's list, a comment on the `pg_constraint` row of a constraint trigger is refused too, as the dialect rejects that target.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-09-8 — Comments in the semantic contract and generators
 
 Relations and columns of the semantic contract carry `comment`. The mapper copies it to mapped tables and columns unless `comments: false`, and `addJsDocComment` renders it in the Kysely and Effect SQL outputs ([ADR 0029](adr/0029-postgresql-comments.md) Decision 5; [user documentation](codegen.md#documentation-comments), [contract notes](../libs/typescript/DEVELOPMENT.md#mapped-schemas)). No resolver fills the field until PGA-09-9. Output for schemas without comments is unchanged.
