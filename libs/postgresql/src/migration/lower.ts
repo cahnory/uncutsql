@@ -55,7 +55,7 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
-import { commentOperations, constraintSlot } from "./comments.ts";
+import { commentOperations, constraintSlot, indexSlot } from "./comments.ts";
 import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
 import {
   checkName,
@@ -1258,8 +1258,12 @@ export const lowerMigration = (
     const touched = new Set<string>(created);
     /** After key → after names of the columns `ALTER COLUMN TYPE` rewrites. */
     const retyped = new Map<string, Set<string>>();
-    /** Phase 12c: constraints of existing tables that are added, or kept with another comment. */
+    /**
+     * Phase 12c: constraints of existing tables that phase 11 adds, again or not, and those kept
+     * with another comment; indexes of existing tables that phase 12 creates.
+     */
     const createdConstraints = new Set<string>();
+    const createdIndexes = new Set<string>();
     const changedConstraints = new Set<string>();
     /** Non-foreign-key constraints added to existing tables (phase 11, first). */
     const constraintAdds: MigrationOperation[] = [];
@@ -1860,14 +1864,7 @@ export const lowerMigration = (
         ...unmatched,
       ];
       const addedConstraints = desired.filter((item) => !matched.has(item));
-      // A rebuilt CHECK is recreated, not added.
-      const recreatedChecks = [...rebuiltChecks, ...retypedChecks];
-      for (const item of [
-        ...inline,
-        ...addedConstraints.filter(
-          (entry) => !recreatedChecks.some((check) => sameDefinition(check, entry)),
-        ),
-      ]) {
+      for (const item of [...inline, ...addedConstraints]) {
         createdConstraints.add(constraintSlot(newId, nameOf(item)));
       }
       for (const [item, entry] of matched) {
@@ -1979,6 +1976,7 @@ export const lowerMigration = (
         }
         if (change._tag === "IndexAdded" || change._tag === "IndexChanged") {
           const index = change._tag === "IndexAdded" ? change.index : change.after;
+          createdIndexes.add(indexSlot(newId, index.name));
           indexCreates.push({
             _tag: "CreateIndex",
             definition: yield* indexSyntax(index, newId.schema!, newId.name),
@@ -2020,6 +2018,7 @@ export const lowerMigration = (
             ? changed.after
             : (afterTable.indexes ?? []).find((item) => item.name === index.name);
         if (target !== undefined) {
+          createdIndexes.add(indexSlot(newId, target.name));
           indexCreates.push({
             _tag: "CreateIndex",
             definition: yield* indexSyntax(target, newId.schema!, newId.name),
@@ -2102,6 +2101,7 @@ export const lowerMigration = (
           table,
         });
         redropped.add(JSON.stringify([resolvedTableKey(table), current]));
+        createdConstraints.add(constraintSlot(table, String(item.properties["name"])));
       }
     }
     const constraintRenameOps = constraintRenames
@@ -2676,7 +2676,10 @@ export const lowerMigration = (
         before,
         changedConstraints,
         createdConstraints,
+        createdIndexes,
         procedures,
+        recreatedFunctions,
+        writtenTriggers: triggerCreates,
         writtenViews: viewCreates,
       }),
     );

@@ -1,5 +1,5 @@
 // Phase 12c of ADR 0029 Decision 3: the `COMMENT ON` statements of a migration.
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseFunction,
@@ -25,15 +25,25 @@ const slot = (...parts: readonly string[]): string => JSON.stringify(parts);
 export const constraintSlot = (table: TableIdentity, name: string): string =>
   slot("constraint", resolvedTableKey(table), name);
 
+/** The slot of an index, by its table and name. */
+export const indexSlot = (table: TableIdentity, name: string): string =>
+  slot("index", resolvedTableKey(table), name);
+
 export interface CommentPhase {
   readonly after: DatabaseSchema;
   /** The before model, with the enum renames of the migration applied. */
   readonly before: DatabaseSchema;
   /** Slots of the constraints that continue a before constraint with another comment. */
   readonly changedConstraints: ReadonlySet<string>;
-  /** Slots of the constraints that the migration adds. */
+  /** Slots of the constraints that the migration adds, including those it dropped before. */
   readonly createdConstraints: ReadonlySet<string>;
+  /** Slots of the indexes of existing tables that phase 12 creates, again or not. */
+  readonly createdIndexes: ReadonlySet<string>;
   readonly procedures: readonly MigrationProcedure[];
+  /** Keys of the functions that are dropped and created. */
+  readonly recreatedFunctions: ReadonlySet<string>;
+  /** `triggerKey`s of the triggers that phase 12a creates. */
+  readonly writtenTriggers: ReadonlySet<string>;
   /** Keys of the views that phase 12 creates. */
   readonly writtenViews: ReadonlySet<string>;
 }
@@ -41,7 +51,7 @@ export interface CommentPhase {
 /** The slots of the objects the procedures create, and of those whose comment they set. */
 const commentSlots = (phase: CommentPhase) => {
   const { after, before } = phase;
-  const created = new Set(phase.createdConstraints);
+  const created = new Set([...phase.createdConstraints, ...phase.createdIndexes]);
   const changed = new Set(phase.changedConstraints);
   const tables = new Map(after.tables.map((table) => [resolvedTableKey(table.identity), table]));
   const setSlot = (target: ModelTarget): string | undefined => {
@@ -104,11 +114,6 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateFunction":
         created.add(slot("function", functionKey(procedure.function)));
         break;
-      case "CreateTrigger":
-        created.add(
-          slot("trigger", resolvedTableKey(procedure.trigger.target), procedure.trigger.name),
-        );
-        break;
       case "CreateTable": {
         const table = procedure.table;
         const key = resolvedTableKey(table.identity);
@@ -120,15 +125,7 @@ const commentSlots = (phase: CommentPhase) => {
           created.add(constraintSlot(table.identity, name));
         }
         for (const index of table.indexes ?? []) {
-          created.add(slot("index", key, index.name));
-        }
-        break;
-      }
-      case "CreateView": {
-        const key = resolvedTableKey(procedure.view.identity);
-        created.add(slot("view", key));
-        for (const column of Object.keys(procedure.view.columnComments ?? {})) {
-          created.add(slot("viewColumn", key, column));
+          created.add(indexSlot(table.identity, index.name));
         }
         break;
       }
@@ -138,8 +135,6 @@ const commentSlots = (phase: CommentPhase) => {
         for (const change of procedure.changes) {
           if (change._tag === "ColumnAdded") {
             created.add(slot("column", key, change.column.name));
-          } else if (change._tag === "IndexAdded") {
-            created.add(slot("index", key, change.index.name));
           }
         }
         break;
@@ -150,6 +145,24 @@ const commentSlots = (phase: CommentPhase) => {
           changed.add(found);
         }
         break;
+      }
+    }
+  }
+  // Recreated objects: PostgreSQL dropped their comments with them.
+  for (const key of phase.recreatedFunctions) {
+    created.add(slot("function", key));
+  }
+  for (const trigger of after.triggers ?? []) {
+    if (phase.writtenTriggers.has(triggerKey(trigger))) {
+      created.add(slot("trigger", resolvedTableKey(trigger.target), trigger.name));
+    }
+  }
+  for (const view of after.views ?? []) {
+    const key = resolvedTableKey(view.identity);
+    if (phase.writtenViews.has(key)) {
+      created.add(slot("view", key));
+      for (const column of Object.keys(view.columnComments ?? {})) {
+        created.add(slot("viewColumn", key, column));
       }
     }
   }
@@ -169,15 +182,20 @@ const functionTarget = (fn: DatabaseFunction): CommentTarget =>
   functionComments({ ...fn, comment: "x" })[0]!.target;
 
 /**
- * Phase 12c: at most one `COMMENT ON` per object, in model order. A created object gets its
- * comment; a changed one gets its new text, its default comment, or `IS NULL`.
+ * Phase 12c: at most one `COMMENT ON` per object, in model order. A created or recreated object
+ * gets its comment; a changed kept one gets its new text, its default comment, or `IS NULL`.
  */
 export const commentOperations = (phase: CommentPhase): readonly MigrationOperation[] => {
   const { after, before } = phase;
   const { changed, created } = commentSlots(phase);
   const operations: MigrationOperation[] = [];
   const write = (at: string, comment: string | undefined, target: () => CommentTarget) => {
-    if (changed.has(at) || (created.has(at) && comment !== undefined)) {
+    // A new object has no comment to remove.
+    if (
+      comment === undefined
+        ? changed.has(at) && !created.has(at)
+        : changed.has(at) || created.has(at)
+    ) {
       operations.push({
         _tag: "CommentOn",
         target: target(),
@@ -254,7 +272,7 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       }
     }
     for (const index of table.indexes ?? []) {
-      write(slot("index", key, index.name), index.comment, () => ({
+      write(indexSlot(table.identity, index.name), index.comment, () => ({
         kind: "INDEX",
         name: index.name,
         schema,

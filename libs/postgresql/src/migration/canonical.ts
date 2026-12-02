@@ -367,7 +367,7 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
       );
     }
   }
-  return { kind: item.kind, properties };
+  return { ...item, properties };
 };
 
 const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({

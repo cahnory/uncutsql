@@ -257,6 +257,199 @@ test("a function comment changes across an enum rename", () => {
   assert.deepEqual(comments(lines), ["COMMENT ON FUNCTION public.f(public.n) IS 'new';"]);
 });
 
+/** A retype of `u.id`, with every kind of object on or over the rewritten tables. */
+const retyped = (type: string) => `
+CREATE TABLE u (id ${type} PRIMARY KEY CHECK (id > 0));
+CREATE TABLE t (u ${type} REFERENCES u);
+CREATE INDEX i ON u (id);
+CREATE VIEW v AS SELECT u.id FROM u;
+CREATE MATERIALIZED VIEW m AS SELECT v.id FROM v;
+CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+CREATE TRIGGER r BEFORE UPDATE OF id ON u FOR EACH ROW EXECUTE FUNCTION g();
+COMMENT ON COLUMN u.id IS 'id';
+COMMENT ON CONSTRAINT u_pkey ON u IS 'key';
+COMMENT ON CONSTRAINT u_id_check ON u IS 'check';
+COMMENT ON CONSTRAINT t_u_fkey ON t IS 'fk';
+COMMENT ON INDEX i IS 'i';
+COMMENT ON VIEW v IS 'v';
+COMMENT ON COLUMN v.id IS 'v id';
+COMMENT ON MATERIALIZED VIEW m IS 'm';
+COMMENT ON COLUMN m.id IS 'm id';
+COMMENT ON TRIGGER r ON u IS 'r';`;
+
+test("a retype restores the dropped foreign key, views and trigger, and nothing kept", () => {
+  const up = upOf(retyped("integer"), retyped("bigint"));
+  const expected = [
+    "COMMENT ON CONSTRAINT t_u_fkey ON public.t IS 'fk';",
+    "COMMENT ON VIEW public.v IS 'v';",
+    "COMMENT ON COLUMN public.v.id IS 'v id';",
+    "COMMENT ON MATERIALIZED VIEW public.m IS 'm';",
+    "COMMENT ON COLUMN public.m.id IS 'm id';",
+    "COMMENT ON TRIGGER r ON public.u IS 'r';",
+  ];
+  assert.ok(up.some((line) => line.includes("ALTER COLUMN id TYPE")));
+  assert.deepEqual(comments(up), expected);
+});
+
+test("changed constraints, indexes and triggers are recreated with their comments", () => {
+  const document = (value: number, timing: string) => `
+  CREATE TABLE t (a integer, CONSTRAINT k CHECK (a > ${value}));
+  CREATE INDEX i ON t (a) WHERE a > ${value};
+  CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+  CREATE TRIGGER r ${timing} UPDATE ON t FOR EACH ROW EXECUTE FUNCTION g();
+  COMMENT ON CONSTRAINT k ON t IS 'k'; COMMENT ON INDEX i IS 'i'; COMMENT ON TRIGGER r ON t IS 'r';`;
+  const { down, up } = migrations(document(0, "BEFORE"), document(1, "AFTER"));
+  const expected = [
+    "COMMENT ON CONSTRAINT k ON public.t IS 'k';",
+    "COMMENT ON INDEX public.i IS 'i';",
+    "COMMENT ON TRIGGER r ON public.t IS 'r';",
+  ];
+  assert.deepEqual(comments(up), expected);
+  assert.deepEqual(comments(down), expected);
+});
+
+test("a recreated function and its rebuilt dependents get their comments back", () => {
+  const document = (type: string) => `
+  CREATE FUNCTION f(x integer) RETURNS ${type} LANGUAGE sql IMMUTABLE AS 'select 1';
+  CREATE TABLE t (a integer, CONSTRAINT k CHECK (f(a) > 0));
+  CREATE INDEX i ON t (f(a));
+  CREATE VIEW v AS SELECT f(t.a) AS b FROM t;
+  COMMENT ON FUNCTION f(integer) IS 'f'; COMMENT ON CONSTRAINT k ON t IS 'k';
+  COMMENT ON INDEX i IS 'i'; COMMENT ON COLUMN v.b IS 'b';`;
+  const { down, up } = migrations(document("integer"), document("bigint"));
+  const expected = [
+    "COMMENT ON FUNCTION public.f(INTEGER) IS 'f';",
+    "COMMENT ON CONSTRAINT k ON public.t IS 'k';",
+    "COMMENT ON INDEX public.i IS 'i';",
+    "COMMENT ON COLUMN public.v.b IS 'b';",
+  ];
+  assert.ok(up.some((line) => line.startsWith("DROP FUNCTION")));
+  assert.deepEqual(comments(up), expected);
+  assert.deepEqual(comments(down), expected);
+});
+
+test("a trigger dropped for its recreated function gets its comment back", () => {
+  const document = (type: string) => `
+  CREATE TABLE t (a integer);
+  CREATE FUNCTION f(x integer) RETURNS ${type} LANGUAGE sql AS 'select 1';
+  CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+  CREATE TRIGGER r BEFORE UPDATE ON t FOR EACH ROW WHEN (f(new.a) > 0) EXECUTE FUNCTION g();
+  COMMENT ON TRIGGER r ON t IS 'r';`;
+  const lines = upOf(document("integer"), document("bigint"));
+  assert.ok(lines.some((line) => line.startsWith("DROP TRIGGER")));
+  assert.deepEqual(comments(lines), ["COMMENT ON TRIGGER r ON public.t IS 'r';"]);
+});
+
+test("a CHECK, index and column over a retyped enum: only the dropped objects are commented", () => {
+  const document = (type: string) => `
+  CREATE TYPE e AS ENUM ('a'); CREATE TYPE n AS ENUM ('a');
+  CREATE TABLE t (c ${type}, CONSTRAINT k CHECK (c <> 'a'));
+  CREATE INDEX i ON t (c) WHERE c <> 'a';
+  COMMENT ON COLUMN t.c IS 'c'; COMMENT ON CONSTRAINT k ON t IS 'k'; COMMENT ON INDEX i IS 'i';`;
+  assert.deepEqual(comments(upOf(document("e"), document("n"))), [
+    "COMMENT ON CONSTRAINT k ON public.t IS 'k';",
+    "COMMENT ON INDEX public.i IS 'i';",
+  ]);
+});
+
+test("a sequence moved to another schema is created with its comment", () => {
+  const document = (schema: string) =>
+    `CREATE SCHEMA app; CREATE SEQUENCE ${schema}.s; COMMENT ON SEQUENCE ${schema}.s IS 's';`;
+  const { down, up } = migrations(document("public"), document("app"));
+  assert.deepEqual(comments(up), ["COMMENT ON SEQUENCE app.s IS 's';"]);
+  assert.deepEqual(comments(down), ["COMMENT ON SEQUENCE public.s IS 's';"]);
+});
+
+test("paths that keep an object's identity write no comment", () => {
+  const document = (table: string, column: string, body: string, labels: string) => `
+  CREATE TYPE e AS ENUM (${labels});
+  CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS '${body}';
+  CREATE SEQUENCE s;
+  CREATE TABLE ${table} (${column} integer, CONSTRAINT k UNIQUE (${column}));
+  CREATE INDEX i ON ${table} (${column});
+  COMMENT ON TYPE e IS 'e'; COMMENT ON FUNCTION f() IS 'f'; COMMENT ON SEQUENCE s IS 's';
+  COMMENT ON TABLE ${table} IS 't'; COMMENT ON COLUMN ${table}.${column} IS 'c';
+  COMMENT ON CONSTRAINT k ON ${table} IS 'k'; COMMENT ON INDEX i IS 'i';`;
+  const before = document("t", "a", "select 1", "'a'");
+  const column = upOf(before, document("t", "b", "select 2", "'a', 'b'"), {
+    "public.t.a": { action: "rename", target: "b" },
+  });
+  for (const start of ["CREATE OR REPLACE FUNCTION", "ALTER TYPE", "ALTER TABLE"]) {
+    assert.ok(
+      column.some((line) => line.startsWith(start)),
+      start,
+    );
+  }
+  assert.deepEqual(comments(column), []);
+  const table = upOf(before, document("u", "a", "select 1", "'a'"), {
+    "public.t": { action: "rename", target: "u" },
+  });
+  assert.ok(table.some((line) => line.includes("RENAME TO u")));
+  assert.deepEqual(comments(table), []);
+});
+
+test("type and value renames keep every comment", () => {
+  const document = (type: string, label: string) => `
+  CREATE TYPE ${type} AS ENUM ('${label}');
+  CREATE FUNCTION f(x ${type}) RETURNS integer LANGUAGE sql AS 'select 1';
+  CREATE TABLE t (c ${type}, CONSTRAINT k UNIQUE (c));
+  COMMENT ON TYPE ${type} IS 'e';
+  COMMENT ON FUNCTION f(${type}) IS 'f'; COMMENT ON CONSTRAINT k ON t IS 'k';`;
+  const lines = upOf(document("e", "a"), document("n", "b"), {
+    "public.e": { action: "rename", target: "n" },
+    "public.e.a": { action: "rename", target: "b" },
+  });
+  assert.ok(lines.some((line) => line.includes("RENAME VALUE")));
+  assert.deepEqual(comments(lines), []);
+});
+
+test("an owned sequence renamed with its table keeps its comment", () => {
+  const document = (name: string) =>
+    `CREATE TABLE ${name} (id serial); COMMENT ON SEQUENCE ${name}_id_seq IS 's';`;
+  const lines = upOf(document("t"), document("u"), {
+    "public.t": { action: "rename", target: "u" },
+  });
+  assert.ok(lines.some((line) => line.startsWith("ALTER SEQUENCE")));
+  assert.deepEqual(comments(lines), []);
+});
+
+test("a retyped column, its index and its constraints keep their comments", () => {
+  const document = (type: string) => `
+  CREATE TABLE t (a ${type} CHECK (a > 0), CONSTRAINT k UNIQUE (a));
+  CREATE INDEX i ON t (a);
+  COMMENT ON COLUMN t.a IS 'a'; COMMENT ON CONSTRAINT k ON t IS 'k';
+  COMMENT ON CONSTRAINT t_a_check ON t IS 'check'; COMMENT ON INDEX i IS 'i';`;
+  const lines = upOf(document("integer"), document("bigint"));
+  assert.ok(lines.some((line) => line.includes("ALTER COLUMN a TYPE")));
+  assert.deepEqual(comments(lines), []);
+});
+
+test("a changed comment on a recreated object is one statement; a removed one writes none", () => {
+  const document = (value: number, comment: (name: string) => string) => `
+  CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+  CREATE TABLE t (a integer, CONSTRAINT k CHECK (a > ${value}));
+  CREATE INDEX i ON t (a) WHERE a > ${value};
+  CREATE VIEW v AS SELECT t.a FROM t WHERE t.a > ${value};
+  CREATE TRIGGER r BEFORE UPDATE ON t FOR EACH ROW WHEN (new.a > ${value}) EXECUTE FUNCTION g();
+  ${["CONSTRAINT k ON t", "INDEX i", "VIEW v", "COLUMN v.a", "TRIGGER r ON t"]
+    .map(comment)
+    .join("\n")}`;
+  const commentedAs = (text: string) => (target: string) => `COMMENT ON ${target} IS '${text}';`;
+  const changed = upOf(document(0, commentedAs("old")), document(1, commentedAs("new")));
+  assert.deepEqual(comments(changed), [
+    "COMMENT ON CONSTRAINT k ON public.t IS 'new';",
+    "COMMENT ON INDEX public.i IS 'new';",
+    "COMMENT ON VIEW public.v IS 'new';",
+    "COMMENT ON COLUMN public.v.a IS 'new';",
+    "COMMENT ON TRIGGER r ON public.t IS 'new';",
+  ]);
+  const removal = upOf(
+    document(0, commentedAs("old")),
+    document(1, () => ""),
+  );
+  assert.deepEqual(comments(removal), []);
+});
+
 test("a recreated view whose commented column is gone writes no IS NULL for it", () => {
   const document = (column: string, rest: string) =>
     `CREATE TABLE t (a integer, b integer); CREATE VIEW v AS SELECT t.${column} FROM t; ${rest}`;

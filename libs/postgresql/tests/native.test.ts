@@ -1463,6 +1463,57 @@ for (const [title, beforeComments, afterComments, statement] of [
   });
 }
 
+// ADR 0029 Decision 3, item 2: recreated objects get their comments back, kept ones keep them.
+const rebuilt = (type: string, value: number, timing: string) => `
+CREATE TABLE t (a ${type}, b integer, CONSTRAINT k CHECK (b > ${value}));
+CREATE INDEX i ON t (b) WHERE b > ${value};
+CREATE VIEW v AS SELECT t.a FROM t;
+CREATE FUNCTION f(x integer) RETURNS ${type} LANGUAGE sql AS 'select 1';
+CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+CREATE TRIGGER r ${timing} UPDATE ON t FOR EACH ROW EXECUTE FUNCTION g();
+COMMENT ON COLUMN t.a IS 'a';
+COMMENT ON CONSTRAINT k ON t IS 'k';
+COMMENT ON INDEX i IS 'i';
+COMMENT ON VIEW v IS 'v';
+COMMENT ON COLUMN v.a IS 'v a';
+COMMENT ON FUNCTION f(integer) IS 'f';
+COMMENT ON TRIGGER r ON t IS 'r';`;
+
+for (const [title, beforeSql, afterSql, statements] of [
+  [
+    "a retyped column keeps its comment without a statement",
+    "CREATE TABLE t (a integer UNIQUE); COMMENT ON COLUMN t.a IS 'a'; COMMENT ON CONSTRAINT t_a_key ON t IS 'key';",
+    "CREATE TABLE t (a bigint UNIQUE); COMMENT ON COLUMN t.a IS 'a'; COMMENT ON CONSTRAINT t_a_key ON t IS 'key';",
+    [],
+  ],
+  [
+    "a rebuilt view, function, trigger, constraint and index get their comments back",
+    rebuilt("integer", 0, "BEFORE"),
+    rebuilt("bigint", 1, "AFTER"),
+    [
+      "COMMENT ON FUNCTION public.f(INTEGER) IS 'f';",
+      "COMMENT ON CONSTRAINT k ON public.t IS 'k';",
+      "COMMENT ON INDEX public.i IS 'i';",
+      "COMMENT ON VIEW public.v IS 'v';",
+      "COMMENT ON COLUMN public.v.a IS 'v a';",
+      "COMMENT ON TRIGGER r ON public.t IS 'r';",
+    ],
+  ],
+] as const) {
+  native(`comments: ${title}`, async () => {
+    const sql = commentMigration(beforeSql, afterSql);
+    assert.deepEqual(
+      body(sql).filter((line) => line.startsWith("COMMENT ON")),
+      statements,
+    );
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(beforeSql));
+      await client.query(sql);
+      await assertDescriptions(client, convertModel(afterSql));
+    });
+  });
+}
+
 native("comments: a failing migration rolls the comment back (P6)", async () => {
   const beforeSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'old';";
   const afterSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'new';";

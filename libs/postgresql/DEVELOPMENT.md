@@ -629,13 +629,18 @@ then each table (itself, columns, constraints, indexes), each view (itself, colu
 
 - Created objects with a comment get `IS '…'`: those of create procedures, added columns and
   indexes, and added or changed constraints.
+- So do the objects the plan drops and creates: constraints of phases 5, 6 and 11 (including
+  temporarily dropped foreign keys and rebuilt CHECKs), indexes of phases 4 and 12, views of the
+  phase 3 closure with their columns, recreated functions, triggers of phases 2c and 12a, and
+  sequences. They never get `IS NULL`.
+- Paths that keep an object (`ALTER COLUMN … TYPE`, `CREATE OR REPLACE FUNCTION`, renames,
+  `ALTER TYPE`) write only changes. `applyRenames` must therefore keep constraint comments.
 - `SetComment` writes the after text, or `IS NULL`; `public` and extensions get their default text
   (`defaultComment`), also when the after model no longer lists `public`.
 - Constraint comments are compared again between the constraints that lowering keeps, and
   function comments between the enum-renamed before model and the after model, because core pairs
   neither across the renames.
 - A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
-- Not yet (PGA-09-6-b): objects that are dropped and created keep no unchanged comment.
 - Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
 
 ## External declarations
