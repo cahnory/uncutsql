@@ -5,6 +5,8 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { createFunctionRule } from "./codecs/create-function.ts";
+import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
@@ -60,6 +62,11 @@ export interface PostgresqlGrammar {
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /**
+   * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
+   * of ADR 0023 Decision 3, with the body kept raw.
+   */
+  readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
    * [WHERE predicate]`.
@@ -158,6 +165,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
     names,
@@ -174,6 +182,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     postgresqlStatementMembers({
       alterSequence,
       alterTable,
+      createFunction,
       createIndex,
       createSchema,
       createSequence,
@@ -188,6 +197,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    createFunction,
     createIndex,
     createSchema,
     createSequence,
@@ -231,6 +241,9 @@ export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
 /** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
+
+/** `CREATE FUNCTION` of the default grammar. */
+export const createFunction: Codec<CreateFunction> = grammar.createFunction;
 
 /** `CREATE INDEX` of the default grammar. */
 export const createIndex: Codec<CreateIndex> = grammar.createIndex;

@@ -8,6 +8,8 @@ import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
+import type { CreateFunction } from "./create-function.ts";
+import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
@@ -19,6 +21,7 @@ import type { CreateView } from "./create-view.ts";
 export type Statement =
   | AlterSequence
   | AlterTable
+  | CreateFunction
   | CreateIndex
   | CreateSchema
   | CreateSequence
@@ -41,6 +44,7 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
+  readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
@@ -52,6 +56,7 @@ export interface PostgresqlStatementMembers {
 export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
+  readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
@@ -60,6 +65,11 @@ export const postgresqlStatementMembers = (codecs: {
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  FUNCTION: {
+    codec: codecs.createFunction,
+    modifiers: ["or", "replace"],
+    tags: { CreateFunction: true },
+  },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
   SEQUENCE: {
@@ -175,6 +185,15 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const key = found?.word.toUpperCase();
         const member = key === undefined || !Object.hasOwn(record, key) ? undefined : record[key];
+        const rejectedForm =
+          found === undefined || !Object.hasOwn(rejectedCreateForms, found.word)
+            ? undefined
+            : rejectedCreateForms[found.word];
+        if (member === undefined && rejectedForm !== undefined) {
+          return yield* Effect.fail(
+            parseError(next, `supported syntax (${rejectedForm} is not supported yet)`, true),
+          );
+        }
         if (member === undefined) {
           return yield* Effect.fail(parseError(next, expected, true));
         }

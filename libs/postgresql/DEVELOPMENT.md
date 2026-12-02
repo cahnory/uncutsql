@@ -24,8 +24,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       procedures, SQLite rejection of namespace models and procedures, and CLI drift descriptions.
 - [x] 3. Lexical layer: identifiers, keywords, strings, numbers and operators. Bare names fold to
       lower case, and names are written bare only when they read back unchanged. `E''` strings
-      decode their escapes, and strings are always written as standard strings. Dollar quotes,
-      `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
+      decode their escapes, and strings are always written as standard strings. Dollar quotes
+      outside function bodies (item 13), `$n`, `U&`, bit strings, `0x`/`0o`/`0b` integers and `_` separators are rejected.
 - [x] 4. Type names: the closed list of built-in spellings from ADR 0003 Decision 3, with
       modifiers and arrays (`T[]`, `T[n]…`, `T ARRAY[n]`). Aliases decode to the canonical name
       (`int4` → `integer`), so formatting is canonical and round trips are stable; only
@@ -280,6 +280,22 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       PGA-03-2 adds the action `SetDefault` (`ALTER [COLUMN] c SET DEFAULT a_expr`), folded into the
       column as a `Default` constraint (`UndeclaredColumn`, `DuplicateDefault`,
       `InvalidColumnDefault` for identity and generated columns).
+- [x] 13. Function syntax (PGA-06-3, ADR 0023 Decisions 2 and 3): `createFunction` reads
+      `CREATE [OR REPLACE] FUNCTION [schema.]name (args) [RETURNS type | SETOF type | TABLE (…)] option …`
+      into `CreateFunction`, with no model mapping yet. Arguments are `[IN | OUT | INOUT | IN OUT] [name] type
+      [{DEFAULT | =} expr]` (defaults read as `b_expr`); results may also be `void`, `trigger` and, with
+      `OUT` arguments, `record`. Options come in any order and keep their spelling (`STRICT` or
+      `RETURNS NULL ON NULL INPUT`, `TO` or `=`, quoted `LANGUAGE`); a repeat is
+      `ConflictingFunctionOptions` and `RETURNS trigger` with `sql` is `InvalidFunctionResult`, both parse errors
+      for now. The body is `{ quoting: "dollar", tag, text } | { quoting: "standard", text } | { quoting: "escape", text }`
+      with the raw text (`functionBodyValue`, the only place a dollar quote is lexed: tags are case-sensitive, the
+      first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
+      stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
+      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types, row and user types,
+      `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
+      `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
+      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` reports `UnsupportedFunction` (and
+      `NameTooLong`) until PGA-06-4. Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 

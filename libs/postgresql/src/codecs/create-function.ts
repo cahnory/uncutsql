@@ -1,0 +1,692 @@
+import { Effect } from "effect";
+
+import { located, make, parseError, read } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
+
+import { lowercaseAscii } from "../lexer/characters.ts";
+import { scanWord } from "../lexer/identifier.ts";
+import type { FunctionBody } from "../lexer/strings.ts";
+import {
+  closeParen,
+  comma,
+  decodeQualifiedName,
+  encodeQualifiedName,
+  finish,
+  need,
+  openParen,
+  peek,
+  phrase,
+  reader,
+  take,
+} from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import { encodeError, rejectAt, tokenStart } from "./expression/members.ts";
+import type { Expression } from "./expression/types.ts";
+import { functionBodyValue, keyword, numberValue, operator, stringValue } from "./lexical.ts";
+import type { PostgresNames } from "./lexical.ts";
+import type { TypeName } from "./type-name.ts";
+
+export type { FunctionBody } from "../lexer/strings.ts";
+
+/** A result type: a built-in type, or `void`, `trigger` or `record`. */
+export type FunctionType = TypeName | { readonly name: "record" | "trigger" | "void" };
+
+/** The mode words of an argument, as written. */
+export type FunctionArgumentMode = "IN" | "IN OUT" | "INOUT" | "OUT";
+
+/** `[mode] [name] type [{DEFAULT | =} expression]`. */
+export interface FunctionArgument {
+  readonly default?: { readonly expression: Expression; readonly operator: "=" | "DEFAULT" };
+  readonly mode?: FunctionArgumentMode;
+  readonly name?: string;
+  readonly type: TypeName;
+}
+
+/** `RETURNS type`, `RETURNS SETOF type` or `RETURNS TABLE (column type, …)`. */
+export type FunctionResult =
+  | { readonly kind: "setof"; readonly type: FunctionType }
+  | {
+      readonly columns: readonly { readonly name: string; readonly type: TypeName }[];
+      readonly kind: "table";
+    }
+  | { readonly kind: "type"; readonly type: FunctionType };
+
+/** A `search_path` value as written: a name or a string constant. */
+export interface FunctionSearchPathValue {
+  readonly kind: "identifier" | "string";
+  readonly value: string;
+}
+
+/** The spellings of the null-input option. */
+export type FunctionStrictness = "CALLED ON NULL INPUT" | "RETURNS NULL ON NULL INPUT" | "STRICT";
+
+/** A function option, in its written spelling. */
+export type FunctionOption =
+  | { readonly _tag: "As"; readonly body: FunctionBody }
+  | { readonly _tag: "Cost"; readonly value: string }
+  | { readonly _tag: "Language"; readonly name: "plpgsql" | "sql"; readonly quoted: boolean }
+  | { readonly _tag: "Parallel"; readonly value: "RESTRICTED" | "SAFE" | "UNSAFE" }
+  | { readonly _tag: "Rows"; readonly value: string }
+  | {
+      readonly _tag: "Security";
+      readonly external: boolean;
+      readonly value: "DEFINER" | "INVOKER";
+    }
+  | {
+      readonly _tag: "SetSearchPath";
+      readonly operator: "=" | "TO";
+      readonly values: readonly FunctionSearchPathValue[];
+    }
+  | { readonly _tag: "Strictness"; readonly value: FunctionStrictness }
+  | { readonly _tag: "Volatility"; readonly value: "IMMUTABLE" | "STABLE" | "VOLATILE" };
+
+/**
+ * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …` (ADR 0023
+ * Decision 3). The AST keeps the written form, so formatting is a fixed point.
+ */
+export interface CreateFunction {
+  readonly _tag: "CreateFunction";
+  readonly arguments: readonly FunctionArgument[];
+  readonly name: string;
+  readonly options: readonly FunctionOption[];
+  readonly orReplace: boolean;
+  readonly returns?: FunctionResult;
+  readonly schema?: string;
+}
+
+/** The codecs CREATE FUNCTION is built from. */
+export interface CreateFunctionRules {
+  readonly defaultExpression: Codec<Expression>;
+  readonly names: PostgresNames;
+  readonly typeName: Codec<TypeName>;
+}
+
+const words = {
+  as: keyword("AS"),
+  calledOnNull: phrase("CALLED ON NULL INPUT"),
+  cost: keyword("COST"),
+  create: keyword("CREATE"),
+  default: keyword("DEFAULT"),
+  definer: keyword("DEFINER"),
+  external: keyword("EXTERNAL"),
+  fromCurrent: phrase("FROM CURRENT"),
+  function: keyword("FUNCTION"),
+  immutable: keyword("IMMUTABLE"),
+  in: keyword("IN"),
+  inout: keyword("INOUT"),
+  inOut: phrase("IN OUT"),
+  invoker: keyword("INVOKER"),
+  language: keyword("LANGUAGE"),
+  orReplace: phrase("OR REPLACE"),
+  out: keyword("OUT"),
+  parallel: keyword("PARALLEL"),
+  restricted: keyword("RESTRICTED"),
+  returns: keyword("RETURNS"),
+  returnsNull: phrase("RETURNS NULL ON NULL INPUT"),
+  rows: keyword("ROWS"),
+  safe: keyword("SAFE"),
+  searchPath: keyword("search_path"),
+  security: keyword("SECURITY"),
+  set: keyword("SET"),
+  setof: keyword("SETOF"),
+  stable: keyword("STABLE"),
+  strict: keyword("STRICT"),
+  table: keyword("TABLE"),
+  to: keyword("TO"),
+  unsafe: keyword("UNSAFE"),
+  variadic: keyword("VARIADIC"),
+  volatile: keyword("VOLATILE"),
+};
+
+const equals = operator("=");
+
+/** Options and forms outside the subset, rejected by name when they start an option. */
+const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("WINDOW"), "WINDOW"],
+  [phrase("NOT LEAKPROOF"), "LEAKPROOF"],
+  [keyword("LEAKPROOF"), "LEAKPROOF"],
+  [keyword("SUPPORT"), "SUPPORT"],
+  [keyword("TRANSFORM"), "TRANSFORM"],
+  [keyword("BEGIN"), "BEGIN ATOMIC bodies"],
+  [keyword("RETURN"), "RETURN expression bodies"],
+];
+
+/** Pseudo-types and polymorphic types, rejected by name. */
+const pseudoTypes: ReadonlySet<string> = new Set([
+  "any",
+  "anyarray",
+  "anycompatible",
+  "anycompatiblearray",
+  "anycompatiblemultirange",
+  "anycompatiblenonarray",
+  "anycompatiblerange",
+  "anyelement",
+  "anyenum",
+  "anymultirange",
+  "anynonarray",
+  "anyrange",
+  "cstring",
+  "event_trigger",
+  "fdw_handler",
+  "index_am_handler",
+  "internal",
+  "language_handler",
+  "pg_ddl_command",
+  "table_am_handler",
+  "tsm_handler",
+  "unknown",
+]);
+
+const specialTypes: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
+
+/** The expected-text of a rejection of a form that is not supported yet. */
+const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
+
+type Position = "argument" | "result" | "setof";
+
+/**
+ * A function type. `void`, `trigger` and `record` are results only, and `record` only after
+ * `SETOF`; pseudo-types are rejected by name. An unknown word is an uncommitted failure, so the
+ * caller decides: it is a row or user type, or the name before the type of an argument.
+ */
+const functionType = (base: Codec<TypeName>, position: Position): Codec<FunctionType> =>
+  make<FunctionType>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const at = yield* tokenStart(cursor);
+        const end = scanWord(at.source, at.offset);
+        const word =
+          end === undefined ? undefined : lowercaseAscii(at.source.slice(at.offset, end));
+        if (word !== undefined && pseudoTypes.has(word)) {
+          return yield* rejectAt(at, notYet(`the pseudo-type ${word}`));
+        }
+        if (word !== undefined && specialTypes.has(word)) {
+          if (position === "result" || (position === "setof" && word === "record")) {
+            return read({ name: word as "record" | "trigger" | "void" }, { ...at, offset: end! });
+          }
+          return yield* rejectAt(
+            at,
+            notYet(position === "setof" ? `SETOF ${word}` : `${word} as an argument type`),
+          );
+        }
+        return (yield* base.decode(cursor)) as Read<FunctionType>;
+      }),
+    encode: (value) =>
+      specialTypes.has((value as { readonly name?: string } | null)?.name ?? "")
+        ? Effect.succeed(value.name.toUpperCase())
+        : base.encode(value as TypeName),
+  });
+
+/** The row or user type the grammar leaves to a later decision. */
+const rejectUserType = (state: Reader): Effect.Effect<never, ParseError> =>
+  Effect.gen(function* () {
+    const at = yield* tokenStart(state.cursor);
+    return yield* Effect.fail(
+      parseError(
+        at,
+        scanWord(at.source, at.offset) === undefined && at.source[at.offset] !== '"'
+          ? "type name"
+          : notYet("row and user types"),
+        true,
+      ),
+    );
+  });
+
+const isOutput = (argument: FunctionArgument): boolean =>
+  argument.mode === "OUT" || argument.mode === "INOUT" || argument.mode === "IN OUT";
+
+const optionGroup = (option: FunctionOption): string =>
+  option._tag === "SetSearchPath" ? "SET search_path" : option._tag;
+
+const groupLabel: Readonly<Record<string, string>> = {
+  As: "AS",
+  Cost: "COST",
+  Language: "LANGUAGE",
+  Parallel: "PARALLEL",
+  Rows: "ROWS",
+  Security: "SECURITY",
+  Strictness: "STRICT",
+  Volatility: "IMMUTABLE, STABLE or VOLATILE",
+};
+
+/** Builds `CREATE [OR REPLACE] FUNCTION`; the forms outside ADR 0023 Decision 3 are rejected by name. */
+export const createFunctionRule = ({
+  defaultExpression,
+  names,
+  typeName,
+}: CreateFunctionRules): Codec<CreateFunction> => {
+  const argumentType = functionType(typeName, "argument");
+  const resultType = functionType(typeName, "result");
+  const setofType = functionType(typeName, "setof");
+
+  /** `type` of a result or a column; an unknown word is a user type. */
+  const required = (
+    state: Reader,
+    codec: Codec<FunctionType>,
+  ): Effect.Effect<FunctionType, ParseError> =>
+    Effect.gen(function* () {
+      const found = yield* take(state, codec);
+      return found === undefined ? yield* rejectUserType(state) : found.value;
+    });
+
+  const decodeArgument = (state: Reader): Effect.Effect<FunctionArgument, ParseError> =>
+    Effect.gen(function* () {
+      if (yield* peek(state, words.variadic)) {
+        return yield* rejectAt(state.cursor, notYet("VARIADIC arguments"));
+      }
+      let mode: FunctionArgumentMode | undefined;
+      if ((yield* take(state, words.inOut)) !== undefined) {
+        mode = "IN OUT";
+      } else if ((yield* take(state, words.inout)) !== undefined) {
+        mode = "INOUT";
+      } else if ((yield* take(state, words.in)) !== undefined) {
+        mode = "IN";
+      } else if ((yield* take(state, words.out)) !== undefined) {
+        mode = "OUT";
+      }
+      if (mode !== undefined && (yield* peek(state, words.variadic))) {
+        return yield* rejectAt(state.cursor, notYet("VARIADIC arguments"));
+      }
+      // `name type` first, then the type alone: `double precision` is not a name and a type.
+      const probe: Reader = { cursor: state.cursor, nodes: [] };
+      const argumentName = yield* take(probe, names.columnId);
+      const namedType =
+        argumentName === undefined
+          ? undefined
+          : yield* take(probe, argumentType as Codec<TypeName>);
+      let name: string | undefined;
+      let type: TypeName;
+      if (argumentName !== undefined && namedType !== undefined) {
+        state.cursor = probe.cursor;
+        state.nodes.push(...probe.nodes);
+        name = argumentName.value;
+        type = namedType.value;
+      } else {
+        type = (yield* required(state, argumentType)) as TypeName;
+      }
+      let defaultValue: FunctionArgument["default"];
+      const written =
+        (yield* take(state, words.default)) !== undefined
+          ? ("DEFAULT" as const)
+          : (yield* take(state, equals)) !== undefined
+            ? ("=" as const)
+            : undefined;
+      if (written !== undefined) {
+        defaultValue = { expression: yield* need(state, defaultExpression), operator: written };
+      }
+      return {
+        ...(defaultValue === undefined ? {} : { default: defaultValue }),
+        ...(mode === undefined ? {} : { mode }),
+        ...(name === undefined ? {} : { name }),
+        type,
+      };
+    });
+
+  const decodeResult = (state: Reader): Effect.Effect<FunctionResult | undefined, ParseError> =>
+    Effect.gen(function* () {
+      // `RETURNS NULL ON NULL INPUT` is an option, not a result.
+      if (
+        (yield* peek(state, words.returnsNull)) ||
+        (yield* take(state, words.returns)) === undefined
+      ) {
+        return undefined;
+      }
+      if ((yield* take(state, words.table)) !== undefined) {
+        yield* need(state, openParen);
+        const columns: { name: string; type: TypeName }[] = [];
+        do {
+          const name = yield* need(state, names.columnId);
+          const type = yield* required(state, argumentType);
+          columns.push({ name, type: type as TypeName });
+        } while ((yield* take(state, comma)) !== undefined);
+        yield* need(state, closeParen);
+        return { columns, kind: "table" as const };
+      }
+      if ((yield* take(state, words.setof)) !== undefined) {
+        return { kind: "setof" as const, type: yield* required(state, setofType) };
+      }
+      return { kind: "type" as const, type: yield* required(state, resultType) };
+    });
+
+  const decodeSearchPath = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+    Effect.gen(function* () {
+      if ((yield* take(state, words.searchPath)) === undefined) {
+        return yield* rejectAt(state.cursor, notYet("SET of a parameter other than search_path"));
+      }
+      if (yield* peek(state, words.fromCurrent)) {
+        return yield* rejectAt(state.cursor, notYet("SET … FROM CURRENT"));
+      }
+      const written =
+        (yield* take(state, words.to)) !== undefined
+          ? ("TO" as const)
+          : (yield* take(state, equals)) !== undefined
+            ? ("=" as const)
+            : undefined;
+      if (written === undefined) {
+        return yield* rejectAt(state.cursor, "TO or =");
+      }
+      if (yield* peek(state, words.default)) {
+        return yield* rejectAt(state.cursor, notYet("SET search_path = DEFAULT"));
+      }
+      const values: FunctionSearchPathValue[] = [];
+      do {
+        const string = yield* take(state, stringValue);
+        if (string !== undefined) {
+          values.push({ kind: "string", value: string.value });
+          continue;
+        }
+        const bare =
+          (yield* take(state, names.columnId)) ?? (yield* take(state, names.typeFunctionName));
+        values.push({
+          kind: "identifier",
+          value: bare === undefined ? yield* need(state, names.columnId) : bare.value,
+        });
+      } while ((yield* take(state, comma)) !== undefined);
+      return { _tag: "SetSearchPath" as const, operator: written, values };
+    });
+
+  const decodeOption = (state: Reader): Effect.Effect<FunctionOption | undefined, ParseError> =>
+    Effect.gen(function* () {
+      for (const [form, what] of rejectedOptions) {
+        if (yield* peek(state, form)) {
+          return yield* rejectAt(state.cursor, notYet(what));
+        }
+      }
+      if ((yield* take(state, words.language)) !== undefined) {
+        const at = yield* tokenStart(state.cursor);
+        const string = yield* take(state, stringValue);
+        const value = string === undefined ? yield* need(state, names.columnLabel) : string.value;
+        if (value !== "sql" && value !== "plpgsql") {
+          return yield* rejectAt(at, notYet(`LANGUAGE ${value}`));
+        }
+        return { _tag: "Language" as const, name: value, quoted: string !== undefined };
+      }
+      for (const value of ["IMMUTABLE", "STABLE", "VOLATILE"] as const) {
+        if ((yield* take(state, words[value.toLowerCase() as "immutable"])) !== undefined) {
+          return { _tag: "Volatility" as const, value };
+        }
+      }
+      if ((yield* take(state, words.strict)) !== undefined) {
+        return { _tag: "Strictness" as const, value: "STRICT" as const };
+      }
+      if ((yield* take(state, words.returnsNull)) !== undefined) {
+        return { _tag: "Strictness" as const, value: "RETURNS NULL ON NULL INPUT" as const };
+      }
+      if ((yield* take(state, words.calledOnNull)) !== undefined) {
+        return { _tag: "Strictness" as const, value: "CALLED ON NULL INPUT" as const };
+      }
+      const external = (yield* take(state, words.external)) !== undefined;
+      if (external || (yield* peek(state, words.security))) {
+        yield* need(state, words.security);
+        const definer = (yield* take(state, words.definer)) !== undefined;
+        if (!definer) {
+          yield* need(state, words.invoker);
+        }
+        return {
+          _tag: "Security" as const,
+          external,
+          value: definer ? ("DEFINER" as const) : ("INVOKER" as const),
+        };
+      }
+      if ((yield* take(state, words.parallel)) !== undefined) {
+        if ((yield* take(state, words.safe)) !== undefined) {
+          return { _tag: "Parallel" as const, value: "SAFE" as const };
+        }
+        if ((yield* take(state, words.restricted)) !== undefined) {
+          return { _tag: "Parallel" as const, value: "RESTRICTED" as const };
+        }
+        yield* need(state, words.unsafe);
+        return { _tag: "Parallel" as const, value: "UNSAFE" as const };
+      }
+      if ((yield* take(state, words.cost)) !== undefined) {
+        return { _tag: "Cost" as const, value: yield* need(state, numberValue) };
+      }
+      if ((yield* take(state, words.rows)) !== undefined) {
+        return { _tag: "Rows" as const, value: yield* need(state, numberValue) };
+      }
+      if ((yield* take(state, words.set)) !== undefined) {
+        return yield* decodeSearchPath(state);
+      }
+      if ((yield* take(state, words.as)) !== undefined) {
+        const body = yield* need(state, functionBodyValue);
+        if (yield* peek(state, comma)) {
+          return yield* rejectAt(state.cursor, notYet("AS 'obj_file', 'link_symbol'"));
+        }
+        return { _tag: "As" as const, body };
+      }
+      return undefined;
+    });
+
+  const encodeType = (type: FunctionType, codec: Codec<FunctionType>) => codec.encode(type);
+
+  const encodeArgument = (value: FunctionArgument): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const parts: string[] = [];
+      if (value.mode !== undefined) {
+        if (!["IN", "IN OUT", "INOUT", "OUT"].includes(value.mode)) {
+          return yield* encodeError(`Unknown argument mode ${String(value.mode)}`);
+        }
+        parts.push(value.mode);
+      }
+      if (value.name !== undefined) {
+        parts.push(yield* names.columnId.encode(value.name));
+      }
+      parts.push(yield* encodeType(value.type, argumentType));
+      if (value.default !== undefined) {
+        if (value.default.operator !== "DEFAULT" && value.default.operator !== "=") {
+          return yield* encodeError("An argument default is written DEFAULT or =");
+        }
+        parts.push(
+          value.default.operator,
+          yield* defaultExpression.encode(value.default.expression),
+        );
+      }
+      return parts.join(" ");
+    });
+
+  const encodeResult = (value: FunctionResult): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      switch (value.kind) {
+        case "type":
+          return `RETURNS ${yield* encodeType(value.type, resultType)}`;
+        case "setof":
+          return `RETURNS SETOF ${yield* encodeType(value.type, setofType)}`;
+        case "table": {
+          if (!Array.isArray(value.columns) || value.columns.length === 0) {
+            return yield* encodeError("RETURNS TABLE needs at least one column");
+          }
+          const columns: string[] = [];
+          for (const column of value.columns) {
+            columns.push(
+              `${yield* names.columnId.encode(column.name)} ${yield* encodeType(column.type, argumentType)}`,
+            );
+          }
+          return `RETURNS TABLE (${columns.join(", ")})`;
+        }
+        default:
+          return yield* encodeError("Unknown function result");
+      }
+    });
+
+  const encodeOption = (option: FunctionOption): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      switch (option._tag) {
+        case "As":
+          return `AS ${yield* functionBodyValue.encode(option.body)}`;
+        case "Cost":
+        case "Rows":
+          return /^\d+(?:\.\d*)?$|^\.\d+$/.test(option.value)
+            ? `${option._tag.toUpperCase()} ${option.value}`
+            : yield* encodeError(`Invalid ${option._tag.toUpperCase()} value`);
+        case "Language":
+          return option.name === "sql" || option.name === "plpgsql"
+            ? `LANGUAGE ${option.quoted === true ? `'${option.name}'` : option.name}`
+            : yield* encodeError("Only LANGUAGE sql and plpgsql are supported");
+        case "Parallel":
+          return ["RESTRICTED", "SAFE", "UNSAFE"].includes(option.value)
+            ? `PARALLEL ${option.value}`
+            : yield* encodeError("Unknown PARALLEL value");
+        case "Security":
+          return ["DEFINER", "INVOKER"].includes(option.value)
+            ? `${option.external === true ? "EXTERNAL " : ""}SECURITY ${option.value}`
+            : yield* encodeError("Unknown SECURITY value");
+        case "SetSearchPath": {
+          if (!Array.isArray(option.values) || option.values.length === 0) {
+            return yield* encodeError("SET search_path needs at least one value");
+          }
+          if (option.operator !== "TO" && option.operator !== "=") {
+            return yield* encodeError("SET search_path is written with TO or =");
+          }
+          const values: string[] = [];
+          for (const value of option.values) {
+            values.push(
+              value.kind === "string"
+                ? yield* stringValue.encode(value.value)
+                : yield* names.columnLabel.encode(value.value),
+            );
+          }
+          return `SET search_path ${option.operator} ${values.join(", ")}`;
+        }
+        case "Strictness":
+          return ["CALLED ON NULL INPUT", "RETURNS NULL ON NULL INPUT", "STRICT"].includes(
+            option.value,
+          )
+            ? option.value
+            : yield* encodeError("Unknown null-input option");
+        case "Volatility":
+          return ["IMMUTABLE", "STABLE", "VOLATILE"].includes(option.value)
+            ? option.value
+            : yield* encodeError("Unknown volatility");
+        default:
+          return yield* encodeError("Unknown function option");
+      }
+    });
+
+  return located(
+    "CreateFunction",
+    make<CreateFunction>({
+      decode: (cursor: Cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.create)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "CREATE FUNCTION"));
+          }
+          const orReplace = (yield* take(state, words.orReplace)) !== undefined;
+          if ((yield* take(state, words.function)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "CREATE FUNCTION"));
+          }
+          const { name, schema } = yield* decodeQualifiedName(names, state);
+          yield* need(state, openParen);
+          const parameters: FunctionArgument[] = [];
+          if ((yield* take(state, closeParen)) === undefined) {
+            do {
+              parameters.push(yield* decodeArgument(state));
+            } while ((yield* take(state, comma)) !== undefined);
+            yield* need(state, closeParen);
+          }
+          const hasOutput = parameters.some(isOutput);
+          const returns = yield* decodeResult(state);
+          const options: FunctionOption[] = [];
+          const groups = new Set<string>();
+          while (true) {
+            const at = yield* tokenStart(state.cursor);
+            const option = yield* decodeOption(state);
+            if (option === undefined) {
+              break;
+            }
+            const group = optionGroup(option);
+            if (groups.has(group)) {
+              return yield* Effect.fail(
+                parseError(
+                  at,
+                  `ConflictingFunctionOptions: conflicting or redundant options (${groupLabel[group] ?? group})`,
+                  true,
+                ),
+              );
+            }
+            groups.add(group);
+            options.push(option);
+          }
+          const language = options.find((option) => option._tag === "Language");
+          if (returns === undefined && !hasOutput) {
+            return yield* rejectAt(
+              cursor,
+              "RETURNS (a function without OUT arguments needs a result type)",
+            );
+          }
+          if (returns?.kind === "table" && hasOutput) {
+            return yield* rejectAt(
+              cursor,
+              "OUT and INOUT arguments are not allowed with RETURNS TABLE",
+            );
+          }
+          if (language === undefined) {
+            return yield* rejectAt(cursor, "LANGUAGE (a function needs a LANGUAGE option)");
+          }
+          if (!groups.has("As")) {
+            return yield* rejectAt(cursor, "AS (a function needs a body)");
+          }
+          const written = returns?.kind === "type" ? returns.type.name : undefined;
+          if (written === "record" && !hasOutput) {
+            return yield* rejectAt(
+              cursor,
+              "InvalidFunctionResult: a record result needs OUT arguments",
+            );
+          }
+          if (written === "trigger" && language.name === "sql") {
+            return yield* rejectAt(
+              cursor,
+              "InvalidFunctionResult: a function returning trigger must be LANGUAGE plpgsql",
+            );
+          }
+          if (groups.has("Rows") && returns?.kind !== "setof" && returns?.kind !== "table") {
+            return yield* rejectAt(cursor, "ROWS only on a set-returning function");
+          }
+          return finish(state, {
+            _tag: "CreateFunction" as const,
+            arguments: parameters,
+            name,
+            options,
+            orReplace,
+            ...(returns === undefined ? {} : { returns }),
+            ...(schema === undefined ? {} : { schema }),
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(value.options) || !Array.isArray(value.arguments)) {
+            return yield* encodeError("CREATE FUNCTION needs argument and option lists");
+          }
+          const target = yield* encodeQualifiedName(
+            names,
+            value.schema === undefined
+              ? { name: value.name }
+              : { name: value.name, schema: value.schema },
+          );
+          const args: string[] = [];
+          for (const argument of value.arguments) {
+            args.push(yield* encodeArgument(argument));
+          }
+          const parts = [
+            `CREATE ${value.orReplace === true ? "OR REPLACE " : ""}FUNCTION ${target}(${args.join(", ")})`,
+          ];
+          if (value.returns !== undefined) {
+            parts.push(yield* encodeResult(value.returns));
+          }
+          for (const option of value.options) {
+            parts.push(yield* encodeOption(option));
+          }
+          return parts.join(" ");
+        }),
+    }),
+  );
+};
+
+/** The `CREATE` forms next to FUNCTION that are rejected by name. */
+export const rejectedCreateForms: Readonly<Record<string, string>> = Object.freeze({
+  aggregate: "CREATE AGGREGATE",
+  event: "CREATE EVENT TRIGGER",
+  procedure: "CREATE PROCEDURE",
+});
+
+export { notYet as functionNotYet };

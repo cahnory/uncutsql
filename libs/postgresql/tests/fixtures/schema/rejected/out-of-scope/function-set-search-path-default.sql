@@ -1,0 +1,1 @@
+CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = DEFAULT AS $$SELECT 1$$;

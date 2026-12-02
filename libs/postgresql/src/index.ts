@@ -3,6 +3,7 @@ export {
   alterSequence,
   alterTable,
   columnDefinition,
+  createFunction,
   createIndex,
   createSchema,
   createSequence,
@@ -66,6 +67,17 @@ export type {
   AlterTableSetDefault,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+export type {
+  CreateFunction,
+  FunctionArgument,
+  FunctionArgumentMode,
+  FunctionBody,
+  FunctionOption,
+  FunctionResult,
+  FunctionSearchPathValue,
+  FunctionStrictness,
+  FunctionType,
+} from "./codecs/create-function.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type {
   CreateSequence,

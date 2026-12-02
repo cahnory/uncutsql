@@ -451,3 +451,11 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Unchanged: existing models, snapshots and locks decode and diff as before.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-3 — Dollar quotes and CREATE FUNCTION syntax
+
+- Lexer: `$tag$…$tag$` as `functionBodyValue`, accepted only after `AS` in `CREATE FUNCTION`. Elsewhere the rejection reads "dollar-quoted strings outside function bodies are not supported yet".
+- Syntax: `createFunction` and `CreateFunction` for the whole Decision 3 subset, with the written form kept. Repeated options and `RETURNS trigger` with `sql` are parse errors named `ConflictingFunctionOptions` and `InvalidFunctionResult`. Each excluded form is rejected by name.
+- Model: `toDatabaseSchema` reports `UnsupportedFunction` until PGA-06-4. Fixtures: `rejected/out-of-scope/function-*.sql` and `dollar-quote-outside-function.sql`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

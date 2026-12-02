@@ -24,6 +24,7 @@ import type {
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
@@ -373,6 +374,29 @@ export const toDatabaseSchema = (
         return;
       }
       sequences.set(key, { ...sequence, owner });
+    };
+    // ADR 0023: a function declaration is refused by name until PGA-06-4 maps it.
+    const createFunction = (statement: CreateFunction) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const label = `${identity.schema}.${identity.name}`;
+      for (const name of [
+        statement.schema,
+        statement.name,
+        ...statement.arguments.map((argument) => argument.name),
+      ]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in function ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      report(
+        identity,
+        "UnsupportedFunction",
+        `Function ${label} cannot be read: the PostgreSQL model has no functions yet`,
+      );
     };
     const createSequence = (statement: CreateSequence) => {
       const identity = relationIdentity(statement.schema, statement.name);
@@ -743,6 +767,9 @@ export const toDatabaseSchema = (
           break;
         case "CreateSchema":
           createSchema(statement);
+          break;
+        case "CreateFunction":
+          createFunction(statement);
           break;
         case "CreateSequence":
           createSequence(statement);

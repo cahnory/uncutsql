@@ -23,6 +23,7 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CompoundSelect,
+  CreateFunction,
   CreateIndex,
   CreateSchema,
   CreateSequence,
@@ -78,6 +79,7 @@ assertType<
     Statement,
     | AlterSequence
     | AlterTable
+    | CreateFunction
     | CreateIndex
     | CreateSchema
     | CreateSequence

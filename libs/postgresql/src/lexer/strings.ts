@@ -6,7 +6,8 @@ import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 import { isDigit } from "./characters.ts";
 import { skipPostgresTrivia } from "./trivia.ts";
 
-export const dollarQuoteMessage = "dollar-quoted strings are not supported";
+export const dollarQuoteMessage =
+  "dollar-quoted strings outside function bodies are not supported yet";
 export const parameterMessage = "positional parameters ($n) are not supported";
 export const unicodeEscapeMessage = "Unicode escape literals (U&) are not supported";
 export const bitStringMessage = "bit-string constants (B'' and X'') are not supported";
@@ -218,4 +219,116 @@ export const stringConstant: Codec<string> = make<string>({
     typeof value === "string"
       ? encodeStandardString(value)
       : Effect.fail(new EncodeError({ message: "A string constant must be a string" })),
+});
+
+/**
+ * A function body as written (ADR 0023 Decision 2): the raw text between the delimiters, with
+ * its quoting. `text` is never decoded, so formatting writes the body back unchanged.
+ */
+export type FunctionBody =
+  | { readonly quoting: "dollar"; readonly tag: string; readonly text: string }
+  | { readonly quoting: "escape"; readonly text: string }
+  | { readonly quoting: "standard"; readonly text: string };
+
+/** `$tag$`: the tag is empty or an identifier without `$`, as the driver's splitter reads it. */
+const dollarOpening = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
+const dollarTag = /^(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?$/;
+
+/** The offset of the closing quote of a body: `''` is an escaped quote, and so is `\x` in `E'…'`. */
+const quotedBodyEnd = (source: string, from: number, backslash: boolean): number | undefined => {
+  let offset = from;
+  while (offset < source.length) {
+    const char = source[offset];
+    if (backslash && char === "\\") {
+      offset += 2;
+    } else if (char === "'") {
+      if (source[offset + 1] !== "'") {
+        return offset;
+      }
+      offset += 2;
+    } else {
+      offset++;
+    }
+  }
+  return undefined;
+};
+
+const badBody = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/**
+ * A function body token: `$tag$…$tag$` (tags are case-sensitive and the first occurrence of the
+ * opening tag closes it), `'…'` or `E'…'`. Trivia and the out-of-scope token starts are the
+ * caller's concern.
+ */
+export const functionBodyConstant: Codec<FunctionBody> = make<FunctionBody>({
+  decode: (cursor) => {
+    const { source } = cursor;
+    const start = cursor.offset;
+    if (source[start] === "$") {
+      dollarOpening.lastIndex = start;
+      const opening = dollarOpening.exec(source)?.[0];
+      if (opening === undefined) {
+        return fail(cursor, start, isDigit(source[start + 1]) ? parameterMessage : "$tag$");
+      }
+      const close = source.indexOf(opening, start + opening.length);
+      if (close < 0) {
+        return fail(cursor, start, `closing ${opening}`);
+      }
+      return Effect.succeed(
+        read(
+          {
+            quoting: "dollar" as const,
+            tag: opening.slice(1, -1),
+            text: source.slice(start + opening.length, close),
+          },
+          { ...cursor, offset: close + opening.length },
+        ),
+      );
+    }
+    const escape = opensEscapeString(source, start);
+    if (!escape && source[start] !== "'") {
+      return Effect.fail(parseError(cursor, "function body"));
+    }
+    const from = start + (escape ? 2 : 1);
+    const close = quotedBodyEnd(source, from, escape);
+    if (close === undefined) {
+      return fail(cursor, source.length, "closing '");
+    }
+    const continuation = rejectContinuation(cursor, close + 1);
+    if (continuation !== undefined) {
+      return Effect.fail(continuation);
+    }
+    return Effect.succeed(
+      read(
+        {
+          quoting: escape ? ("escape" as const) : ("standard" as const),
+          text: source.slice(from, close),
+        },
+        { ...cursor, offset: close + 1 },
+      ),
+    );
+  },
+  encode: (body) => {
+    switch (body?.quoting) {
+      case "dollar": {
+        const opening = `$${body.tag}$`;
+        return typeof body.tag === "string" &&
+          typeof body.text === "string" &&
+          dollarTag.test(body.tag) &&
+          `${body.text}${opening}`.indexOf(opening) === body.text.length
+          ? Effect.succeed(`${opening}${body.text}${opening}`)
+          : badBody("A dollar-quoted body needs a valid tag that its text does not contain");
+      }
+      case "standard":
+      case "escape": {
+        const escape = body.quoting === "escape";
+        return typeof body.text === "string" &&
+          quotedBodyEnd(`${body.text}'`, 0, escape) === body.text.length
+          ? Effect.succeed(`${escape ? "E" : ""}'${body.text}'`)
+          : badBody("A quoted function body has unbalanced quotes");
+      }
+      default:
+        return badBody("A function body has a quoting");
+    }
+  },
 });

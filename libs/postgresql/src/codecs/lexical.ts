@@ -9,7 +9,8 @@ import { copyLexicon, postgresLexicon, quotedOnEncode } from "../lexer/lexicon.t
 import type { PostgresLexicon } from "../lexer/lexicon.ts";
 import { numericConstant } from "../lexer/numbers.ts";
 import { exactOperator, isOperatorCharacter, operatorToken } from "../lexer/operators.ts";
-import { stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
+import { functionBodyConstant, stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
+import type { FunctionBody } from "../lexer/strings.ts";
 import { trivia } from "../lexer/trivia.ts";
 
 /**
@@ -77,6 +78,18 @@ export const operatorOf = (table: readonly string[]): Codec<string> =>
 
 /** A string constant, `'…'` or `E'…'`, written as a standard string. */
 export const stringValue: Codec<string> = lexeme(located("String", stringConstant));
+
+/**
+ * A function body: `$tag$…$tag$`, `'…'` or `E'…'`, kept raw with its quoting. It is the only
+ * place a dollar-quoted string is accepted, so it skips trivia itself instead of using `lexeme`.
+ */
+export const functionBodyValue: Codec<FunctionBody> = make<FunctionBody>({
+  decode: (cursor) =>
+    Effect.flatMap(trivia.decode(cursor), ({ next }) =>
+      located("String", functionBodyConstant).decode(next),
+    ),
+  encode: functionBodyConstant.encode,
+});
 
 /** An unsigned numeric constant kept as its source text. */
 export const numberValue: Codec<string> = lexeme(located("Number", numericConstant));

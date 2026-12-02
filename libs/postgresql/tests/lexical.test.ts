@@ -318,7 +318,9 @@ test("a $ at the start of a token is a committed dollar-quote error", () => {
     for (const codec of [identifier, stringValue, punctuation("(")] as Codec<unknown>[]) {
       const error = failure(codec, source);
       assert.equal(error.committed, true);
-      assert.deepEqual(error.expected, ["dollar-quoted strings are not supported"]);
+      assert.deepEqual(error.expected, [
+        "dollar-quoted strings outside function bodies are not supported yet",
+      ]);
     }
   }
 });

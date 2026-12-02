@@ -37,7 +37,7 @@ test("records parse rejections with their form, category and location", () => {
   assert.equal(analysis.accepted, false);
   assert.equal(analysis.statements, 10);
   // The out-of-line `ALTER TABLE … ADD CONSTRAINT` of the fixture is accepted.
-  assert.equal(analysis.rejectedStatements, 7);
+  assert.equal(analysis.rejectedStatements, 6);
   assert.deepEqual(
     analysis.rejections.filter((item) => item.stage === "parse").map((item) => item.location),
     [
@@ -45,7 +45,6 @@ test("records parse rejections with their form, category and location", () => {
       "dump/01-header.sql:7:1",
       "dump/01-header.sql:8:1",
       "dump/01-header.sql:9:1",
-      "dump/02-objects.sql:1:1",
       "dump/02-objects.sql:10:1",
       "dump/02-objects.sql:24:1",
     ],
@@ -79,7 +78,7 @@ test("records model failures by diagnostic code on the statements that parsed", 
   assert.deepEqual(
     analysis.rejections.map(({ category, form, stage }) => [category, form, stage]),
     [
-      ["schema", "CREATE FUNCTION", "parse"],
+      ["schema", "model: UnsupportedFunction", "model"],
       ["schema", "model: RelationNameCollision", "model"],
     ],
   );

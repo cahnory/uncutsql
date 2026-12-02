@@ -259,6 +259,22 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
+  createFunction: {
+    accepted: [
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+      "create or replace function s.f(a int, out b text, c text = 'x') returns record language plpgsql stable strict security definer as $f$ begin end $f$",
+      "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
+    ],
+    rejected: [
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
+      "CREATE FUNCTION f() RETURNS integer AS 'x'",
+      "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql IMMUTABLE VOLATILE AS 'x'",
+      "CREATE FUNCTION f() RETURNS trigger LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $a$ x $b$",
+    ],
+  },
   createIndex: {
     accepted: [
       "CREATE INDEX i ON t (a)",
@@ -426,11 +442,13 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE ONLY t ADD PRIMARY KEY (a)",
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
       "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
+      "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
     ],
     rejected: [
       "CREATE OR REPLACE VIEW v AS SELECT 1",
       "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
-      "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
+      "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
       "DROP TABLE t",
       "CREATE UNLOGGED TABLE t ()",
@@ -447,6 +465,13 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD UNIQUE (a)",
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
+  },
+  "statements.FUNCTION.codec": {
+    accepted: [
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS ''",
+      "CREATE OR REPLACE FUNCTION s.f(int) RETURNS int LANGUAGE sql AS 'x'",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x'"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''"],
