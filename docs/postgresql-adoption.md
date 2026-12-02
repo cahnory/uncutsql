@@ -427,3 +427,19 @@ Blockers left in the [report](postgresql-corpus-report.md) that sequences had hi
 - `ALTER TABLE … ATTACH PARTITION`, `CREATE POLICY` and `ALTER TABLE … ENABLE ROW LEVEL SECURITY` (pg_dump): PGA-15 candidates.
 
 Slice records: [PGA-03-1](#pga-03-1--out-of-line-constraints), [PGA-03-2](#pga-03-2--out-of-line-defaults), [PGA-03-3](#pga-03-3--sequences-model-adr), [PGA-03-4](#pga-03-4--core-sequences), [PGA-03-5-a](#pga-03-5-a--create-sequence-and-nextval-defaults), [PGA-03-5-b](#pga-03-5-b--serial-types), [PGA-03-6](#pga-03-6--alter-sequence-owned-by), [PGA-03-7](#pga-03-7--sequence-migrations), [PGA-03-8](#pga-03-8--sequence-introspection-and-drift), [PGA-03-9](#pga-03-9--nextval-defaults-in-code-generation).
+
+## PGA-06-1 — Functions model ADR
+
+[ADR 0023](adr/0023-postgresql-functions.md) decides how PGA-06 adds functions. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Core: optional `DatabaseSchema.functions`, keyed by schema, name and signature (input argument types), so overloads are distinct. The dialect-normalized `definition` holds language, arguments, result, attributes, `search_path` and body, with defaults omitted. Diff changes: added, removed and changed, with no renames. SQLite, MySQL, MariaDB and DuckDB refuse functions by name. MySQL, MariaDB and DuckDB macros are named as possible second consumers, not planned.
+- Lexer: dollar-quoted strings with PostgreSQL's tag rules, accepted only as function bodies. The AST keeps the quoting and the tag, so formatting is a fixed point.
+- Syntax: `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql` with `IN`/`OUT`/`INOUT` arguments, defaults, `RETURNS` type, `SETOF` or `TABLE`, volatility, strictness, security, `PARALLEL`, `COST`, `ROWS` and `SET search_path`. Other languages, `VARIADIC`, polymorphic, row and user types, `LEAKPROOF`, `WINDOW`, other `SET`s and SQL-standard bodies are rejected as not yet supported. A second declaration is `DuplicateFunction`, unless it is an identical `OR REPLACE`. `DROP FUNCTION` and `ALTER FUNCTION … OWNER TO` stay rejected.
+- Bodies are the string constant's value verbatim, equal to `prosrc`. They are never folded, analyzed or rewritten.
+- Calls in defaults, `CHECK` constraints, generated columns, indexes, views and argument defaults resolve against a native-checked list of built-in names and earlier declarations, and are qualified in the model. New diagnostics: `UndeclaredFunction` (breaking), `AmbiguousFunctionCall`, `FunctionNotImmutable`, `UserFunctionInVirtualColumn`, `TriggerFunctionCall` and `SetReturningFunctionCall`.
+- Migrations: `CREATE OR REPLACE` when the result, input names and defaults allow it, otherwise drop and create through new phases 7c, 8c and 9b. Indexes, `CHECK` constraints and stored generated columns that depend on a changed function are rebuilt, because PostgreSQL leaves them stale. Everything runs in one transaction. Three new script keywords, and `check_function_bodies` is off in migration transactions.
+- Driver: functions from `pg_proc`. Aggregates, procedures, window functions, other languages and extension-owned functions are refused by name. The fingerprint gains a `functions` entry.
+- Codegen: no change. User-function defaults stay non-usable.
+- Slices: PGA-06-2 core, -3 lexer and syntax, -4 model, -5 references, -6 migrations, -7 driver and drift, -8 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
