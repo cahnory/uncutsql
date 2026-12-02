@@ -156,9 +156,9 @@ The client returns `BIGINT`, `UBIGINT`, `HUGEINT` and `UHUGEINT` as `bigint` and
 
 ## Enum columns
 
-MySQL `enum` and DuckDB `ENUM` columns, also inside DuckDB lists, structs and maps, generate a union of string literals in declaration order, such as `"free" | "pro"`. MySQL `set` stays `string`. A column override takes precedence over the union, and the union over `types.byKind.text`. PostgreSQL enums are not supported yet.
+PostgreSQL enum (managed or external), MySQL `enum` and DuckDB `ENUM` columns, the latter also inside DuckDB lists, structs and maps, generate a union of string literals in declaration order, such as `"free" | "pro"`. MySQL `set` stays `string`. A column override takes precedence over the union, and the union over `types.byKind.text`. PostgreSQL enum arrays are not typed yet: they are opaque and need a column override.
 
-**Breaking change.** These columns previously generated `string`, so application code that writes arbitrary strings no longer compiles. To keep the previous types, set this in the mapper's `options`:
+**Breaking change.** MySQL and DuckDB enum columns previously generated `string`, so application code that writes arbitrary strings no longer compiles. To keep the previous types, set this in the mapper's `options`:
 
 ```json
 { "types": { "allowedValues": "kind" } }

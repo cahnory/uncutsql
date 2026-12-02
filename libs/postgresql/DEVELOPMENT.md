@@ -426,6 +426,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 24. Carried enum renames and `NewEnumValueUsed` (PGA-04-6-b): see [Enums](#enums).
 - [x] 25. Retyping to, from and between enums (PGA-04-7): see [Enums](#enums). Tests:
       `tests/enum-retype.test.ts`, `tests/native/migrations.ts`.
+- [x] 26. Enum semantic resolution (PGA-04-10, ADR 0028 Decision 6): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -485,15 +486,22 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   read it (PostgreSQL rebuilds plain column terms), and join `retyped` for views, triggers and
   foreign keys. Every other pair with an enum, and a generated column, is `UnsupportedTypeChange`.
   A `using` retype to an enum with an `AddValue` is `NewEnumValueUsed`, one per added label.
-- **Not yet.** The semantic resolver reads enums as opaque (PGA-04-10).
-  Not planned: a table or view that takes the name of an enum the same migration drops, or an enum
+- **Semantic resolution** (ADR 0028 Decision 6). `resolveColumnType` takes the managed and
+  external enums (`modelEnums`) and resolves a reference to an enforced `text` domain with the
+  labels in sort order, without repeats. An enum the model does not hold is opaque. Enum arrays
+  stay opaque like every array, so `status[]` has no values until arrays become lists (ADR 0015
+  follow-up). A string literal default, or a cast of one to the column's enum, is usable
+  (`UnknownEnumValue` guarantees the label); a boolean one is not, even on an enum named
+  `boolean`. The comparison with a MySQL `enum` is in `apps/demo/tests/enum-domains.test.ts`,
+  since dialect packages cannot depend on each other.
+- **Not planned:** a table or view that takes the name of an enum the same migration drops, or an enum
   that takes the name of a relation it drops, fails at apply.
 - **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
   enum, owner)` (`owner.source` is the model object) for every string literal, or array literal element, that resolves to an enum in the
   positions of ADR 0028 Decision 3, and writes back the label it returns; unchanged objects keep
   their identity. `UnknownEnumValue` is built on it, on the final model, so labels added by
-  `ADD VALUE` anywhere count. Carried renames and `NewEnumValueUsed` are built on it too, and
-  PGA-04-10 is meant to be. External objects
+  `ADD VALUE` anywhere count. Carried renames and `NewEnumValueUsed` are built on it too.
+  External objects
   are not read. In view queries a column is typed through aliases, joins, outer queries, CTEs and
   other views; a compound query, an unlabelled expression column other than a column reference and
   a `*` over a `USING` join leave a relation's columns unknown, so that nothing is reported through
@@ -504,7 +512,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   exist for access method gin without extension btree_gin" (as for every built-in class name that
   an extension provides for another method).
 - **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/enum-migrations.test.ts`,
-  `tests/enum-carried.test.ts`, `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
+  `tests/enum-carried.test.ts`, `tests/semantic-enums.test.ts`, `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
   `native.test.ts` and `native/migrations.ts`.
 
 ## Triggers
@@ -938,6 +946,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-10 (ADR 0028 Decision 6): enum columns resolve to a `text` domain with `values` instead
+  of `opaque`, without the `postgresql.type.opaque` warning, so code generation types them as
+  literal unions unless a column override applies.
 - PGA-04-7 (ADR 0028 Decision 4): `AlterColumnType` gains `using`, written as `USING …`.
   Changed message: `UnsupportedTypeChange` for a pair with an enum no longer says "not supported
   yet for enum types"; it names the conversions an enum allows.

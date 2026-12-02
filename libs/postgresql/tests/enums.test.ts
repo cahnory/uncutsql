@@ -11,7 +11,6 @@ import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { dataTypeLabel, fromDataType, toDataType } from "../src/model/data-type.ts";
 import type { EnumDataType } from "../src/model/data-type.ts";
-import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -320,14 +319,4 @@ test("fromDatabaseSchema refuses references to undeclared enums and malformed en
   ] as unknown as DatabaseSchema[]) {
     assert.ok(Result.isFailure(Effect.runSync(Effect.result(fromDatabaseSchema(broken)))));
   }
-});
-
-test("enum columns are opaque to the semantic resolver until PGA-04-10", () => {
-  const value = model("CREATE TYPE s AS ENUM ('a'); CREATE TABLE t (a s NOT NULL DEFAULT 'a'::s)");
-  const { columns, diagnostics: found } = resolveTableColumns(value.tables[0]!, []);
-  assert.deepEqual(
-    found.map((item) => item.code),
-    ["postgresql.type.opaque"],
-  );
-  assert.deepEqual(columns[0]!.insert.omission, { status: "known", value: "allowed" });
 });

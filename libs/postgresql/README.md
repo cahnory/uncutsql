@@ -164,7 +164,8 @@ or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` wi
 Limits:
 
 - `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
-- Enum columns and their arrays have no semantic domain yet: code generation treats them as opaque.
+- Code generation types enum columns as the union of their labels. Enum arrays have no semantic
+  domain yet: they are opaque and need a column override.
 - Literals in other positions are not checked, nor are function bodies.
 - Comparing two different enums, or an enum with `text`, is not reported: the migration fails in
   PostgreSQL. This includes `column = ANY (ARRAY['a'])`, which needs casts

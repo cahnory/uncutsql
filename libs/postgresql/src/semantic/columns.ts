@@ -2,6 +2,7 @@ import { Result } from "effect";
 
 import type {
   Constraint,
+  DatabaseEnum,
   DatabaseSchema,
   DatabaseTable,
   SemanticColumn,
@@ -53,6 +54,10 @@ export const nonNullExtensionDefaultFunctions: readonly string[] = Object.freeze
 
 const records = (value: unknown): readonly Readonly<Record<string, unknown>>[] =>
   Array.isArray(value) ? (value as unknown[]).filter(isRecord) : [];
+
+/** The managed and external enums of a model, which `resolveColumnType` reads labels from. */
+export const modelEnums = (model: DatabaseSchema): readonly DatabaseEnum[] =>
+  [...records(model.enums), ...records(model.externals?.enums)] as unknown as DatabaseEnum[];
 
 /**
  * The qualified calls that are usable defaults because a declared extension, managed or external,
@@ -199,6 +204,10 @@ const isUsable = (
     switch (value._tag) {
       case "BooleanLiteral":
         // A bare boolean is assigned through a cast that may fail at insert, except to boolean.
+        // No boolean converts to an enum, whatever the enum is named.
+        if (column?.kind === "enum") {
+          return false;
+        }
         return cast ? explicitFits : column?.name === "boolean";
       case "StringLiteral":
         if (cast || !modified) {
@@ -362,12 +371,13 @@ export interface TableColumnsResolution {
 /**
  * The column facts of a structural table (ADR 0005, Decision 2). The primary key comes from the
  * resolved keys and from the column and table `PrimaryKey` constraints. `extensionCalls` is
- * `usableExtensionCalls` of the table's model.
+ * `usableExtensionCalls` and `enums` is `modelEnums` of the table's model.
  */
 export const resolveTableColumns = (
   table: DatabaseTable,
   keys: readonly SemanticKey[],
   extensionCalls: ReadonlySet<string> = new Set(),
+  enums: readonly DatabaseEnum[] = [],
 ): TableColumnsResolution => {
   const primary = new Set<string>(keys.find(({ kind }) => kind === "primary")?.columns ?? []);
   for (const item of table.constraints ?? []) {
@@ -390,7 +400,7 @@ export const resolveTableColumns = (
       identity: { key: column.key, table: table.identity },
       kind: "column",
     } as const;
-    const resolution = resolveColumnType(column.dataType);
+    const resolution = resolveColumnType(column.dataType, enums);
     for (const diagnostic of resolution.diagnostics) {
       diagnostics.push({ ...diagnostic, subjects: [subject] });
     }

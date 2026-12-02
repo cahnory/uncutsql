@@ -1071,3 +1071,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 Native results, PostgreSQL 18.7, through the driver: the `valid-enums` fixtures (quoted, qualified, empty, `BEFORE`/`AFTER`-ordered, array, signature and external enums) migrate up, verify and roll back; labels added by `BEFORE` and `AFTER` give the model and fingerprint of the inline list. A label added, renamed or reordered by hand and a type created or dropped by hand differ in `enums`; a type renamed by hand differs in `columns` and `enums`. A history row without the entry reports no drift, a database holding only an enum is nonempty, and external enums that are missing, not an enum, or have an extra or reordered label are refused.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-10 — Enum semantic resolution
+
+PostgreSQL part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 6: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums).
+
+- Enum string defaults were already usable; boolean defaults on enum columns, which PostgreSQL cannot convert, no longer are (not probed natively).
+- The PostgreSQL and MySQL domain comparison is in `apps/demo/tests/enum-domains.test.ts`: dialect packages cannot depend on each other.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

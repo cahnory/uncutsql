@@ -59,8 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P5,P6,P7,P8 done
-    class P4 active
+    class P1,P2,P3,P4,P5,P6,P7,P8 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -134,8 +133,9 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-04-8: the PostgreSQL driver introspects enums, reports their drift and checks external enums, so it applies these migrations; [record](../postgresql-adoption.md#pga-04-8--enum-introspection-and-drift).
 - [x] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
   - PGA-04-6-b: such plans are refused (`NewEnumValueUsed`), and enum and value renames are carried into dependents without rebuilds; [record](../postgresql-adoption.md#pga-04-6-b--carried-enum-renames-and-new-values).
-- [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.
+- [x] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.
   - PGA-04-9: the refinement is in core, MySQL, DuckDB and the TypeScript mapper; PostgreSQL is PGA-04-10; [record](../postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract).
+  - PGA-04-10: PostgreSQL enum columns resolve to their labels and their string defaults are usable; enum arrays stay opaque; [record](../postgresql-adoption.md#pga-04-10--enum-semantic-resolution).
 
 **Acceptance:** native tests cover adding a value followed by its use. Code generation produces the same literal union for a PostgreSQL enum and an equivalent MySQL `enum`.
 
