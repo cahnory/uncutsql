@@ -194,6 +194,27 @@ Command: `pnpm bench:dialects`. Environment: commit `0128197` with the EA-03-2 b
 
 Budget at every site: median ≤ 30 ms, p95 ≤ 60 ms, and synthetic median ≤ 1.5 × statement-alone median (Ratio). All sites meet it. `FOREIGN KEY` columns is the slowest because the closers fail before its tail is probed.
 
+## Completion (EA-04)
+
+The same measurement for `@uncutsql/postgresql` at every PostgreSQL site of Decision 5. The synthetic document is the 25-table PostgreSQL schema followed by the statement. Table sites and `CREATE TABLE` column sites cut the last synthetic table statement; index and `ALTER` sites use a one-line statement. Every call checks the expected kind and `qualify` (set at the three table sites, all unqualified).
+
+Command: `pnpm bench:dialects`. Environment: commit `7387db6` with the EA-04-2 bench changes, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-02.
+
+| Site (PostgreSQL)                   | Expected | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |
+| ----------------------------------- | -------- | --------------: | -----------: | ------------------: | ---------------: | ----: |
+| REFERENCES table                    | table    |           1.813 |        4.473 |               1.721 |            4.332 |  0.95 |
+| REFERENCES columns                  | column   |           3.335 |        6.527 |               3.303 |            6.269 |  0.99 |
+| PRIMARY KEY/UNIQUE columns          | column   |           3.910 |        6.495 |               3.900 |            6.452 |  1.00 |
+| CREATE TABLE FOREIGN KEY columns    | column   |           9.027 |       11.840 |              10.284 |           13.263 |  1.14 |
+| ALTER TABLE ADD FOREIGN KEY columns | column   |           0.434 |        0.556 |               0.431 |            0.598 |  0.99 |
+| ALTER TABLE ADD PRIMARY KEY columns | column   |           0.081 |        0.228 |               0.085 |            0.108 |  1.04 |
+| CREATE INDEX target                 | table    |           0.258 |        0.341 |               0.263 |            0.368 |  1.02 |
+| CREATE INDEX columns                | column   |           0.153 |        0.214 |               0.162 |            0.232 |  1.05 |
+| ALTER TABLE target                  | table    |           0.242 |        0.493 |               0.217 |            0.411 |  0.90 |
+| ALTER COLUMN                        | column   |           0.130 |        0.182 |               0.127 |            0.154 |  0.97 |
+
+All sites meet the EA-03 budget (median ≤ 30 ms, p95 ≤ 60 ms, Ratio ≤ 1.5).
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 80–190 KB/s, so parsing is roughly 10× slower.

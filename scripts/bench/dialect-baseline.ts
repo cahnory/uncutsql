@@ -316,43 +316,53 @@ const benchmarkPostgresql = (iterations: Iterations, document: string, source: s
   ];
 };
 
-// Name completion (EA-03, ADR 0025 Decision 6): one partial statement per site of Decision 5,
+// Name completion (EA-03, EA-04, ADR 0025 Decision 6): one partial statement per site of Decision 5,
 // completed alone and after the synthetic schema.
 interface CompletionSite {
   expected: "column" | "table";
+  /** An unqualified PostgreSQL table site, where tables of other schemas are candidates too. */
+  qualify?: boolean;
   site: string;
   statement: string;
 }
 
 interface CompletionRow {
   alone: Row;
+  dialect: string;
   site: CompletionSite;
   synthetic: Row;
 }
 
 const benchmarkCompletion = (
   service: typeof languageService,
-  label: string,
+  dialect: string,
   schemaSource: string,
   schemaStatements: number,
   sites: readonly CompletionSite[],
 ): CompletionRow[] =>
   sites.map((site) => {
-    const row = (document: string, source: string, statements: number) =>
-      measure(
+    const row = (document: string, source: string, statements: number) => {
+      const label = `${dialect.toLowerCase()} completion, ${document}`;
+      return measure(
         demoIterations,
-        `${label}${document}`,
+        label,
         `complete: ${site.site}`,
         Buffer.byteLength(source),
         statements,
         () => {
-          if (service.complete?.(source, source.length)?.expected !== site.expected) {
-            throw new Error(`${label}${document}: ${site.site} must expect a ${site.expected}`);
+          const completion = service.complete?.(source, source.length);
+          if (completion?.expected !== site.expected) {
+            throw new Error(`${label}: ${site.site} must expect a ${site.expected}`);
+          }
+          if ((completion.qualify ?? false) !== (site.qualify ?? false)) {
+            throw new Error(`${label}: ${site.site} has the wrong qualify`);
           }
         },
       );
+    };
     return {
       alone: row("statement alone", site.statement, 1),
+      dialect,
       site,
       synthetic: row("after synthetic schema", schemaSource + site.statement, schemaStatements + 1),
     };
@@ -394,6 +404,64 @@ const sqliteCompletionSites = (schemaSource: string, tables: number): Completion
       expected: "column",
       site: "CREATE INDEX columns",
       statement: `CREATE INDEX bench_idx ON table_${tables - 1} (`,
+    },
+  ];
+};
+
+/** The PostgreSQL sites, cut from the last table of a synthetic schema of at least 3 tables. */
+const postgresqlCompletionSites = (schemaSource: string, tables: number): CompletionSite[] => {
+  const from = schemaSource.lastIndexOf("CREATE TABLE ");
+  const table = schemaSource.slice(from, schemaSource.indexOf(";", from) + 1);
+  const parent = postgresqlTable(tables - 2);
+  const target = postgresqlTable(tables - 1);
+  return [
+    {
+      expected: "table",
+      qualify: true,
+      site: "REFERENCES table",
+      statement: cutAfter(table, "REFERENCES "),
+    },
+    {
+      expected: "column",
+      site: "REFERENCES columns",
+      statement: cutAfter(table, `REFERENCES ${parent} (`),
+    },
+    {
+      expected: "column",
+      site: "PRIMARY KEY/UNIQUE columns",
+      statement: cutAfter(table, "UNIQUE ("),
+    },
+    {
+      expected: "column",
+      site: "CREATE TABLE FOREIGN KEY columns",
+      statement: cutAfter(table, "FOREIGN KEY ("),
+    },
+    {
+      expected: "column",
+      site: "ALTER TABLE ADD FOREIGN KEY columns",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (`,
+    },
+    {
+      expected: "column",
+      site: "ALTER TABLE ADD PRIMARY KEY columns",
+      statement: `ALTER TABLE ${target} ADD PRIMARY KEY (`,
+    },
+    {
+      expected: "table",
+      qualify: true,
+      site: "CREATE INDEX target",
+      statement: "CREATE INDEX bench_idx ON ",
+    },
+    {
+      expected: "column",
+      site: "CREATE INDEX columns",
+      statement: `CREATE INDEX bench_idx ON ${target} (`,
+    },
+    { expected: "table", qualify: true, site: "ALTER TABLE target", statement: "ALTER TABLE " },
+    {
+      expected: "column",
+      site: "ALTER COLUMN",
+      statement: `ALTER TABLE ${target} ALTER COLUMN `,
     },
   ];
 };
@@ -518,13 +586,24 @@ rows.push(
 // The sites need a table with a table-level foreign key, which the third table is the first to have.
 const completionTables = Math.max(tableCount, 3);
 const completionSchema = synthesize(completionTables);
-const completionRows = benchmarkCompletion(
-  languageService,
-  "sqlite completion, ",
-  completionSchema,
-  synthesizedStatements(completionTables),
-  sqliteCompletionSites(completionSchema, completionTables),
-);
+const postgresqlCompletionTables = Math.max(postgresqlTableCount, 3);
+const postgresqlCompletionSchema = synthesizePostgresql(postgresqlCompletionTables);
+const completionRows = [
+  ...benchmarkCompletion(
+    languageService,
+    "SQLite",
+    completionSchema,
+    synthesizedStatements(completionTables),
+    sqliteCompletionSites(completionSchema, completionTables),
+  ),
+  ...benchmarkCompletion(
+    postgresqlService,
+    "PostgreSQL",
+    postgresqlCompletionSchema,
+    synthesizedPostgresqlStatements(postgresqlCompletionTables),
+    postgresqlCompletionSites(postgresqlCompletionSchema, postgresqlCompletionTables),
+  ),
+];
 
 console.log(
   "| Document | Bytes | Stmts | Operation | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |",
@@ -541,15 +620,16 @@ for (const row of rows) {
 
 console.log(
   `\n## Completion\n\n\`languageService.complete(document, document.length)\`, ${demoIterations.warmup} warm-up + ` +
-    `${demoIterations.runs} samples; synthetic documents are ${completionTables} SQLite tables followed by the statement.\n`,
+    `${demoIterations.runs} samples; synthetic documents are ${completionTables} SQLite or ` +
+    `${postgresqlCompletionTables} PostgreSQL tables followed by the statement.\n`,
 );
 console.log(
   "| Dialect | Site | Expected | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |",
 );
 console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
-for (const { alone, site, synthetic } of completionRows) {
+for (const { alone, dialect, site, synthetic } of completionRows) {
   console.log(
-    `| SQLite | ${site.site} | ${site.expected} | ${alone.medianMs.toFixed(3)} | ${alone.p95Ms.toFixed(3)} | ` +
+    `| ${dialect} | ${site.site} | ${site.expected} | ${alone.medianMs.toFixed(3)} | ${alone.p95Ms.toFixed(3)} | ` +
       `${synthetic.medianMs.toFixed(3)} | ${synthetic.p95Ms.toFixed(3)} | ` +
       `${(synthetic.medianMs / alone.medianMs).toFixed(2)} |`,
   );
