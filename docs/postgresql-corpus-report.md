@@ -64,7 +64,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `COMMENT ON`                                  | 5       | 64          |
+| 1    | `model: UnsupportedComment`                   | 5       | 64          |
 | 2    | `model: UndeclaredTable`                      | 3       | 208         |
 | 3    | `model: UndeclaredType`                       | 2       | 14          |
 | 4    | `CREATE TABLE`                                | 2       | 3           |
@@ -102,7 +102,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `model: UndeclaredTable`                      | 5       | 323         |
 | 2    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
-| 3    | `COMMENT ON`                                  | 5       | 64          |
+| 3    | `model: UnsupportedComment`                   | 5       | 64          |
 | 4    | `INSERT`                                      | 5       | 22          |
 | 5    | `DO`                                          | 4       | 115         |
 | 6    | `UPDATE`                                      | 4       | 65          |
@@ -186,16 +186,16 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- |
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 15       | no       | valid on 18.7                                                                                      |
-| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 54       | no       | valid on 18.7                                                                                      |
+| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 49       | no       | valid on 18.7                                                                                      |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 98       | no       | valid on 18.7                                                                                      |
-| feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 17       | no       | valid on 18.7                                                                                      |
-| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 181      | no       | valid on 18.7                                                                                      |
+| feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 14       | no       | valid on 18.7                                                                                      |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 139      | no       | valid on 18.7                                                                                      |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 286      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 65       | no       | valid on 18.7                                                                                      |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 41       | no       | valid on 18.7                                                                                      |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 182      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
-| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 41       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 181      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
+| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 28       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 1        | no       | valid on 18.7                                                                                      |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      |
 | umami               | ddl     | prisma      | MIT          | 15          | 216        | 68       | no       | valid on 18.7                                                                                      |

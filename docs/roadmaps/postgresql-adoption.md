@@ -234,6 +234,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
 - [ ] Support `COMMENT ON` for schemas, tables, columns, views, types, functions, indexes and constraints, and migrate comment changes.
   - PGA-09-1: design in [ADR 0029](../adr/0029-postgresql-comments.md), slices PGA-09-2 to PGA-09-10; [record](../postgresql-adoption.md#pga-09-1--comments-model-adr).
   - PGA-09-2: core comments, diff and `SetComment` done; every dialect refuses them by name; [record](../postgresql-adoption.md#pga-09-2--core-comments).
+  - PGA-09-3: `COMMENT ON` syntax done; the model refuses it until PGA-09-4; [record](../postgresql-adoption.md#pga-09-3--comment-syntax).
 - [ ] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
 
 **Acceptance:** changing a comment produces a one-statement migration, and generated Kysely and Effect SQL code carries column comments.

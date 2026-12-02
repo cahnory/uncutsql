@@ -160,6 +160,10 @@ const alterType = {
   accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
   rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
 };
+const commentOn = {
+  accepted: ["COMMENT ON TABLE s.t IS 'x'", "comment on function f(in a int) is $$x$$"],
+  rejected: ["COMMENT ON TABLE t IS NULL", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+};
 const createEnumType = {
   accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
   rejected: ["CREATE TYPE t", "CREATE TYPE t AS ENUM ('a', 'a')", "CREATE TABLE t ()"],
@@ -302,6 +306,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
+  commentOn,
   createEnumType,
   createExtension: {
     accepted: [
@@ -565,6 +570,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
   },
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.COMMENT_ON.codec": commentOn,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],

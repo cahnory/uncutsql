@@ -30,6 +30,7 @@ import type {
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -290,9 +291,26 @@ const tableModel = (
   };
 };
 
+/** The object a `COMMENT ON` is reported on. */
+const commentIdentity = ({ target }: CommentOn): TableIdentity => {
+  switch (target.kind) {
+    case "EXTENSION":
+    case "SCHEMA":
+      return { name: target.name };
+    case "COLUMN":
+    case "CONSTRAINT":
+    case "TRIGGER":
+      return relationIdentity(target.schema, target.table);
+    default:
+      return relationIdentity(target.schema, target.name);
+  }
+};
+
 /** The object a statement's diagnostics are reported on. */
 const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
+    case "CommentOn":
+      return commentIdentity(statement);
     case "AlterTable":
     case "CreateTrigger":
       return relationIdentity(statement.schema, statement.table);
@@ -1205,6 +1223,15 @@ export const toDatabaseSchema = (
       externalEnums.push(item);
     };
     for (const written of statements) {
+      // ADR 0029: the model has no comments yet, so the statement is refused by name.
+      if (written._tag === "CommentOn") {
+        report(
+          commentIdentity(written),
+          "UnsupportedComment",
+          `COMMENT ON is not supported yet (COMMENT ON ${written.target.kind})`,
+        );
+        continue;
+      }
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
       for (const problem of extended.problems) {

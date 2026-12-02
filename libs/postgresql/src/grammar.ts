@@ -5,6 +5,8 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { commentOnRule } from "./codecs/comment.ts";
+import type { CommentOn } from "./codecs/comment.ts";
 import { createExtensionRule } from "./codecs/create-extension.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
@@ -82,6 +84,8 @@ export interface PostgresqlGrammar {
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `COMMENT ON target IS string`: the syntax of ADR 0029 Decision 1. */
+  readonly commentOn: Codec<CommentOn>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createEnumType: Codec<CreateEnumType>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
@@ -223,11 +227,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalType = declareExternalTypeRule(names);
   const createEnumType = createEnumTypeRule(names);
   const alterType = alterTypeRule(names);
+  const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterSequence,
       alterTable,
       alterType,
+      commentOn,
       createEnumType,
       createExtension,
       createFunction,
@@ -251,6 +257,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    commentOn,
     createEnumType,
     createExtension,
     createFunction,
@@ -305,6 +312,9 @@ export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
 /** `ALTER TYPE … ADD VALUE` of the default grammar. */
 export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;
+
+/** `COMMENT ON` of the default grammar. */
+export const commentOn: Codec<CommentOn> = grammar.commentOn;
 
 /** `CREATE TYPE … AS ENUM` of the default grammar. */
 export const createEnumType: Codec<CreateEnumType> = grammar.createEnumType;

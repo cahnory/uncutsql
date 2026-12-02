@@ -4,6 +4,7 @@ export {
   alterTable,
   alterType,
   columnDefinition,
+  commentOn,
   createEnumType,
   createExtension,
   createFunction,
@@ -102,6 +103,7 @@ export type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
+export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 export type {
   CreateFunction,

@@ -569,6 +569,29 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes and the
   driver's native file applies and introspects.
 
+## Comments
+
+`codecs/comment.ts` reads `COMMENT ON target IS string`
+([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
+`CommentOn`, dispatched by the `COMMENT_ON` statement member. Only the syntax exists:
+`toDatabaseSchema` reports each statement as `UnsupportedComment` ("COMMENT ON is not supported
+yet"), and the language service does not report target names yet.
+
+- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
+  `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
+  `TRIGGER name ON [schema.]relation` and `FUNCTION [schema.]name ([[IN | INOUT | VARIADIC]
+  [argname] argtype [, …]])`. Argument types are read as in `CREATE FUNCTION` and written in
+  canonical spelling.
+- Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
+  decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
+  are rejected by the lexer.
+- Rejected by name ("… is not supported yet", at the offending token): `IS NULL` and `IS ''`
+  ("a schema file declares the end state; remove the COMMENT ON statement instead"), `FUNCTION`
+  without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
+  `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
+  `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
+- Tests: `tests/comment-syntax.test.ts`.
+
 ## External declarations
 
 `codecs/declare-external.ts` reads `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION`
@@ -946,6 +969,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-09-3 (ADR 0029 Decision 1): `Statement` gains `CommentOn` and
+  `PostgresqlStatementMembers` gains `COMMENT_ON`, so an exhaustive switch on statements must
+  handle it. Changed message: `COMMENT ON` parses, and `toDatabaseSchema` refuses it as
+  `UnsupportedComment` instead of the parser rejecting the statement.
 - PGA-04-10 (ADR 0028 Decision 6): enum columns resolve to a `text` domain with `values` instead
   of `opaque`, without the `postgresql.type.opaque` warning, so code generation types them as
   literal unions unless a column override applies.

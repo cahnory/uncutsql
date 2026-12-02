@@ -1141,3 +1141,14 @@ Core has the `comment` field, view `columnComments`, `ExternalComment`, `Comment
 - For PGA-09-6: a table constraint whose properties change with a column rename has no `CommentChanged`, although PostgreSQL keeps the constraint and its comment. Equal column constraints on two columns have equal comment targets.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-09-3 — Comment syntax
+
+`COMMENT ON` parses and formats as [ADR 0029](adr/0029-postgresql-comments.md) Decision 1 describes ([syntax and rejections](../libs/postgresql/DEVELOPMENT.md#comments)). `toDatabaseSchema` refuses it as `UnsupportedComment` until PGA-09-4.
+
+- Corpus: all 64 occurrences parse. In the [report](postgresql-corpus-report.md), the `COMMENT ON` form becomes `model: UnsupportedComment` (5 schemas, 64).
+- Rejected variants beyond the ADR's list: `OUT` and `IN OUT` signature arguments, `CONSTRAINT … ON DOMAIN` and a database-qualified column.
+- For PGA-09-5: signature types are already reported as type references; no other target name is reported.
+- No native probes.
+
+Corpus acceptance stays 1 of 15 (6.7%).

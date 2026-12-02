@@ -8,6 +8,7 @@ import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
+import type { CommentOn } from "./comment.ts";
 import type { CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
@@ -32,6 +33,7 @@ export type Statement =
   | AlterSequence
   | AlterTable
   | AlterTypeAddValue
+  | CommentOn
   | CreateEnumType
   | CreateExtension
   | CreateFunction
@@ -64,6 +66,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterTypeAddValue>;
+  /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
+  readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
   readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
   /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
@@ -88,6 +92,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterType: Codec<AlterTypeAddValue>;
+  readonly commentOn: Codec<CommentOn>;
   readonly createEnumType: Codec<CreateEnumType>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
@@ -105,6 +110,7 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
   ALTER_TYPE: { codec: codecs.alterType, modifiers: [], tags: { AlterTypeAddValue: true } },
+  COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
     modifiers: [],
@@ -192,11 +198,13 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
  */
 export const statementRule = (members: PostgresqlStatementMembers): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
-  // `ALTER_<WORD>` keys dispatch on `ALTER <word>`, `DECLARE_<WORD>` keys on
-  // `DECLARE EXTERNAL <word>` and plain keys on `CREATE <word>`.
+  // `COMMENT_ON` dispatches on `COMMENT`, `ALTER_<WORD>` keys on `ALTER <word>`,
+  // `DECLARE_<WORD>` keys on `DECLARE EXTERNAL <word>` and plain keys on `CREATE <word>`.
+  const commentKey = "COMMENT_ON";
   const alterPrefix = "ALTER_";
   const declarePrefix = "DECLARE_";
-  const prefixed = (key: string) => key.startsWith(alterPrefix) || key.startsWith(declarePrefix);
+  const prefixed = (key: string) =>
+    key === commentKey || key.startsWith(alterPrefix) || key.startsWith(declarePrefix);
   const keys = Object.keys(record).filter((key) => !prefixed(key));
   const wordsAfter = (prefix: string) =>
     Object.keys(record)
@@ -207,7 +215,7 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
   for (const key of Object.keys(record)) {
-    if (!/^(?:ALTER_|DECLARE_)?[A-Z]+$/.test(key)) {
+    if (key !== commentKey && !/^(?:ALTER_|DECLARE_)?[A-Z]+$/.test(key)) {
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
@@ -285,6 +293,9 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         if (create?.word === "declare" && declareKeys.length > 0) {
           return yield* declaration(start, create.next);
+        }
+        if (create?.word === "comment" && Object.hasOwn(record, commentKey)) {
+          return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;
         }
         if (create?.word === "drop") {
           const dropped = word((yield* trivia.decode(create.next)).next)?.word.toUpperCase();

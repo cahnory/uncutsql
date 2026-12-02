@@ -23,6 +23,7 @@ import type {
   AlterTypeAddValue,
   ColumnConstraint,
   ColumnDefinition,
+  CommentOn,
   CompoundSelect,
   CreateEnumType,
   CreateExtension,
@@ -88,6 +89,7 @@ assertType<
     | AlterSequence
     | AlterTable
     | AlterTypeAddValue
+    | CommentOn
     | CreateEnumType
     | CreateExtension
     | CreateFunction
