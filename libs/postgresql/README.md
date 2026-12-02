@@ -401,10 +401,12 @@ As with every dialect, removing or renaming a table or column needs your
 ## Editor support
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
-configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions
-and external declarations, and go to definition from `REFERENCES`, from the tables a view reads
-and from function calls in the file that declares the function. A table that a view reads cannot be
-renamed.
+configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions,
+extensions and external declarations, and go to definition from `REFERENCES`, from the tables a
+view reads and from function calls in the file that declares the function. Extension types,
+functions, index methods and operator classes go to the extension's declaration, and find
+references lists them; without a declaration they are reported as unresolved references.
+Extensions, and tables that a view reads, cannot be renamed.
 
 ## Code generation
 

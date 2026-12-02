@@ -140,6 +140,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-6: calls to the functions of declared extensions resolve, and `uuid_generate_v4()` defaults make a column optional on insert. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-6--extension-functions).
   - PGA-05-7: indexes accept the access methods and operator classes of declared extensions, including their default classes (`vector` unverified). Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-7--extension-index-methods-and-operator-classes).
   - PGA-05-9: the driver introspects extensions, their types, index methods and operator classes (`vector` unverified); managed extensions apply from PGA-05-10. [record](../postgresql-adoption.md#pga-05-9--extension-introspection).
+  - PGA-05-12: the editor outlines extensions and navigates from their types, functions, index methods and operator classes to the declaration. [record](../postgresql-adoption.md#pga-05-12--extension-language-service).
 - [x] Before applying, check that each extension is available on the server, and report a clear error if it is not.
   - PGA-05-11: every up transaction checks managed extensions (availability, schema, update path, privileges) and external ones (breaking). [record](../postgresql-adoption.md#pga-05-11--apply-time-extension-check).
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).

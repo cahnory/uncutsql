@@ -17,8 +17,18 @@ import type {
   SchemaSymbolKind,
 } from "@uncutsql/core";
 
+import { isIndexMethod } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
+import { punctuation } from "./codecs/lexical.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
+import { builtinFunctionNames } from "./model/builtin-functions.ts";
+import {
+  accessMethodExtension,
+  extensionFunctions,
+  extensionType,
+} from "./model/extensions/catalog.ts";
+import { writtenClassExtension } from "./model/extensions/indexes.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { trivia } from "./tokens.ts";
@@ -29,17 +39,20 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateExtension: "extension",
   CreateFunction: "function",
   CreateIndex: "index",
   CreateSchema: "namespace",
   CreateTable: "table",
   CreateView: "view",
+  DeclareExternalExtension: "extension",
   DeclareExternalFunction: "function",
   DeclareExternalTable: "table",
 };
 
 /** The `detail` of an external declaration: core has no symbol kind for one. */
 const externalDetails: Readonly<Record<string, string>> = {
+  DeclareExternalExtension: "external extension",
   DeclareExternalFunction: "external function",
   DeclareExternalTable: "external table",
 };
@@ -71,6 +84,11 @@ function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
  * name (`pg_` is reserved), so it never equals a table or column key.
  */
 const functionKeyOf = (schema: string, name: string) => keyOf("pg_proc", schema, name);
+
+/** The key of an extension; like `pg_proc`, `pg_extension` cannot be a schema name. */
+const extensionKeyOf = (name: string) => keyOf("pg_extension", name);
+
+const dot = punctuation(".");
 
 const span = ({ end, start }: { end: number; start: number }) => ({ end, start });
 
@@ -216,7 +234,59 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       });
     }
   };
+  /** A use of an object of `extension`, whether or not the document declares it. */
+  const addExtensionUse = (extension: string, use: SourceNode, name: SourceNode = use) => {
+    analysis.references.push({
+      end: use.end,
+      key: extensionKeyOf(extension),
+      ...(name === use ? {} : { selection: span(name) }),
+      start: use.start,
+    });
+  };
+  const readName = (cursor: { readonly offset: number; readonly source: string }) =>
+    Effect.runSync(grammar.names.columnLabel.decode(cursor));
+  /** The extension types under `node`. A `TypeName` node has no children, so its name is re-read. */
+  const addTypes = (node: SourceNode) => {
+    for (const type of descendants(node, "TypeName")) {
+      // The node may start in the trivia before the name, and extends over modifiers and arrays.
+      const first = readName({ offset: type.start, source });
+      const separator = Effect.runSync(Effect.result(dot.decode(first.next)));
+      const last = separator._tag === "Success" ? readName(separator.success.next) : first;
+      const provided = extensionType(last.value);
+      if (provided !== undefined) {
+        const name = last.nodes[0]!;
+        const use = { ...name, start: first.nodes[0]!.start };
+        addExtensionUse(provided.extension.name, use, use.start === name.start ? use : name);
+      }
+    }
+  };
+  /** The extension access method and operator classes of an index; returns their nodes. */
+  const addIndexUses = (node: SourceNode, statement: CreateIndex): readonly SourceNode[] => {
+    const used: SourceNode[] = [];
+    const method = statement.method ?? "btree";
+    const provider = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
+    if (provider !== undefined) {
+      // The index name and the method are the first two direct identifiers.
+      const written = identifiers(node)[1]!;
+      addExtensionUse(provider, written);
+      used.push(written);
+    }
+    // The first `QualifiedName` is the target; the others are the written classes, in term order.
+    const classes = node.children.filter((child) => child.kind === "QualifiedName").slice(1);
+    for (const [order, opclass] of statement.terms
+      .flatMap((term) => term.opclass ?? [])
+      .entries()) {
+      const extension = writtenClassExtension(method, opclass);
+      if (extension !== undefined) {
+        const written = classes[order]!;
+        addExtensionUse(extension, written, qualified(written).name);
+        used.push(written);
+      }
+    }
+    return used;
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
+    addTypes(outer);
     if (outer.kind === "AlterTable") {
       // An out-of-line action declares and outlines nothing. Its foreign key still references, and
       // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
@@ -284,8 +354,14 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     const nameNode = qualifiedDeclarations.has(outer.kind)
       ? qualified(target!).name
       : identifiers(node)[0]!;
-    const written = target === undefined ? undefined : qualified(target).schema;
     const external = externalDetails[outer.kind];
+    // An extension's schema is a clause, and `DECLARE EXTERNAL EXTENSION` always writes it.
+    const written =
+      outer.kind === "CreateExtension"
+        ? (parsed.success.value[position] as { readonly schema?: string }).schema
+        : target === undefined
+          ? undefined
+          : qualified(target).schema;
     const detail =
       external === undefined
         ? written
@@ -301,6 +377,14 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       ...(detail === undefined ? {} : { detail }),
     };
     analysis.symbols.push(symbol);
+    if (kind === "extension") {
+      // No `nameKey` (the server fixes the name) and no completion `kind`.
+      analysis.declarations.push({
+        key: extensionKeyOf(symbol.name),
+        selection: symbol.selection,
+      });
+      continue;
+    }
     addCalls(node);
     if (outer.kind === "CreateFunction" || outer.kind === "DeclareExternalFunction") {
       // Overloads share one key, so a call has every overload as its definition.
@@ -334,7 +418,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.occurrences.push({ ...span(target!), key: keyOf(...table), selection: span(name) });
       // Everything but the index name, the target and the bare column terms: expressions and WHERE.
       const bare = [...descendants(node, "IndexColumn")];
-      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare])));
+      const used = addIndexUses(node, parsed.success.value[position] as CreateIndex);
+      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare, ...used])));
       for (const term of bare) {
         const column = identifiers(term)[0]!;
         analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
@@ -424,16 +509,28 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     }
     addReferences(node);
   }
-  // A call refers to a declared function only; a built-in name has no declaration to go to.
+  // A call refers to a function the document declares, else to the extension that provides its
+  // name. A built-in name never reaches an extension unless qualified (ADR 0026 Decision 3).
   const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
   for (const call of calls) {
-    const key = functionKeyOf(call.schema ?? defaultNamespace, nameOf(call.name));
+    const called = nameOf(call.name);
+    const key = functionKeyOf(call.schema ?? defaultNamespace, called);
     if (declared.has(key)) {
       analysis.references.push({
         ...span(call.span),
         key,
         selection: span(call.name),
       });
+    } else if (
+      call.schema !== "pg_catalog" &&
+      !(call.schema === undefined && builtinFunctionNames.has(called))
+    ) {
+      const providers = extensionFunctions(called).map(({ extension }) => extension.name);
+      const provider =
+        providers.find((extension) => declared.has(extensionKeyOf(extension))) ?? providers[0];
+      if (provider !== undefined) {
+        addExtensionUse(provider, call.span, call.name);
+      }
     }
   }
   return trimmed(analysis);

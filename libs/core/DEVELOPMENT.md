@@ -126,6 +126,8 @@ keeps `formatVersion: 2`.
   fields in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExtension`).
 - Breaking for exhaustive consumers: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the
   variants above.
+- Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
+  contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
 ```sh
 pnpm --filter @uncutsql/core check

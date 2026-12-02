@@ -420,8 +420,8 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - `extensionPositions` gives each extension's first declaring statement, for the use-before-
   declaration checks of the slices that resolve extension objects.
 - `canonicalDatabaseSchema` keeps managed extensions and drops external ones.
-- Fixtures with extensions are left out of the native migration oracle. Language service support
-  is PGA-05-12.
+- Fixtures with extensions are left out of the native migration oracle. Language service support:
+  see [Language service](#language-service).
 
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
@@ -544,7 +544,6 @@ ADR 0026 Decision 3 (functions), from PGA-05-6:
 - Tests: `tests/extension-functions.test.ts`. Native fixtures:
   `valid-external/extension-functions.sql` (the `feedbin` form, `uuid-ossp` and `pgcrypto`) and
   `extension-functions-external.sql` (external `uuid-ossp` in `extensions`, with a setup).
-- Not yet: language service references (PGA-05-12).
 
 ### Extension index methods and operator classes
 
@@ -569,7 +568,6 @@ ADR 0026 Decision 3 (index access methods, operator classes), from PGA-05-7:
   pgvector has verified them.
 - Tests: `tests/extension-indexes.test.ts`. Native fixtures:
   `valid-external/extension-indexes.sql` and `extension-indexes-external.sql` (with a setup).
-- Not yet: driver introspection (PGA-05-9) and language service references (PGA-05-12).
 
 ## Language service
 
@@ -598,6 +596,25 @@ is synchronous and total:
   in the document is a reference with that key, `selection` on the name. `pg_proc` cannot be a
   schema name, so the key never equals a table key. Built-in calls have no declaration and no
   reference. `FunctionName` nodes are skipped by `unresolvedNames`;
+- extensions ([ADR 0026](../../docs/adr/0026-postgresql-extensions.md) Decision 8): `CREATE
+  EXTENSION` and `DECLARE EXTERNAL EXTENSION` declare `["pg_extension", name]` without `nameKey`
+  (not renamable) or completion `kind`, and are outlined as `extension`; `detail` is the written
+  `SCHEMA` of a managed one and `external extension` for an external one. References to the key:
+  - catalog type names in any `TypeName` node (its name is re-read from the source, the node has
+    no children);
+  - calls to catalog function names that no function of the document declares, except unqualified
+    built-in names and `pg_catalog` calls. Among several providers, one the document declares wins;
+  - a catalog access method after `USING`, and written catalog operator classes
+    (`writtenClassExtension`; they leave `unresolvedNames`). A default class that is not written
+    has no reference.
+
+  A reference is emitted whether or not the extension is declared, and does not check the schema
+  or arity: one document cannot tell. `analyze` adds no diagnostic for it, since a diagnostic means
+  a parse failure and suspends project checks. An unresolved use has no definition (VS Code warns
+  "Unresolved reference"), and `toDatabaseSchema` reports its `Undeclared…` diagnostic. Limit: a
+  user function that shares a catalog name and is declared in another document is read as the
+  extension's. Tests: `tests/extension-language-service.test.ts`;
+
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column

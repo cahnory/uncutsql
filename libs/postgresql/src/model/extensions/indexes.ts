@@ -78,6 +78,27 @@ const classProblem = (
 };
 
 /**
+ * The extension a written class of `method` names, whether or not it is declared, or `undefined`
+ * for a built-in or unknown class. A class of another method still names its extension.
+ */
+export const writtenClassExtension = (
+  method: string,
+  { name, schema }: OperatorClassName,
+): string | undefined => {
+  const inCatalog = schema === undefined || schema === "pg_catalog";
+  if (inCatalog && isOperatorClassOf(method, name)) {
+    return undefined;
+  }
+  const provided = extensionOperatorClass(method, name);
+  if (provided !== undefined) {
+    return provided.extension.name;
+  }
+  return inCatalog && operatorClassNames.has(name)
+    ? undefined
+    : extensionOperatorClassesNamed(name)[0]?.extension.name;
+};
+
+/**
  * The problems of an index's access method and operator classes against the extensions declared
  * before it. A column term without a class needs the extension that provides the default class of
  * its type, when no built-in default exists. Expression terms have no known type.

@@ -114,6 +114,7 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
 
 const kinds: Record<SchemaSymbolKind, vscode.SymbolKind> = {
   column: vscode.SymbolKind.Field,
+  extension: vscode.SymbolKind.Package,
   function: vscode.SymbolKind.Function,
   index: vscode.SymbolKind.Key,
   namespace: vscode.SymbolKind.Namespace,

@@ -6,6 +6,7 @@ export interface SourceSpan {
 
 export type SchemaSymbolKind =
   | "column"
+  | "extension"
   | "function"
   | "index"
   | "namespace"

@@ -756,3 +756,13 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - The external mismatches list tables, functions, then extensions in name order; the ADR's example sentence does not fix an order.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-12 — Extension language service
+
+The language service declares, outlines and navigates to extensions as [ADR 0026](adr/0026-postgresql-extensions.md#decision-8--language-service) Decision 8 decides; core `SchemaSymbolKind` gains `extension`, which VS Code shows as a package. The rules and limits are in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#language-service).
+
+- A use of an undeclared extension object is a reference without a definition. Its `Undeclared…` diagnostic stays a `toDatabaseSchema` diagnostic: an `analyze` diagnostic would suspend project checks, and one document cannot see the other files.
+- Rejected: references only for extensions declared in the same document, which would break definition across files.
+- Not verified in a VS Code host: the symbol kind mapping is checked by types only.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
