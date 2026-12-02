@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterSequenceRule } from "./codecs/alter-sequence.ts";
+import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -48,6 +50,8 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
+  /** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`. */
+  readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
   readonly alterTable: Codec<AlterTable>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
@@ -165,8 +169,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
   });
+  const alterSequence = alterSequenceRule(names);
   const statements = Object.freeze(
     postgresqlStatementMembers({
+      alterSequence,
       alterTable,
       createIndex,
       createSchema,
@@ -177,6 +183,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterSequence,
     alterTable,
     columnConstraint,
     columnConstraints,
@@ -218,6 +225,9 @@ export const query: Codec<Query> = grammar.query;
 
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `ALTER SEQUENCE … OWNED BY` of the default grammar. */
+export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
 /** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;

@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterSequence,
   alterTable,
   columnDefinition,
   createIndex,
@@ -58,6 +59,7 @@ export type {
 } from "./codecs/create-index.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
+export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
   AlterTable,
   AlterTableAddConstraint,

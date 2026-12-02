@@ -416,16 +416,6 @@ test("fromDatabaseSchema writes unowned sequences before the tables and round-tr
   assert.equal(write(convert(written)), written);
 });
 
-test("fromDatabaseSchema refuses an owned sequence by name", () => {
-  const model = convert("CREATE TABLE t (id int); CREATE SEQUENCE s OWNED BY t.id");
-  const result = Effect.runSync(Effect.result(fromDatabaseSchema(model)));
-  assert.ok(Result.isFailure(result));
-  assert.match(
-    (result.failure as Error).message,
-    /Sequence public\.s is owned by public\.t\.id and cannot be written yet/,
-  );
-});
-
 test("fromDatabaseSchema refuses sequence models the subset cannot write", () => {
   const base = convert("CREATE SEQUENCE s");
   const sequence = base.sequences![0]!;

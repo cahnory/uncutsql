@@ -98,10 +98,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `NotASequence`, `UnboundSequenceReference` (also for a literal that is not a name),
       `UnsupportedSequenceFunction`, `SequenceOwnerNotTable`, `SequenceOwnerSchema`, and the existing
       `UndeclaredTable`, `UndeclaredColumn`, `NameTooLong`, `RelationNameCollision`,
-      `IgnoredIfNotExists`. `DuplicateSequenceOwner` cannot occur before `ALTER SEQUENCE … OWNED BY`
-      (PGA-03-6) and is added there. `fromDatabaseSchema` writes unowned sequences before the
-      tables, with `AS` and every non-default option; an owned sequence is refused by name until
-      PGA-03-6. Valid fixtures with sequences are left out of the native migration tests until
+      `IgnoredIfNotExists`. `fromDatabaseSchema` writes sequences before the tables, with `AS` and
+      every non-default option; owners are written by PGA-03-6 (item 9d). Valid fixtures with sequences are left out of the native migration tests until
       PGA-03-7 lowers sequences; `tests/native/catalog.ts` compares them in `sequences`.
 - [x] 9c. `serial` types (PGA-03-5-b, ADR 0022 Decision 3): `serialTypeName` in
       `codecs/type-name.ts` reads the six spellings only through `columnDefinitionRule`; the
@@ -116,10 +114,27 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       exactly an expansion (default last, sequence read by that default only) for
       `fromDatabaseSchema`, which writes the spelling by integer type and omits the sequence;
       `sameModel` compares sequences sorted, since a serial sequence is created with its table.
-      `DuplicateSequenceOwner` does not exist yet; PGA-03-6 must count a serial-expanded owner as
-      set (`serialColumns` already identifies them). Valid fixtures with a serial column are left
+      Valid fixtures with a serial column are left
       out of the native migration tests until PGA-03-7. Native test: derived names, `NOT NULL`
       and the catalog equal to the explicit form (P1a, P1b, P1e).
+- [x] 9d. ALTER SEQUENCE … OWNED BY (PGA-03-6, ADR 0022 Decision 2): `codecs/alter-sequence.ts`
+      under the dispatch key `ALTER_SEQUENCE`, with the owner codec shared with `CREATE SEQUENCE`
+      (`decodeSequenceOwner`, `encodeSequenceOwner`). Every other action is named like the corpus
+      classifier names it, from `tokensAt` and `isKeyword` of `alter-table.ts`
+      (`ALTER SEQUENCE … RESTART`, `… RENAME TO`, `… SET SCHEMA`, `… OWNER TO`, `… INCREMENT`,
+      `ALTER SEQUENCE IF EXISTS`, `OWNED BY NONE`, `multiple ALTER SEQUENCE options`). In
+      `toDatabaseSchema`, `alterSequence` sets `owner` in document order through the
+      `sequenceOwner` check that `CREATE SEQUENCE` shares, so both give the same model.
+      Diagnostics: `UndeclaredSequence`, `NotASequence`, `UndeclaredTable`, `UndeclaredColumn`,
+      `SequenceOwnerNotTable`, `SequenceOwnerSchema` and `DuplicateSequenceOwner` (owner already
+      set by `CREATE SEQUENCE`, an earlier `ALTER SEQUENCE` or a serial expansion; never an
+      override). `fromDatabaseSchema` writes every sequence that is not a serial expansion as a
+      `CREATE SEQUENCE` without `OWNED BY` before the tables and an owned one's
+      `ALTER SEQUENCE … OWNED BY` after all tables (`alterSequenceSyntax`), as `pg_dump` orders
+      them; no owned-sequence refusal remains. The language service reports the owner table and
+      column as references and does not outline the statement. Fixtures: `valid/alter-sequence.sql`
+      (with `pg_dump`'s spelling of a serial column), two `rejected/invalid` and three
+      `rejected/out-of-scope`.
 - [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
       the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
       written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
@@ -339,6 +354,13 @@ A failing check reports its reason in the server's `DETAIL`. This format is a co
 to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
+
+- PGA-03-6 (ADR 0022 Decision 2): `ALTER SEQUENCE … OWNED BY` is accepted and `Statement` gains
+  `AlterSequence` (new codec `alterSequence`, grammar field and dispatch key `ALTER_SEQUENCE`).
+  `fromDatabaseSchema` no longer refuses an owned sequence. The generic "other statements are
+  not supported" message of `ALTER SEQUENCE` is replaced by one naming the action. New
+  diagnostic: `DuplicateSequenceOwner`; `UndeclaredSequence` and `NotASequence` also come from
+  `ALTER SEQUENCE`.
 
 - PGA-03-5-b (ADR 0022 Decision 3): `serial`, `smallserial`, `bigserial` and their `serial2/4/8`
   aliases are accepted as a `CREATE TABLE` column type, so `ColumnDefinition.type` is

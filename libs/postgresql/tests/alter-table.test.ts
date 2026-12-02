@@ -183,7 +183,7 @@ test("every other action, form and statement is a committed error that names it"
 
 test("other ALTER and leading verbs keep their generic messages", () => {
   for (const source of [
-    "ALTER SEQUENCE s OWNED BY t.c",
+    "ALTER INDEX i OWNED BY t.c",
     "ALTER INDEX i RENAME TO j",
     "ALTER VIEW v RENAME TO w",
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",

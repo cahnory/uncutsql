@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSequence, SchemaValue } from "@uncutsql/core";
 
+import type { AlterSequence } from "../codecs/alter-sequence.ts";
 import type {
   CreateSequence,
   CreateSequenceOption,
@@ -399,8 +400,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const sequenceKeys: readonly string[] = ["dataType", ...valueKeys];
 
 /**
- * The `CREATE SEQUENCE` of a sequence model, with a qualified name and `AS`. An owned sequence, a
- * catalog, an undeclared namespace or a definition the subset cannot write fail with
+ * The `CREATE SEQUENCE` of a sequence model, with a qualified name and `AS`, and without
+ * `OWNED BY` (see `alterSequenceSyntax`). A catalog, an undeclared namespace or a definition the
+ * subset cannot write fail with
  * `EncodeError`.
  */
 export const sequenceSyntax = (
@@ -423,11 +425,6 @@ export const sequenceSyntax = (
     const label = `${identity["schema"]}.${sequence.name}`;
     if (!declared.has(identity["schema"])) {
       return yield* refuse(`Sequence ${label} is in an undeclared namespace ${identity["schema"]}`);
-    }
-    if (sequence.owner !== undefined) {
-      return yield* refuse(
-        `Sequence ${label} is owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column} and cannot be written yet: OWNED BY needs ALTER SEQUENCE … OWNED BY`,
-      );
     }
     const definition = sequence.definition;
     if (!isRecord(definition)) {
@@ -478,3 +475,36 @@ export const sequenceSyntax = (
 /** The identity of the sequence a `CREATE SEQUENCE` declares. */
 export const sequenceIdentity = (statement: CreateSequence) =>
   relationIdentity(statement.schema, statement.name);
+
+/**
+ * The `ALTER SEQUENCE … OWNED BY` of an owned sequence model, with qualified names; `undefined` for
+ * an unowned one. A malformed owner fails with `EncodeError`.
+ */
+export const alterSequenceSyntax = (
+  sequence: DatabaseSequence,
+): Effect.Effect<AlterSequence | undefined, EncodeError> =>
+  Effect.gen(function* () {
+    if (sequence.owner === undefined) {
+      return undefined;
+    }
+    const owner: unknown = sequence.owner;
+    const table = isRecord(owner) && isRecord(owner["table"]) ? owner["table"] : undefined;
+    if (
+      !isRecord(owner) ||
+      table === undefined ||
+      typeof owner["column"] !== "string" ||
+      typeof table["name"] !== "string" ||
+      typeof table["schema"] !== "string" ||
+      table["catalog"] !== undefined
+    ) {
+      return yield* refuse(
+        `Sequence ${sequence.identity.schema}.${sequence.name} has an owner unsupported by PostgreSQL: a table with a schema and a name, and a column`,
+      );
+    }
+    return {
+      _tag: "AlterSequence",
+      name: sequence.name,
+      owner: { column: owner["column"], schema: table["schema"], table: table["name"] },
+      schema: sequence.identity.schema!,
+    };
+  });

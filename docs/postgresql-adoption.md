@@ -354,3 +354,16 @@ Corpus acceptance stays 1 of 15 (6.7%); `pnpm corpus:postgresql` refreshed [the 
 - `DuplicateSequenceOwner` does not exist yet; PGA-03-6 must treat a serial-expanded owner as already set.
 
 Corpus acceptance stays 1 of 15 (6.7%); [the report](postgresql-corpus-report.md) is refreshed. `serial` and `bigserial` no longer block any schema (they were forms 9 and 17), and `model: UndeclaredTable` drops from 6 to 4 schemas, so the next blockers are `ALTER TABLE … ADD COLUMN`, `CREATE FUNCTION` and `ALTER SEQUENCE`.
+
+## PGA-03-6 — ALTER SEQUENCE OWNED BY
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2, the `ALTER SEQUENCE` half. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9d).
+
+- `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column` parses, formats as a fixed point and folds into the sequence's `owner` in document order, so the model equals `CREATE SEQUENCE … OWNED BY`. The other actions are rejected under the corpus keys: `RESTART`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, any option, `IF EXISTS`, `OWNED BY NONE` and `multiple ALTER SEQUENCE options`. pg_dump's `ALTER TABLE seq OWNER TO` keeps its rejection.
+- Diagnostics: `UndeclaredSequence`, `UndeclaredTable`, `UndeclaredColumn`, `SequenceOwnerNotTable`, `SequenceOwnerSchema` and `DuplicateSequenceOwner` (from `CREATE SEQUENCE … OWNED BY`, an earlier `ALTER SEQUENCE` or a serial expansion; never an override). `CREATE SEQUENCE … OWNED BY` shares the owner checks.
+- pg_dump's spelling of a serial column (P10: `NOT NULL` table, `CREATE SEQUENCE … AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1`, `ALTER SEQUENCE … OWNED BY`, `ALTER TABLE ONLY … SET DEFAULT nextval(…)`) gives the model of `id serial PRIMARY KEY`, and `fromDatabaseSchema` writes it back as `serial`.
+- `fromDatabaseSchema` writes a non-serial owned sequence as `CREATE SEQUENCE` before the tables and `ALTER SEQUENCE … OWNED BY` after all tables. No owned-sequence refusal remains.
+- Language service: the owner table and column are references; `ALTER SEQUENCE` is not outlined.
+- Fixtures: `valid/alter-sequence.sql`, `rejected/invalid/alter-sequence-undeclared.sql` and `-owner-schema.sql`, `rejected/out-of-scope/alter-sequence-restart.sql`, `-owned-by-none.sql` and `-duplicate-owner.sql`. The native suite on PostgreSQL 18.7 accepts the valid and out-of-scope ones, rejects the invalid ones, and the valid one passes the formatting fidelity check.
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5; `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `ALTER SEQUENCE … OWNED BY` left the pg_dump blockers (3 schemas, 99 occurrences) and `model: UndeclaredTable` grows (pg_dump 126 → 136). The DDL form `ALTER SEQUENCE` is now keyed `ALTER SEQUENCE … AS`. The next pg_dump blockers are `COMMENT ON`, `CREATE EXTENSION`, `model: UndeclaredTable` and `CREATE FUNCTION`.

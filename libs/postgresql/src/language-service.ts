@@ -182,6 +182,24 @@ const analyze = (source: string): SchemaAnalysis => {
       addReferences(node);
       continue;
     }
+    if (outer.kind === "AlterSequence") {
+      // The owner table and column are references, as a foreign key's. The statement declares and
+      // outlines nothing: the sequence is not an outline kind.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const owner = identifiers(node);
+      const column = owner.at(-1)!;
+      const table = owner.at(-2)!;
+      const schema = owner.length > 2 ? owner.at(-3) : undefined;
+      const key = [schema === undefined ? defaultNamespace : nameOf(schema), nameOf(table)];
+      analysis.references.push({
+        end: table.end,
+        key: keyOf(...key),
+        selection: span(table),
+        start: (schema ?? table).start,
+      });
+      analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
+      continue;
+    }
     const kind = kinds[outer.kind];
     if (kind === undefined) {
       continue;

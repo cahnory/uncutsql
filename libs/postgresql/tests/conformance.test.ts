@@ -101,6 +101,9 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 const parsesButInvalid = new Set([
   "rejected/invalid/alter-default-generated.sql",
   "rejected/invalid/alter-default-identity.sql",
+  "rejected/invalid/alter-sequence-undeclared.sql",
+  "rejected/invalid/alter-sequence-owner-schema.sql",
+  "rejected/out-of-scope/alter-sequence-duplicate-owner.sql",
   "rejected/invalid/sequence-increment-zero.sql",
   "rejected/invalid/sequence-as-type.sql",
   "rejected/invalid/sequence-min-max.sql",
@@ -125,6 +128,22 @@ const parsesButInvalid = new Set([
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const postgresqlCorpus: RuleCorpus = {
+  alterSequence: {
+    accepted: [
+      "ALTER SEQUENCE s OWNED BY t.c",
+      "alter sequence a.s owned by a.t.c",
+      'ALTER SEQUENCE "S" OWNED BY "T"."C"',
+    ],
+    rejected: [
+      "ALTER SEQUENCE s",
+      "ALTER SEQUENCE s OWNED BY t",
+      "ALTER SEQUENCE s OWNED BY NONE",
+      "ALTER SEQUENCE s RESTART",
+      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
+      "ALTER SEQUENCE s OWNED BY t.c RESTART",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+    ],
+  },
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -417,6 +436,10 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
+  },
+  "statements.ALTER_SEQUENCE.codec": {
+    accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
+    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
   },
   "statements.ALTER_TABLE.codec": {
     accepted: [

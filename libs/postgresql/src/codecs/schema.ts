@@ -6,6 +6,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
@@ -16,6 +17,7 @@ import type { CreateView } from "./create-view.ts";
 
 /** A schema statement. */
 export type Statement =
+  | AlterSequence
   | AlterTable
   | CreateIndex
   | CreateSchema
@@ -35,6 +37,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
+  readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly INDEX: StatementMember<CreateIndex>;
@@ -46,6 +50,7 @@ export interface PostgresqlStatementMembers {
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
@@ -53,6 +58,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
 }): PostgresqlStatementMembers => ({
+  ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },

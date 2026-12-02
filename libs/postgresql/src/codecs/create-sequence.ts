@@ -91,31 +91,52 @@ const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
 const optionGroup = (option: CreateSequenceOption): OptionGroup | "as" | "owner" =>
   option._tag === "As" ? "as" : option._tag === "OwnedBy" ? "owner" : sequenceOptionGroup(option);
 
+/** Reads the target of `OWNED BY`: `NONE` or `[schema.]table.column`. Shared with `ALTER SEQUENCE`. */
+export const decodeSequenceOwner = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<SequenceOwnedBy["owner"], ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.none)) !== undefined) {
+      return "NONE" as const;
+    }
+    const parts = [yield* need(state, names.columnId)];
+    while ((yield* take(state, dot)) !== undefined) {
+      if (parts.length === 3) {
+        return yield* rejectAt(state.cursor, "[schema.]table.column");
+      }
+      parts.push(yield* need(state, names.columnLabel));
+    }
+    if (parts.length < 2) {
+      return yield* rejectAt(state.cursor, "[schema.]table.column");
+    }
+    const [first, second, third] = parts as [string, string, string | undefined];
+    return third === undefined
+      ? { column: second, table: first }
+      : { column: third, schema: first, table: second };
+  });
+
+/** Writes `[schema.]table.column`. */
+export const encodeSequenceOwner = (
+  names: PostgresNames,
+  owner: SequenceOwnerName,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const table = yield* encodeQualifiedName(
+      names,
+      owner.schema === undefined
+        ? { name: owner.table }
+        : { name: owner.table, schema: owner.schema },
+    );
+    return `${table}.${yield* names.columnLabel.encode(owner.column)}`;
+  });
+
 /** Builds `CREATE SEQUENCE`; the forms outside ADR 0022 Decision 2 are rejected by name. */
 export const createSequenceRule = ({
   names,
   typeName,
 }: CreateSequenceRules): Codec<CreateSequence> => {
-  const decodeOwner = (state: Reader): Effect.Effect<SequenceOwnedBy["owner"], ParseError> =>
-    Effect.gen(function* () {
-      if ((yield* take(state, words.none)) !== undefined) {
-        return "NONE" as const;
-      }
-      const parts = [yield* need(state, names.columnId)];
-      while ((yield* take(state, dot)) !== undefined) {
-        if (parts.length === 3) {
-          return yield* rejectAt(state.cursor, "[schema.]table.column");
-        }
-        parts.push(yield* need(state, names.columnLabel));
-      }
-      if (parts.length < 2) {
-        return yield* rejectAt(state.cursor, "[schema.]table.column");
-      }
-      const [first, second, third] = parts as [string, string, string | undefined];
-      return third === undefined
-        ? { column: second, table: first }
-        : { column: third, schema: first, table: second };
-    });
+  const decodeOwner = (state: Reader) => decodeSequenceOwner(names, state);
   const decodeOption = (
     state: Reader,
   ): Effect.Effect<CreateSequenceOption | undefined, ParseError> =>
@@ -137,14 +158,7 @@ export const createSequenceRule = ({
         if (option.owner === "NONE") {
           return "OWNED BY NONE";
         }
-        const owner = option.owner;
-        const table = yield* encodeQualifiedName(
-          names,
-          owner.schema === undefined
-            ? { name: owner.table }
-            : { name: owner.table, schema: owner.schema },
-        );
-        return `OWNED BY ${table}.${yield* names.columnLabel.encode(owner.column)}`;
+        return `OWNED BY ${yield* encodeSequenceOwner(names, option.owner)}`;
       }
       return yield* encodeSequenceOption(option);
     });

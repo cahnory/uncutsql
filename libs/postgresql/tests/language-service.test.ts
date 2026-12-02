@@ -559,3 +559,26 @@ test("ALTER TABLE reports CHECK and SET DEFAULT expressions as unresolved names"
     ],
   );
 });
+
+test("ALTER SEQUENCE … OWNED BY references the owner table and column and is not outlined", () => {
+  const source =
+    "CREATE TABLE app.t (Id integer);\nCREATE SEQUENCE app.s;\nALTER SEQUENCE app.s OWNED BY app.t.Id;";
+  const result = analyze(source);
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(
+    result.symbols.map((symbol) => symbol.name),
+    ["t"],
+  );
+  const self = { analysis: result, source };
+  assert.deepEqual(navigate(source, "app.t.Id", self), ["t"]);
+  assert.deepEqual(navigate(source, "Id;", self), ["Id"]);
+  assert.deepEqual(
+    result.references.map((reference) => text(source, reference)),
+    ["app.t", "Id"],
+  );
+  const bare = "CREATE TABLE t (id integer);\nALTER SEQUENCE s OWNED BY t.id;";
+  assert.deepEqual(
+    analyze(bare).references.map((reference) => reference.key),
+    [JSON.stringify(["public", "t"]), JSON.stringify(["public", "t", "id"])],
+  );
+});

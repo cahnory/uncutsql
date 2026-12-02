@@ -33,6 +33,13 @@ To apply those migrations, also install
   is accepted the same way: it sets the column default, and a column that already has a default or
   is an identity or generated column is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
   INDEX` and `NOT VALID` are rejected with a message naming them.
+- **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
+  must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
+  `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
+  already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
+  error: an owner is never replaced. Every other `ALTER SEQUENCE` action (`RESTART`, `RENAME TO`,
+  `SET SCHEMA`, `OWNER TO`, any sequence option), `IF EXISTS`, several actions and `OWNED BY NONE`
+  are rejected with a message naming them.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
@@ -102,7 +109,7 @@ To apply those migrations, also install
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
 usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
 
-**Not supported yet** (rejected with a message naming the form): `ALTER SEQUENCE`, enums, domains and other user-defined types,
+**Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
 functions,
 triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,

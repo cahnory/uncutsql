@@ -176,15 +176,20 @@ test("fromDatabaseSchema writes the serial spelling and round-trips", () => {
 
 test("a sequence that is not exactly a serial expansion is not written as serial", () => {
   const model = convert("CREATE TABLE t (id serial)");
-  const refused = (changed: DatabaseSchema) =>
-    assert.ok(
-      Result.isFailure(
-        Effect.runSync(Effect.result(fromDatabaseSchema(JSON.parse(JSON.stringify(changed))))),
+  // Written as the explicit form, which reads back as the same model.
+  const refused = (changed: DatabaseSchema) => {
+    const written = Effect.runSync(
+      Effect.flatMap(
+        fromDatabaseSchema(JSON.parse(JSON.stringify(changed))),
+        schemaDocument.encode,
       ),
     );
+    assert.ok(!/SERIAL/i.test(written), written);
+    assert.match(written, /ALTER SEQUENCE public\.t_id_seq OWNED BY public\.t\.id/);
+    assert.deepEqual(convert(written), changed);
+  };
   const sequence = model.sequences![0]!;
-  // A cache value, another sequence name or a second reader keeps the explicit form, which is
-  // not writable yet because of OWNED BY.
+  // A cache value or another data type keeps the explicit form.
   refused({
     ...model,
     sequences: [{ ...sequence, definition: { ...sequence.definition, cache: "5" } }],

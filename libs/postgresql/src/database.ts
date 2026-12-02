@@ -16,10 +16,11 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
-import type { CreateSequence } from "./codecs/create-sequence.ts";
+import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -48,6 +49,7 @@ import {
 import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
+  alterSequenceSyntax,
   nextvalDefault,
   ownedByOf,
   sequenceFunctionCalls,
@@ -284,6 +286,88 @@ export const toDatabaseSchema = (
         },
       };
     };
+    /** The owner a sequence is declared with, or `undefined` after reporting why it is not one. */
+    const sequenceOwner = (
+      identity: TableIdentity,
+      written: SequenceOwnerName,
+    ): DatabaseSequence["owner"] => {
+      const target = relationIdentity(written.schema, written.table);
+      const key = tableKey(target);
+      const label = `${target.schema}.${target.name}.${written.column}`;
+      const table = relations.get(key);
+      if (target.schema !== identity.schema) {
+        report(
+          identity,
+          "SequenceOwnerSchema",
+          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
+        );
+      } else if (table === undefined) {
+        const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
+          other === undefined
+            ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
+            : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
+        );
+      } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
+        report(
+          identity,
+          "UndeclaredColumn",
+          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
+          written.column,
+        );
+      } else {
+        return { column: written.column, table: target };
+      }
+      return undefined;
+    };
+    const alterSequence = (statement: AlterSequence) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in sequence ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const sequence = sequences.get(key);
+      if (sequence === undefined) {
+        const other = relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? "a view"
+            : indexes.has(key)
+              ? "an index"
+              : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          other === undefined
+            ? `ALTER SEQUENCE ${label} targets a sequence that no earlier CREATE SEQUENCE declares`
+            : `ALTER SEQUENCE ${label} targets ${other}, not a sequence`,
+        );
+        return;
+      }
+      const owner = sequenceOwner(identity, statement.owner);
+      if (owner === undefined) {
+        return;
+      }
+      if (sequence.owner !== undefined) {
+        report(
+          identity,
+          "DuplicateSequenceOwner",
+          `ALTER SEQUENCE ${label} sets an owner, but the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
+          statement.owner.column,
+        );
+        return;
+      }
+      sequences.set(key, { ...sequence, owner });
+    };
     const createSequence = (statement: CreateSequence) => {
       const identity = relationIdentity(statement.schema, statement.name);
       for (const name of [statement.schema, statement.name]) {
@@ -310,39 +394,8 @@ export const toDatabaseSchema = (
           `Sequence ${identity.schema}.${identity.name}: ${problem}`,
         );
       }
-      let owner: DatabaseSequence["owner"];
       const written = ownedByOf(statement);
-      if (written !== undefined) {
-        const target = relationIdentity(written.schema, written.table);
-        const key = tableKey(target);
-        const label = `${target.schema}.${target.name}.${written.column}`;
-        const table = relations.get(key);
-        if (target.schema !== identity.schema) {
-          report(
-            identity,
-            "SequenceOwnerSchema",
-            `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
-          );
-        } else if (table === undefined) {
-          const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
-          report(
-            identity,
-            other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
-            other === undefined
-              ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
-              : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
-          );
-        } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
-          report(
-            identity,
-            "UndeclaredColumn",
-            `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
-            written.column,
-          );
-        } else {
-          owner = { column: written.column, table: target };
-        }
-      }
+      const owner = written === undefined ? undefined : sequenceOwner(identity, written);
       const sequence: DatabaseSequence = {
         definition,
         identity,
@@ -676,6 +729,9 @@ export const toDatabaseSchema = (
     };
     for (const statement of statements) {
       switch (statement._tag) {
+        case "AlterSequence":
+          alterSequence(statement);
+          break;
         case "AlterTable":
           alterTable(statement);
           break;
@@ -813,6 +869,10 @@ export const fromDatabaseSchema = (
       ...(yield* Effect.forEach(model.tables, (table) =>
         tableStatements(table, declared, serials),
       )).flat(),
+      ...(yield* Effect.forEach(
+        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
+        alterSequenceSyntax,
+      )).filter((item) => item !== undefined),
       ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
     ];
     const diagnostics = validateDatabase(model, "after");

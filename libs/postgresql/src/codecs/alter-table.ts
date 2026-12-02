@@ -82,7 +82,10 @@ const words = {
 const constraintStarts = ["CHECK", "CONSTRAINT", "EXCLUDE", "FOREIGN", "PRIMARY", "UNIQUE"];
 
 /** Up to `count` tokens from `cursor`: a bare word upper-cased, anything else one character. */
-const tokensAt = (cursor: Cursor, count: number): Effect.Effect<readonly string[], ParseError> =>
+export const tokensAt = (
+  cursor: Cursor,
+  count: number,
+): Effect.Effect<readonly string[], ParseError> =>
   Effect.gen(function* () {
     const found: string[] = [];
     let at = cursor;
@@ -99,7 +102,7 @@ const tokensAt = (cursor: Cursor, count: number): Effect.Effect<readonly string[
     return found;
   });
 
-const isKeyword = (token: string): boolean => /^[A-Z_][A-Z0-9_$]*$/.test(token);
+export const isKeyword = (token: string): boolean => /^[A-Z_][A-Z0-9_$]*$/.test(token);
 
 /** The `ALTER COLUMN` action as the corpus classifier names it, without operands. */
 const alterColumnAction = (rest: readonly string[]): string => {

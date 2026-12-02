@@ -18,6 +18,7 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterSequence,
   AlterTable,
   ColumnConstraint,
   ColumnDefinition,
@@ -75,7 +76,13 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
-    AlterTable | CreateIndex | CreateSchema | CreateSequence | CreateTable | CreateView
+    | AlterSequence
+    | AlterTable
+    | CreateIndex
+    | CreateSchema
+    | CreateSequence
+    | CreateTable
+    | CreateView
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();
