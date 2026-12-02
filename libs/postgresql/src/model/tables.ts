@@ -1,6 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 
 import type {
@@ -10,9 +11,13 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
+import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
 import { collateKind, columnConstraintSyntax, tableConstraintSyntax } from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
+import type { DataTypeError } from "./data-type.ts";
 import { indexSyntax } from "./indexes.ts";
+import { serialColumnKey } from "./serial.ts";
+import type { SerialColumns } from "./serial.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -22,16 +27,28 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** The column definition of a column model, with its `COLLATE` clause and constraints. */
 export const columnSyntax = (
   column: DatabaseColumn,
+  serial?: SerialSpelling,
 ): Effect.Effect<ColumnDefinition, EncodeError> =>
   Effect.gen(function* () {
     if (!isRecord(column) || column.key !== column.name || typeof column.name !== "string") {
       return yield* refuse("Database model contains a column key that differs from its name");
     }
-    const type = fromDataType(column.dataType);
+    const type: Result.Result<SerialTypeName | TypeName, DataTypeError> =
+      serial === undefined
+        ? fromDataType(column.dataType)
+        : Result.succeed<SerialTypeName>({ name: serial });
     if (Result.isFailure(type)) {
       return yield* refuse(`Column ${column.name}: ${type.failure.message}`);
     }
-    const constraints = Array.isArray(column.constraints) ? column.constraints : [];
+    let constraints = Array.isArray(column.constraints) ? column.constraints : [];
+    if (serial !== undefined) {
+      // The serial spelling expands to a leading NOT NULL and the trailing nextval default.
+      constraints = constraints.slice(0, -1);
+      const first = constraints[0];
+      if (first?.kind === "NotNull" && Object.keys(first.properties).length === 0) {
+        constraints = constraints.slice(1);
+      }
+    }
     const collations = constraints.filter((item) => item?.kind === collateKind);
     const collation = collations[0]?.properties["collation"];
     if (
@@ -61,6 +78,7 @@ export const columnSyntax = (
 export const tableSyntax = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
+  serials: SerialColumns | undefined = undefined,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
     const identity = isRecord(table.identity) ? table.identity : undefined;
@@ -85,7 +103,9 @@ export const tableSyntax = (
         `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
       );
     }
-    const columns = yield* Effect.forEach(table.columns ?? [], columnSyntax);
+    const columns = yield* Effect.forEach(table.columns ?? [], (column) =>
+      columnSyntax(column, serials?.columns.get(serialColumnKey(tableKey(identity), column.name))),
+    );
     const constraints: TableConstraint[] = yield* Effect.forEach(
       table.constraints ?? [],
       tableConstraintSyntax,
@@ -103,9 +123,10 @@ export const tableSyntax = (
 export const tableStatements = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
+  serials: SerialColumns | undefined = undefined,
 ): Effect.Effect<readonly Statement[], EncodeError> =>
   Effect.gen(function* () {
-    const created = yield* tableSyntax(table, declared);
+    const created = yield* tableSyntax(table, declared, serials);
     if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
       return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
     }

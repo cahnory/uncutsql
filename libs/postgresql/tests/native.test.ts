@@ -304,6 +304,48 @@ native("catalog snapshots compare sequences and their owners", async () => {
   }
 });
 
+// ADR 0022 Decision 3 (P1a, P1b, P1e, P10): the model of a serial column has the sequence name,
+// NOT NULL and default PostgreSQL gives it, and equals the explicit owned-sequence form.
+native("serial columns give the derived sequence name, NOT NULL and default", async () => {
+  const long = (letter: string) => letter.repeat(40);
+  const cases: readonly string[] = [
+    "CREATE TABLE t (id serial)",
+    'CREATE TABLE "T" ("Id" bigserial)',
+    `CREATE TABLE ${long("a")} (${long("b")} smallserial)`,
+    `CREATE TABLE ${long("a")}x (b serial)`,
+    `CREATE TABLE t (${long("b")}y serial2, c serial8)`,
+  ];
+  for (const sql of cases) {
+    const model = Effect.runSync(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql))));
+    const actual = await snapshot(sql);
+    assert.deepEqual(
+      actual.sequences.map((item) => (item as { name: string }).name),
+      model.sequences!.map((item) => item.name),
+      sql,
+    );
+    assert.ok(
+      actual.columns.every((column) => (column as { notNull: boolean }).notNull),
+      sql,
+    );
+    const explicit = [
+      ...model.tables.flatMap((table) => [
+        `CREATE TABLE ${JSON.stringify(table.name)} (${table.columns
+          .map(
+            (column) =>
+              `${JSON.stringify(column.name)} ${(column.dataType as { name: string }).name} NOT NULL`,
+          )
+          .join(", ")});`,
+      ]),
+      ...model.sequences!.map(
+        (item) =>
+          `CREATE SEQUENCE ${JSON.stringify(item.name)} AS ${(item.definition as { dataType: string }).dataType} OWNED BY ${JSON.stringify(item.owner!.table.name)}.${JSON.stringify(item.owner!.column)};
+          ALTER TABLE ${JSON.stringify(item.owner!.table.name)} ALTER COLUMN ${JSON.stringify(item.owner!.column)} SET DEFAULT nextval(${`'${JSON.stringify(item.name).replaceAll("'", "''")}'`}::regclass);`,
+      ),
+    ].join("\n");
+    assert.deepEqual(await snapshot(explicit), actual, sql);
+  }
+});
+
 // ADR 0022 Decision 4 (P6): every spelling of a nextval default stores the same catalog value.
 native("every nextval spelling gives equal catalogs", async () => {
   const create = (argument: string) =>
@@ -751,11 +793,12 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
-// Migrations do not lower sequences until PGA-03-7: fixtures that declare one are left out.
+// Migrations do not lower sequences until PGA-03-7: fixtures that declare one, or a serial column
+// that owns one, are left out.
 migrationTests(
   native,
   server,
   valid
-    .filter((file) => !/CREATE SEQUENCE/i.test(source(file)))
+    .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)))
     .map((file) => ({ file, text: source(file) })),
 );

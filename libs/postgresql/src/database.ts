@@ -23,8 +23,11 @@ import type { CreateSequence } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { serialSequenceName } from "./migration/names.ts";
 import {
   collateKind,
   columnConstraintModel,
@@ -51,6 +54,7 @@ import {
   sequenceModel,
   sequenceSyntax,
 } from "./model/sequences.ts";
+import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
 import { isMaterialized, viewModel, viewSyntax } from "./model/views.ts";
 
@@ -64,13 +68,28 @@ interface TableHooks {
   readonly scan: (place: string, node: unknown, column?: string) => void;
 }
 
-/** The model of a table, with the diagnostics of its names and types. */
+/** A serial column of a table and the integer type its sequence has. */
+interface SerialColumn {
+  readonly column: string;
+  readonly dataType: string;
+}
+
+/** The constraints a serial column cannot combine with, and what PostgreSQL calls them. */
+const serialConflicts: Readonly<Record<string, string>> = {
+  Default: "DEFAULT",
+  Generated: "GENERATED ALWAYS AS (…)",
+  Identity: "GENERATED … AS IDENTITY",
+  Null: "NULL",
+};
+
+/** The model of a table and its serial columns, with the diagnostics of its names and types. */
 const tableModel = (
   statement: CreateTable,
   identity: TableIdentity,
   report: (code: string, message: string, column?: string) => void,
   hooks: TableHooks,
-): DatabaseTable => {
+): { readonly serials: readonly SerialColumn[]; readonly table: DatabaseTable } => {
+  const serials: SerialColumn[] = [];
   const names = (owner: string, items: readonly string[], column?: string) => {
     for (const name of items) {
       if (nameTooLong(name)) {
@@ -94,7 +113,11 @@ const tableModel = (
       constraints.push(model);
       continue;
     }
-    const dataType = toDataType(element.type);
+    const spelling = serialSpelling(element.type);
+    const dataType =
+      spelling === undefined
+        ? toDataType(element.type as TypeName)
+        : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
       report(
         "InvalidDataType",
@@ -102,7 +125,7 @@ const tableModel = (
         element.name,
       );
     }
-    const columnConstraints = [
+    const columnConstraints: Constraint[] = [
       ...(element.collation === undefined
         ? []
         : [{ kind: collateKind, properties: { collation: element.collation } }]),
@@ -116,6 +139,40 @@ const tableModel = (
       }),
     ];
     names(label, [element.name, ...columnConstraints.flatMap(constraintNames)], element.name);
+    if (spelling !== undefined) {
+      // ADR 0022 Decision 3: NOT NULL unless declared, and the nextval default last.
+      let valid = true;
+      for (const constraint of element.constraints) {
+        const conflict = serialConflicts[constraint._tag];
+        if (conflict !== undefined) {
+          valid = false;
+          report(
+            "InvalidSerialColumn",
+            `Column ${element.name} is ${spelling}, which PostgreSQL does not accept with ${conflict}: a serial column is NOT NULL with a nextval default`,
+            element.name,
+          );
+        }
+      }
+      if (valid) {
+        const sequence = serialSequenceName(identity.name, element.name);
+        const notNull = columnConstraints.some((item) => item.kind === "NotNull");
+        columnConstraints.splice(
+          columnConstraints.length === 0 || columnConstraints[0]!.kind !== collateKind ? 0 : 1,
+          0,
+          ...(notNull ? [] : [{ kind: "NotNull", properties: {} }]),
+        );
+        columnConstraints.push({
+          kind: "Default",
+          properties: {
+            expression: {
+              _tag: "NextValue",
+              sequence: { name: sequence, schema: identity.schema! },
+            },
+          },
+        });
+        serials.push({ column: element.name, dataType: serialTypes[spelling] });
+      }
+    }
     columns.push({
       constraints: columnConstraints,
       dataType: Result.isSuccess(dataType) ? dataType.success : null,
@@ -123,7 +180,10 @@ const tableModel = (
       name: element.name,
     });
   }
-  return { columns, constraints, identity, name: identity.name, options: {} };
+  return {
+    serials,
+    table: { columns, constraints, identity, name: identity.name, options: {} },
+  };
 };
 
 /**
@@ -154,6 +214,21 @@ export const toDatabaseSchema = (
     const tableIndexes = new Map<string, DatabaseIndex[]>();
     const views = new Map<string, DatabaseView>();
     const sequences = new Map<string, DatabaseSequence>();
+    // Every relation the document declares, anywhere: a serial column's derived sequence name
+    // must not equal one (ADR 0022 Decision 3). Indexes live in their table's schema.
+    const declaredRelations = new Set<string>();
+    for (const statement of statements) {
+      switch (statement._tag) {
+        case "CreateIndex":
+        case "CreateSequence":
+        case "CreateTable":
+        case "CreateView":
+          declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          break;
+      }
+    }
+    // The serial columns whose default the expansion wrote, by table key and column.
+    const serialOwned = new Set<string>();
     const taken = (key: string) =>
       relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
@@ -325,7 +400,7 @@ export const toDatabaseSchema = (
     };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const table = tableModel(
+      const { serials, table } = tableModel(
         statement,
         identity,
         (code, message, column) => report(identity, code, message, column),
@@ -345,6 +420,27 @@ export const toDatabaseSchema = (
       const existing = relations.get(key);
       if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
         relations.set(key, table);
+        for (const { column, dataType } of serials) {
+          const name = serialSequenceName(identity.name, column);
+          const sequenceIdentity = relationIdentity(identity.schema, name);
+          const sequenceKey = tableKey(sequenceIdentity);
+          if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
+            report(
+              identity,
+              "SerialSequenceNameCollision",
+              `Serial column ${column} would own sequence ${identity.schema}.${name}, but that name is also another relation or serial column of the schema; PostgreSQL would pick a name that depends on creation order. Declare the sequence explicitly: CREATE SEQUENCE … OWNED BY ${identity.name}.${column} and DEFAULT nextval('…')`,
+              column,
+            );
+            continue;
+          }
+          sequences.set(sequenceKey, {
+            definition: { dataType },
+            identity: sequenceIdentity,
+            name,
+            owner: { column, table: identity },
+          });
+          serialOwned.add(`${key}\0${column}`);
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -522,6 +618,15 @@ export const toDatabaseSchema = (
         }
         const column = columns[index]!;
         const kinds = (column.constraints ?? []).map((item) => item.kind);
+        if (serialOwned.has(`${key}\0${action.column}`)) {
+          report(
+            target,
+            "InvalidSerialColumn",
+            `ALTER TABLE ${label} sets the default of column ${action.column}, which is a serial column: its default is the nextval of its sequence`,
+            action.column,
+          );
+          return;
+        }
         const reason = kinds.includes("Default")
           ? "already has a default"
           : kinds.includes("Identity")
@@ -611,6 +716,12 @@ export const toDatabaseSchema = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
+const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number => {
+  const a = tableKey(left.identity);
+  const b = tableKey(right.identity);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 /**
  * Whether two models are equal, with namespaces compared as a set and tables in order. An empty
  * index list is the same as none.
@@ -644,9 +755,10 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
+    // A serial column's sequence is declared with its table, so the order can differ.
     schemaValueEqual(
-      (model.sequences ?? []) as unknown as SchemaValue,
-      (restored.sequences ?? []) as unknown as SchemaValue,
+      [...(model.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
+      [...(restored.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
     ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
     schemaValueEqual(
@@ -691,10 +803,16 @@ export const fromDatabaseSchema = (
         `A PostgreSQL database model declares the predefined ${defaultNamespace} namespace`,
       );
     }
+    const serials = serialColumns(model);
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
-      ...(yield* Effect.forEach(model.sequences ?? [], (item) => sequenceSyntax(item, declared))),
-      ...(yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared))).flat(),
+      ...(yield* Effect.forEach(
+        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
+        (item) => sequenceSyntax(item, declared),
+      )),
+      ...(yield* Effect.forEach(model.tables, (table) =>
+        tableStatements(table, declared, serials),
+      )).flat(),
       ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
     ];
     const diagnostics = validateDatabase(model, "after");

@@ -89,9 +89,12 @@ export const foreignKeyName = (table: string, columns: readonly string[]): strin
 export const notNullName = (table: string, column: string): string =>
   makeObjectName(table, column, "not_null");
 
-/** `<table>_<column>_seq`: the implicit sequence of an identity column. */
+/** `<table>_<column>_seq`: the implicit sequence of an identity or serial column. */
 export const identitySequenceName = (table: string, column: string): string =>
   makeObjectName(table, column, "seq");
+
+/** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
+export const serialSequenceName = identitySequenceName;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

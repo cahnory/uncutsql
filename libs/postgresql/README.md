@@ -61,6 +61,16 @@ To apply those migrations, also install
   same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
   larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
   and `setval` anywhere, are rejected.
+- **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
+  a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
+  `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named
+  `<table>_<column>_seq` in the table's schema (shortened as PostgreSQL does; mixed case is kept).
+  The model does not record the spelling, so the explicit `CREATE SEQUENCE … OWNED BY` form is the
+  same schema. Formatting keeps the spelling you wrote. They are rejected in arrays, casts, other
+  type positions and as `pg_catalog.serial`, and with `DEFAULT`, `NULL`, `GENERATED … AS IDENTITY`,
+  `GENERATED ALWAYS AS (…)` or a later `ALTER TABLE … SET DEFAULT`. If the derived name equals a
+  table, view, index or sequence of the same schema, or another serial column's, the schema is
+  refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
@@ -92,8 +102,7 @@ To apply those migrations, also install
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
 usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
 
-**Not supported yet** (rejected with a message naming the form): `serial` types (use an
-identity column or a sequence), `ALTER SEQUENCE`, enums, domains and other user-defined types,
+**Not supported yet** (rejected with a message naming the form): `ALTER SEQUENCE`, enums, domains and other user-defined types,
 functions,
 triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,

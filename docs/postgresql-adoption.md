@@ -341,3 +341,16 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Native probes: the new fixtures were accepted or rejected by PostgreSQL 18.7 as classified (valid, `rejected/invalid`, `rejected/out-of-scope`).
 
 Corpus acceptance stays 1 of 15 (6.7%); `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `CREATE SEQUENCE` is no longer a blocking form of the DDL corpus and `regclass` no longer blocks any pg_dump schema; `ALTER SEQUENCE … OWNED BY` (PGA-03-6) and `serial` (PGA-03-5-b) still do.
+
+## PGA-03-5-b — serial types
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 3. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9c).
+
+- `smallserial`/`serial2`, `serial`/`serial4` and `bigserial`/`serial8` parse as a `CREATE TABLE` column type and format as written. Elsewhere they are rejected by name.
+- The model is the pg_dump form: integer type, `NOT NULL`, `NextValue` default and an owned sequence `<table>_<column>_seq` named with the shared `makeObjectName`. `id serial PRIMARY KEY` equals the explicit `CREATE SEQUENCE … OWNED BY` plus `SET DEFAULT nextval(…)` form.
+- Diagnostics: `InvalidSerialColumn` (with `DEFAULT`, `NULL`, identity, generated, or a later `SET DEFAULT`) and `SerialSequenceNameCollision`.
+- `fromDatabaseSchema` writes the spelling for an exact expansion and round-trips it.
+- Native (PostgreSQL 18.7): the derived name, `NOT NULL` and the catalog match the explicit form for the P1a, P1b and P1e cases.
+- `DuplicateSequenceOwner` does not exist yet; PGA-03-6 must treat a serial-expanded owner as already set.
+
+Corpus acceptance stays 1 of 15 (6.7%); [the report](postgresql-corpus-report.md) is refreshed. `serial` and `bigserial` no longer block any schema (they were forms 9 and 17), and `model: UndeclaredTable` drops from 6 to 4 schemas, so the next blockers are `ALTER TABLE … ADD COLUMN`, `CREATE FUNCTION` and `ALTER SEQUENCE`.

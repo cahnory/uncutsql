@@ -116,7 +116,7 @@ const source = (file: string): string => readFileSync(new URL(file, fixtures), "
 // The driver reads no sequences until PGA-03-8: fixtures that declare one are left out.
 const valid = globSync("*.sql", { cwd: fixtures })
   .toSorted()
-  .filter((file) => !/CREATE SEQUENCE/i.test(source(file)));
+  .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)));
 
 const declared = (text: string) =>
   Effect.runSync(

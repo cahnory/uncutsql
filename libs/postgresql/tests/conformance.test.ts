@@ -236,8 +236,9 @@ const postgresqlCorpus: RuleCorpus = {
       `"A" int4 COLLATE "C" NOT NULL DEFAULT 0 CHECK ("A" >= 0)`,
       "b text ARRAY[2] UNIQUE REFERENCES p (b)",
       "exclude integer",
+      "a serial PRIMARY KEY",
     ],
-    rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial"],
+    rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
   createIndex: {
     accepted: [
@@ -520,11 +521,11 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
 
 // Until PGA-03-7 and PGA-03-8, the shared corpus leaves out the fixtures that declare a sequence.
-test("the schema corpus is every valid fixture without a sequence", () => {
+test("the schema corpus is every valid fixture without a sequence or serial column", () => {
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
     valid
-      .filter((file) => !/CREATE SEQUENCE/i.test(source(file)))
+      .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)))
       .map((file) => `tests/fixtures/schema/${file}`),
   );
 });

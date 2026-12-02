@@ -31,7 +31,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       (`int4` → `integer`), so formatting is canonical and round trips are stable; only
       `float(p)` stays in the AST and the model maps it to `real` or `double precision`. The
       model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
-      the dimension count. `serial`, user-defined, quoted and qualified names, interval fields and
+      the dimension count. `serial` (outside a column type, item 9c), user-defined, quoted and qualified names, interval fields and
       the other out-of-scope built-ins are rejected.
 - [x] 5. Expressions: the forms of ADR 0003 Decision 4 (literals and typed literals, column
       references, function calls with `*` and `DISTINCT`, `COALESCE`/`NULLIF`/`GREATEST`/`LEAST`,
@@ -103,6 +103,23 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       tables, with `AS` and every non-default option; an owned sequence is refused by name until
       PGA-03-6. Valid fixtures with sequences are left out of the native migration tests until
       PGA-03-7 lowers sequences; `tests/native/catalog.ts` compares them in `sequences`.
+- [x] 9c. `serial` types (PGA-03-5-b, ADR 0022 Decision 3): `serialTypeName` in
+      `codecs/type-name.ts` reads the six spellings only through `columnDefinitionRule`; the
+      `ColumnDefinition.type` AST is `SerialTypeName | TypeName` and keeps the spelling, while
+      `typeName` and the cast target still reject them by name. `toDatabaseSchema` expands a
+      serial column in `tableModel` (type, leading `NOT NULL` unless declared, trailing `Default`
+      with `NextValue`) and, in `createTable`, adds the owned sequence named by
+      `serialSequenceName` (= `makeObjectName`, shared with identity names). Collisions are checked
+      against a pre-scan of every relation the document declares and against earlier expansions
+      (`SerialSequenceNameCollision`); `InvalidSerialColumn` covers `DEFAULT`, `NULL`, identity,
+      generated and a later `SET DEFAULT`. `model/serial.ts` finds the columns whose model is
+      exactly an expansion (default last, sequence read by that default only) for
+      `fromDatabaseSchema`, which writes the spelling by integer type and omits the sequence;
+      `sameModel` compares sequences sorted, since a serial sequence is created with its table.
+      `DuplicateSequenceOwner` does not exist yet; PGA-03-6 must count a serial-expanded owner as
+      set (`serialColumns` already identifies them). Valid fixtures with a serial column are left
+      out of the native migration tests until PGA-03-7. Native test: derived names, `NOT NULL`
+      and the catalog equal to the explicit form (P1a, P1b, P1e).
 - [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
       the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
       written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
@@ -322,6 +339,14 @@ A failing check reports its reason in the server's `DETAIL`. This format is a co
 to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
+
+- PGA-03-5-b (ADR 0022 Decision 3): `serial`, `smallserial`, `bigserial` and their `serial2/4/8`
+  aliases are accepted as a `CREATE TABLE` column type, so `ColumnDefinition.type` is
+  `SerialTypeName | TypeName` and a serial column adds an owned sequence to
+  `DatabaseSchema.sequences`. New diagnostics: `InvalidSerialColumn`,
+  `SerialSequenceNameCollision`. `fromDatabaseSchema` writes the serial spelling for an exact
+  expansion. The message of the other positions is now "only supported as the type of a CREATE
+  TABLE column".
 
 - PGA-03-5-a (ADR 0022 Decision 4) turns two accepted forms into diagnostics. `DEFAULT nextval('s')`
   without an earlier `CREATE SEQUENCE s` gives `UndeclaredSequence`. `currval`, `lastval` and `setval`

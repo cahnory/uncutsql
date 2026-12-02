@@ -139,4 +139,10 @@ export type {
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
-export type { ArrayDimension, TypeName, TypeNameKey } from "./codecs/type-name.ts";
+export type {
+  ArrayDimension,
+  SerialSpelling,
+  SerialTypeName,
+  TypeName,
+  TypeNameKey,
+} from "./codecs/type-name.ts";

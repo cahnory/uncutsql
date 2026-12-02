@@ -1,5 +1,5 @@
 import type { Expression } from "../expression/types.ts";
-import type { TypeName } from "../type-name.ts";
+import type { SerialTypeName, TypeName } from "../type-name.ts";
 
 /*
  * The AST of CREATE TABLE (ADR 0003 Decision 3). Absent optional fields are omitted, never
@@ -108,7 +108,7 @@ export interface ColumnDefinition {
   readonly collation?: string;
   readonly constraints: readonly ColumnConstraint[];
   readonly name: string;
-  readonly type: TypeName;
+  readonly type: SerialTypeName | TypeName;
 }
 
 // Table constraints.

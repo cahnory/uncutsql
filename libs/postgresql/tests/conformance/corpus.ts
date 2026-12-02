@@ -12,7 +12,7 @@ const valid = new URL("../fixtures/schema/valid/", import.meta.url);
  */
 export const schemas: readonly SchemaFixture[] = globSync("*.sql", { cwd: valid })
   .toSorted()
-  .filter((file) => !/CREATE SEQUENCE/i.test(readFileSync(new URL(file, valid), "utf8")))
+  .filter((file) => !/CREATE SEQUENCE|serial/i.test(readFileSync(new URL(file, valid), "utf8")))
   .map((file) => ({
     file: `tests/fixtures/schema/valid/${file}`,
     text: readFileSync(new URL(file, valid), "utf8"),

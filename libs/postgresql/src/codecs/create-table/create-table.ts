@@ -6,7 +6,8 @@ import type { Codec } from "@uncutsql/codec";
 import { encodeError } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import type { TypeName } from "../type-name.ts";
+import { serialSpelling, serialTypeName } from "../type-name.ts";
+import type { SerialTypeName, TypeName } from "../type-name.ts";
 import {
   closeParen,
   comma,
@@ -71,7 +72,8 @@ export const columnDefinitionRule = ({
           if (name === undefined) {
             return yield* Effect.fail(parseError(cursor, "column definition"));
           }
-          const type = yield* need(state, typeName);
+          const serial = yield* take(state, serialTypeName);
+          const type = serial?.value ?? (yield* need(state, typeName));
           yield* rejectForms(state, rejectedColumnOptions);
           const collation =
             (yield* take(state, words.collate)) === undefined
@@ -100,7 +102,9 @@ export const columnDefinitionRule = ({
           }
           const parts = [
             yield* names.columnId.encode(value.name),
-            yield* typeName.encode(value.type),
+            yield* serialSpelling(value.type) === undefined
+              ? typeName.encode(value.type as TypeName)
+              : serialTypeName.encode(value.type as SerialTypeName),
           ];
           if (value.collation !== undefined) {
             parts.push(`COLLATE ${yield* names.columnId.encode(value.collation)}`);

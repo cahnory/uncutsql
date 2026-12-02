@@ -225,9 +225,6 @@ test("the type ends where the next token is not part of it", () => {
 
 test("out-of-scope built-in names are committed errors", () => {
   for (const source of [
-    "serial",
-    "bigserial",
-    "smallserial",
     "money",
     "inet",
     "cidr",
@@ -243,6 +240,18 @@ test("out-of-scope built-in names are committed errors", () => {
     const error = failure(source);
     assert.ok(error.committed, source);
     assert.match(error.expected.join(), /not supported/, source);
+  }
+});
+
+test("serial names are committed errors outside a CREATE TABLE column type", () => {
+  for (const source of ["serial", "serial2", "serial4", "serial8", "bigserial", "smallserial"]) {
+    const error = failure(source);
+    assert.ok(error.committed, source);
+    assert.match(
+      error.expected.join(),
+      /only supported as the type of a CREATE TABLE column/,
+      source,
+    );
   }
 });
 
