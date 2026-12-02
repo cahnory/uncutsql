@@ -174,19 +174,19 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); native function body changes app
 
 ### PGA-07 — Triggers
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger keeps working through a native table rewrite, and `apply` detects a changed body and a disabled trigger ([PGA-07-8](../postgresql-adoption.md#pga-07-8--closure)); see the [milestone record](../postgresql-adoption.md#pga-07--triggers-milestone).
+Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger survives a native table rewrite, and `apply` detects a changed body and a disabled trigger; see the [milestone record](../postgresql-adoption.md#pga-07--triggers-milestone).
 
 - [x] Support `CREATE TRIGGER … EXECUTE FUNCTION` with timing, events, `UPDATE OF` columns, `FOR EACH ROW | STATEMENT`, `WHEN` and transition tables.
-  - PGA-07-1: syntax, model, references, phases 2c/12a, introspection and slices PGA-07-2 to -8 decided in [ADR 0027](../adr/0027-postgresql-triggers.md); [record](../postgresql-adoption.md#pga-07-1--triggers-model-adr).
-  - PGA-07-2: core `DatabaseTrigger.scope`, `triggerKey`, target validation and rename-aware diff; [record](../postgresql-adoption.md#pga-07-2--core-triggers).
-  - PGA-07-3: `CREATE TRIGGER` parses and formats, other trigger forms are rejected by name; the model still refuses triggers; [record](../postgresql-adoption.md#pga-07-3--trigger-syntax).
-  - PGA-07-4: triggers are modelled, validated and written back; migrations and the driver still refuse them; [record](../postgresql-adoption.md#pga-07-4--trigger-model-and-references).
-  - PGA-07-5: the language service declares, outlines, references and renames through triggers; [record](../postgresql-adoption.md#pga-07-5--trigger-language-service).
+  - PGA-07-1: design in [ADR 0027](../adr/0027-postgresql-triggers.md); [record](../postgresql-adoption.md#pga-07-1--triggers-model-adr).
+  - PGA-07-2: core trigger scope, key, target validation and rename-aware diff; [record](../postgresql-adoption.md#pga-07-2--core-triggers).
+  - PGA-07-3: `CREATE TRIGGER` parses and formats, other trigger forms rejected by name; [record](../postgresql-adoption.md#pga-07-3--trigger-syntax).
+  - PGA-07-4: triggers modelled, validated and written back; [record](../postgresql-adoption.md#pga-07-4--trigger-model-and-references).
+  - PGA-07-5: language service declares, outlines, references and renames through triggers; [record](../postgresql-adoption.md#pga-07-5--trigger-language-service).
 - [x] Order trigger and function changes around table and view changes. Inspect live triggers to detect drift.
-  - PGA-07-6: trigger migrations (phases 2c and 12a) and script keywords; [record](../postgresql-adoption.md#pga-07-6--trigger-migrations).
-  - PGA-07-7: the driver introspects triggers, refuses unsupported ones by name and detects drift; [record](../postgresql-adoption.md#pga-07-7--trigger-introspection-and-drift).
+  - PGA-07-6: trigger migrations in phases 2c and 12a; [record](../postgresql-adoption.md#pga-07-6--trigger-migrations).
+  - PGA-07-7: driver introspects triggers and detects drift; [record](../postgresql-adoption.md#pga-07-7--trigger-introspection-and-drift).
 - [x] Add the common `updated_at` trigger pattern to a demo.
-  - PGA-07-8: `tickets.updated_at` in the PostgreSQL demo, with a native acceptance test through the CLI; [record](../postgresql-adoption.md#pga-07-8--closure).
+  - PGA-07-8: `tickets.updated_at` in the PostgreSQL demo, with a native CLI acceptance test; [record](../postgresql-adoption.md#pga-07-8--closure).
 
 **Acceptance:** the demo's `updated_at` trigger keeps working after a column change that rewrites the table. Apply detects a changed trigger body.
 
