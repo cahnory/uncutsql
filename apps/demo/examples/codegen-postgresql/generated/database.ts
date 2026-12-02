@@ -9,12 +9,14 @@ export type OrdersId = Brand<number, "[\"column\",null,null,\"public\",\"orders\
 
 export type TicketsId = Brand<number, "[\"column\",null,null,\"public\",\"tickets\",\"id\"]">;
 
+/** Customer accounts. */
 export interface AccountsTable {
     "active": Generated<boolean>;
     "created_at": Generated<Date>;
     "display_name": GeneratedAlways<string | null>;
     "email": string;
     "id": GeneratedAlways<AccountsId>;
+    /** Billing plan: 'free' until upgraded. */
     "plan": Generated<"free" | "pro">;
     "public_id": Generated<string>;
 }
@@ -36,6 +38,7 @@ export interface TicketsTable {
 }
 
 export interface DB {
+    /** Customer accounts. */
     "accounts": AccountsTable;
     "orders": OrdersTable;
     "tickets": TicketsTable;

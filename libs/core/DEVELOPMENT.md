@@ -200,9 +200,8 @@ not check the names against the view. Writers omit both fields when empty.
   the target as before the table, column, sequence and enum renames.
 - Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.
 - `commentObjects(databases, targets?)` lists commented objects, externals included, and `targets`,
-  once each by label. SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-09-4
-  (`fromDatabaseSchema` and `canonicalDatabaseSchema`) and PGA-09-6 (lowering), PostgreSQL refuse
-  them (`UnsupportedComment`).
+  once each by label. SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse them
+  (`UnsupportedComment`).
 - Breaking: a CLI older than this change rejects a lock that holds comments. For exhaustive
   consumers, `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above.
 

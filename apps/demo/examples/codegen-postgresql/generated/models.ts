@@ -11,12 +11,14 @@ const sqlField = <S extends Schema.Top, I extends Schema.Top, U extends Schema.T
 export const AccountsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"public\",\"accounts\",\"id\"]");
 export type AccountsId = typeof AccountsId.Type;
 
+/** Customer accounts. */
 export class Accounts extends Model.Class<Accounts>("accounts")({
     ["active"]: sqlField(Schema.Boolean, Schema.optionalKey(Schema.Boolean), Schema.optionalKey(Schema.Boolean)),
     ["created_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
     ["display_name"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
     ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
     ["id"]: sqlField(AccountsId, Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
+    /** Billing plan: 'free' until upgraded. */
     ["plan"]: sqlField(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]))),
     ["public_id"]: sqlField(Schema.String, Schema.optionalKey(Schema.String), Schema.optionalKey(Schema.String))
 }) {
@@ -47,6 +49,7 @@ export class Tickets extends Model.Class<Tickets>("tickets")({
 }
 
 export const tables = {
+    /** Customer accounts. */
     ["accounts"]: Accounts,
     ["orders"]: Orders,
     ["tickets"]: Tickets

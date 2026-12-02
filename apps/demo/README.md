@@ -182,6 +182,22 @@ CREATE TABLE accounts (
   `text`, which rewrites the table and fails on rows holding a removed label.
 - `apply` fails if the labels were changed in the database.
 
+## PostgreSQL comments
+
+The same file documents the table and the `plan` column:
+
+```sql
+COMMENT ON TABLE accounts IS 'Customer accounts.';
+
+COMMENT ON COLUMN accounts.plan IS 'Billing plan: ''free'' until upgraded.';
+```
+
+- The generated Kysely interfaces and Effect SQL models carry both as `/** … */`
+  documentation comments.
+- Changing a comment gives a migration with one `COMMENT ON` statement. Removing
+  the statement from the schema gives `COMMENT ON … IS NULL`.
+- `apply` fails if a comment was changed in the database.
+
 ## PostgreSQL `updated_at` trigger
 
 [`examples/codegen-postgresql/schema/tickets.uncut.sql`](examples/codegen-postgresql/schema/tickets.uncut.sql)

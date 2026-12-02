@@ -303,6 +303,103 @@ test(
   },
 );
 
+// ADR 0029 Decision 6: the table and plan comments of the codegen demo.
+test(
+  "the demo's comments are applied, migrated one statement at a time, drift-checked and generated",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      const url = target.url(client.database!);
+      const cwd = project();
+      const ok = (args: string[]) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const comments = async () =>
+        (
+          await client.query(`SELECT obj_description('accounts'::regclass, 'pg_class') AS "table",
+            col_description('accounts'::regclass, attnum) AS plan
+            FROM pg_attribute WHERE attrelid = 'accounts'::regclass AND attname = 'plan'`)
+        ).rows[0];
+      // The script's lines without its transaction framing.
+      const body = (file: string) =>
+        readFileSync(join(cwd, "migrations", file), "utf8")
+          .split("\n")
+          .filter((line) => !/^(--.*|BEGIN;|COMMIT;|)$/.test(line));
+      try {
+        cpSync(
+          fileURLToPath(new URL("../examples/codegen-postgresql/schema", import.meta.url)),
+          join(cwd, "schema"),
+          { recursive: true },
+        );
+        const accounts = join(cwd, "schema", "accounts.uncut.sql");
+        const edit = (search: string, replacement: string) => {
+          const original = readFileSync(accounts, "utf8");
+          assert.ok(original.includes(search), search);
+          writeFileSync(accounts, original.replace(search, replacement));
+        };
+
+        ok(["generate", "schema"]);
+        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.deepEqual(await comments(), {
+          plan: "Billing plan: 'free' until upgraded.",
+          table: "Customer accounts.",
+        });
+
+        edit("'Billing plan: ''free'' until upgraded.'", "'Billing plan of the account.'");
+        ok(["generate", "schema"]);
+        assert.deepEqual(body("000002.sql"), [
+          "COMMENT ON COLUMN public.accounts.plan IS 'Billing plan of the account.';",
+        ]);
+        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.equal((await comments()).plan, "Billing plan of the account.");
+
+        edit("COMMENT ON TABLE accounts IS 'Customer accounts.';\n\n", "");
+        ok(["generate", "schema"]);
+        assert.deepEqual(body("000003.sql"), ["COMMENT ON TABLE public.accounts IS NULL;"]);
+        assert.equal(ok(["apply", url]), "Applied 000003.sql.\n");
+        assert.equal((await comments()).table, null);
+
+        await client.query("COMMENT ON COLUMN accounts.plan IS 'Edited by hand.'");
+        const drift = run(cwd, ["apply", url]);
+        assert.equal(drift.status, 1);
+        assert.match(
+          drift.stderr,
+          /last applied snapshot: CommentChanged .*"column":"plan".*"name":"accounts"/,
+        );
+
+        const config = JSON.parse(
+          readFileSync(
+            new URL("../examples/codegen-postgresql/uncutsql.config.json", import.meta.url),
+            "utf8",
+          ),
+        );
+        delete config.$schema;
+        config.dialect = import.meta.resolve(config.dialect);
+        for (const plugin of [
+          ...Object.values<{ plugin: string }>(config.mappers),
+          ...Object.values<{ plugin: string }>(config.generators),
+        ]) {
+          plugin.plugin = import.meta.resolve(plugin.plugin);
+        }
+        writeFileSync(join(cwd, "uncutsql.config.json"), JSON.stringify(config));
+        ok(["codegen"]);
+        for (const file of ["database.ts", "models.ts"]) {
+          assert.match(
+            readFileSync(join(cwd, "generated", file), "utf8"),
+            /\/\*\* Billing plan of the account\. \*\/\n\s*(\["plan"\]|"plan"):/,
+            file,
+          );
+        }
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
 test("the CLI package has no PostgreSQL dependency", () => {
   const cli = JSON.parse(
     readFileSync(fileURLToPath(import.meta.resolve("@uncutsql/cli/package.json")), "utf8"),

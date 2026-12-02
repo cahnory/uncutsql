@@ -1226,3 +1226,38 @@ Table, view and materialized view comments resolve into `SemanticRelationIdentit
 
 - Limit: view `columnComments` are not passed through. Views resolve as `unsupported` with no `SemanticColumn`s, and generators omit them, so nothing would read the field. They wait for resolved view columns ([ADR 0029 amendment, Decision 5](../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)). The contract is unchanged.
 - Tests: uncommented schemas keep their existing resolutions; commented tables, views, materialized views and columns are asserted in `semantic-schema.test.ts` and `semantic-columns.test.ts`.
+
+## PGA-09-10 — Closure
+
+The PostgreSQL codegen demo comments `accounts` and `accounts.plan` ([ADR 0029](adr/0029-postgresql-comments.md) Decision 6), and its checked-in outputs carry both. The MySQL and DuckDB demos are unchanged.
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`):
+
+- The demo schema applies, and `col_description` returns the `plan` comment.
+- A changed `plan` comment gives a migration whose only statement between `BEGIN` and `COMMIT` is `COMMENT ON COLUMN public.accounts.plan IS '…'`; it applies.
+- Removing the table comment gives `COMMENT ON TABLE public.accounts IS NULL`.
+- A comment set by hand makes `apply` fail with `Database schema differs from the last applied snapshot: CommentChanged …`, naming the column. The model comparison runs before the fingerprint, so the `comments` entry that ADR 0029 expects is not named.
+- Kysely and Effect SQL code generated from the changed schema carries the new comment on `plan`.
+
+No defect was found in comment behaviour. Two stale statements are removed: the `@uncutsql/postgresql` README still said recreated objects lose their comments, and the core notes still said PostgreSQL refuses comments.
+
+The corpus report is regenerated without changes: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+## PGA-09 — Comments (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native demo test (PGA-09-10) passes: a changed comment is a one-statement migration, and generated Kysely and Effect SQL code carries column comments. `@uncutsql/postgresql` 1598 tests passed and 1 skipped, `@uncutsql/postgresql-driver` 286 passed and 2 skipped.
+
+`COMMENT ON` is no longer a blocking form in the [corpus](postgresql-corpus-report.md). Comment-related blockers and open items:
+
+- 13 corpus comments are reported as undeclared because their object's declaration is rejected: 9 `UndeclaredTable` (`graphile-starter`) and 4 `UndeclaredFunction` (`supabase-postgres`, functions returning `event_trigger`) ([PGA-09-4-a](#pga-09-4-a--comment-model)).
+- MySQL, MariaDB and DuckDB comments: not planned. These dialects and the SQLite family refuse comment models.
+- View column comments do not reach the semantic contract until views resolve their columns ([PGA-09-9](#pga-09-9--comment-semantic-resolution)): no milestone.
+- Language service: functions and view columns cannot be renamed from comment targets ([PGA-09-5](#pga-09-5--comment-language-service)): no milestone.
+- The forms rejected by [ADR 0029](adr/0029-postgresql-comments.md) Decision 1: no milestone.
+- The extract-parse round trip of comments: PGA-11.
+
+The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-04](#pga-04--enums-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone), [PGA-07](#pga-07--triggers-milestone) and [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) milestone records.
+
+Slice records: [PGA-09-1](#pga-09-1--comments-model-adr), [PGA-09-2](#pga-09-2--core-comments), [PGA-09-3](#pga-09-3--comment-syntax), [PGA-09-4-a](#pga-09-4-a--comment-model), [PGA-09-4-b](#pga-09-4-b--default-comments), [PGA-09-5](#pga-09-5--comment-language-service), [PGA-09-6-a](#pga-09-6-a--comment-migrations), [PGA-09-6-b](#pga-09-6-b--comments-of-recreated-objects), [PGA-09-7](#pga-09-7--comment-introspection-and-drift), [PGA-09-8](#pga-09-8--comments-in-the-semantic-contract-and-generators), [PGA-09-9](#pga-09-9--comment-semantic-resolution), [PGA-09-10](#pga-09-10--closure).

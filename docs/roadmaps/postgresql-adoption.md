@@ -21,23 +21,23 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 
 ## Milestones
 
-| ID     | Owner                          | Depends on     | Deliverable                                                     | Relative effort | Status         |
-| ------ | ------------------------------ | -------------- | --------------------------------------------------------------- | --------------- | -------------- |
-| PGA-01 | Workspace / PostgreSQL         | —              | Real-schema corpus, coverage harness and ranked gap report      | Medium          | ✅ Done        |
-| PGA-02 | Core / CLI / PostgreSQL        | PGA-01         | Managed scope and external objects                              | Medium–high     | ✅ Done        |
-| PGA-03 | PostgreSQL / core              | PGA-01         | Sequences and `serial` types                                    | Medium          | ✅ Done        |
-| PGA-04 | PostgreSQL / core / TypeScript | PGA-01         | Enums, with allowed values in the semantic contract             | High            | ✅ Done        |
-| PGA-05 | PostgreSQL / driver            | PGA-02         | Extensions and extension-provided types                         | Medium–high     | ✅ Done        |
-| PGA-06 | PostgreSQL / core              | PGA-01         | Functions                                                       | High            | ✅ Done        |
-| PGA-07 | PostgreSQL / core              | PGA-06         | Triggers                                                        | Medium          | ✅ Done        |
-| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | ✅ Done        |
-| PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | 🚧 In progress |
-| PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | Pending        |
-| PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | Pending        |
-| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | Pending        |
-| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | Pending        |
-| PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | Pending        |
-| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending        |
+| ID     | Owner                          | Depends on     | Deliverable                                                     | Relative effort | Status  |
+| ------ | ------------------------------ | -------------- | --------------------------------------------------------------- | --------------- | ------- |
+| PGA-01 | Workspace / PostgreSQL         | —              | Real-schema corpus, coverage harness and ranked gap report      | Medium          | ✅ Done |
+| PGA-02 | Core / CLI / PostgreSQL        | PGA-01         | Managed scope and external objects                              | Medium–high     | ✅ Done |
+| PGA-03 | PostgreSQL / core              | PGA-01         | Sequences and `serial` types                                    | Medium          | ✅ Done |
+| PGA-04 | PostgreSQL / core / TypeScript | PGA-01         | Enums, with allowed values in the semantic contract             | High            | ✅ Done |
+| PGA-05 | PostgreSQL / driver            | PGA-02         | Extensions and extension-provided types                         | Medium–high     | ✅ Done |
+| PGA-06 | PostgreSQL / core              | PGA-01         | Functions                                                       | High            | ✅ Done |
+| PGA-07 | PostgreSQL / core              | PGA-06         | Triggers                                                        | Medium          | ✅ Done |
+| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | ✅ Done |
+| PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | ✅ Done |
+| PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | Pending |
+| PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | Pending |
+| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | Pending |
+| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | Pending |
+| PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | Pending |
+| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending |
 
 ```mermaid
 flowchart TD
@@ -59,8 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8 done
-    class P9 active
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -231,7 +230,9 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
 
 ### PGA-09 — Comments
 
-- [ ] Support `COMMENT ON` for schemas, tables, columns, views, types, functions, indexes and constraints, and migrate comment changes.
+Closed: corpus acceptance stays 1 of 15 (6.7%); a changed comment is migrated by one statement and drift-checked natively, and generated Kysely and Effect SQL code carries it ([PGA-09-10](../postgresql-adoption.md#pga-09-10--closure)); see the [milestone record](../postgresql-adoption.md#pga-09--comments-milestone).
+
+- [x] Support `COMMENT ON` for schemas, tables, columns, views, types, functions, indexes and constraints, and migrate comment changes.
   - PGA-09-1: design in [ADR 0029](../adr/0029-postgresql-comments.md), slices PGA-09-2 to PGA-09-10; [record](../postgresql-adoption.md#pga-09-1--comments-model-adr).
   - PGA-09-2: core comments, diff and `SetComment` done; every dialect refuses them by name; [record](../postgresql-adoption.md#pga-09-2--core-comments).
   - PGA-09-3: `COMMENT ON` syntax done; the model refuses it until PGA-09-4; [record](../postgresql-adoption.md#pga-09-3--comment-syntax).
@@ -241,6 +242,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
   - PGA-09-6-a: migrations comment created objects and apply comment changes; recreated objects remain (PGA-09-6-b); [record](../postgresql-adoption.md#pga-09-6-a--comment-migrations).
   - PGA-09-6-b: recreated objects get their comments back, and kept constraints are no longer commented again; [record](../postgresql-adoption.md#pga-09-6-b--comments-of-recreated-objects).
   - PGA-09-7: the driver introspects comments and reports drift in them; [record](../postgresql-adoption.md#pga-09-7--comment-introspection-and-drift).
+  - PGA-09-10: commented demo, native acceptance test and milestone record done; [record](../postgresql-adoption.md#pga-09-10--closure).
 - [x] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
   - PGA-09-8: contract, mapper and both generators done; [record](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators).
   - PGA-09-9: relation and table column comments filled; view column comments wait for resolved views; [record](../postgresql-adoption.md#pga-09-9--comment-semantic-resolution).

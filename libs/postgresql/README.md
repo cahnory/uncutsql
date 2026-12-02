@@ -377,11 +377,9 @@ Migrations write comments near the end of the script, once every object has its 
 - a changed comment on an object that stays is one `COMMENT ON … IS '…'` statement, and a removed
   one is `COMMENT ON … IS NULL`. Removing your comment from `public` or from an extension gives it
   its default text back;
+- an object the migration drops and creates again (for example a rebuilt view, a recreated function
+  or trigger, or a changed index) gets its comment again;
 - down migrations restore the previous comments.
-
-Not supported yet: when a migration drops and creates an object again (for example a rebuilt view,
-a recreated function or trigger, or a changed index), its unchanged comment is not written again
-and is missing from the database afterwards.
 
 ### Objects that another tool owns
 

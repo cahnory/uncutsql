@@ -9,3 +9,7 @@ CREATE TABLE accounts (
   plan account_plan NOT NULL DEFAULT 'free',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+COMMENT ON TABLE accounts IS 'Customer accounts.';
+
+COMMENT ON COLUMN accounts.plan IS 'Billing plan: ''free'' until upgraded.';
