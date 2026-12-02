@@ -272,11 +272,10 @@ must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This 
 trusted, generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in
-about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
-`tests/external-scope.native.test.ts`, the PGA-02 acceptance, and
-`tests/extensions.native.test.ts`, the PGA-05 acceptance, each start their own cluster.
-`UNCUTSQL_POSTGRES=off` skips all three with their reason, and `UNCUTSQL_POSTGRES_URL` selects an
+(`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05
+acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
+included. `tests/external-scope.native.test.ts`, the PGA-02 acceptance, starts its own cluster.
+`UNCUTSQL_POSTGRES=off` skips both with their reason, and `UNCUTSQL_POSTGRES_URL` selects an
 external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it

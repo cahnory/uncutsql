@@ -769,7 +769,7 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
 ## PGA-05-13 — Closure
 
-Native results (PostgreSQL 18.7, `libs/postgresql-driver/tests/extensions.native.test.ts`):
+Native results (PostgreSQL 18.7, `libs/postgresql-driver/tests/native.test.ts`, the "extensions acceptance" tests):
 
 - Ran: `citext` and `pg_trgm`, with a `citext` column and a `gin_trgm_ops` GIN index on a `text` column. The generated migration applies, `apply` with nothing pending passes drift verification and the extension check, and the down migration removes the table and both extensions (after its rows are deleted: the drop guard refuses a table with data).
 - Skipped: `vector(3)` with an `hnsw` `vector_cosine_ops` index (extension vector is not available on this server). It has never run; point `UNCUTSQL_POSTGRES_URL` at a server with pgvector to run it and the other `vector` tests.

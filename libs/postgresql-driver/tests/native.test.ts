@@ -1452,6 +1452,89 @@ const fingerprintFailure = async (
 ) =>
   (await Effect.runPromise(Effect.flip(applyMigrations(target, files, desired, anyModel)))).message;
 
+/**
+ * The PGA-05 roadmap acceptance (ADR 0026 Decision 9): generates the migration of `schema`,
+ * applies it, applies again with nothing pending, runs `use` and rolls back to the empty schema.
+ */
+const extensionsAcceptance = async (
+  client: pg.Client,
+  schema: string,
+  extensions: readonly string[],
+  use: (sql: string) => Promise<void>,
+) => {
+  const { files, models } = migrationFiles([schema]);
+  const target = await urlOf(client);
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  const created = await installedVersions(client);
+  assert.deepEqual(
+    extensions.filter((name) => !created.has(name)),
+    [],
+  );
+  // Nothing pending: drift verification and the extension availability check both pass.
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  await use(files[0]!.sql);
+  // The down migration refuses to drop a table that holds data.
+  await client.query("DELETE FROM public.items");
+  assert.deepEqual(
+    await Effect.runPromise(
+      rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+    ),
+    { appliedIds: [], lastAppliedId: 0, rolledBackId: 1 },
+  );
+  const left = await installedVersions(client);
+  assert.deepEqual(
+    extensions.filter((name) => left.has(name)),
+    [],
+  );
+  assert.equal(await tableExists(client, "public.items"), false);
+};
+
+withAvailableExtensions(
+  "extensions acceptance: citext column and pg_trgm GIN index are generated, applied and torn down",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const schema = `CREATE EXTENSION citext;
+      CREATE EXTENSION pg_trgm;
+      CREATE TABLE items (id integer PRIMARY KEY, login citext, title text);
+      CREATE INDEX items_title ON items USING gin (title gin_trgm_ops)`;
+    await extensionsAcceptance(client, schema, ["citext", "pg_trgm"], async (sql) => {
+      assert.match(sql, /gin_trgm_ops/);
+      await client.query("INSERT INTO items VALUES (1, 'Alice', 'extensions')");
+      const { rows } = await client.query(
+        "SELECT id FROM items WHERE login = 'ALICE' AND title LIKE '%tens%'",
+      );
+      assert.deepEqual(rows, [{ id: 1 }]);
+    });
+  },
+);
+
+test(
+  "extensions acceptance: vector column and hnsw index are generated, applied and torn down",
+  { skip: server.skip },
+  async (t) => {
+    await server.withDatabase(async (client) => {
+      const { rowCount } = await client.query(
+        "SELECT FROM pg_available_extensions WHERE name = 'vector'",
+      );
+      if (!rowCount) {
+        t.skip("extension vector is not available on this server");
+        return;
+      }
+      const schema = `CREATE EXTENSION vector;
+        CREATE TABLE items (id integer PRIMARY KEY, embedding vector(3));
+        CREATE INDEX items_embedding ON items USING hnsw (embedding vector_cosine_ops)`;
+      await extensionsAcceptance(client, schema, ["vector"], async (sql) => {
+        assert.match(sql, /vector_cosine_ops/);
+        await client.query("INSERT INTO items VALUES (1, '[1,0,0]'), (2, '[0,1,0]')");
+        const { rows } = await client.query(
+          "SELECT id FROM items ORDER BY embedding <=> '[0.9,0.1,0]' LIMIT 1",
+        );
+        assert.deepEqual(rows, [{ id: 1 }]);
+      });
+    });
+  },
+);
+
 withAvailableExtensions(
   "extensions: migrations create, update from a pinned version and drop",
   ["citext", "pg_trgm"],

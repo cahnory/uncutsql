@@ -150,6 +150,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a `citext` and `pg_trgm` GIN sch
   - PGA-05-10: dropping an extension with a dependent fails instead of cascading; [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
   - PGA-05-1: phase-ordered migrations naming extension objects only as references, in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-5--migrations).
   - PGA-05-8: migrations create, update and drop managed extensions; [record](../postgresql-adoption.md#pga-05-8--extension-migrations).
+  - PGA-05-13: native acceptance passes for `citext` and `pg_trgm`; `vector` is skipped without pgvector; [record](../postgresql-adoption.md#pga-05-13--closure).
 
 **Acceptance:** a schema with `citext` and `vector` columns and a GIN or HNSW index can be generated and applied natively, wherever the test environment provides those extensions.
 
