@@ -621,6 +621,18 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
   canonical output of `tests/fixtures/comment-cases.ts`.
 
+### Semantic resolution
+
+`semantic/schema.ts` and `semantic/columns.ts` copy comments into the semantic contract
+unchanged, with no dialect tag ([ADR 0029, Decision 5](../../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)).
+
+- Tables, views and materialized views: `comment` on their relation identity. A column's comment
+  goes to its `SemanticColumn.comment`. Uncommented objects have no `comment` key.
+- View column comments (`columnComments`) are not passed through: a view resolves as `unsupported`
+  with no columns, so no `SemanticColumn` exists to carry them, and generators omit such views.
+  They wait for resolved view columns ([ADR 0029, Decision 5](../../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)).
+- Tests: `tests/semantic-schema.test.ts`, `tests/semantic-columns.test.ts`.
+
 ### Comment migrations
 
 Phase 12c (ADR 0029 Decision 3; `migration/comments.ts`), after 12b and before `DROP SCHEMA`,

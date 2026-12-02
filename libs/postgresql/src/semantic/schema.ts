@@ -43,6 +43,7 @@ export const resolveSemanticSchema = (
           });
         }
         return {
+          ...(table.comment === undefined ? {} : { comment: table.comment }),
           columns: resolution.columns,
           foreignKeys,
           identity: table.identity,
@@ -63,6 +64,7 @@ export const resolveSemanticSchema = (
       });
       relations.push({
         ...(view.columns === undefined ? {} : { columnNames: view.columns }),
+        ...(view.comment === undefined ? {} : { comment: view.comment }),
         identity: view.identity,
         kind: "view",
         name: view.name,

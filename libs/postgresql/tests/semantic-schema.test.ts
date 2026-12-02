@@ -470,3 +470,28 @@ test("a foreign key to columns that are no key of an external table is ineligibl
   `);
   assert.deepEqual(codes(resolution.diagnostics), ["postgresql.foreign-key.ineligible-target"]);
 });
+
+test("comments of tables, views, materialized views and columns resolve into the contract", () => {
+  const resolution = resolve(`
+    CREATE TABLE accounts (id integer, name text);
+    COMMENT ON TABLE accounts IS 'Customer accounts.';
+    COMMENT ON COLUMN accounts.name IS 'Display name.';
+    CREATE VIEW account_names AS SELECT name FROM accounts;
+    COMMENT ON VIEW account_names IS 'Names only.';
+    CREATE MATERIALIZED VIEW account_ids AS SELECT id FROM accounts;
+    COMMENT ON MATERIALIZED VIEW account_ids IS 'Identifiers only.';
+    CREATE TABLE plain (id integer);
+  `);
+  assert.equal(table(resolution, "accounts").comment, "Customer accounts.");
+  assert.deepEqual(
+    table(resolution, "accounts").columns.map(({ comment, name }) => [name, comment]),
+    [
+      ["id", undefined],
+      ["name", "Display name."],
+    ],
+  );
+  assert.equal(relation(resolution, "account_names").comment, "Names only.");
+  assert.equal(relation(resolution, "account_ids").comment, "Identifiers only.");
+  assert.equal("comment" in table(resolution, "plain"), false);
+  assert.equal("comment" in relation(resolution, "plain"), false);
+});

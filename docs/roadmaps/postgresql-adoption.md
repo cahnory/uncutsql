@@ -241,8 +241,9 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
   - PGA-09-6-a: migrations comment created objects and apply comment changes; recreated objects remain (PGA-09-6-b); [record](../postgresql-adoption.md#pga-09-6-a--comment-migrations).
   - PGA-09-6-b: recreated objects get their comments back, and kept constraints are no longer commented again; [record](../postgresql-adoption.md#pga-09-6-b--comments-of-recreated-objects).
   - PGA-09-7: the driver introspects comments and reports drift in them; [record](../postgresql-adoption.md#pga-09-7--comment-introspection-and-drift).
-- [ ] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
-  - PGA-09-8: contract, mapper and both generators done; PostgreSQL does not fill comments until PGA-09-9; [record](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators).
+- [x] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
+  - PGA-09-8: contract, mapper and both generators done; [record](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators).
+  - PGA-09-9: relation and table column comments filled; view column comments wait for resolved views; [record](../postgresql-adoption.md#pga-09-9--comment-semantic-resolution).
 
 **Acceptance:** changing a comment produces a one-statement migration, and generated Kysely and Effect SQL code carries column comments.
 

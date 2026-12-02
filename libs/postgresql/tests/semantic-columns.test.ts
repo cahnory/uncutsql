@@ -458,3 +458,13 @@ test("type diagnostics carry the column subject", () => {
     ]),
   );
 });
+
+test("a column comment resolves into the column and an uncommented column has none", () => {
+  const { columns, diagnostics } = resolve(`
+    CREATE TABLE t (c integer, d integer);
+    COMMENT ON COLUMN t.c IS 'The count.';
+  `);
+  assert.deepEqual(diagnostics, []);
+  assert.equal(columns.find(({ name }) => name === "c")?.comment, "The count.");
+  assert.equal("comment" in (columns.find(({ name }) => name === "d") ?? {}), false);
+});

@@ -1219,3 +1219,10 @@ Relations and columns of the semantic contract carry `comment`. The mapper copie
 - `@uncutsql/typescript` now depends on `typescript` at runtime, and the codegen boundary check allows generators to import `addJsDocComment`.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-09-9 — Comment semantic resolution
+
+Table, view and materialized view comments resolve into `SemanticRelationIdentity.comment`, and column comments into `SemanticColumn.comment`, unchanged and without a dialect tag ([model notes](../libs/postgresql/DEVELOPMENT.md#semantic-resolution)).
+
+- Limit: view `columnComments` are not passed through. Views resolve as `unsupported` with no `SemanticColumn`s, and generators omit them, so nothing would read the field. They wait for resolved view columns ([ADR 0029 amendment, Decision 5](../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)). The contract is unchanged.
+- Tests: uncommented schemas keep their existing resolutions; commented tables, views, materialized views and columns are asserted in `semantic-schema.test.ts` and `semantic-columns.test.ts`.

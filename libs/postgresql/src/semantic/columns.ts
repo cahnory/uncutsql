@@ -425,6 +425,7 @@ export const resolveTableColumns = (
     ].flatMap(([kind, item]) => (item === undefined ? [] : [kind as string]));
 
     const base = {
+      ...(column.comment === undefined ? {} : { comment: column.comment }),
       identity: subject.identity,
       name: column.name,
       readNullable: known(!notNull),
