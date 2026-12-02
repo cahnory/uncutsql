@@ -192,8 +192,18 @@ answer:
 | `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
 | `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
 
+Enum types have questions too, although no dialect yet reads them into a migration:
+
+- a removed type, when its namespace has added types: drop it, or rename it to one of them;
+- a removed value, when the same type has added values: remove it, or rename it to one of them. A
+  dialect may refuse a removal.
+
+Their answers are `drop` or `rename`; `drop_if_empty` does not apply. Breaking: an older CLI
+refuses a decision file that holds an enum question.
+
 **Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
-keys and Enter). Choosing a table rename can lead to questions about its columns.
+keys and Enter). Choosing a table or enum rename can lead to questions about its columns or
+values.
 
 **With a decision file.** Better when someone else reviews the change:
 
@@ -203,9 +213,9 @@ uncutsql generate --write-decisions    # write the questions to uncutsql.decisio
 uncutsql generate                      # reads the answers and writes the migration
 ```
 
-After answering a table rename, run `uncutsql generate --merge-decisions`: it keeps your
-answers and adds the questions about the renamed table's columns. Run it again whenever you
-change the schema during the review. `--rewrite-decisions` starts over with every question
+After answering a table or enum rename, run `uncutsql generate --merge-decisions`: it keeps your
+answers and adds the questions about the renamed table's columns or the renamed type's values.
+Run it again whenever you change the schema during the review. `--rewrite-decisions` starts over with every question
 pending. All three flags accept a file path, and `--decisions <file>` reads answers from a
 specific file.
 

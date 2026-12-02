@@ -71,12 +71,11 @@ export const caseResolutions = (directory: URL): Resolutions | undefined => {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Resolutions) : undefined;
 };
 
-const decisionKey = (decision: MigrationDecision): string =>
-  [
-    decision.table.schema,
-    decision.table.name,
-    ...(decision.column === undefined ? [] : [decision.column]),
-  ].join(".");
+const decisionKey = (decision: MigrationDecision): string => {
+  const [{ name, schema }, part] =
+    "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
+  return [schema, name, ...(part === undefined ? [] : [part])].join(".");
+};
 
 /**
  * The up migration between two models, as the CLI plans it: removals need resolutions, and

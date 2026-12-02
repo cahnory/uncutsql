@@ -162,7 +162,7 @@ writers omit the field when it would be empty. Core never reads column types.
   `EnumChanged` (labels differ, in order) and, only from `renames.enums`, `EnumRenamed`, which also
   covers label changes. Both carry the value renames of `renames.values` (keyed by the enum's key
   before) as `{ before, after }` pairs. Removals and order are not judged. External enums are
-  ignored. `diffDatabases` calls it without renames.
+  ignored. `diffDatabases` calls it without renames; `resolveMigrationDecisions` supplies them.
 - Procedures: `CreateEnum`, `DropEnum`, `RenameEnum` and `AlterEnum`. `planDownMigration` swaps
   create with drop, and `before` with `after` in renames, alterations and each value pair.
 - `enumObjects(...models)` lists managed and external enums once by key, with a label.
@@ -284,6 +284,20 @@ table and retains reviewed answers for the same source and target. Then
 answers and snapshots and returns a resolved diff and sanitized decision record.
 Missing, stale, duplicate or conflicting answers fail with MigrationDecisionError;
 its `pending` field carries the review document. Additions alone need no answers.
+
+`MigrationDecision` is `TableMigrationDecision` (`table`, `column?`) or `EnumMigrationDecision`
+(`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
+identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` is refused.
+
+- A removed enum is asked about only when its namespace has added enums, which are the candidates.
+- A removed label of a kept or renamed enum is asked about only when that enum has added labels.
+  Questions on a renamed enum are nested, like column questions on a renamed table.
+- Resolution recomputes enum changes with `diffEnums` and the accepted renames (`EnumRenamed`,
+  `values`). A `drop` answer, or a removal without a question, stays a removal.
+- The format keeps `version: 1`, and documents without enum decisions are unchanged.
+- Breaking: a CLI older than this change refuses a decision file with an enum decision. TypeScript
+  consumers of `MigrationDecision` must narrow the union (`"enum" in decision`) before reading
+  `table` or `column`.
 
 Table renames become RenameTable procedures. Column renames become ColumnRenamed alterations, including separate dataType/constraints
 change fields. The desired schema remains authoritative: rename decisions do not

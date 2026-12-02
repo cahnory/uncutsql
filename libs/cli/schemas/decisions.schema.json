@@ -191,6 +191,12 @@
           "items": {
             "$ref": "#/definitions/trigger"
           }
+        },
+        "enums": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/enum"
+          }
         }
       },
       "required": ["tables"],
@@ -209,6 +215,13 @@
         "column": {
           "type": "string"
         },
+        "enum": {
+          "$ref": "#/definitions/identity"
+        },
+        "value": {
+          "type": "string",
+          "description": "The removed label. Omitted when the type itself is removed."
+        },
         "question": {
           "type": "string"
         },
@@ -223,27 +236,53 @@
           "description": "Review this action before migration generation. Pending decisions cannot be applied."
         }
       },
-      "required": ["id", "table", "question", "candidates", "resolution"],
+      "required": ["id", "question", "candidates", "resolution"],
       "additionalProperties": false,
       "if": {
+        "required": ["enum"],
         "properties": {
-          "candidates": {
-            "type": "array",
-            "minItems": 1
-          }
+          "enum": {}
         }
       },
       "then": {
         "properties": {
+          "table": false,
+          "column": false,
+          "candidates": {
+            "type": "array",
+            "minItems": 1
+          },
           "resolution": {
-            "$ref": "#/definitions/renameOrDropResolution"
+            "$ref": "#/definitions/enumResolution"
           }
         }
       },
       "else": {
+        "required": ["table"],
         "properties": {
-          "resolution": {
-            "$ref": "#/definitions/dropResolution"
+          "value": false,
+          "table": {}
+        },
+        "if": {
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "resolution": {
+              "$ref": "#/definitions/renameOrDropResolution"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "resolution": {
+              "$ref": "#/definitions/dropResolution"
+            }
           }
         }
       }
@@ -335,6 +374,60 @@
       },
       "required": ["identity", "name", "target", "definition"],
       "additionalProperties": false
+    },
+    "enum": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "$ref": "#/definitions/identity"
+        },
+        "name": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["identity", "name", "values"],
+      "additionalProperties": false
+    },
+    "enumResolution": {
+      "type": "object",
+      "description": "Choose drop or rename. Pending requires an explicit decision before migration generation. Rename targets must be listed in candidates.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "drop", "rename"],
+          "description": "drop removes the type or the value; dialects may refuse a removed value. rename keeps it under the selected target."
+        },
+        "target": {
+          "type": "string",
+          "description": "An added type name or value from candidates. Required only for rename."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "rename"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
     }
   }
 }

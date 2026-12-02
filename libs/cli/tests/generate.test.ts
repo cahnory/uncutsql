@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,8 @@ import { Effect, Result } from "effect";
 
 import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } from "@uncutsql/core";
 
-import { generateMigration, readBaseline } from "../src/generate.ts";
+import { readDecisions, writeDecisions } from "../src/decision-file.ts";
+import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
 import { chooseResolution } from "../src/prompts/generate.ts";
 
@@ -126,4 +127,75 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.match(unsupported.transcript(), /Choose 1-2 /);
   assert.doesNotMatch(unsupported.transcript(), /Drop only if/);
   assert.match(unsupported.transcript(), /1\) .*Drop and discard/);
+});
+
+test("the interactive prompt offers an enum or value only drop and rename", async () => {
+  const type = {
+    candidates: ["state"],
+    enum: { name: "status", schema: "app" },
+    id: "enum",
+    question: "Drop type app.status, or rename it to an added type?",
+    resolution: { action: "pending" as const },
+  };
+  for (const [item, label] of [
+    [type, /1\) .*Drop the type/],
+    [{ ...type, value: "a" }, /1\) .*Remove the value/],
+  ] as const) {
+    const { transcript, ui } = scriptedConversation(["2"]);
+    assert.deepEqual(await chooseResolution(item, item.candidates, true, ui), {
+      action: "rename",
+      target: "state",
+    });
+    assert.match(transcript(), /Choose 1-2 /);
+    assert.match(transcript(), label);
+    assert.doesNotMatch(transcript(), /Drop only if|data/);
+  }
+});
+
+const enumModel = (name: string, values: readonly string[]): DatabaseSchema => ({
+  enums: [{ identity: { name, schema: "app" }, name, values }],
+  namespaces: [namespace("app")],
+  tables: [],
+});
+
+test("an enum rename is reviewed through a decision file and generated with its value rename", async () => {
+  await withDirectory(async (directory) => {
+    const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
+      ...fixture(),
+      encodeMigration: (plan) => Effect.succeed(`-- ${JSON.stringify(plan.procedures)}`),
+    };
+    const migrations = join(directory, "migrations");
+    const path = join(directory, "decisions.json");
+    await Effect.runPromise(generateMigration(dialect, enumModel("status", ["a"]), migrations));
+    const next = enumModel("state", ["b"]);
+    const fresh = await Effect.runPromise(prepareGeneratedDecisions(dialect, next, migrations));
+    const generate = async () => {
+      const reviewed = await Effect.runPromise(
+        readDecisions({ decisions: path, decisionsRequired: true }),
+      );
+      return Effect.runPromise(generateMigration(dialect, next, migrations, reviewed));
+    };
+    const renamePending = (target: string) => {
+      const document = JSON.parse(readFileSync(path, "utf8"));
+      for (const item of document.decisions) {
+        if (item.resolution.action === "pending") {
+          item.resolution = { action: "rename", target };
+        }
+      }
+      writeFileSync(path, JSON.stringify(document));
+    };
+
+    const written = await Effect.runPromise(writeDecisions(fresh, path, "--write-decisions"));
+    assert.match(written, /After choosing an enum rename, .* review its values/);
+    assert.doesNotMatch(written, /table rename/);
+    renamePending("state");
+    await assert.rejects(generate(), /Enum rename requires value decisions/);
+    await Effect.runPromise(writeDecisions(fresh, path, "--merge-decisions"));
+    renamePending("b");
+    const result = await generate();
+    const sql = readFileSync(result.migrationPath!, "utf8");
+    assert.match(sql, /"_tag":"RenameEnum"/);
+    assert.match(sql, /"values":\[\{"after":"b","before":"a"\}\]/);
+    assert.match(sql, /-- uncutsql-decisions: .*"value":"a"/);
+  });
 });

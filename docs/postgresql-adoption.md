@@ -938,6 +938,18 @@ Core part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 2, without the de
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-04-2-b — Enum decisions
+
+Decision-file part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 2. Format and breaking changes: [core DEVELOPMENT.md](../libs/core/DEVELOPMENT.md#migration-decisions).
+
+Choices beyond the ADR:
+
+- `drop_if_empty` is refused on enum decisions, in core, the prompt and the JSON schema.
+- The decisions JSON schema also gained the `enums` snapshot field. It still lacks other snapshot fields, `namespaces` and `externals` among them, so editors flag decision files that hold those. This predates enums.
+- No dialect produces enum models yet, so the CLI tests use a fixture dialect over core models.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-04-3 — Enum syntax
 
 Syntax of [ADR 0028](adr/0028-postgresql-enums.md) Decision 1, without the model: `toDatabaseSchema` refuses enum statements and user type names (`UnsupportedEnum`) and checks the rest of the document with `text` in their place. Accepted and rejected forms: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md), item 20.
