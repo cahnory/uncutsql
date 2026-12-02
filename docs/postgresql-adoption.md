@@ -579,3 +579,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - The fixture is outside `valid/` because the shared corpus and the driver tests run those files as plain PostgreSQL.
 
 Corpus acceptance (`pnpm corpus:postgresql`, report unchanged): 1 of 15 (6.7%).
+
+## PGA-02-5-b — Undeclared reference targets
+
+- `toDatabaseSchema` refuses unresolved foreign key targets, referenced columns and view relations ([breaking changes](../libs/postgresql/DEVELOPMENT.md#migration-script-format)).
+- Rejected fixtures: `rejected/invalid/references-undeclared-table`, `references-undeclared-column` and `view-undeclared-relation`.
+- Open: a lock that already holds an unresolved reference cannot be migrated from, because ADR 0024 defines no upgrade. Views that read a sequence are modelled but refused by lowering.
+- Corpus: `model: UndeclaredTable` rises from 424 to 538 occurrences (DDL 288 to 316, pg_dump 136 to 222), 103 from foreign keys and 11 from views; none names a relation that the parsed statements declare, and no `model: UndeclaredColumn` comes from foreign keys. Schemas blocked are unchanged.
+
+Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).

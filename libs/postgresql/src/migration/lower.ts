@@ -26,6 +26,7 @@ import { fromDatabaseSchema } from "../database.ts";
 import {
   collateKind,
   columnConstraintSyntax,
+  foreignKeyReferences,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
 import { fromDataType } from "../model/data-type.ts";
@@ -108,26 +109,6 @@ export const viewReferences = (view: DatabaseView): readonly TableIdentity[] => 
     return node;
   });
   return [...found.values()];
-};
-
-/** The tables a table's foreign keys reference, with the referencing column if column-level. */
-const foreignKeyTargets = (
-  table: DatabaseTable,
-): readonly { readonly column?: string; readonly target: TableIdentity }[] => {
-  const target = (item: Constraint) => ({
-    name: String(item.properties["table"]),
-    schema: String(item.properties["schema"]),
-  });
-  return [
-    ...(table.columns ?? []).flatMap((column) =>
-      (column.constraints ?? [])
-        .filter((item) => item.kind === "References")
-        .map((item) => ({ column: column.name, target: target(item) })),
-    ),
-    ...(table.constraints ?? [])
-      .filter((item) => item.kind === "ForeignKey")
-      .map((item) => ({ target: target(item) })),
-  ];
 };
 
 /** Whether a namespace has a catalog or an option other than `postgresql:predefined`. */
@@ -880,7 +861,7 @@ export const lowerMigration = (
     // Foreign keys to a dropped or renamed table fail first: they cannot be resolved.
     const retained: MigrationDiagnostic[] = [];
     for (const table of after.tables) {
-      for (const { column, target } of foreignKeyTargets(table)) {
+      for (const { column, target } of foreignKeyReferences(table)) {
         const key = resolvedTableKey(target);
         if (droppedKeys.has(key) || (renamedAway.has(key) && !afterTables.has(key))) {
           retained.push({
@@ -1734,13 +1715,18 @@ export const lowerMigration = (
     const externalTables = new Set(
       (after.externals?.tables ?? []).map((table) => resolvedTableKey(table.identity)),
     );
+    const afterSequenceKeys = new Set(
+      (after.sequences ?? []).map((item) => resolvedTableKey(item.identity)),
+    );
     for (const view of afterViews.values()) {
       for (const reference of viewReferences(view)) {
         const key = resolvedTableKey(reference);
         if (!afterTables.has(key) && !afterViews.has(key) && !externalTables.has(key)) {
           diagnostics.push({
             code: "ViewReferencesMissingRelation",
-            message: `View ${label(view.identity)} reads ${label(reference)}, which the desired schema does not declare; update the view query`,
+            message: afterSequenceKeys.has(key)
+              ? `View ${label(view.identity)} reads sequence ${label(reference)}, which migrations do not support yet; remove it from the view query`
+              : `View ${label(view.identity)} reads ${label(reference)}, which the desired schema does not declare; update the view query`,
             table: qualified(view.identity),
           });
         }

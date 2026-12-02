@@ -513,7 +513,11 @@ test("codegen loads the PostgreSQL dialect by path, reaches the mapper, and fail
     ["primary:child", "primary:child", "secondary:child"],
   );
 
-  f.put("desired.sql", 'CREATE TABLE "child" ("parent_id" integer REFERENCES "missing" ("id"));');
+  // The model accepts an external target; the semantic schema does not read externals yet.
+  f.put(
+    "desired.sql",
+    'DECLARE EXTERNAL TABLE "app"."missing" ("id" integer PRIMARY KEY); CREATE TABLE "child" ("parent_id" integer REFERENCES "app"."missing" ("id"));',
+  );
   const callsBefore = f.calls.length;
   const result = await Effect.runPromise(Effect.result(f.run()));
   assert.ok(Result.isFailure(result));

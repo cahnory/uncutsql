@@ -75,6 +75,24 @@ export const resolveQuery = (query: Query): Query =>
       : { ...reference, schema: defaultNamespace },
   ) as Query;
 
+/**
+ * The relations a resolved query reads in FROM, at any depth, each once in order of appearance.
+ * CTE names are not relations.
+ */
+export const queryRelations = (
+  query: unknown,
+): readonly { readonly name: string; readonly schema: string }[] => {
+  const found = new Map<string, { readonly name: string; readonly schema: string }>();
+  rewriteReferences(query, (reference, cte) => {
+    if (!cte) {
+      const relation = { name: String(reference["table"]), schema: String(reference["schema"]) };
+      found.set(JSON.stringify(relation), relation);
+    }
+    return reference;
+  });
+  return [...found.values()];
+};
+
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 

@@ -19,7 +19,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                         | Schemas | Occurrences |
 | ---- | -------------------------------------------- | ------- | ----------- |
 | 1    | `ALTER TABLE … ADD COLUMN`                   | 5       | 110         |
-| 2    | `model: UndeclaredTable`                     | 4       | 288         |
+| 2    | `model: UndeclaredTable`                     | 4       | 316         |
 | 3    | `DO`                                         | 4       | 115         |
 | 4    | `CREATE TYPE … AS ENUM`                      | 4       | 74          |
 | 5    | `UPDATE`                                     | 4       | 65          |
@@ -68,7 +68,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `COMMENT ON`                                  | 5       | 64          |
 | 2    | `CREATE EXTENSION`                            | 5       | 16          |
-| 3    | `model: UndeclaredTable`                      | 4       | 136         |
+| 3    | `model: UndeclaredTable`                      | 4       | 222         |
 | 4    | `schema-qualified names`                      | 3       | 25          |
 | 5    | `CREATE TRIGGER`                              | 2       | 31          |
 | 6    | `model: UndeclaredFunction`                   | 2       | 3           |
@@ -105,7 +105,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 8       | 424         |
+| 1    | `model: UndeclaredTable`                      | 8       | 538         |
 | 2    | `CREATE EXTENSION`                            | 8       | 19          |
 | 3    | `CREATE TRIGGER`                              | 6       | 78          |
 | 4    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |

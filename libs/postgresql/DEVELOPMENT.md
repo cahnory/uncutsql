@@ -370,8 +370,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       against external primary keys, then drops `externals`. Lowering never targets externals and
       a view may read an external table. Lowering compares the resolved foreign keys of both
       models: if the primary key of an external changes under an implicit reference, the next
-      generated migration drops and adds that foreign key. Foreign key and view targets are not
-      checked yet (PGA-02-5-b); the language service and semantic resolver ignore externals
+      generated migration drops and adds that foreign key. `toDatabaseSchema` resolves foreign key
+      targets, listed referenced columns and view `FROM` relations after reading the whole
+      document (PGA-02-5-b); `fromDatabaseSchema` and lowering therefore refuse JSON-restored
+      models with unresolved ones. `RetainedForeignKey` remains reachable when a managed table
+      becomes external, and `ViewReferencesMissingRelation` for a view that reads a sequence,
+      which lowering does not support. The language service and semantic resolver ignore externals
       (PGA-02-6). Tests: `tests/externals.test.ts`; native fixtures in
       `tests/fixtures/schema/valid-external/`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
@@ -495,6 +499,12 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-02-5-b (ADR 0024 Decision 3): foreign key targets and view `FROM` relations that resolve to
+  no declared or external object give `UndeclaredTable`; listed referenced columns that the
+  target lacks give `UndeclaredColumn`. Both were accepted. This also applies to JSON-restored
+  models and to lock models in `lowerMigration`: a lock that holds such a reference cannot be
+  migrated from, and nothing upgrades it. `ViewReferencesMissingRelation` has a new message for a
+  view that reads a sequence.
 - PGA-02-5-a (ADR 0024): `MigrationDiagnosticCode` loses `UnsupportedExternal`; `DECLARE
   EXTERNAL` and JSON-restored `externals` are accepted. Changed message: every
   `UndeclaredNamespace` diagnostic ends with "; declare objects that another tool owns with

@@ -205,8 +205,10 @@ test("cross-namespace targets resolve to their identity and relations outside pu
   ]);
 });
 
-const fkProblems = (sql: string) =>
-  resolve(sql).diagnostics.filter(({ code }) => code.startsWith("postgresql.foreign-key."));
+const foreignKeyProblems = (resolution: SemanticSchemaResolution) =>
+  resolution.diagnostics.filter(({ code }) => code.startsWith("postgresql.foreign-key."));
+
+const fkProblems = (sql: string) => foreignKeyProblems(resolve(sql));
 
 test("deferrable keys and partial or expression indexes are ineligible targets", () => {
   const problems = fkProblems(`
@@ -235,11 +237,24 @@ test("deferrable keys and partial or expression indexes are ineligible targets",
 });
 
 test("a view target is ineligible and the foreign key stays unresolved with its intended target", () => {
-  const resolution = resolve(`
+  // The dialect refuses a view target, so the model is written by hand.
+  const model = modelOf(`
     CREATE TABLE t (id integer PRIMARY KEY);
     CREATE VIEW v AS SELECT id FROM t;
-    CREATE TABLE child (a integer REFERENCES v (id));
+    CREATE TABLE child (a integer REFERENCES t (id));
   `);
+  const resolution = resolveModel(
+    withTable(model, "child", (child) => ({
+      ...child,
+      columns: child.columns.map((column) => ({
+        ...column,
+        constraints: column.constraints!.map((item) => ({
+          ...item,
+          properties: { ...item.properties, table: "v" },
+        })),
+      })),
+    })),
+  );
   const view = { name: "v", schema: "public" };
   assert.deepEqual(table(resolution, "child").foreignKeys, [
     {
@@ -260,15 +275,29 @@ test("a view target is ineligible and the foreign key stays unresolved with its 
 });
 
 test("missing targets and missing parent columns are missing-target", () => {
-  const problems = fkProblems(`
+  // The dialect refuses these targets, so they are removed from a valid model.
+  const model = modelOf(`
     CREATE SCHEMA app;
-    CREATE TABLE parent (id integer PRIMARY KEY);
+    CREATE TABLE parent (id integer PRIMARY KEY, nope integer);
+    CREATE TABLE absent (id integer PRIMARY KEY);
+    CREATE TABLE app.parent (id integer PRIMARY KEY);
     CREATE TABLE child (
       a integer REFERENCES absent,
       b integer REFERENCES app.parent,
       c integer REFERENCES parent (nope)
     );
   `);
+  const kept = model.tables.filter(
+    (item) => item.name !== "absent" && item.identity.schema !== "app",
+  );
+  const problems = foreignKeyProblems(
+    resolveModel(
+      withTable({ ...model, tables: kept }, "parent", (parent) => ({
+        ...parent,
+        columns: parent.columns.filter((column) => column.name !== "nope"),
+      })),
+    ),
+  );
   assert.deepEqual(codes(problems), Array(3).fill("postgresql.foreign-key.missing-target"));
   assert.deepEqual(
     problems.map(({ message }) => message),

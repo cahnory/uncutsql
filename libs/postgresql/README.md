@@ -157,6 +157,16 @@ column cannot call a user function (`UserFunctionInVirtualColumn`); a set-return
 (`SetReturningFunctionCall`) or a trigger function (`TriggerFunctionCall`) cannot be called in
 these expressions.
 
+Foreign key targets and the relations that views read now resolve. A `REFERENCES` to a table
+that no `CREATE TABLE` or `DECLARE EXTERNAL TABLE` declares, or a `FROM` item that names no
+declared table, view, sequence or external table, was accepted and is now an error
+(`UndeclaredTable`). A listed referenced column that the target does not declare is
+`UndeclaredColumn`. Declare the target, or declare it as external; this includes system catalogs
+that a view reads (`DECLARE EXTERNAL TABLE pg_catalog.pg_class (…)`). Declaration order does not
+matter, and column references inside view queries are not checked. If a migration lock written by
+an earlier version holds such a reference, the next `generate` fails with the same error, even
+after the files declare the target.
+
 ### Objects that another tool owns
 
 Declare a table or function that UncutSQL must not manage, such as Supabase's `auth` objects, to
@@ -183,10 +193,11 @@ CREATE TABLE profiles (
   migration.
 - `DECLARE` is not PostgreSQL: do not run schema files with `psql`.
 
-Not supported yet: external views, types, sequences and other kinds; checking that foreign keys
-and views name declared objects and columns; checking at apply time that the objects exist;
-ignoring unmanaged schemas in drift detection; editor navigation to declarations; and code
-generation for foreign keys to external tables, which it reports as missing targets.
+Not supported yet: external views, types, sequences and other kinds; checking column references
+inside view queries; checking at apply time that the objects exist; ignoring unmanaged schemas in
+drift detection; editor navigation to declarations; and code generation for foreign keys to
+external tables, which it reports as missing targets. Migrations also refuse a view that reads a
+sequence.
 
 ## How migrations are generated
 

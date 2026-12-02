@@ -43,6 +43,7 @@ import {
   collateKind,
   columnConstraintModel,
   constraintNames,
+  foreignKeyReferences,
   tableConstraintModel,
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
@@ -77,7 +78,7 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
-import { isMaterialized, viewModel, viewSyntax } from "./model/views.ts";
+import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -982,6 +983,57 @@ export const toDatabaseSchema = (
           break;
       }
     }
+    /**
+     * Foreign key targets and view relations resolve against the whole document, in any order
+     * (ADR 0024 Decision 3). Column references inside view queries are not checked.
+     */
+    const resolveReferences = () => {
+      const targets = new Map(
+        [...externalTables, ...relations.values()].map((table) => [
+          tableKey(table.identity),
+          table,
+        ]),
+      );
+      for (const table of relations.values()) {
+        const label = `Table ${table.identity.schema}.${table.name}`;
+        for (const { column, referenced, target } of foreignKeyReferences(table)) {
+          const name = `${target.schema}.${target.name}`;
+          const found = targets.get(tableKey(target));
+          if (found === undefined) {
+            report(
+              table.identity,
+              "UndeclaredTable",
+              `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
+              column,
+            );
+            continue;
+          }
+          for (const item of referenced) {
+            if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+              report(
+                table.identity,
+                "UndeclaredColumn",
+                `${label} references column ${item} of ${name}, which the table does not declare`,
+                column,
+              );
+            }
+          }
+        }
+      }
+      for (const view of views.values()) {
+        for (const relation of queryRelations(view.query)) {
+          const key = tableKey(relation);
+          if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
+            report(
+              view.identity,
+              "UndeclaredTable",
+              `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+            );
+          }
+        }
+      }
+    };
+    resolveReferences();
     const database: DatabaseSchema = {
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {

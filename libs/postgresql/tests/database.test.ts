@@ -565,7 +565,8 @@ test("column constraints map to their AST kind with semantic properties", () => 
 });
 
 test("table constraints map to their AST kind with semantic properties", () => {
-  const model = table(`CREATE SCHEMA s; CREATE TABLE s.t (a integer, b integer,
+  const model =
+    table(`CREATE TABLE u (x integer); CREATE SCHEMA s; CREATE TABLE s.t (a integer, b integer,
     CONSTRAINT t_pk PRIMARY KEY (a, b), UNIQUE NULLS NOT DISTINCT (b), CHECK (a <> b),
     FOREIGN KEY (a) REFERENCES u (x) ON UPDATE RESTRICT INITIALLY DEFERRED)`);
   assert.deepEqual(model.constraints, [

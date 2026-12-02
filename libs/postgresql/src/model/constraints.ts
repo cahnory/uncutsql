@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { Constraint, SchemaValue } from "@uncutsql/core";
+import type { Constraint, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type {
   ColumnConstraint,
@@ -137,6 +137,40 @@ export const constraintNames = (item: Constraint): readonly string[] =>
           : [];
     },
   );
+
+/** The target of a foreign key of a table. */
+export interface ForeignKeyReference {
+  /** The referencing column, for a column constraint. */
+  readonly column?: string;
+  /** The referenced columns as listed; empty for the primary key of the target. */
+  readonly referenced: readonly string[];
+  readonly target: { readonly name: string; readonly schema: string };
+}
+
+/** The foreign keys of a table model, column constraints first. */
+export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyReference[] => {
+  const of = (item: Constraint, column?: string): ForeignKeyReference => {
+    const properties = item.properties;
+    const referenced =
+      item.kind === "References" ? properties["column"] : properties["referencedColumns"];
+    return {
+      ...(column === undefined ? {} : { column }),
+      referenced:
+        referenced === undefined ? [] : ([referenced].flat() as unknown as readonly string[]),
+      target: { name: properties["table"] as string, schema: properties["schema"] as string },
+    };
+  };
+  return [
+    ...(table.columns ?? []).flatMap((column) =>
+      (column.constraints ?? [])
+        .filter((item) => item.kind === "References")
+        .map((item) => of(item, column.name)),
+    ),
+    ...(table.constraints ?? [])
+      .filter((item) => item.kind === "ForeignKey")
+      .map((item) => of(item)),
+  ];
+};
 
 // From the model back to the AST.
 

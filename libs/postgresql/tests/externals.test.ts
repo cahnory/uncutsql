@@ -142,6 +142,60 @@ test("declaration diagnostics name the object", () => {
   ]);
 });
 
+test("an undeclared foreign key target or column is located on the reference", () => {
+  assert.deepEqual(diagnosticsOf("CREATE TABLE p (id uuid REFERENCES auth.users (id))"), [
+    {
+      code: "UndeclaredTable",
+      column: "id",
+      message:
+        "Table public.p references auth.users, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares",
+      side: "after",
+      table: { name: "p", schema: "public" },
+    },
+  ]);
+  const found = diagnosticsOf(`DECLARE EXTERNAL TABLE auth.users (id uuid PRIMARY KEY);
+    CREATE TABLE t (a uuid, b uuid REFERENCES auth.users (uid));
+    ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES users (id);
+    ALTER TABLE t ADD FOREIGN KEY (a, b) REFERENCES t (a, c);
+    CREATE VIEW v AS SELECT 1;
+    CREATE TABLE u (a integer REFERENCES v)`);
+  assert.deepEqual(
+    found.map((item) => [item.code, item.table.name, item.column]),
+    [
+      ["UndeclaredColumn", "t", "b"],
+      ["UndeclaredTable", "t", undefined],
+      ["UndeclaredColumn", "t", undefined],
+      ["UndeclaredTable", "u", "a"],
+    ],
+  );
+});
+
+test("each undeclared relation of a view FROM is reported, CTE names excluded", () => {
+  const found = diagnosticsOf(`CREATE TABLE t (a integer); CREATE INDEX i ON t (a);
+    CREATE MATERIALIZED VIEW m AS
+      WITH c AS (SELECT a FROM t), d AS (SELECT a FROM c JOIN d ON true)
+      SELECT a FROM d WHERE a IN (SELECT a FROM auth.users) UNION SELECT a FROM i`);
+  assert.deepEqual(
+    found.map((item) => [item.code, item.table.name, item.message.split(", which")[0]]),
+    [
+      ["UndeclaredTable", "m", "View public.m reads public.d"],
+      ["UndeclaredTable", "m", "View public.m reads auth.users"],
+      ["UndeclaredTable", "m", "View public.m reads public.i"],
+    ],
+  );
+});
+
+test("references resolve to tables, views, sequences and externals in any order", () => {
+  modelOf(`CREATE VIEW v AS SELECT 1
+      FROM w CROSS JOIN m CROSS JOIN s CROSS JOIN t_id_seq CROSS JOIN t CROSS JOIN auth.users;
+    CREATE VIEW w AS SELECT 1;
+    CREATE MATERIALIZED VIEW m AS SELECT 1;
+    CREATE SEQUENCE s;
+    CREATE TABLE c (a integer REFERENCES t, b uuid REFERENCES auth.users (id));
+    CREATE TABLE t (id serial PRIMARY KEY);
+    DECLARE EXTERNAL TABLE auth.users (id uuid PRIMARY KEY)`);
+});
+
 test("UndeclaredNamespace carries the DECLARE EXTERNAL hint", () => {
   for (const sql of [
     "CREATE TABLE auth.t ()",
