@@ -36,7 +36,7 @@ Not in scope yet: names inside view, trigger, `CHECK`, `DEFAULT`, generated and 
 | EA-03 | SQLite              | EA-02        | SQLite completion context       | Medium          | ✅ Done |
 | EA-04 | PostgreSQL          | EA-02        | PostgreSQL completion context   | Medium          | ✅ Done |
 | EA-05 | VS Code             | EA-03, EA-04 | Completion provider             | Medium          | ✅ Done |
-| EA-06 | VS Code / workspace | EA-05        | Release                         | Low             | Pending |
+| EA-06 | VS Code / workspace | EA-05        | Release                         | Low             | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,7 @@ flowchart TD
     A5 --> A6[EA-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class A1,A2,A3,A4,A5 done
+    class A1,A2,A3,A4,A5,A6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -96,7 +96,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### EA-06 — Release
 
-- [ ] Add changesets for `uncutsql-vscode`, `@uncutsql/core`, `@uncutsql/sqlite` and `@uncutsql/postgresql` describing what users see.
-- [ ] Update the [workspace roadmap](workspace.md#vs-code-support) and the scope of the [editor roadmap](editor.md#goal-and-scope), which list completion as not in scope.
+- [x] Add changesets for `uncutsql-vscode`, `@uncutsql/core`, `@uncutsql/sqlite` and `@uncutsql/postgresql` describing what users see.
+- [x] Update the [workspace roadmap](workspace.md#vs-code-support) and the scope of the [editor roadmap](editor.md#goal-and-scope), which list completion as not in scope.
 
 **Acceptance:** `pnpm check` and `pnpm --filter uncutsql-vscode check:editor` pass, and the branch is ready for a pull request. Running Prepare release stays with the maintainer ([releasing](../releasing.md)).
