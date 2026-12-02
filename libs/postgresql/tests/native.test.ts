@@ -1649,6 +1649,41 @@ for (const file of filesOf("valid-enums")) {
   });
 }
 
+// ADR 0028 Decision 3: PostgreSQL refuses when the object is created what the model refuses.
+native("PostgreSQL refuses unknown enum literals and enum_ops on other types", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE TYPE s AS ENUM ('a', 'b');
+      CREATE TABLE t (id integer, e s, x text);
+      CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`);
+    const unknown = /invalid input value for enum s: "z"/;
+    for (const [statement, error] of [
+      ["ALTER TABLE t ALTER e SET DEFAULT 'z'", unknown],
+      ["CREATE TABLE v (e s[] DEFAULT '{a,z}')", unknown],
+      ["SELECT ' [0:1] = { a , z } '::s[]", unknown],
+      ["SELECT ARRAY['a', 'z']::s[]", unknown],
+      ["ALTER TABLE t ADD CHECK (e <> 'z')", unknown],
+      ["ALTER TABLE t ADD CHECK (e IN ('a', 'z'))", unknown],
+      ["ALTER TABLE t ADD CHECK (e = ANY (ARRAY['z'::s]))", unknown],
+      ["CREATE INDEX ON t (id) WHERE e >= 'z'", unknown],
+      ["CREATE VIEW v AS WITH c AS (SELECT e AS k FROM t) SELECT k FROM c WHERE k = 'z'", unknown],
+      [
+        "CREATE TRIGGER g BEFORE UPDATE ON t FOR EACH ROW WHEN (new.e = 'z') EXECUTE FUNCTION f()",
+        unknown,
+      ],
+      // An uncast ARRAY is text[], which PostgreSQL refuses even with known labels.
+      ["ALTER TABLE t ADD CHECK (e = ANY (ARRAY['a']))", /operator does not exist: s = text/],
+      ["CREATE INDEX ON t (x enum_ops)", /does not accept data type text/],
+      ["CREATE INDEX ON t USING hash (x enum_ops)", /does not accept data type text/],
+      ["CREATE INDEX ON t USING gin (e enum_ops)", /does not exist for access method "gin"/],
+    ] as const) {
+      await assert.rejects(client.query(statement), error, statement);
+    }
+    await client.query(`CREATE INDEX ON t (e enum_ops);
+      CREATE INDEX ON t USING hash (e enum_ops);
+      SELECT '{a,"b",NULL}'::s[]`);
+  });
+});
+
 // ADR 0028 Decision 3 hypothesis: the automatic array type `_name` moves out of the way.
 native("an enum, table or domain named like an array type does not collide", async () => {
   for (const second of [

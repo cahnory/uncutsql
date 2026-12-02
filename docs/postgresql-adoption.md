@@ -997,3 +997,17 @@ Choices beyond the ADR:
 Native probe, PostgreSQL 18.7: the array-type collision is not real. An enum `s` and a type, table or view `_s` coexist in either creation order; the array type of `s` takes another name. No diagnostic. The canonical output of the `valid-enums` fixtures gives the same labels in `enumsortorder` and the same `format_type` as the source.
 
 Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%). `model: UnsupportedEnum` (6 schemas / 185) is gone and `model: UndeclaredType` appears (4 / 31): enums that dittofeed creates inside `DO` blocks, and table row types used as types (graphile-starter, hatchet, pagila). `model: UndeclaredTable` stays 5 / 323.
+
+## PGA-04-4-b — Enum literals and `enum_ops`
+
+Literal checks and `enum_ops` of [ADR 0028](adr/0028-postgresql-enums.md) Decision 3: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums).
+
+Choices beyond the ADR:
+
+- A default or cast on an enum array also checks the elements of an array literal. `SOME` counts as `ANY`.
+- `enum_ops` with `gin` is refused by `methodViolations` only for what no extension provides: with `btree_gin` it is that extension's class. Without it, the message now gives PostgreSQL's "does not exist for access method gin" and names the extension.
+- Expression index terms are not typed, so `enum_ops` on one is accepted and dropped as a default class.
+
+Native probe, PostgreSQL 18.7 (`native.test.ts`): PostgreSQL refuses the unknown labels at the tested positions with "invalid input value for enum", and `enum_ops` on `text` with "does not accept data type text". `e = ANY (ARRAY['a'])` fails even with a known label ("operator does not exist: s = text"), because the uncast array is `text[]`. The dialect still accepts it, like other comparisons that fail at run time.
+
+Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%) and the regenerated report is unchanged. dittofeed's `enum_ops` indexes are inside `DO` blocks, which are still rejected.

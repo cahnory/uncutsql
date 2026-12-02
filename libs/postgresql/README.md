@@ -151,11 +151,25 @@ declared extension, such as `citext`, `hstore` or `vector(1536)`, are described 
 function signatures and external columns can use them and their arrays; a type must be declared
 before the statements that use it (external ones in any order). `toDatabaseSchema` and
 `fromDatabaseSchema` read and write them; **migrations and canonicalization do not yet** and refuse
-a schema with an enum as `UnsupportedEnum`. Enum columns have no semantic domain yet. Literals are
-not checked against the labels yet. Errors: `UndeclaredType`, `DuplicateType` (also an enum named
-like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName` (an
-unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a label
-over 63 bytes) and `UnknownEnumValue` (`BEFORE` or `AFTER` an unknown label).
+a schema with an enum as `UnsupportedEnum`. Errors: `UndeclaredType`, `DuplicateType` (also an enum
+named like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName`
+(an unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a
+label over 63 bytes) and `UnknownEnumValue`.
+
+`UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
+or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,
+`'{a,b}'::status[]`, `ARRAY['a']::status[]`); and compared with a column of the enum by `=`, `<>`,
+`<`, `<=`, `>`, `>=`, `IN (…)` or `= ANY (ARRAY[…])` in a `CHECK` constraint, an index, a view query
+or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` with `btree` or `hash`.
+
+Limits:
+
+- `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
+- Enum columns and their arrays have no semantic domain yet: code generation treats them as opaque.
+- Literals in other positions are not checked, nor are function bodies.
+- Comparing two different enums, or an enum with `text`, is not reported: the migration fails in
+  PostgreSQL. This includes `column = ANY (ARRAY['a'])`, which needs casts
+  (`ARRAY['a'::status]`) even with known labels.
 
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
@@ -205,7 +219,8 @@ after the files declare the target.
 
 An index on a column whose default operator class comes from an extension, such as
 `USING gist (id)` on an `integer` column without `btree_gist`, was accepted and is now an error
-(`UndeclaredOperatorClass`): declare the extension.
+(`UndeclaredOperatorClass`): declare the extension. `enum_ops` on a `btree` or `hash` index of a
+column that is not an enum was accepted and is now an error.
 
 ### Extensions
 

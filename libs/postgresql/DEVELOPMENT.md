@@ -421,6 +421,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
       `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
 - [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
+- [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -442,15 +443,27 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   (declared later; differs only in case; unmanaged schema; `ALTER TYPE` of an external type),
   `DuplicateType` (second `CREATE TYPE`; a table, view, materialized view or external table of that
   key; a type of an extension declared in that schema), `ShadowedTypeName`, `DuplicateEnumValue`,
-  `InvalidEnumValue`, `UnknownEnumValue` (`BEFORE`/`AFTER` only, until PGA-04-4-b),
-  `NameTooLong`, `UndeclaredNamespace`, and core's `ExternalInManagedNamespace` and
+  `InvalidEnumValue`, `UnknownEnumValue`, `NameTooLong`, `UndeclaredNamespace`, and core's `ExternalInManagedNamespace` and
   `DuplicateEnum` (managed and external). The array type `_name` never collides (native probe).
 - **Canonical output.** `CREATE TYPE schema.name AS ENUM (…)` by key after the extensions, then
   `DECLARE EXTERNAL TYPE` before the other externals; references are qualified.
 - **Not yet.** `canonicalDatabaseSchema` and `lowerMigration` refuse enums (`UnsupportedEnum`,
-  PGA-04-6-a); the semantic resolver reads them as opaque (PGA-04-10); `enum_ops` and literal
-  checks are PGA-04-4-b.
-- **Tests.** `tests/enums.test.ts`, `tests/fixtures/schema/valid-enums/` (apart from `valid`, which
+  PGA-04-6-a); the semantic resolver reads them as opaque (PGA-04-10).
+- **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
+  enum, owner)` for every string literal, or array literal element, that resolves to an enum in the
+  positions of ADR 0028 Decision 3, and writes back the label it returns; unchanged objects keep
+  their identity. `UnknownEnumValue` is built on it, on the final model, so labels added by
+  `ADD VALUE` anywhere count; PGA-04-6-b and PGA-04-10 are meant to use it too. External objects
+  are not read. In view queries a column is typed through aliases, joins, outer queries, CTEs and
+  other views; a compound query, an unlabelled expression column other than a column reference and
+  a `*` over a `USING` join leave a relation's columns unknown, so that nothing is reported through
+  it.
+- **`enum_ops`** is the built-in default of `btree` and `hash` for enums, so the model omits it.
+  `methodViolations` refuses it on a column term of another type; expression terms are not typed.
+  With `gin`, it is `btree_gin`'s class, and without that extension the message says it "does not
+  exist for access method gin without extension btree_gin" (as for every built-in class name that
+  an extension provides for another method).
+- **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/fixtures/schema/valid-enums/` (apart from `valid`, which
   holds only what migrations support) and their native checks in `native.test.ts`.
 
 ## Triggers
@@ -864,6 +877,11 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-4-b (ADR 0028 Decision 3): `toDatabaseSchema` reports `UnknownEnumValue` for unknown
+  labels in defaults, casts and comparisons, and refuses `enum_ops` on a non-enum column of a
+  `btree` or `hash` index. Changed message: a built-in operator class name that an undeclared
+  extension provides for the method is "does not exist for access method … without extension …"
+  instead of "is provided by extension …".
 - PGA-04-4-a (ADR 0028 Decision 3): `DataType` gains `EnumDataType`, so an exhaustive switch on
   data types must handle `kind: "enum"`. `toDatabaseSchema` models enums instead of reporting
   `UnsupportedEnum`, and `fromDatabaseSchema` writes them. An unknown user type, table row types

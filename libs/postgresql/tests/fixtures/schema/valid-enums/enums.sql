@@ -32,4 +32,7 @@ CREATE TABLE app.items (
   CONSTRAINT known_state CHECK (state <> 'closed'::status)
 );
 
-CREATE INDEX items_state ON app.items (state) WHERE state = 'open'::status;
+CREATE INDEX items_state ON app.items (state enum_ops) WHERE state IN ('open', 'closed');
+CREATE INDEX items_open ON app.items USING hash (state enum_ops) WHERE 'open' = state;
+CREATE VIEW app.open_items AS
+  SELECT i.id, i.state FROM app.items AS i WHERE i.state <> 'closed' AND i.size > 'xs';

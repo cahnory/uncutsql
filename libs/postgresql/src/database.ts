@@ -60,6 +60,7 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import { unknownEnumValues } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -847,16 +848,16 @@ export const toDatabaseSchema = (
               ),
             }),
       };
-      for (const violation of methodViolations(statement)) {
+      const columns = relations.get(owner)!.columns ?? [];
+      const columnTypes = (name: string) =>
+        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      for (const violation of methodViolations(statement, columnTypes)) {
         report(
           identity,
           "UnsupportedIndexMethodOption",
           `Index ${identity.schema}.${identity.name}: ${violation}`,
         );
       }
-      const columns = relations.get(owner)!.columns ?? [];
-      const columnTypes = (name: string) =>
-        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
       for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
         report(identity, problem.code, problem.message, problem.column);
       }
@@ -1368,6 +1369,9 @@ export const toDatabaseSchema = (
           }
         : {}),
     });
+    for (const { column, identity, message } of unknownEnumValues(database)) {
+      report(identity, "UnknownEnumValue", message, column);
+    }
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
       ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),

@@ -6,6 +6,7 @@ import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -116,10 +117,14 @@ export const methodCapabilities: Readonly<
 /**
  * The combinations of `statement` that its access method forbids, as PostgreSQL would refuse them
  * when the migration runs: `UNIQUE`, several terms, a written `ASC`, `DESC` or `NULLS`, or
- * `INCLUDE`. The capabilities of extension methods are not checked, and extension operator classes
- * are checked by `indexExtensionProblems`.
+ * `INCLUDE`; and a built-in `enum_ops` on a column that is not of an enum type. The capabilities of
+ * extension methods are not checked, and extension operator classes are checked by
+ * `indexExtensionProblems`. The types of expression terms are not inferred.
  */
-export const methodViolations = (statement: CreateIndex): readonly string[] => {
+export const methodViolations = (
+  statement: CreateIndex,
+  columnTypes: ColumnTypes,
+): readonly string[] => {
   const method = statement.method ?? "btree";
   const allowed = isIndexMethod(method)
     ? methodCapabilities[method]
@@ -144,6 +149,17 @@ export const methodViolations = (statement: CreateIndex): readonly string[] => {
           ? []
           : [`operator class ${opclass.name} does not exist for access method ${method}`],
       ),
+      statement.terms.flatMap((term) => {
+        const column = termColumn(term.expression);
+        const type = column === undefined ? undefined : columnTypes(column);
+        return term.opclass?.name === "enum_ops" &&
+          (term.opclass.schema ?? "pg_catalog") === "pg_catalog" &&
+          isOperatorClassOf(method, "enum_ops") &&
+          type &&
+          !(isEnumDataType(type) && type.dimensions === undefined)
+          ? [`operator class enum_ops does not accept data type ${dataTypeLabel(type)}`]
+          : [];
+      }),
     );
 };
 

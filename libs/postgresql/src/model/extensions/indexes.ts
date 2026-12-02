@@ -70,7 +70,12 @@ const classProblem = (
   const extension = provided.extension.name;
   const found = scope.earlier(extension);
   if (found === undefined) {
-    return `Operator class ${text} is provided by extension ${extension}, ${missing(extension, scope, "operator classes")}`;
+    // A built-in name of another method exists for this one only with the extension.
+    const subject =
+      inCatalog && operatorClassNames.has(name)
+        ? `does not exist for access method ${method} without extension ${extension}`
+        : `is provided by extension ${extension}`;
+    return `Operator class ${text} ${subject}, ${missing(extension, scope, "operator classes")}`;
   }
   const actual = found.schema ?? defaultNamespace;
   return actual === (schema ?? defaultNamespace)
