@@ -265,11 +265,10 @@ CREATE TABLE documents (
   `vector(768)` are different types.
 - Code generation sees these columns as opaque, with the warning `postgresql.type.opaque` naming
   the type (`public.citext`). Map them with a per-column override in the mapper profile.
-- Once migrations accept extensions, a dimension change of one type (`vector(1536)` to
-  `vector(768)`) will be a column type change. A change between an extension type and another type,
-  such as `text` to `citext`, will be refused (`UnsupportedTypeChange`): add a new column and copy
-  the data yourself.
-- Reading a live database does not support columns of extension types yet.
+- A dimension change of one type (`vector(1536)` to `vector(768)`) is a column type change, with a
+  `TypeConversion` warning. A change between an extension type and another type, such as `text` to
+  `citext`, is not supported yet (`UnsupportedTypeChange`): add a new column and copy the data
+  yourself.
 - `tsvector`, other quoted or qualified type names, and the types of other extensions stay
   rejected.
 

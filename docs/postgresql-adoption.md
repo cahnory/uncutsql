@@ -766,3 +766,35 @@ The language service declares, outlines and navigates to extensions as [ADR 0026
 - Not verified in a VS Code host: the symbol kind mapping is checked by types only.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-13 — Closure
+
+Native results (PostgreSQL 18.7, `libs/postgresql-driver/tests/extensions.native.test.ts`):
+
+- Ran: `citext` and `pg_trgm`, with a `citext` column and a `gin_trgm_ops` GIN index on a `text` column. The generated migration applies, `apply` with nothing pending passes drift verification and the extension check, and the down migration removes the table and both extensions (after its rows are deleted: the drop guard refuses a table with data).
+- Skipped: `vector(3)` with an `hnsw` `vector_cosine_ops` index (extension vector is not available on this server). It has never run; point `UNCUTSQL_POSTGRES_URL` at a server with pgvector to run it and the other `vector` tests.
+
+No defect was found. The corpus report is regenerated without changes.
+
+## PGA-05 — Extensions and extension-provided types (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native closure test (PGA-05-13) passes for `citext` and `pg_trgm`; the `vector` part is unverified. `@uncutsql/postgresql` 1245 tests passed and 1 skipped, `@uncutsql/postgresql-driver` 242 passed and 2 skipped (all skips need pgvector).
+
+Extension-related blockers left in the [corpus](postgresql-corpus-report.md) and open items:
+
+- `model: UnknownExtension` (pg_dump, 1 schema, 1: `supabase_vault`): outside the catalog; no milestone, PGA-15 candidate.
+- Extension operators, such as `OPERATOR(public.~)` on `citext` in `graphile-starter` checks (in the pg_dump `CREATE TABLE` row): not parsed ([ADR 0026](adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available) Decision 3 left them to PGA-08, which closed without them); no milestone, PGA-15 candidate.
+- `schema-qualified names` (pg_dump, 2 schemas, 15): the rows traced are table row types (`graphile-starter`, `pagila`) and `pagila`'s enum and domain types, not extension types. Row types have no milestone; enums are PGA-04, domains PGA-15.
+- `model: UndeclaredFunction` (`pagila`, 2): the aggregate `public.group_concat`, not an extension function; PGA-15 candidate.
+- `pagila` and `supabase-postgres` stay unverified natively: the embedded server lacks `vector` and `supabase_vault`.
+- `vector` catalog entry, introspection, `hnsw` and `ivfflat`: unverified until a run against a server with pgvector; no milestone.
+- Not supported yet, no milestone: moving an extension to another schema, `CASCADE`, extensions outside the catalog, and type changes between an extension type and another type.
+- A written default `brin` class on a `citext` column is kept ([PGA-05-7](#pga-05-7--extension-index-methods-and-operator-classes)): no milestone.
+- A managed extension redeclared as external is dropped by the migration ([PGA-05-8](#pga-05-8--extension-migrations)): not covered by ADR 0026, no milestone.
+- The literal extract-parse round trip with defaults and indexes: PGA-11.
+
+The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-06](#pga-06--functions-milestone) and [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) milestone records.
+
+Slice records: [PGA-05-1](#pga-05-1--extensions-model-adr), [PGA-05-2](#pga-05-2--core-extensions), [PGA-05-3](#pga-05-3--extension-catalog), [PGA-05-4](#pga-05-4--extension-declarations), [PGA-05-5](#pga-05-5--extension-types), [PGA-05-6](#pga-05-6--extension-functions), [PGA-05-7](#pga-05-7--extension-index-methods-and-operator-classes), [PGA-05-8](#pga-05-8--extension-migrations), [PGA-05-9](#pga-05-9--extension-introspection), [PGA-05-10](#pga-05-10--extension-drift-and-execution), [PGA-05-11](#pga-05-11--apply-time-extension-check), [PGA-05-12](#pga-05-12--extension-language-service), [PGA-05-13](#pga-05-13--closure).

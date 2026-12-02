@@ -128,6 +128,8 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 
 ### PGA-05 — Extensions and extension-provided types
 
+Closed: corpus acceptance stays 1 of 15 (6.7%); a `citext` and `pg_trgm` GIN schema is generated, applied and torn down natively, and the `vector` case is skipped for lack of pgvector ([PGA-05-13](../postgresql-adoption.md#pga-05-13--closure)); see the [milestone record](../postgresql-adoption.md#pga-05--extensions-and-extension-provided-types-milestone).
+
 - [x] Support `CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA s] [VERSION v]` in schema files.
   - PGA-05-10: driver applies extension migrations and detects drift (breaking for hand-installed extensions); [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
   - PGA-05-1: syntax, core model and external extensions in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
