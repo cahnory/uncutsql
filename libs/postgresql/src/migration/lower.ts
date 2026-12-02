@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { functionLabel, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -424,6 +424,18 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           table: { name: procedure.before.name },
         },
       ];
+    case "CreateFunction":
+    case "DropFunction":
+    case "ReplaceFunction": {
+      const fn = "function" in procedure ? procedure.function : procedure.after;
+      return [
+        {
+          code: "UnsupportedFunction",
+          message: `Function ${functionLabel(fn)} cannot be written: the PostgreSQL model has no functions yet; remove the function`,
+          table: qualified(fn.identity),
+        },
+      ];
+    }
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {

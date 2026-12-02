@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": {
+    "functions": [
+      {
+        "definition": {},
+        "identity": { "name": "f", "schema": "main" },
+        "name": "f",
+        "signature": ["integer"]
+      }
+    ]
+  }
+}

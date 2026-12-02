@@ -120,6 +120,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
+  | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"

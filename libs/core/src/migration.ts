@@ -1,5 +1,6 @@
 import type { DatabaseDiff, DropGuard, TableAlteration } from "./diff.ts";
 import type {
+  DatabaseFunction,
   DatabaseNamespace,
   DatabaseSequence,
   DatabaseTable,
@@ -19,6 +20,12 @@ export type MigrationProcedure =
       readonly _tag: "AlterNamespace";
       readonly after: DatabaseNamespace;
       readonly before: DatabaseNamespace;
+    }
+  | { readonly _tag: "CreateFunction" | "DropFunction"; readonly function: DatabaseFunction }
+  | {
+      readonly _tag: "ReplaceFunction";
+      readonly after: DatabaseFunction;
+      readonly before: DatabaseFunction;
     }
   | { readonly _tag: "CreateSequence" | "DropSequence"; readonly sequence: DatabaseSequence }
   | {
@@ -56,6 +63,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "NamespaceChanged":
         return { _tag: "AlterNamespace", after: change.after, before: change.before };
+      case "FunctionAdded":
+      case "FunctionRemoved":
+        return {
+          _tag: change._tag === "FunctionAdded" ? "CreateFunction" : "DropFunction",
+          function: change.function,
+        };
+      case "FunctionChanged":
+        return { _tag: "ReplaceFunction", after: change.after, before: change.before };
       case "SequenceAdded":
       case "SequenceRemoved":
         return {
@@ -106,6 +121,16 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       case "CreateTable":
         dropGuards.push({ table: step.table.identity });
         procedures.push({ ...step, _tag: "DropTable" });
+        break;
+      case "CreateFunction":
+      case "DropFunction":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateFunction" ? "DropFunction" : "CreateFunction",
+        });
+        break;
+      case "ReplaceFunction":
+        procedures.push(swap(step));
         break;
       case "CreateSequence":
       case "DropSequence":

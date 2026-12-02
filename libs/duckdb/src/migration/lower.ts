@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { tableKey } from "@uncutsql/core";
+import { functionLabel, tableKey } from "@uncutsql/core";
 import type {
   DatabaseMigration,
   DatabaseNamespace,
@@ -177,6 +177,18 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           "UnsupportedSequence",
           identityOf(sequence.identity),
           `Sequence ${[sequence.identity.schema, sequence.identity.name].filter((part) => part !== undefined).join(".")} cannot be written: the DuckDB subset has no sequences yet; remove the sequence`,
+        ),
+      ];
+    }
+    case "CreateFunction":
+    case "DropFunction":
+    case "ReplaceFunction": {
+      const fn = "function" in procedure ? procedure.function : procedure.after;
+      return [
+        diagnostic(
+          "UnsupportedFunction",
+          identityOf(fn.identity),
+          `Function ${functionLabel(fn)} cannot be written: the DuckDB subset has no functions yet; remove the function`,
         ),
       ];
     }

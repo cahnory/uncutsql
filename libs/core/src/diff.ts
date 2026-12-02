@@ -1,9 +1,10 @@
 import { Data, Effect } from "effect";
 
-import { namespaceKey, namespaceOf, schemaValueEqual, tableKey } from "./model.ts";
+import { functionKey, namespaceKey, namespaceOf, schemaValueEqual, tableKey } from "./model.ts";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
@@ -102,6 +103,14 @@ export type SequenceChange =
       readonly before: DatabaseSequence;
     };
 
+export type FunctionChange =
+  | { readonly _tag: "FunctionAdded" | "FunctionRemoved"; readonly function: DatabaseFunction }
+  | {
+      readonly _tag: "FunctionChanged";
+      readonly after: DatabaseFunction;
+      readonly before: DatabaseFunction;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -123,6 +132,7 @@ export interface DatabaseDiff {
     | ViewChange
     | TriggerChange
     | SequenceChange
+    | FunctionChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
 }
@@ -235,6 +245,19 @@ export const validateDatabase = (
       }
     }
   }
+  const functions = new Set<string>();
+  for (const fn of database.functions ?? []) {
+    const id = functionKey(fn);
+    if (functions.has(id)) {
+      diagnostics.push({
+        code: "DuplicateFunction",
+        message: `Duplicate function ${id}`,
+        side,
+        table: fn.identity,
+      });
+    }
+    functions.add(id);
+  }
   const namespaces = new Set<string>();
   for (const namespace of database.namespaces ?? []) {
     const id = namespaceKey(namespace.identity);
@@ -275,6 +298,9 @@ export const validateDatabase = (
       if (sequence.owner) {
         undeclared(sequence.owner.table, sequence.identity, "Owner table of sequence");
       }
+    }
+    for (const fn of database.functions ?? []) {
+      undeclared(fn.identity, fn.identity, "Function");
     }
   }
   return diagnostics;
@@ -401,6 +427,30 @@ const ownerAfterRenames = (sequence: DatabaseSequence, renames: SequenceRenames)
 };
 const ownerKey = (owner: { column: string; table: TableIdentity } | undefined) =>
   owner ? JSON.stringify([tableKey(owner.table), owner.column]) : null;
+
+/** Function changes. A changed signature is another key: a removal and an addition. */
+export const diffFunctions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly FunctionChange[] => {
+  const changes: FunctionChange[] = [];
+  const oldFunctions = new Map((before.functions ?? []).map((item) => [functionKey(item), item]));
+  const newFunctions = new Map((after.functions ?? []).map((item) => [functionKey(item), item]));
+  for (const [key, fn] of oldFunctions) {
+    if (!newFunctions.has(key)) {
+      changes.push({ _tag: "FunctionRemoved", function: fn });
+    }
+  }
+  for (const [key, fn] of newFunctions) {
+    const old = oldFunctions.get(key);
+    if (!old) {
+      changes.push({ _tag: "FunctionAdded", function: fn });
+    } else if (!schemaValueEqual(old.definition, fn.definition)) {
+      changes.push({ _tag: "FunctionChanged", after: fn, before: old });
+    }
+  }
+  return changes;
+};
 
 /** Sequence changes. `renames` are the table and column renames the migration applies. */
 export const diffSequences = (
@@ -575,5 +625,6 @@ export const diffDatabases = (
       }
     }
     changes.push(...diffSequences(before, after));
+    changes.push(...diffFunctions(before, after));
     return { changes };
   });

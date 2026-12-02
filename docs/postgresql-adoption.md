@@ -443,3 +443,11 @@ Slice records: [PGA-03-1](#pga-03-1--out-of-line-constraints), [PGA-03-2](#pga-0
 - Slices: PGA-06-2 core, -3 lexer and syntax, -4 model, -5 references, -6 migrations, -7 driver and drift, -8 closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-2 — Core functions
+
+- Core: `DatabaseFunction`, `functionKey`, `functionLabel` and optional `DatabaseSchema.functions` ([ADR 0023](adr/0023-postgresql-functions.md) Decision 1), strict decoding, `DuplicateFunction` and `UndeclaredNamespace`, `FunctionAdded`, `FunctionRemoved` and `FunctionChanged` without renames, and the procedures `CreateFunction`, `DropFunction` and `ReplaceFunction`, down-migrated by swapping. Details in `libs/core/DEVELOPMENT.md`.
+- Refusal: SQLite, MySQL, MariaDB, DuckDB and, until PGA-06-4 and PGA-06-6, PostgreSQL refuse a model with functions in `fromDatabaseSchema` and in lowering (`UnsupportedFunction`), naming `schema.name(signature)`. Fixtures `unsupported-function` in mysql, duckdb and postgresql.
+- Unchanged: existing models, snapshots and locks decode and diff as before.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

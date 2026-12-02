@@ -60,6 +60,27 @@ and an optional typed `owner { table, column }`.
 - Dialects without sequences refuse them by name in `fromDatabaseSchema` and in lowering
   (`UnsupportedSequence`). PostgreSQL does the same until its model and migrations write them.
 
+### Functions
+
+`DatabaseSchema.functions` is optional like `sequences` (absent ≡ `[]`, writers omit it when empty,
+the CLI lock keeps `formatVersion: 2`). A `DatabaseFunction` has a `TableIdentity`, a
+dialect-normalized `signature` (the argument types that identify the overload, in order) and a
+dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads.
+`functionKey` is `JSON.stringify([catalog, schema, name, signature])`; `functionLabel` prints
+`schema.name(type, …)` for diagnostics.
+
+- `validateDatabase`: `DuplicateFunction` (same key) and `UndeclaredNamespace`. Functions share no
+  namespace with relations, so `RelationNameCollision` does not apply.
+- Diff: `FunctionAdded`, `FunctionRemoved` and `FunctionChanged` (definition differs). No renames:
+  a changed name or signature is a removal plus an addition. Functions never enter the decision
+  file, and `resolveMigrationDecisions` carries the changes through unchanged.
+- Procedures: `CreateFunction`, `DropFunction` and `ReplaceFunction`, one per change.
+  `planDownMigration` swaps them. Whether `ReplaceFunction` is `CREATE OR REPLACE` or a drop and a
+  create is the dialect's choice.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-06-4 and PGA-06-6,
+  PostgreSQL refuse functions by name and signature in `fromDatabaseSchema` and in lowering
+  (`UnsupportedFunction`).
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build

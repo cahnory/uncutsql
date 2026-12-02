@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import { functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -224,6 +224,18 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           code: "UnsupportedSequence",
           message: `Sequence ${relationLabel(sequence.identity)} cannot be written: the subset has no sequences; remove the sequence`,
           table: sequence.identity,
+        },
+      ];
+    }
+    case "CreateFunction":
+    case "DropFunction":
+    case "ReplaceFunction": {
+      const fn = "function" in procedure ? procedure.function : procedure.after;
+      return [
+        {
+          code: "UnsupportedFunction",
+          message: `Function ${functionLabel(fn)} cannot be written: the MySQL subset has no functions yet; remove the function`,
+          table: fn.identity,
         },
       ];
     }

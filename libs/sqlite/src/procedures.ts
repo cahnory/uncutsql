@@ -58,7 +58,11 @@ export const resolveProcedures = (
         continue;
       }
       // Refused by `lowerMigration` before procedures are resolved.
-      if ("sequence" in procedure || ("after" in procedure && !("changes" in procedure))) {
+      if (
+        "sequence" in procedure ||
+        "function" in procedure ||
+        ("after" in procedure && !("changes" in procedure))
+      ) {
         continue;
       }
       const identity = "after" in procedure ? procedure.after.identity : procedure.table.identity;

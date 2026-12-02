@@ -89,6 +89,21 @@ export interface DatabaseSequence {
   readonly owner?: SequenceOwner;
 }
 
+export interface DatabaseFunction {
+  /**
+   * Dialect-normalized language, arguments, result, attributes and body. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /**
+   * Dialect-normalized types of the arguments that identify the function among overloads, in
+   * order. Together with `identity` it is the function's key.
+   */
+  readonly signature: readonly SchemaValue[];
+}
+
 /** A container of named objects one level below an optional catalog. Keys are already normalized by the dialect. */
 export interface NamespaceIdentity {
   readonly catalog?: string;
@@ -103,6 +118,8 @@ export interface DatabaseNamespace {
 }
 
 export interface DatabaseSchema {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly functions?: readonly DatabaseFunction[];
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -114,6 +131,22 @@ export interface DatabaseSchema {
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
+
+export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
+  JSON.stringify([
+    fn.identity.catalog ?? null,
+    fn.identity.schema ?? null,
+    fn.identity.name,
+    fn.signature,
+  ]);
+
+/** `schema.name(type, …)` for diagnostics; signature entries that are not strings print as JSON. */
+export const functionLabel = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
+  `${[fn.identity.catalog, fn.identity.schema, fn.identity.name]
+    .filter((part) => part !== undefined)
+    .join(".")}(${fn.signature
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+    .join(", ")})`;
 
 export const namespaceKey = (namespace: NamespaceIdentity): string =>
   JSON.stringify([namespace.catalog ?? null, namespace.name]);

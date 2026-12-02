@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, validateDatabase } from "@uncutsql/core";
+import { functionLabel, SchemaDiffError, validateDatabase } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -318,6 +318,19 @@ const fromDatabaseSchemaOf = (
                 `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
                   .filter((part) => part !== undefined)
                   .join(".")} cannot be written: SQLite has no sequences`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0023: functions are refused by name, never written without them.
+    if (database.functions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.functions
+            .map(
+              (item) =>
+                `Function ${functionLabel(item)} cannot be written: SQLite has no stored functions`,
             )
             .join("; "),
         }),

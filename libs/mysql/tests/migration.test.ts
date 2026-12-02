@@ -80,6 +80,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "ReservedName",
   "RetainedForeignKey",
   "UnresolvedCharset",
+  "UnsupportedFunction",
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",
   "UnsupportedSequence",

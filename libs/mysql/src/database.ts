@@ -1,7 +1,13 @@
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import {
+  functionLabel,
+  SchemaDiffError,
+  schemaValueEqual,
+  tableKey,
+  validateDatabase,
+} from "@uncutsql/core";
 import type {
   DatabaseNamespace,
   DatabaseSchema,
@@ -456,6 +462,17 @@ const fromSchema = (
               `Sequence ${[item.identity.catalog, item.identity.schema, item.identity.name]
                 .filter((part) => part !== undefined)
                 .join(".")} cannot be written: the subset has no sequences`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0023: functions are refused by name, never written without them.
+    if (model.functions?.length) {
+      return yield* refuse(
+        model.functions
+          .map(
+            (item) =>
+              `Function ${functionLabel(item)} cannot be written: the MySQL subset has no functions yet`,
           )
           .join("; "),
       );

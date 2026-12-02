@@ -1,7 +1,13 @@
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError, schemaValueEqual, tableKey, validateDatabase } from "@uncutsql/core";
+import {
+  functionLabel,
+  SchemaDiffError,
+  schemaValueEqual,
+  tableKey,
+  validateDatabase,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -844,6 +850,17 @@ export const fromDatabaseSchema = (
     }
     if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
       return yield* refuse("Database model contains malformed sequences");
+    }
+    // ADR 0023: functions are refused by name until the model writes them.
+    if (model.functions?.length) {
+      return yield* refuse(
+        model.functions
+          .map(
+            (item) =>
+              `Function ${functionLabel(item)} cannot be written: the PostgreSQL model has no functions yet`,
+          )
+          .join("; "),
+      );
     }
     if (model.triggers?.length) {
       return yield* refuse(
