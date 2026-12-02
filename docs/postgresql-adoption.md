@@ -1261,3 +1261,20 @@ Acceptance: the native demo test (PGA-09-10) passes: a changed comment is a one-
 The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-04](#pga-04--enums-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone), [PGA-07](#pga-07--triggers-milestone) and [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) milestone records.
 
 Slice records: [PGA-09-1](#pga-09-1--comments-model-adr), [PGA-09-2](#pga-09-2--core-comments), [PGA-09-3](#pga-09-3--comment-syntax), [PGA-09-4-a](#pga-09-4-a--comment-model), [PGA-09-4-b](#pga-09-4-b--default-comments), [PGA-09-5](#pga-09-5--comment-language-service), [PGA-09-6-a](#pga-09-6-a--comment-migrations), [PGA-09-6-b](#pga-09-6-b--comments-of-recreated-objects), [PGA-09-7](#pga-09-7--comment-introspection-and-drift), [PGA-09-8](#pga-09-8--comments-in-the-semantic-contract-and-generators), [PGA-09-9](#pga-09-9--comment-semantic-resolution), [PGA-09-10](#pga-09-10--closure).
+
+## PGA-10-1 — Non-transactional steps ADR
+
+[ADR 0030](adr/0030-postgresql-non-transactional-steps.md) decides how PGA-10 adds concurrent index creation and removal to PostgreSQL migrations. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Corpus: 2 occurrences, both `CREATE INDEX CONCURRENTLY IF NOT EXISTS` in `hatchet`.
+- Opt-in: per index, written `CREATE [UNIQUE] INDEX CONCURRENTLY` in schema files and modeled as `postgresql:concurrently: true` in index options. Core, the lock format and the CLI do not change. A per-migration flag, configuration or decision was rejected. Migrations without the opt-in are byte-identical and stay one transaction.
+- Lowering: concurrent drops, then builds with their comments, run after `COMMIT`. A step that depends on the transaction stays in it, with a warning, and silently only when its table is created by the migration. A change of the opt-in alone encodes to an empty envelope. `NewEnumValueUsed` no longer applies to indexes built after `COMMIT`. Splitting other enum uses is still rejected.
+- Driver:
+  - the script protocol accepts only `CREATE [UNIQUE] INDEX CONCURRENTLY`, single-name `DROP INDEX CONCURRENTLY` and `COMMENT ON INDEX` after `COMMIT`. They run as single queries with session-level settings and the target's `lock_timeout`;
+  - every run takes the migration lock as a session-level advisory lock, polled with `pg_try_advisory_lock` outside a transaction. A session waiting on the lock deadlocks with a build;
+  - a new `__uncutsql_progress` table records the state at commit and the completed steps. The history table and fingerprint are unchanged;
+  - a failed build's invalid index is dropped at once, or on the next apply, which resumes at the failed step, as in the MySQL implicit-commit design;
+  - other invalid indexes are refused by name.
+- Slices: PGA-10-2 syntax and model, -3 lowering and encoding, -4 driver protocol, locking and invalid indexes, -5 execution, progress and resumption, -6 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
