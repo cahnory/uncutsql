@@ -83,6 +83,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### PGA-02 — Managed scope and external objects
 
+Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external table is generated, applied and drift-checked natively without changing the unmanaged schema ([PGA-02-9](../postgresql-adoption.md#pga-02-9--closure)); see the [milestone record](../postgresql-adoption.md#pga-02--managed-scope-and-external-objects-milestone).
+
 - [x] Let the configuration declare which schemas UncutSQL manages, with `public` as the default.
   - PGA-02-1: scope, externals, introspection and apply check decided in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md); [record](../postgresql-adoption.md#pga-02-1--managed-scope-adr).
   - PGA-02-3: `managedSchemas` key, checked against the files; [record](../postgresql-adoption.md#pga-02-3--managed-schemas-configuration).

@@ -609,3 +609,31 @@ Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).
 - Native (PostgreSQL 18.7): refusals, accepted targets (partitioned table, unique index), failures in the first, a later and a nothing-pending transaction, and `down` without the check.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-9 — Closure
+
+Native results (PostgreSQL 18.7, `libs/postgresql-driver/tests/external-scope.native.test.ts`), with `auth.users` and `auth.uid()` created outside UncutSQL and declared external, and `public.profiles` and a view referencing them:
+
+- The generated migrations (creation, then an added column) and their down scripts apply. No statement targets `auth`.
+- The catalog rows of `auth` are equal before and after, apart from the two internal RI triggers that the foreign key adds to `auth.users` and its rollback removes (ADR 0024, P2). The comparison also omits `pg_class.relhastriggers` and the size statistics.
+- After another table is added in `auth`, `apply` with nothing pending passes both drift verification and the external check.
+- A column added to `public.profiles` outside the migrations is drift.
+
+No defect was found. There is no coverage change.
+
+## PGA-02 — Managed scope and external objects (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native closure test (PGA-02-9) passes. `@uncutsql/postgresql` 1116 tests, `@uncutsql/postgresql-driver` 224.
+
+PGA-02 has no report form of its own. Scope-related blockers left in the [corpus](postgresql-corpus-report.md):
+
+- `model: UndeclaredTable` (8 schemas, 538 occurrences): none names a relation that the parsed statements declare ([PGA-02-5-b](#pga-02-5-b--undeclared-reference-targets)). It clears as the forms that reject the declaring statements are covered.
+- `CREATE EXTENSION` (8 schemas), extension operator classes and the `hnsw` access method: PGA-05.
+- `GRANT`, `REVOKE` and `OWNER TO` (environment forms): PGA-11 ignores them.
+- `CREATE TRIGGER`, including triggers that call external functions: PGA-07.
+
+The other blockers keep the owners of the [PGA-03](#pga-03--sequences-and-serial-types-milestone) and [PGA-06](#pga-06--functions-milestone) milestone records.
+
+Slice records: [PGA-02-1](#pga-02-1--managed-scope-adr), [PGA-02-2](#pga-02-2--core-externals-and-managed-scope), [PGA-02-3](#pga-02-3--managed-schemas-configuration), [PGA-02-4](#pga-02-4--declare-external-syntax), [PGA-02-5-a](#pga-02-5-a--external-objects-in-the-model), [PGA-02-5-b](#pga-02-5-b--undeclared-reference-targets), [PGA-02-6](#pga-02-6--language-service-and-semantics), [PGA-02-7](#pga-02-7--scoped-introspection-and-drift), [PGA-02-8](#pga-02-8--apply-time-external-check), [PGA-02-9](#pga-02-9--closure).
