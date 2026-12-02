@@ -71,7 +71,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   extensions but no UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL
   yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
-  includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the
+  includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
+  after `COMMIT` are the exception (see below). Earlier migrations of the
   same run stay applied.
 - **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
   with an aggregate, a procedure, a window function or a function outside the supported subset is
@@ -89,8 +90,24 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   interrupted `CREATE`, `DROP` or `REINDEX INDEX CONCURRENTLY`, or still being built, makes `apply`
   and `down` fail with its name. Drop it with `DROP INDEX CONCURRENTLY`, or rebuild it with
   `REINDEX INDEX CONCURRENTLY`.
-- **Concurrent index migrations are not applied yet.** A migration with statements after
-  `COMMIT` (indexes declared `CONCURRENTLY`) is refused.
+- **Concurrent indexes.** A migration that builds or drops an index declared `CONCURRENTLY` runs
+  its transaction, then each `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or index
+  comment after `COMMIT` on its own. Other sessions keep writing the table meanwhile. These
+  statements wait for transactions that use the table, and for older snapshots anywhere in the
+  database, with no time limit unless you set one: add `options=-c lock_timeout=…` to the target to
+  bound them (the five-second default does not apply to them).
+- **A failed statement after `COMMIT` leaves the migration partly applied.** The error names the
+  statement and what is committed, for example "Migration 3 stopped at statement 7 of 8 (…):
+  canceling statement due to lock timeout. Its transaction (statements 1–5) and statement 6 are
+  committed. The invalid index public.orders_created_idx was dropped. Run apply again to resume at
+  statement 7." The invalid index a failed build leaves is dropped at once when possible, otherwise
+  by the next `apply`. Fix the cause (a long transaction, duplicate rows for a unique index) and
+  run `apply` again: it resumes at the failed statement. A partly applied migration cannot be
+  abandoned or rolled back: `down` refuses it until `apply` completes it, and `apply` refuses a
+  partly applied `down` until `down` completes it. Restoring a backup is the other way out.
+- **Do not create the index of an interrupted statement by hand.** A valid index of the same name
+  on the same table is taken as that statement's result. A different definition is reported only
+  when `apply` verifies your schema files after its last migration.
 - **Drift detection.** Before running anything, the driver checks that the live schema still
   matches the last applied migration, and reports any difference instead of overwriting it.
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
@@ -100,7 +117,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   first call.
 - **PostgreSQL 18 only.** Other server versions are refused.
 
-Applied migrations are recorded in `public.__uncutsql_migrations`. Leave it in place.
+Applied migrations are recorded in `public.__uncutsql_migrations`, and a partly applied one in
+`public.__uncutsql_progress` (created by the first migration with statements after `COMMIT`).
+Leave both in place.
 
 ## Use as a library
 

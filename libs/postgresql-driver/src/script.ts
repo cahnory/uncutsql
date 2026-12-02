@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
 import { describeCause, PostgresExecutionError } from "./error.ts";
+import type { ObjectName, StepTarget } from "./progress.ts";
 
 type Token =
   /** An unquoted key word or identifier, folded to lower case. */
@@ -275,6 +276,56 @@ const allowedStep = (tokens: readonly Token[]): boolean => {
   );
 };
 
+/** The name at `index`, qualified or in `public` (the steps' `search_path`), and the next index. */
+const qualifiedAt = (tokens: readonly Token[], index: number): [ObjectName, number] => {
+  const first = tokens[index] as { readonly value: string };
+  const dot = tokens[index + 1];
+  if (dot?.kind === "symbol" && dot.value === "." && isIdentifier(tokens[index + 2])) {
+    return [
+      {
+        name: (tokens[index + 2] as { readonly value: string }).value,
+        schema: first.value,
+      },
+      index + 3,
+    ];
+  }
+  return [{ name: first.value, schema: "public" }, index + 1];
+};
+
+/** The text of a standard string constant, or undefined for another form. */
+const standardString = (text: string): string | undefined =>
+  text.startsWith("'") ? text.slice(1, -1).replaceAll("''", "'") : undefined;
+
+/** The index a step checked by {@link allowedStep} names (ADR 0030 Decision 5). */
+const stepTarget = ({ sql, tokens }: Statement): StepTarget => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  if (first === "drop") {
+    return { index: qualifiedAt(tokens, 3)[0], kind: "drop" };
+  }
+  if (first === "comment") {
+    const [index, next] = qualifiedAt(tokens, 3);
+    const value = tokens[next + 1];
+    const text =
+      value?.kind === "string"
+        ? standardString(sql.slice(value.start - tokens[0]!.start, value.end - tokens[0]!.start))
+        : wordAt(tokens, next + 1) === "null"
+          ? null
+          : undefined;
+    // An empty comment removes the comment.
+    return { comment: text === "" ? null : text, index, kind: "comment" };
+  }
+  const name = tokens[second === "unique" ? 4 : 3] as {
+    readonly value: string;
+  };
+  const on = second === "unique" ? 5 : 4;
+  const [table] = qualifiedAt(tokens, wordAt(tokens, on + 1) === "only" ? on + 2 : on + 1);
+  return {
+    index: { name: name.value, schema: table.schema },
+    kind: "create",
+    table,
+  };
+};
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
@@ -325,12 +376,19 @@ const checkStep = (statement: Statement): void => {
   }
 };
 
+/** A statement after `COMMIT`, with the index it names. */
+export interface ScriptStep extends ScriptStatement {
+  readonly target: StepTarget;
+}
+
 /** A checked migration script. */
 export interface Script {
   /** The statements between the `BEGIN` and `COMMIT` envelope, run in the driver's transaction. */
   readonly body: readonly ScriptStatement[];
+  /** The number of the `COMMIT` statement that ends the envelope. */
+  readonly commit: number;
   /** The statements after `COMMIT`, each run alone outside any transaction (ADR 0030). */
-  readonly steps: readonly ScriptStatement[];
+  readonly steps: readonly ScriptStep[];
 }
 
 const numbered = ({ number, sql }: Statement): ScriptStatement => ({ number, sql });
@@ -348,7 +406,14 @@ const checked = (source: string): Script => {
   body.forEach(checkStatement);
   const steps = statements.slice(commit + 1);
   steps.forEach(checkStep);
-  return { body: body.map(numbered), steps: steps.map(numbered) };
+  return {
+    body: body.map(numbered),
+    commit: commit + 1,
+    steps: steps.map((step) => ({
+      ...numbered(step),
+      target: stepTarget(step),
+    })),
+  };
 };
 
 const scriptError = (cause: unknown) =>

@@ -50,7 +50,8 @@ fingerprint exactly. Body statements run one at a time, and an error names the s
 and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
 and inspects again. After the last file it verifies the desired model, then records the history
 row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
-fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
+fails, and the error lists them. A migration with steps after `COMMIT` is executed as in Steps and
+progress. `checkpoint` is read-only, takes no lock and never creates the
 history table.
 
 ## Locking (ADR 0030 Decision 4)
@@ -88,6 +89,73 @@ change, and the external check keeps its own `indisvalid` test (`src/externals.t
 
 - Invalid indexes in managed schemas, including one still being built concurrently by another
   session, are refused; they read as valid ones.
+
+## Steps and progress (ADR 0030 Decision 5)
+
+A migration whose script has steps after `COMMIT` runs in three parts, under the migration lock:
+
+1. **Transaction.** As above, except that instead of the history row it inserts a progress row
+   with `steps_done = 0` and the inspected state (canonical model and fingerprint), then commits.
+   A failure before `COMMIT` leaves nothing, the progress row included.
+2. **Steps.** Before the first one, `setUpSteps` sets the session settings. Each step after
+   `steps_done` runs as one simple query outside any transaction, followed by an autocommitted
+   `UPDATE … SET steps_done = k`. Nothing is inspected between steps.
+3. **Completion transaction.** It inspects, requires the live state to differ from the recorded one
+   only in the indexes (and their comments) that the steps name, verifies the desired model after
+   the last file (for `down`, the previous migration's state and fingerprint), inserts the history
+   row (or deletes it for `down`), deletes the progress row and commits. A failure leaves the
+   progress row with `last_error`.
+
+**Progress table.** `public."__uncutsql_progress"` (`src/history.ts`): `id`, `sha256`, `direction`
+(`up` or `down`), `steps_total` (statements after `COMMIT`), `steps_done`, `database_json`,
+`catalog_json`, `last_error` (the only nullable column) and `updated_at`. It is created in the
+transaction of the first migration with steps and kept, empty, afterwards. It is validated from
+`pg_attribute` like the history table, holds at most one row ("The migration-progress table holds
+more than one row", "Unrecognized migration-progress row"), and is excluded from introspection, the
+fingerprint (`notHistory` and `driverTables` in `src/inspect.ts`) and scripts (the `__uncutsql_`
+prefix). The history table, its rows and `format_version` are unchanged. Migrations without steps
+never create it.
+
+**Partial failure.** A failed step keeps `steps_done` and records `last_error`. A failed `CREATE`
+whose index is now invalid gets `DROP INDEX CONCURRENTLY` at once, best effort. The error sets
+`statementNumber` and `statementCount` (numbered over the whole script, `BEGIN` being 1) and reads:
+"Migration 2 stopped at statement 4 of 4 (`…`): canceling statement due to lock timeout. Its
+transaction (statements 1–2) and statement 3 are committed. The invalid index public.b_x remains;
+the next apply drops it. Run apply again to resume at statement 4." followed by "Migration 1 was
+committed before this failure." when earlier files of the run committed. After a dropped invalid
+index it says "The invalid index public.b_x was dropped."; for `down`, "The rollback of migration
+N" and "Run down again". `checkpoint` keeps returning the last completed migration.
+
+**Resumption.** In the first transaction of every run, after the history check, `readProgress` reads
+the row. It must be in the run's direction and for the next file, with the same checksum. Otherwise
+the run fails with "Migration 2 is partly applied (statements 1–2 of 3); run apply to complete it
+before rolling back", "The rollback of migration 2 stopped at statement 3 of 3; run down again to
+complete it", "…, but the applied history ends at migration N; restore the database from a backup",
+"…; supply its file to apply to complete it" or "… from a different file; restore the file with
+checksum …". Without the file (`down` only receives the last applied one), the span reads "its
+transaction and 0 of 1 statements after COMMIT". The pure rule `resumption` (`src/progress.ts`)
+then compares the recorded and live states without the indexes and comments of steps 1 to `c + 1`
+(`c = steps_done`); a difference fails with ADR 0010's message, entries named `table s.n`,
+`view s.n`, a model member or `catalog <entry>`. Inspection exempts only the target of step
+`c + 1` from the invalid-index refusal (`exemptIndexes`). Step `c + 1` then:
+
+- `CREATE`: an invalid index of its name is dropped with `DROP INDEX CONCURRENTLY` after the
+  transaction, then the step runs; a valid index of its name on its table is taken as its effect
+  (a lost progress update), recorded, and the run continues at `c + 2`;
+- `DROP`: an absent index is its effect; otherwise the step runs again;
+- `COMMENT ON INDEX`: the same live comment is its effect. Only a standard string literal is
+  decoded; another form always runs again.
+
+There is no abandonment: a partly applied up is completed by `apply`, a partly applied down by
+`down`.
+
+### Breaking changes
+
+- An older driver refuses a database that has the progress table: its introspection reads
+  `__uncutsql_progress` as a user table in `public`.
+- Changed message: `This executor reserves names starting with __uncutsql_, including
+  __uncutsql_migrations and __uncutsql_progress`. "Cannot execute migration N: statements after
+  COMMIT are not supported yet" is gone.
 
 ## Managed scope (ADR 0024 Decision 4)
 
@@ -367,7 +435,7 @@ PostgreSQL 18 are refused.
 
 For statements after `COMMIT`, where `SET LOCAL` has no effect, `setUpSteps` sets `search_path`,
 `standard_conforming_strings` and `client_encoding` with session-level `SET` and leaves
-`lock_timeout` to the target. Execution does not use it yet.
+`lock_timeout` to the target, before the first step of a run.
 
 ## Supported engine
 
@@ -393,9 +461,10 @@ trusted, generated migrations; it is not a sandbox.
 Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
 `IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
 `RESTRICT`) and `COMMENT ON INDEX`, under the same reserved names (`__uncutsql_progress` included).
-Anything else after `COMMIT` is refused as "statement N is not allowed after COMMIT: …". Steps are
-validated but not executed yet: a script with steps fails with "Cannot execute migration N:
-statements after COMMIT are not supported yet", and its transaction rolls back.
+Anything else after `COMMIT` is refused as "statement N is not allowed after COMMIT: …". Each step
+carries the index it names (`target`: unqualified names are in `public`, a `CREATE`'s index in its
+table's schema), and `commit` is the number of the `COMMIT` statement. Execution is in Steps and
+progress.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
 (`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05

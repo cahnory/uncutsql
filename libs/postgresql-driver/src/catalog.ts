@@ -9,9 +9,9 @@ import { PostgresExecutionError } from "./error.ts";
 import {
   catalogQuery,
   description,
+  driverTables,
   extensionComment,
   historySchema,
-  historyTable,
   identityOwned,
   literal,
   managedNamespace,
@@ -57,7 +57,7 @@ const queries = (scope: readonly string[]) => ({
         AND ${notExtensionRelation("c")}
         AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
           WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
-            AND t.relname = '${historyTable}')
+            AND t.relname IN ${driverTables})
       UNION ALL
       SELECT 'column', n.nspname, c.relname, a.attname,
         ${description("pg_class", "c.oid", "a.attnum")}
@@ -185,7 +185,7 @@ const queries = (scope: readonly string[]) => ({
       AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
       AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
         WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
-          AND t.relname = '${historyTable}')
+          AND t.relname IN ${driverTables})
     ORDER BY 1, 2`,
   schemas: `
     SELECT n.nspname AS name

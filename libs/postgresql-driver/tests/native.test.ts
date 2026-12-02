@@ -47,6 +47,7 @@ import { PostgresExecutionError } from "../src/error.ts";
 import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
+import { parseScript } from "../src/script.ts";
 
 const server = nativeServer();
 
@@ -1512,7 +1513,12 @@ native("a failing statement rolls back its migration; earlier ones stay committe
     assert.deepEqual(error.appliedIds, [2]);
     assert.equal(await tableExists(client, "u"), true);
     assert.equal(await tableExists(client, "w"), false);
-    assert.deepEqual(await checkpointOf(target), { id: 2, sha256: files[1]!.sha256 });
+    // ADR 0030 Decision 8, test 1: migrations without steps never create the progress table.
+    assert.equal(await tableExists(client, '"__uncutsql_progress"'), false);
+    assert.deepEqual(await checkpointOf(target), {
+      id: 2,
+      sha256: files[1]!.sha256,
+    });
   });
 });
 
@@ -2522,23 +2528,417 @@ native("an invalid index in the managed scope is refused by name", async () => {
   });
 });
 
-native("a script with statements after COMMIT is refused at execution", async () => {
-  const table = "CREATE TABLE t (a integer)";
-  const { files, models } = migrationFiles([
-    table,
-    `${table}; CREATE INDEX CONCURRENTLY t_a ON t (a)`,
-  ]);
-  assert.match(files[1]!.sql, /COMMIT;\nCREATE INDEX CONCURRENTLY/);
-  await server.withDatabase(async (client) => {
+// ADR 0030 Decision 8, tests 2 to 12: each starts from a table with rows.
+
+const ordersTable = "CREATE TABLE orders (id integer PRIMARY KEY, ref integer, created_at integer)";
+const ordersIndexed = `${ordersTable}; CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at)`;
+const ordersRows = "INSERT INTO orders SELECT g, g, g FROM generate_series(1, 100) g";
+const createdStep = "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)";
+const progressTableName = '"__uncutsql_progress"';
+
+const stepsOf = (sql: string) => Effect.runSync(parseScript(sql)).steps.map(({ sql }) => sql);
+
+const progressRows = async (client: pg.Client) =>
+  (
+    await client.query(
+      `SELECT id, direction, steps_total, steps_done, last_error FROM public."__uncutsql_progress"`,
+    )
+  ).rows;
+
+/** `indisvalid` of an index, or undefined without one. */
+const indexValid = async (client: pg.Client, name: string) =>
+  (
+    await client.query(
+      `SELECT x.indisvalid AS valid FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+      WHERE i.relname = $1`,
+      [name],
+    )
+  ).rows[0]?.valid as boolean | undefined;
+
+const indexOid = async (client: pg.Client, name: string) =>
+  (await client.query("SELECT to_regclass($1)::oid AS oid", [name])).rows[0]?.oid as unknown;
+
+/** The pid of the backend running a statement that starts with `prefix` while it waits on a lock. */
+const waitingBackend = async (client: pg.Client, prefix: string): Promise<number> => {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const { rows } = await client.query(
+      `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'active'
+        AND wait_event_type = 'Lock' AND query LIKE $1`,
+      [`${prefix}%`],
+    );
+    if (rows[0] !== undefined) {
+      return rows[0].pid as number;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`No backend waits on ${prefix}`);
+};
+
+/** Runs `use` while another session holds an open transaction that ran `statement`. */
+const whileHeld = async <A>(
+  target: string,
+  statement: string,
+  use: () => Promise<A>,
+): Promise<A> => {
+  let result: A | undefined;
+  await withSession(target, async (holder) => {
+    await holder.query("BEGIN");
+    await holder.query(statement);
+    try {
+      result = await use();
+    } finally {
+      await holder.query("COMMIT");
+    }
+  });
+  return result!;
+};
+
+const heldWrite = "INSERT INTO orders SELECT max(id) + 1, max(id) + 1, 0 FROM orders";
+const heldRead = "SELECT count(*) FROM orders";
+
+/** Migration 1 (`orders`) applied and filled, for the files of `schemas`. */
+const withOrders = (
+  schemas: readonly string[],
+  use: (
+    client: pg.Client,
+    target: string,
+    migrations: ReturnType<typeof migrationFiles>,
+  ) => Promise<void>,
+) => {
+  const migrations = migrationFiles(schemas);
+  return server.withDatabase(async (client) => {
     const target = await urlOf(client);
+    await apply(target, migrations.files.slice(0, 1), migrations.models[1]!);
+    await client.query(ordersRows);
+    await use(client, target, migrations);
+  });
+};
+
+const timedOut = (statement: number, cleanup: string) =>
+  `Migration 2 stopped at statement ${statement} of ${statement} (${createdStep}): canceling statement due to lock timeout. Its transaction (statements 1–${statement - 1}) is committed.${cleanup} Run apply again to resume at statement ${statement}.`;
+
+const remains = " The invalid index public.orders_created_idx remains; the next apply drops it.";
+
+native("concurrent build: applies while another session writes the table", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    assert.deepEqual(stepsOf(files[1]!.sql), [createdStep]);
+    // Wrapped, so that the holder commits before the build is awaited.
+    const { applying } = await whileHeld(target, heldWrite, async () => {
+      const pending = apply(target, files, models[2]!);
+      await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+      // The build does not block writers.
+      await withSession(target, async (writer) => {
+        await writer.query("INSERT INTO orders VALUES (1002, 1002, 1002)");
+      });
+      return { applying: pending };
+    });
+    assert.deepEqual(await applying, { appliedIds: [2], lastAppliedId: 2 });
+    assert.equal(await indexValid(client, "orders_created_idx"), true);
+    assert.equal((await historyRows(client)).length, 2);
+    assert.equal(await tableExists(client, progressTableName), true);
+    assert.deepEqual(await progressRows(client), []);
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [],
+      lastAppliedId: 2,
+    });
+  });
+});
+
+native(
+  "concurrent build: a lock timeout leaves an invalid index that the next apply drops",
+  async () => {
+    await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+      const error = await whileHeld(target, heldWrite, () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+      );
+      // The cleanup waits for the same transaction and times out too.
+      assert.equal(error.message, timedOut(3, remains));
+      assert.equal(error.migrationId, 2);
+      assert.equal(error.statementNumber, 3);
+      assert.equal(error.statementCount, 3);
+      assert.deepEqual(await checkpointOf(target), {
+        id: 1,
+        sha256: files[0]!.sha256,
+      });
+      assert.deepEqual(await progressRows(client), [
+        {
+          direction: "up",
+          id: 2,
+          last_error: timedOut(3, remains),
+          steps_done: 0,
+          steps_total: 1,
+        },
+      ]);
+      assert.equal(await indexValid(client, "orders_created_idx"), false);
+      // Another invalid index is refused by name, with a progress row too.
+      await whileHeld(target, heldWrite, async () => {
+        await client.query("SET lock_timeout = '300ms'");
+        await assert.rejects(
+          client.query("CREATE INDEX CONCURRENTLY orders_ref_idx ON orders (ref)"),
+          /lock timeout/,
+        );
+        await client.query("RESET lock_timeout");
+      });
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        "index public.orders_ref_idx is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY",
+      );
+      await client.query("DROP INDEX CONCURRENTLY orders_ref_idx");
+      assert.deepEqual(await apply(target, files, models[2]!), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.equal(await indexValid(client, "orders_created_idx"), true);
+      assert.deepEqual(await progressRows(client), []);
+      assert.equal((await historyRows(client)).length, 2);
+    });
+  },
+);
+
+native("concurrent build: a cancelled build resumes on the next apply", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    const error = await whileHeld(target, heldWrite, async () => {
+      const failing = applyFailure(withLockTimeout(target, "2s"), files, models[2]!);
+      const pid = await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+      await client.query("SELECT pg_cancel_backend($1)", [pid]);
+      return failing;
+    });
+    assert.equal(
+      error.message,
+      `Migration 2 stopped at statement 3 of 3 (${createdStep}): canceling statement due to user request. Its transaction (statements 1–2) is committed.${remains} Run apply again to resume at statement 3.`,
+    );
+    assert.deepEqual(await checkpointOf(target), {
+      id: 1,
+      sha256: files[0]!.sha256,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), false);
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), true);
+  });
+});
+
+native(
+  "concurrent build: a lost progress update is recorded without running the step",
+  async () => {
+    const tables = "CREATE TABLE a (x integer); CREATE TABLE b (x integer)";
+    const indexed = `${tables}; CREATE INDEX CONCURRENTLY a_x ON a (x); CREATE INDEX CONCURRENTLY b_x ON b (x)`;
+    const { files, models } = migrationFiles([tables, indexed]);
+    assert.deepEqual(stepsOf(files[1]!.sql), [
+      "CREATE INDEX CONCURRENTLY a_x ON public.a (x)",
+      "CREATE INDEX CONCURRENTLY b_x ON public.b (x)",
+    ]);
+    await server.withDatabase(async (client) => {
+      const target = await urlOf(client);
+      await apply(target, files.slice(0, 1), models[1]!);
+      await client.query("INSERT INTO a SELECT generate_series(1, 100); INSERT INTO b VALUES (1)");
+      const error = await whileHeld(target, "INSERT INTO b VALUES (2)", () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+      );
+      assert.match(
+        error.message,
+        /^Migration 2 stopped at statement 4 of 4 \(CREATE INDEX CONCURRENTLY b_x/,
+      );
+      assert.match(
+        error.message,
+        /Its transaction \(statements 1–2\) and statement 3 are committed/,
+      );
+      assert.deepEqual(
+        (await progressRows(client)).map((row) => row.steps_done),
+        [1],
+      );
+      // The step is run by hand; only its progress update is missing.
+      await client.query("DROP INDEX CONCURRENTLY b_x");
+      await client.query("CREATE INDEX CONCURRENTLY b_x ON public.b (x)");
+      const built = await indexOid(client, "b_x");
+      assert.deepEqual(await apply(target, files, models[2]!), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.equal(await indexOid(client, "b_x"), built);
+      assert.deepEqual(await progressRows(client), []);
+    });
+  },
+);
+
+native("concurrent build: a failed unique build drops its invalid index at once", async () => {
+  const unique = `${ordersTable}; CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON orders (ref)`;
+  await withOrders([ordersTable, unique], async (client, target, { files, models }) => {
+    await client.query("UPDATE orders SET ref = 0 WHERE id <= 2");
     const error = await applyFailure(target, files, models[2]!);
     assert.equal(
       error.message,
-      "Cannot execute migration 2: statements after COMMIT are not supported yet; migrations 1 were committed before this failure",
+      'Migration 2 stopped at statement 3 of 3 (CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON public.orders (ref)): could not create unique index "orders_ref_key". DETAIL: Key (ref)=(0) is duplicated. Its transaction (statements 1–2) is committed. The invalid index public.orders_ref_key was dropped. Run apply again to resume at statement 3.',
     );
-    assert.equal(error.migrationId, 2);
-    assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
-    assert.equal(await tableExists(client, "t_a"), false);
+    assert.equal(await indexValid(client, "orders_ref_key"), undefined);
+    await client.query("DELETE FROM orders WHERE id = 1");
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_ref_key"), true);
+  });
+});
+
+native("concurrent drop: an interrupted drop completes from the invalid state", async () => {
+  await withOrders(
+    [ordersTable, ordersIndexed, ordersTable],
+    async (client, target, { files, models }) => {
+      await apply(target, files.slice(0, 2), models[2]!);
+      assert.deepEqual(stepsOf(files[2]!.sql), [
+        "DROP INDEX CONCURRENTLY public.orders_created_idx",
+      ]);
+      const error = await whileHeld(target, heldRead, () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[3]!),
+      );
+      assert.equal(
+        error.message,
+        "Migration 3 stopped at statement 3 of 3 (DROP INDEX CONCURRENTLY public.orders_created_idx): canceling statement due to lock timeout. Its transaction (statements 1–2) is committed. Run apply again to resume at statement 3.",
+      );
+      assert.equal(await indexValid(client, "orders_created_idx"), false);
+      assert.deepEqual(await apply(target, files, models[3]!), {
+        appliedIds: [3],
+        lastAppliedId: 3,
+      });
+      assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    },
+  );
+});
+
+native("concurrent steps: rollback, and partial runs refused in the other direction", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    const down = files[1]!.down;
+    assert.ok(down !== undefined && "sql" in down);
+    assert.deepEqual(stepsOf(down.sql), ["DROP INDEX CONCURRENTLY public.orders_created_idx"]);
+    const tip = { id: 2, sha256: files[1]!.sha256 };
+    const previous = { id: 1, sha256: files[0]!.sha256 };
+    const rollback = (url: string, start: MigrationCheckpoint, file: MigrationSource) =>
+      rollbackMigration(url, [file], models[1]!, verify, start);
+    await apply(target, files, models[2]!);
+    // A partly applied down: its drop times out behind a reader.
+    const stopped = await whileHeld(target, heldRead, () =>
+      Effect.runPromise(Effect.flip(rollback(withLockTimeout(target, "1s"), tip, files[1]!))),
+    );
+    assert.equal(
+      stopped.message,
+      "The rollback of migration 2 stopped at statement 3 of 3 (DROP INDEX CONCURRENTLY public.orders_created_idx): canceling statement due to lock timeout. Its transaction (statements 1–2) is committed. Run down again to resume at statement 3.",
+    );
+    assert.deepEqual(await checkpointOf(target), tip);
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "The rollback of migration 2 stopped at statement 3 of 3; run down again to complete it",
+    );
+    assert.deepEqual(await Effect.runPromise(rollback(target, tip, files[1]!)), {
+      appliedIds: [],
+      lastAppliedId: 1,
+      rolledBackId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    assert.deepEqual(await progressRows(client), []);
+    // A partly applied up. Down gets only the last applied file, so it counts steps.
+    await whileHeld(target, heldWrite, () =>
+      applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+    );
+    assert.equal(
+      (await Effect.runPromise(Effect.flip(rollback(target, previous, files[0]!)))).message,
+      "Migration 2 is partly applied (its transaction and 0 of 1 statements after COMMIT); run apply to complete it before rolling back",
+    );
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    // Down drops the index concurrently.
+    assert.deepEqual(await Effect.runPromise(rollback(target, tip, files[1]!)), {
+      appliedIds: [],
+      lastAppliedId: 1,
+      rolledBackId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    assert.deepEqual(await checkpointOf(target), previous);
+  });
+});
+
+native(
+  "concurrent build: a second apply fails on its lock deadline, the build completes",
+  async () => {
+    await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+      const { applying } = await whileHeld(target, heldWrite, async () => {
+        const pending = apply(target, files, models[2]!);
+        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+        const started = Date.now();
+        const error = await applyFailure(withLockTimeout(target, "500ms"), files, models[2]!);
+        assert.equal(error.message, lockHeld);
+        assert.ok(Date.now() - started >= 500);
+        // Still waiting: the failed run did not cancel the build.
+        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+        return { applying: pending };
+      });
+      assert.deepEqual(await applying, { appliedIds: [2], lastAppliedId: 2 });
+      assert.equal(await indexValid(client, "orders_created_idx"), true);
+    });
+  },
+);
+
+native("concurrent opt-in: fallbacks in the transaction and a toggle-only migration", async () => {
+  const plain = `${ordersTable}; CREATE INDEX orders_created_idx ON orders (created_at)`;
+  const withRefs = `${ordersIndexed};
+    CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON orders (ref);
+    CREATE TABLE refs (ref integer REFERENCES orders (ref))`;
+  const withAudit = `${withRefs};
+    CREATE TABLE audit (a integer); CREATE INDEX CONCURRENTLY audit_a_idx ON audit (a)`;
+  await withOrders(
+    [plain, ordersIndexed, withRefs, withAudit],
+    async (client, target, { files, models }) => {
+      // Only the opt-in changes: an empty envelope.
+      assert.match(files[1]!.sql, /\nBEGIN;\nCOMMIT;\n?$/);
+      assert.deepEqual(stepsOf(files[1]!.sql), []);
+      // A foreign key that needs the unique index: built in the transaction, with a warning.
+      assert.match(
+        files[2]!.sql,
+        /-- WARNING: index public\.orders\.orders_ref_key is built in the migration transaction: a foreign key added by the migration to public\.refs resolves its referenced columns only through this unique index; add the foreign key in a later migration/,
+      );
+      assert.deepEqual(stepsOf(files[2]!.sql), []);
+      // A table created by the migration: built in the transaction, without a warning.
+      assert.deepEqual(stepsOf(files[3]!.sql), []);
+      assert.doesNotMatch(files[3]!.sql, /WARNING/);
+      assert.deepEqual(await apply(target, files, models[4]!), {
+        appliedIds: [2, 3, 4],
+        lastAppliedId: 4,
+      });
+      assert.equal((await historyRows(client)).length, 4);
+      assert.equal(await tableExists(client, progressTableName), false);
+    },
+  );
+});
+
+native("concurrent build: a partial index on a label added by the same migration", async () => {
+  const typed =
+    "CREATE TYPE status AS ENUM ('new', 'paid'); CREATE TABLE orders (id integer PRIMARY KEY, status status)";
+  const labelled = `CREATE TYPE status AS ENUM ('new', 'paid', 'shipped');
+    CREATE TABLE orders (id integer PRIMARY KEY, status status);
+    CREATE INDEX CONCURRENTLY orders_shipped_idx ON orders (id) WHERE status = 'shipped'`;
+  // Up files only: the down plan would remove the label, which PostgreSQL cannot do.
+  const models = ["", typed, labelled].map(modelOf);
+  const files = [1, 2].map((id): MigrationSource => {
+    const sql = encode(upMigration(models[id - 1]!, models[id]!), models[id - 1]!, models[id]!);
+    return { id, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql };
+  });
+  assert.match(
+    files[1]!.sql,
+    /ADD VALUE 'shipped'[^]*COMMIT;\nCREATE INDEX CONCURRENTLY orders_shipped_idx/,
+  );
+  assert.equal(stepsOf(files[1]!.sql).length, 1);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("INSERT INTO orders SELECT g, 'new' FROM generate_series(1, 100) g");
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_shipped_idx"), true);
   });
 });
 

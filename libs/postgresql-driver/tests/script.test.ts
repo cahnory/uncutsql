@@ -296,6 +296,7 @@ const parsed = (sql: string) => Effect.runSync(parseScript(sql));
 test("a script without steps parses to its body alone", () => {
   assert.deepEqual(parsed(wrap("CREATE SCHEMA app;")), {
     body: [{ number: 2, sql: "CREATE SCHEMA app" }],
+    commit: 3,
     steps: [],
   });
 });
@@ -313,12 +314,46 @@ test("the statements after the first COMMIT are the steps", () => {
     `${wrap("CREATE SCHEMA app;")}\n-- step\n${statements.map((statement) => `${statement};`).join("\n")}`,
   );
   assert.deepEqual(script.body, [{ number: 2, sql: "CREATE SCHEMA app" }]);
+  assert.equal(script.commit, 3);
+  const i = { name: "i", schema: "app" };
+  const t = { name: "t", schema: "app" };
+  const targets = [
+    { index: i, kind: "create", table: t },
+    { index: { name: "I;x", schema: "app" }, kind: "create", table: t },
+    { index: { name: "if", schema: "app" }, kind: "create", table: t },
+    { index: i, kind: "drop" },
+    { index: { name: "I x", schema: "App" }, kind: "drop" },
+    { comment: "a; b", index: i, kind: "comment" },
+  ];
   assert.deepEqual(
     script.steps,
-    statements.map((sql, index) => ({ number: index + 4, sql })),
+    statements.map((sql, index) => ({
+      number: index + 4,
+      sql,
+      target: targets[index],
+    })),
   );
   // An empty body: only the CONCURRENTLY statements remain.
   assert.equal(parsed("BEGIN; COMMIT; DROP INDEX CONCURRENTLY app.i").steps.length, 1);
+});
+
+test("a step's target: unqualified names are in public, comments are decoded", () => {
+  const target = (step: string) => parsed(`BEGIN; COMMIT; ${step};`).steps[0]?.target;
+  assert.deepEqual(target("CREATE INDEX CONCURRENTLY i ON t (a)"), {
+    index: { name: "i", schema: "public" },
+    kind: "create",
+    table: { name: "t", schema: "public" },
+  });
+  const comment = (step: string) => {
+    const found = target(step);
+    return found?.kind === "comment" ? found.comment : "not a comment";
+  };
+  assert.equal(comment("COMMENT ON INDEX i IS 'it''s'"), "it's");
+  assert.equal(comment("COMMENT ON INDEX app.i IS NULL"), null);
+  assert.equal(comment("COMMENT ON INDEX app.i IS ''"), null);
+  // Other string forms are not decoded: the step runs again on resumption.
+  assert.equal(comment("COMMENT ON INDEX app.i IS E'a\\nb'"), undefined);
+  assert.equal(comment("COMMENT ON INDEX app.i IS $$a$$"), undefined);
 });
 
 test("every other statement is refused after COMMIT, by position", () => {

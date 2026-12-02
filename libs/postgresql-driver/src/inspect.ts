@@ -29,9 +29,16 @@ import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 
-/** The history table of ADR 0004, excluded from introspection with its constraints and index. */
+/**
+ * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
+ * introspection with their constraints and indexes.
+ */
 export const historySchema = "public";
 export const historyTable = "__uncutsql_migrations";
+export const progressTable = "__uncutsql_progress";
+
+/** The SQL list of the driver's reserved tables, in `historySchema`. */
+export const driverTables = `('${historyTable}', '${progressTable}')`;
 
 /** An escape string literal, whatever `standard_conforming_strings` is. */
 export const literal = (value: string): string =>
@@ -65,9 +72,9 @@ export const notExtensionRelation = (relation: string): string =>
     `(${relation}.relkind <> 'c' OR ${notExtensionOwned("pg_type", `${relation}.reltype`)})`,
   ].join(" AND ");
 
-/** Not the history table, for a relation `relation` in namespace `namespace`. */
+/** Neither the history nor the progress table, for a relation `relation` in `namespace`. */
 export const notHistory = (namespace: string, relation: string): string =>
-  `NOT (${namespace}.nspname = '${historySchema}' AND ${relation}.relname = '${historyTable}')`;
+  `NOT (${namespace}.nspname = '${historySchema}' AND ${relation}.relname IN ${driverTables})`;
 
 /** Whether the sequence `relation` is owned by an identity column (an internal dependency). */
 export const identityOwned = (relation: string): string => `EXISTS (
@@ -497,6 +504,18 @@ export const catalogQuery = (
       }),
     try: async () => (await session.query(sql)).rows,
   });
+
+/** The invalid indexes of the managed namespaces `scope` (ADR 0030 Decision 5, step 2). */
+export const readInvalidIndexes = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<readonly IndexName[], PostgresExecutionError> =>
+  Effect.map(catalogQuery(session, "invalidIndexes", queries(scope).invalidIndexes), (rows) =>
+    rows.map((row) => ({
+      name: String(row["name"]),
+      schema: String(row["schema"]),
+    })),
+  );
 
 /** The names of every user namespace, managed or not. */
 export const listUserNamespaces = (

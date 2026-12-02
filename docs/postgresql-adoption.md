@@ -1304,3 +1304,30 @@ The PostgreSQL driver validates steps after `COMMIT`, takes the migration lock a
 - Beyond the ADR's list, `DROP INDEX CONCURRENTLY … RESTRICT` is refused after `COMMIT`.
 - Native (PostgreSQL 18.7): the lock deadline under a held session lock and under a held `pg_advisory_xact_lock`, and the refusal of an index left by a build interrupted with `lock_timeout`.
 - Corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-10-5 — Concurrent step execution and resumption
+
+The PostgreSQL driver executes steps after `COMMIT`, records progress in `public."__uncutsql_progress"`, cleans up the invalid index of a failed build and resumes on the next run ([ADR 0030](adr/0030-postgresql-non-transactional-steps.md) Decision 5). The contract is in the [driver development notes](../libs/postgresql-driver/DEVELOPMENT.md#steps-and-progress-adr-0030-decision-5).
+
+Native results (PostgreSQL 18.7, embedded, `libs/postgresql-driver/tests/native.test.ts`, the ADR's Decision 8 numbering; each test starts from a table with rows, and scripts come from `@uncutsql/postgresql` lowering):
+
+| #   | Test                                                                                                | Result                                                                                                     |
+| --- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 1   | A failing migration without steps                                                                   | Nothing applied, no progress table                                                                         |
+| 2   | Build while a session holds a write transaction; a third session inserts during the wait            | Insert succeeds; index valid; history row; progress table empty; desired model verified                    |
+| 3   | Build with `lock_timeout = 1s` behind a write transaction                                           | Fails with the Decision 5 message; cleanup times out ("remains"); `steps_done` 0; next apply drops, builds |
+| 4   | `pg_cancel_backend` during the build                                                                | "canceling statement due to user request"; same as 3                                                       |
+| 5   | Second of two builds times out; it is run by hand                                                   | Next apply records it without running it (same index OID)                                                  |
+| 6   | Unique build over duplicates                                                                        | Invalid index dropped at once ("was dropped"); apply completes once duplicates are removed                 |
+| 7   | Hand-made invalid index with a progress row (without one: PGA-10-4)                                 | Refused by name                                                                                            |
+| 8   | `DROP INDEX CONCURRENTLY` with `lock_timeout = 1s` behind a read transaction                        | Fails, leaves the index invalid; next apply drops it                                                       |
+| 9   | `down` with a step; partial down then `apply`; partial up then `down`                               | Down drops concurrently; both refused with the ADR messages; each completes in its own direction           |
+| 10  | Second apply (`lock_timeout = 500ms`) during a build                                                | Fails on its deadline; the build keeps waiting and completes valid                                         |
+| 11  | Index on a table the migration creates; unique index a new foreign key needs; toggle-only migration | No steps (FK warning written); toggle applies its empty envelope; no progress table                        |
+| 12  | Partial concurrent index on an enum label added by the same migration                               | Built after `COMMIT`, valid                                                                                |
+
+- The ten new tests take about 16 s together, mostly lock timeouts.
+- `down` receives only the last applied file, so its refusal of a partly applied up counts steps: "Migration 2 is partly applied (its transaction and 0 of 1 statements after COMMIT); run apply to complete it before rolling back".
+- A comment step counts as already applied only when its literal is a standard string; another form runs again.
+- The two fallbacks PGA-10-3 added are still not run natively.
+- Corpus acceptance stays 1 of 15 (6.7%).

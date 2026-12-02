@@ -59,8 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9 done
-    class P10 active
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -246,11 +245,13 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a changed comment migrates in on
 
 - [x] Record an ADR on non-transactional steps: opt-in (per index or per migration), position in the migration, resumption after partial failure, and how the history table records progress.
   - [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md) ([PGA-10-1](../postgresql-adoption.md#pga-10-1--non-transactional-steps-adr)): per-index `CONCURRENTLY` opt-in, steps after `COMMIT`, a progress table and resumption with invalid-index cleanup; slices PGA-10-2 to PGA-10-6.
-- [ ] Support `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, and clean up an invalid index left by a failed concurrent build.
+- [x] Support `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, and clean up an invalid index left by a failed concurrent build.
   - PGA-10-2: schema files and the model accept the `CONCURRENTLY` opt-in; migrations refuse it until PGA-10-3; [record](../postgresql-adoption.md#pga-10-2--concurrent-index-syntax-and-model).
   - PGA-10-3: migrations run opted-in index steps after `COMMIT`, with fallbacks; the driver does not apply them yet; [record](../postgresql-adoption.md#pga-10-3--concurrent-steps-in-lowering-and-encoding).
   - PGA-10-4: the driver validates steps (still refused at execution), polls a session migration lock and refuses invalid indexes; [record](../postgresql-adoption.md#pga-10-4--driver-protocol-locking-and-invalid-indexes).
-- [ ] Reuse the MySQL partial-failure approach where it fits.
+  - PGA-10-5: the driver runs steps after `COMMIT`, drops a failed build's invalid index and resumes on the next run; native interrupt-and-resume tests pass; [record](../postgresql-adoption.md#pga-10-5--concurrent-step-execution-and-resumption).
+- [x] Reuse the MySQL partial-failure approach where it fits.
+  - PGA-10-5: a progress table, ADR 0010's messages and resumption rule, no abandonment; [record](../postgresql-adoption.md#pga-10-5--concurrent-step-execution-and-resumption).
 
 **Acceptance:** native tests interrupt a concurrent build and resume it. Migrations without the opt-in stay transactional.
 
