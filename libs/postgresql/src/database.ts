@@ -2,7 +2,6 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
-  extensionObjects,
   functionKey,
   functionLabel,
   SchemaDiffError,
@@ -13,6 +12,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -27,13 +27,18 @@ import type {
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
+import type {
+  DeclareExternalExtension,
+  DeclareExternalFunction,
+  DeclareExternalTable,
+} from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -49,6 +54,13 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  extensionModel,
+  extensionProblems,
+  extensionStatements,
+  orderExtensions,
+  requirementProblems,
+} from "./model/extensions/declarations.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -318,6 +330,8 @@ export const toDatabaseSchema = (
     // Functions do not share the relation namespace: a table and a function can have one name.
     const functions = new Map<string, DatabaseFunction>();
     // Duplicates are kept, for `validateDatabase` to report them.
+    const extensions: DatabaseExtension[] = [];
+    const externalExtensions: DatabaseExtension[] = [];
     const externalTables: DatabaseTable[] = [];
     const externalFunctions: DatabaseFunction[] = [];
     const callScope: CallScope = {
@@ -605,6 +619,41 @@ export const toDatabaseSchema = (
           predefinedNamespaces.includes(statement.name)
             ? `Schema ${statement.name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
             : `Schema ${statement.name} is created twice`,
+        );
+      }
+    };
+    const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
+      name,
+      schema: schema!,
+    });
+    /** The model of an extension declaration, with its diagnostics at the extension's name. */
+    const declaredExtension = (statement: CreateExtension | DeclareExternalExtension) => {
+      const extension = extensionModel(statement);
+      for (const problem of extensionProblems(extension)) {
+        report(extensionIdentity(extension), problem.code, problem.message);
+      }
+      return extension;
+    };
+    const createExtension = (statement: CreateExtension) => {
+      const extension = declaredExtension(statement);
+      if (!namespaces.has(extension.schema!)) {
+        report(
+          extensionIdentity(extension),
+          "UndeclaredNamespace",
+          `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
+        );
+      }
+      const existing = extensions.find((item) => item.name === extension.name);
+      if (existing === undefined || !statement.ifNotExists) {
+        // `validateDatabase` reports the duplicates that are kept.
+        extensions.push(extension);
+      } else if (
+        !schemaValueEqual(existing as unknown as SchemaValue, extension as unknown as SchemaValue)
+      ) {
+        report(
+          extensionIdentity(extension),
+          "IgnoredIfNotExists",
+          `CREATE EXTENSION IF NOT EXISTS ${extension.name} differs from the earlier declaration and would be skipped`,
         );
       }
     };
@@ -961,6 +1010,12 @@ export const toDatabaseSchema = (
         case "CreateSchema":
           createSchema(statement);
           break;
+        case "CreateExtension":
+          createExtension(statement);
+          break;
+        case "DeclareExternalExtension":
+          externalExtensions.push(declaredExtension(statement));
+          break;
         case "CreateFunction":
           createFunction(statement);
           break;
@@ -983,6 +1038,10 @@ export const toDatabaseSchema = (
           declareExternalTable(statement);
           break;
       }
+    }
+    // Requirements resolve against every declared extension, managed or external.
+    for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
+      report(extensionIdentity(problem.extension), problem.code, problem.message);
     }
     /**
      * Foreign key targets and view relations resolve against the whole document, in any order
@@ -1044,9 +1103,11 @@ export const toDatabaseSchema = (
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
-      ...(externalTables.length || externalFunctions.length
+      ...(extensions.length ? { extensions } : {}),
+      ...(externalTables.length || externalFunctions.length || externalExtensions.length
         ? {
             externals: {
+              ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
@@ -1104,7 +1165,15 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   const after = restored.namespaces ?? [];
   const externals = orderExternals(model.externals);
   const restoredExternals = orderExternals(restored.externals);
+  // Extensions are written by requirement and name.
+  const extensionsOf = (list: readonly DatabaseExtension[] | undefined) =>
+    orderExtensions(list ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(extensionsOf(model.extensions), extensionsOf(restored.extensions)) &&
+    schemaValueEqual(
+      extensionsOf(model.externals?.extensions),
+      extensionsOf(restored.externals?.extensions),
+    ) &&
     // Externals are written in key order, the primary key first (ADR 0024 Decision 2).
     schemaValueEqual(
       externals.functions as unknown as SchemaValue,
@@ -1139,8 +1208,8 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then the external declarations, the sequences and
- * the functions, then every table with a qualified name, each
+ * for every namespace that is not predefined, then the extensions, the external declarations
+ * (extensions first), the sequences and the functions, then every table with a qualified name, each
  * followed by its indexes, then every view with a qualified name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
@@ -1177,18 +1246,6 @@ export const fromDatabaseSchema = (
         "Database model contains functions whose argument defaults call each other in a cycle",
       );
     }
-    // Refused by name until PGA-05-4 writes them (ADR 0026), never written without them.
-    const extensions = extensionObjects(model);
-    if (extensions.length) {
-      return yield* refuse(
-        extensions
-          .map(
-            (item) =>
-              `Extension ${item.name} cannot be written: the PostgreSQL subset has no extensions yet`,
-          )
-          .join("; "),
-      );
-    }
     if (model.triggers?.length) {
       return yield* refuse(
         "Database model contains triggers, which the PostgreSQL model does not support",
@@ -1206,6 +1263,7 @@ export const fromDatabaseSchema = (
     const serials = serialColumns(model);
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
+      ...(yield* extensionStatements(model)),
       ...(yield* externalStatements(model)),
       ...(yield* Effect.forEach(
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),

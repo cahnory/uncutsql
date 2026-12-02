@@ -5,6 +5,8 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { createExtensionRule } from "./codecs/create-extension.ts";
+import type { CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -33,10 +35,15 @@ import type {
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
+  declareExternalExtensionRule,
   declareExternalFunctionRule,
   declareExternalTableRule,
 } from "./codecs/declare-external.ts";
-import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
+import type {
+  DeclareExternalExtension,
+  DeclareExternalFunction,
+  DeclareExternalTable,
+} from "./codecs/declare-external.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -67,6 +74,8 @@ export interface PostgresqlGrammar {
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
+  readonly createExtension: Codec<CreateExtension>;
   /**
    * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
    * of ADR 0023 Decision 3, with the body kept raw.
@@ -85,6 +94,8 @@ export interface PostgresqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
+  readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
@@ -187,18 +198,22 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
   });
   const alterSequence = alterSequenceRule(names);
+  const createExtension = createExtensionRule(names);
+  const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterSequence,
       alterTable,
+      createExtension,
       createFunction,
       createIndex,
       createSchema,
       createSequence,
       createTable,
       createView,
+      declareExternalExtension,
       declareExternalFunction,
       declareExternalTable,
     }),
@@ -210,12 +225,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    createExtension,
     createFunction,
     createIndex,
     createSchema,
     createSequence,
     createTable,
     createView,
+    declareExternalExtension,
     declareExternalFunction,
     declareExternalTable,
     defaultExpression,
@@ -256,6 +273,13 @@ export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
 /** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
+
+/** `CREATE EXTENSION` of the default grammar. */
+export const createExtension: Codec<CreateExtension> = grammar.createExtension;
+
+/** `DECLARE EXTERNAL EXTENSION` of the default grammar. */
+export const declareExternalExtension: Codec<DeclareExternalExtension> =
+  grammar.declareExternalExtension;
 
 /** `CREATE FUNCTION` of the default grammar. */
 export const createFunction: Codec<CreateFunction> = grammar.createFunction;

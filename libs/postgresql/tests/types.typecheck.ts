@@ -23,12 +23,14 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CompoundSelect,
+  CreateExtension,
   CreateFunction,
   CreateIndex,
   CreateSchema,
   CreateSequence,
   CreateTable,
   CreateView,
+  DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
   Expression,
@@ -81,12 +83,14 @@ assertType<
     Statement,
     | AlterSequence
     | AlterTable
+    | CreateExtension
     | CreateFunction
     | CreateIndex
     | CreateSchema
     | CreateSequence
     | CreateTable
     | CreateView
+    | DeclareExternalExtension
     | DeclareExternalFunction
     | DeclareExternalTable
   >

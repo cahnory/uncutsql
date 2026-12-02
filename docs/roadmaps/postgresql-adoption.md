@@ -132,6 +132,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 - [ ] Support `CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA s] [VERSION v]` in schema files.
   - PGA-05-1: syntax, core model and external extensions decided in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
   - PGA-05-2: core `DatabaseSchema.extensions` and external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
+  - PGA-05-4: `CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` parse, format and model; migrations still refuse them until PGA-05-8; [record](../postgresql-adoption.md#pga-05-4--extension-declarations).
 - [ ] Allow types and functions provided by extensions (for example `citext`, `hstore`, `vector`, PostGIS `geometry`) when the extension is declared. Model them as named external types, `opaque` for code generation unless a mapping profile says otherwise.
   - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
   - PGA-05-3: catalog of the 11 initial extensions, contrib entries checked natively (`vector` unverified); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).

@@ -17,6 +17,7 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
@@ -667,8 +668,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `postgresql:materialized` option of a materialized view kept;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body
  *   kept exactly (ADR 0023 Decision 6);
- * - no externals: they resolve implicit referenced columns, then are dropped (ADR 0024
- *   Decision 3).
+ * - managed extensions in the order of `fromDatabaseSchema`, as given;
+ * - no externals, extensions included: external tables resolve implicit referenced columns, then
+ *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -702,6 +704,7 @@ export const canonicalDatabaseSchema = (
       );
     }
     yield* Effect.forEach(model.namespaces, namespaceStatement);
+    yield* extensionStatements(model);
     yield* externalStatements(model);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
@@ -745,8 +748,10 @@ export const canonicalDatabaseSchema = (
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
+    const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
+      ...(extensions.length ? { extensions } : {}),
       ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,

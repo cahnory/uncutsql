@@ -14,7 +14,6 @@ import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 import {
   columnDefinition,
   encodeMigration,
-  fromDatabaseSchema,
   grammar,
   lowerMigration,
   MigrationPlanError,
@@ -108,14 +107,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
  * test instead of a fixture: a sequence owned by a view is an `UndeclaredSequenceOwner` there.
  */
 const directCodes: readonly MigrationDiagnosticCode[] = ["SequenceOwnerNotTable"];
-
-test("fromDatabaseSchema refuses extensions by name", () => {
-  const model = caseModel(new URL("unsupported-extension/", unsupported), "after");
-  assert.throws(
-    () => Effect.runSync(fromDatabaseSchema(model)),
-    /Extension hstore cannot be written: the PostgreSQL subset has no extensions yet; Extension citext cannot be written/,
-  );
-});
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));

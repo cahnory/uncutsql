@@ -1,0 +1,179 @@
+// The extension declarations of ADR 0026 Decisions 1 to 3: the model of `CREATE EXTENSION` and
+// `DECLARE EXTERNAL EXTENSION`, their diagnostics, and the statements that write a model back.
+import { Effect } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import type { DatabaseExtension, DatabaseSchema } from "@uncutsql/core";
+
+import type { CreateExtension } from "../../codecs/create-extension.ts";
+import type { DeclareExternalExtension } from "../../codecs/declare-external.ts";
+import type { Statement } from "../../codecs/schema.ts";
+import { defaultNamespace, maxNameBytes, nameTooLong } from "../identity.ts";
+import { extensionByName, extensionCatalog } from "./catalog.ts";
+import type { ExtensionEntry } from "./entry.ts";
+
+/** A problem of a declaration; `code` is the diagnostic code. */
+export interface ExtensionProblem {
+  readonly code: string;
+  readonly message: string;
+}
+
+type CatalogLookup = (name: string) => ExtensionEntry | undefined;
+
+/** The extension that is part of every database, in `pg_catalog`. */
+const builtinExtension = "plpgsql";
+
+/** `name` as a statement writes it, for messages. */
+const written = (name: string): string =>
+  /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+
+/** The model of a declaration. Without `SCHEMA` the extension is in `public` (P3). */
+export const extensionModel = (
+  statement: CreateExtension | DeclareExternalExtension,
+): DatabaseExtension => ({
+  name: statement.name,
+  schema: statement.schema ?? defaultNamespace,
+  ...(statement.version === undefined ? {} : { version: statement.version.value }),
+});
+
+/** The diagnostics of one declaration that need no other statement. */
+export const extensionProblems = (extension: DatabaseExtension): readonly ExtensionProblem[] => {
+  const problems: ExtensionProblem[] = [];
+  for (const name of new Set([extension.name, extension.schema])) {
+    if (name !== undefined && nameTooLong(name)) {
+      problems.push({
+        code: "NameTooLong",
+        message: `Name ${JSON.stringify(name)} in extension ${extension.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+      });
+    }
+  }
+  if (extension.name === builtinExtension) {
+    problems.push({
+      code: "BuiltinExtension",
+      message: `Extension ${builtinExtension} is installed in every database; remove the declaration`,
+    });
+  } else if (extensionByName(extension.name) === undefined) {
+    problems.push({
+      code: "UnknownExtension",
+      message: `Extension ${extension.name} is not supported yet; supported extensions: ${extensionCatalog.map((entry) => entry.name).join(", ")}`,
+    });
+  }
+  return problems;
+};
+
+/** One `ExtensionRequirementMissing` per required extension that no declaration provides. */
+export const requirementProblems = (
+  declared: readonly DatabaseExtension[],
+  lookup: CatalogLookup = extensionByName,
+): readonly (ExtensionProblem & { readonly extension: DatabaseExtension })[] => {
+  const names = new Set(declared.map((extension) => extension.name));
+  return declared.flatMap((extension) =>
+    (lookup(extension.name)?.requires ?? [])
+      .filter((required) => !names.has(required))
+      .map((required) => ({
+        code: "ExtensionRequirementMissing",
+        extension,
+        message: `Extension ${extension.name} requires extension ${required}; declare it with CREATE EXTENSION ${written(required)}`,
+      })),
+  );
+};
+
+/**
+ * Where a schema document first declares each extension, as a statement index: an extension's
+ * objects can only be used by later statements (ADR 0026 Decision 1).
+ */
+export const extensionPositions = (
+  statements: readonly Statement[],
+): ReadonlyMap<string, number> => {
+  const positions = new Map<string, number>();
+  for (const [position, statement] of statements.entries()) {
+    if (
+      (statement._tag === "CreateExtension" || statement._tag === "DeclareExternalExtension") &&
+      !positions.has(statement.name)
+    ) {
+      positions.set(statement.name, position);
+    }
+  }
+  return positions;
+};
+
+const byName = (left: DatabaseExtension, right: DatabaseExtension): number =>
+  left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+
+/** The canonical order: each extension after those it requires, otherwise by name. */
+export const orderExtensions = (
+  extensions: readonly DatabaseExtension[],
+  lookup: CatalogLookup = extensionByName,
+): readonly DatabaseExtension[] => {
+  const sorted = extensions.toSorted(byName);
+  const ordered: DatabaseExtension[] = [];
+  const seen = new Set<DatabaseExtension>();
+  const visit = (extension: DatabaseExtension) => {
+    if (seen.has(extension)) {
+      return;
+    }
+    seen.add(extension);
+    const requires = lookup(extension.name)?.requires ?? [];
+    sorted.filter((item) => requires.includes(item.name)).forEach(visit);
+    ordered.push(extension);
+  };
+  sorted.forEach(visit);
+  return ordered;
+};
+
+// From the model back to the AST.
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isExtensionList = (value: unknown): boolean =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item["name"] === "string" &&
+        typeof item["schema"] === "string" &&
+        (item["version"] === undefined || typeof item["version"] === "string"),
+    ));
+
+const declarationFields = (extension: DatabaseExtension) => ({
+  name: extension.name,
+  schema: extension.schema!,
+  ...(extension.version === undefined
+    ? {}
+    : { version: { kind: "string" as const, value: extension.version } }),
+});
+
+/**
+ * The extension statements of a model, including a JSON-restored one, in canonical order:
+ * `CREATE EXTENSION` for the managed ones, then `DECLARE EXTERNAL EXTENSION`. Malformed lists and
+ * an extension without a schema fail with `EncodeError`.
+ */
+export const extensionStatements = (
+  model: DatabaseSchema,
+): Effect.Effect<readonly (CreateExtension | DeclareExternalExtension)[], EncodeError> => {
+  const managed: unknown = model.extensions;
+  const external: unknown = model.externals?.extensions;
+  if (!isExtensionList(managed) || !isExtensionList(external)) {
+    return Effect.fail(
+      new EncodeError({
+        message:
+          "Database model contains malformed extensions: each needs a name and a schema, and its version is text",
+      }),
+    );
+  }
+  return Effect.succeed([
+    ...orderExtensions(model.extensions ?? []).map((extension): CreateExtension => ({
+      _tag: "CreateExtension",
+      ifNotExists: false,
+      ...declarationFields(extension),
+    })),
+    ...orderExtensions(model.externals?.extensions ?? []).map(
+      (extension): DeclareExternalExtension => ({
+        _tag: "DeclareExternalExtension",
+        ...declarationFields(extension),
+      }),
+    ),
+  ]);
+};

@@ -277,6 +277,13 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
+  createExtension: {
+    accepted: [
+      "CREATE EXTENSION citext",
+      'create extension if not exists "uuid-ossp" with version "1.1" schema s',
+    ],
+    rejected: ["CREATE EXTENSION citext CASCADE", "CREATE EXTENSION s.citext", "CREATE TABLE t ()"],
+  },
   createFunction: {
     accepted: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
@@ -384,6 +391,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
       "CREATE TABLE t ()",
     ],
+  },
+  declareExternalExtension: {
+    accepted: [
+      "DECLARE EXTERNAL EXTENSION citext SCHEMA extensions",
+      "declare external extension \"uuid-ossp\" with schema s version '1.1'",
+    ],
+    rejected: ["DECLARE EXTERNAL EXTENSION citext", "CREATE EXTENSION citext"],
   },
   declareExternalFunction: {
     accepted: [
@@ -510,6 +524,10 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
   },
+  "statements.DECLARE_EXTENSION.codec": {
+    accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
+  },
   "statements.DECLARE_FUNCTION.codec": {
     accepted: ["DECLARE EXTERNAL FUNCTION s.f(int) RETURNS int"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
@@ -517,6 +535,10 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DECLARE_TABLE.codec": {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
+  },
+  "statements.EXTENSION.codec": {
+    accepted: ["CREATE EXTENSION citext"],
+    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
   },
   "statements.FUNCTION.codec": {
     accepted: [

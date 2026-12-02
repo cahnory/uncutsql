@@ -21,6 +21,9 @@ To apply those migrations, also install
 ## What you can write in a schema
 
 - **`CREATE SCHEMA name`.** `public` always exists and must not be declared.
+- **`CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`** and
+  **`DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`**. See
+  [Extensions](#extensions): they are declarations only so far, and migrations refuse them.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
@@ -166,6 +169,31 @@ that a view reads (`DECLARE EXTERNAL TABLE pg_catalog.pg_class (…)`). Declarat
 matter, and column references inside view queries are not checked. If a migration lock written by
 an earlier version holds such a reference, the next `generate` fails with the same error, even
 after the files declare the target.
+
+### Extensions
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+CREATE EXTENSION "uuid-ossp";
+DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
+```
+
+Schema files can declare extensions, and formatting keeps them as written. That is all for now:
+**types, functions, index access methods and operator classes of extensions are not supported
+yet, and migrations refuse any schema with an extension** (`UnsupportedExtension`), managed or
+external.
+
+- Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
+  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
+  name is `UnknownExtension`. Remove `CREATE EXTENSION plpgsql`, which every database has
+  (`BuiltinExtension`).
+- `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
+  or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use
+  `DECLARE EXTERNAL EXTENSION`, whose schema is required and must not be `public` or a schema the
+  files create (`ExternalInManagedNamespace`).
+- Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
+- `CASCADE` and `FROM old_version` are not supported yet: declare each required extension with its
+  own `CREATE EXTENSION`.
 
 ### Objects that another tool owns
 

@@ -3,12 +3,14 @@ export {
   alterSequence,
   alterTable,
   columnDefinition,
+  createExtension,
   createFunction,
   createIndex,
   createSchema,
   createSequence,
   createTable,
   createView,
+  declareExternalExtension,
   declareExternalFunction,
   declareExternalTable,
   expression,
@@ -89,6 +91,7 @@ export type {
   AlterTableSetDefault,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
 export type {
   CreateFunction,
   FunctionArgument,
@@ -110,6 +113,7 @@ export type {
 } from "./codecs/create-sequence.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
+  DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
   ExternalColumn,

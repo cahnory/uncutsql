@@ -715,11 +715,11 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
-      // Refused until PGA-05-4 (ADR 0026). External extensions never produce procedures, so the
+      // Refused until PGA-05-8 (ADR 0026). External extensions never produce procedures, so the
       // models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExtension",
-        message: `Extension ${item.name} cannot be written: the PostgreSQL subset has no extensions yet; remove the extension`,
+        message: `Extension ${item.name} cannot be migrated: PostgreSQL migrations do not support extensions yet; remove the extension`,
         table:
           item.schema === undefined
             ? { name: item.name }

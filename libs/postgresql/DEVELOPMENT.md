@@ -403,7 +403,26 @@ to reject them.
 [ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
 `contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
 (the assembled catalog and its lookups, exported from the package). Lookups search the whole
-catalog, so a caller checks that the owning extension is declared. Nothing uses the catalog yet.
+catalog, so a caller checks that the owning extension is declared. Only the declarations use the
+catalog so far (names and `requires`).
+
+Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
+
+- Codecs: `codecs/create-extension.ts` and `declareExternalExtensionRule` in
+  `codecs/declare-external.ts`, dispatched under `EXTENSION` and `DECLARE_EXTENSION`. The AST has
+  `quoted` on a name or version written in quotes that canonical text leaves out, and
+  `versionFirst` when `VERSION` precedes `SCHEMA`.
+- `toDatabaseSchema` reports at identity `{ name, schema }`: `UnknownExtension`,
+  `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
+  requires another, so only tests reach it), `UndeclaredNamespace`, `NameTooLong` and
+  `IgnoredIfNotExists` for a differing repeat; core reports duplicates and
+  `ExternalInManagedNamespace`.
+- `extensionPositions` gives each extension's first declaring statement, for the use-before-
+  declaration checks of the slices that resolve extension objects.
+- `canonicalDatabaseSchema` keeps managed extensions and drops external ones.
+- Lowering refuses a model with either kind (`UnsupportedExtension`) until PGA-05-8.
+- The `valid-external/extensions.sql` fixture is left out of the native migration oracle until
+  then. Language service support is PGA-05-12.
 
 - Types exclude the array types (`arrays` records them). They include index storage types
   (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
@@ -580,6 +599,13 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-4 (ADR 0026): `Statement` gains `CreateExtension` and `DeclareExternalExtension`, and
+  `PostgresqlStatementMembers` gains `EXTENSION` and `DECLARE_EXTENSION`; exhaustive switches and
+  hand-built member records must add them. The list of expected statements in parse errors names
+  `EXTENSION`. `fromDatabaseSchema` writes extensions instead of refusing them, and
+  `canonicalDatabaseSchema` keeps managed ones. The `UnsupportedExtension` lowering message is now
+  "Extension X cannot be migrated: PostgreSQL migrations do not support extensions yet; remove the
+  extension".
 - PGA-05-2 (ADR 0026 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedExtension`. Until
   PGA-05-4, a JSON-restored model with `extensions` or `externals.extensions` is refused by name in
   `fromDatabaseSchema` and in lowering of either model.

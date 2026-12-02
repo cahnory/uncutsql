@@ -1168,13 +1168,16 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
+// Migrations refuse extensions until PGA-05-8.
 migrationTests(
   native,
   server,
-  valid.map((file) => ({
-    file,
-    runnable: runnable(file),
-    setup: setupOf(file),
-    text: source(file),
-  })),
+  valid
+    .filter((file) => !/\bEXTENSION\b/.test(source(file)))
+    .map((file) => ({
+      file,
+      runnable: runnable(file),
+      setup: setupOf(file),
+      text: source(file),
+    })),
 );

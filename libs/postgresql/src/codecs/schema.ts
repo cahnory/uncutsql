@@ -8,6 +8,7 @@ import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
+import type { CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
@@ -16,18 +17,24 @@ import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
-import type { DeclareExternalFunction, DeclareExternalTable } from "./declare-external.ts";
+import type {
+  DeclareExternalExtension,
+  DeclareExternalFunction,
+  DeclareExternalTable,
+} from "./declare-external.ts";
 
 /** A schema statement. */
 export type Statement =
   | AlterSequence
   | AlterTable
+  | CreateExtension
   | CreateFunction
   | CreateIndex
   | CreateSchema
   | CreateSequence
   | CreateTable
   | CreateView
+  | DeclareExternalExtension
   | DeclareExternalFunction
   | DeclareExternalTable;
 
@@ -47,10 +54,13 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
+  /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
+  readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
   /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
   readonly DECLARE_FUNCTION: StatementMember<DeclareExternalFunction>;
   /** Under `DECLARE_TABLE`, the key of the statements read after `DECLARE EXTERNAL TABLE`. */
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
+  readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
@@ -63,17 +73,24 @@ export interface PostgresqlStatementMembers {
 export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
+  readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
+  readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  DECLARE_EXTENSION: {
+    codec: codecs.declareExternalExtension,
+    modifiers: [],
+    tags: { DeclareExternalExtension: true },
+  },
   DECLARE_FUNCTION: {
     codec: codecs.declareExternalFunction,
     modifiers: [],
@@ -84,6 +101,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalTable: true },
   },
+  EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
     modifiers: ["or", "replace"],

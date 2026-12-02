@@ -1,0 +1,1 @@
+CREATE EXTENSION citext SCHEMA public SCHEMA public;

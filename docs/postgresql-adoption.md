@@ -673,3 +673,12 @@ The closed catalog of [ADR 0026](adr/0026-postgresql-extensions.md#decision-3--w
 - Not verified: the `vector` entry, including `extconfig`. The embedded server has no pgvector, so its check was skipped.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-4 — Extension declarations
+
+`CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` of [ADR 0026](adr/0026-postgresql-extensions.md) Decisions 1 to 3 parse, format and model; details in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-catalog). Extension objects are not usable yet, and migrations refuse extensions with `UnsupportedExtension` until PGA-05-8.
+
+- Native, PostgreSQL 18.7: `valid-external/extensions.sql` gives equal catalogs as written, formatted and rewritten from its JSON-restored model, with contrib extensions only. The server rejects a repeated `SCHEMA` and `FROM` (`rejected/invalid`) and accepts `CASCADE` (`rejected/out-of-scope`).
+- Corpus ([report](postgresql-corpus-report.md)): `CREATE EXTENSION` no longer blocks any schema (before: 8 schemas, 19 occurrences). The one new form is `model: UnknownExtension` (pg_dump, 1 schema, 1 occurrence: `supabase_vault`).
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.
