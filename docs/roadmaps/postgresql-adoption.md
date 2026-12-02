@@ -17,6 +17,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 5. Bodies written in other languages (PL/pgSQL, SQL functions) are opaque text compared after a documented normalization. UncutSQL does not analyze or rewrite them.
 6. A new kind of data in the semantic contract (for example a closed set of allowed values) is a general-purpose extension with at least two consumers. It is never a PostgreSQL switch in the mapper or generators.
 7. Extract, then parse, then `toDatabaseSchema` must equal live introspection. Extracted files are canonical: formatting them changes nothing.
+8. New syntax that names a table or column reports it in the language service: as a reference, an occurrence, or an unresolved name when it is not resolved. Navigation, rename and completion (editor autocomplete roadmap) rely on it, and a name the service does not report is silently missed by rename.
 
 ## Milestones
 
