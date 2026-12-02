@@ -31,6 +31,7 @@ export interface TicketsTable {
     "id": Generated<TicketsId>;
     "reference": Generated<number>;
     "subject": string;
+    "updated_at": Generated<Date>;
 }
 
 export interface DB {

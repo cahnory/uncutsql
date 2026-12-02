@@ -879,3 +879,36 @@ Driver part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 5; the refus
 - The `moddatetime` refusal runs against the real extension on the embedded server. `trigger on partition` has no native test: the partition is refused as a relation first.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-8 — Closure
+
+The PostgreSQL codegen demo gains the `updated_at` trigger of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 8; code generation is unchanged apart from the new column.
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`):
+
+- The demo schema applies, and an update in a later transaction advances `updated_at`.
+- Changing `reference bigint` to `numeric(20, 0)` and the body to `clock_timestamp()` gives a script with `CREATE OR REPLACE FUNCTION` and no `DROP TRIGGER`. It applies in one transaction, `tickets` gets a new file node, and an update runs the new body.
+- A body replaced by hand makes `apply` fail with a schema difference (`FunctionChanged`, `set_updated_at`). The model comparison runs before the fingerprint, so the `functions` entry is not named.
+- A disabled trigger makes `apply` fail with `Unsupported live schema object disabled trigger public.tickets.tickets_set_updated_at`.
+
+No defect was found. The corpus report is regenerated without changes.
+
+## PGA-07 — Triggers (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native demo test (PGA-07-8) passes. `@uncutsql/postgresql` 1411 tests passed and 1 skipped, `@uncutsql/postgresql-driver` 252 passed and 2 skipped.
+
+No `CREATE TRIGGER` statement is rejected at parse. Trigger-related blockers left in the [corpus](postgresql-corpus-report.md) and open items:
+
+- `model: UndeclaredTable` includes triggers whose table is rejected: they follow the table's blockers. For example, `pagila`'s `tsvector_update_trigger` is on `film`, which needs `tsvector` (no milestone), a domain (PGA-15) and an enum (PGA-04).
+- `DROP TRIGGER` (`atuin-server` 1, `harbor` 5) and `model: DuplicateTrigger` (`atuin-server` 1, a later `CREATE OR REPLACE TRIGGER`): migration history operations; PGA-11 decides how histories are handled.
+- `CREATE EVENT TRIGGER` (`supabase-postgres`, 6) and its `RETURNS event_trigger` functions: no milestone, PGA-15 candidate.
+- Not supported yet, no milestone: whole-row `OLD` and `NEW` in `WHEN`, `ALTER TRIGGER`, `ENABLE | DISABLE TRIGGER`, `CONSTRAINT TRIGGER … FROM` and triggers on materialized views ([ADR 0027](adr/0027-postgresql-triggers.md) Decisions 1 and 2).
+- The VS Code rename limit between trigger and column names ([PGA-07-5](#pga-07-5--trigger-language-service)): no milestone.
+- The model comparison checks only that a `WHEN` condition is present; a changed one is detected by the fingerprint ([PGA-07-7](#pga-07-7--trigger-introspection-and-drift)).
+- The extract-parse round trip of triggers: PGA-11.
+
+The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone) and [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) milestone records.
+
+Slice records: [PGA-07-1](#pga-07-1--triggers-model-adr), [PGA-07-2](#pga-07-2--core-triggers), [PGA-07-3](#pga-07-3--trigger-syntax), [PGA-07-4](#pga-07-4--trigger-model-and-references), [PGA-07-5](#pga-07-5--trigger-language-service), [PGA-07-6](#pga-07-6--trigger-migrations), [PGA-07-7](#pga-07-7--trigger-introspection-and-drift), [PGA-07-8](#pga-07-8--closure).

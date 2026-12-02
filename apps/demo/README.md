@@ -156,6 +156,39 @@ node apps/demo/examples/codegen/effect-sql.ts
 The Effect SQL models and Kysely interfaces share the default branded IDs. A second Kysely module uses plain keys. Generation only reads the desired schemas. The separate
 exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
 
+## PostgreSQL `updated_at` trigger
+
+[`examples/codegen-postgresql/schema/tickets.uncut.sql`](examples/codegen-postgresql/schema/tickets.uncut.sql)
+keeps `tickets.updated_at` current:
+
+```sql
+CREATE TABLE tickets (
+  -- other columns
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.updated_at := now(); RETURN NEW; END$$;
+
+CREATE TRIGGER tickets_set_updated_at BEFORE UPDATE ON tickets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+```
+
+- The default fills the column on insert, and makes it optional in the generated
+  insert types. The generators do not read triggers or function bodies.
+- `now()` is the start of the transaction. Use `clock_timestamp()` for the time
+  of the update itself.
+- A changed body is migrated with `CREATE OR REPLACE FUNCTION`, and the trigger
+  stays in place, including across a column type change that rewrites the table.
+- `apply` fails if the function body was edited in the database, or if the
+  trigger was disabled there.
+
+Generate the migration from the repository root, then apply it to an empty
+PostgreSQL database:
+
+```sh
+pnpm demo:cli --config examples/codegen-postgresql/uncutsql.config.json generate examples/codegen-postgresql/schema .local/postgresql
+pnpm demo:cli --config examples/codegen-postgresql/uncutsql.config.json --driver @uncutsql/postgresql-driver apply postgresql://localhost/uncutsql_demo .local/postgresql
+```
+
 ## Tests
 
 The demo's tests cover CLI/SQLite integration. Dialect-independent CLI tests live

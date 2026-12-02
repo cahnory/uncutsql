@@ -79,6 +79,8 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   // ADR 0022 Decision 7: serial and nextval columns are omittable and writable on insert.
   assert.match(database, /"id": Generated<TicketsId>/);
   assert.match(database, /"reference": Generated<number>/);
+  // ADR 0027 Decision 7: omittable because of its default, not because of the trigger.
+  assert.match(database, /"updated_at": Generated<Date>/);
   const models = readFileSync(join(cwd, "generated/models.ts"), "utf8");
   assert.match(models, /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\)/);
   assert.match(

@@ -40,7 +40,8 @@ export type TicketsId = typeof TicketsId.Type;
 export class Tickets extends Model.Class<Tickets>("tickets")({
     ["id"]: sqlField(TicketsId, Schema.optionalKey(TicketsId), Schema.optionalKey(TicketsId)),
     ["reference"]: sqlField(Schema.Number, Schema.optionalKey(Schema.Number), Schema.optionalKey(Schema.Number)),
-    ["subject"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String))
+    ["subject"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
+    ["updated_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date))
 }) {
 }
 

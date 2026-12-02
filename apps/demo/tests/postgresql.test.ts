@@ -4,7 +4,7 @@
 // `UNCUTSQL_POSTGRES=off` skips the file with its reason.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -103,6 +103,98 @@ test(
           assert.match(result.stderr, message);
         }
         assert.deepEqual(await history(), [1, 2, 3]);
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
+// ADR 0027 Decision 8: the updated_at trigger of the codegen demo.
+test(
+  "the demo's updated_at trigger survives a table rewrite and its changes are detected",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      const url = target.url(client.database!);
+      const cwd = project();
+      const ok = (args: string[]) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const row = async (sql: string) => (await client.query(sql)).rows[0];
+      const updateInTransaction = async () => {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_sleep(0.01)");
+        const { after } = await row(
+          "UPDATE tickets SET subject = subject || '!' RETURNING updated_at > now() AS after",
+        );
+        await client.query("COMMIT");
+        return after;
+      };
+      const fileNode = async () =>
+        (await row("SELECT pg_relation_filenode('tickets') AS node")).node;
+      try {
+        cpSync(
+          fileURLToPath(new URL("../examples/codegen-postgresql/schema", import.meta.url)),
+          join(cwd, "schema"),
+          { recursive: true },
+        );
+        ok(["generate", "schema"]);
+        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+
+        await client.query("INSERT INTO tickets (subject) VALUES ('Broken')");
+        const inserted = (await row("SELECT updated_at::text AS at FROM tickets")).at;
+        // now() is the start of the transaction: the new body gives a later value than now().
+        assert.equal(await updateInTransaction(), false);
+        assert.equal(
+          (await row(`SELECT updated_at > '${inserted}'::timestamptz AS advanced FROM tickets`))
+            .advanced,
+          true,
+        );
+
+        const tickets = join(cwd, "schema", "tickets.uncut.sql");
+        const original = readFileSync(tickets, "utf8");
+        const changed = original
+          .replace("reference bigint NOT NULL", "reference numeric(20, 0) NOT NULL")
+          .replace("NEW.updated_at := now()", "NEW.updated_at := clock_timestamp()");
+        assert.match(changed, /numeric\(20, 0\)[\s\S]*clock_timestamp\(\)/);
+        writeFileSync(tickets, changed);
+        ok(["generate", "schema"]);
+        const script = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+        assert.match(script, /CREATE OR REPLACE FUNCTION/);
+        assert.doesNotMatch(script, /DROP TRIGGER/);
+
+        const before = await fileNode();
+        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.notEqual(await fileNode(), before);
+        // The rewritten table and the replaced function were written by the same transaction.
+        const { same } = await row(`SELECT c.xmin::text = p.xmin::text AS same
+          FROM pg_class c, pg_proc p
+          WHERE c.oid = 'tickets'::regclass AND p.oid = 'set_updated_at()'::regprocedure`);
+        assert.equal(same, true);
+        assert.equal(await updateInTransaction(), true);
+
+        const { definition } = await row(
+          "SELECT pg_get_functiondef('set_updated_at()'::regprocedure) AS definition",
+        );
+        await client.query(`CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger
+          LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$`);
+        const edited = run(cwd, ["apply", url]);
+        assert.equal(edited.status, 1);
+        assert.match(edited.stderr, /last applied snapshot: FunctionChanged .*"set_updated_at/);
+        await client.query(definition);
+        assert.equal(ok(["apply", url]), "Database is up to date.\n");
+
+        await client.query("ALTER TABLE tickets DISABLE TRIGGER tickets_set_updated_at");
+        const disabled = run(cwd, ["apply", url]);
+        assert.equal(disabled.status, 1);
+        assert.match(
+          disabled.stderr,
+          /Unsupported live schema object disabled trigger public\.tickets\.tickets_set_updated_at/,
+        );
       } finally {
         rmSync(cwd, { recursive: true });
       }
