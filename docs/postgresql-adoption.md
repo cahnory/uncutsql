@@ -505,3 +505,33 @@ There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Open limit: `COST` and `ROWS` are `real` in the catalog, so a value with more digits than `real` keeps (`123456789`) does not round-trip. The dialect's canonical model would have to round it.
 
 There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-8 — Closure
+
+Native results (PostgreSQL 18.7) for the roadmap acceptance, with `k(integer)` changed from `$1 * 2` to `$1 * 3` under `CHECK (k(a) < 100)` and an index on `k(a)` (P8):
+
+- Pair case `function-body-change` (rows 1 to 33): the one-transaction migration reaches the fresh catalog, an index scan answers with the new body, the `CHECK` is validated and rejects 34, and the down migration restores the original catalog.
+- Violating variant (rows 1 to 40, `tests/native/migrations.ts`): re-adding the `CHECK` fails, and after the rollback the catalog is unchanged and the index answers with the old body.
+
+No defect was found. There is no coverage change.
+
+## PGA-06 — Functions (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: the native migration cases (PGA-06-8) pass. `@uncutsql/postgresql` 1071 tests, `@uncutsql/postgresql-driver` 198.
+
+Function blockers left in the [corpus](postgresql-corpus-report.md):
+
+- Row and user types in function signatures (`CREATE FUNCTION`, `hatchet`, 9 statements): PGA-04 for user types; row types also need a later decision on function-to-table dependencies ([ADR 0023](adr/0023-postgresql-functions.md) Decision 3).
+- Schema-qualified type names in function signatures (`graphile-starter` 14, `pagila` 1): table row types as above; the extension type `public.citext` is PGA-05.
+- `anyarray` and `anyelement` (`hatchet`, 2 statements): no milestone, PGA-15 candidate.
+- `RETURNS event_trigger` (`supabase-postgres`, 6 statements) and `CREATE EVENT TRIGGER`: no milestone, PGA-15 candidate.
+- `CREATE TRIGGER` (ddl 4 schemas, pg_dump 2): PGA-07.
+- `model: UndeclaredFunction`: `uuid_generate_v4` from an extension (`feedbin`) is PGA-05; `group_concat` (`pagila`) is an aggregate, and `CREATE AGGREGATE` has no milestone (PGA-15 candidate).
+- `model: AmbiguousFunctionCall` (`danbooru`, 4 calls to `lower`): intended; the schema must qualify the call (ADR 0023 Decision 5).
+- `model: DuplicateFunction` (`atuin-server`, `hoppscotch`) and `DROP FUNCTION`: migration history operations; PGA-11 decides how histories are handled.
+
+The other blockers of the report keep the owners of the [PGA-03 milestone record](#pga-03--sequences-and-serial-types-milestone).
+
+Slice records: [PGA-06-1](#pga-06-1--functions-model-adr), [PGA-06-2](#pga-06-2--core-functions), [PGA-06-3](#pga-06-3--dollar-quotes-and-create-function-syntax), [PGA-06-4](#pga-06-4--functions-model), [PGA-06-5](#pga-06-5--function-references), [PGA-06-6](#pga-06-6--function-migrations), [PGA-06-7](#pga-06-7--function-introspection-and-drift), [PGA-06-8](#pga-06-8--closure).

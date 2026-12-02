@@ -376,6 +376,28 @@ export const migrationTests = (
     });
   });
 
+  // The violating variant of the `function-body-change` pair case (P8).
+  native("a body change that breaks a CHECK on existing rows rolls back (P8)", async () => {
+    const directory = new URL("function-body-change/", cases);
+    const before = caseModel(directory, "before");
+    const after = caseModel(directory, "after");
+    const sql = Effect.runSync(script(upMigration(before, after), before, after));
+    assert.equal(sql.match(/^BEGIN;$/gm)?.length, 1);
+    const beforeSql = readFileSync(new URL("before.sql", directory), "utf8");
+    const original = await snapshotOf(beforeSql);
+    await server.withDatabase(async (client) => {
+      await execute(client, beforeSql);
+      // 40 satisfies the CHECK under `$1 * 2` (80) and breaks it under `$1 * 3` (120).
+      await execute(client, "INSERT INTO t (a) SELECT generate_series(1, 40)");
+      await assert.rejects(migrate(client, sql), /"t_k_check" of relation "t" is violated/);
+      await client.query("ROLLBACK");
+      assert.deepEqual(await catalogSnapshot(client), original);
+      await client.query("SET enable_seqscan = off");
+      assert.deepEqual((await client.query("SELECT a FROM t WHERE k(a) = 60")).rows, [{ a: 30 }]);
+      assert.deepEqual((await client.query("SELECT k(40) AS k")).rows, [{ k: 80 }]);
+    });
+  });
+
   native("dropping a stored generation keeps the computed values", async () => {
     const beforeSql = "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED)";
     const afterSql = "CREATE TABLE t (a integer, b integer DEFAULT 0)";
