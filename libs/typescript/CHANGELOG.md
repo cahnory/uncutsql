@@ -1,5 +1,14 @@
 # @uncutsql/typescript
 
+## 0.1.2
+
+### Patch Changes
+
+- 1feeaaf: A foreign key to an external table (PostgreSQL `DECLARE EXTERNAL TABLE`) no longer takes a brand from it.
+- Updated dependencies [6328dbe]
+- Updated dependencies [1feeaaf]
+  - @uncutsql/core@0.3.0
+
 ## 0.1.1
 
 ### Patch Changes

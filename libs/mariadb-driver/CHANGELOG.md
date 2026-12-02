@@ -1,5 +1,20 @@
 # @uncutsql/mariadb-driver
 
+## 0.2.0
+
+### Minor Changes
+
+- 1feeaaf: Accept `USING BTREE` and `USING HASH` on indexes, and `SQL SECURITY` and `WITH [CASCADED | LOCAL] CHECK OPTION` on views. They are modeled, migrated and compared with the live database.
+
+### Patch Changes
+
+- Updated dependencies [6328dbe]
+- Updated dependencies [1feeaaf]
+- Updated dependencies [1feeaaf]
+  - @uncutsql/core@0.3.0
+  - @uncutsql/mysql-driver@0.2.0
+  - @uncutsql/mariadb@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes
