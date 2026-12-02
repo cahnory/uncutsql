@@ -441,9 +441,10 @@ export const signedInteger: Codec<string> = make<string>({
       : encodeError(`${String(value)} is not an integer`),
 });
 
-type OptionGroup = "cache" | "cycle" | "increment" | "max" | "min" | "start";
+export type OptionGroup = "cache" | "cycle" | "increment" | "max" | "min" | "start";
 
-const groupOf = (option: SequenceOption): OptionGroup => {
+/** The group of an option: each group may appear once in a list. */
+export const sequenceOptionGroup = (option: SequenceOption): OptionGroup => {
   switch (option._tag) {
     case "Cache":
       return "cache";
@@ -473,7 +474,7 @@ const cycle = keyword("CYCLE");
 const noWord = keyword("NO");
 
 /** Sequence options outside the subset. */
-const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
+export const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
   [phrase("SEQUENCE NAME"), "SEQUENCE NAME"],
   [keyword("AS"), "AS type"],
   [phrase("OWNED BY"), "OWNED BY"],
@@ -482,11 +483,13 @@ const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
   [keyword("UNLOGGED"), "UNLOGGED"],
 ];
 
-const decodeSequenceOption = (
+/** Reads one option, or `undefined` when none starts here. `rejected` are the forms refused first. */
+export const decodeSequenceOption = (
   state: Reader,
+  rejected: readonly (readonly [Codec<void>, string])[] = rejectedSequenceOptions,
 ): Effect.Effect<SequenceOption | undefined, ParseError> =>
   Effect.gen(function* () {
-    yield* rejectForms(state, rejectedSequenceOptions);
+    yield* rejectForms(state, rejected);
     if ((yield* take(state, start)) !== undefined) {
       yield* take(state, withWord);
       return { _tag: "Start", value: yield* need(state, signedInteger) };
@@ -520,6 +523,33 @@ const decodeSequenceOption = (
     return undefined;
   });
 
+/** The text of one option. */
+export const encodeSequenceOption = (option: SequenceOption): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    switch (option._tag) {
+      case "Start":
+        return `START WITH ${yield* signedInteger.encode(option.value)}`;
+      case "Increment":
+        return `INCREMENT BY ${yield* signedInteger.encode(option.value)}`;
+      case "MinValue":
+        return `MINVALUE ${yield* signedInteger.encode(option.value)}`;
+      case "NoMinValue":
+        return "NO MINVALUE";
+      case "MaxValue":
+        return `MAXVALUE ${yield* signedInteger.encode(option.value)}`;
+      case "NoMaxValue":
+        return "NO MAXVALUE";
+      case "Cache":
+        return `CACHE ${yield* signedInteger.encode(option.value)}`;
+      case "Cycle":
+        return option.cycle ? "CYCLE" : "NO CYCLE";
+      default:
+        return yield* encodeError(
+          `Unknown sequence option ${String((option as { _tag?: unknown })._tag)}`,
+        );
+    }
+  });
+
 /** `( option … )`: at least one option, each kind at most once, without commas. */
 export const sequenceOptions: Codec<readonly SequenceOption[]> = make<readonly SequenceOption[]>({
   decode: (cursor) =>
@@ -533,7 +563,7 @@ export const sequenceOptions: Codec<readonly SequenceOption[]> = make<readonly S
         if (option === undefined) {
           break;
         }
-        const group = groupOf(option);
+        const group = sequenceOptionGroup(option);
         if (groups.has(group)) {
           return yield* rejectAt(at, "sequence options without conflicting or redundant options");
         }
@@ -550,36 +580,7 @@ export const sequenceOptions: Codec<readonly SequenceOption[]> = make<readonly S
     Effect.gen(function* () {
       const parts: string[] = [];
       for (const option of yield* nonEmpty(options, "sequence option")) {
-        switch (option._tag) {
-          case "Start":
-            parts.push(`START WITH ${yield* signedInteger.encode(option.value)}`);
-            break;
-          case "Increment":
-            parts.push(`INCREMENT BY ${yield* signedInteger.encode(option.value)}`);
-            break;
-          case "MinValue":
-            parts.push(`MINVALUE ${yield* signedInteger.encode(option.value)}`);
-            break;
-          case "NoMinValue":
-            parts.push("NO MINVALUE");
-            break;
-          case "MaxValue":
-            parts.push(`MAXVALUE ${yield* signedInteger.encode(option.value)}`);
-            break;
-          case "NoMaxValue":
-            parts.push("NO MAXVALUE");
-            break;
-          case "Cache":
-            parts.push(`CACHE ${yield* signedInteger.encode(option.value)}`);
-            break;
-          case "Cycle":
-            parts.push(option.cycle ? "CYCLE" : "NO CYCLE");
-            break;
-          default:
-            return yield* encodeError(
-              `Unknown sequence option ${String((option as { _tag?: unknown })._tag)}`,
-            );
-        }
+        parts.push(yield* encodeSequenceOption(option));
       }
       return `(${parts.join(" ")})`;
     }),

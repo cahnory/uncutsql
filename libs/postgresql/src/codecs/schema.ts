@@ -9,12 +9,19 @@ import { trivia } from "../lexer/trivia.ts";
 import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
+import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 
 /** A schema statement. */
-export type Statement = AlterTable | CreateIndex | CreateSchema | CreateTable | CreateView;
+export type Statement =
+  | AlterTable
+  | CreateIndex
+  | CreateSchema
+  | CreateSequence
+  | CreateTable
+  | CreateView;
 
 /** A statement kind: the codec of the statements read after `CREATE` and its key. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -32,6 +39,7 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
+  readonly SEQUENCE: StatementMember<CreateSequence>;
   readonly TABLE: StatementMember<CreateTable>;
   readonly VIEW: StatementMember<CreateView>;
 }
@@ -41,12 +49,19 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterTable: Codec<AlterTable>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
+  readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
 }): PostgresqlStatementMembers => ({
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
+  SEQUENCE: {
+    codec: codecs.createSequence,
+    // Rejected by the CREATE SEQUENCE codec with a message naming them.
+    modifiers: ["temp", "temporary", "unlogged"],
+    tags: { CreateSequence: true },
+  },
   TABLE: {
     codec: codecs.createTable,
     // Rejected by the CREATE TABLE codec with a message naming them.

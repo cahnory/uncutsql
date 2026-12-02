@@ -101,6 +101,25 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 const parsesButInvalid = new Set([
   "rejected/invalid/alter-default-generated.sql",
   "rejected/invalid/alter-default-identity.sql",
+  "rejected/invalid/sequence-increment-zero.sql",
+  "rejected/invalid/sequence-as-type.sql",
+  "rejected/invalid/sequence-min-max.sql",
+  "rejected/invalid/sequence-bound-type.sql",
+  "rejected/invalid/sequence-start-bounds.sql",
+  "rejected/invalid/sequence-cache-zero.sql",
+  "rejected/invalid/sequence-owner-schema.sql",
+  "rejected/invalid/sequence-owner-table.sql",
+  "rejected/invalid/sequence-owner-column.sql",
+  "rejected/invalid/sequence-name-collision.sql",
+  "rejected/invalid/nextval-undeclared.sql",
+  "rejected/invalid/nextval-generated.sql",
+  "rejected/out-of-scope/sequence-owner-view.sql",
+  "rejected/out-of-scope/regclass-cast.sql",
+  "rejected/out-of-scope/nextval-text-argument.sql",
+  "rejected/out-of-scope/nextval-nested.sql",
+  "rejected/out-of-scope/nextval-check.sql",
+  "rejected/out-of-scope/currval-default.sql",
+  "rejected/out-of-scope/nextval-not-a-sequence.sql",
 ]);
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
@@ -256,6 +275,29 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SCHEMA a.b",
     ],
   },
+  createSequence: {
+    accepted: [
+      "CREATE SEQUENCE s",
+      "create sequence if not exists app.s as int increment by -2 minvalue -10 maxvalue -1 start with -1 cache 5 cycle",
+      "CREATE SEQUENCE s NO MINVALUE NO MAXVALUE CACHE 1 NO CYCLE OWNED BY app.t.id",
+      "CREATE SEQUENCE s OWNED BY NONE",
+      "CREATE SEQUENCE s AS numeric",
+    ],
+    rejected: [
+      "CREATE SEQUENCE",
+      "CREATE TEMP SEQUENCE s",
+      "CREATE UNLOGGED SEQUENCE s",
+      "CREATE SEQUENCE s SEQUENCE NAME x",
+      "CREATE SEQUENCE s RESTART",
+      "CREATE SEQUENCE s LOGGED",
+      "CREATE SEQUENCE s INCREMENT 1 INCREMENT BY 2",
+      "CREATE SEQUENCE s AS int AS bigint",
+      "CREATE SEQUENCE s OWNED BY t",
+      "CREATE SEQUENCE s OWNED BY a.b.c.d",
+      "CREATE SEQUENCE s MINVALUE",
+      "CREATE SEQUENCE s (INCREMENT 1)",
+    ],
+  },
   createTable: {
     accepted: [table, "CREATE TABLE t ()", "create table t (a int, b text, unique (a, b))"],
     rejected: [
@@ -358,6 +400,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [
       table,
       "CREATE SCHEMA IF NOT EXISTS s",
+      "CREATE SEQUENCE s INCREMENT 2",
       "CREATE INDEX i ON t (a)",
       "CREATE UNIQUE INDEX i ON t (a)",
       "ALTER TABLE ONLY t ADD PRIMARY KEY (a)",
@@ -388,6 +431,10 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
     rejected: ["CREATE TABLE t ()", "CREATE SCHEMA"],
+  },
+  "statements.SEQUENCE.codec": {
+    accepted: ["CREATE SEQUENCE s", "CREATE SEQUENCE IF NOT EXISTS app.s AS smallint CYCLE"],
+    rejected: ["CREATE TABLE t ()", "CREATE SEQUENCE"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -472,10 +519,13 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
 
-test("the schema corpus is every valid fixture", () => {
+// Until PGA-03-7 and PGA-03-8, the shared corpus leaves out the fixtures that declare a sequence.
+test("the schema corpus is every valid fixture without a sequence", () => {
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
-    valid.map((file) => `tests/fixtures/schema/${file}`),
+    valid
+      .filter((file) => !/CREATE SEQUENCE/i.test(source(file)))
+      .map((file) => `tests/fixtures/schema/${file}`),
   );
 });
 

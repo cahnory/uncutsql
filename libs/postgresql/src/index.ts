@@ -4,6 +4,7 @@ export {
   columnDefinition,
   createIndex,
   createSchema,
+  createSequence,
   createTable,
   createView,
   expression,
@@ -64,6 +65,13 @@ export type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
+export type {
+  CreateSequence,
+  CreateSequenceOption,
+  SequenceAs,
+  SequenceOwnedBy,
+  SequenceOwnerName,
+} from "./codecs/create-sequence.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type { PostgresqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";

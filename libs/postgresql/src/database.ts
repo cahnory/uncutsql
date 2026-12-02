@@ -8,6 +8,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
+  DatabaseSequence,
   DatabaseTable,
   DatabaseView,
   DiffDiagnostic,
@@ -18,6 +19,7 @@ import type {
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
+import type { CreateSequence } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -42,16 +44,32 @@ import {
 } from "./model/identity.ts";
 import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  nextvalDefault,
+  ownedByOf,
+  sequenceFunctionCalls,
+  sequenceModel,
+  sequenceSyntax,
+} from "./model/sequences.ts";
 import { tableStatements } from "./model/tables.ts";
 import { isMaterialized, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
+
+/** The sequence checks of the schema being read, which a table's expressions need. */
+interface TableHooks {
+  /** The `Default` constraint with its `nextval` call resolved to a sequence. */
+  readonly resolveDefault: (model: Constraint, column: string) => Constraint;
+  /** Reports the sequence functions called in `node`, which stands in `place`. */
+  readonly scan: (place: string, node: unknown, column?: string) => void;
+}
 
 /** The model of a table, with the diagnostics of its names and types. */
 const tableModel = (
   statement: CreateTable,
   identity: TableIdentity,
   report: (code: string, message: string, column?: string) => void,
+  hooks: TableHooks,
 ): DatabaseTable => {
   const names = (owner: string, items: readonly string[], column?: string) => {
     for (const name of items) {
@@ -71,6 +89,7 @@ const tableModel = (
   for (const element of statement.elements) {
     if (element._tag !== "ColumnDefinition") {
       const model = tableConstraintModel(element);
+      hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
       continue;
@@ -87,7 +106,14 @@ const tableModel = (
       ...(element.collation === undefined
         ? []
         : [{ kind: collateKind, properties: { collation: element.collation } }]),
-      ...element.constraints.map(columnConstraintModel),
+      ...element.constraints.map((constraint) => {
+        const model = columnConstraintModel(constraint);
+        if (constraint._tag === "Default") {
+          return hooks.resolveDefault(model, element.name);
+        }
+        hooks.scan(label, constraint, element.name);
+        return model;
+      }),
     ];
     names(label, [element.name, ...columnConstraints.flatMap(constraintNames)], element.name);
     columns.push({
@@ -127,6 +153,146 @@ export const toDatabaseSchema = (
     const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
     const tableIndexes = new Map<string, DatabaseIndex[]>();
     const views = new Map<string, DatabaseView>();
+    const sequences = new Map<string, DatabaseSequence>();
+    const taken = (key: string) =>
+      relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
+    const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
+      for (const name of sequenceFunctionCalls(node)) {
+        report(
+          identity,
+          "UnsupportedSequenceFunction",
+          `${name} in ${place} is not supported: ${name === "nextval" ? "only a whole column default can call nextval" : `${name} reads or changes session state, which is not a declaration`}`,
+          column,
+        );
+      }
+    };
+    const resolveDefault = (identity: TableIdentity, model: Constraint, column: string) => {
+      const expression = model.properties["expression"];
+      const found = nextvalDefault(expression);
+      if (found.kind === "other") {
+        scan(identity, `the default of column ${column}`, expression, column);
+        return model;
+      }
+      if (found.kind === "unbound") {
+        report(
+          identity,
+          "UnboundSequenceReference",
+          `The default of column ${column} calls nextval, but ${found.reason}`,
+          column,
+        );
+        return model;
+      }
+      const key = tableKey(found.sequence);
+      if (!sequences.has(key)) {
+        const other = relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? "a view"
+            : indexes.has(key)
+              ? "an index"
+              : undefined;
+        report(
+          identity,
+          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          other === undefined
+            ? `The default of column ${column} uses sequence ${found.sequence.schema}.${found.sequence.name}, which no earlier CREATE SEQUENCE declares`
+            : `The default of column ${column} calls nextval on ${found.sequence.schema}.${found.sequence.name}, which is ${other}, not a sequence`,
+          column,
+        );
+        return model;
+      }
+      return {
+        ...model,
+        properties: {
+          ...model.properties,
+          expression: { _tag: "NextValue", sequence: found.sequence },
+        },
+      };
+    };
+    const createSequence = (statement: CreateSequence) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in sequence ${identity.schema}.${identity.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+        );
+      }
+      const { definition, problems } = sequenceModel(statement);
+      for (const problem of problems) {
+        report(
+          identity,
+          "InvalidSequenceOptions",
+          `Sequence ${identity.schema}.${identity.name}: ${problem}`,
+        );
+      }
+      let owner: DatabaseSequence["owner"];
+      const written = ownedByOf(statement);
+      if (written !== undefined) {
+        const target = relationIdentity(written.schema, written.table);
+        const key = tableKey(target);
+        const label = `${target.schema}.${target.name}.${written.column}`;
+        const table = relations.get(key);
+        if (target.schema !== identity.schema) {
+          report(
+            identity,
+            "SequenceOwnerSchema",
+            `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
+          );
+        } else if (table === undefined) {
+          const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
+          report(
+            identity,
+            other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
+            other === undefined
+              ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
+              : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
+          );
+        } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
+            written.column,
+          );
+        } else {
+          owner = { column: written.column, table: target };
+        }
+      }
+      const sequence: DatabaseSequence = {
+        definition,
+        identity,
+        name: identity.name,
+        ...(owner === undefined ? {} : { owner }),
+      };
+      const key = tableKey(identity);
+      const existing = sequences.get(key);
+      if (!taken(key)) {
+        sequences.set(key, sequence);
+      } else if (
+        !statement.ifNotExists ||
+        existing === undefined ||
+        !schemaValueEqual(existing as unknown as SchemaValue, sequence as unknown as SchemaValue)
+      ) {
+        // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+        report(
+          identity,
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE SEQUENCE IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+            : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+        );
+      }
+    };
     const createSchema = (statement: CreateSchema) => {
       const identity = { name: statement.name };
       if (nameTooLong(statement.name)) {
@@ -159,8 +325,14 @@ export const toDatabaseSchema = (
     };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const table = tableModel(statement, identity, (code, message, column) =>
-        report(identity, code, message, column),
+      const table = tableModel(
+        statement,
+        identity,
+        (code, message, column) => report(identity, code, message, column),
+        {
+          resolveDefault: (model, column) => resolveDefault(identity, model, column),
+          scan: (place, node, column) => scan(identity, place, node, column),
+        },
       );
       if (!namespaces.has(identity.schema!)) {
         report(
@@ -171,7 +343,7 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined && !indexes.has(key) && !views.has(key)) {
+      if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
         relations.set(key, table);
       } else if (
         !statement.ifNotExists ||
@@ -201,6 +373,7 @@ export const toDatabaseSchema = (
           );
         }
       }
+      scan(identity, "an index", statement);
       const owner = tableKey(target);
       const ownerView = views.get(owner);
       if (ownerView !== undefined && isMaterialized(ownerView)) {
@@ -237,7 +410,7 @@ export const toDatabaseSchema = (
       );
       const key = tableKey(identity);
       const existing = indexes.get(key);
-      if (existing === undefined && !relations.has(key) && !views.has(key)) {
+      if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {
         indexes.set(key, { index, table: owner });
         tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
       } else if (
@@ -277,7 +450,8 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const view = viewModel(statement, identity);
-      if (relations.has(key) || indexes.has(key) || views.has(key)) {
+      scan(identity, "a view", statement);
+      if (taken(key)) {
         const existing = views.get(key);
         if (
           statement.ifNotExists !== true ||
@@ -306,6 +480,9 @@ export const toDatabaseSchema = (
         action._tag === "AddConstraint"
           ? tableConstraintModel(action.constraint)
           : columnConstraintModel({ _tag: "Default", expression: action.expression });
+      if (action._tag === "AddConstraint") {
+        scan(target, `table ${label}`, action.constraint);
+      }
       for (const name of [
         ...(statement.schema === undefined ? [] : [statement.schema]),
         statement.table,
@@ -364,7 +541,15 @@ export const toDatabaseSchema = (
         relations.set(key, {
           ...table,
           columns: columns.map((item, at) =>
-            at === index ? { ...item, constraints: [...(item.constraints ?? []), model] } : item,
+            at === index
+              ? {
+                  ...item,
+                  constraints: [
+                    ...(item.constraints ?? []),
+                    resolveDefault(target, model, action.column),
+                  ],
+                }
+              : item,
           ),
         });
         return;
@@ -392,6 +577,9 @@ export const toDatabaseSchema = (
         case "CreateSchema":
           createSchema(statement);
           break;
+        case "CreateSequence":
+          createSequence(statement);
+          break;
         case "CreateTable":
           createTable(statement);
           break;
@@ -409,6 +597,7 @@ export const toDatabaseSchema = (
         const items = tableIndexes.get(key);
         return items === undefined ? table : { ...table, indexes: items };
       }),
+      ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
@@ -455,6 +644,10 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
         schemaValueEqual(namespace as unknown as SchemaValue, other as unknown as SchemaValue),
       ),
     ) &&
+    schemaValueEqual(
+      (model.sequences ?? []) as unknown as SchemaValue,
+      (restored.sequences ?? []) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
@@ -481,18 +674,8 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    // ADR 0022: sequences are refused by name until the PostgreSQL model writes them.
-    if (model.sequences?.length) {
-      return yield* refuse(
-        model.sequences
-          .map(
-            (item) =>
-              `Sequence ${[item.identity.schema, item.identity.name]
-                .filter((part) => part !== undefined)
-                .join(".")} cannot be written: the PostgreSQL model does not write sequences yet`,
-          )
-          .join("; "),
-      );
+    if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
+      return yield* refuse("Database model contains malformed sequences");
     }
     if (model.triggers?.length) {
       return yield* refuse(
@@ -510,6 +693,7 @@ export const fromDatabaseSchema = (
     }
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
+      ...(yield* Effect.forEach(model.sequences ?? [], (item) => sequenceSyntax(item, declared))),
       ...(yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared))).flat(),
       ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
     ];

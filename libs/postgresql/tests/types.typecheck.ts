@@ -9,6 +9,7 @@ import { grammar } from "../src/index.ts";
 import type {
   createIndex,
   createSchema,
+  createSequence,
   createTable,
   createView,
   expression,
@@ -23,6 +24,7 @@ import type {
   CompoundSelect,
   CreateIndex,
   CreateSchema,
+  CreateSequence,
   CreateTable,
   CreateView,
   Expression,
@@ -70,7 +72,13 @@ assertType<Equal<typeof grammar.tableConstraint, Codec<TableConstraint>>>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
 assertType<Equal<typeof grammar.createView, Codec<CreateView>>>();
 assertType<Equal<CreateView["query"], Query>>();
-assertType<Equal<Statement, AlterTable | CreateIndex | CreateSchema | CreateTable | CreateView>>();
+assertType<
+  Equal<
+    Statement,
+    AlterTable | CreateIndex | CreateSchema | CreateSequence | CreateTable | CreateView
+  >
+>();
+assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();
 assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
 
 // The published query codec has the documented AST type.

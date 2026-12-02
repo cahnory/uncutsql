@@ -46,6 +46,21 @@ To apply those migrations, also install
   adds plain columns to the index, in the order written; the index stays unique on its terms only.
   Renaming an included column keeps the index, other changes to the list recreate it, and
   `INCLUDE` with `hash`, `gin` or `brin` is reported.
+- **`CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`** with `AS smallint | integer | bigint`,
+  `INCREMENT [BY]`, `MINVALUE` / `NO MINVALUE`, `MAXVALUE` / `NO MAXVALUE`, `START [WITH]`, `CACHE`,
+  `[NO] CYCLE` and `OWNED BY [schema.]table.column | NONE`, in any order, each at most once. The
+  owner table must be declared earlier, in the same schema, and be a table. Options that equal
+  PostgreSQL's defaults change nothing (`NO MINVALUE NO MAXVALUE CACHE 1`, as `pg_dump` writes
+  them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
+  `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
+  `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
+  `LOGGED` are rejected. A sequence shares its name space with tables, views and indexes.
+- **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
+  regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
+  when the whole default is the call. The sequence must be declared earlier; all spellings are the
+  same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
+  larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
+  and `setval` anywhere, are rejected.
 - **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
   `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
@@ -78,7 +93,8 @@ To apply those migrations, also install
 usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
 
 **Not supported yet** (rejected with a message naming the form): `serial` types (use an
-identity column), enums, domains and other user-defined types, sequences, functions,
+identity column or a sequence), `ALTER SEQUENCE`, enums, domains and other user-defined types,
+functions,
 triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
@@ -91,6 +107,11 @@ expression (`~`, `~*`, `!~`, `!~*`) ones, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
+
+**Changes that can break existing schema files.** `DEFAULT nextval('s')` without an earlier
+`CREATE SEQUENCE s` was accepted and is now an error (`UndeclaredSequence`): declare the sequence
+before the table. `DEFAULT currval(…)`, `lastval()` and `setval(…)` were accepted and are now
+errors (`UnsupportedSequenceFunction`). Migrations and live databases do not handle sequences yet.
 
 ## How migrations are generated
 

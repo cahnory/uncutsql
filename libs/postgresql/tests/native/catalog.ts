@@ -67,6 +67,24 @@ const queries = {
     FROM pg_namespace
     WHERE ${userSchema("nspname")}
     ORDER BY nspname`,
+  // Sequences declared by CREATE SEQUENCE: those of identity columns have their own query. The
+  // owner is the column the sequence depends on automatically (OWNED BY).
+  sequences: `
+    SELECT n.nspname AS schema, c.relname AS name, s.seqtypid::regtype::text AS type,
+      s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
+      s.seqcache AS cache, s.seqcycle AS cycle,
+      oc.relname AS "ownerTable", oa.attname AS "ownerColumn"
+    FROM pg_sequence s
+    JOIN pg_class c ON c.oid = s.seqrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_depend o ON o.classid = 'pg_class'::regclass AND o.objid = s.seqrelid
+      AND o.refclassid = 'pg_class'::regclass AND o.deptype = 'a'
+    LEFT JOIN pg_class oc ON oc.oid = o.refobjid
+    LEFT JOIN pg_attribute oa ON oa.attrelid = o.refobjid AND oa.attnum = o.refobjsubid
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid = 'pg_class'::regclass
+        AND i.objid = s.seqrelid AND i.deptype = 'i')
+      AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

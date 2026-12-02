@@ -11,6 +11,7 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import { defaultNamespace } from "./identity.ts";
+import { defaultSyntax, sequenceProperties } from "./sequences.ts";
 
 /*
  * Constraints of ADR 0003 Decision 5: `kind` is the AST tag and `properties` its semantic fields.
@@ -50,48 +51,6 @@ const reference = (clause: ReferenceClause): Properties => ({
 const named = (constraint: { readonly name?: string }): Properties =>
   constraint.name === undefined ? {} : { name: constraint.name };
 
-/** Signed integer text in canonical form (`+05` → `5`). */
-const integer = (text: string): string => {
-  try {
-    return BigInt(text).toString();
-  } catch {
-    return text;
-  }
-};
-
-/** The sequence options of an identity column, by name, with defaults omitted. */
-const sequence = (options: readonly SequenceOption[] = []): Properties => {
-  const properties: Properties = {};
-  for (const option of options) {
-    switch (option._tag) {
-      case "Start":
-        properties["start"] = integer(option.value);
-        break;
-      case "Increment":
-        properties["increment"] = integer(option.value);
-        break;
-      case "MinValue":
-        properties["minValue"] = integer(option.value);
-        break;
-      case "MaxValue":
-        properties["maxValue"] = integer(option.value);
-        break;
-      case "Cache":
-        properties["cache"] = integer(option.value);
-        break;
-      case "Cycle":
-        if (option.cycle) {
-          properties["cycle"] = true;
-        }
-        break;
-      case "NoMinValue":
-      case "NoMaxValue":
-        break;
-    }
-  }
-  return properties;
-};
-
 const constraint = (kind: string, properties: Properties): Constraint => ({ kind, properties });
 
 /** The model of a column constraint. Identity columns keep their generation and sequence options. */
@@ -117,7 +76,7 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
       return constraint(item._tag, {
         ...named(item),
         generation: item.generation,
-        ...sequence(item.options),
+        ...sequenceProperties(item.options),
       });
     case "Unique":
       return constraint(item._tag, {
@@ -261,6 +220,13 @@ export const columnConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<ColumnConstraint, EncodeError> =>
   Effect.map(checked(item, columnKinds, "column"), (properties) => {
+    if (item.kind === "Default") {
+      return {
+        _tag: item.kind,
+        ...properties,
+        expression: defaultSyntax(properties["expression"]),
+      } as unknown as ColumnConstraint;
+    }
     if (item.kind !== "Identity") {
       return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
     }

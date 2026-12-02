@@ -7,6 +7,8 @@ import { createIndexRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
+import { createSequenceRule } from "./codecs/create-sequence.ts";
+import type { CreateSequence } from "./codecs/create-sequence.ts";
 import {
   columnConstraintRule,
   postgresqlColumnConstraintMembers,
@@ -61,6 +63,8 @@ export interface PostgresqlGrammar {
   readonly createIndex: Codec<CreateIndex>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
+  /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
+  readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
@@ -148,6 +152,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const tableConstraint = tableConstraintRule(tableConstraints, names);
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
+  const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -161,7 +166,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
   });
   const statements = Object.freeze(
-    postgresqlStatementMembers({ alterTable, createIndex, createSchema, createTable, createView }),
+    postgresqlStatementMembers({
+      alterTable,
+      createIndex,
+      createSchema,
+      createSequence,
+      createTable,
+      createView,
+    }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
@@ -171,6 +183,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     createIndex,
     createSchema,
+    createSequence,
     createTable,
     createView,
     defaultExpression,
@@ -214,6 +227,9 @@ export const createIndex: Codec<CreateIndex> = grammar.createIndex;
 
 /** `CREATE SCHEMA` of the default grammar. */
 export const createSchema: Codec<CreateSchema> = grammar.createSchema;
+
+/** `CREATE SEQUENCE` of the default grammar. */
+export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;

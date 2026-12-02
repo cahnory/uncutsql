@@ -29,6 +29,7 @@ import { fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
+import { defaultSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
@@ -873,7 +874,7 @@ export const lowerMigration = (
               : on(newId, {
                   _tag: "SetDefault",
                   column: name,
-                  expression: afterDefault.properties["expression"] as unknown as Expression,
+                  expression: defaultSyntax(afterDefault.properties["expression"]),
                 }),
           );
         }

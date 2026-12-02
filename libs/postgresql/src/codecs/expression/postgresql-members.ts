@@ -15,6 +15,7 @@ import {
 } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
+import { castTarget, regclassName } from "../type-name.ts";
 import type { TypeName } from "../type-name.ts";
 import {
   absurd,
@@ -161,6 +162,9 @@ const words = {
   with: keyword("WITH"),
   within: keyword("WITHIN"),
 };
+
+const regclassOnly =
+  "supported syntax (regclass is not supported except as the cast of a string literal)";
 
 const unsupported = (what: string) => `supported syntax (${what} is not supported)`;
 
@@ -564,6 +568,7 @@ export const postgresqlExpressionMembers = (
   const subqueries = postgresqlSubqueryMembers(context, query);
   const { at, expression } = context;
   const { names, typeName } = lexical;
+  const castType = castTarget(typeName);
   const atUnary = at(precedence.unary);
   const atNot = at(precedence.not);
   const atCast = at(precedence.cast);
@@ -852,15 +857,19 @@ export const postgresqlExpressionMembers = (
       operator: doubleColon,
       postfix: true,
       read: (start, left, operator) =>
-        Effect.map(expect(typeName, operator.next), (type) =>
-          built(
+        Effect.gen(function* () {
+          const type = yield* expect(castType, operator.next);
+          if (type.value.name === regclassName && left.value._tag !== "StringLiteral") {
+            return yield* rejectAt(operator.next, regclassOnly);
+          }
+          return built(
             "CastExpression",
             { _tag: "CastExpression", expression: left.value, syntax: "::", type: type.value },
             start,
             type.next,
             [...left.nodes, ...type.nodes],
-          ),
-        ),
+          );
+        }),
     }),
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -868,7 +877,10 @@ export const postgresqlExpressionMembers = (
         const open = yield* expect(openParen, cast.next);
         const operand = yield* expect(expression, open.next);
         const as = yield* expect(words.as, operand.next);
-        const type = yield* expect(typeName, as.next);
+        const type = yield* expect(castType, as.next);
+        if (type.value.name === regclassName && operand.value._tag !== "StringLiteral") {
+          return yield* rejectAt(as.next, regclassOnly);
+        }
         const close = yield* expect(closeParen, type.next);
         return built(
           "CastExpression",
@@ -880,7 +892,7 @@ export const postgresqlExpressionMembers = (
       }),
     encode: (value) =>
       Effect.gen(function* () {
-        const type = yield* typeName.encode(value.type);
+        const type = yield* castType.encode(value.type);
         if (value.syntax === "CAST") {
           return `CAST(${yield* expression.encode(value.expression)} AS ${type})`;
         }

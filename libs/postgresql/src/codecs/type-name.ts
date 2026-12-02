@@ -41,6 +41,12 @@ export const typeNames = Object.freeze([
   "interval",
 ] as const);
 
+/**
+ * The name of the `regclass` cast target (ADR 0022 Decision 4). It is not a column type: only
+ * `castTarget` reads it, and a cast keeps it only when its operand is a string literal.
+ */
+export const regclassName = "regclass";
+
 export type TypeNameKey = (typeof typeNames)[number];
 
 /** One array dimension: `[]` or `[n]`. PostgreSQL ignores the size. */
@@ -57,6 +63,14 @@ export interface TypeName {
   readonly modifiers?: readonly number[];
   readonly name: TypeNameKey;
 }
+
+/** The `regclass` target of a cast of a string literal. */
+export interface RegclassTypeName {
+  readonly name: typeof regclassName;
+}
+
+/** The target type of a cast: a type name, or `regclass`. */
+export type CastTypeName = RegclassTypeName | TypeName;
 
 /** The most type modifiers each name accepts. */
 const maxModifiers: Readonly<Record<TypeNameKey, number>> = {
@@ -478,4 +492,30 @@ const encodeTypeName = (value: TypeName): Effect.Effect<string, EncodeError> =>
 export const typeName = (): Codec<TypeName> =>
   Object.freeze(
     located("TypeName", make<TypeName>({ decode: decodeTypeName, encode: encodeTypeName })),
+  );
+
+/**
+ * The target of `::` and `CAST(… AS …)`: a type name, or `regclass` written bare. The caller
+ * checks that the operand is a string literal. Any other use of `regclass` stays rejected by name.
+ */
+export const castTarget = (base: Codec<TypeName>): Codec<CastTypeName> =>
+  Object.freeze(
+    make<CastTypeName>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const start = yield* tokenStart(cursor);
+          const found = yield* attempt(word, cursor);
+          if (found?.value === regclassName && start.source[start.offset] !== '"') {
+            const next = yield* tokenStart(found.next);
+            if (!/[.([]/.test(next.source.slice(next.offset, next.offset + 1))) {
+              return read<CastTypeName>({ name: regclassName }, found.next, [
+                { children: [], end: found.next.offset, kind: "TypeName", start: cursor.offset },
+              ]);
+            }
+          }
+          return yield* base.decode(cursor);
+        }),
+      encode: (value) =>
+        value?.name === regclassName ? Effect.succeed("regclass") : base.encode(value as TypeName),
+    }),
   );

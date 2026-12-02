@@ -18,6 +18,7 @@ import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { integerOf as bigint, canonicalSequenceValues, integerLimits } from "../model/sequences.ts";
 import { tableStatements } from "../model/tables.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
@@ -396,63 +397,25 @@ export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): 
 // ---------------------------------------------------------------------------
 // Canonical model (ADR 0004 Decision 5, "Live introspection", item 1).
 
-const integerLimits: Readonly<Record<string, readonly [bigint, bigint]>> = {
-  bigint: [-(2n ** 63n), 2n ** 63n - 1n],
-  integer: [-(2n ** 31n), 2n ** 31n - 1n],
-  smallint: [-(2n ** 15n), 2n ** 15n - 1n],
-};
-
-const bigint = (value: SchemaValue | undefined): bigint | undefined => {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  try {
-    return BigInt(value);
-  } catch {
-    return undefined;
-  }
-};
-
 /**
  * The identity properties without its name and without the sequence values that equal the
  * defaults for the column type: increment 1, cache 1, minimum 1 and maximum the type's largest
  * value when ascending, minimum the type's smallest value and maximum -1 when descending, and
  * start at the minimum (ascending) or maximum (descending).
  */
-const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaValue): Properties => {
-  const result: Properties = pick(properties, [
-    "generation",
-    "start",
-    "increment",
-    "minValue",
-    "maxValue",
-    "cache",
-    "cycle",
-  ]);
-  const limits = isRecord(dataType) ? integerLimits[String(dataType["name"])] : undefined;
-  const increment = properties["increment"] === undefined ? 1n : bigint(properties["increment"]);
-  if (limits === undefined || increment === undefined || increment === 0n) {
-    return result;
-  }
-  const ascending = increment > 0n;
-  const minDefault = ascending ? 1n : limits[0];
-  const maxDefault = ascending ? limits[1] : -1n;
-  const min = bigint(properties["minValue"]) ?? minDefault;
-  const max = bigint(properties["maxValue"]) ?? maxDefault;
-  const defaults: Readonly<Record<string, bigint>> = {
-    cache: 1n,
-    increment: 1n,
-    maxValue: maxDefault,
-    minValue: minDefault,
-    start: ascending ? min : max,
-  };
-  for (const [key, value] of Object.entries(defaults)) {
-    if (bigint(result[key]) === value) {
-      delete result[key];
-    }
-  }
-  return result;
-};
+const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaValue): Properties =>
+  canonicalSequenceValues(
+    pick(properties, [
+      "generation",
+      "start",
+      "increment",
+      "minValue",
+      "maxValue",
+      "cache",
+      "cycle",
+    ]),
+    isRecord(dataType) ? String(dataType["name"]) : "",
+  );
 
 /** The resolved sequence of an identity column: every option, with the type's defaults applied. */
 export interface IdentitySequence {

@@ -328,3 +328,16 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Refusals: SQLite, MySQL, MariaDB and DuckDB refuse sequences by name in `fromDatabaseSchema` and in lowering (`UnsupportedSequence`). PostgreSQL does the same until PGA-03-5-a (model) and PGA-03-7 (lowering).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-03-5-a — CREATE SEQUENCE and nextval defaults
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 2 without `ALTER SEQUENCE`, and Decision 4. Maintainer notes are in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 9b).
+
+- `CREATE SEQUENCE` parses, formats as a fixed point and maps to `DatabaseSequence`. Its parameters equal identity parameters through one shared normalization (`canonicalSequenceValues`).
+- `nextval('s')`, `'s'::regclass` and `CAST('s' AS regclass)` give one `NextValue` default. `regclass` is accepted only as the cast of a string literal.
+- Breaking: an undeclared sequence in `nextval`, and `currval`, `lastval` and `setval`, become diagnostics (README and `DEVELOPMENT.md` of the package).
+- `fromDatabaseSchema` writes unowned sequences and `nextval` defaults. An owned sequence is refused by name until `ALTER SEQUENCE … OWNED BY` (PGA-03-6), which is also where `DuplicateSequenceOwner` becomes reachable: a `CREATE SEQUENCE` has one `OWNED BY` and PostgreSQL allows several sequences on one column.
+- Valid fixtures with sequences are excluded from the native migration tests until PGA-03-7 lowers sequences. The catalog snapshot compares sequences and their owners; a native test checks that the P6 `nextval` spellings give equal catalogs.
+- Native probes: the new fixtures were accepted or rejected by PostgreSQL 18.7 as classified (valid, `rejected/invalid`, `rejected/out-of-scope`).
+
+Corpus acceptance stays 1 of 15 (6.7%); `pnpm corpus:postgresql` refreshed [the report](postgresql-corpus-report.md). `CREATE SEQUENCE` is no longer a blocking form of the DDL corpus and `regclass` no longer blocks any pg_dump schema; `ALTER SEQUENCE … OWNED BY` (PGA-03-6) and `serial` (PGA-03-5-b) still do.

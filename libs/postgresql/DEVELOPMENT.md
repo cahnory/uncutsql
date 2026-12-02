@@ -85,6 +85,24 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+- [x] 9b. CREATE SEQUENCE and nextval defaults (PGA-03-5-a, ADR 0022 Decisions 2 and 4):
+      `codecs/create-sequence.ts` keeps the written options, their order and `IF NOT EXISTS` (the
+      identity option codec of `clauses.ts` plus `AS` and `OWNED BY`). `regclass` is a cast target
+      only (`castTarget` in `type-name.ts`), checked against a string-literal operand in the cast
+      member; every other use stays rejected. `model/sequences.ts` builds `definition` (`dataType` always,
+      defaults omitted, shared with identity columns through `canonicalSequenceValues`, which
+      `migration/canonical.ts` also uses), the regclass name rules and the `NextValue` default
+      `{ _tag: "NextValue", sequence: { schema, name } }`, which `defaultSyntax` writes back as
+      `nextval('name'::regclass)`. `toDatabaseSchema` shares one relation name space across tables,
+      views, indexes and sequences. Diagnostics: `InvalidSequenceOptions`, `UndeclaredSequence`,
+      `NotASequence`, `UnboundSequenceReference` (also for a literal that is not a name),
+      `UnsupportedSequenceFunction`, `SequenceOwnerNotTable`, `SequenceOwnerSchema`, and the existing
+      `UndeclaredTable`, `UndeclaredColumn`, `NameTooLong`, `RelationNameCollision`,
+      `IgnoredIfNotExists`. `DuplicateSequenceOwner` cannot occur before `ALTER SEQUENCE … OWNED BY`
+      (PGA-03-6) and is added there. `fromDatabaseSchema` writes unowned sequences before the
+      tables, with `AS` and every non-default option; an owned sequence is refused by name until
+      PGA-03-6. Valid fixtures with sequences are left out of the native migration tests until
+      PGA-03-7 lowers sequences; `tests/native/catalog.ts` compares them in `sequences`.
 - [x] 9a. Index access methods (PGA-08-3, ADR 0020 Decisions 1, 2 and 5): `USING method` between
       the table and the terms. `CreateIndex.method` holds the folded name exactly when `USING` was
       written, so `USING btree` formats back. Only the six built-in methods (`indexMethods` in
@@ -305,6 +323,11 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-03-5-a (ADR 0022 Decision 4) turns two accepted forms into diagnostics. `DEFAULT nextval('s')`
+  without an earlier `CREATE SEQUENCE s` gives `UndeclaredSequence`. `currval`, `lastval` and `setval`
+  in any schema expression, and `nextval` outside a whole column default, give
+  `UnsupportedSequenceFunction`. A `nextval('s')` default is now the model value `NextValue`, not
+  the call expression. Both are in the README too.
 - PGA-08-10 adds the leading keywords `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW`
   (ADR 0020 Decision 6). An older driver refuses scripts that contain them, so the dialect and
   the driver move together. `REFRESH MATERIALIZED VIEW` is not accepted. Plans also gain the

@@ -285,6 +285,53 @@ native("ALTER TABLE ONLY and ALTER TABLE give equal catalogs on a plain table", 
   assert.notDeepEqual(await snapshot(table), plain);
 });
 
+native("catalog snapshots compare sequences and their owners", async () => {
+  const table = "CREATE TABLE t (id integer);";
+  const base = `${table} CREATE SEQUENCE s AS integer INCREMENT 2 MINVALUE 3 MAXVALUE 99 START 5 CACHE 4 CYCLE OWNED BY t.id`;
+  const reference = await snapshot(base);
+  assert.equal(reference.sequences.length, 1);
+  for (const [from, to] of [
+    ["AS integer", "AS smallint"],
+    ["INCREMENT 2", "INCREMENT 3"],
+    ["MINVALUE 3", "MINVALUE 4"],
+    ["MAXVALUE 99", "MAXVALUE 98"],
+    ["START 5", "START 6"],
+    ["CACHE 4", "CACHE 5"],
+    [" CYCLE", ""],
+    [" OWNED BY t.id", ""],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+// ADR 0022 Decision 4 (P6): every spelling of a nextval default stores the same catalog value.
+native("every nextval spelling gives equal catalogs", async () => {
+  const create = (argument: string) =>
+    `CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval(${argument}))`;
+  const spellings = [
+    "'s'",
+    "'S'",
+    "'public.s'",
+    "'s'::regclass",
+    "CAST('s' AS regclass)",
+    "'\"s\"'",
+  ];
+  const reference = await snapshot(create("'s'::regclass"));
+  assert.deepEqual(
+    reference.columns.map((column) => (column as { default?: string }).default),
+    ["nextval('s'::regclass)"],
+  );
+  for (const spelling of spellings) {
+    assert.deepEqual(await snapshot(create(spelling)), reference, spelling);
+  }
+  assert.notDeepEqual(
+    await snapshot(
+      `CREATE SEQUENCE s; CREATE SEQUENCE u; CREATE TABLE t (a bigint DEFAULT nextval('u'))`,
+    ),
+    reference,
+  );
+});
+
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
     const original = source(file);
@@ -704,8 +751,11 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
+// Migrations do not lower sequences until PGA-03-7: fixtures that declare one are left out.
 migrationTests(
   native,
   server,
-  valid.map((file) => ({ file, text: source(file) })),
+  valid
+    .filter((file) => !/CREATE SEQUENCE/i.test(source(file)))
+    .map((file) => ({ file, text: source(file) })),
 );

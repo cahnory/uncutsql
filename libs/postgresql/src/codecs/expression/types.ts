@@ -1,5 +1,5 @@
 import type { Query } from "../query/types.ts";
-import type { TypeName } from "../type-name.ts";
+import type { CastTypeName, TypeName } from "../type-name.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
 
 /**
@@ -97,7 +97,7 @@ export interface CastExpression {
   readonly _tag: "CastExpression";
   readonly expression: Expression;
   readonly syntax: "::" | "CAST";
-  readonly type: TypeName;
+  readonly type: CastTypeName;
 }
 
 /** Unary `+` or `-`. */
