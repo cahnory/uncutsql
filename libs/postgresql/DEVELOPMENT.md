@@ -381,6 +381,27 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       Decisions 2 and 6): see [Language service](#language-service). A foreign key to an external
       table resolves against its declared keys; externals are not in `relations`. A call to an
       external function is schema-qualified, so a default that calls one is not usable.
+- [x] 18. Trigger syntax (PGA-07-3, ADR 0027 Decision 1): `createTrigger` reads
+      `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name {BEFORE | AFTER | INSTEAD OF} event [OR event …]
+    ON [schema.]relation [deferral] [REFERENCING item [item]] [FOR [EACH] {ROW | STATEMENT}]
+    [WHEN (condition)] EXECUTE {FUNCTION | PROCEDURE} [schema.]f ([argument, …])` into `CreateTrigger`.
+      Events are `INSERT`, `UPDATE [OF column, …]`, `DELETE` and `TRUNCATE`; items are
+      `{OLD | NEW} TABLE [AS] name`; deferral (constraint triggers only) is `[NOT] DEFERRABLE` then
+      `INITIALLY {IMMEDIATE | DEFERRED}`, each optional. An argument is a string, an unsigned integer or
+      decimal, or a name or key word (bare ones fold; `quoted` keeps the quoting). `WHEN` is a full
+      expression without subqueries. The AST keeps the written form, so formatting is a fixed point.
+      Parse errors with PostgreSQL's reason (`InvalidTrigger: …`): repeated events or `UPDATE OF`
+      columns, `OLD ROW`/`NEW ROW`, a transition table named twice, a constraint trigger that is not
+      `AFTER` and `FOR [EACH] ROW`, has `REFERENCING` or `OR REPLACE`, deferral on a plain trigger,
+      and negative arguments. Rejected by name ("… is/are not supported yet"): `DROP TRIGGER`,
+      `ALTER TRIGGER … RENAME TO | [NO] DEPENDS ON EXTENSION`,
+      `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER`, `CONSTRAINT TRIGGER … FROM`,
+      whole-row `OLD`, `NEW`, `OLD.*` and `NEW.*` in `WHEN` (the expression grammar has no whole-row
+      reference), `INITIALLY` written before `[NOT] DEFERRABLE`, and exponent arguments.
+      `CREATE EVENT TRIGGER` keeps its rejection. The model checks of ADR 0027 Decision 2 are not
+      made: `toDatabaseSchema` refuses every trigger (`UnsupportedTrigger`) until PGA-07-4, and the
+      language service reports nothing for one until PGA-07-5. Tests: `tests/create-trigger.test.ts`,
+      `rejected/out-of-scope/trigger-*.sql`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -720,6 +741,11 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-07-3 (ADR 0027 Decision 1): `Statement` gains `CreateTrigger` and
+  `PostgresqlStatementMembers` gains `TRIGGER`. Changed messages: the expected-statement list adds
+  `TRIGGER`; `DROP TRIGGER` and `ALTER TRIGGER` are rejected by name; `ALTER TABLE … ENABLE | DISABLE
+  … TRIGGER` reads "is not supported yet"; a `CREATE TRIGGER` fails in `toDatabaseSchema`
+  (`UnsupportedTrigger`) instead of in the parser.
 - PGA-05-8 (ADR 0026 Decision 5): scripts may contain the three extension statements above.
   `MigrationOperation` gains `CreateExtension`, `UpdateExtension` and `DropExtension`.
   `MigrationDiagnosticCode` replaces `UnsupportedExtension` with `UnsupportedExtensionChange`

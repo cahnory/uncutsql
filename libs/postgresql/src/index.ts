@@ -9,6 +9,7 @@ export {
   createSchema,
   createSequence,
   createTable,
+  createTrigger,
   createView,
   declareExternalExtension,
   declareExternalFunction,
@@ -116,6 +117,14 @@ export type {
   SequenceOwnedBy,
   SequenceOwnerName,
 } from "./codecs/create-sequence.ts";
+export type {
+  CreateTrigger,
+  TriggerArgument,
+  TriggerEvent,
+  TriggerLevel,
+  TriggerTiming,
+  TriggerTransition,
+} from "./codecs/create-trigger.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
   DeclareExternalExtension,

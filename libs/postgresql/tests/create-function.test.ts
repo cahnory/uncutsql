@@ -304,7 +304,10 @@ test("excluded forms are rejected by name as not supported yet", () => {
 });
 
 test("the statement alternatives list FUNCTION", () => {
-  assert.match(failure("CREATE FOO x"), /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE or VIEW/);
+  assert.match(
+    failure("CREATE FOO x"),
+    /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER or VIEW/,
+  );
 });
 
 test("toDatabaseSchema needs the schema of a function to be declared", () => {

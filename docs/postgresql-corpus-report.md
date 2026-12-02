@@ -23,7 +23,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 3    | `DO`                                         | 4       | 115         |
 | 4    | `CREATE TYPE … AS ENUM`                      | 4       | 74          |
 | 5    | `UPDATE`                                     | 4       | 65          |
-| 6    | `CREATE TRIGGER`                             | 4       | 47          |
+| 6    | `model: UnsupportedTrigger`                  | 4       | 47          |
 | 7    | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
 | 8    | `quoted type names`                          | 3       | 49          |
 | 9    | `DROP INDEX`                                 | 3       | 31          |
@@ -66,7 +66,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `COMMENT ON`                                  | 5       | 64          |
 | 2    | `model: UndeclaredTable`                      | 3       | 194         |
-| 3    | `CREATE TRIGGER`                              | 2       | 31          |
+| 3    | `model: UnsupportedTrigger`                   | 2       | 31          |
 | 4    | `schema-qualified names`                      | 2       | 15          |
 | 5    | `CREATE TABLE`                                | 2       | 3           |
 | 6    | `INSERT`                                      | 2       | 2           |
@@ -102,7 +102,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `model: UndeclaredTable`                      | 7       | 510         |
-| 2    | `CREATE TRIGGER`                              | 6       | 78          |
+| 2    | `model: UnsupportedTrigger`                   | 6       | 78          |
 | 3    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
 | 4    | `CREATE TYPE … AS ENUM`                       | 5       | 75          |
 | 5    | `COMMENT ON`                                  | 5       | 64          |
@@ -187,16 +187,16 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- |
-| atuin-server        | ddl     | application | MIT          | 14          | 35         | 19       | no       | valid on 18.7                                                                                      |
+| atuin-server        | ddl     | application | MIT          | 14          | 35         | 17       | no       | valid on 18.7                                                                                      |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 54       | no       | valid on 18.7                                                                                      |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 115      | no       | valid on 18.7                                                                                      |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 17       | no       | valid on 18.7                                                                                      |
-| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 209      | no       | valid on 18.7                                                                                      |
-| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 303      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
-| hatchet             | ddl     | application | MIT          | 15          | 637        | 208      | no       | valid on 18.7                                                                                      |
-| hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 55       | no       | valid on 18.7                                                                                      |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 194      | no       | valid on 18.7                                                                                      |
+| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 286      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist |
+| hatchet             | ddl     | application | MIT          | 15          | 637        | 182      | no       | valid on 18.7                                                                                      |
+| hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 53       | no       | valid on 18.7                                                                                      |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 200      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 184      | no       | unverified on 18.7: extension "vector" not available on the server                                 |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 41       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 1        | no       | valid on 18.7                                                                                      |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      |

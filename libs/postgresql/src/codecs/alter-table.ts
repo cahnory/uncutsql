@@ -129,6 +129,16 @@ const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never,
     if (action === "OWNER" && second === "TO") {
       return yield* rejectAt(state.cursor, unsupported("ALTER TABLE … OWNER TO"));
     }
+    if (action === "ENABLE" || action === "DISABLE") {
+      const [, next, third] = yield* tokensAt(state.cursor, 3);
+      const firing = next === "REPLICA" || next === "ALWAYS" ? `${next} ` : "";
+      if ((firing === "" ? next : third) === "TRIGGER") {
+        return yield* rejectAt(
+          state.cursor,
+          `supported syntax (ALTER TABLE … ${action} ${firing}TRIGGER is not supported yet)`,
+        );
+      }
+    }
     if (action === "ADD") {
       const probe = reader(state.cursor);
       yield* take(probe, words.add);

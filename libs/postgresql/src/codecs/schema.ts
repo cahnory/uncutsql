@@ -15,6 +15,8 @@ import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
+import { rejectAlterTrigger } from "./create-trigger.ts";
+import type { CreateTrigger } from "./create-trigger.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type {
@@ -33,6 +35,7 @@ export type Statement =
   | CreateSchema
   | CreateSequence
   | CreateTable
+  | CreateTrigger
   | CreateView
   | DeclareExternalExtension
   | DeclareExternalFunction
@@ -66,6 +69,7 @@ export interface PostgresqlStatementMembers {
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
   readonly TABLE: StatementMember<CreateTable>;
+  readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -79,6 +83,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTrigger: Codec<CreateTrigger>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
@@ -120,6 +125,11 @@ export const postgresqlStatementMembers = (codecs: {
     // Rejected by the CREATE TABLE codec with a message naming them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true },
+  },
+  TRIGGER: {
+    codec: codecs.createTrigger,
+    modifiers: ["constraint", "or", "replace"],
+    tags: { CreateTrigger: true },
   },
   VIEW: {
     codec: codecs.createView,
@@ -240,6 +250,9 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "alter" && alterKeys.length > 0) {
           const after = (yield* trivia.decode(create.next)).next;
           const found = word(after);
+          if (found?.word === "trigger") {
+            return yield* rejectAlterTrigger(after);
+          }
           const key = found?.word.toUpperCase();
           const member =
             key === undefined || !Object.hasOwn(record, `${alterPrefix}${key}`)
@@ -252,6 +265,18 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         if (create?.word === "declare" && declareKeys.length > 0) {
           return yield* declaration(start, create.next);
+        }
+        if (
+          create?.word === "drop" &&
+          word((yield* trivia.decode(create.next)).next)?.word === "trigger"
+        ) {
+          return yield* Effect.fail(
+            parseError(
+              start,
+              "supported syntax (DROP TRIGGER is not supported yet: a schema file declares the end state; remove the CREATE TRIGGER instead)",
+              true,
+            ),
+          );
         }
         if (create?.word !== "create") {
           return yield* Effect.fail(

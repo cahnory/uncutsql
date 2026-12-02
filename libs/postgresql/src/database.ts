@@ -1027,6 +1027,7 @@ export const toDatabaseSchema = (
     const statementIdentity = (statement: Statement): TableIdentity => {
       switch (statement._tag) {
         case "AlterTable":
+        case "CreateTrigger":
           return relationIdentity(statement.schema, statement.table);
         case "CreateIndex":
           return relationIdentity(
@@ -1074,6 +1075,13 @@ export const toDatabaseSchema = (
           break;
         case "CreateIndex":
           createIndex(statement);
+          break;
+        case "CreateTrigger":
+          report(
+            statementIdentity(statement),
+            "UnsupportedTrigger",
+            `Trigger ${statement.name} on ${statementIdentity(statement).schema}.${statement.table} is not supported yet: triggers are parsed but have no model; remove the CREATE TRIGGER`,
+          );
           break;
         case "CreateView":
           createView(statement);

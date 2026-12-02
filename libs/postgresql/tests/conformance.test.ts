@@ -375,6 +375,17 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createTrigger: {
+    accepted: [
+      "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()",
+      "create or replace trigger t after update of b, a or delete on s.a when (OLD.a <> NEW.a) execute procedure s.f('x', 1, null)",
+    ],
+    rejected: [
+      "CREATE TRIGGER t BEFORE INSERT ON a",
+      "CREATE TRIGGER t BEFORE INSERT OR INSERT ON a EXECUTE FUNCTION f()",
+      "CREATE TABLE t ()",
+    ],
+  },
   createView: {
     accepted: [
       "CREATE VIEW v AS SELECT 1",
@@ -567,6 +578,10 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
+  },
+  "statements.TRIGGER.codec": {
+    accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
+    rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],

@@ -32,6 +32,8 @@ import type {
   CreateTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
+import { createTriggerRule } from "./codecs/create-trigger.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
@@ -92,6 +94,8 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
+  readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
@@ -191,6 +195,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     predicate: withoutSubqueries(expression, "index predicates"),
   });
+  const createTrigger = createTriggerRule({
+    names,
+    whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
+  });
   const createView = createViewRule({ names, query });
   const alterTable = alterTableRule({
     names,
@@ -212,6 +220,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSchema,
       createSequence,
       createTable,
+      createTrigger,
       createView,
       declareExternalExtension,
       declareExternalFunction,
@@ -231,6 +240,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createSequence,
     createTable,
+    createTrigger,
     createView,
     declareExternalExtension,
     declareExternalFunction,
@@ -295,6 +305,9 @@ export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+
+/** `CREATE TRIGGER` of the default grammar. */
+export const createTrigger: Codec<CreateTrigger> = grammar.createTrigger;
 
 /** `CREATE VIEW` of the default grammar. */
 export const createView: Codec<CreateView> = grammar.createView;

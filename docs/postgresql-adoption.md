@@ -822,3 +822,14 @@ Core part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 2; the contrac
 - A trigger that follows a renamed table takes the key from a same-named trigger on a dropped view that had the new name; the latter is `TriggerRemoved`.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-3 — Trigger syntax
+
+Syntax part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 1; the accepted forms and rejections are in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (item 18). `toDatabaseSchema` refuses every trigger (`UnsupportedTrigger`) until PGA-07-4.
+
+- Confirmed hypothesis: the expression grammar has no whole-row reference. `OLD.*` and `NEW.*` do not parse as expressions, and bare `OLD` and `NEW` parse as column references; both are rejected by name.
+- Two forms outside Decision 1's accepted subset are also rejected by name: `INITIALLY` written before `[NOT] DEFERRABLE`, and an argument with an exponent. Neither was probed on PostgreSQL.
+- PostgreSQL 18.7 accepts the six `rejected/out-of-scope/trigger-*.sql` fixtures (native acceptance oracle).
+- [Corpus report](postgresql-corpus-report.md): the `CREATE TRIGGER` parse form became `model: UnsupportedTrigger`, with the same schema and occurrence counts (4 schemas and 47 occurrences in ddl, 2 and 31 in pg_dump).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -201,7 +201,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE TYPE x"),
-    /INDEX, SCHEMA, SEQUENCE, TABLE or VIEW \(other statements are not supported\)/,
+    /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

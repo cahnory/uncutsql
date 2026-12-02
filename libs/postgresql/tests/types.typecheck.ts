@@ -29,6 +29,7 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTrigger,
   CreateView,
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -89,6 +90,7 @@ assertType<
     | CreateSchema
     | CreateSequence
     | CreateTable
+    | CreateTrigger
     | CreateView
     | DeclareExternalExtension
     | DeclareExternalFunction
