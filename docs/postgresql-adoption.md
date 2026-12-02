@@ -493,3 +493,15 @@ Corpus acceptance stays 1 of 15 (6.7%). Two schemas now report `model: Undeclare
 - Native tests: pair cases `function-replace` (P16: index and stored values rebuilt after a body change on 200 rows, cost-only change, added and removed functions) and `function-recreate` (P9: `bigint` result, view, index, `CHECK`, default, `NOT NULL` stored generated column, an argument-default caller and a removed column). Each applies in one transaction, and its down migration restores the catalog. Eleven P7 and P14 cases each show that the lowering choice applies, and that each drop and create fails as `CREATE OR REPLACE`. An `sql` body reads a table that the same migration creates later (P10). The valid fixtures with functions now migrate both ways.
 
 There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-7 — Function introspection and drift
+
+[ADR 0023](adr/0023-postgresql-functions.md) Decision 7. Maintainer notes, refusal messages and the breaking change: [`libs/postgresql-driver/DEVELOPMENT.md`](../libs/postgresql-driver/DEVELOPMENT.md#functions-adr-0023-decision-7).
+
+- Introspection models `sql` and `plpgsql` functions, refuses the other forms and extension-owned functions by name, and the catalog fingerprint gains a `functions` entry. Applied history accepts rows without that entry, so they report drift in `functions`.
+- Beyond the ADR list, `SUPPORT`, `TRANSFORM` and argument defaults reading a sequence are refused, so that none is silently dropped.
+- Native tests (PostgreSQL 18.7): every accepted option and body quoting, overloads and every column type introspect to the canonical `toDatabaseSchema` model; all valid fixtures match; body-only, volatility and `search_path` changes give `FunctionChanged`, additions and removals `FunctionAdded` and `FunctionRemoved`, each with a different fingerprint; an argument default value changes the fingerprint only. `pgcrypto` and `citext` are available on the embedded server and refused.
+- A body change on an applied database is reported by the structural check (`Database schema differs (applied)`), before the fingerprint.
+- Open limit: `COST` and `ROWS` are `real` in the catalog, so a value with more digits than `real` keeps (`123456789`) does not round-trip. The dialect's canonical model would have to round it.
+
+There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).

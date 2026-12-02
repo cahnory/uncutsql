@@ -128,6 +128,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 - [ ] Support `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with dollar quoting, arguments, return types, volatility, `SECURITY DEFINER` and `SET search_path`.
   - PGA-06-1: [ADR 0023](../adr/0023-postgresql-functions.md) decides the core `functions` kind keyed by signature, verbatim bodies, call resolution with `UndeclaredFunction` (breaking) and in-place or drop-and-create migrations that rebuild dependents, sliced into PGA-06-2 to PGA-06-8; [record](../postgresql-adoption.md#pga-06-1--functions-model-adr).
+  - PGA-06-7: the driver introspects functions, refuses unsupported and extension-owned ones by name and detects drift through a `functions` fingerprint entry (breaking); no coverage change; [record](../postgresql-adoption.md#pga-06-7--function-introspection-and-drift).
 - [x] Identify a function by name and argument types, to support overloading.
   - PGA-06-2: core `functions` kind keyed by signature, with diff, procedures and a named `UnsupportedFunction` refusal in every dialect; [record](../postgresql-adoption.md#pga-06-2--core-functions).
   - PGA-06-3: dollar-quoted function bodies and `CREATE [OR REPLACE] FUNCTION` syntax without model mapping; [record](../postgresql-adoption.md#pga-06-3--dollar-quotes-and-create-function-syntax).

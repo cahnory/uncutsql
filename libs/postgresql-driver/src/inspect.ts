@@ -3,9 +3,11 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Effect } from "effect";
 
+import { functionKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
@@ -99,11 +101,30 @@ const queries = {
     LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
     WHERE con.contype <> 'n' AND ${userNamespace("n")} AND ${notHistory("n", "c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
+  // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
+  // argument is IN.
   functions: `
-    SELECT n.nspname AS schema, p.proname AS name, p.prokind AS kind
-    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    SELECT n.nspname AS schema, p.proname AS name, p.prokind::text AS kind, l.lanname AS language,
+      p.provolatile::text AS volatility, p.proisstrict AS strict, p.prosecdef AS "securityDefiner",
+      p.proleakproof AS leakproof, p.proparallel::text AS parallel, p.procost::text AS cost,
+      p.prorows::text AS rows, p.proretset AS "returnsSet",
+      format_type(p.prorettype, NULL) AS result,
+      ARRAY(SELECT format_type(u.type, NULL)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i)
+        ORDER BY u.i) AS "allTypes",
+      p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
+      pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
+      p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
+      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform,
+      (SELECT e.extname FROM pg_depend dep JOIN pg_extension e ON e.oid = dep.refobjid
+        WHERE dep.classid = 'pg_proc'::regclass AND dep.objid = p.oid
+          AND dep.refclassid = 'pg_extension'::regclass AND dep.deptype = 'e') AS extension
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_language l ON l.oid = p.prolang
     WHERE ${userNamespace("n")}
-    ORDER BY n.nspname, p.proname`,
+    ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
@@ -628,13 +649,224 @@ const relationKinds: Readonly<Record<string, string>> = {
   t: "TOAST table",
 };
 
+// ---------------------------------------------------------------------------
+// Functions (ADR 0023 Decision 7).
+
 const functionKinds: Readonly<Record<string, string>> = {
   a: "aggregate",
   p: "procedure",
   w: "window function",
 };
 
-const refuseUnsupported = (rows: Rows): void => {
+const polymorphicTypes: ReadonlySet<string> = new Set([
+  "anyarray",
+  "anycompatible",
+  "anycompatiblearray",
+  "anycompatiblemultirange",
+  "anycompatiblenonarray",
+  "anycompatiblerange",
+  "anyelement",
+  "anyenum",
+  "anymultirange",
+  "anynonarray",
+  "anyrange",
+]);
+
+/** The result types outside the column type list that the subset writes. */
+const specialResults: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
+
+/** A `real` as PostgreSQL writes it (`100`, `0.5`, `1e+06`) in the model's plain decimal form. */
+const plainDecimal = (value: string): string => {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(value);
+  if (match === null || match[3] === undefined) {
+    return value;
+  }
+  const digits = `${match[1]}${match[2] ?? ""}`;
+  const point = match[1]!.length + Number(match[3]);
+  if (point <= 0) {
+    return `0.${"0".repeat(-point)}${digits}`;
+  }
+  return point >= digits.length
+    ? digits + "0".repeat(point - digits.length)
+    : `${digits.slice(0, point)}.${digits.slice(point)}`;
+};
+
+const searchPathItem = /\s*(?:"((?:[^"]|"")*)"|([^",\s]+))\s*(,|$)/y;
+
+/**
+ * The schema names of a stored `search_path` value, read as PostgreSQL splits identifier lists
+ * (quoted names verbatim, others folded to lower case), or `undefined` when it is empty or not
+ * such a list.
+ */
+const searchPath = (value: string): readonly string[] | undefined => {
+  const names: string[] = [];
+  searchPathItem.lastIndex = 0;
+  for (;;) {
+    const match = searchPathItem.exec(value);
+    if (match === null) {
+      return undefined;
+    }
+    names.push(
+      match[1] === undefined
+        ? match[2]!.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+        : match[1].replaceAll('""', '"'),
+    );
+    if (match[3] === "") {
+      return names;
+    }
+  }
+};
+
+/** Extension-owned functions are refused together, naming the first function of each extension. */
+const refuseExtensionFunctions = (rows: readonly Row[]): void => {
+  const first = new Map<string, string>();
+  for (const row of rows) {
+    const extension = row["extension"];
+    if (extension !== null && !first.has(text(extension))) {
+      first.set(
+        text(extension),
+        `function ${text(row["schema"])}.${text(row["name"])} owned by extension ${text(extension)}`,
+      );
+    }
+  }
+  if (first.size > 0) {
+    // The first entry's "function" is the kind of the refusal.
+    unsupported("function", [...first.values()].join("; ").slice("function ".length));
+  }
+};
+
+/** The model of a live function in the shape of `canonicalDatabaseSchema`, or its refusal. */
+const functionModel = (row: Row): DatabaseFunction => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const label = `${schema}.${name}`;
+  const refuse = (suffix: string) => unsupported("function", `${label} ${suffix}`);
+  const kind = functionKinds[text(row["kind"])];
+  if (kind !== undefined) {
+    unsupported(kind, label);
+  }
+  const language = text(row["language"]);
+  if (language !== "sql" && language !== "plpgsql") {
+    refuse(`in language ${language}`);
+  }
+  if (row["sqlBody"] === true) {
+    refuse("with SQL-standard body");
+  }
+  if (row["leakproof"] === true) {
+    unsupported("leakproof function", label);
+  }
+  if (row["support"] === true) {
+    refuse("with a SUPPORT function");
+  }
+  if (row["transform"] === true) {
+    refuse("with TRANSFORM");
+  }
+  const allTypes = strings(row["allTypes"]);
+  const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
+  const names = strings(row["names"]);
+  const result = text(row["result"]);
+  if (modes.includes("v")) {
+    refuse("with a VARIADIC argument");
+  }
+  if (result === "event_trigger") {
+    unsupported("event_trigger function", label);
+  }
+  const polymorphic = [...allTypes, result].find((type) => polymorphicTypes.has(type));
+  if (polymorphic !== undefined) {
+    refuse(`with polymorphic type ${polymorphic}`);
+  }
+  // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
+  const typeValue = (formatted: string, role: "argument" | "result"): SchemaValue => {
+    const type = parseFormatType(formatted, 0);
+    if (type === undefined) {
+      refuse(`with ${role} type ${formatted}`);
+    }
+    return type as unknown as SchemaValue;
+  };
+  const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
+  const inputs = modes.filter(isInput).length;
+  const firstDefault = inputs - Number(row["defaultCount"]);
+  const args: SchemaValue[] = [];
+  const signature: SchemaValue[] = [];
+  const columns: SchemaValue[] = [];
+  let input = 0;
+  allTypes.forEach((formatted, at) => {
+    const mode = modes[at];
+    const argumentName = names[at] ?? "";
+    if (mode === "t") {
+      columns.push({ name: argumentName, type: typeValue(formatted, "result") });
+      return;
+    }
+    const type = typeValue(formatted, "argument");
+    const defaulted = isInput(mode) && input >= firstDefault;
+    if (isInput(mode)) {
+      input += 1;
+      signature.push(type);
+    }
+    args.push({
+      type,
+      ...(mode === "o" ? { mode: "out" } : mode === "b" ? { mode: "inout" } : {}),
+      ...(argumentName === "" ? {} : { name: argumentName }),
+      ...(defaulted ? { default: true } : {}),
+    });
+  });
+  // As for column defaults: no model default reads a sequence other than a whole column default.
+  if (row["defaultText"] !== null && sequenceFunction.test(text(row["defaultText"]))) {
+    refuse("with an argument default reading a sequence");
+  }
+  const setOf = row["returnsSet"] === true;
+  const outputs = modes.filter((mode) => mode !== "i").length;
+  const returns: SchemaValue = modes.includes("t")
+    ? { table: columns }
+    : {
+        type:
+          specialResults.has(result) && (result !== "record" || outputs > 1)
+            ? { name: result }
+            : typeValue(result, "result"),
+        ...(setOf ? { setOf: true } : {}),
+      };
+  let configuration: SchemaValue | undefined;
+  for (const entry of strings(row["configuration"])) {
+    const separator = entry.indexOf("=");
+    const parameter = entry.slice(0, separator);
+    if (parameter !== "search_path") {
+      refuse(`with configuration ${parameter}`);
+    }
+    const path = searchPath(entry.slice(separator + 1));
+    if (path === undefined) {
+      refuse("with an empty or unreadable search_path");
+    }
+    configuration = { search_path: path! };
+  }
+  const volatility = row["volatility"];
+  const parallel = row["parallel"];
+  const cost = plainDecimal(text(row["cost"]));
+  const rows = plainDecimal(text(row["rows"]));
+  return {
+    // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
+    definition: {
+      arguments: args,
+      language,
+      returns,
+      ...(volatility === "i" ? { volatility: "immutable" } : {}),
+      ...(volatility === "s" ? { volatility: "stable" } : {}),
+      ...(row["strict"] === true ? { strict: true } : {}),
+      ...(row["securityDefiner"] === true ? { security: "definer" } : {}),
+      ...(parallel === "s" ? { parallel: "safe" } : {}),
+      ...(parallel === "r" ? { parallel: "restricted" } : {}),
+      ...(cost === "100" ? {} : { cost }),
+      ...(!setOf || rows === "1000" ? {} : { rows }),
+      ...(configuration === undefined ? {} : { configuration }),
+      body: text(row["body"]),
+    },
+    identity: { name, schema },
+    name,
+    signature,
+  };
+};
+
+/** Refuses the first unsupported live object, and returns the models of the functions. */
+const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
   for (const row of rows.relations) {
     const kind = text(row["kind"]);
     if (kind === "S" && row["identitySequence"] === true) {
@@ -682,14 +914,9 @@ const refuseUnsupported = (rows: Rows): void => {
   if (secured !== undefined) {
     unsupported("row-level security", secured["schema"], secured["name"]);
   }
-  const [routine] = rows.functions;
-  if (routine !== undefined) {
-    unsupported(
-      functionKinds[text(routine["kind"])] ?? "function",
-      routine["schema"],
-      routine["name"],
-    );
-  }
+  // Before types, so that a function using a user type is the object named.
+  refuseExtensionFunctions(rows.functions);
+  const functions = rows.functions.map(functionModel);
   const [type] = rows.types;
   if (type !== undefined) {
     const kind = text(type["kind"]);
@@ -699,6 +926,7 @@ const refuseUnsupported = (rows: Rows): void => {
       type["name"],
     );
   }
+  return functions;
 };
 
 // ---------------------------------------------------------------------------
@@ -760,7 +988,9 @@ const sequenceModel = (row: Row): DatabaseSequence => {
 };
 
 const buildModel = (rows: Rows): DatabaseSchema => {
-  refuseUnsupported(rows);
+  const functions = refuseUnsupported(rows).toSorted((left, right) =>
+    byCodePoint(functionKey(left), functionKey(right)),
+  );
   const sequences = rows.sequences.map(sequenceModel);
   const sequenceKeys = new Set(
     sequences.map((sequence) => sequenceKey(sequence.identity.schema, sequence.name)),
@@ -810,6 +1040,7 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       byCodePoint(left.name, right.name),
   );
   return {
+    ...(functions.length ? { functions } : {}),
     namespaces,
     ...(sequences.length ? { sequences } : {}),
     tables,
@@ -819,7 +1050,8 @@ const buildModel = (rows: Rows): DatabaseSchema => {
 
 /**
  * The canonical model of the database `session` is connected to, in the shape of
- * `canonicalDatabaseSchema` (ADR 0004 Decision 8): user namespaces, ordinary tables with their
+ * `canonicalDatabaseSchema` (ADR 0004 Decision 8): user namespaces, `sql` and `plpgsql`
+ * functions, sequences, ordinary tables with their
  * columns, physical constraints and indexes, and views, without the history table and the
  * session's temporary schema. Objects outside the model fail with "Unsupported live schema
  * object <kind> <schema.name>"; ownership, grants and comments are ignored.

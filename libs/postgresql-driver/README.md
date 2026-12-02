@@ -33,6 +33,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the
   same run stay applied.
+- **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
+  with an aggregate, a procedure, a window function, a function outside the supported subset or a
+  function owned by an extension is refused, and the error names it.
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
   advisory lock.
 - **Drift detection.** Before running anything, the driver checks that the live schema still

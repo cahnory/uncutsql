@@ -75,6 +75,31 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   change: history rows written before it lack the entry, so the first migration after upgrading
   reports `Database catalog differs from the last applied migration: sequences`.
 
+## Functions (ADR 0023 Decision 7)
+
+Introspection (`src/inspect.ts`) reads `pg_proc` in user namespaces into `DatabaseFunction`s in
+the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omitted, argument
+defaults are `true` (presence only) and the body is `prosrc` verbatim.
+
+- Refused, each as `Unsupported live schema object …`: `aggregate s.f`, `procedure s.f`,
+  `window function s.f`, `leakproof function s.f`, `event_trigger function s.f`, and
+  `function s.f` followed by `in language c` (any but `sql` and `plpgsql`),
+  `with SQL-standard body`, `with a SUPPORT function`, `with TRANSFORM`,
+  `with a VARIADIC argument`, `with polymorphic type anyarray`, `with argument type t` or
+  `with result type t` (outside the column type list; `record` needs two `OUT` or `TABLE`
+  columns), `with configuration work_mem` (any but `search_path`),
+  `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
+- Extension-owned functions (`pg_depend` `deptype 'e'`) are refused before any other function
+  check, naming the first function of each extension in one message:
+  `function public.armor owned by extension pgcrypto; function public.… owned by extension citext`.
+- `proconfig` `search_path` is split as PostgreSQL splits identifier lists.
+- Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
+  keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
+- The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
+  defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
+  history rows written before it lack the entry, so the first migration after upgrading reports
+  `Database catalog differs from the last applied migration: functions`.
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:
@@ -117,8 +142,8 @@ and the drop-guard forms), never `CONCURRENTLY`, and must not name
 generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint, execution and conformance, 79 tests) runs in
-about 14 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
+(`tests/native.test.ts`: introspection, fingerprint, execution and conformance, 172 tests) runs in
+about 27 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
 `UNCUTSQL_POSTGRES=off` skips it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external
 server; any other value, a malformed URL or an embedded server that cannot start fails the run.
 

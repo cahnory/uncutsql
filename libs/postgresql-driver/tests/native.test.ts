@@ -115,12 +115,7 @@ native("a url() target connects, passes the version check and sets up a transact
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
-// Until PGA-06-7 introspects functions, the live fixtures leave out those that declare one.
-const valid = globSync("*.sql", { cwd: fixtures })
-  .toSorted()
-  .filter(
-    (file) => !/CREATE (OR REPLACE )?FUNCTION/i.test(readFileSync(new URL(file, fixtures), "utf8")),
-  );
+const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
 
 const declared = (text: string) =>
   Effect.runSync(
@@ -217,8 +212,76 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
   [`${table} ALTER TABLE t ENABLE ROW LEVEL SECURITY`, "row-level security public.t"],
-  ["CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'", "function public.f"],
   ["CREATE PROCEDURE pr() LANGUAGE sql AS 'SELECT 1'", "procedure public.pr"],
+  ["CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer)", "aggregate public.total"],
+  [
+    `CREATE FUNCTION w() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`,
+    "window function public.w",
+  ],
+  [
+    `CREATE FUNCTION c(integer, integer) RETURNS integer LANGUAGE internal AS 'int4pl'`,
+    "function public.c in language internal",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql RETURN 1",
+    "function public.f with SQL-standard body",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+    "function public.f with SQL-standard body",
+  ],
+  [
+    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1'",
+    "leakproof function public.f",
+  ],
+  [
+    "CREATE FUNCTION f(a text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'",
+    "function public.f with a SUPPORT function",
+  ],
+  [
+    "CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with a VARIADIC argument",
+  ],
+  [
+    "CREATE FUNCTION f(a anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with polymorphic type anyelement",
+  ],
+  [
+    "CREATE FUNCTION f(a anyarray) RETURNS anyelement LANGUAGE sql AS 'SELECT $1[1]'",
+    "function public.f with polymorphic type anyarray",
+  ],
+  [
+    `${table} CREATE FUNCTION f(a t) RETURNS integer LANGUAGE sql AS 'SELECT 1'`,
+    "function public.f with argument type t",
+  ],
+  [
+    `${table} CREATE FUNCTION f() RETURNS SETOF t LANGUAGE sql AS 'SELECT * FROM t'`,
+    "function public.f with result type t",
+  ],
+  [
+    "CREATE TYPE mood AS ENUM ('ok'); CREATE FUNCTION f(a mood) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with argument type mood",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
+    "function public.f with result type inet",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS record LANGUAGE sql AS 'SELECT 1'",
+    "function public.f with result type record",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'",
+    "event_trigger function public.f",
+  ],
+  [
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public SET work_mem = '1MB' AS 'SELECT 1'",
+    "function public.f with configuration work_mem",
+  ],
+  [
+    "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
+    "function public.f with an argument default reading a sequence",
+  ],
   ["CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok')", "type app.mood"],
   ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
@@ -484,6 +547,179 @@ native("sequences: the current value is data and does not change the fingerprint
   });
   assert.deepEqual(after, before);
 });
+
+// ---------------------------------------------------------------------------
+// Functions (ADR 0023 Decision 7).
+
+const sqlFunction = (name: string, clauses: string, body = "'SELECT 1'") =>
+  `CREATE FUNCTION ${name}() RETURNS integer LANGUAGE sql ${clauses} AS ${body};`;
+
+const roundTrips: readonly (readonly [string, string])[] = [
+  [
+    "volatility, strictness, security and parallel safety",
+    [
+      sqlFunction("a", "IMMUTABLE STRICT SECURITY DEFINER PARALLEL SAFE"),
+      sqlFunction("b", "STABLE RETURNS NULL ON NULL INPUT EXTERNAL SECURITY DEFINER"),
+      sqlFunction("c", "VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE"),
+      sqlFunction("d", "PARALLEL RESTRICTED EXTERNAL SECURITY INVOKER"),
+    ].join("\n"),
+  ],
+  [
+    "cost and rows",
+    [
+      sqlFunction("a", "COST 100"),
+      sqlFunction("b", "COST 0.5"),
+      sqlFunction("c", "COST 1e6"),
+      sqlFunction("d", "COST 1234567"),
+      sqlFunction("e", "COST 0.00001"),
+      "CREATE FUNCTION f() RETURNS SETOF integer LANGUAGE sql ROWS 1000 AS 'SELECT 1';",
+      "CREATE FUNCTION g() RETURNS SETOF integer LANGUAGE sql ROWS 1 AS 'SELECT 1';",
+      "CREATE FUNCTION h() RETURNS TABLE (a integer) LANGUAGE sql ROWS 2500000 AS 'SELECT 1';",
+    ].join("\n"),
+  ],
+  [
+    "search_path",
+    `CREATE SCHEMA app;
+    ${sqlFunction("a", "SET search_path = app, public")}
+    ${sqlFunction("b", "SET search_path TO 'App', \"Mixed\", 'x y', 'a,b', 'q\"q'")}
+    ${sqlFunction("c", "SET search_path TO ''")}
+    ${sqlFunction("d", 'SET search_path = "$user", PUBLIC, pg_temp, "select"')}`,
+  ],
+  [
+    "body quoting",
+    [
+      sqlFunction("a", "", "$$\n\n  SELECT 1 -- note  \n\n$$"),
+      sqlFunction("b", "", "$$SELECT\r\n1\r\n$$"),
+      sqlFunction("c", "", "$_$SELECT length($$a$$)$_$"),
+      sqlFunction("d", "", "$Tag$SELECT length($tag$x$tag$)$Tag$"),
+      sqlFunction("e", "", "'SELECT length(''it''''s'')'"),
+      sqlFunction("f", "", "E'SELECT\\n\\t1'"),
+      sqlFunction("g", "", "$$SELECT length('é \\ ✓')$$"),
+    ].join("\n"),
+  ],
+  [
+    "arguments, results, overloads and names",
+    `CREATE SCHEMA "Ap";
+    CREATE FUNCTION f(integer) RETURNS integer LANGUAGE 'sql' AS 'SELECT $1';
+    CREATE FUNCTION f(text, b integer = 2) RETURNS integer LANGUAGE sql AS 'SELECT b';
+    CREATE FUNCTION f(a integer, b integer) RETURNS integer LANGUAGE sql AS 'SELECT a';
+    CREATE FUNCTION f() RETURNS void LANGUAGE sql AS '';
+    CREATE FUNCTION "Ap"."Mixed Name"("A b" integer DEFAULT 1, IN c text DEFAULT 'x, y')
+      RETURNS text LANGUAGE sql AS 'SELECT c';
+    CREATE FUNCTION g(INOUT a bigint, OUT b text, c integer DEFAULT 3, OUT d boolean)
+      LANGUAGE sql AS 'SELECT a, ''b'', true';
+    CREATE FUNCTION h(OUT a integer, OUT b integer) RETURNS SETOF record LANGUAGE sql
+      AS 'SELECT 1, 2';
+    CREATE FUNCTION i(INOUT integer) RETURNS integer LANGUAGE sql AS 'SELECT $1';
+    CREATE FUNCTION j() RETURNS TABLE ("Id" integer) LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION k(n integer) RETURNS TABLE (id integer, tags text[]) LANGUAGE sql
+      AS 'SELECT n, ARRAY[''a'']';
+    CREATE FUNCTION l() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';`,
+  ],
+  [
+    "every column type and arrays",
+    `CREATE FUNCTION every(a bigint, b boolean, c bytea, d character(3), e character varying(9),
+      f date, g double precision, h integer, i interval, j json, k jsonb, l numeric(10, 2),
+      m real, n smallint, o text, p timestamp, q timestamptz, r time, s timetz, t uuid,
+      u varchar(2)[], v timestamp(3) with time zone[][]) RETURNS character(4)[]
+      LANGUAGE sql AS 'SELECT NULL::character(4)[]';`,
+  ],
+];
+
+for (const [name, text] of roundTrips) {
+  native(`functions: ${name} introspect to the model of toDatabaseSchema`, async () => {
+    const { model } = await live(text);
+    assert.ok(model.functions!.length > 0);
+    assert.deepEqual(model, declared(text));
+  });
+}
+
+native("functions: drift on a body or attribute change, added and removed functions", async () => {
+  const base = `CREATE FUNCTION f(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS 'SELECT a';`;
+  const reference = await live(base);
+  const changes = (other: DatabaseSchema) =>
+    Effect.runSync(diffDatabases(reference.model, other)).changes.map((change) => change._tag);
+  assert.deepEqual(changes((await live(base)).model), []);
+  for (const [changed, tags] of [
+    [base.replace("SELECT a", "SELECT a "), ["FunctionChanged"]],
+    [base.replace("sql", "sql STABLE"), ["FunctionChanged"]],
+    [base.replace("sql", "sql SET search_path = public"), ["FunctionChanged"]],
+    [`${base} ${sqlFunction("extra", "")}`, ["FunctionAdded"]],
+    ["", ["FunctionRemoved"]],
+  ] as const) {
+    const other = await live(changed || "SELECT 1");
+    assert.deepEqual(changes(other.model), tags, changed);
+    assert.notDeepEqual(other.fingerprint.functions, reference.fingerprint.functions, changed);
+  }
+  // The model keeps only the presence of an argument default; the fingerprint its expression.
+  const other = await live(base.replace("DEFAULT 1", "DEFAULT 2"));
+  assert.deepEqual(other.model, reference.model);
+  assert.notDeepEqual(other.fingerprint.functions, reference.fingerprint.functions);
+});
+
+native("functions: the fingerprint holds qualified names and no OIDs", async () => {
+  const text = `CREATE FUNCTION seed() RETURNS integer LANGUAGE sql AS 'SELECT 7';
+    CREATE FUNCTION f(a integer DEFAULT seed()) RETURNS integer LANGUAGE sql AS 'SELECT a';`;
+  const first = await live(text);
+  const second = await server.withDatabase(async (client) => {
+    // Shifts the OIDs of the functions that follow.
+    await client.query("CREATE TABLE gap (a integer); DROP TABLE gap");
+    await client.query(text);
+    return read(client);
+  });
+  assert.deepEqual(second.fingerprint, first.fingerprint);
+  assert.equal(first.fingerprint.functions[0]!["arguments"], "a integer DEFAULT public.seed()");
+});
+
+for (const extension of ["pgcrypto", "citext"] as const) {
+  test(
+    `functions: those of extension ${extension} are refused by name`,
+    { skip: server.skip },
+    async (context) => {
+      await server.withDatabase(async (client) => {
+        const available = await client.query(
+          `SELECT 1 FROM pg_available_extensions WHERE name = '${extension}'`,
+        );
+        if (available.rowCount === 0) {
+          context.skip(`extension ${extension} is not available on this server`);
+          return;
+        }
+        await client.query(`CREATE EXTENSION ${extension}`);
+        const { message } = await Effect.runPromise(Effect.flip(inspectDatabase(client)));
+        assert.match(
+          message,
+          new RegExp(
+            `^Unsupported live schema object function public\\.\\w+ owned by extension ${extension}$`,
+          ),
+        );
+      });
+    },
+  );
+}
+
+test(
+  "functions: several extensions are named once each",
+  { skip: server.skip },
+  async (context) => {
+    await server.withDatabase(async (client) => {
+      const available = await client.query(
+        "SELECT 1 FROM pg_available_extensions WHERE name IN ('citext', 'pgcrypto')",
+      );
+      if (available.rowCount !== 2) {
+        context.skip("extensions citext and pgcrypto are not available on this server");
+        return;
+      }
+      await client.query("CREATE EXTENSION pgcrypto; CREATE EXTENSION citext");
+      const { message } = await Effect.runPromise(Effect.flip(inspectDatabase(client)));
+      assert.match(
+        message,
+        /^Unsupported live schema object function public\.\w+ owned by extension \w+; function public\.\w+ owned by extension \w+$/,
+      );
+      assert.match(message, /extension pgcrypto/);
+      assert.match(message, /extension citext/);
+    });
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Execution (ADR 0004 Decision 7, driver list): migrations generated by the dialect.
@@ -771,6 +1007,36 @@ native(
     });
   },
 );
+
+native("functions: applied, drifted on a body-only change, then rolled back", async () => {
+  const schema = "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1';";
+  const { files, models } = migrationFiles([schema, `${schema} CREATE TABLE t (a integer);`]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 2'");
+    // The body is part of the canonical model, so the structural check reports it first.
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    await client.query("CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+    // A history row written before the fingerprint had functions.
+    await client.query(`UPDATE public."__uncutsql_migrations"
+      SET catalog_json = (catalog_json::jsonb - 'functions')::text`);
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "Database catalog differs from the last applied migration: functions",
+    );
+  });
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[2]!);
+    const start = await checkpointOf(target);
+    await Effect.runPromise(rollbackMigration(target, [files[1]!], models[1]!, verify, start));
+    assert.deepEqual((await read(client)).model, declared(schema));
+  });
+});
 
 native(
   "drift: an applied materialized view has none, a changed query or kind differs",

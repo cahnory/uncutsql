@@ -43,6 +43,21 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
     ORDER BY 1, 2, 3`,
+  // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
+  // canonical model drops.
+  functions: `
+    SELECT n.nspname AS schema, p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS "identityArguments",
+      pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
+      l.lanname AS language, p.prokind::text AS kind, p.provolatile::text AS volatility,
+      p.proisstrict AS strict, p.prosecdef AS "securityDefiner", p.proleakproof AS leakproof,
+      p.proparallel::text AS parallel, p.procost::text AS cost, p.prorows::text AS rows,
+      p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_language l ON l.oid = p.prolang
+    WHERE ${userNamespace("n")}
+    ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) COLLATE "C"`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
       format_type(s.seqtypid, NULL) AS type, s.seqstart AS start, s.seqincrement AS increment,
