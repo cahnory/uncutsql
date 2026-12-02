@@ -46,6 +46,15 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   assert.match(database, /"customer_id": AccountsId;/);
   assert.match(database, /"reviewer_id": Generated<AccountsId \| null>/);
   assert.match(database, /\\"public\\",\\"accounts\\",\\"id\\"/);
+  // ADR 0022 Decision 7: serial and nextval columns are omittable and writable on insert.
+  assert.match(database, /"id": Generated<TicketsId>/);
+  assert.match(database, /"reference": Generated<number>/);
+  const models = readFileSync(join(cwd, "generated/models.ts"), "utf8");
+  assert.match(models, /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\)/);
+  assert.match(
+    models,
+    /\["reference"\]: sqlField\(Schema\.Number, Schema\.optionalKey\(Schema\.Number\)/,
+  );
   assert.doesNotMatch(database, /order_totals/i);
   assert.equal(run("--check").status, 0);
 

@@ -398,3 +398,13 @@ Corpus acceptance stays 1 of 15 (6.7%): lowering does not change what parses and
 - A view-column owner cannot be created by PostgreSQL commands; the test writes the `pg_depend` row as a superuser.
 
 Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.
+
+## PGA-03-9 — nextval defaults in code generation
+
+[ADR 0022](adr/0022-postgresql-sequences-and-serial.md) Decision 7. Maintainer notes: [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md) (ADR 0005 amendment).
+
+- `NextValue` is a usable default in `semantic/columns.ts`. A NOT NULL column with it (every `serial` column) has insert omission `allowed`, default `expression`, `identityGeneration: none`, and allows inserts and updates. An explicit NULL is still rejected. A nullable column with it is omittable and accepts NULL.
+- Sequence bounds do not narrow the column domain. The mapper, the generators and the semantic contract are unchanged.
+- Tests: `semantic-columns.test.ts` (`serial`, `smallserial`, `bigserial`, explicit `nextval` on NOT NULL and nullable columns, bounded sequences) and `apps/demo/tests/codegen-postgresql.test.ts`. The demo schema `tickets.uncut.sql` adds a `serial` and an explicit `nextval` column; Kysely writes `Generated<…>` and Effect SQL `Schema.optionalKey` for both.
+
+Corpus acceptance stays 1 of 15 (6.7%): no parsing or modeling change.

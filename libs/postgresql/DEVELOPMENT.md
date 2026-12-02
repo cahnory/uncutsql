@@ -405,6 +405,10 @@ Breaking changes:
   in any schema expression, and `nextval` outside a whole column default, give
   `UnsupportedSequenceFunction`. A `nextval('s')` default is now the model value `NextValue`, not
   the call expression. Both are in the README too.
+- ADR 0005 amendment (PGA-03-9, ADR 0022 Decision 7): Decision 2's usable defaults include the
+  `NextValue` default, whatever the column type. A NOT NULL column with it (every `serial` column)
+  gets insert omission `allowed`, default `expression`, and inserts and updates allowed. Sequence
+  bounds do not narrow the column domain. The semantic contract gains no new kind of data.
 - PGA-08-10 adds the leading keywords `CREATE MATERIALIZED VIEW` and `DROP MATERIALIZED VIEW`
   (ADR 0020 Decision 6). An older driver refuses scripts that contain them, so the dialect and
   the driver move together. `REFRESH MATERIALIZED VIEW` is not accepted. Plans also gain the
