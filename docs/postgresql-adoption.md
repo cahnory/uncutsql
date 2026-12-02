@@ -535,3 +535,18 @@ Function blockers left in the [corpus](postgresql-corpus-report.md):
 The other blockers of the report keep the owners of the [PGA-03 milestone record](#pga-03--sequences-and-serial-types-milestone).
 
 Slice records: [PGA-06-1](#pga-06-1--functions-model-adr), [PGA-06-2](#pga-06-2--core-functions), [PGA-06-3](#pga-06-3--dollar-quotes-and-create-function-syntax), [PGA-06-4](#pga-06-4--functions-model), [PGA-06-5](#pga-06-5--function-references), [PGA-06-6](#pga-06-6--function-migrations), [PGA-06-7](#pga-06-7--function-introspection-and-drift), [PGA-06-8](#pga-06-8--closure).
+
+## PGA-02-1 — Managed scope ADR
+
+[ADR 0024](adr/0024-postgresql-managed-scope-and-external-objects.md) decides how PGA-02 limits UncutSQL to its managed schemas and lets schema files reference other tools' objects. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Configuration: an optional CLI key, `managedSchemas`. Without it, the scope is `public` plus the schemas the files create. With it, the list is authoritative and must include `public`; the files are checked against it (`UnmanagedSchema`, `ManagedSchemaNotCreated`). Only PostgreSQL supports it, and the other dialects refuse it by name. The scope equals the model's namespaces, so the driver reads it from snapshots and needs no option. The history table stays in `public`.
+- Syntax: `DECLARE EXTERNAL TABLE` (columns, types, `NOT NULL`, `PRIMARY KEY`, `UNIQUE`) and `DECLARE EXTERNAL FUNCTION` (argument types, result, volatility). Every other clause or kind is rejected as not supported yet.
+- Core: optional `DatabaseSchema.externals` with `tables` and `functions`. Diff, procedures and lowering ignore it, and the canonical form drops it. New diagnostics: `DuplicateExternal` and `ExternalInManagedNamespace`. The other dialects refuse it with `UnsupportedExternal`.
+- References: foreign keys, view `FROM` items and calls resolve against declared and external objects. Breaking: a foreign key or view target that resolves to nothing, mapped silently today, becomes `UndeclaredTable` or `UndeclaredColumn`.
+- Driver: introspection and the fingerprint read only the snapshot's namespaces plus those a migration creates. They exclude extension-owned objects (`deptype 'e'`), which replaces PGA-06-7's refusal of extension functions. Operators, operator classes and families, text search objects, conversions and extended statistics in managed schemas are newly refused. A database with only unmanaged objects counts as empty. History rows keep their format and verify unchanged.
+- Apply check: every up transaction, including one with nothing pending, checks the lock's externals before running the script. Tables must have the declared columns with exact types, `NOT NULL` and keys; functions must have the declared signature, result and volatility. All mismatches are reported in one error. `down` and `verify` do not run the check.
+- Codegen: no output change. Foreign keys to externals resolve semantically.
+- Slices: PGA-02-2 core, -3 CLI config, -4 syntax, -5 model and references, -6 language service and semantics, -7 scoped introspection, -8 apply check, -9 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
