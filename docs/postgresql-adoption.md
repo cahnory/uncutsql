@@ -1331,3 +1331,33 @@ Native results (PostgreSQL 18.7, embedded, `libs/postgresql-driver/tests/native.
 - A comment step counts as already applied only when its literal is a standard string; another form runs again.
 - The two fallbacks PGA-10-3 added are still not run natively.
 - Corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-10-6 — Closure
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`), from the applied PostgreSQL codegen demo schema with rows in `tickets`:
+
+- Adding `CREATE INDEX CONCURRENTLY` on `tickets (subject)` generates the fixed comment line, an empty transaction and the build after `COMMIT`.
+- With `options=-c lock_timeout=1s` on the target and another session holding an open write transaction on `tickets`, `apply` fails, and the CLI prints "Migration 2 stopped at statement 3 of 3 (…): canceling statement due to lock timeout. Its transaction (statements 1–2) is committed. The invalid index public.tickets_subject_idx remains; the next apply drops it. Run apply again to resume at statement 3." The index is invalid, the history ends at migration 1 and the progress row has `steps_done` 0.
+- After the other session commits, `apply` prints `Applied 000002.sql.`: the index is valid, the migration is recorded and the progress table is empty.
+- A migration without the opt-in that adds a column and a unique index over duplicate values fails with "could not create unique index": neither the column nor the index exists, and there is no history or progress row.
+
+The CLI and the demo schema are unchanged.
+
+The corpus report is regenerated without changes: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+## PGA-10 — Concurrent index creation (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: native tests interrupt a concurrent build and resume it, in the driver (PGA-10-5) and through the CLI (PGA-10-6), and migrations without the opt-in stay transactional. `@uncutsql/postgresql` 1624 tests passed and 1 skipped, `@uncutsql/postgresql-driver` 315 passed and 2 skipped.
+
+`CONCURRENTLY` is no longer a blocking form in the [corpus](postgresql-corpus-report.md). Remaining blockers and open items:
+
+- `extract` never writes `CONCURRENTLY`, because the catalog does not record it ([ADR 0030](adr/0030-postgresql-non-transactional-steps.md)): PGA-11.
+- The two fallbacks added by [PGA-10-3](#pga-10-3--concurrent-steps-in-lowering-and-encoding) (a dropped extension's access method or operator class, a unique index an added foreign key could pick) and the placement before the added foreign keys are not run natively: no milestone.
+- A new unique index without a step that a new foreign key needs is created after the foreign key ([PGA-10-3](#pga-10-3--concurrent-steps-in-lowering-and-encoding)): no milestone.
+- A partly applied migration cannot be abandoned ([PGA-10-5](#pga-10-5--concurrent-step-execution-and-resumption)): no milestone.
+
+The other blockers keep the owners of the [PGA-02](#pga-02--managed-scope-and-external-objects-milestone), [PGA-03](#pga-03--sequences-and-serial-types-milestone), [PGA-04](#pga-04--enums-milestone), [PGA-05](#pga-05--extensions-and-extension-provided-types-milestone), [PGA-06](#pga-06--functions-milestone), [PGA-07](#pga-07--triggers-milestone), [PGA-08](#pga-08--expression-index-and-view-coverage-milestone) and [PGA-09](#pga-09--comments-milestone) milestone records.
+
+Slice records: [PGA-10-1](#pga-10-1--non-transactional-steps-adr), [PGA-10-2](#pga-10-2--concurrent-index-syntax-and-model), [PGA-10-3](#pga-10-3--concurrent-steps-in-lowering-and-encoding), [PGA-10-4](#pga-10-4--driver-protocol-locking-and-invalid-indexes), [PGA-10-5](#pga-10-5--concurrent-step-execution-and-resumption), [PGA-10-6](#pga-10-6--closure).

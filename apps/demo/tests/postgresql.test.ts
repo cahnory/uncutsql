@@ -400,6 +400,106 @@ test(
   },
 );
 
+// ADR 0030 Decision 9: a concurrent index on the codegen demo's tickets table.
+test(
+  "an interrupted concurrent index build resumes, and a migration without the opt-in is atomic",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      const url = target.url(client.database!);
+      const timed = `${url}${url.includes("?") ? "&" : "?"}options=${encodeURIComponent("-c lock_timeout=1s")}`;
+      const cwd = project();
+      const ok = (args: string[]) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const rows = async (sql: string) => (await client.query(sql)).rows;
+      const history = async () =>
+        (await rows('SELECT id FROM public."__uncutsql_migrations" ORDER BY id')).map(
+          (row) => row.id,
+        );
+      const index = () =>
+        rows(`SELECT indisvalid AS valid FROM pg_index
+          WHERE indexrelid = to_regclass('public.tickets_subject_idx')`);
+      const progress = () => rows('SELECT id, steps_done FROM public."__uncutsql_progress"');
+      try {
+        cpSync(
+          fileURLToPath(new URL("../examples/codegen-postgresql/schema", import.meta.url)),
+          join(cwd, "schema"),
+          { recursive: true },
+        );
+        const tickets = join(cwd, "schema", "tickets.uncut.sql");
+        const declare = (sql: string) =>
+          writeFileSync(tickets, `${readFileSync(tickets, "utf8")}\n${sql}\n`);
+
+        ok(["generate", "schema"]);
+        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        await client.query("INSERT INTO tickets (subject) VALUES ('Broken'), ('Broken')");
+
+        declare("CREATE INDEX CONCURRENTLY tickets_subject_idx ON tickets (subject);");
+        ok(["generate", "schema"]);
+        const script = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+        assert.match(
+          script,
+          /^-- Statements after COMMIT run one at a time outside the transaction: a failed apply resumes at the failed one\.$/m,
+        );
+        assert.match(script, /\nBEGIN;\s+COMMIT;\s+CREATE INDEX CONCURRENTLY tickets_subject_idx /);
+
+        // This connection is the other session: its write transaction blocks the build.
+        await client.query("BEGIN");
+        await client.query("INSERT INTO tickets (subject) VALUES ('Open')");
+        const interrupted = run(cwd, ["apply", timed]);
+        await client.query("COMMIT");
+        assert.equal(interrupted.status, 1, interrupted.stdout);
+        assert.equal(interrupted.stdout, "");
+        assert.match(
+          interrupted.stderr,
+          /Migration 2 stopped at statement 3 of 3 \(CREATE INDEX CONCURRENTLY tickets_subject_idx ON public\.tickets \(subject\)\): canceling statement due to lock timeout\. Its transaction \(statements 1–2\) is committed\. The invalid index public\.tickets_subject_idx remains; the next apply drops it\. Run apply again to resume at statement 3\./,
+        );
+        assert.deepEqual(await index(), [{ valid: false }]);
+        assert.deepEqual(await history(), [1]);
+        assert.deepEqual(await progress(), [{ id: 2, steps_done: 0 }]);
+
+        assert.equal(ok(["apply", timed]), "Applied 000002.sql.\n");
+        assert.deepEqual(await index(), [{ valid: true }]);
+        assert.deepEqual(await history(), [1, 2]);
+        assert.deepEqual(await progress(), []);
+        assert.equal(ok(["apply", url]), "Database is up to date.\n");
+
+        // Without the opt-in, the unique index fails on the duplicates and takes the column with it.
+        const original = readFileSync(tickets, "utf8");
+        const widened = original.replace(
+          "DEFAULT now()\n);",
+          "DEFAULT now(),\n  priority integer\n);",
+        );
+        assert.notEqual(widened, original);
+        writeFileSync(tickets, widened);
+        declare("CREATE UNIQUE INDEX tickets_subject_key ON tickets (subject);");
+        ok(["generate", "schema"]);
+        assert.doesNotMatch(
+          readFileSync(join(cwd, "migrations", "000003.sql"), "utf8"),
+          /CONCURRENTLY/,
+        );
+        const failed = run(cwd, ["apply", url]);
+        assert.equal(failed.status, 1, failed.stdout);
+        assert.match(failed.stderr, /could not create unique index "tickets_subject_key"/);
+        assert.deepEqual(
+          await rows(`SELECT to_regclass('public.tickets_subject_key') AS index,
+            (SELECT count(*)::int FROM pg_attribute
+              WHERE attrelid = 'tickets'::regclass AND attname = 'priority') AS columns`),
+          [{ columns: 0, index: null }],
+        );
+        assert.deepEqual(await history(), [1, 2]);
+        assert.deepEqual(await progress(), []);
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
 test("the CLI package has no PostgreSQL dependency", () => {
   const cli = JSON.parse(
     readFileSync(fileURLToPath(import.meta.resolve("@uncutsql/cli/package.json")), "utf8"),
