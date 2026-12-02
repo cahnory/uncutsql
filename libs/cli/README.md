@@ -60,15 +60,16 @@ partial setup. To set up a configuration with another name, pass `--config db/re
 }
 ```
 
-| Key          | Meaning                                                                         | Default                   |
-| ------------ | ------------------------------------------------------------------------------- | ------------------------- |
-| `dialect`    | Dialect module: a package name, a relative or absolute path, or a `file:` URL.  | none (required)           |
-| `driver`     | Driver module, same forms. Only needed to open a database.                      | none                      |
-| `schema`     | Schema file or directory.                                                       | none                      |
-| `migrations` | Directory holding the numbered migrations and `uncutsql.lock.json`.             | `./migrations`            |
-| `decisions`  | Decision file read by `generate` and `migration`.                               | `uncutsql.decisions.json` |
-| `mappers`    | Named mapper profiles for code generation. See [Generate code](#generate-code). | none                      |
-| `generators` | Named code generators. See [Generate code](#generate-code).                     | none                      |
+| Key              | Meaning                                                                              | Default                             |
+| ---------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
+| `dialect`        | Dialect module: a package name, a relative or absolute path, or a `file:` URL.       | none (required)                     |
+| `driver`         | Driver module, same forms. Only needed to open a database.                           | none                                |
+| `schema`         | Schema file or directory.                                                            | none                                |
+| `migrations`     | Directory holding the numbered migrations and `uncutsql.lock.json`.                  | `./migrations`                      |
+| `decisions`      | Decision file read by `generate` and `migration`.                                    | `uncutsql.decisions.json`           |
+| `managedSchemas` | Schemas that UncutSQL manages (PostgreSQL). See [Managed schemas](#managed-schemas). | `public` and the schemas you create |
+| `mappers`        | Named mapper profiles for code generation. See [Generate code](#generate-code).      | none                                |
+| `generators`     | Named code generators. See [Generate code](#generate-code).                          | none                                |
 
 Paths and package names in the configuration resolve from the configuration file's directory.
 The `$schema` line is optional and gives completion and validation in editors.
@@ -95,6 +96,27 @@ export default defineConfig({
 **Command-line overrides.** `--dialect`, `--driver`, `--schema` and `--migrations` override the
 configuration for one command. Paths given on the command line resolve from the current
 directory, and positional arguments take precedence over these flags.
+
+### Managed schemas
+
+```json
+{ "dialect": "@uncutsql/postgresql", "managedSchemas": ["public", "app"] }
+```
+
+Without `managedSchemas`, UncutSQL manages `public` and every schema that your schema files
+create. With it, the list is authoritative and `generate`, `diff <schema>` and `codegen` check
+your files against it. Entries are schema names exactly as the database stores them:
+case-sensitive and without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`).
+There is no command-line option.
+
+| Error                                                                                   | Fix                                                |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `managedSchemas must be a nonempty list of nonempty schema names`                       | List at least `public`; remove empty entries.      |
+| `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                              |
+| `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public`.                                      |
+| `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                        |
+| `Schema app is in managedSchemas but no schema file creates it`                         | Create the schema in your files, or remove it.     |
+| `managedSchemas is not supported by the sqlite dialect yet`                             | Remove the key; only PostgreSQL supports it today. |
 
 ## Schema files
 

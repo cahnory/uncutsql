@@ -4,12 +4,44 @@ import type { Readable } from "node:stream";
 import { Data, Effect } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
+import { checkManagedScope, SchemaDiffError } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
+import { ConfigurationError } from "./config.ts";
+import type { PluginSelection } from "./config.ts";
+import { loadDialect } from "./plugins.ts";
 import { schemaFiles } from "./schema-files.ts";
 import { style } from "./terminal.ts";
 
 export class InputError extends Data.TaggedError("InputError")<{ readonly message: string }> {}
+
+/** Loads the selected dialect and refuses configuration keys that it does not support. */
+export const loadConfiguredDialect = (settings: {
+  readonly config: { readonly managedSchemas?: readonly string[] };
+  readonly dialect: PluginSelection | undefined;
+}) =>
+  loadDialect(settings.dialect).pipe(
+    Effect.filterOrFail(
+      (dialect) =>
+        settings.config.managedSchemas === undefined || dialect.supportsManagedSchemas === true,
+      (dialect) =>
+        new ConfigurationError({
+          message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
+        }),
+    ),
+  );
+
+/** Converts schema files to the desired model, checked against an explicit list of managed schemas. */
+export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  ast: Ast,
+  managedSchemas: readonly string[] | undefined,
+) =>
+  Effect.tap(dialect.toDatabaseSchema(ast, "after"), (model) => {
+    const diagnostics =
+      managedSchemas === undefined ? [] : checkManagedScope(model, managedSchemas);
+    return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
+  });
 
 const readFileWith = (dialect: Dialect<unknown, unknown>, filename: string, stdin: Readable) =>
   Effect.gen(function* () {

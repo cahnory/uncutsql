@@ -17,6 +17,7 @@ import {
   schemaDigest,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { toDesiredSchema } from "./schema-input.ts";
 import { renderMigrationFile } from "./workflow.ts";
 
 const lockName = "uncutsql.lock.json";
@@ -243,9 +244,10 @@ export const generateMigration = <Ast, Plan, E extends Error, R>(
   ast: Ast,
   directory: string,
   decisions?: unknown,
+  managedSchemas?: readonly string[],
 ) =>
   Effect.gen(function* () {
-    const after = yield* dialect.toDatabaseSchema(ast, "after");
+    const after = yield* toDesiredSchema(dialect, ast, managedSchemas);
     yield* decodeDatabaseSchema(after).pipe(
       Effect.mapError((error) => new GenerationError({ message: error.message })),
     );
@@ -343,9 +345,10 @@ export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
   directory: string,
+  managedSchemas?: readonly string[],
 ) =>
   Effect.gen(function* () {
-    const after = yield* dialect.toDatabaseSchema(ast, "after");
+    const after = yield* toDesiredSchema(dialect, ast, managedSchemas);
     return yield* withMigrationDirectoryLock(
       directory,
       true,
@@ -361,9 +364,10 @@ export const compareGeneratedSchema = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
   directory: string,
+  managedSchemas?: readonly string[],
 ) =>
   Effect.gen(function* () {
-    const after = yield* dialect.toDatabaseSchema(ast, "after");
+    const after = yield* toDesiredSchema(dialect, ast, managedSchemas);
     const baseline = yield* readBaseline(directory, dialect);
     const diff = yield* diffDatabases(baseline.database, after);
     return { after, before: baseline.database, diff };

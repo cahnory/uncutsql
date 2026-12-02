@@ -12,9 +12,9 @@ import type {
 
 import { resolveConfig } from "./config.ts";
 import type { ConfigurationError } from "./config.ts";
-import { loadDialect, loadGenerator, loadMapper } from "./plugins.ts";
+import { loadGenerator, loadMapper } from "./plugins.ts";
 import type { PluginError } from "./plugins.ts";
-import { readSchemaWith } from "./schema-input.ts";
+import { loadConfiguredDialect, readSchemaWith, toDesiredSchema } from "./schema-input.ts";
 import type { InputError } from "./schema-input.ts";
 
 export interface CodegenOptions {
@@ -110,7 +110,7 @@ export const generateConfiguredCode = (
       );
     }
 
-    const dialect = yield* loadDialect(config.dialect);
+    const dialect = yield* loadConfiguredDialect(config);
     if (typeof dialect.resolveSemanticSchema !== "function") {
       return yield* new CodegenError({
         code: "missing-semantic-resolver",
@@ -152,9 +152,9 @@ export const generateConfiguredCode = (
 
     const ast = yield* readSchemaWith(dialect, config.schema ?? "-", stdin);
     const dialectSource = { name: dialect.name, stage: "dialect" } as const;
-    const database = yield* dialect
-      .toDatabaseSchema(ast, "after")
-      .pipe(Effect.mapError(contextualize(describe(dialectSource), "schema-conversion-failed")));
+    const database = yield* toDesiredSchema(dialect, ast, config.config.managedSchemas).pipe(
+      Effect.mapError(contextualize(describe(dialectSource), "schema-conversion-failed")),
+    );
     const semantic = yield* dialect
       .resolveSemanticSchema(database)
       .pipe(Effect.mapError(contextualize(describe(dialectSource), "semantic-resolution-failed")));

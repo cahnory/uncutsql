@@ -66,10 +66,12 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
     "parse",
     "resolveSemanticSchema",
     "supportsDropGuards",
+    "supportsManagedSchemas",
     "toDatabaseSchema",
   ]);
   assert.equal(dialect.name, "postgresql");
   assert.equal(dialect.supportsDropGuards, true);
+  assert.equal(dialect.supportsManagedSchemas, true);
   assert.equal(dialect.resolveSemanticSchema, resolveSemanticSchema);
   assert.equal(dialect.encodeMigration, encodeMigration);
   assert.equal(dialect.lowerMigration, lowerMigration);

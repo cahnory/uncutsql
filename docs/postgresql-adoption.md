@@ -557,3 +557,10 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and PostgreSQL refuse non-empty externals in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-3 — Managed schemas configuration
+
+- CLI: `managedSchemas` in `UncutConfig` and `config.schema.json`; every command that loads a dialect refuses it without `supportsManagedSchemas`, which the PostgreSQL record now sets.
+- `generate`, `diff <schema>` and `codegen` report `UnmanagedSchema` and `ManagedSchemaNotCreated` ([CLI notes](../libs/cli/DEVELOPMENT.md#managed-schemas)).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

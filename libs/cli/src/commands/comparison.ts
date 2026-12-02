@@ -6,8 +6,7 @@ import { prepareMigrationDecisions, SchemaDiffError } from "@uncutsql/core";
 import { resolveConfig, UsageError } from "../config.ts";
 import { decisionDocument, readDecisions, writeDecisions } from "../decision-file.ts";
 import { compareGeneratedSchema } from "../generate.ts";
-import { loadDialect } from "../plugins.ts";
-import { InputError, readSchemaWith } from "../schema-input.ts";
+import { InputError, loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { compareSchemas, renderMigration } from "../workflow.ts";
 import { decisionFlags, selectWriter } from "./decision-flags.ts";
 import { root, schemaPath } from "./shared.ts";
@@ -28,7 +27,7 @@ const comparePair = (command: string, before: string, after: string, decisions?:
       });
     }
     const config = yield* resolveConfig({ ...(yield* root), decisions }, process.cwd());
-    const dialect = yield* loadDialect(config.dialect);
+    const dialect = yield* loadConfiguredDialect(config);
     const original = yield* readSchemaWith(dialect, before, process.stdin);
     const next = yield* readSchemaWith(dialect, after, process.stdin);
     const comparison = yield* compareSchemas(dialect, original, next).pipe(
@@ -56,12 +55,13 @@ export const diffAgainstLock = (flags: Parameters<typeof resolveConfig>[0], sche
         message: "diff requires a schema path or config.schema (or --schema).",
       });
     }
-    const dialect = yield* loadDialect(config.dialect);
+    const dialect = yield* loadConfiguredDialect(config);
     const ast = yield* readSchemaWith(dialect, path, process.stdin);
     const comparison = yield* compareGeneratedSchema(
       dialect,
       ast,
       config.migrations ?? "migrations",
+      config.config.managedSchemas,
     );
     yield* Console.log(JSON.stringify(comparison.diff, null, 2));
   });

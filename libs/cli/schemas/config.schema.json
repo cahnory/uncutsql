@@ -33,6 +33,14 @@
       "pattern": "\\S",
       "description": "Review decisions file, relative to this config. Defaults to uncutsql.decisions.json."
     },
+    "managedSchemas": {
+      "type": "array",
+      "description": "Catalog names of the schemas UncutSQL manages, case-sensitive. Must include public. Defaults to public and the schemas the schema files create. PostgreSQL only.",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "uniqueItems": true,
+      "contains": { "const": "public" }
+    },
     "mappers": {
       "type": "object",
       "description": "Named application mapper profiles.",
