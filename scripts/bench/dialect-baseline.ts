@@ -316,10 +316,92 @@ const benchmarkPostgresql = (iterations: Iterations, document: string, source: s
   ];
 };
 
-// Every demo is SQLite except the PostgreSQL codegen example (DIA-06), which SQLite cannot parse.
+// Name completion (EA-03, ADR 0025 Decision 6): one partial statement per site of Decision 5,
+// completed alone and after the synthetic schema.
+interface CompletionSite {
+  expected: "column" | "table";
+  site: string;
+  statement: string;
+}
+
+interface CompletionRow {
+  alone: Row;
+  site: CompletionSite;
+  synthetic: Row;
+}
+
+const benchmarkCompletion = (
+  service: typeof languageService,
+  label: string,
+  schemaSource: string,
+  schemaStatements: number,
+  sites: readonly CompletionSite[],
+): CompletionRow[] =>
+  sites.map((site) => {
+    const row = (document: string, source: string, statements: number) =>
+      measure(
+        demoIterations,
+        `${label}${document}`,
+        `complete: ${site.site}`,
+        Buffer.byteLength(source),
+        statements,
+        () => {
+          if (service.complete?.(source, source.length)?.expected !== site.expected) {
+            throw new Error(`${label}${document}: ${site.site} must expect a ${site.expected}`);
+          }
+        },
+      );
+    return {
+      alone: row("statement alone", site.statement, 1),
+      site,
+      synthetic: row("after synthetic schema", schemaSource + site.statement, schemaStatements + 1),
+    };
+  });
+
+/** `statement` up to and including the first `marker`, where the cursor is. */
+const cutAfter = (statement: string, marker: string) => {
+  const at = statement.indexOf(marker);
+  if (at < 0) {
+    throw new Error(`the synthetic table statement has no "${marker}"`);
+  }
+  return statement.slice(0, at + marker.length);
+};
+
+/** The SQLite sites, cut from the last table of a synthetic schema of at least 3 tables. */
+const sqliteCompletionSites = (schemaSource: string, tables: number): CompletionSite[] => {
+  const from = schemaSource.lastIndexOf("CREATE TABLE ");
+  const table = schemaSource.slice(from, schemaSource.indexOf(";", from) + 1);
+  const parent = `table_${tables - 2}`;
+  return [
+    { expected: "table", site: "REFERENCES table", statement: cutAfter(table, "REFERENCES ") },
+    {
+      expected: "column",
+      site: "REFERENCES columns",
+      statement: cutAfter(table, `REFERENCES ${parent}(`),
+    },
+    {
+      expected: "column",
+      site: "PRIMARY KEY/UNIQUE columns",
+      statement: cutAfter(table, "UNIQUE ("),
+    },
+    {
+      expected: "column",
+      site: "FOREIGN KEY columns",
+      statement: cutAfter(table, "FOREIGN KEY ("),
+    },
+    { expected: "table", site: "CREATE INDEX target", statement: "CREATE INDEX bench_idx ON " },
+    {
+      expected: "column",
+      site: "CREATE INDEX columns",
+      statement: `CREATE INDEX bench_idx ON table_${tables - 1} (`,
+    },
+  ];
+};
+
+// Every demo is SQLite except the `codegen-<dialect>` examples, which SQLite cannot parse.
 const demoFiles = globSync("apps/demo/examples/**/*.sql", {
   cwd: root,
-  exclude: ["apps/demo/examples/codegen-postgresql/**"],
+  exclude: ["apps/demo/examples/codegen-*/**"],
 }).sort();
 const synthetic = synthesize(tableCount);
 const syntheticBytes = Buffer.byteLength(synthetic);
@@ -327,13 +409,10 @@ const syntheticStatements = synthesizedStatements(tableCount);
 // A syntax error near the end exercises the language service's failing-diagnostics path.
 const broken = synthetic + "CREATE TABLE broken (id INTEGER,, name TEXT);\n";
 
-// PostgreSQL inputs (DIA-09): the extension-host fixture when it exists, else the package's valid
-// schema fixtures, plus the synthetic PostgreSQL schema.
-const postgresqlFixtureRoot = globSync("apps/vscode/tests/fixtures/postgresql/**/*.sql", {
-  cwd: root,
-}).length
-  ? "apps/vscode/tests/fixtures/postgresql"
-  : "libs/postgresql/tests/fixtures/schema/valid";
+// PostgreSQL inputs (DIA-09): the package's valid schema fixtures, plus the synthetic PostgreSQL
+// schema. The extension-host fixture does not qualify: its files reference other files and a
+// missing table, so they do not lower one by one.
+const postgresqlFixtureRoot = "libs/postgresql/tests/fixtures/schema/valid";
 const postgresqlFiles = globSync(`${postgresqlFixtureRoot}/**/*.sql`, { cwd: root }).sort();
 const postgresqlSynthetic = synthesizePostgresql(postgresqlTableCount);
 const postgresqlSyntheticStatements = synthesizedPostgresqlStatements(postgresqlTableCount);
@@ -436,6 +515,17 @@ rows.push(
   ),
 );
 
+// The sites need a table with a table-level foreign key, which the third table is the first to have.
+const completionTables = Math.max(tableCount, 3);
+const completionSchema = synthesize(completionTables);
+const completionRows = benchmarkCompletion(
+  languageService,
+  "sqlite completion, ",
+  completionSchema,
+  synthesizedStatements(completionTables),
+  sqliteCompletionSites(completionSchema, completionTables),
+);
+
 console.log(
   "| Document | Bytes | Stmts | Operation | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |",
 );
@@ -446,5 +536,21 @@ for (const row of rows) {
     `| ${row.document} | ${row.bytes} | ${row.statements} | ${row.operation} | ` +
       `${row.medianMs.toFixed(3)} | ${row.p95Ms.toFixed(3)} | ` +
       `${(row.bytes / seconds / 1000).toFixed(1)} | ${(row.statements / seconds).toFixed(0)} |`,
+  );
+}
+
+console.log(
+  `\n## Completion\n\n\`languageService.complete(document, document.length)\`, ${demoIterations.warmup} warm-up + ` +
+    `${demoIterations.runs} samples; synthetic documents are ${completionTables} SQLite tables followed by the statement.\n`,
+);
+console.log(
+  "| Dialect | Site | Expected | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |",
+);
+console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+for (const { alone, site, synthetic } of completionRows) {
+  console.log(
+    `| SQLite | ${site.site} | ${site.expected} | ${alone.medianMs.toFixed(3)} | ${alone.p95Ms.toFixed(3)} | ` +
+      `${synthetic.medianMs.toFixed(3)} | ${synthetic.p95Ms.toFixed(3)} | ` +
+      `${(synthetic.medianMs / alone.medianMs).toFixed(2)} |`,
   );
 }
