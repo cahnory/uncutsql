@@ -243,6 +243,23 @@ Executors share the dialect-neutral checks of a migration run:
 
 Error messages and everything that touches the database stay in the executor.
 
+### Extract
+
+Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.
+
+- `extract(target, options?)` returns an `ExtractResult`. `options.managedSchemas` is set only when
+  configured and the dialect supports managed schemas.
+- The executor always returns everything it found: `parts` without the omitted objects, and
+  `omitted`. The caller decides whether to write; a driver never reads an option about omissions.
+- `parts` are in load order: concatenated in that order, and sorted by path, they give the same
+  order. `path` holds directory segments and the file stem; absent means `[name]`.
+- `notes` are informational lines for after success.
+- `formatExtractOmissions` returns one line per omission, `<category> <kind> <name>` with
+  ` (<detail>)`, or ` (depends on <detail>)` for `dependent`, ordered by category (`unsupported`,
+  `unmanaged`, `dependent`), then name in code-point order.
+- Breaking: `extract` used to return the array of `{ name, sql }` parts. Code that implements or
+  calls it must use `ExtractResult`.
+
 ## Semantic schema resolution
 
 A dialect may implement `resolveSemanticSchema(schema)` to derive a

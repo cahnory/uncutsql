@@ -246,7 +246,7 @@ test("the executor applies, checkpoints and extracts a d1:// target through the 
   });
   assert.deepEqual(await run(remote.checkpoint(where)), { id: 1, sha256: first.sha256 });
   assert.deepEqual(
-    (await run(remote.extract!(where))).map((group) => group.name),
+    (await run(remote.extract!(where))).parts.map((part) => part.name),
     ["t"],
   );
   const exit = await Effect.runPromiseExit(

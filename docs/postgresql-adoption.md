@@ -1388,3 +1388,15 @@ Slice records: [PGA-10-1](#pga-10-1--non-transactional-steps-adr), [PGA-10-2](#p
 - Slices: PGA-11-2 core and CLI contract, -3 collecting introspection, -4 definitions and parts, -5 external references, -6 the driver's `extract`, -7 corpus stage, -8 closure. Slices 2 to 5 can run in parallel.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-2 — Extract contract and CLI
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decisions 2 and 10, and the CLI side of 1, 3 and 5.
+
+- Core has the new `extract` signature and types ([breaking change](../libs/core/DEVELOPMENT.md#extract)) and `formatExtractOmissions`.
+- SQLite, libSQL and D1 return `{ omitted: [], parts }` with unchanged SQL.
+- CLI: `--allow-omissions`, omission lines, `managedSchemas`, nested `path` parts with collision hashing, notes (on stderr when the destination is `-`), and a success message chosen by `driver.adopt`.
+- Directory and file stems are checked for collisions separately, since `a/` and `a.uncut.sql` do not clash.
+- Tested with a fake driver in `libs/cli/tests/extract.test.ts`. PostgreSQL `extract` is PGA-11-6.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

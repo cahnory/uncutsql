@@ -413,10 +413,11 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
             group.statements.push(String(object.sql) + ";\n");
             groups.set(key, group);
           }
-          return Array.from(groups.values(), ({ name, statements }) => ({
+          const parts = Array.from(groups.values(), ({ name, statements }) => ({
             name,
             sql: statements.join(""),
           }));
+          return { omitted: [], parts };
         }),
       close("Close SQLite database"),
     );

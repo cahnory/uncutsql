@@ -59,6 +59,17 @@ Views get their own files. To write one file, use a destination such as
 `schema.sql`. To print SQL, use `-`. Omitting the destination uses the configured
 schema path or stdout. Extraction reads schema declarations only.
 
+In a directory destination, a part is written to its `path` (or `[name]`) as
+`segment/…/stem.uncut.sql`. A segment's stem is the lowercased name when it
+matches `[a-zA-Z0-9_-]{1,120}` and is not a Windows device name, otherwise `~`
+and the SHA-256 of the exact name. When different names below one directory give
+the same stem (`Users` and `users`), all of them are written as hashes, so the
+layout depends only on the set of names. Files and directories are compared
+separately. A failed write removes the files and directories it created. With
+omissions, the CLI writes only under `--allow-omissions`. Stdout holds only SQL:
+omissions and driver notes go to stderr. The success message suggests `adopt`
+only when the driver implements it.
+
 If you already have migrations and the database matches migration 2, run
 `uncutsql adopt app.sqlite 2 migrations` directly. Adoption checks the migration
 chain, replays the selected prefix in memory, and compares its schema with the

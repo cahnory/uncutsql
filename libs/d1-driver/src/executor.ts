@@ -593,10 +593,11 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
             group.statements.push(`${String(object.sql)};\n`);
             groups.set(key, group);
           }
-          return Array.from(groups.values(), ({ name, statements }) => ({
+          const parts = Array.from(groups.values(), ({ name, statements }) => ({
             name,
             sql: statements.join(""),
           }));
+          return { omitted: [], parts };
         }),
       ),
     rollback: (...args) => runMigrations("down", ...args),

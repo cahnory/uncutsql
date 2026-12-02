@@ -251,6 +251,24 @@ uncutsql adopt app.sqlite 1 migrations     # record migration 1 as already appli
 `extract` groups each table with its indexes and triggers. Use a file name such as
 `schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
 
+If a driver cannot extract some objects, `extract` writes nothing, lists them and exits with
+status 1:
+
+```text
+Cannot extract 2 objects:
+unsupported partitioned table public.events
+dependent table public.event_tags (depends on partitioned table public.events)
+Run again with --allow-omissions to write the schema without them.
+```
+
+Each line is `<category> <kind> <name>`, with an optional reason in parentheses. `unsupported`
+objects cannot be represented, `unmanaged` objects are not managed by UncutSQL, and `dependent`
+objects depend on an omitted one. With `uncutsql extract <database> [destination]
+--allow-omissions`, the schema is written without them, the list goes to stderr and the exit status
+is 0. When the configuration sets [`managedSchemas`](#managed-schemas), the driver receives that
+list as the scope to extract; dialects that do not support the key refuse it. The SQLite, libSQL and
+D1 drivers omit nothing.
+
 If you already have migrations and the database corresponds to migration N, run
 `uncutsql adopt app.sqlite N`. Adoption replays migrations 1 to N in memory and compares the
 result with the live schema. It records them only if they match, and changes nothing

@@ -266,7 +266,7 @@ test("history, checkpoint, extract and rollback through the protocol", { skip },
   withTarget(async (target, db) => {
     const { desired, first, initial, second } = await files(base, grown);
     assert.deepEqual(await run(local.checkpoint(target)), { id: 0, sha256: null });
-    assert.deepEqual(await run(local.extract!(target)), []);
+    assert.deepEqual(await run(local.extract!(target)), { omitted: [], parts: [] });
     const up = await run(apply(local, target, [first, second], desired));
     assert.deepEqual(up, { appliedIds: [1, 2], lastAppliedId: 2 });
     const history = await rows(
@@ -279,7 +279,7 @@ test("history, checkpoint, extract and rollback through the protocol", { skip },
     ]);
     assert.ok(!(await tableNames(db)).includes("__uncutsql_apply_guard"));
     assert.deepEqual(
-      (await run(local.extract!(target))).map((group) => group.name),
+      (await run(local.extract!(target))).parts.map((part) => part.name),
       ["t", "u"],
     );
     const tip = await run(local.checkpoint(target));
