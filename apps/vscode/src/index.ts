@@ -63,14 +63,23 @@ function textEntry(path: string, text: string, analysis: SchemaAnalysis): IndexE
   };
 }
 
+/** The declarations a schema file contributes to completion. */
+export interface CompletionSource {
+  readonly declarations: SchemaAnalysis["declarations"];
+  readonly uri: vscode.Uri;
+}
+
 /**
  * One index per project (schema path and language service). Open buffers are
  * analyzed from their current text (cached by document version through
  * `analyze`); closed files are read from disk and re-analyzed only when their
- * modification time changes. Nothing is persisted.
+ * modification time changes. Completion instead reads `lastGood`, the last
+ * analysis of an open buffer without diagnostics, and never analyzes a buffer.
+ * Nothing is persisted.
  */
 export function createIndex(
   analyze: (doc: vscode.TextDocument, service: LanguageService) => SchemaAnalysis,
+  lastGood: (doc: vscode.TextDocument, service: LanguageService) => SchemaAnalysis | undefined,
 ) {
   const projects = new Map<string, ProjectIndex>();
   const changed = new vscode.EventEmitter<void>();
@@ -96,11 +105,55 @@ export function createIndex(
     return entry;
   }
 
+  function schemaPaths(index: ProjectIndex, path: string) {
+    return (index.files ??= schemaFiles(path).catch((error) => {
+      index.files = undefined;
+      throw error;
+    }));
+  }
+
+  const openDocument = (file: string) =>
+    vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
+
   return {
     /** Configuration changed: drop everything. */
     clear() {
       projects.clear();
       changed.fire();
+    },
+    /**
+     * Completion sources in schema file order: the last good analysis of each open
+     * buffer, and each closed file that parses. Files with nothing to offer are left out.
+     */
+    async completionSources(
+      path: string,
+      service: LanguageService,
+      token: vscode.CancellationToken,
+    ): Promise<CompletionSource[]> {
+      const index = project(path, service);
+      const result: CompletionSource[] = [];
+      for (const file of await schemaPaths(index, path)) {
+        if (token.isCancellationRequested) {
+          break;
+        }
+        const open = openDocument(file);
+        if (open) {
+          const analysis = lastGood(open, service);
+          if (analysis) {
+            result.push({ declarations: analysis.declarations, uri: open.uri });
+          }
+          continue;
+        }
+        try {
+          const { analysis, uri } = await diskEntry(index, file);
+          if (analysis.diagnostics.length === 0) {
+            result.push({ declarations: analysis.declarations, uri });
+          }
+        } catch {
+          index.disk.delete(file);
+        }
+      }
+      return result;
     },
     contentChanged(path?: string) {
       if (path) {
@@ -121,16 +174,12 @@ export function createIndex(
       token?: vscode.CancellationToken,
     ): Promise<IndexEntry[]> {
       const index = project(path, service);
-      const files = (index.files ??= schemaFiles(path).catch((error) => {
-        index.files = undefined;
-        throw error;
-      }));
       const result: IndexEntry[] = [];
-      for (const file of await files) {
+      for (const file of await schemaPaths(index, path)) {
         if (token?.isCancellationRequested) {
           break;
         }
-        const open = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
+        const open = openDocument(file);
         if (open) {
           result.push({
             analysis: analyze(open, service),

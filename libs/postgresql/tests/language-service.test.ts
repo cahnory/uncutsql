@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { definitions, referenceAt } from "@uncutsql/core";
+import { completionCandidates, definitions, referenceAt } from "@uncutsql/core";
 import type { SchemaAnalysis, SchemaSymbol, SourceSpan } from "@uncutsql/core";
 
 import { languageService } from "../src/index.ts";
@@ -694,4 +694,266 @@ test("view FROM items in subqueries and joins are references; names a WITH shado
     analysis.references.map((reference) => text(source, reference)),
     ["s.d", "e", "s.f"],
   );
+});
+
+const project = [
+  'DECLARE EXTERNAL TABLE Auth."Users" (id uuid, "Email" text);',
+  "DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;",
+  "CREATE TABLE app.orders (id int, total int);",
+  'CREATE TABLE "order" ("first name" text, "Id" int);',
+  "CREATE TABLE users (id int);",
+  "",
+].join("\n");
+
+/** The completion at `▮` after the project, with keys decoded and the replaced prefix as text. */
+const completeAt = (marked: string) => {
+  const sql = project + marked;
+  const offset = sql.indexOf("▮");
+  assert.ok(offset >= 0, marked);
+  const source = sql.slice(0, offset) + sql.slice(offset + 1);
+  const completion = languageService.complete!(source, offset);
+  if (completion === undefined) {
+    return undefined;
+  }
+  assert.equal(completion.span.end, offset, marked);
+  return {
+    candidates: completionCandidates(completion, [
+      { declarations: completion.declarations ?? [] },
+      analyze(project),
+    ]).map((candidate) => candidate.text),
+    expected: completion.expected,
+    prefix: source.slice(completion.span.start, completion.span.end),
+    qualify: completion.qualify,
+    scope: JSON.parse(completion.scope) as string[],
+  };
+};
+
+const projectTables = ['auth."Users"', "app.orders", '"order"', "users"];
+
+/** An unqualified table site: `public` tables insert `text`, others `qualifiedText`. */
+const assertTableSite = (sql: string, prefix = "", own: string[] = []) => {
+  assert.deepEqual(
+    completeAt(sql),
+    {
+      candidates: [...own, ...projectTables],
+      expected: "table",
+      prefix,
+      qualify: true,
+      scope: ["public"],
+    },
+    sql,
+  );
+};
+
+const assertSites = (cases: [string, "column" | "table", string[], string, string[]][]) => {
+  for (const [sql, expected, scope, prefix, candidates] of cases) {
+    assert.deepEqual(completeAt(sql), { candidates, expected, prefix, qualify: undefined, scope });
+  }
+};
+
+test("declares kind, text and the qualifiedText of tables", () => {
+  const analysis = analyze(
+    `${project}CREATE TABLE "My S"."a""b" (Plain int, "select" int, "Up" int, é int);`,
+  );
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.declarations.map(({ kind, qualifiedText, text }) => [kind, text, qualifiedText]),
+    [
+      ["table", '"Users"', 'auth."Users"'],
+      ["column", "id", undefined],
+      ["column", '"Email"', undefined],
+      ["function", "uid", undefined],
+      ["table", "orders", "app.orders"],
+      ["column", "id", undefined],
+      ["column", "total", undefined],
+      ["table", '"order"', 'public."order"'],
+      ["column", '"first name"', undefined],
+      ["column", '"Id"', undefined],
+      ["table", "users", "public.users"],
+      ["column", "id", undefined],
+      ["table", '"a""b"', '"My S"."a""b"'],
+      ["column", "plain", undefined],
+      ["column", '"select"', undefined],
+      ["column", '"Up"', undefined],
+      ["column", "é", undefined],
+    ],
+  );
+});
+
+test("completes table sites, qualifying tables outside public", () => {
+  assertTableSite("CREATE TABLE c (x int REFERENCES ▮", "", ["c"]);
+  assertTableSite("CREATE TABLE c (x int, FOREIGN KEY (x) REFERENCES ▮", "", ["c"]);
+  assertTableSite("ALTER TABLE users ADD FOREIGN KEY (id) REFERENCES ▮");
+  assertTableSite("ALTER TABLE users ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES us▮", "us");
+  assertTableSite("CREATE INDEX i ON ▮");
+  assertTableSite("CREATE UNIQUE INDEX IF NOT EXISTS i ON us▮", "us");
+  assertTableSite("ALTER TABLE ▮");
+  assertTableSite("ALTER TABLE ONLY ▮");
+  assertTableSite('ALTER TABLE "Us▮', '"Us');
+  assertTableSite('CREATE INDEX i ON "▮', '"');
+});
+
+test("completes the tables of a written schema without qualifying them", () => {
+  assertSites([
+    ["CREATE TABLE c (x int REFERENCES app.▮", "table", ["app"], "", ["orders"]],
+    [
+      "CREATE TABLE c (x int REFERENCES public.▮",
+      "table",
+      ["public"],
+      "",
+      ["c", '"order"', "users"],
+    ],
+    [
+      "ALTER TABLE users ADD FOREIGN KEY (id) REFERENCES Auth.▮",
+      "table",
+      ["auth"],
+      "",
+      ['"Users"'],
+    ],
+    ["CREATE INDEX i ON app.or▮", "table", ["app"], "or", ["orders"]],
+    ['CREATE INDEX i ON auth."U▮', "table", ["auth"], '"U', ['"Users"']],
+    ["ALTER TABLE app.▮", "table", ["app"], "", ["orders"]],
+    ["ALTER TABLE ONLY auth.▮", "table", ["auth"], "", ['"Users"']],
+  ]);
+});
+
+test("completes referenced columns and the columns of key constraints", () => {
+  const users = ["id", '"Email"'];
+  const auth = ["auth", "Users"];
+  const order = ['"first name"', '"Id"'];
+  assertSites([
+    ['CREATE TABLE c (x int REFERENCES auth."Users" (▮', "column", auth, "", users],
+    [
+      'CREATE TABLE c (x int, FOREIGN KEY (x) REFERENCES "order" (▮',
+      "column",
+      ["public", "order"],
+      "",
+      order,
+    ],
+    [
+      "CREATE TABLE c (x int, y int, FOREIGN KEY (x, y) REFERENCES app.orders (id, to▮",
+      "column",
+      ["app", "orders"],
+      "to",
+      ["id", "total"],
+    ],
+    [
+      'ALTER TABLE users ADD FOREIGN KEY (id) REFERENCES auth."Users" (▮',
+      "column",
+      auth,
+      "",
+      users,
+    ],
+    ["CREATE TABLE c (x int, y int, PRIMARY KEY (▮", "column", ["public", "c"], "", ["x", "y"]],
+    ["CREATE TABLE s.c (x int, y int, UNIQUE (x, ▮", "column", ["s", "c"], "", ["x", "y"]],
+    ["CREATE TABLE c (x int, CONSTRAINT f FOREIGN KEY (▮", "column", ["public", "c"], "", ["x"]],
+    ["DECLARE EXTERNAL TABLE e.t (a int, PRIMARY KEY (▮", "column", ["e", "t"], "", ["a"]],
+    [
+      "DECLARE EXTERNAL TABLE t (a int, b int, UNIQUE (a, ▮",
+      "column",
+      ["public", "t"],
+      "",
+      ["a", "b"],
+    ],
+    ['ALTER TABLE auth."Users" ADD PRIMARY KEY (▮', "column", auth, "", users],
+    [
+      "ALTER TABLE app.orders ADD CONSTRAINT u UNIQUE (id, ▮",
+      "column",
+      ["app", "orders"],
+      "",
+      ["id", "total"],
+    ],
+    ['ALTER TABLE "order" ADD FOREIGN KEY (▮', "column", ["public", "order"], "", order],
+    [
+      'ALTER TABLE ONLY "order" ADD CONSTRAINT f FOREIGN KEY ("Id", "▮',
+      "column",
+      ["public", "order"],
+      '"',
+      order,
+    ],
+    ["CREATE INDEX i ON app.orders (▮", "column", ["app", "orders"], "", ["id", "total"]],
+    ['CREATE INDEX i ON auth."Users" USING btree (id, Em▮', "column", auth, "Em", users],
+    ['ALTER TABLE "order" ALTER ▮', "column", ["public", "order"], "", order],
+    [
+      "ALTER TABLE ONLY app.orders ALTER COLUMN to▮",
+      "column",
+      ["app", "orders"],
+      "to",
+      ["id", "total"],
+    ],
+    ['ALTER TABLE "order" ALTER COLUMN "fi▮', "column", ["public", "order"], '"fi', order],
+  ]);
+});
+
+test("completion reads only the statement before the cursor", () => {
+  // Unfinished or broken text elsewhere does not matter.
+  assertTableSite("CREATE TABLE (;\nCREATE TABLE c (x int REFERENCES ▮ ) garbage (", "", ["c"]);
+  // The nearest `;` is inside a string: the previous boundary is used.
+  assertTableSite("CREATE TABLE c (x text DEFAULT 'a;b', y int REFERENCES ▮", "", ["c"]);
+  assertSites([
+    [
+      "ALTER TABLE app.orders ADD CHECK (id > 0);\nALTER TABLE app.orders ALTER ▮",
+      "column",
+      ["app", "orders"],
+      "",
+      ["id", "total"],
+    ],
+  ]);
+  // Four boundaries and 64 KiB bound the scan.
+  assert.equal(completeAt("CREATE TABLE c (x text DEFAULT ';;;;', y int REFERENCES ▮"), undefined);
+  assert.equal(completeAt(`CREATE TABLE c (${" ".repeat(65536)}x int REFERENCES ▮`), undefined);
+  // The returned declarations carry offsets in the whole document.
+  const source = "CREATE TABLE a (b int);\nCREATE TABLE c (x int, UNIQUE (";
+  const completion = languageService.complete!(source, source.length)!;
+  assert.deepEqual(
+    completion.declarations?.map(({ selection }) => text(source, selection)),
+    ["c", "x"],
+  );
+});
+
+test("a keyword column that only a definition refuses bare still completes at key sites", () => {
+  const source = 'CREATE TABLE t ("enforced" int, PRIMARY KEY (';
+  const completion = languageService.complete!(source, source.length)!;
+  const [candidate] = completionCandidates(completion, [
+    { declarations: completion.declarations! },
+  ]);
+  assert.deepEqual(analyze(`${source}${candidate!.text}));`).diagnostics, []);
+});
+
+test("offers no completion outside the listed sites", () => {
+  for (const sql of [
+    "▮",
+    "CREATE ▮",
+    "CREATE TABLE ▮",
+    "CREATE TABLE c (▮",
+    "CREATE TABLE c (x ▮",
+    "CREATE TABLE c (x int, ▮",
+    "CREATE TABLE c (x int REFERENCES▮",
+    "CREATE TABLE c (x int REFERENCES users (id, ▮",
+    "CREATE TABLE c (x text COLLATE ▮",
+    "CREATE TABLE c (x int CHECK (▮",
+    "CREATE TABLE c (x int DEFAULT ▮",
+    "CREATE TABLE c (x int, y int GENERATED ALWAYS AS (▮",
+    "CREATE TABLE c (x int DEFAULT auth.▮",
+    "CREATE INDEX i ON users (id COLLATE ▮",
+    "CREATE INDEX i ON users (lower(▮",
+    "CREATE INDEX i ON users ((▮",
+    "CREATE INDEX i ON users (id) WHERE ▮",
+    "ALTER TABLE IF EXISTS ▮",
+    "ALTER TABLE users ADD CHECK (▮",
+    "ALTER TABLE users ALTER id SET DEFAULT ▮",
+    "ALTER SEQUENCE s OWNED BY ▮",
+    "ALTER SEQUENCE s OWNED BY users.▮",
+    "ALTER SEQUENCE s OWNED BY app.orders.▮",
+    "CREATE VIEW v AS SELECT ▮",
+    "CREATE VIEW v AS SELECT 1 FROM ▮",
+    "CREATE VIEW v AS SELECT 1 FROM app.▮",
+    "CREATE MATERIALIZED VIEW v AS SELECT 1 FROM users JOIN ▮",
+    "SELECT ▮",
+    'CREATE TABLE c (x int REFERENCES "my ta▮',
+    'CREATE TABLE c (x int REFERENCES "users"▮',
+  ]) {
+    assert.equal(completeAt(sql), undefined, sql);
+  }
+  assert.equal(languageService.complete!("", 1), undefined);
 });

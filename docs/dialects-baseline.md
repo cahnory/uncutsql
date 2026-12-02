@@ -29,7 +29,7 @@ Before timing, each document passes three correctness checks: formatting is stab
 
 Inputs:
 
-- **Demo schemas**: every `apps/demo/examples/**/*.sql` file (8 files, 145–721 bytes).
+- **Demo schemas**: every `apps/demo/examples/**/*.sql` file outside the `codegen-<dialect>` examples (8 files, 145–721 bytes).
 - **Synthetic schema**: generated in memory with no randomness, so every choice derives from the table index. For `--tables N`, table `t` has:
   - `id INTEGER PRIMARY KEY AUTOINCREMENT`;
   - `code` with `NOT NULL UNIQUE COLLATE NOCASE CHECK (... BETWEEN ...)`;
@@ -118,7 +118,7 @@ The same script measures PostgreSQL rows after the SQLite ones, through the dial
 
 Inputs:
 
-- **Fixtures**: every `apps/vscode/tests/fixtures/postgresql/**/*.sql` file when that directory exists (DIA-09-7), otherwise every `libs/postgresql/tests/fixtures/schema/valid/*.sql` file. This run used the latter.
+- **Fixtures**: every `libs/postgresql/tests/fixtures/schema/valid/*.sql` file. The extension-host fixture is not used: its files reference other files and a missing table, so they do not lower one by one.
 - **Synthetic PostgreSQL schema** (`--postgresql-tables N`, default 25), deterministic: `CREATE SCHEMA app`, then for table `t` a table in `public` (even `t`) or `app` (odd `t`), quoted as `"Table_t"` every 5th table, with `id integer PRIMARY KEY`, `code` with `NOT NULL UNIQUE CHECK (... BETWEEN ...)`, `status` with `DEFAULT` and `CHECK ... IN (...)`, a `CURRENT_TIMESTAMP` default, 3–6 attribute columns, a column `REFERENCES` to table `t-1`, a named table `FOREIGN KEY` to table `t/2` and a composite `UNIQUE`; one index per table, and a view with a column list, `CASE`, `ORDER BY` and `LIMIT` every 3rd table. At 25 tables this is **60 statements, 19,709 bytes**. It is also measured with one invalid statement appended.
 
 Command: `node scripts/bench/dialect-baseline.ts --tables 2 --synthetic-runs 1` (the SQLite synthetic rows are reduced so the run takes seconds; the PostgreSQL rows are at their defaults). Environment: commit `9c4a95e` with the DIA-09-6 changes, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-11-30.
@@ -176,6 +176,44 @@ Command: `node scripts/bench/dialect-baseline.ts --tables 2 --synthetic-runs 1` 
 | synthetic (25 tables) + trailing syntax error | 19755 |    61 | languageService.analyze |    66.186 | 82.663 |         298.5 |              922 |
 
 As with SQLite, `analyze` costs about one parse: symbols, keys and references add under 1 ms on the 25-table schema. Every fixture stays under 4 ms median and the 20 KB synthetic schema takes about 67 ms. PostgreSQL parsing runs at about 220–600 KB/s on documents of a few hundred bytes or more, against about 80–190 KB/s for SQLite in the table above.
+
+## Completion (EA-03)
+
+`languageService.complete(document, document.length)` at every SQLite site of [ADR 0025](adr/0025-language-service-completion.md) Decision 5, on two documents: the partial statement alone, and the synthetic schema (200 tables) followed by it. Table sites cut the last synthetic table statement after the site's opening text; index sites use a one-line `CREATE INDEX`. Each document has 5 warm-up and 30 timed calls, and every call checks the expected kind. D1 uses the same service.
+
+Command: `pnpm bench:dialects`. Environment: commit `0128197` with the EA-03-2 bench changes, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-02.
+
+| Site (SQLite)              | Expected | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |
+| -------------------------- | -------- | --------------: | -----------: | ------------------: | ---------------: | ----: |
+| REFERENCES table           | table    |           3.770 |        6.363 |               3.561 |            6.293 |  0.94 |
+| REFERENCES columns         | column   |           6.772 |        9.640 |               6.847 |            9.775 |  1.01 |
+| PRIMARY KEY/UNIQUE columns | column   |           7.726 |       10.504 |               8.796 |           24.020 |  1.14 |
+| FOREIGN KEY columns        | column   |          20.058 |       22.667 |              20.092 |           23.062 |  1.00 |
+| CREATE INDEX target        | table    |           0.291 |        0.344 |               0.300 |            0.385 |  1.03 |
+| CREATE INDEX columns       | column   |           0.135 |        0.147 |               0.141 |            0.196 |  1.04 |
+
+Budget at every site: median ≤ 30 ms, p95 ≤ 60 ms, and synthetic median ≤ 1.5 × statement-alone median (Ratio). All sites meet it. `FOREIGN KEY` columns is the slowest because the closers fail before its tail is probed.
+
+## Completion (EA-04)
+
+The same measurement for `@uncutsql/postgresql` at every PostgreSQL site of Decision 5. The synthetic document is the 25-table PostgreSQL schema followed by the statement. Table sites and `CREATE TABLE` column sites cut the last synthetic table statement; index and `ALTER` sites use a one-line statement. Every call checks the expected kind and `qualify` (set at the three table sites, all unqualified).
+
+Command: `pnpm bench:dialects`. Environment: commit `7387db6` with the EA-04-2 bench changes, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-02.
+
+| Site (PostgreSQL)                   | Expected | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |
+| ----------------------------------- | -------- | --------------: | -----------: | ------------------: | ---------------: | ----: |
+| REFERENCES table                    | table    |           1.813 |        4.473 |               1.721 |            4.332 |  0.95 |
+| REFERENCES columns                  | column   |           3.335 |        6.527 |               3.303 |            6.269 |  0.99 |
+| PRIMARY KEY/UNIQUE columns          | column   |           3.910 |        6.495 |               3.900 |            6.452 |  1.00 |
+| CREATE TABLE FOREIGN KEY columns    | column   |           9.027 |       11.840 |              10.284 |           13.263 |  1.14 |
+| ALTER TABLE ADD FOREIGN KEY columns | column   |           0.434 |        0.556 |               0.431 |            0.598 |  0.99 |
+| ALTER TABLE ADD PRIMARY KEY columns | column   |           0.081 |        0.228 |               0.085 |            0.108 |  1.04 |
+| CREATE INDEX target                 | table    |           0.258 |        0.341 |               0.263 |            0.368 |  1.02 |
+| CREATE INDEX columns                | column   |           0.153 |        0.214 |               0.162 |            0.232 |  1.05 |
+| ALTER TABLE target                  | table    |           0.242 |        0.493 |               0.217 |            0.411 |  0.90 |
+| ALTER COLUMN                        | column   |           0.130 |        0.182 |               0.127 |            0.154 |  0.97 |
+
+All sites meet the EA-03 budget (median ≤ 30 ms, p95 ≤ 60 ms, Ratio ≤ 1.5).
 
 ## Observations
 

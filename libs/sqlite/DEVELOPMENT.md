@@ -391,7 +391,7 @@ Decoded values, encoding and fixtures are unchanged.
   foreign-key-only.
 - Table and column declarations carry `nameKey` (`uppercaseAscii` of the name) and
   `scope` (namespace key for a table, table key for a column). `TEMP` tables and
-  their columns have neither. `CREATE TABLE … AS` declares a table only.
+  their columns have neither (`scope` since EA-03-1, below). `CREATE TABLE … AS` declares a table only.
 
 ### Unresolved names and name validation (ED-05-2c, additive)
 
@@ -415,6 +415,34 @@ in these regions is already an `Identifier` node.
   `tableKeyColumnName`, `qualifierName`) is kept as written, checked by re-spelling
   its decoded name so comments and trailing text are refused; anything else is
   wrapped in double quotes with `"` doubled. Empty input or U+0000 gives `undefined`.
+
+### Completion context (EA-03-1, additive)
+
+[ADR 0025](../../docs/adr/0025-language-service-completion.md); D1 re-exports the
+service. No grammar or codec changes.
+
+- Declarations (tables and columns) carry `kind`, `text` and `scope`. `TEMP` ones
+  now have `scope` too (namespace key for a table, table key for a column) but
+  still no `nameKey`, so rename is unchanged. `text` is bare when `name()`'s three
+  codecs read it back unchanged, except `true`/`false` (a literal as a bare index
+  term); otherwise double-quoted.
+- `complete`: the replaced span is the identifier characters before the cursor
+  plus one opening `"`, `[` or backtick. The probe is the text from a boundary (a
+  `;` or the document start; 4 at most within 64 KiB, nearest first) to that span,
+  then `uncutsql_completion` and a tail, run through `analyze`. Nothing after the
+  cursor is read.
+- Tails: `)`, `));`, `);`, `;`, then after `(` or `,`
+  `) REFERENCES uncutsql_target);` (table `FOREIGN KEY (`), otherwise
+  ` (uncutsql_target);` (`CREATE INDEX … ON`). A parse error before the
+  placeholder skips to the next boundary.
+- A probe is accepted when a reference or occurrence names the placeholder; its
+  key gives `scope` and `expected`. The sites are therefore those of `analyze`:
+  `REFERENCES` table and columns, table `PRIMARY KEY`, `UNIQUE` and `FOREIGN KEY`
+  columns, and the `CREATE INDEX` target and bare terms. `qualify` is never set.
+- `temp` tables are candidates only where the key resolves in `temp` (a `TEMP`
+  table's `REFERENCES`, `CREATE INDEX temp.i ON`).
+- `declarations` are the probe's declarations ending before the span, with
+  document offsets.
 
 ### `TriggerAction` and `CreateTrigger` are explicit read-only interfaces (DIA-03-4)
 

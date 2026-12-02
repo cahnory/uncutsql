@@ -47,6 +47,15 @@ In this repository, `@uncutsql/*` packages resolve to their TypeScript sources. 
 
 `renamePlan` in `src/extension.ts` serves `prepareRename` and `provideRenameEdits` per [ADR 0018](../../docs/adr/0018-language-service-rename.md). It reads the project index (open buffers win) and refuses by throwing, in this order: no `service.name`; any file with a parse diagnostic (named); a position that is not a site (`renameSiteAt`); a key with no declaration, several declarations or no `nameKey`; an `unresolvedNames` entry whose `nameKey` equals the declaration `nameKey` (file, line and context; skipped when the new `nameKey` is unchanged); an invalid new name (`service.name` returns `undefined`); and a new `nameKey` already declared with the same `scope`. The edit replaces `renameSpans(key)` with `SchemaName.text` in every entry, closed files included. A table rename edits no column: column keys follow the table when the files are re-analyzed. Keys, name keys and scopes are compared with `===`; the extension never folds or quotes. Index columns are `occurrences`, so F12, hover and Find references do not see them.
 
+## Completion
+
+Per [ADR 0025](../../docs/adr/0025-language-service-completion.md) Decisions 7 and 8:
+
+- `src/extension.ts` registers one completion provider (triggers space, `(`, `,` and `.`) while at least one open document belongs to a project whose service has `complete`. `refresh` re-evaluates this on every project change, and closing a document does too. The request checks its own document's service again.
+- The per-document version cache also keeps `good`, the last analysis without diagnostics of the same service, in memory only; it is dropped when the document closes.
+- A request calls `service.complete(text, offset)`, then `completionCandidates` over the completion's own declarations (source 0, the current file) followed by `index.completionSources`: `good` for each open buffer, the disk entry for each closed file that parses, in schema file order. It never analyzes a buffer; a closed file not yet cached, or changed on disk, is read and analyzed.
+- The stale offsets of `good` are never read. Items use the candidate text as label, insert and filter text, replace `completion.span`, and name the declaring file. The extension never parses, folds, quotes or qualifies names.
+
 ## Verification
 
 Run `pnpm --filter uncutsql-vscode check:editor` to exercise the providers with an isolated VS Code profile. The command bundles `@uncutsql/sqlite` and `@uncutsql/postgresql` into self-contained stand-in packages and opens a temporary multi-root workspace: a copy of the demo with the `@uncutsql/sqlite` dialect, the PostgreSQL schema in `tests/fixtures/postgresql`, a file without configuration, a relative dialect module and a module without a language service. If a check fails, the command prints the extension-host error. It uses `code` on PATH or the executable named by `VSCODE_CLI`. On macOS it starts the app bundle that holds that CLI through `open -n -g -j`, so the test instance runs hidden and does not take focus.

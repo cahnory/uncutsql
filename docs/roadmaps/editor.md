@@ -6,7 +6,7 @@ Make the VS Code extension useful beyond parser errors, Outline and F12, using o
 
 This is a short, minimal-footprint project. ED-01 to ED-04 change only `apps/vscode`, plus at most small pure helpers in `libs/core/src/language-service.ts`. They need no grammar, dialect or parser change. They work for every dialect that exports a `languageService` (SQLite, D1, PostgreSQL today). ED-05 is optional and is the only milestone that touches the language services.
 
-Not in scope yet: MySQL, MariaDB and DuckDB language services, completion, references inside view and trigger bodies, an LSP server, and parser performance (see the [workspace roadmap](workspace.md#vs-code-support)).
+Table and column name completion is delivered by the [editor autocomplete roadmap](editor-autocomplete.md). Not in scope yet: MySQL, MariaDB and DuckDB language services, references inside view and trigger bodies, an LSP server, and parser performance (see the [workspace roadmap](workspace.md#vs-code-support)).
 
 ## Architectural invariants
 

@@ -26,8 +26,39 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   (even if it denotes another table or column); for SQLite `TEMP` tables; and for an invalid name
   (in PostgreSQL, longer than 63 bytes). Dialects without a language service rename support, such
   as a custom one, do not offer rename.
+- **Completion**: suggests table and column names from the whole project, open files or not,
+  quoted or schema-qualified when the dialect requires it. Each suggestion shows the file that
+  declares it. See [Completion](#completion).
 
-Completion is not available yet.
+## Completion
+
+Names are suggested at these places, including each following item of a list:
+
+| Where                                                                | Suggests |
+| -------------------------------------------------------------------- | -------- |
+| `REFERENCES ▮`                                                       | tables   |
+| `REFERENCES t (▮`                                                    | columns  |
+| `PRIMARY KEY (▮`, `UNIQUE (▮` and `FOREIGN KEY (▮` table constraints | columns  |
+| `CREATE INDEX … ON ▮`                                                | tables   |
+| `CREATE INDEX … ON t (▮` (plain column names)                        | columns  |
+| PostgreSQL: `ALTER TABLE ▮`                                          | tables   |
+| PostgreSQL: `ALTER TABLE t ADD …` key constraints, as above          | columns  |
+| PostgreSQL: `ALTER TABLE t ALTER COLUMN ▮`                           | columns  |
+
+In PostgreSQL, tables outside `public`, external ones included, are inserted qualified
+(`app.orders`), and after a written schema (`app.▮`) only that schema's tables are suggested.
+
+While a file fails to parse, as it usually does while you type, its suggestions come from the
+last version of it that parsed since it was opened.
+
+Limits:
+
+- No names inside expressions (`CHECK`, `DEFAULT`, `WHERE`, index expressions), views or triggers.
+- No keywords, types or functions.
+- A closed file that fails to parse suggests nothing.
+- PostgreSQL: no suggestions for `ALTER TABLE IF EXISTS ▮` or `ALTER SEQUENCE … OWNED BY ▮`.
+- Dialects without completion support in their language service, such as a custom one, get none.
+  The editor's own word suggestions may still appear.
 
 The extension works in trusted local workspaces and requires VS Code 1.110 or later.
 

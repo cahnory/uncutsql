@@ -30,11 +30,17 @@ export interface SchemaDiagnostic extends SourceSpan {
 /** A declaration that references can target. `key` is opaque and normalized by the dialect. */
 export interface SchemaDeclaration {
   readonly key: string;
+  /** What is declared. A declaration without `kind` is never a completion candidate. */
+  readonly kind?: SchemaSymbolKind;
   /** Opaque, dialect-normalized key of the declared name alone. Its presence makes the declaration renamable. */
   readonly nameKey?: string;
+  /** Tables only: SQL text that denotes the table from any namespace, such as `app.orders`. */
+  readonly qualifiedText?: string;
   /** Opaque key of the scope in which the name is unique: a namespace for a table, the table key for a column. */
   readonly scope?: string;
   readonly selection: SourceSpan;
+  /** SQL text that denotes the name alone, quoted when the dialect requires it. */
+  readonly text?: string;
 }
 
 export interface SchemaReference extends SourceSpan {
@@ -77,12 +83,75 @@ export interface SchemaName {
   readonly text: string;
 }
 
+export type SchemaCompletionKind = "column" | "table";
+
+/** What a completion request expects at the cursor. Keys are opaque, as everywhere else. */
+export interface SchemaCompletion {
+  /** Declarations of the probed statement, with offsets in `source`, which no analysis holds yet. */
+  readonly declarations?: readonly SchemaDeclaration[];
+  readonly expected: SchemaCompletionKind;
+  /** Table sites only: tables of other namespaces are candidates too, inserted with `qualifiedText`. */
+  readonly qualify?: boolean;
+  /** The table key for a column; for a table, the namespace key an unqualified name resolves in. */
+  readonly scope: string;
+  /** The typed prefix the inserted text replaces; empty (`start === end`) when nothing is typed. */
+  readonly span: SourceSpan;
+}
+
+export interface SchemaCandidate {
+  readonly key: string;
+  readonly kind: SchemaCompletionKind;
+  /** Index in `analyses` of the first analysis that declares `key`. */
+  readonly source: number;
+  /** The SQL text inserted for the candidate. */
+  readonly text: string;
+}
+
 export interface LanguageService {
   /** Analyzes one document. Synchronous and total: it never throws, and a parse failure is a diagnostic. */
   readonly analyze: (source: string) => SchemaAnalysis;
+  /** The completion context at `offset`. Pure, synchronous and total; `undefined` where no site is known. */
+  readonly complete?: (source: string, offset: number) => SchemaCompletion | undefined;
   /** Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it. */
   readonly name?: (input: string) => SchemaName | undefined;
 }
+
+/**
+ * Selects the completion candidates for `completion` from the analyses, in analysis then declaration order.
+ * A declaration is a candidate when its `kind` is `expected` and it has `text`, and either its `scope` is the
+ * completion's scope (inserting `text`), or the completion sets `qualify`, the declaration is a table with
+ * `qualifiedText` and another scope (inserting `qualifiedText`). One candidate per key: the first one wins.
+ */
+export const completionCandidates = (
+  completion: SchemaCompletion,
+  analyses: readonly Pick<SchemaAnalysis, "declarations">[],
+): SchemaCandidate[] => {
+  const keys = new Set<string>();
+  const candidates: SchemaCandidate[] = [];
+  analyses.forEach((analysis, source) => {
+    for (const declaration of analysis.declarations) {
+      if (declaration.kind !== completion.expected || keys.has(declaration.key)) {
+        continue;
+      }
+      let text: string | undefined;
+      if (declaration.scope === completion.scope) {
+        text = declaration.text;
+      } else if (
+        completion.qualify &&
+        declaration.kind === "table" &&
+        declaration.qualifiedText !== undefined
+      ) {
+        text = declaration.qualifiedText;
+      }
+      if (text === undefined) {
+        continue;
+      }
+      keys.add(declaration.key);
+      candidates.push({ key: declaration.key, kind: completion.expected, source, text });
+    }
+  });
+  return candidates;
+};
 
 /** Returns the first reference whose half-open span contains `offset`. */
 export const referenceAt = (

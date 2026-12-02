@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  completionCandidates,
   declarationAt,
   definitions,
   nameSpan,
@@ -10,7 +11,12 @@ import {
   renameSiteAt,
   renameSpans,
 } from "../src/index.ts";
-import type { SchemaAnalysis, SchemaReference } from "../src/index.ts";
+import type {
+  SchemaAnalysis,
+  SchemaCompletion,
+  SchemaDeclaration,
+  SchemaReference,
+} from "../src/index.ts";
 
 const analysis: SchemaAnalysis = {
   declarations: [
@@ -202,4 +208,168 @@ test("existing helpers ignore occurrences and reference selections", () => {
   ]);
   assert.deepEqual(definitions(qualifiedReference, renameAnalysis), [{ end: 17, start: 12 }]);
   assert.equal(declarationAt(renameAnalysis, 21), renameAnalysis.declarations[1]);
+});
+
+const span = { end: 0, start: 0 };
+const completionSite = (
+  expected: SchemaCompletion["expected"],
+  scope: string,
+  qualify?: boolean,
+): SchemaCompletion => ({ expected, scope, span, ...(qualify ? { qualify } : {}) });
+const declare = (
+  declaration: Omit<SchemaDeclaration, "selection"> & {
+    readonly selection?: SchemaDeclaration["selection"];
+  },
+): SchemaDeclaration => ({ selection: span, ...declaration });
+
+test("completionCandidates lists tables of the completion scope with their text", () => {
+  const candidates = completionCandidates(completionSite("table", "public"), [
+    {
+      declarations: [
+        declare({ key: "public.users", kind: "table", scope: "public", text: "users" }),
+        declare({
+          key: "app.orders",
+          kind: "table",
+          qualifiedText: "app.orders",
+          scope: "app",
+          text: "orders",
+        }),
+        declare({ key: 'public."Odd"', kind: "table", scope: "public", text: '"Odd"' }),
+      ],
+    },
+  ]);
+  assert.deepEqual(candidates, [
+    { key: "public.users", kind: "table", source: 0, text: "users" },
+    { key: 'public."Odd"', kind: "table", source: 0, text: '"Odd"' },
+  ]);
+});
+
+test("completionCandidates excludes other-scope tables without qualify", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({
+          key: "app.orders",
+          kind: "table",
+          qualifiedText: "app.orders",
+          scope: "app",
+          text: "orders",
+        }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("table", "public"), analyses), []);
+});
+
+test("completionCandidates inserts qualifiedText for other-scope tables under qualify", () => {
+  const candidates = completionCandidates(completionSite("table", "public", true), [
+    {
+      declarations: [
+        declare({
+          key: "public.users",
+          kind: "table",
+          qualifiedText: "public.users",
+          scope: "public",
+          text: "users",
+        }),
+        declare({
+          key: "app.orders",
+          kind: "table",
+          qualifiedText: "app.orders",
+          scope: "app",
+          text: "orders",
+        }),
+        declare({ key: "app.legacy", kind: "table", scope: "app", text: "legacy" }),
+      ],
+    },
+  ]);
+  assert.deepEqual(candidates, [
+    { key: "public.users", kind: "table", source: 0, text: "users" },
+    { key: "app.orders", kind: "table", source: 0, text: "app.orders" },
+  ]);
+});
+
+test("completionCandidates scopes columns by the table key and never qualifies them", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({ key: "MAIN.A.ID", kind: "column", scope: "MAIN.A", text: "id" }),
+        declare({ key: "MAIN.B.ID", kind: "column", scope: "MAIN.B", text: "id" }),
+        declare({ key: "MAIN.A", kind: "table", scope: "MAIN", text: "a" }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("column", "MAIN.A", true), analyses), [
+    { key: "MAIN.A.ID", kind: "column", source: 0, text: "id" },
+  ]);
+});
+
+test("completionCandidates ignores declarations without kind or text", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({ key: "public.plain", scope: "public", text: "plain" }),
+        declare({ key: "public.untexted", kind: "table", scope: "public" }),
+        declare({ key: "public.kept", kind: "table", scope: "public", text: "kept" }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("table", "public"), analyses), [
+    { key: "public.kept", kind: "table", source: 0, text: "kept" },
+  ]);
+});
+
+test("completionCandidates never offers function declarations", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({ key: "public.touch()", kind: "function", scope: "public", text: "touch" }),
+        declare({
+          key: "public.touch",
+          kind: "function",
+          qualifiedText: "public.touch",
+          scope: "public",
+          text: "touch",
+        }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("table", "public", true), analyses), []);
+  assert.deepEqual(completionCandidates(completionSite("column", "public", true), analyses), []);
+});
+
+test("completionCandidates keeps the first analysis for a duplicate key and reports its source", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({ key: "public.other", kind: "table", scope: "public", text: "other" }),
+      ],
+    },
+    {
+      declarations: [
+        declare({ key: "public.users", kind: "table", scope: "public", text: "users-first" }),
+        declare({ key: "public.users", kind: "table", scope: "public", text: "users-second" }),
+      ],
+    },
+    {
+      declarations: [
+        declare({ key: "public.users", kind: "table", scope: "public", text: "users-third" }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("table", "public"), analyses), [
+    { key: "public.other", kind: "table", source: 0, text: "other" },
+    { key: "public.users", kind: "table", source: 1, text: "users-first" },
+  ]);
+});
+
+test("completionCandidates compares scopes and keys exactly", () => {
+  const analyses = [
+    {
+      declarations: [
+        declare({ key: "Public.users", kind: "table", scope: "Public", text: "users" }),
+      ],
+    },
+  ];
+  assert.deepEqual(completionCandidates(completionSite("table", "public"), analyses), []);
 });
