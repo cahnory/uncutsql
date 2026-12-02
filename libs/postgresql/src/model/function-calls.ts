@@ -1,0 +1,405 @@
+import { functionKey } from "@uncutsql/core";
+import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
+
+import { builtinFunctionNames } from "./builtin-functions.ts";
+import { defaultNamespace } from "./identity.ts";
+import { isMaterialized } from "./views.ts";
+
+/*
+ * References from schema expressions to declared functions (ADR 0023 Decision 5). A call that
+ * resolves to declared functions is qualified in the model, so `f(a)` and `public.f(a)` are one
+ * value; a built-in call is left as written.
+ */
+
+/** Where a call stands; it decides which checks apply. */
+export type CallPosition =
+  | "argument default"
+  | "check"
+  | "default"
+  | "generated"
+  | "index expression"
+  | "index predicate"
+  | "view"
+  | "virtual";
+
+/** A problem with a call; `code` is the diagnostic code. */
+export interface CallProblem {
+  readonly code: string;
+  readonly message: string;
+}
+
+/** What a call can resolve to: the declarations of the document and those before the call. */
+export interface CallScope {
+  /** How many functions the whole document declares, by `callName(schema, name)`. */
+  readonly declared: ReadonlyMap<string, number>;
+  /** The functions declared before the statement being read. */
+  readonly earlier: () => Iterable<DatabaseFunction>;
+}
+
+type Record_ = Readonly<Record<string, unknown>>;
+
+const isRecord = (value: unknown): value is Record_ =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The key of a function name in `CallScope.declared`. */
+export const callName = (schema: string, name: string): string => JSON.stringify([schema, name]);
+
+/** The input arguments of a function: their count and how many have a default. */
+const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly total: number } => {
+  const args: unknown = fn.definition["arguments"];
+  const inputs = (Array.isArray(args) ? (args as unknown[]) : []).filter(
+    (argument) => !isRecord(argument) || argument["mode"] !== "out",
+  );
+  return {
+    defaults: inputs.filter((argument) => isRecord(argument) && argument["default"] !== undefined)
+      .length,
+    total: inputs.length,
+  };
+};
+
+/** Whether a call with `count` arguments (`"*"` for `f(*)`) is accepted by `fn`'s arity. */
+const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
+  if (count === undefined) {
+    return false;
+  }
+  const { defaults, total } = inputsOf(fn);
+  return total - defaults <= count && count <= total;
+};
+
+const argumentCount = (call: Record_): number | undefined =>
+  Array.isArray(call["arguments"]) ? call["arguments"].length : undefined;
+
+const typeLabel = (type: unknown): string =>
+  isRecord(type) && typeof type["name"] === "string"
+    ? `${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
+    : JSON.stringify(type);
+
+const label = (fn: DatabaseFunction): string =>
+  `${fn.identity.schema}.${fn.name}(${fn.signature.map(typeLabel).join(", ")})`;
+
+const plural = (count: number | undefined): string =>
+  count === undefined ? "(*)" : `${count} argument${count === 1 ? "" : "s"}`;
+
+const returnsOf = (fn: DatabaseFunction): Record_ => {
+  const returns: unknown = fn.definition["returns"];
+  return isRecord(returns) ? returns : {};
+};
+
+const isTrigger = (fn: DatabaseFunction): boolean => {
+  const type = returnsOf(fn)["type"];
+  return isRecord(type) && type["name"] === "trigger";
+};
+
+const isSetReturning = (fn: DatabaseFunction): boolean => {
+  const returns = returnsOf(fn);
+  return returns["setOf"] === true || Array.isArray(returns["table"]);
+};
+
+const isImmutable = (fn: DatabaseFunction): boolean => fn.definition["volatility"] === "immutable";
+
+/** The declared overloads `schema.name` whose arity accepts `count` arguments. */
+const candidates = (
+  functions: Iterable<DatabaseFunction>,
+  schema: string,
+  name: string,
+  count: number | undefined,
+): readonly DatabaseFunction[] =>
+  [...functions].filter(
+    (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
+  );
+
+/** The checks that the position of a call applies to each function it may resolve to. */
+const positionProblems = (
+  call: string,
+  position: CallPosition,
+  place: string,
+  found: readonly DatabaseFunction[],
+): readonly CallProblem[] => {
+  const names = (list: readonly DatabaseFunction[]) => list.map(label).join(", ");
+  const problems: CallProblem[] = [];
+  const triggers = found.filter(isTrigger);
+  if (triggers.length) {
+    problems.push({
+      code: "TriggerFunctionCall",
+      message: `${call} in ${place} calls ${names(triggers)}, which returns trigger: only a trigger can call it`,
+    });
+  }
+  const sets = found.filter(isSetReturning);
+  if (sets.length && position !== "view") {
+    problems.push({
+      code: "SetReturningFunctionCall",
+      message: `${call} in ${place} calls ${names(sets)}, which returns a set: PostgreSQL does not accept a set-returning function there`,
+    });
+  }
+  if (position === "virtual") {
+    problems.push({
+      code: "UserFunctionInVirtualColumn",
+      message: `${call} in ${place} calls ${names(found)}: PostgreSQL does not accept a user-defined function in a virtual generated column`,
+    });
+  } else if (
+    position === "generated" ||
+    position === "index expression" ||
+    position === "index predicate"
+  ) {
+    const volatile = found.filter((fn) => !isImmutable(fn));
+    if (volatile.length) {
+      problems.push({
+        code: "FunctionNotImmutable",
+        message: `${call} in ${place} calls ${names(volatile)}, which is not IMMUTABLE: PostgreSQL requires immutable functions there`,
+      });
+    }
+  }
+  return problems;
+};
+
+/** What `resolveCalls` makes of a node. */
+export interface ResolvedCalls<T> {
+  readonly node: T;
+  readonly problems: readonly CallProblem[];
+}
+
+/**
+ * The node with every `FunctionCall` resolved at `position`, and the problems found. `place`
+ * names where the node stands, for messages. Qualified calls to declared functions get their
+ * schema; built-in calls stay as written, except that `pg_catalog.f` becomes `f` when `public`
+ * also declares an `f`, because `fromDatabaseSchema` writes that form back as `pg_catalog.f`.
+ */
+export const resolveCalls = <T>(
+  node: T,
+  position: CallPosition,
+  place: string,
+  scope: CallScope,
+): ResolvedCalls<T> => {
+  const problems: CallProblem[] = [];
+  const resolve = (call: Record_): Record_ => {
+    const name = call["name"] as string;
+    const written = call["schema"] as string | undefined;
+    const count = argumentCount(call);
+    const text = `${written === undefined ? "" : `${written}.`}${name} with ${plural(count)}`;
+    const builtin = builtinFunctionNames.has(name);
+    const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
+    if (written === "pg_catalog") {
+      if (!builtin) {
+        problems.push({
+          code: "UndeclaredFunction",
+          message: `Call to pg_catalog.${name} in ${place}: pg_catalog has no function of that name`,
+        });
+        return call;
+      }
+      if (declaredInPublic) {
+        const { schema: _schema, ...rest } = call;
+        return rest;
+      }
+      return call;
+    }
+    if (written === undefined) {
+      if (builtin && !declaredInPublic) {
+        return call;
+      }
+      if (builtin) {
+        problems.push({
+          code: "AmbiguousFunctionCall",
+          message: `Call to ${name} in ${place} is ambiguous: ${name} is both a built-in function and declared in public; qualify it as public.${name}(…) or pg_catalog.${name}(…)`,
+        });
+        return call;
+      }
+    }
+    const schema = written ?? defaultNamespace;
+    const earlier = [...scope.earlier()];
+    const found = candidates(earlier, schema, name, count);
+    if (found.length === 0) {
+      const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
+      const total = scope.declared.get(callName(schema, name)) ?? 0;
+      problems.push({
+        code: "UndeclaredFunction",
+        message: `Call to ${text} in ${place}: no earlier CREATE FUNCTION declares ${schema}.${name} with that arity${
+          same.length === 0 ? "" : `; declared overloads: ${same.map(label).join(", ")}`
+        }${
+          total > same.length
+            ? `; ${schema}.${name} is also declared later, and a function must be declared before it is used`
+            : ""
+        }${written === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}`,
+      });
+      return call;
+    }
+    problems.push(...positionProblems(`Call to ${text}`, position, place, found));
+    return { ...call, schema };
+  };
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
+    if (!isRecord(value)) {
+      return value;
+    }
+    const mapped = Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, walk(item)]),
+    );
+    return value["_tag"] === "FunctionCall" && typeof value["name"] === "string"
+      ? resolve(mapped)
+      : mapped;
+  };
+  return { node: walk(node) as T, problems };
+};
+
+/**
+ * The model with every built-in call whose name is declared in `public` qualified as
+ * `pg_catalog.f(…)`: written bare, the call would be ambiguous.
+ */
+export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<string>): T => {
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
+    if (!isRecord(value)) {
+      return value;
+    }
+    const mapped = Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, walk(item)]),
+    );
+    return value["_tag"] === "FunctionCall" &&
+      value["schema"] === undefined &&
+      typeof value["name"] === "string" &&
+      builtinFunctionNames.has(value["name"]) &&
+      declaredInPublic.has(value["name"])
+      ? { ...mapped, schema: "pg_catalog" }
+      : mapped;
+  };
+  return walk(node) as T;
+};
+
+// Dependencies.
+
+/** What holds a reference to a function. */
+export type FunctionDependentKind =
+  | "check constraint"
+  | "column default"
+  | "function argument default"
+  | "generated column"
+  | "index"
+  | "materialized view"
+  | "view";
+
+/** An object that calls a function. */
+export interface FunctionDependent {
+  /** The argument of a `function argument default`, by position. */
+  readonly argument?: number;
+  /** The column of a default or generated column, or of a column CHECK. */
+  readonly column?: string;
+  /** The name of a CHECK constraint, when it has one. */
+  readonly constraint?: string;
+  /** The key of the function whose argument default calls, for a `function argument default`. */
+  readonly function?: string;
+  /** The table, view or function that holds the reference. */
+  readonly identity: TableIdentity;
+  /** The name of an index. */
+  readonly index?: string;
+  readonly kind: FunctionDependentKind;
+}
+
+/** The `FunctionCall` records under a node. */
+const callsIn = (node: unknown): readonly Record_[] => {
+  const found: Record_[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (isRecord(value)) {
+      if (value["_tag"] === "FunctionCall" && typeof value["name"] === "string") {
+        found.push(value);
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(node);
+  return found;
+};
+
+/**
+ * The objects that call each declared function, by function key: views and materialized views,
+ * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns and
+ * the argument defaults of functions. A call with several candidates depends on all of them. Built-in
+ * calls and calls to functions the model does not declare have no entry. Triggers join this map
+ * with PGA-07.
+ */
+export const functionDependents = (
+  model: DatabaseSchema,
+): ReadonlyMap<string, readonly FunctionDependent[]> => {
+  const functions = model.functions ?? [];
+  const result = new Map<string, FunctionDependent[]>();
+  const add = (node: unknown, dependent: FunctionDependent) => {
+    const keys = new Set<string>();
+    for (const call of callsIn(node)) {
+      if (typeof call["schema"] !== "string" || call["schema"] === "pg_catalog") {
+        continue;
+      }
+      for (const fn of candidates(
+        functions,
+        call["schema"],
+        call["name"] as string,
+        argumentCount(call),
+      )) {
+        keys.add(functionKey(fn));
+      }
+    }
+    for (const key of keys) {
+      result.set(key, [...(result.get(key) ?? []), dependent]);
+    }
+  };
+  for (const table of model.tables) {
+    const identity = table.identity;
+    const constraints = (list: typeof table.constraints, column?: string) => {
+      for (const item of list ?? []) {
+        const properties = item.properties;
+        const kind =
+          item.kind === "Check"
+            ? "check constraint"
+            : item.kind === "Default"
+              ? "column default"
+              : item.kind === "Generated"
+                ? "generated column"
+                : undefined;
+        if (kind !== undefined) {
+          add(properties["expression"], {
+            kind,
+            ...(column === undefined ? {} : { column }),
+            ...(typeof properties["name"] === "string" && kind === "check constraint"
+              ? { constraint: properties["name"] }
+              : {}),
+            identity,
+          });
+        }
+      }
+    };
+    constraints(table.constraints);
+    for (const column of table.columns ?? []) {
+      constraints(column.constraints, column.name);
+    }
+    for (const index of table.indexes ?? []) {
+      add([index.terms, index.where], {
+        identity,
+        index: index.name,
+        kind: "index",
+      });
+    }
+  }
+  for (const view of model.views ?? []) {
+    add(view.query, {
+      identity: view.identity,
+      kind: isMaterialized(view) ? "materialized view" : "view",
+    });
+  }
+  for (const fn of functions) {
+    const args: unknown = fn.definition["arguments"];
+    (Array.isArray(args) ? (args as unknown[]) : []).forEach((argument, at) => {
+      if (isRecord(argument) && argument["default"] !== undefined) {
+        add(argument["default"], {
+          argument: at,
+          function: functionKey(fn),
+          identity: fn.identity,
+          kind: "function argument default",
+        });
+      }
+    });
+  }
+  return result;
+};

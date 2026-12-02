@@ -16,7 +16,7 @@ import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { relationIdentity } from "./identity.ts";
 
 /*
  * Functions of ADR 0023 Decisions 1, 3 and 4: the model of `CREATE [OR REPLACE] FUNCTION` and the
@@ -469,13 +469,13 @@ const calledNames = (node: unknown): readonly string[] => {
     if (Array.isArray(value)) {
       value.forEach(visit);
     } else if (isRecord(value)) {
-      if (value["_tag"] === "FunctionCall" && typeof value["name"] === "string") {
-        found.push(
-          JSON.stringify([
-            typeof value["schema"] === "string" ? value["schema"] : defaultNamespace,
-            value["name"],
-          ]),
-        );
+      // A call without a schema is a built-in: resolved calls are qualified (Decision 5).
+      if (
+        value["_tag"] === "FunctionCall" &&
+        typeof value["name"] === "string" &&
+        typeof value["schema"] === "string"
+      ) {
+        found.push(JSON.stringify([value["schema"], value["name"]]));
       }
       Object.values(value).forEach(visit);
     }

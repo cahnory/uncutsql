@@ -17,6 +17,7 @@ import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { DataType, IndexMethod } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
+import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
 import {
   ambiguousDefaults,
@@ -792,6 +793,21 @@ native(
     );
   },
 );
+
+// ADR 0023 Decision 5: `builtin-functions.ts` equals the names in `pg_catalog`.
+native("builtin-functions.ts equals the distinct proname of pg_catalog", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ proname: string }>(
+          `SELECT DISTINCT proname FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+        )
+      ).rows,
+  );
+  const native = rows.map((row) => row.proname).toSorted();
+  assert.equal(native.length, 2788);
+  assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+});
 
 // ---------------------------------------------------------------------------
 // 7. Column facts (ADR 0005, Decision 2): write policies of identity and generated columns,

@@ -76,7 +76,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
       values with `EncodeError` and checks that its output maps back to the input model.
 - [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
-      [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
+    [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
       unqualified. `CONCURRENTLY`, `ONLY`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
@@ -137,7 +137,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 9e. Sequence migrations (PGA-03-7, ADR 0022 Decision 5): `lowerMigration` adds phase 6a
       (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE` of surviving
       sequences whose owner is dropped or changes, `DROP IDENTITY`), phase 7b (`DROP SEQUENCE …
-      RESTRICT`, except for sequences dropped with their owner table or column), sequence renames
+    RESTRICT`, except for sequences dropped with their owner table or column), sequence renames
       in phase 8 after column renames, phase 8b (`CREATE SEQUENCE`, then one `ALTER SEQUENCE` of
       changed parameters per changed definition) and phase 11b (`OWNED BY`). `sequenceChange`
       compares resolved parameters; a type change resets a bound at the old type's limit, as
@@ -160,12 +160,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `canonicalIndex` keep the options, so a method change is a drop and a create. The driver
       reads `pg_am.amname`, omits btree and refuses other methods by name.
 - [x] 9b. Operator classes (PGA-08-4, ADR 0020 Decision 3): `IndexTerm.opclass` (`{ name,
-      schema? }`, `schema` only `pg_catalog`, kept as written) after `COLLATE`. Names come from
+    schema? }`, `schema` only `pg_catalog`, kept as written) after `COLLATE`. Names come from
       `operatorClasses` in `model/operator-classes.ts`, the `pg_catalog` classes of the six methods
       with input type and `opcdefault`, checked against `pg_opclass` in the native suite. Another
       name, another schema and parameters `name(…)` are committed errors
       `(operator class <name> is not supported)` and `(an operator class with parameters is not
-      supported)`, replacing `(an operator class is not supported)`. The model term stores
+    supported)`, replacing `(an operator class is not supported)`. The model term stores
       `opclass` unqualified, except a class PostgreSQL would pick anyway: for a column term, the
       default for its type and the method (`defaultOperatorClass`: `anyarray` for arrays, `text`
       for `character varying`); for an expression term, any default class outside
@@ -202,7 +202,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0019 Decision 2):
       `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
       `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
-      join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
+    join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
       `Join.right` is a `FromItem`, a join there being written in parentheses. `querySyntax`
       (`codecs/query/compound.ts`) reads a parenthesized query as an operand: without its own
       `ORDER BY`/`LIMIT`/`OFFSET` it is its body; with them it is a `Query` operand
@@ -268,7 +268,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       when a materialized view of that name was dropped first, "is created … computed by its
       query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
       reads relkind `m` as that view and refuses an index on it as `index on materialized view
-      s.v.i`. Pair case: `migrations/materialized-views`.
+    s.v.i`. Pair case: `migrations/materialized-views`.
 - [x] 12. Out-of-line constraints (PGA-03-1, ADR 0019 Decision 3): `alterTable` reads
       `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
       (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
@@ -283,7 +283,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 13. Function syntax (PGA-06-3, ADR 0023 Decisions 2 and 3): `createFunction` reads
       `CREATE [OR REPLACE] FUNCTION [schema.]name (args) [RETURNS type | SETOF type | TABLE (…)] option …`
       into `CreateFunction`, with no model mapping yet. Arguments are `[IN | OUT | INOUT | IN OUT] [name] type
-      [{DEFAULT | =} expr]` (defaults read as `b_expr`); results may also be `void`, `trigger` and, with
+    [{DEFAULT | =} expr]` (defaults read as `b_expr`); results may also be `void`, `trigger` and, with
       `OUT` arguments, `record`. Options come in any order and keep their spelling (`STRICT` or
       `RETURNS NULL ON NULL INPUT`, `TO` or `=`, quoted `LANGUAGE`); a repeat is
       `ConflictingFunctionOptions` and `RETURNS trigger` with `sql` is `InvalidFunctionResult`, both parse errors
@@ -339,6 +339,11 @@ is synchronous and total:
   definition), `CREATE INDEX` (index), `CREATE FUNCTION` (function, without children) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
+- function calls: each `CREATE FUNCTION` declares the key `["pg_proc", namespace, name]`
+  (overloads share it; no `nameKey`, so it is not renamable), and each call whose name is declared
+  in the document is a reference with that key, `selection` on the name. `pg_proc` cannot be a
+  schema name, so the key never equals a table key. Built-in calls have no declaration and no
+  reference. `FunctionName` nodes are skipped by `unresolvedNames`;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
@@ -370,7 +375,7 @@ is synchronous and total:
     (expression terms, parenthesized terms, `WHERE`). The constraint
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
-    literals, function names (no node) and type names (`TypeName` is not entered) are not
+    literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
     reported. Triggers, `CREATE TABLE AS` and `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
@@ -417,6 +422,20 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-06-5 (ADR 0023 Decision 5): function calls in defaults (inline and `ALTER … SET DEFAULT`),
+  `CHECK` constraints, generated columns, index expressions and predicates, view queries and
+  argument defaults are resolved against `model/builtin-functions.ts` (the 2,788 names of
+  `pg_catalog`) and the functions declared earlier in the document. Two accepted forms become
+  `UndeclaredFunction`: an unqualified call to a name that is neither built-in nor declared
+  (`DEFAULT uuid_generate_v4()` without the extension), and a qualified call to an undeclared
+  function (`DEFAULT app.f()`). New diagnostics: `AmbiguousFunctionCall`, `FunctionNotImmutable`,
+  `UserFunctionInVirtualColumn`, `TriggerFunctionCall`, `SetReturningFunctionCall`. A resolved call
+  is qualified in the model (`schema: "public"`), so `f(a)` and `public.f(a)` are one value;
+  built-in calls are unchanged. `pg_catalog.f(…)` is written bare in the model when `public`
+  declares an `f` too, and `fromDatabaseSchema` writes such a call as `pg_catalog.f(…)`. Model
+  consumers that read `FunctionCall.schema` see `public` on user calls. New export:
+  `functionDependents(model)`. Source map: a `FunctionCall` node now starts with a `FunctionName`
+  child (the name tokens), which the language service reads; the AST and encoding are unchanged.
 - PGA-03-7 (ADR 0022 Decision 5): the script format accepts the leading keywords
   `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE`; an older driver refuses scripts that
   contain them, so the dialect and the driver move together. Lowering no longer refuses

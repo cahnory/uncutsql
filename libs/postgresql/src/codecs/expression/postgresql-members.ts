@@ -706,7 +706,12 @@ export const postgresqlExpressionMembers = (
         const name = yield* attempt(names.columnLabel, separator.next);
         const open = name && (yield* attempt(openParen, name.next));
         if (name !== undefined && open !== undefined) {
-          return { name: name.value, next: open.next, schema: schema.value };
+          return {
+            name: name.value,
+            names: [...schema.nodes, ...name.nodes],
+            next: open.next,
+            schema: schema.value,
+          };
         }
         return undefined;
       }
@@ -714,8 +719,26 @@ export const postgresqlExpressionMembers = (
       const open = name && (yield* attempt(openParen, name.next));
       return name === undefined || open === undefined
         ? undefined
-        : { name: name.value, next: open.next, schema: undefined };
+        : {
+            name: name.value,
+            names: name.nodes,
+            next: open.next,
+            schema: undefined,
+          };
     });
+
+  /** The `FunctionName` node of a call: the name tokens, which the language service resolves. */
+  const functionNameNode = (names: readonly SourceNode[]): readonly SourceNode[] =>
+    names.length === 0
+      ? []
+      : [
+          {
+            children: names,
+            end: names[names.length - 1]!.end,
+            kind: "FunctionName",
+            start: names[0]!.start,
+          },
+        ];
 
   const FunctionCall: ExpressionMember<FunctionCall, Expression> = {
     bExpr: true,
@@ -727,7 +750,7 @@ export const postgresqlExpressionMembers = (
         }
         let args: FunctionCall["arguments"] = [];
         let distinct = false;
-        let nodes: readonly SourceNode[] = [];
+        let nodes: readonly SourceNode[] = functionNameNode(head.names);
         let next = head.next;
         const all = yield* attempt(star, next);
         if (all !== undefined) {
@@ -738,7 +761,7 @@ export const postgresqlExpressionMembers = (
           distinct = distinctWord !== undefined;
           const list = yield* decodeList(expression, distinctWord?.next ?? next);
           args = list.value;
-          nodes = list.nodes;
+          nodes = [...nodes, ...list.nodes];
           next = list.next;
           if ((yield* attempt(words.order, next)) !== undefined) {
             return yield* rejectAt(next, unsupported("an aggregate ORDER BY"));

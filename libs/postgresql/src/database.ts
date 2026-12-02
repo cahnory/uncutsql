@@ -46,6 +46,8 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
+import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
 import {
   defaultNamespace,
@@ -74,6 +76,8 @@ type Side = DiffDiagnostic["side"];
 
 /** The sequence checks of the schema being read, which a table's expressions need. */
 interface TableHooks {
+  /** The expression with its function calls resolved (ADR 0023 Decision 5). */
+  readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
   /** The `Default` constraint with its `nextval` call resolved to a sequence. */
   readonly resolveDefault: (model: Constraint, column: string) => Constraint;
   /** Reports the sequence functions called in `node`, which stands in `place`. */
@@ -119,7 +123,18 @@ const tableModel = (
   const constraints: Constraint[] = [];
   for (const element of statement.elements) {
     if (element._tag !== "ColumnDefinition") {
-      const model = tableConstraintModel(element);
+      const written =
+        element._tag === "Check"
+          ? {
+              ...element,
+              expression: hooks.calls(
+                "check",
+                `a CHECK constraint of ${label}`,
+                element.expression,
+              ),
+            }
+          : element;
+      const model = tableConstraintModel(written);
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
@@ -141,7 +156,31 @@ const tableModel = (
       ...(element.collation === undefined
         ? []
         : [{ kind: collateKind, properties: { collation: element.collation } }]),
-      ...element.constraints.map((constraint) => {
+      ...element.constraints.map((original) => {
+        const constraint =
+          original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
+            ? {
+                ...original,
+                expression: hooks.calls(
+                  original._tag === "Check"
+                    ? "check"
+                    : original._tag === "Default"
+                      ? "default"
+                      : original.storage === "VIRTUAL"
+                        ? "virtual"
+                        : "generated",
+                  `${
+                    original._tag === "Check"
+                      ? "the CHECK constraint"
+                      : original._tag === "Default"
+                        ? "the default"
+                        : "the generated expression"
+                  } of column ${element.name}`,
+                  original.expression,
+                  element.name,
+                ),
+              }
+            : original;
         const model = columnConstraintModel(constraint);
         if (constraint._tag === "Default") {
           return hooks.resolveDefault(model, element.name);
@@ -252,6 +291,36 @@ export const toDatabaseSchema = (
           column,
         );
       }
+    };
+    // Every function the document declares, by name, for ambiguity and "declared later".
+    const declaredFunctions = new Map<string, number>();
+    for (const statement of statements) {
+      if (statement._tag === "CreateFunction") {
+        const key = callName(
+          relationIdentity(statement.schema, statement.name).schema!,
+          statement.name,
+        );
+        declaredFunctions.set(key, (declaredFunctions.get(key) ?? 0) + 1);
+      }
+    }
+    // Functions do not share the relation namespace: a table and a function can have one name.
+    const functions = new Map<string, DatabaseFunction>();
+    const callScope: CallScope = {
+      declared: declaredFunctions,
+      earlier: () => functions.values(),
+    };
+    const calls = <T>(
+      identity: TableIdentity,
+      position: CallPosition,
+      place: string,
+      node: T,
+      column?: string,
+    ): T => {
+      const resolved = resolveCalls(node, position, place, callScope);
+      for (const problem of resolved.problems) {
+        report(identity, problem.code, problem.message, column);
+      }
+      return resolved.node;
     };
     const resolveDefault = (identity: TableIdentity, model: Constraint, column: string) => {
       const expression = model.properties["expression"];
@@ -378,11 +447,29 @@ export const toDatabaseSchema = (
       }
       sequences.set(key, { ...sequence, owner });
     };
-    // Functions do not share the relation namespace: a table and a function can have one name.
-    const functions = new Map<string, DatabaseFunction>();
-    const createFunction = (statement: CreateFunction) => {
-      const identity = relationIdentity(statement.schema, statement.name);
+    const createFunction = (original: CreateFunction) => {
+      const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
+      // Argument defaults see the functions declared before this one, not the function itself.
+      const statement: CreateFunction = {
+        ...original,
+        arguments: original.arguments.map((argument) =>
+          argument.default === undefined
+            ? argument
+            : {
+                ...argument,
+                default: {
+                  ...argument.default,
+                  expression: calls(
+                    identity,
+                    "argument default",
+                    `an argument default of function ${label}`,
+                    argument.default.expression,
+                  ),
+                },
+              },
+        ),
+      };
       for (const name of [
         statement.schema,
         statement.name,
@@ -513,6 +600,7 @@ export const toDatabaseSchema = (
         identity,
         (code, message, column) => report(identity, code, message, column),
         {
+          calls: (position, place, node, column) => calls(identity, position, place, node, column),
           resolveDefault: (model, column) => resolveDefault(identity, model, column),
           scan: (place, node, column) => scan(identity, place, node, column),
         },
@@ -597,6 +685,28 @@ export const toDatabaseSchema = (
         );
         return;
       }
+      const resolved: CreateIndex = {
+        ...statement,
+        terms: statement.terms.map((term) => ({
+          ...term,
+          expression: calls(
+            identity,
+            "index expression",
+            `index ${identity.schema}.${identity.name}`,
+            term.expression,
+          ),
+        })),
+        ...(statement.where === undefined
+          ? {}
+          : {
+              where: calls(
+                identity,
+                "index predicate",
+                `the predicate of index ${identity.schema}.${identity.name}`,
+                statement.where,
+              ),
+            }),
+      };
       for (const violation of methodViolations(statement)) {
         report(
           identity,
@@ -606,7 +716,7 @@ export const toDatabaseSchema = (
       }
       const columns = relations.get(owner)!.columns ?? [];
       const index = indexModel(
-        statement,
+        resolved,
         (name) =>
           columns.find((column) => column.name === name)?.dataType as unknown as
             | DataType
@@ -653,7 +763,13 @@ export const toDatabaseSchema = (
         );
       }
       const key = tableKey(identity);
-      const view = viewModel(statement, identity);
+      const view = viewModel(
+        {
+          ...statement,
+          query: calls(identity, "view", label, statement.query),
+        },
+        identity,
+      );
       scan(identity, "a view", statement);
       if (taken(key)) {
         const existing = views.get(key);
@@ -680,10 +796,33 @@ export const toDatabaseSchema = (
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
       const action = statement.action;
+      const written =
+        action._tag === "AddConstraint" && action.constraint._tag === "Check"
+          ? {
+              ...action.constraint,
+              expression: calls(
+                target,
+                "check",
+                `a CHECK constraint of table ${label}`,
+                action.constraint.expression,
+              ),
+            }
+          : action._tag === "AddConstraint"
+            ? action.constraint
+            : undefined;
       const model =
         action._tag === "AddConstraint"
-          ? tableConstraintModel(action.constraint)
-          : columnConstraintModel({ _tag: "Default", expression: action.expression });
+          ? tableConstraintModel(written!)
+          : columnConstraintModel({
+              _tag: "Default",
+              expression: calls(
+                target,
+                "default",
+                `the default of column ${action.column}`,
+                action.expression,
+                action.column,
+              ),
+            });
       if (action._tag === "AddConstraint") {
         scan(target, `table ${label}`, action.constraint);
       }
@@ -918,6 +1057,17 @@ export const fromDatabaseSchema = (
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
     }
+    // A built-in call whose name `public` also declares is written `pg_catalog.f(…)`: bare, it
+    // would be ambiguous (ADR 0023 Decision 5).
+    const publicNames = new Set(
+      (model.functions ?? [])
+        .filter((item) => item.identity?.schema === defaultNamespace)
+        .map((item) => item.name),
+    );
+    const tables = publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables;
+    const views = publicNames.size
+      ? qualifyBuiltinCalls(model.views ?? [], publicNames)
+      : (model.views ?? []);
     const orderedFunctions = orderFunctions(model.functions ?? []);
     if (orderedFunctions === undefined) {
       return yield* refuse(
@@ -945,15 +1095,18 @@ export const fromDatabaseSchema = (
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
         (item) => sequenceSyntax(item, declared),
       )),
-      ...(yield* Effect.forEach(orderedFunctions, (item) => functionSyntax(item, declared))),
-      ...(yield* Effect.forEach(model.tables, (table) =>
+      ...(yield* Effect.forEach(
+        publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
+        (item) => functionSyntax(item, declared),
+      )),
+      ...(yield* Effect.forEach(tables, (table) =>
         tableStatements(table, declared, serials),
       )).flat(),
       ...(yield* Effect.forEach(
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
         alterSequenceSyntax,
       )).filter((item) => item !== undefined),
-      ...(yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared))),
+      ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

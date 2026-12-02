@@ -386,7 +386,15 @@ test("sequence functions are rejected outside a whole nextval default", () => {
     assert.deepEqual(codes(sql), ["UnsupportedSequenceFunction"], sql);
   }
   // A function of that name in another schema is a different function.
-  assert.doesNotThrow(() => convert("CREATE TABLE t (a bigint DEFAULT app.nextval('s'))"));
+  assert.doesNotThrow(() =>
+    convert(`CREATE SCHEMA app;
+      CREATE FUNCTION app.nextval(text) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
+      CREATE TABLE t (a bigint DEFAULT app.nextval('s'))`),
+  );
+  // Undeclared, it is an UndeclaredFunction (ADR 0023 Decision 5).
+  assert.deepEqual(codes("CREATE TABLE t (a bigint DEFAULT app.nextval('s'))"), [
+    "UndeclaredFunction",
+  ]);
 });
 
 test("fromDatabaseSchema writes unowned sequences before the tables and round-trips", () => {

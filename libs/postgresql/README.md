@@ -145,6 +145,18 @@ before the table. `DEFAULT currval(…)`, `lastval()` and `setval(…)` were acc
 errors (`UnsupportedSequenceFunction`). Migrations handle sequences; checking a live database
 against a schema with sequences does not yet.
 
+Function calls in defaults, `CHECK` constraints, generated columns, index expressions and
+predicates, views and argument defaults now resolve. An unqualified call to a name that is neither
+built-in nor declared (for example `DEFAULT uuid_generate_v4()` without a declared extension), and a
+qualified call to an undeclared function (`DEFAULT app.f()`), were accepted and are now errors
+(`UndeclaredFunction`): declare the function before the object that calls it. A call to a name
+that is both built-in and declared in `public` is an `AmbiguousFunctionCall`: write
+`public.f(…)` or `pg_catalog.f(…)`. Functions called from an index expression, an index predicate
+or a stored generated column must be `IMMUTABLE` (`FunctionNotImmutable`); a virtual generated
+column cannot call a user function (`UserFunctionInVirtualColumn`); a set-returning function
+(`SetReturningFunctionCall`) or a trigger function (`TriggerFunctionCall`) cannot be called in
+these expressions.
+
 ## How migrations are generated
 
 Changes are applied in place with `ALTER TABLE` wherever PostgreSQL allows it: adding,

@@ -45,6 +45,12 @@ function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
   }
 }
 
+/**
+ * The key of the functions named `name` in `schema`. The `pg_proc` prefix cannot be a schema
+ * name (`pg_` is reserved), so it never equals a table or column key.
+ */
+const functionKeyOf = (schema: string, name: string) => keyOf("pg_proc", schema, name);
+
 const span = ({ end, start }: { end: number; start: number }) => ({ end, start });
 
 const identifiers = (node: SourceNode) =>
@@ -68,11 +74,11 @@ const trimmed = ({
 
 /**
  * Every `Identifier` node under `node` except those of `skipped` (and their descendants) and of
- * type names. Function names are not nodes at all, so they never appear.
+ * type names and function names, which `FunctionName` nodes hold.
  */
 function* identifiersIn(node: SourceNode, skipped: ReadonlySet<SourceNode>): Generator<SourceNode> {
   for (const child of node.children) {
-    if (skipped.has(child) || child.kind === "TypeName") {
+    if (skipped.has(child) || child.kind === "TypeName" || child.kind === "FunctionName") {
       continue;
     }
     if (child.kind === "Identifier") {
@@ -147,11 +153,28 @@ const analyze = (source: string): SchemaAnalysis => {
       }
     }
   };
+  /** The function calls under `node`, resolved once every declaration is known. */
+  const calls: {
+    readonly name: SourceNode;
+    readonly schema: string | undefined;
+    readonly span: SourceNode;
+  }[] = [];
+  const addCalls = (node: SourceNode) => {
+    for (const call of descendants(node, "FunctionName")) {
+      const parts = identifiers(call);
+      calls.push({
+        name: parts.at(-1)!,
+        schema: parts.length > 1 ? nameOf(parts[0]!) : undefined,
+        span: call,
+      });
+    }
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
     if (outer.kind === "AlterTable") {
       // An out-of-line action declares and outlines nothing. Its foreign key still references, and
       // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
       const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      addCalls(node);
       const target = node.children.find((child) => child.kind === "QualifiedName")!;
       const { name, schema } = qualified(target);
       const table = [schema ?? defaultNamespace, nameOf(name)];
@@ -222,6 +245,14 @@ const analyze = (source: string): SchemaAnalysis => {
       ...(written === undefined ? {} : { detail: written }),
     };
     analysis.symbols.push(symbol);
+    addCalls(node);
+    if (outer.kind === "CreateFunction") {
+      // Overloads share one key, so a call has every overload as its definition.
+      analysis.declarations.push({
+        key: functionKeyOf(written ?? defaultNamespace, symbol.name),
+        selection: symbol.selection,
+      });
+    }
     if (outer.kind === "CreateView") {
       report("view", identifiersIn(node, new Set([target!])));
       for (const column of identifiers(node)) {
@@ -308,6 +339,18 @@ const analyze = (source: string): SchemaAnalysis => {
       }
     }
     addReferences(node);
+  }
+  // A call refers to a declared function only; a built-in name has no declaration to go to.
+  const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
+  for (const call of calls) {
+    const key = functionKeyOf(call.schema ?? defaultNamespace, nameOf(call.name));
+    if (declared.has(key)) {
+      analysis.references.push({
+        ...span(call.span),
+        key,
+        selection: span(call.name),
+      });
+    }
   }
   return trimmed(analysis);
 };

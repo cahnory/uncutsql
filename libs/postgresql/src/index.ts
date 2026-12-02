@@ -52,6 +52,8 @@ export type {
   MigrationWarning,
 } from "./migration/plan.ts";
 export type { DataType, DataTypeName } from "./model/data-type.ts";
+export { functionDependents } from "./model/function-calls.ts";
+export type { FunctionDependent, FunctionDependentKind } from "./model/function-calls.ts";
 export type {
   CreateIndex,
   IndexMethod,

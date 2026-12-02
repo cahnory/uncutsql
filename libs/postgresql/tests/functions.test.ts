@@ -395,13 +395,16 @@ test("bodies containing delimiters round-trip", () => {
 });
 
 test("functions come after namespaces and sequences, before tables, after their default calls", () => {
-  const sql = writeFrom(`
+  // A document declares a function before its callers; a model can list them in any order.
+  const declared = convert(`
     CREATE SCHEMA app;
     CREATE TABLE app.t (a integer DEFAULT 1);
     CREATE SEQUENCE app.s;
-    CREATE FUNCTION app.g(a integer DEFAULT app.h()) RETURNS integer ${sql1};
     CREATE FUNCTION app.h() RETURNS integer ${sql1};
+    CREATE FUNCTION app.g(a integer DEFAULT app.h()) RETURNS integer ${sql1};
     CREATE FUNCTION app.i(a integer DEFAULT app.g()) RETURNS integer ${sql1}`);
+  const [h, g, i] = declared.functions!;
+  const sql = write({ ...declared, functions: [i!, g!, h!] });
   const at = (text: string) => sql.indexOf(text);
   assert.ok(at("CREATE SCHEMA app") < at("CREATE SEQUENCE app.s"));
   assert.ok(at("CREATE SEQUENCE app.s") < at("FUNCTION app.h"));
@@ -420,7 +423,15 @@ test("orderFunctions keeps declaration order without default calls and refuses c
   );
   const calls = (name: string) => ({
     arguments: [
-      { default: { _tag: "FunctionCall", arguments: [], name }, type: { name: "integer" } },
+      {
+        default: {
+          _tag: "FunctionCall",
+          arguments: [],
+          name,
+          schema: "public",
+        },
+        type: { name: "integer" },
+      },
     ],
   });
   const [h, g] = functionsOf(`
