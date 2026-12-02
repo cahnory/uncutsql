@@ -63,6 +63,9 @@ export const emptyFingerprint: CatalogFingerprint = {
   views: [],
 };
 
+/** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
+const laterEntries: ReadonlySet<string> = new Set(["functions", "sequences"]);
+
 /** A recorded state: the canonical live model and the catalog fingerprint. */
 export interface HistoryState {
   readonly fingerprint: CatalogFingerprint;
@@ -155,8 +158,8 @@ const decodeState = (row: Record<string, unknown>) =>
           fingerprint === null ||
           Object.keys(emptyFingerprint).some((key) => {
             const entry = (fingerprint as Record<string, unknown>)[key];
-            // Rows written before the `functions` entry lack it, and then report drift in it.
-            return !(Array.isArray(entry) || (key === "functions" && entry === undefined));
+            // Rows written before an entry existed lack it, and then report drift in it.
+            return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
           })
         ) {
           throw new Error("Expected a catalog fingerprint");

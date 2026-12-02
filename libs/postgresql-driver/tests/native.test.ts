@@ -1200,6 +1200,38 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
 });
 
 native(
+  "a history row written by 0.1.x, without sequences and functions, reports drift",
+  async () => {
+    const schema = "CREATE TABLE t (a integer);";
+    const { files, models } = migrationFiles([schema, `${schema} CREATE TABLE u (b integer);`]);
+    await server.withDatabase(async (client) => {
+      const target = await urlOf(client);
+      await apply(target, files.slice(0, 1), models[1]!);
+      // Rewritten in JavaScript: a jsonb round trip would reorder the keys of every row.
+      const { rows } = await client.query<{ catalog_json: string; id: number }>(
+        `SELECT id, catalog_json FROM public."__uncutsql_migrations"`,
+      );
+      for (const row of rows) {
+        const {
+          functions: _functions,
+          sequences: _sequences,
+          ...older
+        } = JSON.parse(row.catalog_json) as Record<string, unknown>;
+        await client.query(
+          `UPDATE public."__uncutsql_migrations" SET catalog_json = $1 WHERE id = $2`,
+          [JSON.stringify(older), row.id],
+        );
+      }
+      // The row is read, not refused as malformed: the missing entries are drift, as documented.
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        "Database catalog differs from the last applied migration: functions, sequences",
+      );
+    });
+  },
+);
+
+native(
   "drift: an applied materialized view has none, a changed query or kind differs",
   async () => {
     const schema = `CREATE TABLE t (a integer, b integer);
