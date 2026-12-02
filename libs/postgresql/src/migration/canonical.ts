@@ -17,6 +17,7 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
@@ -76,7 +77,7 @@ const constraintName = (item: Constraint): string => String(item.properties["nam
  * The physical constraints of a table: the `Check`, `Unique`, `PrimaryKey` and `ForeignKey`
  * entries of its column and table constraints, as table constraints with resolved names, sorted
  * by name. A column `REFERENCES` becomes a one-column `ForeignKey`, and omitted referenced columns
- * resolve to the target's primary key in `model`. Placement, declaration order, `Null` markers
+ * resolve to the primary key of the target, a table or external table of `model`. Placement, declaration order, `Null` markers
  * and default spellings are dropped. NOT NULL stays a column property.
  */
 export const physicalConstraints = (
@@ -90,8 +91,14 @@ export const physicalConstraints = (
     : Effect.succeed(constraints);
 };
 
+/** The tables a foreign key can reference: external tables (ADR 0024) and the model's own. */
 const tablesByKey = (model: DatabaseSchema): ReadonlyMap<string, DatabaseTable> =>
-  new Map(model.tables.map((table) => [resolvedTableKey(table.identity), table]));
+  new Map(
+    [...(model.externals?.tables ?? []), ...model.tables].map((table) => [
+      resolvedTableKey(table.identity),
+      table,
+    ]),
+  );
 
 const physicalSet = (
   table: DatabaseTable,
@@ -659,7 +666,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - views reduced to their identity and name, with `query: null`, and the
  *   `postgresql:materialized` option of a materialized view kept;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body
- *   kept exactly (ADR 0023 Decision 6).
+ *   kept exactly (ADR 0023 Decision 6);
+ * - no externals: they resolve implicit referenced columns, then are dropped (ADR 0024
+ *   Decision 3).
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -693,6 +702,7 @@ export const canonicalDatabaseSchema = (
       );
     }
     yield* Effect.forEach(model.namespaces, namespaceStatement);
+    yield* externalStatements(model);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
     const tables = tablesByKey(model);

@@ -8,7 +8,9 @@ import { isMaterialized } from "./views.ts";
 /*
  * References from schema expressions to declared functions (ADR 0023 Decision 5). A call that
  * resolves to declared functions is qualified in the model, so `f(a)` and `public.f(a)` are one
- * value; a built-in call is left as written.
+ * value; a built-in call is left as written. External functions (ADR 0024) resolve like declared
+ * ones: they are in unmanaged schemas, so only a qualified call reaches them, and without a
+ * declared volatility they are volatile.
  */
 
 /** Where a call stands; it decides which checks apply. */
@@ -28,7 +30,10 @@ export interface CallProblem {
   readonly message: string;
 }
 
-/** What a call can resolve to: the declarations of the document and those before the call. */
+/**
+ * What a call can resolve to: the functions the document declares, created or external, and those
+ * declared before the call.
+ */
 export interface CallScope {
   /** How many functions the whole document declares, by `callName(schema, name)`. */
   readonly declared: ReadonlyMap<string, number>;
@@ -47,7 +52,11 @@ export const callName = (schema: string, name: string): string => JSON.stringify
 /** The input arguments of a function: their count and how many have a default. */
 const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly total: number } => {
   const args: unknown = fn.definition["arguments"];
-  const inputs = (Array.isArray(args) ? (args as unknown[]) : []).filter(
+  // An external function declares its input types only, as its signature.
+  if (!Array.isArray(args)) {
+    return { defaults: 0, total: fn.signature.length };
+  }
+  const inputs = (args as unknown[]).filter(
     (argument) => !isRecord(argument) || argument["mode"] !== "out",
   );
   return {

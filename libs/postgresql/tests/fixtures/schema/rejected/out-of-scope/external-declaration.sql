@@ -1,2 +1,0 @@
-DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY, email text, UNIQUE (email));
-DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;

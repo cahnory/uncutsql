@@ -1,4 +1,0 @@
-[
-  { "code": "UnsupportedExternal", "table": { "name": "users", "schema": "auth" } },
-  { "code": "UnsupportedExternal", "table": { "name": "uid", "schema": "auth" } }
-]

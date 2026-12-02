@@ -104,7 +104,6 @@ const parsesButInvalid = new Set([
   "rejected/invalid/alter-sequence-undeclared.sql",
   "rejected/invalid/alter-sequence-owner-schema.sql",
   "rejected/out-of-scope/alter-sequence-duplicate-owner.sql",
-  "rejected/out-of-scope/external-declaration.sql",
   "rejected/invalid/sequence-increment-zero.sql",
   "rejected/invalid/sequence-as-type.sql",
   "rejected/invalid/sequence-min-max.sql",

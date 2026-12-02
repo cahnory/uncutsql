@@ -34,7 +34,7 @@ import { calledFunctionKeys, functionDependents } from "../model/function-calls.
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
-import { externalRefusals, functionText } from "../model/labels.ts";
+import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
@@ -734,12 +734,6 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
-      // ADR 0024: externals never produce procedures, so the models are checked.
-      ...externalRefusals(before, after).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedExternal",
-        message: `${item.message}; remove the external declaration`,
-        table: qualified(item.identity),
-      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -1735,11 +1729,15 @@ export const lowerMigration = (
       .filter((item) => !redropped.has(item.key))
       .map((item) => item.operation);
 
-    // Graph diagnostics on the after model.
+    // Graph diagnostics on the after model. A view may read an external table, which exists before
+    // and after the migration (ADR 0024 Decision 3): it is no dependency of the view.
+    const externalTables = new Set(
+      (after.externals?.tables ?? []).map((table) => resolvedTableKey(table.identity)),
+    );
     for (const view of afterViews.values()) {
       for (const reference of viewReferences(view)) {
         const key = resolvedTableKey(reference);
-        if (!afterTables.has(key) && !afterViews.has(key)) {
+        if (!afterTables.has(key) && !afterViews.has(key) && !externalTables.has(key)) {
           diagnostics.push({
             code: "ViewReferencesMissingRelation",
             message: `View ${label(view.identity)} reads ${label(reference)}, which the desired schema does not declare; update the view query`,

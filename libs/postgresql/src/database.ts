@@ -47,6 +47,12 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  externalFunctionModel,
+  externalStatements,
+  externalTableModel,
+  orderExternals,
+} from "./model/externals.ts";
 import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
@@ -60,7 +66,6 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { indexModel, methodViolations } from "./model/indexes.ts";
-import { externalRefusals } from "./model/labels.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -75,6 +80,9 @@ import { tableStatements } from "./model/tables.ts";
 import { isMaterialized, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
+
+/** The remedy for an object in a schema the files do not create (ADR 0024). */
+const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
 
 /** The sequence checks of the schema being read, which a table's expressions need. */
 interface TableHooks {
@@ -297,7 +305,7 @@ export const toDatabaseSchema = (
     // Every function the document declares, by name, for ambiguity and "declared later".
     const declaredFunctions = new Map<string, number>();
     for (const statement of statements) {
-      if (statement._tag === "CreateFunction") {
+      if (statement._tag === "CreateFunction" || statement._tag === "DeclareExternalFunction") {
         const key = callName(
           relationIdentity(statement.schema, statement.name).schema!,
           statement.name,
@@ -307,9 +315,12 @@ export const toDatabaseSchema = (
     }
     // Functions do not share the relation namespace: a table and a function can have one name.
     const functions = new Map<string, DatabaseFunction>();
+    // Duplicates are kept, for `validateDatabase` to report them.
+    const externalTables: DatabaseTable[] = [];
+    const externalFunctions: DatabaseFunction[] = [];
     const callScope: CallScope = {
       declared: declaredFunctions,
-      earlier: () => functions.values(),
+      earlier: () => [...functions.values(), ...externalFunctions],
     };
     const calls = <T>(
       identity: TableIdentity,
@@ -489,7 +500,7 @@ export const toDatabaseSchema = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const { function: fn, problems } = functionModel(statement);
@@ -527,7 +538,7 @@ export const toDatabaseSchema = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const { definition, problems } = sequenceModel(statement);
@@ -595,30 +606,19 @@ export const toDatabaseSchema = (
         );
       }
     };
-    const declareExternal = (statement: DeclareExternalFunction | DeclareExternalTable) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      const kind = statement._tag === "DeclareExternalTable" ? "table" : "function";
-      const label = `external ${kind} ${identity.schema}.${identity.name}`;
-      const written =
-        statement._tag === "DeclareExternalFunction"
-          ? statement.arguments.map((argument) => argument.name)
-          : statement.elements.flatMap((element) =>
-              element._tag === "Column" ? [element.name] : element.columns,
-            );
-      for (const name of new Set([statement.schema, statement.name, ...written])) {
-        if (name !== undefined && nameTooLong(name)) {
-          report(
-            identity,
-            "NameTooLong",
-            `Name ${JSON.stringify(name)} in ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
-          );
-        }
+    const declareExternalTable = (statement: DeclareExternalTable) => {
+      const { problems, table } = externalTableModel(statement);
+      for (const problem of problems) {
+        report(table.identity, problem.code, problem.message, problem.column);
       }
-      report(
-        identity,
-        "UnsupportedExternal",
-        `The declaration of ${label} is not supported yet; remove it`,
-      );
+      externalTables.push(table);
+    };
+    const declareExternalFunction = (statement: DeclareExternalFunction) => {
+      const { function: fn, problems } = externalFunctionModel(statement);
+      for (const problem of problems) {
+        report(fn.identity, problem.code, problem.message);
+      }
+      externalFunctions.push(fn);
     };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
@@ -636,7 +636,7 @@ export const toDatabaseSchema = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const key = tableKey(identity);
@@ -786,7 +786,7 @@ export const toDatabaseSchema = (
         report(
           identity,
           "UndeclaredNamespace",
-          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
       const key = tableKey(identity);
@@ -975,8 +975,10 @@ export const toDatabaseSchema = (
           createView(statement);
           break;
         case "DeclareExternalFunction":
+          declareExternalFunction(statement);
+          break;
         case "DeclareExternalTable":
-          declareExternal(statement);
+          declareExternalTable(statement);
           break;
       }
     }
@@ -989,6 +991,14 @@ export const toDatabaseSchema = (
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
+      ...(externalTables.length || externalFunctions.length
+        ? {
+            externals: {
+              ...(externalFunctions.length ? { functions: externalFunctions } : {}),
+              ...(externalTables.length ? { tables: externalTables } : {}),
+            },
+          }
+        : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
@@ -1039,7 +1049,15 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   };
   const before = model.namespaces ?? [];
   const after = restored.namespaces ?? [];
+  const externals = orderExternals(model.externals);
+  const restoredExternals = orderExternals(restored.externals);
   return (
+    // Externals are written in key order, the primary key first (ADR 0024 Decision 2).
+    schemaValueEqual(
+      externals.functions as unknown as SchemaValue,
+      restoredExternals.functions as unknown as SchemaValue,
+    ) &&
+    schemaValueEqual(externals.tables.map(comparable), restoredExternals.tables.map(comparable)) &&
     before.length === after.length &&
     before.every((namespace) =>
       after.some((other) =>
@@ -1068,7 +1086,8 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then the sequences and the functions, then every table with a qualified name, each
+ * for every namespace that is not predefined, then the external declarations, the sequences and
+ * the functions, then every table with a qualified name, each
  * followed by its indexes, then every view with a qualified name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
@@ -1113,11 +1132,6 @@ export const fromDatabaseSchema = (
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
-    // ADR 0024: externals are refused by name, never written without them.
-    const externals = externalRefusals(model);
-    if (externals.length) {
-      return yield* refuse(externals.map((item) => item.message).join("; "));
-    }
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
@@ -1127,6 +1141,7 @@ export const fromDatabaseSchema = (
     const serials = serialColumns(model);
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
+      ...(yield* externalStatements(model)),
       ...(yield* Effect.forEach(
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
         (item) => sequenceSyntax(item, declared),

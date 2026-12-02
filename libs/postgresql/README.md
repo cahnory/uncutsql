@@ -157,6 +157,37 @@ column cannot call a user function (`UserFunctionInVirtualColumn`); a set-return
 (`SetReturningFunctionCall`) or a trigger function (`TriggerFunctionCall`) cannot be called in
 these expressions.
 
+### Objects that another tool owns
+
+Declare a table or function that UncutSQL must not manage, such as Supabase's `auth` objects, to
+reference it:
+
+```sql
+DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY, email text UNIQUE);
+DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;
+
+CREATE TABLE profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users,
+  created_by uuid DEFAULT auth.uid()
+);
+```
+
+- The object must be in a schema that the files do not create, and not in `public`
+  (`ExternalInManagedNamespace`). Declaring it twice is `DuplicateExternal`.
+- A table lists only what you rely on: columns (name, type, `NOT NULL`), `PRIMARY KEY` and
+  `UNIQUE`. A function lists its argument types, result and optional volatility; without one it
+  is `VOLATILE`, so it cannot be used in indexes or stored generated columns.
+- A function must be declared before its first call, and called with its schema and every
+  argument.
+- Migrations never create, alter or drop these objects. Changing only declarations generates no
+  migration.
+- `DECLARE` is not PostgreSQL: do not run schema files with `psql`.
+
+Not supported yet: external views, types, sequences and other kinds; checking that foreign keys
+and views name declared objects and columns; checking at apply time that the objects exist;
+ignoring unmanaged schemas in drift detection; editor navigation to declarations; and code
+generation for foreign keys to external tables, which it reports as missing targets.
+
 ## How migrations are generated
 
 Changes are applied in place with `ALTER TABLE` wherever PostgreSQL allows it: adding,

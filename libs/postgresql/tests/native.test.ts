@@ -48,9 +48,21 @@ const native = (name: string, body: (t: TestContext) => Promise<void>): void => 
 const fixtures = new URL("./fixtures/schema/", import.meta.url);
 const filesOf = (directory: string): readonly string[] =>
   globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .filter((file) => !file.endsWith(".setup.sql"))
     .map((file) => `${directory}/${file}`)
     .toSorted();
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
+/** The unmanaged side of a fixture: its optional `<fixture>.setup.sql`, run before it. */
+const setupOf = (file: string): string => {
+  const setup = new URL(file.replace(/\.sql$/, ".setup.sql"), fixtures);
+  return existsSync(setup) ? readFileSync(setup, "utf8") : "";
+};
+/** A document as PostgreSQL runs it: without its `DECLARE EXTERNAL` statements (ADR 0024). */
+const stripDeclarations = (text: string): string =>
+  text.replace(/^DECLARE EXTERNAL\b[^;]*;/gim, "");
+/** What creates a fixture's catalog in an empty database: its setup, then `text`. */
+const runnable = (file: string, text = source(file)): string =>
+  `${setupOf(file)}\n${stripDeclarations(text)}`;
 
 const schemaDocument = document(schema, trivia);
 const format = (text: string): string =>
@@ -185,7 +197,9 @@ test("configuration: a missing server fails with the underlying error and the re
 // ---------------------------------------------------------------------------
 // 2. Acceptance oracle.
 
-const valid = filesOf("valid");
+// `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
+// cannot run without a setup.
+const valid = [...filesOf("valid"), ...filesOf("valid-external")];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -201,7 +215,7 @@ const uncutsqlOnly = outOfScope.filter((file) =>
 for (const file of [...valid, ...outOfScope.filter((item) => !uncutsqlOnly.includes(item))]) {
   native(`PostgreSQL accepts ${file}`, async () => {
     await server.withDatabase(async (client) => {
-      await client.query(source(file));
+      await client.query(runnable(file));
     });
   });
 }
@@ -535,11 +549,10 @@ native("every nextval spelling gives equal catalogs", async () => {
 
 for (const file of valid) {
   native(`${file} and its formatted form give equal catalogs`, async () => {
-    const original = source(file);
-    const formatted = format(original);
-    const before = await snapshot(original);
+    const formatted = format(source(file));
+    const before = await snapshot(runnable(file));
     assert.ok(before.relations.length + before.schemas.length > 1, `${file} creates objects`);
-    assert.deepEqual(await snapshot(formatted), before);
+    assert.deepEqual(await snapshot(runnable(file, formatted)), before);
   });
 }
 
@@ -557,8 +570,10 @@ const fromModel = (text: string): string =>
 
 for (const file of valid) {
   native(`${file} and the statements of its JSON-restored model give equal catalogs`, async () => {
-    const original = source(file);
-    assert.deepEqual(await snapshot(fromModel(original)), await snapshot(original));
+    assert.deepEqual(
+      await snapshot(runnable(file, fromModel(source(file)))),
+      await snapshot(runnable(file)),
+    );
   });
 }
 
@@ -607,13 +622,20 @@ const derivedRows = (text: string) =>
       })),
   );
 
-const assertDerivedNames = async (text: string) => {
-  assert.deepEqual(sortRows(await constraintRows(text)), sortRows(derivedRows(text)));
+/** The constraints `text` creates over `setup` have the names its model derives. */
+const assertDerivedNames = async (text: string, setup = "") => {
+  const unmanaged = new Set(
+    (setup === "" ? [] : await constraintRows(setup)).map((row) => JSON.stringify(row)),
+  );
+  const created = (await constraintRows(`${setup}\n${stripDeclarations(text)}`)).filter(
+    (row) => !unmanaged.has(JSON.stringify(row)),
+  );
+  assert.deepEqual(sortRows(created), sortRows(derivedRows(text)));
 };
 
 for (const file of valid) {
   native(`${file}: PostgreSQL assigns the derived constraint names`, async () => {
-    await assertDerivedNames(source(file));
+    await assertDerivedNames(source(file), setupOf(file));
   });
 }
 
@@ -970,5 +992,10 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  valid.map((file) => ({ file, text: source(file) })),
+  valid.map((file) => ({
+    file,
+    runnable: runnable(file),
+    setup: setupOf(file),
+    text: source(file),
+  })),
 );

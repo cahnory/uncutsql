@@ -571,3 +571,11 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - `toDatabaseSchema` refuses each declaration with `UnsupportedExternal` until PGA-02-5.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-02-5-a — External objects in the model
+
+- PostgreSQL maps declarations to `DatabaseSchema.externals` and back, resolves calls and implicit foreign key columns against them, drops them from the canonical model and lowers without targeting them ([notes](../libs/postgresql/DEVELOPMENT.md#progress-at-a-glance), item 16). Foreign key and view target checks are PGA-02-5-b.
+- Native (PostgreSQL 18.7): the `valid-external/external-objects` fixture, over its setup script and without its `DECLARE` statements, passes acceptance, formatting, JSON-restored model, derived-name and migration checks, from and to the unmanaged side alone.
+- The fixture is outside `valid/` because the shared corpus and the driver tests run those files as plain PostgreSQL.
+
+Corpus acceptance (`pnpm corpus:postgresql`, report unchanged): 1 of 15 (6.7%).

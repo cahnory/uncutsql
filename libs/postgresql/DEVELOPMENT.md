@@ -357,6 +357,23 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       fail as `CREATE OR REPLACE`, and an `sql` body that reads a table created later); the
       corpus fixtures with functions now migrate both ways. Native migration scripts run with
       `SET LOCAL check_function_bodies = off`, as the driver does.
+- [x] 16. External objects (PGA-02-5-a, ADR 0024 Decisions 2 and 3): `src/model/externals.ts` maps
+      `DECLARE EXTERNAL TABLE` and `FUNCTION` to `model.externals` and back. Tables have empty
+      options, no indexes, only `NotNull` column constraints and unnamed `PrimaryKey` and
+      `Unique` table constraints (column keys included), the primary key first; functions have a
+      `definition` of `returns` and `volatility` only, so their arity is that of the signature and
+      no argument has a default. `validateDatabase` gives `DuplicateExternal` and
+      `ExternalInManagedNamespace`; diagnostics locate objects by identity, as all model
+      diagnostics do. `fromDatabaseSchema` writes tables, then functions, each by key, after
+      `CREATE SCHEMA`, and refuses other content with `EncodeError`. Calls resolve to external
+      functions declared earlier. `canonicalDatabaseSchema` resolves implicit referenced columns
+      against external primary keys, then drops `externals`. Lowering never targets externals and
+      a view may read an external table. Lowering compares the resolved foreign keys of both
+      models: if the primary key of an external changes under an implicit reference, the next
+      generated migration drops and adds that foreign key. Foreign key and view targets are not
+      checked yet (PGA-02-5-b); the language service and semantic resolver ignore externals
+      (PGA-02-6). Tests: `tests/externals.test.ts`; native fixtures in
+      `tests/fixtures/schema/valid-external/`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -369,8 +386,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 and the written volatility. Clauses and kinds outside the decision are committed errors
 (`… in an external declaration is not supported yet`, `DECLARE EXTERNAL VIEW is not supported yet`);
 argument modes (including `IN`), type modifiers on function types and `record` results are among
-them. There is no model yet: `toDatabaseSchema` reports `UnsupportedExternal` for each
-declaration (and `NameTooLong`), and the language service ignores them. Fixtures
+them. The model is item 16; the language service ignores the declarations. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
 
@@ -479,6 +495,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-02-5-a (ADR 0024): `MigrationDiagnosticCode` loses `UnsupportedExternal`; `DECLARE
+  EXTERNAL` and JSON-restored `externals` are accepted. Changed message: every
+  `UndeclaredNamespace` diagnostic ends with "; declare objects that another tool owns with
+  DECLARE EXTERNAL".
 - PGA-02-4: the `Statement` union gains `DeclareExternalTable` and `DeclareExternalFunction`, and
   `PostgresqlStatementMembers` gains `DECLARE_TABLE` and `DECLARE_FUNCTION`.
 - PGA-02-2 (ADR 0024 Decision 3): `MigrationDiagnosticCode` gains `UnsupportedExternal`. Until
@@ -559,6 +579,12 @@ against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0
   (UncutSQL-only syntax) is rejected by PostgreSQL;
 - every valid fixture and its formatted form give equal catalog snapshots
   (`tests/native/catalog.ts`).
+
+`tests/fixtures/schema/valid-external/` holds valid fixtures that declare externals. The native
+checks treat them as valid fixtures: they run an optional `<fixture>.setup.sql`, which creates
+the unmanaged side, then the fixture without its `DECLARE` statements (any valid fixture may have
+a setup script). They are outside `valid/`, which the conformance corpus and the driver tests run
+as plain PostgreSQL.
 
 The server comes from the exact dev dependency `embedded-postgres` 18.7.0-beta.19, whose
 `@embedded-postgres/<os>-<cpu>` package is allowlisted under `allowBuilds` in

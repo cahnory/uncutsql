@@ -89,6 +89,7 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 - [ ] Let schema files declare external objects (for example `auth.users` in Supabase) that foreign keys, views and triggers can reference without UncutSQL creating, altering or dropping them.
   - PGA-02-2: core externals and checkManagedScope; [record](../postgresql-adoption.md#pga-02-2--core-externals-and-managed-scope).
   - PGA-02-4: `DECLARE EXTERNAL` syntax, refused by the model until PGA-02-5; [record](../postgresql-adoption.md#pga-02-4--declare-external-syntax).
+  - PGA-02-5-a: externals in the PostgreSQL model, canonical form and migrations; target checks remain (PGA-02-5-b); [record](../postgresql-adoption.md#pga-02-5-a--external-objects-in-the-model).
 - [ ] Make drift detection and introspection ignore unmanaged schemas and objects owned by extensions (`pg_depend` with `deptype = 'e'`).
 - [ ] Check at apply time that every declared external object exists with compatible columns.
 

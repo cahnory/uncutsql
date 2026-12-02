@@ -53,7 +53,14 @@ const migrate = (client: Client, sql: string) =>
 export const migrationTests = (
   native: Native,
   server: NativeServer,
-  corpus: readonly { readonly file: string; readonly text: string }[],
+  corpus: readonly {
+    readonly file: string;
+    /** The setup, then the document without its `DECLARE` statements. */
+    readonly runnable: string;
+    /** The unmanaged side of the document (ADR 0024), or empty. */
+    readonly setup: string;
+    readonly text: string;
+  }[],
 ): void => {
   const emptyModel = modelOf("");
   /** The catalog after `sql`, then the migration script `migration`. */
@@ -65,16 +72,16 @@ export const migrationTests = (
     });
 
   // 1. Corpus migrations: empty → fixture builds the fresh catalog, fixture → empty removes it.
-  for (const { file, text } of corpus) {
+  for (const { file, runnable, setup, text } of corpus) {
     native(`${file}: migrating from an empty database gives a fresh build's catalog`, async () => {
       const after = modelOf(text);
       const up = Effect.runSync(script(upMigration(emptyModel, after), emptyModel, after));
-      assert.deepEqual(await snapshotOf("", up), await snapshotOf(text));
+      assert.deepEqual(await snapshotOf(setup, up), await snapshotOf(runnable));
     });
     native(`${file}: migrating to an empty schema gives an empty catalog`, async () => {
       const before = modelOf(text);
       const down = Effect.runSync(script(upMigration(before, emptyModel), before, emptyModel));
-      assert.deepEqual(await snapshotOf(text, down), await snapshotOf(""));
+      assert.deepEqual(await snapshotOf(runnable, down), await snapshotOf(setup));
     });
   }
 

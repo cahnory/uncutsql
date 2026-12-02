@@ -1,13 +1,13 @@
-// ADR 0024 Decision 2: DECLARE EXTERNAL TABLE and FUNCTION syntax. The model is not built yet.
+// ADR 0024 Decision 2: DECLARE EXTERNAL TABLE and FUNCTION syntax. The model is in
+// externals.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import { SchemaDiffError } from "@uncutsql/core";
 
-import { schema, toDatabaseSchema } from "../src/index.ts";
+import { schema } from "../src/index.ts";
 import { languageService } from "../src/language-service.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -145,28 +145,6 @@ test("other kinds and other DECLARE statements are rejected by name", () => {
     assert.ok(message.includes(`DECLARE EXTERNAL ${kind} is not supported yet`), message);
   }
   assert.match(failure("DECLARE c CURSOR FOR SELECT 1"), /other DECLARE statements/);
-});
-
-test("toDatabaseSchema reports every declaration, and long names", () => {
-  const long = "x".repeat(64);
-  const result = Effect.runSync(
-    Effect.result(
-      toDatabaseSchema(
-        parse(
-          `DECLARE EXTERNAL TABLE auth.users (${long} integer); DECLARE EXTERNAL FUNCTION f() RETURNS void`,
-        ),
-      ),
-    ),
-  );
-  assert.ok(Result.isFailure(result) && result.failure instanceof SchemaDiffError);
-  assert.deepEqual(
-    result.failure.diagnostics.map((item) => [item.code, item.table.schema, item.table.name]),
-    [
-      ["NameTooLong", "auth", "users"],
-      ["UnsupportedExternal", "auth", "users"],
-      ["UnsupportedExternal", "public", "f"],
-    ],
-  );
 });
 
 test("the language service accepts declarations", () => {
