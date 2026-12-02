@@ -18,6 +18,7 @@ import type {
   SourceSpan,
 } from "@uncutsql/core";
 
+import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
@@ -231,6 +232,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
   };
   /** The function calls under `node`, resolved once every declaration is known. */
   const calls: {
+    /** A `COMMENT ON FUNCTION` target, which is unresolved when the document declares no function. */
+    readonly comment?: true;
     readonly name: SourceNode;
     readonly schema: string | undefined;
     readonly span: SourceNode;
@@ -258,15 +261,16 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     Effect.runSync(grammar.names.columnLabel.decode(cursor));
   /** The uses of user type names, resolved once every declaration is known. */
   const typeUses: {
+    readonly context: "comment" | "type";
     readonly name: SourceNode;
     readonly schema: string | undefined;
     readonly span: SourceSpan;
   }[] = [];
   /**
    * The extension and user types under `node`. A `TypeName` node has no children, so its name is
-   * re-read.
+   * re-read. `context` is that of an unresolved user type.
    */
-  const addTypes = (node: SourceNode) => {
+  const addTypes = (node: SourceNode, context: "comment" | "type") => {
     for (const type of descendants(node, "TypeName")) {
       // The node may start in the trivia before the name, and extends over modifiers and arrays.
       const first = readName({ offset: type.start, source });
@@ -285,7 +289,12 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
         Effect.result(grammar.typeName.decode({ offset: type.start, source })),
       );
       if (read._tag === "Success" && isUserTypeName(read.success.value)) {
-        typeUses.push({ name, schema: qualifiedName ? first.value : undefined, span: use });
+        typeUses.push({
+          context,
+          name,
+          schema: qualifiedName ? first.value : undefined,
+          span: use,
+        });
       }
     }
   };
@@ -372,8 +381,86 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     const { name, schema } = qualified(executed);
     calls.push({ name, schema, span: executed });
   };
+  /** The keys of the views the document creates. */
+  const views = new Set<string>();
+  /** The `COMMENT ON COLUMN` columns, sorted into references and occurrences once views are known. */
+  const commentColumns: { readonly column: SourceNode; readonly relation: string[] }[] = [];
+  /**
+   * The names of a `COMMENT ON` target (ADR 0029 Decision 1). Index, constraint, sequence and
+   * schema names have no declaration and are not reported.
+   */
+  const addComment = (outer: SourceNode, { target }: CommentOn) => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    const written = node.children.find((child) => child.kind === "QualifiedName");
+    /** References the relation of `target`; returns its key parts. */
+    const addRelation = (use: SourceSpan, relationName: SourceNode, schema: string | undefined) => {
+      const relation = [schema ?? defaultNamespace, nameOf(relationName)];
+      analysis.references.push({
+        ...span(use),
+        key: keyOf(...relation),
+        selection: span(relationName),
+      });
+      return relation;
+    };
+    switch (target.kind) {
+      case "TABLE":
+      case "VIEW":
+      case "MATERIALIZED VIEW": {
+        const { name, schema } = qualified(written!);
+        addRelation(written!, name, schema);
+        break;
+      }
+      case "COLUMN": {
+        // `[schema.]relation.column`: direct identifiers, without a `QualifiedName`.
+        const parts = identifiers(node);
+        const column = parts.at(-1)!;
+        const table = parts.at(-2)!;
+        const schema = parts.at(-3);
+        const relation = addRelation(
+          { end: table.end, start: (schema ?? table).start },
+          table,
+          schema === undefined ? undefined : nameOf(schema),
+        );
+        commentColumns.push({ column, relation });
+        break;
+      }
+      case "CONSTRAINT":
+      case "TRIGGER": {
+        const { name, schema } = qualified(written!);
+        const relation = addRelation(written!, name, schema);
+        if (target.kind === "TRIGGER") {
+          const trigger = identifiers(node)[0]!;
+          analysis.references.push({
+            ...span(trigger),
+            key: keyOf("pg_trigger", ...relation, nameOf(trigger)),
+          });
+        }
+        break;
+      }
+      case "TYPE": {
+        const { name, schema } = qualified(written!);
+        typeUses.push({ context: "comment", name, schema, span: written! });
+        break;
+      }
+      case "FUNCTION": {
+        const { name, schema } = qualified(written!);
+        calls.push({ comment: true, name, schema, span: written! });
+        break;
+      }
+      case "EXTENSION":
+        addExtensionUse(target.name, identifiers(node)[0]!);
+        break;
+    }
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
-    addTypes(outer);
+    addTypes(outer, outer.kind === "CommentOn" ? "comment" : "type");
+    if (outer.kind === "CommentOn") {
+      // The statement declares and outlines nothing. Completion in its targets is not offered.
+      if (!completing) {
+        addComment(outer, parsed.success.value[position] as CommentOn);
+      }
+      continue;
+    }
     if (outer.kind === "AlterTable") {
       // An out-of-line action declares and outlines nothing. Its foreign key still references, and
       // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
@@ -436,7 +523,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
       const target = node.children.find((child) => child.kind === "QualifiedName")!;
       const { name, schema } = qualified(target);
-      typeUses.push({ name, schema, span: target });
+      typeUses.push({ context: "type", name, schema, span: target });
       continue;
     }
     if (outer.kind === "CreateTrigger") {
@@ -513,6 +600,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       });
     }
     if (outer.kind === "CreateView") {
+      views.add(keyOf(written ?? defaultNamespace, symbol.name));
       // FROM tables are references; their names stay unresolved too, so rename still refuses them.
       if (!completing) {
         addRelations(node, parsed.success.value[position]);
@@ -626,6 +714,12 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     }
     addReferences(node);
   }
+  // A view column has no declaration, so it is only a rename site. A relation that no view of the
+  // document names is read as a table, which another document may declare.
+  for (const { column, relation } of commentColumns) {
+    const uses = views.has(keyOf(...relation)) ? analysis.occurrences : analysis.references;
+    uses.push({ ...span(column), key: keyOf(...relation, nameOf(column)) });
+  }
   // A call refers to a function the document declares, else to the extension that provides its
   // name. A built-in name never reaches an extension unless qualified (ADR 0026 Decision 3).
   const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
@@ -638,6 +732,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
         key,
         selection: span(call.name),
       });
+    } else if (call.comment) {
+      report("comment", [call.name]);
     } else if (
       call.schema !== "pg_catalog" &&
       !(call.schema === undefined && builtinFunctionNames.has(called))
@@ -656,7 +752,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     if (declared.has(key)) {
       analysis.references.push({ ...span(use.span), key, selection: span(use.name) });
     } else {
-      report("type", [use.name]);
+      report(use.context, [use.name]);
     }
   }
   return trimmed(analysis);

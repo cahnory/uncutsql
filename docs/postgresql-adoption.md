@@ -1173,6 +1173,16 @@ Corpus acceptance stays 1 of 15 (6.7%).
 
 Corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-09-5 — Comment language service
+
+The language service reports `COMMENT ON` target names, so navigation and rename reach them ([language service notes](../libs/postgresql/DEVELOPMENT.md#language-service)). Core has the `comment` name context, and the VS Code rename refusal names it.
+
+- ADR 0029 reports view columns as occurrences "as in `CREATE VIEW` column lists", but those lists are `view` unresolved names. Comment targets follow the ADR's category: occurrences.
+- Functions and view columns stay non-renamable: their comment targets are rename sites of a key that has no `nameKey` or no declaration.
+- No native probes.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-09-8 — Comments in the semantic contract and generators
 
 Relations and columns of the semantic contract carry `comment`. The mapper copies it to mapped tables and columns unless `comments: false`, and `addJsDocComment` renders it in the Kysely and Effect SQL outputs ([ADR 0029](adr/0029-postgresql-comments.md) Decision 5; [user documentation](codegen.md#documentation-comments), [contract notes](../libs/typescript/DEVELOPMENT.md#mapped-schemas)). No resolver fills the field until PGA-09-9. Output for schemas without comments is unchanged.

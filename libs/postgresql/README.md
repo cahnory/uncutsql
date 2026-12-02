@@ -543,6 +543,12 @@ in `ALTER TYPE`, goes to its declaration and is renamed with it. This works with
 declared in another file has no definition from its uses and cannot be renamed. Labels are not
 names: renaming one is a text edit.
 
+In `COMMENT ON`, tables, views, table columns, types, functions, triggers and extensions go to
+their declarations, and renaming a table, column, type or trigger updates the target. Index,
+constraint, sequence and schema names there are neither followed nor renamed. A name that a
+`COMMENT ON TYPE` or `FUNCTION` target uses without a declaration in the same file cannot be
+renamed.
+
 ## Code generation
 
 `uncutsql codegen` works with this dialect. Match the mapper profile to what `pg`

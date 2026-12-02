@@ -370,6 +370,7 @@ export function activate(context: vscode.ExtensionContext) {
             `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
               {
                 check: "a CHECK constraint",
+                comment: "a COMMENT ON target",
                 default: "a DEFAULT expression",
                 generated: "a generated column expression",
                 index: "an index expression",

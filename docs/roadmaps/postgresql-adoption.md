@@ -237,6 +237,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the demo's `updated_at` trigger 
   - PGA-09-3: `COMMENT ON` syntax done; the model refuses it until PGA-09-4; [record](../postgresql-adoption.md#pga-09-3--comment-syntax).
   - PGA-09-4-a: comments fold into the model and canonical output writes them; default comments and migrations still to do; [record](../postgresql-adoption.md#pga-09-4-a--comment-model).
   - PGA-09-4-b: default comments of `public` and extensions fold to none, and the native suite checks `pg_description`; [record](../postgresql-adoption.md#pga-09-4-b--default-comments).
+  - PGA-09-5: the language service reports `COMMENT ON` target names, so navigation and rename reach them; [record](../postgresql-adoption.md#pga-09-5--comment-language-service).
 - [ ] Pass table and column comments through the semantic contract so that generators can emit them as documentation comments.
   - PGA-09-8: contract, mapper and both generators done; PostgreSQL does not fill comments until PGA-09-9; [record](../postgresql-adoption.md#pga-09-8--comments-in-the-semantic-contract-and-generators).
 

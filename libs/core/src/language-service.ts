@@ -54,6 +54,7 @@ export interface SchemaReference extends SourceSpan {
 /** Where an unresolved identifier token was found. */
 export type SchemaNameContext =
   | "check"
+  | "comment"
   | "default"
   | "generated"
   | "index"

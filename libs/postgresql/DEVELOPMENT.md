@@ -574,8 +574,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 `codecs/comment.ts` reads `COMMENT ON target IS string`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
 `CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments; migration
-lowering still refuses them (`UnsupportedComment`), and the language service does not report target
-names.
+lowering still refuses them (`UnsupportedComment`). Target names are reported by the
+[language service](#language-service).
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
   `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
@@ -881,6 +881,20 @@ is synchronous and total:
     cannot be renamed;
   - labels are neither declarations nor references. Completion mode drops type names, and core
     never offers a `type` declaration as a candidate. Tests: `tests/language-service-types.test.ts`;
+- comments ([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 1). `COMMENT ON`
+  declares and outlines nothing:
+  - references: the relation of `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN`, `CONSTRAINT … ON`
+    and `TRIGGER … ON` (table key, `selection` on the name; views have no declaration), the
+    `COLUMN` column, the `TRIGGER` name, the `EXTENSION`, and a `TYPE` target, signature type or
+    `FUNCTION` name (every overload) that the document declares;
+  - `occurrences`: the column of a view or materialized view that the document creates. A column of
+    any other relation is read as a table column, since another document may declare the table;
+  - `unresolvedNames`, context `comment`: a `TYPE` target, signature type or `FUNCTION` name that
+    the document does not declare, including extension and built-in functions;
+  - not reported: index, constraint, sequence and schema names;
+  - functions (no `nameKey`) and view columns (no declaration) cannot be renamed, although their
+    comment targets are among the key's rename sites;
+  - completion mode skips the statement. Tests: `tests/language-service-comments.test.ts`;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
@@ -913,8 +927,8 @@ is synchronous and total:
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
-    reported there. The `trigger` and `type` contexts are described under triggers and enum types
-    (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
+    reported there. The `trigger`, `type` and `comment` contexts are described under triggers, enum
+    types and comments (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
