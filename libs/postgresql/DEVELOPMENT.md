@@ -464,6 +464,20 @@ is synchronous and total:
     word, spaces, `a -- x`) is double-quoted with `"` doubled and `nameKey` is the raw input.
     `undefined` when empty, containing U+0000, or when `nameKey` exceeds 63 UTF-8 bytes.
 
+- completion ([ADR 0025](../../docs/adr/0025-language-service-completion.md)):
+  - every declaration has `kind` and `text` (bare only when `identifierToken` reads it back as
+    itself, otherwise double-quoted); tables also have `qualifiedText`.
+  - `complete` probes the statement before the cursor (boundaries: `;` or the document start, 4 at
+    most within 64 KiB) with `uncutsql_completion` and a tail, and accepts the probe when a
+    reference or occurrence names the placeholder. `qualify` is set for a table site written
+    without a qualifier.
+  - The probe runs `analyze` in completion mode, which drops the references of view `FROM` items
+    and of sequence owners (`OWNED BY`): they are not sites. A new reference source that is not a site must be
+    dropped there too.
+  - A parse failure before the placeholder moves to the next boundary, except that ` SET DEFAULT 0;`
+    is still tried: `ALTER TABLE t ALTER column` without `SET DEFAULT` is refused at `ALTER`,
+    before the column.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second

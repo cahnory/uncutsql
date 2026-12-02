@@ -2,9 +2,11 @@ import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
+import { nameSpan } from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
+  SchemaCompletion,
   SchemaDeclaration,
   SchemaDiagnostic,
   SchemaName,
@@ -16,6 +18,7 @@ import type {
 } from "@uncutsql/core";
 
 import { grammar } from "./grammar.ts";
+import { identifierPart } from "./lexer/characters.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { trivia } from "./tokens.ts";
@@ -124,7 +127,11 @@ function* elementNodes(node: SourceNode): Generator<SourceNode> {
   }
 }
 
-const analyze = (source: string): SchemaAnalysis => {
+/**
+ * `completing` leaves out the references that are not completion sites (ADR 0025 Decision 5): view
+ * `FROM` items and sequence owners.
+ */
+const analyze = (source: string, completing = false): SchemaAnalysis => {
   const analysis = {
     declarations: [] as SchemaDeclaration[],
     diagnostics: [] as SchemaDiagnostic[],
@@ -247,6 +254,9 @@ const analyze = (source: string): SchemaAnalysis => {
       continue;
     }
     if (outer.kind === "AlterSequence") {
+      if (completing) {
+        continue;
+      }
       // The owner table and column are references, as a foreign key's. The statement declares and
       // outlines nothing: the sequence is not an outline kind.
       const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
@@ -296,12 +306,16 @@ const analyze = (source: string): SchemaAnalysis => {
       // Overloads share one key, so a call has every overload as its definition.
       analysis.declarations.push({
         key: functionKeyOf(written ?? defaultNamespace, symbol.name),
+        kind: "function",
         selection: symbol.selection,
+        text: textOf(symbol.name),
       });
     }
     if (outer.kind === "CreateView") {
       // FROM tables are references; their names stay unresolved too, so rename still refuses them.
-      addRelations(node, parsed.success.value[position]);
+      if (!completing) {
+        addRelations(node, parsed.success.value[position]);
+      }
       report("view", identifiersIn(node, new Set([target!])));
       for (const column of identifiers(node)) {
         symbol.children.push({
@@ -331,11 +345,15 @@ const analyze = (source: string): SchemaAnalysis => {
     }
     const namespace = written ?? defaultNamespace;
     const tableKey = keyOf(namespace, symbol.name);
+    const tableText = textOf(symbol.name);
     analysis.declarations.push({
       key: tableKey,
+      kind: "table",
       nameKey: symbol.name,
+      qualifiedText: `${textOf(namespace)}.${tableText}`,
       scope: keyOf(namespace),
       selection: symbol.selection,
+      text: tableText,
     });
     const addColumn = (column: SourceNode) => {
       const first = identifiers(column)[0]!;
@@ -344,9 +362,11 @@ const analyze = (source: string): SchemaAnalysis => {
       symbol.children.push({ children: [], kind: "column", name, range: span(column), selection });
       analysis.declarations.push({
         key: keyOf(namespace, symbol.name, name),
+        kind: "column",
         nameKey: name,
         scope: tableKey,
         selection,
+        text: textOf(name),
       });
     };
     const addKeyColumns = (list: SourceNode) => {
@@ -436,6 +456,11 @@ const identifierToken = (input: string) => {
     : undefined;
 };
 
+const doubleQuoted = (value: string) => `"${value.replaceAll('"', '""')}"`;
+
+/** The SQL text inserted for a declared name: bare only when it reads back as itself. */
+const textOf = (value: string) => (identifierToken(value) === value ? value : doubleQuoted(value));
+
 /** Reads a new table or column name (ADR 0018 Decision 4). Pure, synchronous, never throws. */
 const name = (raw: string): SchemaName | undefined => {
   try {
@@ -446,7 +471,7 @@ const name = (raw: string): SchemaName | undefined => {
     const token = identifierToken(input);
     const result =
       token === undefined
-        ? { nameKey: input, text: `"${input.replaceAll('"', '""')}"` }
+        ? { nameKey: input, text: doubleQuoted(input) }
         : { nameKey: token, text: input };
     return new TextEncoder().encode(result.nameKey).length > maxNameBytes ? undefined : result;
   } catch {
@@ -454,7 +479,96 @@ const name = (raw: string): SchemaName | undefined => {
   }
 };
 
-/** PostgreSQL schema language service: diagnostics, Outline symbols, foreign-key navigation and rename data. */
+const placeholder = "uncutsql_completion";
+const closers = [")", "));", ");", ";"];
+/** Tried after `(` or `,`: `FOREIGN KEY (` in `CREATE TABLE`, then in `ALTER TABLE ADD`. */
+const listTails = [...closers, ") REFERENCES uncutsql_target);", ") REFERENCES uncutsql_target;"];
+const setDefaultTail = " SET DEFAULT 0;";
+/** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE` and `ALTER TABLE t ALTER`. */
+const wordTails = [...closers, " (uncutsql_target);", " ADD CHECK (true);", setDefaultTail];
+/** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
+const maxBoundaries = 4;
+const maxScan = 64 * 1024;
+
+/** The typed prefix: identifier characters ending at `offset`, with one opening quote before them. */
+const prefixStart = (source: string, offset: number) => {
+  let start = offset;
+  while (start > 0 && identifierPart.test(source[start - 1]!)) {
+    start -= 1;
+  }
+  return source[start - 1] === '"' ? start - 1 : start;
+};
+
+/** Statement starts before `end`, nearest first: after a `;`, or the document start. */
+const boundaries = (source: string, end: number) => {
+  const found: number[] = [];
+  for (let at = end; at >= Math.max(0, end - maxScan) && found.length < maxBoundaries; at -= 1) {
+    if (at === 0 || source[at - 1] === ";") {
+      found.push(at);
+    }
+  }
+  return found;
+};
+
+/** Completes the statement with a placeholder name and reads the site `analyze` reports for it. */
+const complete = (source: string, offset: number): SchemaCompletion | undefined => {
+  if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
+    return undefined;
+  }
+  const start = prefixStart(source, offset);
+  let previous = start - 1;
+  while (previous >= 0 && /\s/.test(source[previous]!)) {
+    previous -= 1;
+  }
+  const tails = source[previous] === "(" || source[previous] === "," ? listTails : wordTails;
+  for (const boundary of boundaries(source, start)) {
+    const head = source.slice(boundary, start);
+    const end = head.length + placeholder.length;
+    let failedBefore = false;
+    for (const tail of tails) {
+      // No tail repairs a failure before the placeholder, except that an unfinished
+      // `ALTER TABLE t ALTER column` is refused at its action, so `SET DEFAULT` is still tried.
+      if (failedBefore && tail !== setDefaultTail) {
+        continue;
+      }
+      const analysis = analyze(head + placeholder + tail, true);
+      const [failure] = analysis.diagnostics;
+      if (failure !== undefined) {
+        failedBefore ||= failure.start < head.length;
+        continue;
+      }
+      const site = [...analysis.references, ...(analysis.occurrences ?? [])].find((reference) => {
+        const named = nameSpan(reference);
+        return named.start === head.length && named.end === end;
+      });
+      if (site === undefined) {
+        continue;
+      }
+      const parts = JSON.parse(site.key) as string[];
+      // Keys are `[schema, table]` or `[schema, table, column]`.
+      const expected = parts.length === 3 ? "column" : "table";
+      return {
+        declarations: analysis.declarations
+          .filter((declaration) => declaration.selection.end <= head.length)
+          .map((declaration) => ({
+            ...declaration,
+            selection: {
+              end: declaration.selection.end + boundary,
+              start: declaration.selection.start + boundary,
+            },
+          })),
+        expected,
+        // A table written without a qualifier may name a table of any schema.
+        ...(expected === "table" && site.start === head.length ? { qualify: true } : {}),
+        scope: JSON.stringify(parts.slice(0, -1)),
+        span: { end: offset, start },
+      };
+    }
+  }
+  return undefined;
+};
+
+/** PostgreSQL schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
 export const languageService: LanguageService = {
   analyze: (source) => {
     try {
@@ -468,6 +582,13 @@ export const languageService: LanguageService = {
         references: [],
         symbols: [],
       };
+    }
+  },
+  complete: (source, offset) => {
+    try {
+      return complete(source, offset);
+    } catch {
+      return undefined;
     }
   },
   name,
