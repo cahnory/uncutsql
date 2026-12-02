@@ -125,19 +125,19 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 
 ### PGA-06 — Functions
 
-PGA-06 closed: corpus acceptance stays 1 of 15 (6.7%) and native function body changes apply in one transaction ([PGA-06-8](../postgresql-adoption.md#pga-06-8--closure)); see the [milestone record](../postgresql-adoption.md#pga-06--functions-milestone).
+Closed: corpus acceptance stays 1 of 15 (6.7%); native function body changes apply in one transaction ([PGA-06-8](../postgresql-adoption.md#pga-06-8--closure)); see the [milestone record](../postgresql-adoption.md#pga-06--functions-milestone).
 
 - [x] Support `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with dollar quoting, arguments, return types, volatility, `SECURITY DEFINER` and `SET search_path`.
-  - PGA-06-1: [ADR 0023](../adr/0023-postgresql-functions.md) decides the core `functions` kind keyed by signature, verbatim bodies, call resolution with `UndeclaredFunction` (breaking) and in-place or drop-and-create migrations that rebuild dependents, sliced into PGA-06-2 to PGA-06-8; [record](../postgresql-adoption.md#pga-06-1--functions-model-adr).
-  - PGA-06-7: the driver introspects functions, refuses unsupported and extension-owned ones by name and detects drift through a `functions` fingerprint entry (breaking); no coverage change; [record](../postgresql-adoption.md#pga-06-7--function-introspection-and-drift).
+  - PGA-06-1: functions model decided in [ADR 0023](../adr/0023-postgresql-functions.md); [record](../postgresql-adoption.md#pga-06-1--functions-model-adr).
+  - PGA-06-7: driver introspects functions, refuses unsupported and extension-owned ones, detects drift via a `functions` fingerprint; [record](../postgresql-adoption.md#pga-06-7--function-introspection-and-drift).
 - [x] Identify a function by name and argument types, to support overloading.
-  - PGA-06-2: core `functions` kind keyed by signature, with diff, procedures and a named `UnsupportedFunction` refusal in every dialect; [record](../postgresql-adoption.md#pga-06-2--core-functions).
-  - PGA-06-3: dollar-quoted function bodies and `CREATE [OR REPLACE] FUNCTION` syntax without model mapping; [record](../postgresql-adoption.md#pga-06-3--dollar-quotes-and-create-function-syntax).
-  - PGA-06-4: functions in `toDatabaseSchema` and `fromDatabaseSchema` with overloads, normalized bodies and `search_path`, and the outline; corpus acceptance stays 6.7%; [record](../postgresql-adoption.md#pga-06-4--functions-model).
+  - PGA-06-2: core `functions` kind keyed by signature, with `UnsupportedFunction` refusal; [record](../postgresql-adoption.md#pga-06-2--core-functions).
+  - PGA-06-3: dollar-quoted bodies and `CREATE [OR REPLACE] FUNCTION` syntax; [record](../postgresql-adoption.md#pga-06-3--dollar-quotes-and-create-function-syntax).
+  - PGA-06-4: functions with overloads in the PostgreSQL model and outline; [record](../postgresql-adoption.md#pga-06-4--functions-model).
 - [x] Compare bodies as normalized opaque text (invariant 5). Use `CREATE OR REPLACE` when the signature and return type stay the same, and drop and recreate otherwise, ordered around everything that depends on the function.
-  - PGA-06-6: `CREATE OR REPLACE` under the Decision 6 conditions, otherwise drop and create around views, indexes, `CHECK` constraints, defaults and generated columns, with rebuilt dependents, phases 7c, 8c and 9b, and the driver's function keywords and `check_function_bodies = off` (breaking); no coverage change; [record](../postgresql-adoption.md#pga-06-6--function-migrations).
+  - PGA-06-6: `CREATE OR REPLACE` or drop and create with rebuilt dependents; [record](../postgresql-adoption.md#pga-06-6--function-migrations).
 - [x] Track dependencies on functions from defaults, `CHECK` constraints, generated columns, indexes, views and triggers.
-  - PGA-06-5: calls resolve in every position (breaking: `UndeclaredFunction`), six diagnostics, `functionDependents(model)` and language-service references; triggers join `functionDependents` in PGA-07; corpus acceptance stays 6.7%; [record](../postgresql-adoption.md#pga-06-5--function-references).
+  - PGA-06-5: calls resolve everywhere (`UndeclaredFunction`), `functionDependents(model)` and references; triggers join in PGA-07; [record](../postgresql-adoption.md#pga-06-5--function-references).
 
 **Acceptance:** native tests change a function body that a `CHECK` constraint and an index use, and the migration applies in one transaction.
 
