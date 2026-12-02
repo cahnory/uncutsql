@@ -83,16 +83,16 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### PGA-02 — Managed scope and external objects
 
 - [x] Let the configuration declare which schemas UncutSQL manages, with `public` as the default.
-  - PGA-02-1: scope, external declarations, introspection and apply check decided in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md); [record](../postgresql-adoption.md#pga-02-1--managed-scope-adr).
-  - PGA-02-3: managedSchemas key, checked against the files; [record](../postgresql-adoption.md#pga-02-3--managed-schemas-configuration).
+  - PGA-02-1: scope, externals, introspection and apply check decided in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md); [record](../postgresql-adoption.md#pga-02-1--managed-scope-adr).
+  - PGA-02-3: `managedSchemas` key, checked against the files; [record](../postgresql-adoption.md#pga-02-3--managed-schemas-configuration).
 - [x] Let schema files declare external objects (for example `auth.users` in Supabase) that foreign keys, views and triggers can reference without UncutSQL creating, altering or dropping them.
-  - PGA-02-2: core externals and checkManagedScope; [record](../postgresql-adoption.md#pga-02-2--core-externals-and-managed-scope).
+  - PGA-02-2: core externals and `checkManagedScope`; [record](../postgresql-adoption.md#pga-02-2--core-externals-and-managed-scope).
   - PGA-02-4: `DECLARE EXTERNAL` syntax, refused by the model until PGA-02-5; [record](../postgresql-adoption.md#pga-02-4--declare-external-syntax).
-  - PGA-02-5-a: externals in the PostgreSQL model, canonical form and migrations; target checks remain (PGA-02-5-b); [record](../postgresql-adoption.md#pga-02-5-a--external-objects-in-the-model).
-  - PGA-02-5-b: foreign key and view targets resolve to declared or external objects (breaking); [record](../postgresql-adoption.md#pga-02-5-b--undeclared-reference-targets).
-  - PGA-02-6: editor support for externals and resolved foreign keys to them; trigger references join in PGA-07; [record](../postgresql-adoption.md#pga-02-6--language-service-and-semantics).
+  - PGA-02-5-a: externals in the model, canonical form and migrations; [record](../postgresql-adoption.md#pga-02-5-a--external-objects-in-the-model).
+  - PGA-02-5-b: foreign key and view targets must be declared or external (breaking); [record](../postgresql-adoption.md#pga-02-5-b--undeclared-reference-targets).
+  - PGA-02-6: editor support for externals and foreign keys to them; trigger references join in PGA-07; [record](../postgresql-adoption.md#pga-02-6--language-service-and-semantics).
 - [x] Make drift detection and introspection ignore unmanaged schemas and objects owned by extensions (`pg_depend` with `deptype = 'e'`).
-  - PGA-02-7: scoped introspection and fingerprint, extension objects ignored, new refusals (breaking); [record](../postgresql-adoption.md#pga-02-7--scoped-introspection-and-drift).
+  - PGA-02-7: scoped introspection and fingerprint, extension objects ignored (breaking); [record](../postgresql-adoption.md#pga-02-7--scoped-introspection-and-drift).
 - [x] Check at apply time that every declared external object exists with compatible columns.
   - PGA-02-8: every up transaction checks external tables and functions (breaking); [record](../postgresql-adoption.md#pga-02-8--apply-time-external-check).
 
