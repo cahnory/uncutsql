@@ -3,11 +3,17 @@
 import { Effect } from "effect";
 
 import { functionKey, tableKey } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
+import type {
+  DatabaseExtension,
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+} from "@uncutsql/core";
 import type { DataType } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
+import { byName, installedExtension } from "./extensions.ts";
 import { catalogQuery, literal, parseFormatType } from "./inspect.ts";
 
 /** A model data type as `format_type` writes it, with one `[]` per dimension. */
@@ -138,14 +144,31 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
     return mismatches;
   });
 
+const checkExtension = (session: PostgresSession, { name, schema, version }: DatabaseExtension) =>
+  Effect.map(installedExtension(session, name), (installed) => {
+    const label = `extension ${name}`;
+    if (installed === undefined) {
+      return [`${label} is missing`];
+    }
+    const mismatches: string[] = [];
+    if (installed.schema !== schema) {
+      mismatches.push(`${label} is in schema ${installed.schema}, declared ${schema}`);
+    }
+    // Without a pinned version, the live one is not compared.
+    if (version !== undefined && installed.version !== version) {
+      mismatches.push(`${label} is version ${installed.version}, declared ${version}`);
+    }
+    return mismatches;
+  });
+
 const byKey =
   <T>(key: (item: T) => string) =>
   (left: T, right: T): number =>
     key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
 
 /**
- * Fails with every mismatch between the externals of `model` and the live catalog, tables before
- * functions, each in key order. Must run in a transaction set up by `setUpTransaction`.
+ * Fails with every mismatch between the externals of `model` and the live catalog: tables, then
+ * functions, then extensions (ADR 0026 Decision 7), each in key or name order. Must run in a transaction set up by `setUpTransaction`.
  */
 export const checkExternals = (
   session: PostgresSession,
@@ -159,6 +182,9 @@ export const checkExternals = (
     const mismatches = [
       ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
       ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
+      ...(yield* Effect.forEach(byName(model.externals?.extensions), (extension) =>
+        checkExtension(session, extension),
+      )),
     ].flat();
     if (mismatches.length) {
       return yield* Effect.fail(

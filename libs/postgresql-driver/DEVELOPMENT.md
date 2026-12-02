@@ -133,6 +133,32 @@ Introspection (`src/inspect.ts`) checks live objects against the catalog of `@un
   drift (`apply` reports the schema difference first; the fingerprint differs in `extensions`).
   Drop it, or move it to an unmanaged schema and declare it external.
 
+## Extension availability (ADR 0026 Decision 7)
+
+`checkExtensions` (`src/extensions.ts`) checks `desired.extensions` in every up transaction of
+`runMigrations`: after history verification and before `checkExternals` and the script, including
+the final transaction with nothing pending. `down` does not run it.
+
+- Installed (`pg_extension`): the schema is the declared one, and another version than a pinned
+  one has a path in `pg_extension_update_paths`.
+- Not installed: `pg_available_extension_versions` has the name and any pinned version. The
+  `trusted` flag of that version (of the default version without a pin) decides the privilege: a
+  superuser if untrusted, `CREATE` on the database if trusted. The control file's `superuser`
+  flag is not read, so an untrusted extension with `superuser = false` is refused to other roles.
+- Not checked: required extensions, and extensions that only intermediate migrations create.
+  PostgreSQL fails at the statement.
+
+All problems are reported in one `PostgresExecutionError`, in extension name order:
+`Extensions are not available on the server: <problem>; <problem>`.
+
+### Breaking changes
+
+- `apply` fails before any script when a managed extension of the lock cannot be created or
+  updated as declared, also with nothing pending.
+- Changed message: a pinned version that the installed one cannot be updated to is reported as
+  `<name> cannot be updated from <installed> to <pinned> (no update path)` instead of a desired
+  schema difference.
+
 ## External objects (ADR 0024 Decision 5)
 
 `checkExternals` (`src/externals.ts`) compares `desired.externals` with the catalog, without
@@ -146,15 +172,18 @@ script, including the final transaction with nothing pending. `down` does not ru
   constraint, not partial and without expressions.
 - Function: found by `to_regprocedure` on its identity argument types, with `prokind 'f'`, the
   same `pg_get_function_result` and `proretset`, and the same volatility when one is declared.
+- Extension (ADR 0026 Decision 7): installed, in the declared schema, and at the pinned version
+  if one is declared.
 - Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
 
-All mismatches are reported in one `PostgresExecutionError`, tables before functions, each in key
-order: `External objects do not match their declarations: <mismatch>; <mismatch>`.
+All mismatches are reported in one `PostgresExecutionError`, tables, then functions, then
+extensions, each in key or name order:
+`External objects do not match their declarations: <mismatch>; <mismatch>`.
 
 ### Breaking changes
 
 - `apply` fails when an external of the lock is missing or incompatible, also with nothing
-  pending.
+  pending. This includes external extensions.
 
 ## Sequences (ADR 0022 Decision 6)
 

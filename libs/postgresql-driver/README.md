@@ -40,11 +40,19 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   version matches your schema files. An extension installed by hand in a managed schema such as
   `public` makes `apply` fail: drop it, or move it to a schema UncutSQL does not manage and
   declare it with `DECLARE EXTERNAL EXTENSION`.
+- **Extensions are checked first.** Before running a script, `apply` fails with "Extensions are
+  not available on the server: …", listing every problem, when an extension of your schema files
+  is not on the server (or not at the pinned `VERSION`), is installed in another schema, has no
+  update path to the pinned version, or must be created by a role that may not: an untrusted
+  extension needs a superuser, a trusted one needs `CREATE` on the database. Extensions that only
+  intermediate migrations create are not checked. The check also runs when nothing is pending, but
+  not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external table or function is missing or incompatible: columns need the declared types (modifiers
-  included), `NOT NULL` and keys; functions need the declared argument types, result and any
-  declared volatility. Extra columns and keys are accepted. The check also runs when nothing is
-  pending, but not on `down`. Privileges are not checked.
+  external table, function or extension is missing or incompatible: columns need the declared types
+  (modifiers included), `NOT NULL` and keys; functions need the declared argument types, result and
+  any declared volatility; extensions need the declared schema and any pinned version. Extra
+  columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
+  Privileges on external objects are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. A `public` schema that already has tables, views or extensions but no
   UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL

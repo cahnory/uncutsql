@@ -1507,12 +1507,6 @@ withAvailableExtensions(
     const version = (await installedVersions(client)).get("citext")!;
     const [row] = await historyRows(client);
     assert.equal(JSON.parse(row.database_json).extensions[0].version, version);
-    // A pinned version is compared.
-    const other = modelOf("CREATE EXTENSION citext VERSION '1.6'");
-    assert.equal(
-      (await applyFailure(target, files, other)).message,
-      "Database schema differs (desired): 1",
-    );
     // Pinning the installed version runs an update that changes nothing.
     const pinned = migrationFiles([
       "CREATE EXTENSION citext",
@@ -1611,6 +1605,139 @@ withExtensions(
       (await applyFailure(await urlOf(client), files, models[1]!)).message,
       /^Refusing to apply to a nonempty database without migration history/,
     );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Apply-time availability check of managed extensions (ADR 0026 Decision 7).
+
+const unavailable = "Extensions are not available on the server: ";
+
+/** A first apply of `schema` fails with `problems` and commits nothing. */
+const assertUnavailable = async (
+  client: pg.Client,
+  target: string,
+  schema: string,
+  problems: string,
+) => {
+  const { files, models } = migrationFiles([`${schema}; CREATE TABLE t (a integer)`]);
+  const error = await applyFailure(target, files, models[1]!);
+  assert.equal(error.message, `${unavailable}${problems}`);
+  assert.deepEqual(error.appliedIds, []);
+  assert.equal(await tableExists(client, "t"), false);
+  assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+};
+
+test("extensions: apply refuses one the server does not have", { skip: server.skip }, async (t) => {
+  await server.withDatabase(async (client) => {
+    const found = await client.query("SELECT FROM pg_available_extensions WHERE name = 'vector'");
+    if (found.rows.length) {
+      t.skip("extension vector is available on this server");
+      return;
+    }
+    await assertUnavailable(
+      client,
+      await urlOf(client),
+      "CREATE EXTENSION vector",
+      "vector is not available (pg_available_extensions has no vector)",
+    );
+  });
+});
+
+withAvailableExtensions(
+  "extensions: apply reports every unavailable version and foreign schema in name order",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const { rows } = await client.query<{ version: string }>(
+      "SELECT version FROM pg_available_extension_versions WHERE name = 'citext'",
+    );
+    const versions = rows
+      .map((row) => row.version)
+      .toSorted((left, right) => left.localeCompare(right, "en", { numeric: true }));
+    await client.query("CREATE SCHEMA other; CREATE EXTENSION pg_trgm SCHEMA other");
+    await assertUnavailable(
+      client,
+      await urlOf(client),
+      "CREATE EXTENSION pg_trgm; CREATE EXTENSION citext VERSION '9.9'",
+      `citext version 9.9 is not available (available: ${versions.join(", ")}); pg_trgm is installed in schema other, declared public`,
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a missing update path is refused with nothing pending, and not by down",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      "CREATE EXTENSION citext",
+      "CREATE EXTENSION citext; CREATE TABLE t (a integer)",
+    ]);
+    const target = await urlOf(client);
+    await apply(target, files, models[2]!);
+    assert.equal((await installedVersions(client)).get("citext"), "1.8");
+    const older = modelOf("CREATE EXTENSION citext VERSION '1.4'; CREATE TABLE t (a integer)");
+    assert.equal(
+      (await applyFailure(target, files, older)).message,
+      `${unavailable}citext cannot be updated from 1.8 to 1.4 (no update path)`,
+    );
+    assert.deepEqual(
+      await Effect.runPromise(
+        rollbackMigration(target, [files[1]!], older, verify, await checkpointOf(target)),
+      ),
+      { appliedIds: [], lastAppliedId: 1, rolledBackId: 2 },
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: with an update path the check passes and the pinned version is compared",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext VERSION '1.6'"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    assert.equal(
+      (await applyFailure(target, files, modelOf("CREATE EXTENSION citext VERSION '1.8'"))).message,
+      "Database schema differs (desired): 1",
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a role without CREATE or superuser is refused before any script",
+  ["citext", "pg_stat_statements"],
+  async (client) => {
+    // Roles belong to the cluster, not to the test database.
+    const role = `uncutsql_app_${process.pid}`;
+    await client.query(`CREATE ROLE ${role} LOGIN PASSWORD 'unused'`);
+    try {
+      // For the history table, which is created before the check.
+      await client.query(`GRANT CREATE ON SCHEMA public TO ${role}`);
+      const url = new URL(await urlOf(client));
+      if (url.searchParams.has("user")) {
+        url.searchParams.set("user", role);
+      } else {
+        url.username = role;
+        url.password = "unused";
+      }
+      await assertUnavailable(
+        client,
+        url.href,
+        "CREATE EXTENSION citext",
+        `citext needs CREATE on database ${client.database}: role ${role} does not have it`,
+      );
+      await client.query(
+        `GRANT CREATE ON DATABASE ${client.escapeIdentifier(client.database!)} TO ${role}`,
+      );
+      await assertUnavailable(
+        client,
+        url.href,
+        "CREATE EXTENSION citext; CREATE EXTENSION pg_stat_statements",
+        `pg_stat_statements needs a superuser: it is not trusted and role ${role} is not a superuser`,
+      );
+    } finally {
+      await client.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    }
   },
 );
 
@@ -1971,6 +2098,40 @@ const refusals: readonly (readonly [string, string, string])[] = [
 for (const [name, setup, message] of refusals) {
   native(`apply refuses ${name} among the externals`, refusedExternals(setup, message));
 }
+
+withAvailableExtensions(
+  "apply refuses missing, misplaced and other versions of external extensions",
+  ["citext", "pgcrypto", "uuid-ossp"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      `DECLARE EXTERNAL EXTENSION "uuid-ossp" SCHEMA extensions;
+       DECLARE EXTERNAL EXTENSION pgcrypto SCHEMA extensions;
+       DECLARE EXTERNAL EXTENSION citext SCHEMA extensions VERSION '1.8';
+       CREATE TABLE t (a integer)`,
+    ]);
+    await client.query(`CREATE SCHEMA extensions;
+      CREATE EXTENSION citext SCHEMA extensions VERSION '1.6';
+      CREATE SCHEMA other; CREATE EXTENSION "uuid-ossp" SCHEMA other`);
+    const target = await urlOf(client);
+    const error = await applyFailure(target, files, models[1]!);
+    assert.equal(
+      error.message,
+      `${mismatch}extension citext is version 1.6, declared 1.8; extension pgcrypto is missing; extension uuid-ossp is in schema other, declared extensions`,
+    );
+    assert.equal(await tableExists(client, "t"), false);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+    await client.query(`ALTER EXTENSION citext UPDATE TO '1.8';
+      ALTER EXTENSION "uuid-ossp" SET SCHEMA extensions;
+      CREATE EXTENSION pgcrypto SCHEMA extensions`);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    // Checked with nothing pending too.
+    await client.query("DROP EXTENSION pgcrypto");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      `${mismatch}extension pgcrypto is missing`,
+    );
+  },
+);
 
 native("externals accept extra live objects and a unique index as a key", async () => {
   const { files, models } = migrationFiles([referencing]);

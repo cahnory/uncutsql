@@ -747,3 +747,12 @@ The driver fingerprints extensions, counts them as a nonempty database and appli
 - Not verified: `vector` (not available on the test server), and `ALTER EXTENSION … ADD` or `DROP` of a member.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-11 — Apply-time extension check
+
+`apply` checks the availability, schema, update path and creation privilege of managed extensions, and the presence, schema and version of external ones, as [ADR 0026](adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check) Decision 7 decides. Details and the breaking changes are in [driver DEVELOPMENT](../libs/postgresql-driver/DEVELOPMENT.md#extension-availability-adr-0026-decision-7).
+
+- Native, PostgreSQL 18.7: `vector` unavailable; `citext` version 9.9; no update path from 1.8 to 1.4 with nothing pending, while `down` still runs; `pg_trgm` installed in another schema; a non-superuser role without `CREATE` on the database (`citext`) and with it (`pg_stat_statements`); external extensions missing, in another schema and at another version.
+- The external mismatches list tables, functions, then extensions in name order; the ADR's example sentence does not fix an order.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
