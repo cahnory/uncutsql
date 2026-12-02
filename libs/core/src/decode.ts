@@ -114,9 +114,12 @@ const identity = (value: unknown, path: string) => {
 };
 const trigger = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["identity", "name", "target", "definition"], path);
+  fields(item, ["identity", "name", "scope", "target", "definition"], path);
   identity(item.identity, `${path}.identity`);
   text(item.name, `${path}.name`);
+  if (Object.hasOwn(item, "scope") && item.scope !== "target") {
+    fail(`${path}.scope`, '"target"');
+  }
   identity(item.target, `${path}.target`);
   semanticValue(item.definition, `${path}.definition`);
 };

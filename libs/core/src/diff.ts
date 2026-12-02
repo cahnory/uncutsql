@@ -7,6 +7,7 @@ import {
   namespaceOf,
   schemaValueEqual,
   tableKey,
+  triggerKey,
 } from "./model.ts";
 import type {
   Constraint,
@@ -226,8 +227,11 @@ export const validateDatabase = (
     views.add(id);
   }
   const triggers = new Set<string>();
+  const externalTables = new Set(
+    (database.externals?.tables ?? []).map((table) => tableKey(table.identity)),
+  );
   for (const trigger of database.triggers ?? []) {
-    const id = tableKey(trigger.identity);
+    const id = triggerKey(trigger);
     if (triggers.has(id)) {
       diagnostics.push({
         code: "DuplicateTrigger",
@@ -237,6 +241,20 @@ export const validateDatabase = (
       });
     }
     triggers.add(id);
+    const target = tableKey(trigger.target);
+    if (!tables.has(target) && !views.has(target)) {
+      const { catalog, name, schema } = trigger.target;
+      const label = [catalog, schema, name].filter((part) => part !== undefined).join(".");
+      const isExternal = externalTables.has(target);
+      diagnostics.push({
+        code: isExternal ? "ExternalTriggerTarget" : "UnknownTriggerTarget",
+        message: isExternal
+          ? `Trigger ${trigger.name} on ${label} cannot be created: ${label} is external, and a trigger on it would alter an object outside the managed scope`
+          : `Trigger ${trigger.name} targets ${label}, which is not a table or view of the model`,
+        side,
+        table: trigger.identity,
+      });
+    }
   }
   const sequences = new Set<string>();
   for (const sequence of database.sequences ?? []) {
@@ -683,6 +701,51 @@ export const diffSequences = (
   return changes;
 };
 
+/**
+ * Trigger changes, paired by `triggerKey`. `renames` are the table renames the migration applies: a
+ * trigger follows its renamed target. There are no trigger renames.
+ */
+export const diffTriggers = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+): readonly TriggerChange[] => {
+  const changes: TriggerChange[] = [];
+  const oldTriggers = new Map<string, { target: TableIdentity; trigger: DatabaseTrigger }>();
+  const moved = (trigger: DatabaseTrigger) => renames.tables.has(tableKey(trigger.target));
+  // Triggers that follow a renamed table come last: they win a key over a trigger of a dropped view
+  // that had the table's new name.
+  const ordered = [...(before.triggers ?? [])].sort((a, b) => Number(moved(a)) - Number(moved(b)));
+  for (const trigger of ordered) {
+    const target = renames.tables.get(tableKey(trigger.target)) ?? trigger.target;
+    const key = triggerKey({ ...trigger, target });
+    const displaced = oldTriggers.get(key);
+    if (displaced) {
+      changes.push({ _tag: "TriggerRemoved", trigger: displaced.trigger });
+    }
+    oldTriggers.set(key, { target, trigger });
+  }
+  const newTriggers = new Map((after.triggers ?? []).map((item) => [triggerKey(item), item]));
+  for (const [key, { trigger }] of oldTriggers) {
+    if (!newTriggers.has(key)) {
+      changes.push({ _tag: "TriggerRemoved", trigger });
+    }
+  }
+  for (const [key, trigger] of newTriggers) {
+    const old = oldTriggers.get(key);
+    if (!old) {
+      changes.push({ _tag: "TriggerAdded", trigger });
+    } else if (
+      // With `scope: "target"` the key already holds the target; elsewhere a retarget is a change.
+      tableKey(old.target) !== tableKey(trigger.target) ||
+      !schemaValueEqual(old.trigger.definition, trigger.definition)
+    ) {
+      changes.push({ _tag: "TriggerChanged", after: trigger, before: old.trigger });
+    }
+  }
+  return changes;
+};
+
 /** Extensions are compared by name. Unpinning a version is no change. */
 const diffExtensions = (
   before: DatabaseSchema,
@@ -789,28 +852,7 @@ export const diffDatabases = (
         changes.push({ _tag: "ViewChanged", after: view, before: old });
       }
     }
-    const oldTriggers = new Map(
-      (before.triggers ?? []).map((trigger) => [tableKey(trigger.identity), trigger]),
-    );
-    const newTriggers = new Map(
-      (after.triggers ?? []).map((trigger) => [tableKey(trigger.identity), trigger]),
-    );
-    for (const [key, trigger] of oldTriggers) {
-      if (!newTriggers.has(key)) {
-        changes.push({ _tag: "TriggerRemoved", trigger });
-      }
-    }
-    for (const [key, trigger] of newTriggers) {
-      const old = oldTriggers.get(key);
-      if (!old) {
-        changes.push({ _tag: "TriggerAdded", trigger });
-      } else if (
-        tableKey(old.target) !== tableKey(trigger.target) ||
-        !schemaValueEqual(old.definition, trigger.definition)
-      ) {
-        changes.push({ _tag: "TriggerChanged", after: trigger, before: old });
-      }
-    }
+    changes.push(...diffTriggers(before, after));
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));
     return { changes };

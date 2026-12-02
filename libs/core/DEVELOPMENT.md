@@ -35,7 +35,23 @@ The logical procedures express requested changes. Each dialect chooses physical
 operations, dependency order, rebuild strategy and SQL rendering. Cross-dialect
 semantic equivalence is not inferred: adapters must agree on normalized values
 before comparison. Views carry a query, and triggers carry a target identity and a
-dialect-normalized definition. Changes to either trigger field produce a ReplaceTrigger procedure.
+dialect-normalized definition. A changed definition produces a ReplaceTrigger procedure.
+
+### Triggers
+
+- `DatabaseTrigger.scope` says where the name is unique. Absent: in its namespace (SQLite).
+  `"target"`: on its target (PostgreSQL). Decoding accepts no other value. Models, snapshots and
+  locks without it decode unchanged (`formatVersion: 2`); a CLI older than this field rejects a lock
+  that holds it.
+- `triggerKey(trigger)` is `[tableKey(target), identity.name]` as JSON with `scope: "target"`, and
+  `tableKey(identity)` otherwise.
+- `validateDatabase`: `DuplicateTrigger` (same `triggerKey`), `UnknownTriggerTarget` (the target is
+  neither a table nor a view of the model), `ExternalTriggerTarget` (the target is an external
+  table) and `UndeclaredNamespace` (the trigger and its target).
+- Diff: triggers are paired by `triggerKey` and follow the table renames of the migration, so
+  `resolveMigrationDecisions` recomputes them with `diffTriggers`. `TriggerChanged` means the
+  definition differs or, without `scope`, the target does. With `scope: "target"`, another target is
+  a removal and an addition. Triggers have no renames and no decisions.
 
 ### Sequences
 

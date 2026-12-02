@@ -813,3 +813,12 @@ Slice records: [PGA-05-1](#pga-05-1--extensions-model-adr), [PGA-05-2](#pga-05-2
 - Slices: PGA-07-2 core, -3 syntax, -4 model and references, -5 language service, -6 migrations, -7 driver and drift, -8 demo and closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-2 — Core triggers
+
+Core part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 2; the contract is in [`libs/core/DEVELOPMENT.md`](../libs/core/DEVELOPMENT.md#triggers). PostgreSQL still refuses triggers.
+
+- Without `scope` (SQLite), a changed target is still `TriggerChanged`. A trigger whose only change is a renamed target is now paired as unchanged.
+- A trigger that follows a renamed table takes the key from a same-named trigger on a dropped view that had the new name; the latter is `TriggerRemoved`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

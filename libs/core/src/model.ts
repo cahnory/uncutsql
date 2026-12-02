@@ -67,6 +67,11 @@ export interface DatabaseTrigger {
   readonly definition: SchemaValue;
   readonly identity: TableIdentity;
   readonly name: string;
+  /**
+   * Where the name is unique. Absent: in its namespace (SQLite). `"target"`: on its target
+   * (PostgreSQL), so `identity` and `target` together are the key.
+   */
+  readonly scope?: "target";
   /** Normalized identity of the table or view that owns this trigger. */
   readonly target: TableIdentity;
 }
@@ -156,6 +161,11 @@ export interface DatabaseSchema {
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
+
+export const triggerKey = (trigger: DatabaseTrigger): string =>
+  trigger.scope === "target"
+    ? JSON.stringify([tableKey(trigger.target), trigger.identity.name])
+    : tableKey(trigger.identity);
 
 export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
   JSON.stringify([

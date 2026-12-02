@@ -1,7 +1,13 @@
 import { Data, Effect } from "effect";
 
 import { decodeDatabaseSchema } from "./decode.ts";
-import { compareTable, diffDatabases, diffSequences, sequenceRenames } from "./diff.ts";
+import {
+  compareTable,
+  diffDatabases,
+  diffSequences,
+  diffTriggers,
+  sequenceRenames,
+} from "./diff.ts";
 import type { DatabaseDiff, DropGuard, TableAlteration, TableChange } from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
 import type { DatabaseSchema, SchemaValue, TableIdentity } from "./model.ts";
@@ -358,13 +364,15 @@ export const resolveMigrationDecisions = (
         ],
       };
     });
-    // Sequence changes depend on the table and column renames the reviewer just decided.
-    const withSequences = [
-      ...changes.filter((change) => !change._tag.startsWith("Sequence")),
-      ...diffSequences(before, after, sequenceRenames(changes)),
+    // Trigger and sequence changes depend on the renames the reviewer just decided.
+    const renames = sequenceRenames(changes);
+    const withRenames = [
+      ...changes.filter((change) => !/^(Sequence|Trigger)/.test(change._tag)),
+      ...diffTriggers(before, after, renames),
+      ...diffSequences(before, after, renames),
     ];
     const resolved: DatabaseDiff = {
-      changes: withSequences,
+      changes: withRenames,
       ...(dropGuards.length ? { dropGuards } : {}),
     };
     return { decisions: { ...pending, decisions: [...answers.values()] }, diff: resolved };

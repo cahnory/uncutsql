@@ -114,6 +114,21 @@ test("view options decode as a namespaced map of semantic values", () => {
   }
 });
 
+test("trigger scope decodes only as target and stays optional", () => {
+  const trigger = { definition: null, identity: { name: "t" }, name: "t", target: { name: "u" } };
+  for (const item of [trigger, { ...trigger, scope: "target" }]) {
+    const model = { tables: [], triggers: [item] };
+    assert.equal(Effect.runSync(decodeDatabaseSchema(model)), model);
+  }
+  for (const scope of ["namespace", null]) {
+    const model = { tables: [], triggers: [{ ...trigger, scope }] };
+    const result = Effect.runSync(Effect.result(decodeDatabaseSchema(model)));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof SchemaModelError);
+    assert.equal(result.failure.path, "$database.triggers[0].scope");
+  }
+});
+
 test("malformed view options fail at their path", () => {
   for (const options of [null, "m", ["m"]]) {
     const result = Effect.runSync(Effect.result(decodeDatabaseSchema(withViewOptions(options))));
