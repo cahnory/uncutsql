@@ -63,6 +63,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
   with an aggregate, a procedure, a window function or a function outside the supported subset is
   refused, and the error names it.
+- **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
+  `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
+  is not touched. A live database is refused, with the trigger named, when a trigger is disabled
+  (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS`, is a constraint trigger with
+  `FROM`, is cloned on a partition, or calls a function owned by an extension (such as
+  `moddatetime`).
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
   advisory lock.
 - **Drift detection.** Before running anything, the driver checks that the live schema still

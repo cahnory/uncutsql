@@ -130,8 +130,8 @@ constraint triggers, and `EXECUTE FUNCTION` of an earlier declared or external f
 `tsvector_update_trigger_column`. Combinations PostgreSQL refuses are errors (`InvalidTrigger`).
 A trigger name is unique per table or view. Limits:
 
-- migrations are generated for triggers, but `@uncutsql/postgresql-driver` does not read live
-  triggers yet, so it cannot apply or check a schema that has them;
+- a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
+  catalog fingerprint, not by comparing it with the schema files;
 - there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
   supported in schema files;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;

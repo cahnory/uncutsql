@@ -869,3 +869,13 @@ Migration part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 4; the ph
 - The driver cannot apply these scripts yet: its introspection refuses live triggers until PGA-07-7.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-7 — Trigger introspection and drift
+
+Driver part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 5; the refusals and the `triggers` fingerprint entry are in [`libs/postgresql-driver/DEVELOPMENT.md`](../libs/postgresql-driver/DEVELOPMENT.md#triggers-adr-0027-decision-5).
+
+- Native (PostgreSQL 18.7): the `valid-triggers` schemas, including a trigger calling an external function, are generated, applied, introspected as their canonical model and rolled back, with unmanaged schemas unchanged.
+- A changed `WHEN` condition is reported by the fingerprint only; an added, dropped or re-argumented trigger also by the model comparison. A disabled trigger fails introspection by name.
+- The `moddatetime` refusal runs against the real extension on the embedded server. `trigger on partition` has no native test: the partition is refused as a relation first.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -3,7 +3,7 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Effect } from "effect";
 
-import { functionKey } from "@uncutsql/core";
+import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -13,6 +13,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
@@ -174,7 +175,8 @@ const queries = (scope: readonly string[]) => ({
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
     LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
-    WHERE con.contype <> 'n' AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+    -- 'n': NOT NULL is read from the column. 't': the row belongs to its constraint trigger.
+    WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
   // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
@@ -311,12 +313,27 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
+  // ADR 0027 Decision 5. `tgargs` holds each argument followed by a NUL, so it is read as hex.
   triggers: `
-    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
+    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name, c.relkind AS "tableKind",
+      t.tgtype::integer AS type,
+      ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::smallint[]) WITH ORDINALITY k(attnum, i)
+        JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k.attnum
+        ORDER BY k.i) AS columns,
+      encode(t.tgargs, 'hex') AS arguments,
+      t.tgoldtable AS "oldTable", t.tgnewtable AS "newTable", t.tgqual IS NOT NULL AS "hasWhen",
+      t.tgconstraint <> 0 AS "isConstraint", t.tgdeferrable AS deferrable,
+      t.tginitdeferred AS deferred, t.tgenabled AS enabled, t.tgparentid <> 0 AS "onPartition",
+      t.tgconstrrelid <> 0 AS "hasFrom", fn.nspname AS "functionSchema",
+      f.proname AS "functionName",
+      ${owningExtension("pg_proc", "f.oid", "ex.extname")} AS "functionExtension"
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    JOIN pg_proc f ON f.oid = t.tgfoid
+    JOIN pg_namespace fn ON fn.oid = f.pronamespace
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
   // Composite types are relations (kind `c`); array types are reported through their element.
   types: `
@@ -1057,8 +1074,8 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
       unsupported("inheritance", row["schema"], row["name"]);
     }
   }
+  rows.triggers.forEach(checkTrigger);
   for (const [kind, list] of [
-    ["trigger", rows.triggers],
     ["rule", rows.rules],
     ["policy", rows.policies],
   ] as const) {
@@ -1093,6 +1110,92 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
     );
   }
   return functions;
+};
+
+// ---------------------------------------------------------------------------
+// Triggers (ADR 0027 Decision 5).
+
+const firingStates: Readonly<Record<string, string>> = {
+  A: "always-enabled trigger",
+  D: "disabled trigger",
+  R: "replica trigger",
+};
+
+const checkTrigger = (row: Row): void => {
+  const label = [row["schema"], row["table"], row["name"]] as const;
+  const state = firingStates[text(row["enabled"])];
+  if (state !== undefined) {
+    unsupported(state, ...label);
+  }
+  if (row["hasFrom"] === true) {
+    unsupported("constraint trigger with FROM", ...label);
+  }
+  if (row["onPartition"] === true) {
+    unsupported("trigger on partition", ...label);
+  }
+  if (row["tableKind"] !== "r" && row["tableKind"] !== "v") {
+    unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label);
+  }
+  if (row["functionExtension"] !== null) {
+    unsupported(
+      "trigger",
+      `${label.map(text).join(".")} calls function ${text(row["functionSchema"])}.${text(row["functionName"])} owned by extension ${text(row["functionExtension"])}`,
+    );
+  }
+};
+
+/** The bits of `pg_trigger.tgtype`. */
+const triggerType = {
+  before: 2,
+  delete: 8,
+  insert: 4,
+  insteadOf: 64,
+  row: 1,
+  truncate: 32,
+  update: 16,
+} as const;
+
+/** The model of a live trigger in the shape of `canonicalDatabaseSchema`. */
+const triggerModel = (row: Row): DatabaseTrigger => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const type = Number(row["type"]);
+  const has = (bit: number) => (type & bit) !== 0;
+  const columns = strings(row["columns"]);
+  // Every argument ends with a NUL.
+  const args = Buffer.from(text(row["arguments"]), "hex").toString("utf8").split("\0").slice(0, -1);
+  return {
+    definition: {
+      events: (["insert", "delete", "update", "truncate"] as const).filter((event) =>
+        has(triggerType[event]),
+      ),
+      timing: has(triggerType.insteadOf)
+        ? "instead of"
+        : has(triggerType.before)
+          ? "before"
+          : "after",
+      ...(columns.length ? { columns } : {}),
+      ...(has(triggerType.row) ? { level: "row" } : {}),
+      // Presence only: the catalog deparses the condition in its own spelling.
+      ...(row["hasWhen"] === true ? { when: true } : {}),
+      ...(row["oldTable"] === null ? {} : { oldTable: text(row["oldTable"]) }),
+      ...(row["newTable"] === null ? {} : { newTable: text(row["newTable"]) }),
+      function: { name: text(row["functionName"]), schema: text(row["functionSchema"]) },
+      ...(args.length ? { arguments: args } : {}),
+      ...(row["isConstraint"] === true
+        ? {
+            constraint: {
+              ...(row["deferrable"] === true ? { deferrable: true } : {}),
+              ...(row["deferred"] === true ? { initiallyDeferred: true } : {}),
+            },
+          }
+        : {}),
+    },
+    identity: { name, schema },
+    name,
+    scope: "target",
+    target: { name: text(row["table"]), schema },
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -1210,6 +1313,9 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       byCodePoint(left.identity.schema!, right.identity.schema!) ||
       byCodePoint(left.name, right.name),
   );
+  const triggers = rows.triggers
+    .map(triggerModel)
+    .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
   const extensions = rows.extensions
     .map((row) => ({
       name: text(row["name"]),
@@ -1224,6 +1330,7 @@ const buildModel = (rows: Rows): DatabaseSchema => {
     ...(sequences.length ? { sequences } : {}),
     tables,
     ...(views.length ? { views } : {}),
+    ...(triggers.length ? { triggers } : {}),
   };
 };
 
@@ -1231,8 +1338,8 @@ const buildModel = (rows: Rows): DatabaseSchema => {
  * The canonical model of the managed namespaces `scope` of the database `session` is connected
  * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
  * that exist, their extensions with their versions, `sql` and `plpgsql` functions, sequences,
- * ordinary tables with their columns, physical constraints and indexes, and views, without the
- * history table, the session's temporary schema and the objects extensions own. Columns, functions
+ * ordinary tables with their columns, physical constraints and indexes, views and triggers,
+ * without the history table, the session's temporary schema and the objects extensions own. Columns, functions
  * and indexes may use the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
  * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are

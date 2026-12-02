@@ -230,6 +230,32 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
   history rows written before it lack the entry, so the first migration after upgrading reports
   `Database catalog differs from the last applied migration: functions`.
 
+## Triggers (ADR 0027 Decision 5)
+
+Introspection (`src/inspect.ts`) reads the non-internal `pg_trigger` rows on relations of managed
+namespaces, without extension relations and the history table, into `DatabaseTrigger`s with
+`scope: "target"` in the shape of `canonicalDatabaseSchema`. `when` is presence only. The function
+is named by its `pg_proc` namespace, whether or not that is managed.
+
+- Refused, each as `Unsupported live schema object …`: `disabled trigger s.t.x`,
+  `replica trigger s.t.x`, `always-enabled trigger s.t.x` (`tgenabled` `D`, `R`, `A`),
+  `constraint trigger with FROM s.t.x`, `trigger on partition s.t.x` and
+  `trigger s.t.x calls function s.f owned by extension e`. Partitions are refused as relations
+  first, so the partition message has no native test.
+- Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
+  fingerprint entry lists them.
+- The catalog fingerprint has a `triggers` entry: schema, table, name, `pg_get_triggerdef(oid)`
+  (read under `search_path = pg_catalog`; no OIDs) and `tgenabled`. It covers the `WHEN` text,
+  which the canonical model does not.
+- A history row without the entry decodes it as empty.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `triggers` entry. History rows written before it report no
+  drift: introspection refused every managed trigger then. An older driver still refuses triggers.
+- Triggers are introspected instead of refused as `trigger s.t.x`; the refusals above replace that
+  message.
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:
@@ -286,7 +312,6 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 
 - PGA-07-6 (ADR 0027 Decision 4): the script protocol also accepts `CREATE TRIGGER`,
   `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
-  Introspection still refuses live triggers, so applying such a script fails until PGA-07-7.
 
 ### Conformance
 

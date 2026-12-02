@@ -61,11 +61,17 @@ export const emptyFingerprint: CatalogFingerprint = {
   relations: [],
   schemas: [{ name: "public" }],
   sequences: [],
+  triggers: [],
   views: [],
 };
 
 /** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
-const laterEntries: ReadonlySet<string> = new Set(["extensions", "functions", "sequences"]);
+const laterEntries: ReadonlySet<string> = new Set([
+  "extensions",
+  "functions",
+  "sequences",
+  "triggers",
+]);
 
 /** A recorded state: the canonical live model and the catalog fingerprint. */
 export interface HistoryState {
@@ -160,7 +166,8 @@ const decodeState = (row: Record<string, unknown>) =>
           Object.keys(emptyFingerprint).some((key) => {
             const entry = (fingerprint as Record<string, unknown>)[key];
             // Rows written before an entry existed lack it. A missing `functions` or `sequences`
-            // is then drift; a missing `extensions` decodes as empty (ADR 0026 Decision 6).
+            // is then drift; a missing `extensions` or `triggers` decodes as empty (ADR 0026
+            // Decision 6, ADR 0027 Decision 5).
             return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
           })
         ) {
@@ -168,7 +175,11 @@ const decodeState = (row: Record<string, unknown>) =>
         }
         return {
           database: JSON.parse(row["database_json"]) as unknown,
-          fingerprint: { extensions: [], ...fingerprint } as unknown as CatalogFingerprint,
+          fingerprint: {
+            extensions: [],
+            triggers: [],
+            ...fingerprint,
+          } as unknown as CatalogFingerprint,
         };
       },
     });

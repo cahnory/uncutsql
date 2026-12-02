@@ -135,6 +135,17 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
+  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments and the
+  // deferral options.
+  triggers: `
+    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
+      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    ORDER BY 1, 2, 3`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

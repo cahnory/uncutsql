@@ -456,8 +456,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   key, a wrongly shaped value or an identity without `scope: "target"`.
 - Tests: `tests/triggers.test.ts`, `tests/trigger-migrations.test.ts`,
   `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
-  `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes. That
-  directory stays out of `valid/` until the driver supports triggers.
+  `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes and the
+  driver's native file applies and introspects.
 
 ## External declarations
 

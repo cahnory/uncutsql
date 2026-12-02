@@ -4,7 +4,7 @@
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Effect } from "effect";
@@ -182,6 +182,10 @@ native("an empty database has the canonical model of an empty schema", async () 
 // Unsupported live objects.
 
 const table = "CREATE TABLE t (a integer);";
+const triggerFunction =
+  "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';";
+const triggered = `${table} ${triggerFunction}
+  CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();`;
 const unsupportedCases: readonly (readonly [string, string])[] = [
   [
     "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
@@ -212,10 +216,18 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
   ["CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)", "inheritance public.c"],
+  [`${triggered} ALTER TABLE t DISABLE TRIGGER x`, "disabled trigger public.t.x"],
+  [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
+  [`${triggered} ALTER TABLE t ENABLE ALWAYS TRIGGER x`, "always-enabled trigger public.t.x"],
   [
-    `${table} CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW
-      EXECUTE FUNCTION suppress_redundant_updates_trigger()`,
-    "trigger public.t.tr",
+    `${table} CREATE TABLE r (a integer); ${triggerFunction}
+      CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f()`,
+    "constraint trigger with FROM public.t.x",
+  ],
+  [
+    // A function of any extension; `plpgsql` is on every server.
+    `${triggered} ALTER EXTENSION plpgsql ADD FUNCTION f()`,
+    "trigger public.t.x calls function public.f owned by extension plpgsql",
   ],
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
@@ -1421,6 +1433,122 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
     assert.deepEqual((await read(client)).model, declared(schema));
   });
 });
+
+// ---------------------------------------------------------------------------
+// Triggers (ADR 0027 Decision 5).
+
+const triggerFixtures = new URL("../../postgresql/tests/fixtures/schema/", import.meta.url);
+const triggerFiles = globSync("valid-triggers/*.sql", { cwd: triggerFixtures })
+  .filter((file) => !file.endsWith(".setup.sql"))
+  .toSorted();
+
+test("the trigger fixtures are found", () => {
+  assert.ok(triggerFiles.length >= 2, String(triggerFiles.length));
+});
+
+for (const file of triggerFiles) {
+  native(`${file}: generated, applied and introspected triggers equal the model`, async () => {
+    const text = readFileSync(new URL(file, triggerFixtures), "utf8");
+    // The objects another tool owns, such as an external trigger function.
+    const setup = new URL(file.replace(/\.sql$/, ".setup.sql"), triggerFixtures);
+    const { files, models } = migrationFiles([text]);
+    const expected = declared(text);
+    const scope = expected.namespaces!.map((namespace) => namespace.name);
+    await server.withDatabase(async (client) => {
+      if (existsSync(setup)) {
+        await client.query(readFileSync(setup, "utf8"));
+      }
+      const unmanagedScope = (await userNamespaces(client)).filter((name) => !scope.includes(name));
+      const before = await read(client, unmanagedScope);
+      const target = await urlOf(client);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [1],
+        lastAppliedId: 1,
+      });
+      assert.deepEqual((await read(client, scope)).model, expected);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [],
+        lastAppliedId: 1,
+      });
+      assert.deepEqual(await read(client, unmanagedScope), before);
+      await Effect.runPromise(
+        rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+      );
+      assert.deepEqual(await read(client, unmanagedScope), before);
+    });
+  });
+}
+
+const triggeredSchema = `CREATE TABLE t (a integer); ${triggerFunction}
+  CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW WHEN (old.a > 0) EXECUTE FUNCTION f('one');`;
+const replaced = (name: string, when: string, argument: string) =>
+  `CREATE OR REPLACE TRIGGER ${name} BEFORE UPDATE ON t FOR EACH ROW WHEN (${when})
+    EXECUTE FUNCTION f('${argument}')`;
+
+native("triggers: added, changed, disabled and dropped triggers are drift", async () => {
+  const { files, models } = migrationFiles([triggeredSchema]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    const structural = "Database schema differs (applied): 1";
+    const catalog = "Database catalog differs from the last applied migration: triggers";
+    const failures = async () => [
+      (await applyFailure(target, files, models[1]!)).message,
+      await fingerprintFailure(target, files, models[1]!),
+    ];
+    const restore = replaced("x", "old.a > 0", "one");
+
+    await client.query(replaced("y", "old.a > 0", "one"));
+    assert.deepEqual(await failures(), [structural, catalog]);
+    await client.query("DROP TRIGGER y ON t");
+
+    // The canonical model holds the condition as presence only.
+    await client.query(replaced("x", "old.a > 1", "one"));
+    assert.deepEqual(await failures(), [catalog, catalog]);
+
+    await client.query(replaced("x", "old.a > 0", "two"));
+    assert.deepEqual(await failures(), [structural, catalog]);
+    await client.query(restore);
+
+    await client.query("ALTER TABLE t DISABLE TRIGGER x");
+    const disabled = "Unsupported live schema object disabled trigger public.t.x";
+    assert.deepEqual(await failures(), [disabled, disabled]);
+    await client.query("BEGIN");
+    const fingerprint = await Effect.runPromise(catalogFingerprint(client, ["public"]));
+    await client.query("COMMIT");
+    assert.equal(fingerprint.triggers[0]?.["enabled"], "D");
+    await client.query("ALTER TABLE t ENABLE TRIGGER x");
+
+    await client.query("DROP TRIGGER x ON t");
+    assert.deepEqual(await failures(), [structural, catalog]);
+    await client.query(restore);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+native("triggers: a history row without the entry reports no drift", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["triggers"]);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+withAvailableExtensions(
+  "introspection refuses a trigger calling a moddatetime function",
+  ["moddatetime"],
+  async (client) => {
+    await client.query(`CREATE EXTENSION moddatetime; CREATE TABLE t (a timestamp);
+      CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION moddatetime(a)`);
+    const error = await Effect.runPromise(Effect.flip(await inspected(client)));
+    assert.equal(
+      error.message,
+      "Unsupported live schema object trigger public.t.x calls function public.moddatetime owned by extension moddatetime",
+    );
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Extension execution and drift (ADR 0026 Decision 6).
