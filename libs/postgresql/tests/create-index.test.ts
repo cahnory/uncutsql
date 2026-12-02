@@ -176,13 +176,15 @@ test("out-of-scope forms are committed errors naming the form", () => {
   unsupported("CREATE INDEX ON t (a)", "an unnamed index");
   unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
   unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
-  unsupported("CREATE INDEX i ON t USING hnsw (a)", "index access method hnsw");
+  unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
   unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
   unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
-  unsupported("CREATE INDEX i ON t USING gin (a gin_trgm_ops)", "operator class gin_trgm_ops");
-  unsupported("CREATE INDEX i ON t (a vector_cosine_ops)", "operator class vector_cosine_ops");
+  unsupported("CREATE INDEX i ON t USING gin (a my_ops)", "operator class my_ops");
   unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
-  unsupported("CREATE INDEX i ON t (a public.text_ops)", "operator class public.text_ops");
+  unsupported(
+    "CREATE INDEX i ON t (a public.text_pattern_ops)",
+    "operator class public.text_pattern_ops",
+  );
   unsupported("CREATE INDEX i ON t (a text_ops(siglen = 8))", "an operator class with parameters");
   unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
   unsupported(

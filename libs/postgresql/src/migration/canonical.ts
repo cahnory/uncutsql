@@ -576,7 +576,7 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
       : undefined;
   return {
     ...(column === undefined ? { expression: null } : { column }),
-    ...pick(record, ["order", "nulls", "collation", "opclass"]),
+    ...pick(record, ["order", "nulls", "collation", "opclass", "opclassSchema"]),
   };
 };
 

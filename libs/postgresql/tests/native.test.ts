@@ -33,7 +33,9 @@ import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
 import {
   ambiguousDefaults,
+  ambiguousExtensionDefaults,
   defaultOperatorClass,
+  extensionColumnDefault,
   operatorClasses,
 } from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
@@ -794,6 +796,80 @@ native(
     });
   },
 );
+
+native("PostgreSQL picks and omits the extension default operator classes (ADR 0026)", async () => {
+  const names = ["btree_gin", "btree_gist", "citext", "hstore"];
+  const types = [
+    ...typeNames.filter((name) => name !== "float"),
+    "integer[]",
+    "text[]",
+    "citext",
+    "hstore",
+  ];
+  const typeOf = (sql: string): DataType =>
+    sql.endsWith("[]")
+      ? { dimensions: 1, name: sql.slice(0, -2) as DataTypeName }
+      : sql === "citext" || sql === "hstore"
+        ? { name: sql, schema: "public" }
+        : { name: sql as DataTypeName };
+  await server.withDatabase(async (client) => {
+    for (const name of names) {
+      await client.query(`CREATE EXTENSION ${name}`);
+    }
+    const definition = async (sql: string): Promise<string | undefined> => {
+      await client.query("BEGIN");
+      try {
+        await client.query(sql);
+        return (await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d"))
+          .rows[0]!.d;
+      } catch {
+        return undefined;
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    };
+    const ambiguous: Record<string, string[]> = {};
+    // The built-in methods that an extension provides default classes for.
+    for (const method of ["btree", "gin", "gist", "hash"]) {
+      const classes = names
+        .flatMap((name) => extensionByName(name)!.operatorClasses)
+        .filter((item) => item.method === method);
+      const found = new Set<string>();
+      for (const type of types) {
+        const table = `CREATE TABLE t (c ${type}); `;
+        const picked = await definition(`${table} CREATE INDEX i ON t USING ${method} (c)`);
+        const expected =
+          defaultOperatorClass(method, typeOf(type)) ??
+          extensionColumnDefault(method, typeOf(type))?.value.name;
+        assert.equal(picked !== undefined, expected !== undefined, `${method} ${type}`);
+        for (const item of classes) {
+          const sql = `${table} CREATE INDEX i ON t USING ${method} (c ${item.name})`;
+          const written = await definition(sql);
+          if (written === undefined) {
+            continue;
+          }
+          // pg_get_indexdef omits exactly the class the column rule drops.
+          assert.equal(!written.includes(` ${item.name})`), item.name === expected, sql);
+          const onExpression = await definition(
+            `${table} CREATE INDEX i ON t USING ${method} ((c::${type}) ${item.name})`,
+          );
+          assert.equal(
+            onExpression?.includes(` ${item.name})`),
+            written.includes(` ${item.name})`),
+            sql,
+          );
+          if (item.default && written.includes(` ${item.name})`)) {
+            found.add(item.name);
+          }
+        }
+      }
+      if (found.size > 0) {
+        ambiguous[method] = [...found].toSorted();
+      }
+    }
+    assert.deepEqual(ambiguous, ambiguousExtensionDefaults);
+  });
+});
 
 native("PostgreSQL rejects what the index method capability diagnostics report", async () => {
   await server.withDatabase(async (client) => {

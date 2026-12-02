@@ -704,3 +704,15 @@ Calls resolve against the catalog functions of declared extensions, as [ADR 0026
 - Corpus ([report](postgresql-corpus-report.md)): `model: UndeclaredFunction` went from 2 schemas and 3 occurrences to 1 schema and 2 occurrences. `feedbin`'s `public.uuid_generate_v4()` resolves; the rest are `pagila`'s calls to the aggregate `public.group_concat`.
 
 Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.
+
+## PGA-05-7 — Extension index methods and operator classes
+
+Indexes accept the catalog access methods and operator classes, checked against the declared extensions, as [ADR 0026](adr/0026-postgresql-extensions.md) Decision 3 decides. Details are in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-index-methods-and-operator-classes), including the breaking changes.
+
+- A column index relying on the default class of an undeclared extension (`USING gist (id)` on `integer`) is now `UndeclaredOperatorClass`. A type with no default anywhere is still left to the server.
+- Native, PostgreSQL 18.7: the `valid-external/extension-indexes.sql` fixture (`btree_gin`, `btree_gist`, `pg_trgm`) and `extension-indexes-external.sql` (external extensions in schema `extensions`) pass. The probe of default classes (`btree_gin`, `btree_gist`, `citext`, `hstore`) found two facts the ADR does not state: `citext` columns take the `text` defaults of `btree_gin` and `btree_gist`, and PostgreSQL writes `bpchar_ops`, `oid_ops`, `text_ops`, `varchar_ops` (`gin`) and `gist_bpchar_ops`, `gist_oid_ops` (`gist`) on some other types, so they are kept on expression terms.
+- Not verified: `hnsw`, `ivfflat` and the `vector` classes (the server has no pgvector). Their `UNIQUE`, multicolumn, ordering and `INCLUDE` support is not checked.
+- Open: with the built-in `brin` classes, PostgreSQL picks a default for a `citext` column that the model does not know, so a written one would be kept.
+- Corpus ([report](postgresql-corpus-report.md)): `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17 occurrences), `operator class gin_trgm_ops` (ddl, 1 and 2) and `index access method hnsw` (pg_dump, 1 and 1) are gone. Rejected statements: `danbooru` 71 → 54, `hoppscotch` 57 → 55 and `pagila` 201 → 200. `model: UndeclaredTable` in pg_dump went from 191 to 194 occurrences.
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.

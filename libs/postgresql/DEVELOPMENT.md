@@ -502,8 +502,7 @@ ADR 0026 Decision 3 (types) and Decision 4, from PGA-05-5:
   `ALTER COLUMN TYPE` text directly.
 - Semantics (`semantic/column-type.ts`): extension types and their arrays are `opaque`, with
   `postgresql.type.opaque` naming the qualified type (`public.citext`). The contract is unchanged.
-- Not yet: driver introspection maps built-in `format_type` names only. The default operator
-  classes of extension types (index terms) are PGA-05-7.
+- Not yet: driver introspection maps built-in `format_type` names only.
 - Tests: `tests/type-name.test.ts` (codec, modifiers, `fromDataType`) and
   `tests/extension-types.test.ts` (positions, resolution, written form, canonical form, cast
   rules, semantics). Native fixtures: `valid-external/extension-types.sql` (public `citext`,
@@ -535,6 +534,31 @@ ADR 0026 Decision 3 (functions), from PGA-05-6:
   `valid-external/extension-functions.sql` (the `feedbin` form, `uuid-ossp` and `pgcrypto`) and
   `extension-functions-external.sql` (external `uuid-ossp` in `extensions`, with a setup).
 - Not yet: language service references (PGA-05-12).
+
+### Extension index methods and operator classes
+
+ADR 0026 Decision 3 (index access methods, operator classes), from PGA-05-7:
+
+- Codec (`codecs/create-index.ts`): accepts the built-in and catalog access methods, so
+  `CreateIndex.method` is a `string`. A catalog class name parses with any one schema qualifier, a
+  built-in one only unqualified or in `pg_catalog`.
+- Resolution (`model/extensions/indexes.ts`): an unqualified or `pg_catalog` built-in class of the
+  method wins. Otherwise the catalog class of (method, name) needs its extension declared earlier,
+  in the written schema (`public` when unqualified). `UndeclaredIndexMethod` suppresses the class
+  checks of that index. A built-in class of another method stays `UnsupportedIndexMethodOption`.
+- Model term: `opclass`, plus `opclassSchema` only for a class of an extension outside `public`.
+  `canonicalTerm` keeps both.
+- Defaults (`model/operator-classes.ts`): `extensionColumnDefault` applies when the method has no
+  built-in default for the column type; `character varying` and `citext` fall back to the `text`
+  class. A column term relying on it without the extension is `UndeclaredOperatorClass`. A written
+  default is dropped, except on an expression term when listed in `ambiguousExtensionDefaults`. The
+  native suite checks both rules for `btree`, `gin`, `gist` and `hash` with `btree_gin`,
+  `btree_gist`, `citext` and `hstore`.
+- `methodViolations` does not check the capabilities of `hnsw` and `ivfflat`: no server with
+  pgvector has verified them.
+- Tests: `tests/extension-indexes.test.ts`. Native fixtures:
+  `valid-external/extension-indexes.sql` and `extension-indexes-external.sql` (with a setup).
+- Not yet: driver introspection (PGA-05-9) and language service references (PGA-05-12).
 
 ## Language service
 
@@ -664,6 +688,12 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-7 (ADR 0026 Decision 3): `CreateIndex.method` is a `string` and
+  `OperatorClassName.schema` any schema. `isOperatorClassOf` and `defaultOperatorClass` take any
+  method name. A column term relying on an undeclared extension's default class (`USING gist (id)`
+  on `integer`) is now `UndeclaredOperatorClass`. Catalog class names that parsed as unsupported
+  now fail in the model, and the refusal of an unknown `postgresql:method` adds "or an extension
+  one".
 - PGA-05-6 (ADR 0026 Decision 3): changed `UndeclaredFunction` messages. A name in the extension
   catalog adds "; … is provided by extension …" (or "declared later", or the schema to write), and
   "declared overloads" includes extension overloads.

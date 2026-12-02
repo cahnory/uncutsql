@@ -47,7 +47,8 @@ To apply those migrations, also install
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
-  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`. A changed method
+  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
+  with a declared `vector` extension (see [Extensions](#extensions)). A changed method
   recreates the index. `UNIQUE`, several columns or an ordering that the method does not support
   (for example `UNIQUE` with `hash`) are reported before any migration runs. A term can name a
   built-in operator class after its `COLLATE`, optionally qualified by `pg_catalog`, such as
@@ -135,8 +136,8 @@ temporary or unlogged tables,
 `VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
-index storage parameters `WITH (…)`, access methods and operator classes from
-extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
+index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
+and the supported extensions (such as `rum`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?` and regular
@@ -173,6 +174,10 @@ matter, and column references inside view queries are not checked. If a migratio
 an earlier version holds such a reference, the next `generate` fails with the same error, even
 after the files declare the target.
 
+An index on a column whose default operator class comes from an extension, such as
+`USING gist (id)` on an `integer` column without `btree_gist`, was accepted and is now an error
+(`UndeclaredOperatorClass`): declare the extension.
+
 ### Extensions
 
 ```sql
@@ -182,9 +187,8 @@ DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
 ```
 
 Schema files can declare extensions, and formatting keeps them as written. A declared extension
-makes its types and functions usable (see below). **Index access methods and operator classes of
-extensions are not supported yet, and migrations refuse any schema with an extension**
-(`UnsupportedExtension`), managed or external.
+makes its types, functions, index access methods and operator classes usable (see below).
+**Migrations refuse any schema with an extension** (`UnsupportedExtension`), managed or external.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
@@ -197,6 +201,31 @@ extensions are not supported yet, and migrations refuse any schema with an exten
 - Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
 - `CASCADE` and `FROM old_version` are not supported yet: declare each required extension with its
   own `CREATE EXTENSION`.
+
+**Extension indexes.** Indexes can use the access methods `hnsw` and `ivfflat` of `vector` and the
+operator classes of the supported extensions.
+
+```sql
+CREATE EXTENSION pg_trgm;
+CREATE EXTENSION btree_gist;
+CREATE EXTENSION vector;
+CREATE TABLE posts (id integer, title text, embedding vector(1536));
+CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops);
+CREATE INDEX posts_id ON posts USING gist (id);
+CREATE INDEX posts_embedding ON posts USING hnsw (embedding vector_cosine_ops);
+```
+
+- The extension must be declared before the index. Otherwise you get `UndeclaredIndexMethod`
+  ("USING hnsw requires extension vector; declare it with CREATE EXTENSION vector") or
+  `UndeclaredOperatorClass`.
+- An unqualified class needs its extension in `public`. Otherwise qualify it with the extension's
+  schema (`extensions.gin_trgm_ops`). A class must belong to the index's access method.
+- The default class of a declared extension applies without being written, as `btree_gist` does for
+  `integer` under `gist`. Writing it on a column gives the same index.
+- Class parameters (`gist_trgm_ops(siglen = 32)`) are not supported yet.
+- `UNIQUE`, several columns, ordering and `INCLUDE` are not checked for `hnsw` and `ivfflat`: the
+  server reports them when it runs the statement. The `vector` entries have not been checked
+  against a server with pgvector.
 
 **Extension types.** The types of the supported extensions can be used anywhere a type goes:
 columns, arrays (`citext[]`), casts (`'x'::citext`), function arguments and results, and external

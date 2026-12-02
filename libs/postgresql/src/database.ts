@@ -62,6 +62,7 @@ import {
   orderExtensions,
   requirementProblems,
 } from "./model/extensions/declarations.ts";
+import { indexExtensionProblems } from "./model/extensions/indexes.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
 import {
@@ -814,13 +815,12 @@ export const toDatabaseSchema = (
         );
       }
       const columns = relations.get(owner)!.columns ?? [];
-      const index = indexModel(
-        resolved,
-        (name) =>
-          columns.find((column) => column.name === name)?.dataType as unknown as
-            | DataType
-            | undefined,
-      );
+      const columnTypes = (name: string) =>
+        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
+        report(identity, problem.code, problem.message, problem.column);
+      }
+      const index = indexModel(resolved, columnTypes);
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {

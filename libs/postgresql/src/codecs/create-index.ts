@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { accessMethodExtension, extensionOperatorClassNames } from "../model/extensions/catalog.ts";
 import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
@@ -32,7 +33,8 @@ import type { PostgresNames } from "./lexical.ts";
  * [ASC | DESC] [NULLS FIRST | LAST]`. A column is a `ColumnReference` without table, a function
  * call a `FunctionCall`, `ConditionalExpression` or `CAST(…)`; any other expression is written in
  * parentheses. Parentheses are not kept, so `(a)` and `a` are the same term. `opclass` is a
- * built-in operator class (ADR 0020 Decision 3), qualified only by `pg_catalog`, as written.
+ * built-in operator class (ADR 0020 Decision 3) or one of the extension catalog (ADR 0026
+ * Decision 3), with the qualifier as written.
  */
 export interface IndexTerm {
   readonly collation?: string;
@@ -42,16 +44,20 @@ export interface IndexTerm {
   readonly order?: "ASC" | "DESC";
 }
 
-/** An operator class name, unqualified or qualified by `pg_catalog`. */
+/**
+ * An operator class name. A built-in class is unqualified or qualified by `pg_catalog`; a class of
+ * the extension catalog can be qualified by any one schema.
+ */
 export interface OperatorClassName {
   readonly name: string;
-  readonly schema?: "pg_catalog";
+  readonly schema?: string;
 }
 
 /**
  * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method] ( term [, …] )
  * [INCLUDE ( column [, …] )] [WHERE predicate]`. The index name is unqualified: the index lives in
- * its table's schema. `method` is the folded access method name, present exactly when `USING` was
+ * its table's schema. `method` is the folded access method name, built-in (`IndexMethod`) or of the
+ * extension catalog, present exactly when `USING` was
  * written (ADR 0020 Decision 1), so `USING btree` formats back as written. `include` holds the
  * included columns in written order, present exactly when `INCLUDE` was written (Decision 4).
  */
@@ -59,7 +65,7 @@ export interface CreateIndex {
   readonly _tag: "CreateIndex";
   readonly ifNotExists: boolean;
   readonly include?: readonly string[];
-  readonly method?: IndexMethod;
+  readonly method?: string;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
@@ -103,15 +109,24 @@ const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("
 
 /**
  * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0020
- * Decision 2). Methods from extensions (`hnsw`, `ivfflat`, `bloom`, …) wait for PGA-05.
+ * Decision 2). The methods of the extension catalog (`hnsw`, `ivfflat`) are accepted too.
  */
 export const indexMethods = ["brin", "btree", "gin", "gist", "hash", "spgist"] as const;
 
 /** A built-in index access method. */
 export type IndexMethod = (typeof indexMethods)[number];
 
-const isIndexMethod = (name: unknown): name is IndexMethod =>
+export const isIndexMethod = (name: unknown): name is IndexMethod =>
   (indexMethods as readonly unknown[]).includes(name);
+
+/** Whether `name` is an access method the syntax accepts: built-in or of the extension catalog. */
+const isAcceptedMethod = (name: unknown): boolean =>
+  isIndexMethod(name) || (typeof name === "string" && accessMethodExtension(name) !== undefined);
+
+/** Whether the syntax accepts the class: a catalog class, or a built-in one in `pg_catalog`. */
+const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
+  extensionOperatorClassNames.has(name) ||
+  (operatorClassNames.has(name) && (schema === undefined || schema === "pg_catalog"));
 
 /** Index options after the term list, outside the subset. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -242,15 +257,11 @@ const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm
         }
         if (term.opclass !== undefined) {
           const { name, schema } = term.opclass;
-          if (
-            typeof name !== "string" ||
-            !operatorClassNames.has(name) ||
-            (schema !== undefined && schema !== "pg_catalog")
-          ) {
+          if (typeof name !== "string" || !isAcceptedClass(name, schema)) {
             return yield* encodeError(`Unknown operator class ${JSON.stringify(term.opclass)}`);
           }
           parts.push(
-            `${schema === undefined ? "" : `${schema}.`}${yield* names.columnId.encode(name)}`,
+            yield* encodeQualifiedName(names, schema === undefined ? { name } : { name, schema }),
           );
         }
         if (term.order !== undefined) {
@@ -286,9 +297,9 @@ const decodeCollation = (
   });
 
 /**
- * `[pg_catalog.]opclass` after a term. A class outside the built-in table (one from an extension),
- * a class qualified by another schema (a user-defined one) and class parameters `(…)` are
- * rejected with their name (ADR 0020 Decision 3).
+ * `[schema.]opclass` after a term. A name that is neither built-in nor in the extension catalog, a
+ * built-in class qualified by another schema than `pg_catalog` (a user-defined one) and class
+ * parameters `(…)` are rejected with their name (ADR 0020 Decision 3, ADR 0026 Decision 3).
  */
 const decodeOperatorClass = (
   names: PostgresNames,
@@ -299,10 +310,7 @@ const decodeOperatorClass = (
     const written = yield* decodeQualifiedName(names, state);
     const label = `operator class ${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
     // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
-    if (
-      (written.schema !== undefined && written.schema !== "pg_catalog") ||
-      !operatorClassNames.has(written.name)
-    ) {
+    if (!isAcceptedClass(written.name, written.schema)) {
       return yield* rejectAt(start, unsupported(label));
     }
     if (yield* peek(state, openParen)) {
@@ -310,7 +318,7 @@ const decodeOperatorClass = (
     }
     return written.schema === undefined
       ? { name: written.name }
-      : { name: written.name, schema: "pg_catalog" };
+      : { name: written.name, schema: written.schema };
   });
 
 /** Whether an ordering clause (`ASC`, `DESC`, `NULLS FIRST | LAST`) starts at the reader. */
@@ -327,8 +335,8 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
 /**
  * Builds `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table [USING method]
  * ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
- * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method outside
- * `indexMethods` are rejected with committed errors; a qualified index name is a committed error
+ * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method that is
+ * neither in `indexMethods` nor in the extension catalog are rejected with committed errors; a qualified index name is a committed error
  * too, as in PostgreSQL.
  */
 export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
@@ -362,11 +370,11 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           yield* need(state, words.on);
           yield* rejectForms(state, rejectedTargets);
           const target = yield* decodeQualifiedName(names, state);
-          let method: IndexMethod | undefined;
+          let method: string | undefined;
           if ((yield* take(state, words.using)) !== undefined) {
             const start = state.cursor;
             const found = yield* need(state, names.columnId);
-            if (!isIndexMethod(found)) {
+            if (!isAcceptedMethod(found)) {
               // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
               return yield* rejectAt(start, unsupported(`index access method ${found}`));
             }
@@ -418,7 +426,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
-          if (value.method !== undefined && !isIndexMethod(value.method)) {
+          if (value.method !== undefined && !isAcceptedMethod(value.method)) {
             return yield* encodeError(`Unknown index access method ${String(value.method)}`);
           }
           const included: string[] = [];

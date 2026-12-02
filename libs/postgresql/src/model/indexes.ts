@@ -3,11 +3,17 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 
-import { indexMethods } from "../codecs/create-index.ts";
+import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { DataType } from "./data-type.ts";
-import { isDefaultOperatorClass, isOperatorClassOf } from "./operator-classes.ts";
+import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
+import { defaultNamespace } from "./identity.ts";
+import {
+  isDefaultOperatorClass,
+  isOperatorClassOf,
+  operatorClassNames,
+} from "./operator-classes.ts";
 
 /*
  * Indexes of ADR 0003 Decision 5. `key` is the index name, already folded by the decoder; terms
@@ -25,7 +31,7 @@ const value = (item: unknown): SchemaValue => item as SchemaValue;
 export type ColumnTypes = (column: string) => DataType | undefined;
 
 /** The column a term indexes, through top-level unqualified `COLLATE`s, as PostgreSQL reads it. */
-const termColumn = (expression: Expression): string | undefined => {
+export const termColumn = (expression: Expression): string | undefined => {
   let current = expression;
   while (current._tag === "CollateExpression" && current.schema === undefined) {
     current = current.expression;
@@ -39,7 +45,7 @@ const termColumn = (expression: Expression): string | undefined => {
  * Whether the written operator class of `term` is the one PostgreSQL picks without it, so that
  * the model omits it (ADR 0020 Decision 3). A column of unknown type keeps its class.
  */
-const defaultClass = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
+const defaultClass = (method: string, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
   if (term.opclass === undefined) {
     return false;
   }
@@ -51,8 +57,15 @@ const defaultClass = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnT
   return type !== undefined && isDefaultOperatorClass(method, term.opclass.name, type);
 };
 
+/**
+ * Whether a class qualifier is kept in the model: only an extension schema other than `public`.
+ * `pg_catalog` classes and classes in `public` are written unqualified.
+ */
+const isStoredSchema = (schema: string | undefined): boolean =>
+  schema !== undefined && schema !== "pg_catalog" && schema !== defaultNamespace;
+
 /** The semantic value of one index term of an index of `method`. */
-const termModel = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
+const termModel = (method: string, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
@@ -61,7 +74,10 @@ const termModel = (method: IndexMethod, term: IndexTerm, columnTypes: ColumnType
     ...(nulls === (descending ? "FIRST" : "LAST") ? {} : { nulls }),
     ...(term.opclass === undefined || defaultClass(method, term, columnTypes)
       ? {}
-      : { opclass: term.opclass.name }),
+      : {
+          opclass: term.opclass.name,
+          ...(isStoredSchema(term.opclass.schema) ? { opclassSchema: term.opclass.schema } : {}),
+        }),
     ...(descending ? { order: "DESC" } : {}),
   };
   return properties;
@@ -100,11 +116,14 @@ export const methodCapabilities: Readonly<
 /**
  * The combinations of `statement` that its access method forbids, as PostgreSQL would refuse them
  * when the migration runs: `UNIQUE`, several terms, a written `ASC`, `DESC` or `NULLS`, or
- * `INCLUDE`.
+ * `INCLUDE`. The capabilities of extension methods are not checked, and extension operator classes
+ * are checked by `indexExtensionProblems`.
  */
 export const methodViolations = (statement: CreateIndex): readonly string[] => {
   const method = statement.method ?? "btree";
-  const allowed = methodCapabilities[method];
+  const allowed = isIndexMethod(method)
+    ? methodCapabilities[method]
+    : { include: true, multiColumn: true, ordered: true, unique: true };
   return [
     ...(statement.unique && !allowed.unique ? ["unique indexes"] : []),
     ...(statement.terms.length > 1 && !allowed.multiColumn ? ["multicolumn indexes"] : []),
@@ -117,7 +136,11 @@ export const methodViolations = (statement: CreateIndex): readonly string[] => {
     .map((what) => `access method ${method} does not support ${what}`)
     .concat(
       statement.terms.flatMap(({ opclass }) =>
-        opclass === undefined || isOperatorClassOf(method, opclass.name)
+        opclass === undefined ||
+        isOperatorClassOf(method, opclass.name) ||
+        !operatorClassNames.has(opclass.name) ||
+        extensionOperatorClass(method, opclass.name) !== undefined ||
+        (opclass.schema !== undefined && opclass.schema !== "pg_catalog")
           ? []
           : [`operator class ${opclass.name} does not exist for access method ${method}`],
       ),
@@ -154,11 +177,27 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
   typeof item === "object" && item !== null && !Array.isArray(item);
 
-const termKeys = new Set(["collation", "expression", "nulls", "opclass", "order"]);
+const termKeys = new Set(["collation", "expression", "nulls", "opclass", "opclassSchema", "order"]);
+
+/** Whether a model class (`opclass`, `opclassSchema`) is one an index of `method` can hold. */
+const isModelClass = (method: string, name: unknown, schema: unknown): boolean => {
+  if (name === undefined) {
+    return schema === undefined;
+  }
+  if (typeof name !== "string") {
+    return false;
+  }
+  return schema === undefined
+    ? isOperatorClassOf(method, name) || extensionOperatorClass(method, name) !== undefined
+    : typeof schema === "string" &&
+        schema !== "" &&
+        isStoredSchema(schema) &&
+        extensionOperatorClass(method, name) !== undefined;
+};
 
 const termSyntax = (
   label: string,
-  method: IndexMethod,
+  method: string,
   term: SchemaValue,
 ): Effect.Effect<IndexTerm, EncodeError> => {
   if (
@@ -168,8 +207,7 @@ const termSyntax = (
     (term["collation"] !== undefined && typeof term["collation"] !== "string") ||
     (term["order"] !== undefined && term["order"] !== "DESC") ||
     (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST") ||
-    (term["opclass"] !== undefined &&
-      (typeof term["opclass"] !== "string" || !isOperatorClassOf(method, term["opclass"])))
+    !isModelClass(method, term["opclass"], term["opclassSchema"])
   ) {
     return refuse(`${label} has an index term unsupported by PostgreSQL`);
   }
@@ -177,7 +215,16 @@ const termSyntax = (
     ...(term["collation"] === undefined ? {} : { collation: term["collation"] as string }),
     expression: term["expression"] as unknown as Expression,
     ...(term["nulls"] === undefined ? {} : { nulls: term["nulls"] as "FIRST" | "LAST" }),
-    ...(term["opclass"] === undefined ? {} : { opclass: { name: term["opclass"] as string } }),
+    ...(term["opclass"] === undefined
+      ? {}
+      : {
+          opclass: {
+            name: term["opclass"] as string,
+            ...(term["opclassSchema"] === undefined
+              ? {}
+              : { schema: term["opclassSchema"] as string }),
+          },
+        }),
     ...(term["order"] === undefined ? {} : { order: "DESC" as const }),
   });
 };
@@ -206,7 +253,7 @@ export const indexSyntax = (
       );
     }
     const options: unknown = index.options;
-    let method: IndexMethod | undefined;
+    let method: string | undefined;
     let include: readonly string[] | undefined;
     if (options !== undefined) {
       if (!isRecord(options)) {
@@ -223,12 +270,16 @@ export const indexSyntax = (
       const written = options[methodOption];
       if (written !== undefined) {
         // btree is the default and is never stored, so that equal indexes have equal models.
-        if (written === "btree" || !(indexMethods as readonly unknown[]).includes(written)) {
+        if (
+          typeof written !== "string" ||
+          written === "btree" ||
+          !(isIndexMethod(written) || accessMethodExtension(written) !== undefined)
+        ) {
           return yield* refuse(
-            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not a non-default built-in access method (${indexMethods.filter((name) => name !== "btree").join(", ")})`,
+            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not a non-default built-in access method (${indexMethods.filter((name) => name !== "btree").join(", ")}) or an extension one`,
           );
         }
-        method = written as IndexMethod;
+        method = written;
       }
       const included = options[includeOption];
       if (included !== undefined) {
