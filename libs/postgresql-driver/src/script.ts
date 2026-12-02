@@ -183,6 +183,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "sequence" ||
         second === "table" ||
         second === "view" ||
+        // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
+        second === "trigger" ||
+        (second === "constraint" && third === "trigger") ||
         // ADR 0023 Decision 6: functions, with or without OR REPLACE.
         second === "function" ||
         (second === "or" && third === "replace" && fourth === "function") ||
@@ -198,6 +201,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "table" ||
         second === "view" ||
         second === "function" ||
+        second === "trigger" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );

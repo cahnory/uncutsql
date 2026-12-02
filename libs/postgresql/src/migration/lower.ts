@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -12,6 +12,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   MigrationProcedure,
   SchemaDiffError,
@@ -42,6 +43,7 @@ import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
+import { orderTriggers, triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
@@ -79,8 +81,9 @@ import type {
  * collation, NOT NULL, default, identity and generation changes, the physical constraint set
  * compared modulo renames, index changes of surviving tables and views, the sequence phases
  * 6a, 7b, 8b and 11b of ADR 0022 Decision 5, and the function phases 7c, 8c and 9b of ADR 0023
- * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, and the extension
- * phases 2b and 12b of ADR 0026 Decision 5.
+ * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, the extension
+ * phases 2b and 12b of ADR 0026 Decision 5, and the trigger phases 2c and 12a of ADR 0027
+ * Decision 4.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -570,6 +573,50 @@ export const extensionOperations = (
   };
 };
 
+// ---------------------------------------------------------------------------
+// Triggers (ADR 0027 Decision 4).
+
+/**
+ * The `UnsupportedTrigger` diagnostic of a JSON-restored trigger outside ADR 0027 Decision 2: an
+ * unknown key, a value of the wrong shape or a missing `scope`.
+ */
+const triggerDiagnostics = (trigger: DatabaseTrigger): readonly MigrationDiagnostic[] => {
+  const result = Effect.runSync(
+    Effect.result(triggerStatements({ tables: [], triggers: [trigger] })),
+  );
+  return Result.isSuccess(result)
+    ? []
+    : [
+        {
+          code: "UnsupportedTrigger",
+          message: `Trigger ${label(trigger.identity)} cannot be migrated: ${result.failure.message}; correct the model or remove the trigger`,
+          table: qualified(trigger.identity),
+        },
+      ];
+};
+
+/** The `UPDATE OF` columns and the `OLD.` and `NEW.` columns of the condition of a trigger. */
+const triggerColumns = (trigger: DatabaseTrigger): readonly string[] => {
+  const definition = isProperties(trigger.definition) ? trigger.definition : {};
+  const columns = [...stringList(definition["columns"])];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+    } else if (isProperties(node)) {
+      if (
+        node["_tag"] === "ColumnReference" &&
+        (node["table"] === "old" || node["table"] === "new") &&
+        typeof node["column"] === "string"
+      ) {
+        columns.push(node["column"]);
+      }
+      Object.values(node).forEach(visit);
+    }
+  };
+  visit(definition["when"]);
+  return columns;
+};
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
@@ -621,16 +668,9 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
       return [...functionDiagnostics(procedure.before), ...functionDiagnostics(procedure.after)];
     case "CreateTrigger":
     case "DropTrigger":
-    case "ReplaceTrigger": {
-      const trigger = "trigger" in procedure ? procedure.trigger : procedure.after;
-      return [
-        {
-          code: "UnsupportedTrigger",
-          message: `Trigger ${label(trigger.identity)} cannot be migrated: trigger migrations are not supported yet; remove the trigger`,
-          table: qualified(trigger.identity),
-        },
-      ];
-    }
+      return triggerDiagnostics(procedure.trigger);
+    case "ReplaceTrigger":
+      return [...triggerDiagnostics(procedure.before), ...triggerDiagnostics(procedure.after)];
     case "CreateTable":
       return Object.keys(procedure.table.options ?? {}).length
         ? [
@@ -801,7 +841,7 @@ export const lowerMigration = (
     }
     // Lowering refuses exactly what materialization refuses.
     yield* fromDatabaseSchema(before);
-    yield* fromDatabaseSchema(after);
+    const afterStatements = yield* fromDatabaseSchema(after);
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const afterTables = new Map(
@@ -1965,6 +2005,79 @@ export const lowerMigration = (
       }
     }
 
+    // Triggers (ADR 0027 Decision 4): what phase 2c drops, in model order, and what phase 12a
+    // creates. A kept trigger that something later in the plan blocks or would drop is in both.
+    const triggerDrops: MigrationOperation[] = [];
+    /** `triggerKey`s of the after model that phase 12a creates. */
+    const triggerCreates = new Set<string>();
+    {
+      const afterTriggers = new Map(
+        (after.triggers ?? []).map((trigger) => [triggerKey(trigger), trigger]),
+      );
+      const renamedTriggers = new Map(
+        (before.triggers ?? []).map((trigger, index) => [
+          triggerKey(trigger),
+          renamedBefore.triggers![index]!,
+        ]),
+      );
+      const removed = new Set<string>();
+      const changed = new Set<string>();
+      for (const procedure of procedures) {
+        if (procedure._tag === "CreateTrigger") {
+          triggerCreates.add(triggerKey(procedure.trigger));
+        } else if (procedure._tag === "DropTrigger") {
+          removed.add(triggerKey(procedure.trigger));
+        } else if (procedure._tag === "ReplaceTrigger") {
+          // PostgreSQL carries a trigger through table and column renames (P3).
+          const renamed = renamedTriggers.get(triggerKey(procedure.before))!;
+          if (
+            tableKey(renamed.target) !== tableKey(procedure.after.target) ||
+            !schemaValueEqual(renamed.definition, procedure.after.definition)
+          ) {
+            changed.add(triggerKey(procedure.before));
+            triggerCreates.add(triggerKey(procedure.after));
+          }
+        }
+      }
+      const droppedViews = new Set(viewDrops);
+      const blocked = new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "trigger"
+              ? [JSON.stringify([resolvedTableKey(dependent.identity), dependent.trigger])]
+              : [],
+          ),
+        ),
+      );
+      for (const trigger of orderTriggers(before)) {
+        const key = triggerKey(trigger);
+        const target = resolvedTableKey(trigger.target);
+        const renamed = renamedTriggers.get(key)!;
+        const newTarget = resolvedTableKey(renamed.target);
+        const dropped =
+          removed.has(key) ||
+          changed.has(key) ||
+          // Retyped columns are keyed by their after names, removed columns by their before ones.
+          triggerColumns(renamed).some((column) => retyped.get(newTarget)?.has(column)) ||
+          triggerColumns(trigger).some((column) => removedColumns.get(target)?.has(column)) ||
+          blocked.has(JSON.stringify([target, trigger.name])) ||
+          droppedViews.has(target) ||
+          droppedKeys.has(target);
+        if (!dropped) {
+          continue;
+        }
+        triggerDrops.push({
+          _tag: "DropTrigger",
+          name: trigger.name,
+          table: qualified(trigger.target),
+        });
+        const kept = triggerKey(renamed);
+        if (!removed.has(key) && !changed.has(key) && afterTriggers.has(kept)) {
+          triggerCreates.add(kept);
+        }
+      }
+    }
+
     const operations: MigrationOperation[] = [];
 
     // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
@@ -2002,6 +2115,9 @@ export const lowerMigration = (
     // Phase 2b: create and update extensions, before anything that may use their objects.
     const extensions = extensionOperations(procedures);
     operations.push(...extensions.ensure);
+    // Phase 2c: drop triggers, before they block a column or function change, or a dropped view or
+    // table takes them silently.
+    operations.push(...triggerDrops);
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
@@ -2273,6 +2389,24 @@ export const lowerMigration = (
             table: qualified(view.identity),
           });
         }
+      }
+    }
+    // Phase 12a: create triggers, once their relations, columns and functions are final. The
+    // statements of `fromDatabaseSchema` are canonical and ordered by target, then name.
+    for (const statement of afterStatements) {
+      if (
+        statement._tag === "CreateTrigger" &&
+        triggerCreates.has(
+          triggerKey({
+            definition: null,
+            identity: { name: statement.name, schema: statement.schema! },
+            name: statement.name,
+            scope: "target",
+            target: { name: statement.table, schema: statement.schema! },
+          }),
+        )
+      ) {
+        operations.push({ _tag: "CreateTrigger", definition: statement });
       }
     }
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.

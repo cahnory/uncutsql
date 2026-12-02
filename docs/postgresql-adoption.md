@@ -859,3 +859,13 @@ Language service part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 6;
 - Limit of the decided `scope` (the relation's key, which columns also use): VS Code refuses to rename a trigger to a column name of its relation, or a column to a trigger name, though PostgreSQL allows both. A separate scope key for triggers would lift it.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-07-6 — Trigger migrations
+
+Migration part of [ADR 0027](adr/0027-postgresql-triggers.md) Decision 4; the phases and script format are in [`libs/postgresql/DEVELOPMENT.md`](../libs/postgresql/DEVELOPMENT.md#triggers).
+
+- Native (PostgreSQL 18.7): the `valid-triggers` schemas migrate from and to an empty database with a fresh build's catalog, which now includes `pg_get_triggerdef`. Pair tests cover retypes under `UPDATE OF` and `WHEN`, a recreated `WHEN` function with a replaced trigger function, an `INSTEAD OF` trigger through a view rebuild, a table drop, a changed constraint trigger, a trigger kept through a `bigint` → `numeric(20,0)` rewrite, and rollback of a failed migration.
+- A trigger of a dropped table whose name and definition a new view of that name declares (a statement trigger) is dropped and created, although core reports no change.
+- The driver cannot apply these scripts yet: its introspection refuses live triggers until PGA-07-7.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

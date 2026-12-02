@@ -182,6 +182,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); native function body changes app
   - PGA-07-4: triggers are modelled, validated and written back; migrations and the driver still refuse them; [record](../postgresql-adoption.md#pga-07-4--trigger-model-and-references).
   - PGA-07-5: the language service declares, outlines, references and renames through triggers; [record](../postgresql-adoption.md#pga-07-5--trigger-language-service).
 - [ ] Order trigger and function changes around table and view changes. Inspect live triggers to detect drift.
+  - PGA-07-6: trigger migrations (phases 2c and 12a) and script keywords done; live inspection remains; [record](../postgresql-adoption.md#pga-07-6--trigger-migrations).
 - [ ] Add the common `updated_at` trigger pattern to a demo.
 
 **Acceptance:** the demo's `updated_at` trigger keeps working after a column change that rewrites the table. Apply detects a changed trigger body.

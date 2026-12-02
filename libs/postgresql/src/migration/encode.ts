@@ -209,6 +209,10 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });
       case "DropIndex":
         return `DROP INDEX ${yield* qualified(operation.index)}`;
+      case "CreateTrigger":
+        return yield* grammar.createTrigger.encode(operation.definition);
+      case "DropTrigger":
+        return `DROP TRIGGER ${yield* name(operation.name)} ON ${yield* qualified(operation.table)}`;
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
       case "DropView":

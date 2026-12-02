@@ -130,7 +130,8 @@ constraint triggers, and `EXECUTE FUNCTION` of an earlier declared or external f
 `tsvector_update_trigger_column`. Combinations PostgreSQL refuses are errors (`InvalidTrigger`).
 A trigger name is unique per table or view. Limits:
 
-- migrations and live database checks do not support triggers yet (`UnsupportedTrigger`);
+- migrations are generated for triggers, but `@uncutsql/postgresql-driver` does not read live
+  triggers yet, so it cannot apply or check a schema that has them;
 - there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
   supported in schema files;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;
@@ -392,10 +393,19 @@ argument defaults call it. The script's `-- WARNING:` lines say:
 Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
 read a table the same migration creates later. A body error appears at the function's first call.
 
-Scripts that create or drop materialized views, sequences or functions need
+Triggers are never altered in place: a changed one is dropped early in the script and created at
+its end. A trigger that is only carried through a table or column rename stays. An unchanged one is
+also dropped and created when the migration changes the type of, or drops, a column its
+`UPDATE OF` or `WHEN` names, drops or recreates a function it executes or calls, or recreates its
+view. A recreated trigger loses comments and an enabled or disabled state set outside UncutSQL.
+The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
+place leaves other triggers as they are.
+
+Scripts that create or drop materialized views, sequences, functions or triggers need
 `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
 `CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
-`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION` and `DROP FUNCTION` statements.
+`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`
+and `DROP TRIGGER` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 

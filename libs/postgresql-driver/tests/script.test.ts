@@ -156,6 +156,10 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE OR REPLACE FUNCTION app.f(a integer) RETURNS integer LANGUAGE plpgsql AS $function$ BEGIN RETURN a; END $function$",
     "DROP FUNCTION app.f(integer), app.g() RESTRICT",
     "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
+    // ADR 0027 Decision 4: triggers, a contract change of the script format.
+    "CREATE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE CONSTRAINT TRIGGER c AFTER INSERT ON app.account DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "DROP TRIGGER t ON app.account",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",
@@ -192,6 +196,8 @@ test("the allowlist refuses every other statement", () => {
     "CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
     "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
     "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "ALTER TRIGGER t ON app.account RENAME TO u",
     "DROP PROCEDURE p()",
     "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
     "CREATE TEMPORARY TABLE scratch (a int)",

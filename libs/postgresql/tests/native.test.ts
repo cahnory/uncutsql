@@ -58,6 +58,8 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { modelOf, script, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const server = nativeServer();
 
@@ -1400,7 +1402,7 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  valid
+  [...valid, ...filesOf("valid-triggers")]
     .filter((file) => !/\bEXTENSION\b/.test(source(file)))
     .map((file) => ({
       file,
@@ -1409,3 +1411,149 @@ migrationTests(
       text: source(file),
     })),
 );
+
+// ---------------------------------------------------------------------------
+// 9. Trigger migrations (ADR 0027 Decision 4).
+
+const counting =
+  "CREATE FUNCTION count_hit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.hits := OLD.hits + 1; RETURN NEW; END';";
+const hitsTable = (type: string) =>
+  `CREATE TABLE t (id integer, a ${type}, b ${type}, hits integer NOT NULL DEFAULT 0);`;
+const counter = (name: string, head: string, call = "count_hit()") =>
+  `CREATE TRIGGER ${name} ${head} EXECUTE FUNCTION ${call};`;
+const logged = `CREATE TABLE log (a integer);
+  CREATE FUNCTION record() RETURNS trigger LANGUAGE plpgsql
+    AS 'BEGIN INSERT INTO log VALUES (NEW.a); RETURN NEW; END';`;
+
+const upScript = (before: string, after: string, resolutions?: Resolutions): string => {
+  const from = modelOf(before);
+  const to = modelOf(after);
+  return Effect.runSync(script(upMigration(from, to, resolutions), from, to)).replace(
+    /^BEGIN;$/m,
+    "BEGIN;\nSET LOCAL check_function_bodies = off;",
+  );
+};
+const snapshotAfter = (sql: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(sql);
+    return catalogSnapshot(client);
+  });
+
+interface TriggerPair {
+  readonly after: string;
+  readonly before: string;
+  /** Run after the migration: statements, then a query and its expected rows. */
+  readonly check: readonly [string, string, readonly object[]];
+  readonly resolutions?: Resolutions;
+  readonly seed?: string;
+}
+
+const triggerPair = (name: string, pair: TriggerPair) => {
+  native(`trigger migration: ${name}`, async () => {
+    const sql = upScript(pair.before, pair.after, pair.resolutions);
+    const fresh = await snapshotAfter(pair.after);
+    await server.withDatabase(async (client) => {
+      await client.query(pair.before);
+      await client.query(pair.seed ?? "SELECT 1");
+      await client.query(sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      const [statements, query, rows] = pair.check;
+      await client.query(statements);
+      assert.deepEqual(
+        (await client.query(query)).rows.map((row: object) => ({ ...row })),
+        rows,
+      );
+    });
+  });
+};
+
+const updateHits: TriggerPair["check"] = [
+  "UPDATE t SET a = 2, b = 2",
+  "SELECT hits FROM t",
+  [{ hits: 1 }],
+];
+const oneRow = "INSERT INTO t (id, a, b) VALUES (1, 1, 1)";
+
+{
+  const triggers = `${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}
+    ${counter("when_b", "BEFORE UPDATE ON t FOR EACH ROW WHEN (new.b < 0)")}`;
+  triggerPair("retypes columns named by UPDATE OF and WHEN", {
+    after: `${counting} ${hitsTable("bigint")} ${triggers}`,
+    before: `${counting} ${hitsTable("integer")} ${triggers}`,
+    check: updateHits,
+    seed: oneRow,
+  });
+}
+
+{
+  const positive = (argument: string) =>
+    `CREATE FUNCTION positive(${argument} integer) RETURNS boolean LANGUAGE sql AS 'SELECT $1 > 0';`;
+  const trigger = (call: string) =>
+    counter("x", "BEFORE UPDATE ON t FOR EACH ROW WHEN (positive(new.a))", call);
+  triggerPair("recreates a WHEN function and replaces the trigger function by another", {
+    after: `${counting.replace("count_hit", "bump")} ${positive("value")} ${hitsTable("integer")} ${trigger("bump()")}`,
+    before: `${counting} ${positive("a")} ${hitsTable("integer")} ${trigger("count_hit()")}`,
+    check: updateHits,
+    resolutions: { "public.count_hit": { action: "drop" } },
+    seed: oneRow,
+  });
+}
+
+{
+  const view = (column: string) =>
+    `${logged} ${hitsTable("integer")} CREATE VIEW v AS SELECT ${column} AS a FROM t;
+      ${counter("insert_v", "INSTEAD OF INSERT ON v FOR EACH ROW", "record()")}`;
+  triggerPair("rebuilds a view with an INSTEAD OF trigger", {
+    after: view("b"),
+    before: view("a"),
+    check: ["INSERT INTO v VALUES (7)", "SELECT a FROM log", [{ a: 7 }]],
+  });
+}
+
+triggerPair("drops a table with its triggers", {
+  after: `${counting} CREATE TABLE kept (a integer);`,
+  before: `${counting} CREATE TABLE kept (a integer); ${hitsTable("integer")}
+    ${counter("x", "BEFORE UPDATE ON t FOR EACH ROW")}`,
+  check: ["SELECT 1", "SELECT count(*)::integer AS count FROM pg_trigger", [{ count: 0 }]],
+  resolutions: { "public.t": { action: "drop" } },
+});
+
+{
+  const constraint = (deferral: string) =>
+    `${logged} CREATE TABLE t (a integer);
+      CREATE CONSTRAINT TRIGGER c AFTER INSERT ON t ${deferral} FOR EACH ROW EXECUTE FUNCTION record();`;
+  triggerPair("replaces a changed constraint trigger", {
+    after: constraint("INITIALLY DEFERRED"),
+    before: constraint("DEFERRABLE"),
+    check: ["INSERT INTO t VALUES (3)", "SELECT a FROM log", [{ a: 3 }]],
+  });
+}
+
+{
+  const schemaWith = (type: string) =>
+    `${counting} CREATE TABLE t (reference ${type}, a integer, b integer, hits integer NOT NULL DEFAULT 0);
+      ${counter("updated", "BEFORE UPDATE ON t FOR EACH ROW")}`;
+  test("a rewrite leaves a trigger that does not name the column in place", () => {
+    assert.doesNotMatch(upScript(schemaWith("bigint"), schemaWith("numeric(20,0)")), /TRIGGER/);
+  });
+  triggerPair("keeps an unrelated trigger firing through a table rewrite", {
+    after: schemaWith("numeric(20,0)"),
+    before: schemaWith("bigint"),
+    check: updateHits,
+    seed: "INSERT INTO t (reference, a, b) VALUES (1, 1, 1)",
+  });
+}
+
+native("a failed trigger migration rolls the dropped triggers back", async () => {
+  const schemaWith = (type: string) =>
+    `${counting} ${hitsTable(type)} ${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}`;
+  const sql = upScript(schemaWith("integer"), schemaWith("smallint"));
+  await server.withDatabase(async (client) => {
+    await client.query(schemaWith("integer"));
+    await client.query("INSERT INTO t (id, a, b) VALUES (1, 100000, 1)");
+    const original = await catalogSnapshot(client);
+    await assert.rejects(client.query(sql), /out of range/);
+    await client.query("ROLLBACK");
+    assert.deepEqual(await catalogSnapshot(client), original);
+  });
+});

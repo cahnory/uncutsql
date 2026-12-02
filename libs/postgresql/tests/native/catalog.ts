@@ -99,6 +99,15 @@ const queries = {
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Every trigger but those of constraints, as PostgreSQL deparses it.
+  triggers: `
+    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name,
+      pg_get_triggerdef(t.oid) AS definition
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

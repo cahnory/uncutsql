@@ -443,10 +443,21 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
   `pg_catalog.f` when `public` declares or declares externally an `f`.
 - `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
-- `canonicalDatabaseSchema` refuses triggers and lowering gives `UnsupportedTrigger` until PGA-07-6.
-- Tests: `tests/triggers.test.ts`, `tests/fixtures/trigger-cases.ts` (also run natively) and
-  `tests/fixtures/schema/valid-triggers/`. That directory stays out of `valid/` until migrations and
-  the driver support triggers.
+- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`.
+- Migrations (ADR 0027 Decision 4). Phase 2c, after 2b and before 3, drops: removed triggers;
+  changed ones unless equal modulo the table and column renames; kept ones that name in `UPDATE OF`
+  or `WHEN` a column phase 9 retypes or phase 9 or 6a drops; kept ones whose executed or `WHEN`
+  function phase 7c or 9b drops; kept ones on a view phase 3 drops; and those of tables phase 7
+  drops. Phase 12a, after 12 and before 12b, creates the added and changed triggers and the dropped
+  ones the after model keeps, by target in model order, then name. Down migrations use the same
+  rules on the reversed models. Functions replaced in place and table rewrites keep other triggers,
+  and `FunctionDependentsRebuilt` never names a trigger.
+- Lowering gives `UnsupportedTrigger` only for a JSON-restored trigger with an unknown definition
+  key, a wrongly shaped value or an identity without `scope: "target"`.
+- Tests: `tests/triggers.test.ts`, `tests/trigger-migrations.test.ts`,
+  `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
+  `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes. That
+  directory stays out of `valid/` until the driver supports triggers.
 
 ## External declarations
 
@@ -763,7 +774,12 @@ The driver accepts these body statements, matched on their leading keywords:
   `CREATE OR REPLACE FUNCTION`;
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
   `DROP INDEX`, `DROP FUNCTION`;
-- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
+- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
+- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`.
+
+Lowering writes `CREATE [CONSTRAINT] TRIGGER` in the canonical form of `fromDatabaseSchema` and
+`DROP TRIGGER name ON schema.relation`, never with `OR REPLACE`, `IF EXISTS` or `CASCADE`. The
+driver refuses `CREATE OR REPLACE TRIGGER` and `ALTER TRIGGER`.
 
 Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
 TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver accepts
@@ -800,6 +816,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-07-6 (ADR 0027 Decision 4): scripts may contain `CREATE [CONSTRAINT] TRIGGER` and
+  `DROP TRIGGER`, which older drivers refuse. `MigrationOperation` gains `CreateTrigger` and
+  `DropTrigger`. `canonicalDatabaseSchema` returns `triggers` instead of refusing them. Changed
+  message: `UnsupportedTrigger` states what is wrong with the JSON-restored trigger.
 - PGA-07-4 (ADR 0027 Decisions 2 and 3): `CREATE TRIGGER` is modelled, so `UnsupportedTrigger` no
   longer comes from `toDatabaseSchema`; `fromDatabaseSchema` writes triggers. `FunctionDependentKind`
   gains `trigger`, `FunctionDependent` gains `trigger`, and `CallPosition` gains

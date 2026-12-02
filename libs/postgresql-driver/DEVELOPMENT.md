@@ -267,7 +267,8 @@ executed: the driver owns the transaction. Body statements must start with an al
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
-`CREATE|ALTER|DROP EXTENSION`, `LOCK TABLE` and the drop-guard forms), never `CONCURRENTLY`, and
+`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE` and the
+drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
 must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
 trusted, generated migrations; it is not a sandbox.
 
@@ -280,6 +281,12 @@ external server; any other value, a malformed URL or an embedded server that can
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it
 (ADR 0026 Decision 9).
+
+### Breaking changes
+
+- PGA-07-6 (ADR 0027 Decision 4): the script protocol also accepts `CREATE TRIGGER`,
+  `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
+  Introspection still refuses live triggers, so applying such a script fails until PGA-07-7.
 
 ### Conformance
 

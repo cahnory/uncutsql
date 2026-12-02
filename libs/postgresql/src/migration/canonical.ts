@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -32,6 +32,7 @@ import {
   sequenceSyntax,
 } from "../model/sequences.ts";
 import { tableStatements } from "../model/tables.ts";
+import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
@@ -690,6 +691,25 @@ const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
     : fn;
 };
 
+/**
+ * A trigger with its `WHEN` condition reduced to its presence (`when: true`): the catalog deparses
+ * it in its own spelling (ADR 0027 Decision 5).
+ */
+const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
+  const definition = trigger.definition as Properties;
+  const target = { name: trigger.target.name, schema: trigger.target.schema! };
+  return {
+    definition: {
+      ...definition,
+      ...(definition["when"] === undefined ? {} : { when: true }),
+    },
+    identity: { name: trigger.name, schema: target.schema },
+    name: trigger.name,
+    scope: "target",
+    target,
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -712,6 +732,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `postgresql:materialized` option of a materialized view kept;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body
  *   kept exactly (ADR 0023 Decision 6);
+ * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
  *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
@@ -726,11 +747,6 @@ export const canonicalDatabaseSchema = (
   Effect.gen(function* () {
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
-    }
-    if (model.triggers?.length) {
-      return yield* refuse(
-        "Database model contains triggers, which PostgreSQL migrations do not support yet",
-      );
     }
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
@@ -792,6 +808,11 @@ export const canonicalDatabaseSchema = (
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
+    // Checks the shape of every trigger before it is read.
+    yield* triggerStatements(model);
+    const triggers = (model.triggers ?? [])
+      .map(canonicalTrigger)
+      .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -800,5 +821,6 @@ export const canonicalDatabaseSchema = (
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
+      ...(triggers.length ? { triggers } : {}),
     };
   });

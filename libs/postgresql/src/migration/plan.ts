@@ -14,6 +14,7 @@ import type {
   SequenceOption,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
+import type { CreateTrigger } from "../codecs/create-trigger.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -52,6 +53,10 @@ export type MigrationOperation =
     }
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
   | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
+  /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
+  | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
+  /** Never `IF EXISTS` or `CASCADE`. */
+  | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
   | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
