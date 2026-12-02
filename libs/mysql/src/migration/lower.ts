@@ -1,7 +1,13 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
+import {
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+  schemaValueEqual,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -530,6 +536,15 @@ export const lowerMigrationOf = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
+      // ADR 0026: external extensions never produce procedures, so the models are checked.
+      ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExtension",
+        message: `Extension ${item.name} cannot be written: the ${rules.model.subsetName} subset has no extensions yet; remove the extension`,
+        table:
+          item.schema === undefined
+            ? { name: item.name }
+            : { name: item.name, schema: item.schema },
+      })),
       // ADR 0024: externals never produce procedures, so the models are checked.
       ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExternal",

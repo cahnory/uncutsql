@@ -117,7 +117,18 @@ export interface DatabaseNamespace {
   readonly options: { readonly [key: string]: SchemaValue };
 }
 
+export interface DatabaseExtension {
+  /** The name as the database stores it. Unique in a model. */
+  readonly name: string;
+  /** The namespace that holds the extension's objects; absent in dialects without namespaces. */
+  readonly schema?: string;
+  /** The pinned version. Absent: the server's default version at creation, never compared. */
+  readonly version?: string;
+}
+
 export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly extensions?: readonly DatabaseExtension[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly functions?: readonly DatabaseFunction[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -125,6 +136,8 @@ export interface DatabaseExternals {
 }
 
 export interface DatabaseSchema {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly extensions?: readonly DatabaseExtension[];
   /**
    * Objects outside the managed scope that the model references. Diff, procedures and lowering
    * never create, alter or drop them. Absent and `{}` are the same value.
@@ -186,6 +199,22 @@ export const externalObjects = (
         identity: fn.identity,
         label: `External function ${functionLabel(fn)}`,
       });
+    }
+  }
+  return [...found.values()];
+};
+
+/** The managed and external extensions of the models, each listed once by its name. */
+export const extensionObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseExtension[] => {
+  const found = new Map<string, DatabaseExtension>();
+  for (const database of databases) {
+    for (const extension of [
+      ...(database.extensions ?? []),
+      ...(database.externals?.extensions ?? []),
+    ]) {
+      found.set(extension.name, extension);
     }
   }
   return [...found.values()];

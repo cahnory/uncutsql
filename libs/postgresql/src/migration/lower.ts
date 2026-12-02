@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { extensionObjects, functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -715,6 +715,16 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
+      // Refused until PGA-05-4 (ADR 0026). External extensions never produce procedures, so the
+      // models are checked.
+      ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExtension",
+        message: `Extension ${item.name} cannot be written: the PostgreSQL subset has no extensions yet; remove the extension`,
+        table:
+          item.schema === undefined
+            ? { name: item.name }
+            : { name: item.name, schema: item.schema },
+      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(

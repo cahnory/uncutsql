@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel, tableKey } from "@uncutsql/core";
+import { extensionObjects, externalObjects, functionLabel, tableKey } from "@uncutsql/core";
 import type {
   DatabaseMigration,
   DatabaseNamespace,
@@ -399,6 +399,12 @@ export const lowerMigration = (
     const { procedures } = migration;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0026: external extensions never produce procedures, so the models are checked.
+      ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExtension",
+        message: `Extension ${item.name} cannot be written: the DuckDB subset has no extensions yet; remove the extension`,
+        table: identityOf(item),
+      })),
       // ADR 0024: externals never produce procedures, so the models are checked.
       ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExternal",

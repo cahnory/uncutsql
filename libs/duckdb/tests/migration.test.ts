@@ -76,6 +76,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
+  UnsupportedExtension: true,
   UnsupportedExternal: true,
   UnsupportedFunction: true,
   UnsupportedNamespace: true,
@@ -115,6 +116,14 @@ for (const name of cases) {
     }
   });
 }
+
+test("fromDatabaseSchema refuses extensions by name", () => {
+  const model = caseModel(new URL("unsupported-extension/", unsupported), "after");
+  assert.throws(
+    () => Effect.runSync(fromDatabaseSchema(model)),
+    /Extension hstore cannot be written: the DuckDB subset has no extensions yet; Extension citext cannot be written/,
+  );
+});
 
 test("fromDatabaseSchema refuses externals by name", () => {
   const model = caseModel(new URL("unsupported-external/", unsupported), "after");

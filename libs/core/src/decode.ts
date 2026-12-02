@@ -179,9 +179,23 @@ const table = (value: unknown, path: string) => {
   properties(item.options, `${path}.options`);
 };
 
+const extension = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["name", "schema", "version"], path);
+  text(item.name, `${path}.name`);
+  for (const key of ["schema", "version"]) {
+    if (Object.hasOwn(item, key)) {
+      text(item[key], `${path}.${key}`);
+    }
+  }
+};
+
 const externals = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["functions", "tables"], path);
+  fields(item, ["extensions", "functions", "tables"], path);
+  if (Object.hasOwn(item, "extensions")) {
+    array(item.extensions, `${path}.extensions`, extension);
+  }
   if (Object.hasOwn(item, "functions")) {
     array(item.functions, `${path}.functions`, databaseFunction);
   }
@@ -203,9 +217,21 @@ export const decodeDatabaseSchema = (
       const database = record(value, "$database");
       fields(
         database,
-        ["namespaces", "tables", "views", "triggers", "sequences", "functions", "externals"],
+        [
+          "namespaces",
+          "tables",
+          "views",
+          "triggers",
+          "sequences",
+          "functions",
+          "externals",
+          "extensions",
+        ],
         "$database",
       );
+      if (Object.hasOwn(database, "extensions")) {
+        array(database.extensions, "$database.extensions", extension);
+      }
       if (Object.hasOwn(database, "externals")) {
         externals(database.externals, "$database.externals");
       }

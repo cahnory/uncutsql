@@ -654,3 +654,13 @@ Slice records: [PGA-02-1](#pga-02-1--managed-scope-adr), [PGA-02-2](#pga-02-2--c
 - Slices: PGA-05-2 core, -3 catalog, -4 declarations, -5 types, -6 functions, -7 index methods and classes, -8 migrations, -9 introspection, -10 drift and execution, -11 apply check, -12 language service, -13 closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-05-2 — Core extensions
+
+[ADR 0026](adr/0026-postgresql-extensions.md#decision-2--core-model-databaseschemaextensions-and-external-extensions) Decision 2 is in core; details in [core DEVELOPMENT](../libs/core/DEVELOPMENT.md#extensions).
+
+- Core: `DatabaseExtension`, `DatabaseSchema.extensions` and `DatabaseExternals.extensions` with strict decoding, validation codes, four diff kinds and the procedures `CreateExtension`, `DropExtension`, `UpdateExtension` (no down migration) and `MoveExtension`.
+- SQLite, MySQL, MariaDB, DuckDB and, until PGA-05-4, PostgreSQL refuse both fields with `UnsupportedExtension`. Lowering messages end with "; remove the extension".
+- MariaDB is named through the new optional `ModelProfile.subsetName` of `@uncutsql/mysql`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

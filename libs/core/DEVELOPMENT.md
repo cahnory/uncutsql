@@ -103,6 +103,30 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 
+### Extensions
+
+`DatabaseSchema.extensions` and `DatabaseExternals.extensions`
+([ADR 0026](../../docs/adr/0026-postgresql-extensions.md) Decision 2) hold
+`DatabaseExtension { name, schema?, version? }`. Absent and `[]` are the same value; writers omit
+the field when it would be empty, `decodeDatabaseSchema` rejects unknown fields and the CLI lock
+keeps `formatVersion: 2`.
+
+- `validateDatabase`: `DuplicateExtension` (two managed extensions of one name, or a name both
+  managed and external), `DuplicateExternal` (two external extensions of one name),
+  `UndeclaredNamespace` (a managed extension's `schema` is not in the declared `namespaces`) and
+  `ExternalInManagedNamespace`.
+- `diffDatabases` compares by name: `ExtensionAdded`, `ExtensionRemoved`,
+  `ExtensionSchemaChanged` and `ExtensionVersionChanged` (only when the new model pins a version
+  that differs; unpinning is no change). External extensions are ignored.
+- Procedures: `CreateExtension`, `DropExtension`, `UpdateExtension` and `MoveExtension`.
+  `planDownMigration` swaps create with drop and reverses a move; it refuses `UpdateExtension`
+  ("extension citext cannot be downgraded from 1.8 to 1.6").
+- `extensionObjects(...models)` lists managed and external extensions once by name.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-05-4, PostgreSQL refuse both
+  fields in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExtension`).
+- Breaking for exhaustive consumers: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the
+  variants above.
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build

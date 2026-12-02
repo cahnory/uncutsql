@@ -193,7 +193,8 @@ which currently applies migrations to persistent main SQLite databases. See the
 for execution, drift-checking and rebuild limitations.
 
 A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
-in lowering of either model (`UnsupportedExternal`).
+in lowering of either model (`UnsupportedExternal`). So are `extensions` and
+`externals.extensions` (ADR 0026, `UnsupportedExtension`).
 
 The exported `dialect.resolveSemanticSchema` derives column types, read
 nullability, write policies and key relationships from a structural schema,

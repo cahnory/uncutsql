@@ -61,6 +61,7 @@ export const resolveProcedures = (
       if (
         "sequence" in procedure ||
         "function" in procedure ||
+        "extension" in procedure ||
         ("after" in procedure && !("changes" in procedure))
       ) {
         continue;

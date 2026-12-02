@@ -525,6 +525,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-2 (ADR 0026 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedExtension`. Until
+  PGA-05-4, a JSON-restored model with `extensions` or `externals.extensions` is refused by name in
+  `fromDatabaseSchema` and in lowering of either model.
 - PGA-02-5-b (ADR 0024 Decision 3): foreign key targets and view `FROM` relations that resolve to
   no declared or external object give `UndeclaredTable`; listed referenced columns that the
   target lacks give `UndeclaredColumn`. Both were accepted. This also applies to JSON-restored

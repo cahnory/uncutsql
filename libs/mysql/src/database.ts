@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  extensionObjects,
   externalObjects,
   functionLabel,
   SchemaDiffError,
@@ -474,6 +475,18 @@ const fromSchema = (
           .map(
             (item) =>
               `Function ${functionLabel(item)} cannot be written: the MySQL subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0026: extensions are refused by name, never written without them.
+    const extensions = extensionObjects(model);
+    if (extensions.length) {
+      return yield* refuse(
+        extensions
+          .map(
+            (item) =>
+              `Extension ${item.name} cannot be written: the ${rules.subsetName} subset has no extensions yet`,
           )
           .join("; "),
       );

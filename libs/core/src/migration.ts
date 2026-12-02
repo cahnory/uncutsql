@@ -1,5 +1,6 @@
 import type { DatabaseDiff, DropGuard, TableAlteration } from "./diff.ts";
 import type {
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
   DatabaseSequence,
@@ -20,6 +21,19 @@ export type MigrationProcedure =
       readonly _tag: "AlterNamespace";
       readonly after: DatabaseNamespace;
       readonly before: DatabaseNamespace;
+    }
+  | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
+  | {
+      /** Changes the pinned version. */
+      readonly _tag: "UpdateExtension";
+      readonly after: DatabaseExtension;
+      readonly before: DatabaseExtension;
+    }
+  | {
+      /** Changes the schema. */
+      readonly _tag: "MoveExtension";
+      readonly after: DatabaseExtension;
+      readonly before: DatabaseExtension;
     }
   | { readonly _tag: "CreateFunction" | "DropFunction"; readonly function: DatabaseFunction }
   | {
@@ -63,6 +77,17 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "NamespaceChanged":
         return { _tag: "AlterNamespace", after: change.after, before: change.before };
+      case "ExtensionAdded":
+      case "ExtensionRemoved":
+        return {
+          _tag: change._tag === "ExtensionAdded" ? "CreateExtension" : "DropExtension",
+          extension: change.extension,
+        };
+      case "ExtensionVersionChanged":
+      case "ExtensionSchemaChanged":
+        return change._tag === "ExtensionVersionChanged"
+          ? { _tag: "UpdateExtension", after: change.after, before: change.before }
+          : { _tag: "MoveExtension", after: change.after, before: change.before };
       case "FunctionAdded":
       case "FunctionRemoved":
         return {
@@ -121,6 +146,18 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       case "CreateTable":
         dropGuards.push({ table: step.table.identity });
         procedures.push({ ...step, _tag: "DropTable" });
+        break;
+      case "CreateExtension":
+      case "DropExtension":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateExtension" ? "DropExtension" : "CreateExtension",
+        });
+        break;
+      case "UpdateExtension":
+        return `extension ${step.after.name} cannot be downgraded from ${step.after.version} to ${step.before.version ?? "an unpinned version"}`;
+      case "MoveExtension":
+        procedures.push(swap(step));
         break;
       case "CreateFunction":
       case "DropFunction":

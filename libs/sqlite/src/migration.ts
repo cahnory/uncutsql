@@ -1,7 +1,7 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel } from "@uncutsql/core";
+import { extensionObjects, externalObjects, functionLabel } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -62,6 +62,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedNamespace"
     | "UnsupportedSequence"
     | "UnsupportedFunction"
+    | "UnsupportedExtension"
     | "UnsupportedExternal";
   readonly column?: string;
   readonly message: string;
@@ -429,6 +430,14 @@ const lowerMigrationOf = (
         ];
       }),
     );
+    // ADR 0026: external extensions never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...extensionObjects(previous, next).map((item) => ({
+        code: "UnsupportedExtension" as const,
+        message: `Extension ${item.name} cannot be written: the SQLite subset has no extensions yet; remove the extension`,
+        table: { name: item.name, schema: item.schema ?? "main" },
+      })),
+    );
     // ADR 0024: externals never produce procedures, so the models are checked.
     sequenceDiagnostics.push(
       ...externalObjects(previous, next).map((item) => ({
@@ -708,7 +717,10 @@ const lowerMigrationOf = (
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "function" in procedure ||
-        procedure._tag === "ReplaceFunction"
+        procedure._tag === "ReplaceFunction" ||
+        "extension" in procedure ||
+        procedure._tag === "UpdateExtension" ||
+        procedure._tag === "MoveExtension"
       ) {
         continue;
       }

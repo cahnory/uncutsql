@@ -11,6 +11,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -118,6 +119,15 @@ export type FunctionChange =
       readonly before: DatabaseFunction;
     };
 
+/** An extension that changes both its version and its schema has one change of each. */
+export type ExtensionChange =
+  | { readonly _tag: "ExtensionAdded" | "ExtensionRemoved"; readonly extension: DatabaseExtension }
+  | {
+      readonly _tag: "ExtensionVersionChanged" | "ExtensionSchemaChanged";
+      readonly after: DatabaseExtension;
+      readonly before: DatabaseExtension;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -135,6 +145,7 @@ export interface DropGuard {
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
+    | ExtensionChange
     | TableChange
     | ViewChange
     | TriggerChange
@@ -319,6 +330,64 @@ export const validateDatabase = (
       `function ${functionLabel(fn)}`,
       "CREATE FUNCTION",
     );
+  }
+  const extensions = new Set<string>();
+  const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
+    schema === undefined ? { name } : { name, schema };
+  const managedNamespace = (identity: TableIdentity) => {
+    const namespace = namespaceOf(identity);
+    return namespace && namespaces.has(namespaceKey(namespace));
+  };
+  for (const extension of database.extensions ?? []) {
+    if (extensions.has(extension.name)) {
+      diagnostics.push({
+        code: "DuplicateExtension",
+        message: `Duplicate extension ${extension.name}`,
+        side,
+        table: extensionIdentity(extension),
+      });
+    }
+    extensions.add(extension.name);
+    if (
+      database.namespaces &&
+      extension.schema !== undefined &&
+      !managedNamespace(extensionIdentity(extension))
+    ) {
+      diagnostics.push({
+        code: "UndeclaredNamespace",
+        message: `Extension ${extension.name} belongs to undeclared namespace ${namespaceKey({ name: extension.schema })}; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
+        side,
+        table: extensionIdentity(extension),
+      });
+    }
+  }
+  const externalExtensions = new Set<string>();
+  for (const extension of database.externals?.extensions ?? []) {
+    const table = extensionIdentity(extension);
+    if (externalExtensions.has(extension.name)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate extension ${extension.name}`,
+        side,
+        table,
+      });
+    } else if (extensions.has(extension.name)) {
+      diagnostics.push({
+        code: "DuplicateExtension",
+        message: `Extension ${extension.name} is both managed and external`,
+        side,
+        table,
+      });
+    }
+    externalExtensions.add(extension.name);
+    if (managedNamespace(table)) {
+      diagnostics.push({
+        code: "ExternalInManagedNamespace",
+        message: `External extension ${extension.name} is in managed schema ${extension.schema}; declare it with CREATE EXTENSION`,
+        side,
+        table,
+      });
+    }
   }
   if (database.namespaces) {
     const undeclared = (identity: TableIdentity, owner: TableIdentity, role: string) => {
@@ -614,6 +683,35 @@ export const diffSequences = (
   return changes;
 };
 
+/** Extensions are compared by name. Unpinning a version is no change. */
+const diffExtensions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly ExtensionChange[] => {
+  const changes: ExtensionChange[] = [];
+  const oldExtensions = new Map((before.extensions ?? []).map((item) => [item.name, item]));
+  const newExtensions = new Map((after.extensions ?? []).map((item) => [item.name, item]));
+  for (const [name, extension] of oldExtensions) {
+    if (!newExtensions.has(name)) {
+      changes.push({ _tag: "ExtensionRemoved", extension });
+    }
+  }
+  for (const [name, extension] of newExtensions) {
+    const old = oldExtensions.get(name);
+    if (!old) {
+      changes.push({ _tag: "ExtensionAdded", extension });
+      continue;
+    }
+    if (old.schema !== extension.schema) {
+      changes.push({ _tag: "ExtensionSchemaChanged", after: extension, before: old });
+    }
+    if (extension.version !== undefined && extension.version !== old.version) {
+      changes.push({ _tag: "ExtensionVersionChanged", after: extension, before: old });
+    }
+  }
+  return changes;
+};
+
 /** Compare normalized relational models without parsing SQL or consulting a dialect. */
 export const diffDatabases = (
   before: DatabaseSchema,
@@ -647,6 +745,7 @@ export const diffDatabases = (
         changes.push({ _tag: "NamespaceChanged", after: namespace, before: old });
       }
     }
+    changes.push(...diffExtensions(before, after));
     const previous = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
     const next = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
     for (const [key, table] of previous) {

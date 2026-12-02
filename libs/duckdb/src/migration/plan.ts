@@ -78,6 +78,7 @@ export type MigrationDiagnosticCode =
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
+  | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"
   | "UnsupportedNamespace"

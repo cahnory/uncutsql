@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  extensionObjects,
   functionKey,
   functionLabel,
   SchemaDiffError,
@@ -1174,6 +1175,18 @@ export const fromDatabaseSchema = (
     if (orderedFunctions === undefined) {
       return yield* refuse(
         "Database model contains functions whose argument defaults call each other in a cycle",
+      );
+    }
+    // Refused by name until PGA-05-4 writes them (ADR 0026), never written without them.
+    const extensions = extensionObjects(model);
+    if (extensions.length) {
+      return yield* refuse(
+        extensions
+          .map(
+            (item) =>
+              `Extension ${item.name} cannot be written: the PostgreSQL subset has no extensions yet`,
+          )
+          .join("; "),
       );
     }
     if (model.triggers?.length) {
