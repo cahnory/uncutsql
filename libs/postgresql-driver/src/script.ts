@@ -182,6 +182,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
+        // ADR 0028 Decision 4: enum types are created, altered and dropped.
+        second === "type" ||
         second === "view" ||
         // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
         second === "trigger" ||
@@ -199,6 +201,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
+        second === "type" ||
         second === "view" ||
         second === "function" ||
         second === "trigger" ||
@@ -206,7 +209,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "index" && third !== "concurrently")
       );
     case "alter":
-      return second === "extension" || second === "table" || second === "sequence";
+      return (
+        second === "extension" || second === "table" || second === "sequence" || second === "type"
+      );
     case "lock":
       return second === "table";
     default:

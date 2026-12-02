@@ -149,9 +149,8 @@ declared extension, such as `citext`, `hstore` or `vector(1536)`, are described 
 **Enums.** `CREATE TYPE … AS ENUM`, `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` after it, and
 `DECLARE EXTERNAL TYPE schema.name AS ENUM (…)` for an enum that another tool owns. Columns, casts,
 function signatures and external columns can use them and their arrays; a type must be declared
-before the statements that use it (external ones in any order). `toDatabaseSchema` and
-`fromDatabaseSchema` read and write them; **migrations and canonicalization do not yet** and refuse
-a schema with an enum as `UnsupportedEnum`. Errors: `UndeclaredType`, `DuplicateType` (also an enum
+before the statements that use it (external ones in any order). Migrations are described under
+[Enum migrations](#enum-migrations). Errors: `UndeclaredType`, `DuplicateType` (also an enum
 named like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName`
 (an unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a
 label over 63 bytes) and `UnknownEnumValue`.
@@ -165,6 +164,8 @@ or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` wi
 Limits:
 
 - `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
+- `@uncutsql/postgresql-driver` does not read enum types from a database yet, so it cannot apply
+  a migration to, or inspect, a database that has one.
 - Enum columns and their arrays have no semantic domain yet: code generation treats them as opaque.
 - Literals in other positions are not checked, nor are function bodies.
 - Comparing two different enums, or an enum with `text`, is not reported: the migration fails in
@@ -428,11 +429,11 @@ view. A recreated trigger loses comments and an enabled or disabled state set ou
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
-Scripts that create or drop materialized views, sequences, functions or triggers need
+Scripts that create or drop materialized views, sequences, functions, triggers or enum types need
 `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
 `CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
-`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`
-and `DROP TRIGGER` statements.
+`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
+`DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 
@@ -446,9 +447,33 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
 | Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
+| Remove or reorder enum labels                                      | Declare the values under a new type name.                          |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
+
+### Enum migrations
+
+Enum types are created, dropped and renamed, and their labels renamed and added, in place. A
+rename is your answer to the migration's rename question. Added labels take their declared
+positions. An enum is dropped after the columns and functions that use it. External enums are
+never changed.
+
+PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
+`UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
+so that the migration creates it, converts the columns through text (rows holding a removed value
+make it fail) and drops the old type; a later migration can rename the new type back. Converting
+columns is not supported yet. For the same reason, a migration that adds a label has no down
+migration.
+
+Not supported yet:
+
+- Renaming a type that a column uses is refused (`UnsupportedTypeChange`); renaming one that a
+  function signature uses gives a script that fails.
+- Changing a column to or from an enum is refused (`UnsupportedTypeChange`).
+- PostgreSQL does not let a migration use a label that it adds (in a default, a `CHECK`, an index,
+  a view or a function body). Such a script fails and changes nothing: add the label in one
+  migration and use it in the next.
 
 ## Editor support
 

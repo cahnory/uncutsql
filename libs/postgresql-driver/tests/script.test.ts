@@ -156,6 +156,12 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE OR REPLACE FUNCTION app.f(a integer) RETURNS integer LANGUAGE plpgsql AS $function$ BEGIN RETURN a; END $function$",
     "DROP FUNCTION app.f(integer), app.g() RESTRICT",
     "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
+    // ADR 0028 Decision 4: enum types, a contract change of the script format.
+    "CREATE TYPE app.status AS ENUM ('a;b', 'c')",
+    "ALTER TYPE app.status RENAME TO state",
+    "ALTER TYPE app.state RENAME VALUE 'c' TO 'd'",
+    "ALTER TYPE app.state ADD VALUE 'e' BEFORE 'd'",
+    "DROP TYPE app.state",
     // ADR 0027 Decision 4: triggers, a contract change of the script format.
     "CREATE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
     "CREATE CONSTRAINT TRIGGER c AFTER INSERT ON app.account DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()",

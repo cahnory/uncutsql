@@ -33,6 +33,9 @@ const qualified = (identity: TableIdentity) =>
     return `${yield* name(identity.schema ?? defaultNamespace)}.${yield* name(identity.name)}`;
   });
 
+/** An enum label as a string constant. */
+const enumLabel = (value: string) => grammar.expression.encode({ _tag: "StringLiteral", value });
+
 /** One `SET` sequence option of `ALTER COLUMN … SET …` (identity changes). */
 const setOption = (option: SequenceOption): string => {
   switch (option._tag) {
@@ -195,6 +198,19 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "DropExtension":
         return `DROP EXTENSION ${yield* name(operation.name)}`;
+      case "CreateType":
+        return yield* grammar.createEnumType.encode(operation.definition);
+      case "DropType":
+        return `DROP TYPE ${yield* qualified(operation.type)}`;
+      case "RenameType":
+        return `ALTER TYPE ${yield* qualified(operation.type)} RENAME TO ${yield* name(operation.target)}`;
+      case "RenameValue": {
+        const label = yield* enumLabel(operation.label);
+        const target = yield* enumLabel(operation.target);
+        return `ALTER TYPE ${yield* qualified(operation.type)} RENAME VALUE ${label} TO ${target}`;
+      }
+      case "AddValue":
+        return yield* grammar.alterType.encode(operation.definition);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
       case "DropTables": {

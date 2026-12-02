@@ -129,6 +129,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-04-4-b: unknown enum literals are refused and `enum_ops` is accepted on enum columns; [record](../postgresql-adoption.md#pga-04-4-b--enum-literals-and-enum_ops).
   - PGA-04-5: the language service declares, outlines, references and renames enum types, within one document; [record](../postgresql-adoption.md#pga-04-5--enum-language-service).
 - [ ] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
+  - PGA-04-6-a: enum types and labels are migrated, and removal and reordering are refused; renames are not carried into dependents yet; [record](../postgresql-adoption.md#pga-04-6-a--enum-migrations).
 - [ ] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
 - [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.
   - PGA-04-9: the refinement is in core, MySQL, DuckDB and the TypeScript mapper; PostgreSQL is PGA-04-10; [record](../postgresql-adoption.md#pga-04-9--allowed-values-in-the-semantic-contract).

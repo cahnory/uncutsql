@@ -35,6 +35,15 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Enum types with their labels in sort order.
+  enums: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      ARRAY(SELECT e.enumlabel::text FROM pg_enum e
+        WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS labels
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `

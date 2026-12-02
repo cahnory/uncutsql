@@ -405,6 +405,103 @@ export const migrationTests = (
     });
   });
 
+  // 6. Enum types (ADR 0028 Decision 4).
+  /** The labels of an enum type, in sort order; empty when there is no such type. */
+  const labelsOf = async (client: Client, type: string): Promise<readonly string[]> =>
+    (
+      await client.query(
+        `SELECT enumlabel::text AS label FROM pg_enum
+          WHERE enumtypid = to_regtype($1) ORDER BY enumsortorder`,
+        [type],
+      )
+    ).rows.map((row: { label: string }) => row.label);
+
+  native("added enum labels take their positions and are usable once committed", async () => {
+    const beforeSql = "CREATE TYPE s AS ENUM ('b', 'd'); CREATE TABLE t (v s)";
+    const afterSql = `CREATE TYPE s AS ENUM ('b', 'd');
+      ALTER TYPE s ADD VALUE 'a' BEFORE 'b';
+      ALTER TYPE s ADD VALUE 'c' AFTER 'b';
+      ALTER TYPE s ADD VALUE 'e';
+      ALTER TYPE s ADD VALUE 'f' AFTER 'e';
+      CREATE TABLE t (v s)`;
+    const sql = scriptOf(beforeSql, afterSql);
+    assert.match(sql, /^ALTER TYPE public\.s ADD VALUE 'c' BEFORE 'd';$/m);
+    const fresh = await snapshotOf(afterSql);
+    await server.withDatabase(async (client) => {
+      await execute(client, `${beforeSql}; INSERT INTO t VALUES ('d'), ('b')`);
+      await migrate(client, sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      await client.query("INSERT INTO t VALUES ('f'), ('c'), ('a'), ('e')");
+      const { rows } = await client.query("SELECT v::text AS v FROM t ORDER BY t.v");
+      assert.deepEqual(
+        rows.map((row: { v: string }) => row.v),
+        ["a", "b", "c", "d", "e", "f"],
+      );
+    });
+  });
+
+  // The script is planned from the types alone: carrying a type rename into the models of the
+  // columns that use it is PGA-04-6-b. PostgreSQL carries it by itself (P4).
+  native("a type rename and a value rename keep a table column's rows (P4)", async () => {
+    const column = "; CREATE TABLE t (v ";
+    const beforeSql = "CREATE TYPE s AS ENUM ('open', 'done')";
+    const afterSql = "CREATE TYPE state AS ENUM ('new', 'done')";
+    const before = modelOf(beforeSql);
+    const after = modelOf(afterSql);
+    const up = upMigration(before, after, {
+      "public.s": { action: "rename", target: "state" },
+      "public.s.open": { action: "rename", target: "new" },
+    });
+    const sql = Effect.runSync(script(up, before, after));
+    assert.match(sql, /^ALTER TYPE public\.s RENAME TO state;$/m);
+    assert.match(sql, /^ALTER TYPE public\.state RENAME VALUE 'open' TO 'new';$/m);
+    const fresh = await snapshotOf(`${afterSql}${column}state)`);
+    await server.withDatabase(async (client) => {
+      await execute(client, `${beforeSql}${column}s); INSERT INTO t VALUES ('open')`);
+      await migrate(client, sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      assert.deepEqual((await client.query("SELECT v::text AS v FROM t")).rows, [{ v: "new" }]);
+    });
+  });
+
+  native("a type is dropped after its last column in the same migration (P5)", async () => {
+    const beforeSql = "CREATE TYPE s AS ENUM ('a'); CREATE TABLE t (id integer, v s DEFAULT 'a')";
+    const afterSql = "CREATE TABLE t (id integer)";
+    const sql = scriptOf(beforeSql, afterSql);
+    assert.ok(sql.indexOf("DROP COLUMN v") < sql.indexOf("DROP TYPE public.s;"), sql);
+    const fresh = await snapshotOf(afterSql);
+    await server.withDatabase(async (client) => {
+      await execute(client, beforeSql);
+      await migrate(client, sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+    });
+  });
+
+  native("a failing migration restores the enum type (invariant 4)", async () => {
+    const beforeSql = "CREATE TYPE s AS ENUM ('a'); CREATE TABLE t (v s, n integer)";
+    const before = modelOf(beforeSql);
+    const after = modelOf(
+      `CREATE TYPE s AS ENUM ('z', 'b'); CREATE TYPE other AS ENUM ('x');
+       CREATE TABLE t (v s, n integer NOT NULL)`,
+    );
+    const sql = Effect.runSync(
+      script(
+        upMigration(before, after, { "public.s.a": { action: "rename", target: "z" } }),
+        before,
+        after,
+      ),
+    );
+    assert.match(sql, /^ALTER TYPE public\.s ADD VALUE 'b';$/m);
+    const original = await snapshotOf(beforeSql);
+    await server.withDatabase(async (client) => {
+      await execute(client, `${beforeSql}; INSERT INTO t (v) VALUES ('a')`);
+      await assert.rejects(migrate(client, sql), /column "n" of relation "t" contains null values/);
+      await client.query("ROLLBACK");
+      assert.deepEqual(await catalogSnapshot(client), original);
+      assert.deepEqual(await labelsOf(client, "public.s"), ["a"]);
+    });
+  });
+
   native("dropping a stored generation keeps the computed values", async () => {
     const beforeSql = "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED)";
     const afterSql = "CREATE TABLE t (a integer, b integer DEFAULT 0)";

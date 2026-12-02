@@ -15,6 +15,7 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { CreateTrigger } from "../codecs/create-trigger.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -43,6 +44,18 @@ export type MigrationOperation =
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
+  /** Enum types (ADR 0028 Decision 4): never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. */
+  | { readonly _tag: "CreateType"; readonly definition: CreateEnumType }
+  | { readonly _tag: "DropType"; readonly type: TableIdentity }
+  | { readonly _tag: "RenameType"; readonly target: string; readonly type: TableIdentity }
+  | {
+      readonly _tag: "RenameValue";
+      readonly label: string;
+      readonly target: string;
+      readonly type: TableIdentity;
+    }
+  /** `ALTER TYPE … ADD VALUE`, with a `BEFORE` position or none. */
+  | { readonly _tag: "AddValue"; readonly definition: AlterTypeAddValue }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
@@ -141,7 +154,8 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
-  | "UnsupportedEnum"
+  | "UnsupportedEnumValueOrder"
+  | "UnsupportedEnumValueRemoval"
   | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"

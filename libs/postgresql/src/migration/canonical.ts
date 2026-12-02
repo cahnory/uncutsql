@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { enumObjects, functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -18,6 +18,7 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { createEnumStatements, orderEnums } from "../model/enums.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
@@ -717,6 +718,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
  * - namespaces as declared, sorted by name;
+ * - enums sorted by key, with their labels exactly, in order (ADR 0028);
  * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
@@ -763,19 +765,14 @@ export const canonicalDatabaseSchema = (
         `A PostgreSQL database model declares the predefined ${defaultNamespace} namespace`,
       );
     }
-    // ADR 0028: enums are refused by name, never compared without them.
-    const enums = enumObjects(model);
-    if (enums.length) {
-      return yield* refuse(
-        enums
-          .map(
-            (item) =>
-              `UnsupportedEnum: ${item.label} cannot be written: PostgreSQL enum types are not supported yet`,
-          )
-          .join("; "),
-      );
-    }
     yield* Effect.forEach(model.namespaces, namespaceStatement);
+    // Checks the shape of every enum before it is read.
+    yield* createEnumStatements(model, declared);
+    const enums = orderEnums(model.enums ?? []).map((item) => ({
+      identity: { name: item.name, schema: item.identity.schema! },
+      name: item.name,
+      values: [...item.values],
+    }));
     yield* extensionStatements(model);
     yield* externalStatements(model);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
@@ -829,6 +826,7 @@ export const canonicalDatabaseSchema = (
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),
+      ...(enums.length ? { enums } : {}),
       ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,

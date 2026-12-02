@@ -422,6 +422,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
 - [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
 - [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
+- [x] 23. Enum object migrations (PGA-04-6-a, ADR 0028 Decision 4): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -447,8 +448,24 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   `DuplicateEnum` (managed and external). The array type `_name` never collides (native probe).
 - **Canonical output.** `CREATE TYPE schema.name AS ENUM (…)` by key after the extensions, then
   `DECLARE EXTERNAL TYPE` before the other externals; references are qualified.
-- **Not yet.** `canonicalDatabaseSchema` and `lowerMigration` refuse enums (`UnsupportedEnum`,
-  PGA-04-6-a); the semantic resolver reads them as opaque (PGA-04-10).
+- **Canonical model.** `canonicalDatabaseSchema` keeps `enums` sorted by key, with labels compared
+  exactly and in order.
+- **Migrations** (ADR 0028 Decision 4). Phase 2d, after 2c (drop triggers) and before 3:
+  `RENAME TO`, then `RENAME VALUE`, then `CREATE TYPE`, then `ADD VALUE`, each by enum key. Added
+  labels are written in after order, `BEFORE` the next after-order label that exists by then, or
+  without a position. Phase 9c, after 9b and before 10: `DROP TYPE` of removed enums. A removed
+  label (or a `drop` answer) is `UnsupportedEnumValueRemoval`; kept labels in another order are
+  `UnsupportedEnumValueOrder`, so the down plan of an added label is unavailable. External enums
+  produce no procedure. Lowering converts the enum values of casts in its operations to type names
+  (`enumTypeSyntax`).
+- **Not yet.** Renames are not carried into dependents (PGA-04-6-b): a column that uses a renamed
+  type is `UnsupportedTypeChange`, a function with it in its signature gives a script that fails
+  at apply (it drops the signature under the old type name), and dependents that name a renamed
+  label are rebuilt. A use of an added label in the same migration is not refused yet
+  (`NewEnumValueUsed`, PGA-04-6-b) and fails at apply. Retyping to or from an enum is
+  `UnsupportedTypeChange` (PGA-04-7). The semantic resolver reads enums as opaque (PGA-04-10).
+  Not planned: a table or view that takes the name of an enum the same migration drops, or an enum
+  that takes the name of a relation it drops, fails at apply.
 - **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
   enum, owner)` for every string literal, or array literal element, that resolves to an enum in the
   positions of ADR 0028 Decision 3, and writes back the label it returns; unchanged objects keep
@@ -463,8 +480,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   With `gin`, it is `btree_gin`'s class, and without that extension the message says it "does not
   exist for access method gin without extension btree_gin" (as for every built-in class name that
   an extension provides for another method).
-- **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/fixtures/schema/valid-enums/` (apart from `valid`, which
-  holds only what migrations support) and their native checks in `native.test.ts`.
+- **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/enum-migrations.test.ts`,
+  `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
+  `native.test.ts` and `native/migrations.ts`.
 
 ## Triggers
 
@@ -850,7 +868,13 @@ The driver accepts these body statements, matched on their leading keywords:
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
   `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
-- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`.
+- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
+- `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`.
+
+Lowering writes `CREATE TYPE s.n AS ENUM (…)`, `DROP TYPE s.n`, `ALTER TYPE s.n RENAME TO m`,
+`ALTER TYPE s.n RENAME VALUE 'a' TO 'b'` and `ALTER TYPE s.n ADD VALUE 'x' [BEFORE 'y']`, never
+with `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. The driver accepts `ALTER TYPE` as a whole, as
+`ALTER TABLE`: a hand-written `ALTER TYPE … OWNER TO` shows as drift or a later refusal.
 
 Lowering writes `CREATE [CONSTRAINT] TRIGGER` in the canonical form of `fromDatabaseSchema` and
 `DROP TRIGGER name ON schema.relation`, never with `OR REPLACE`, `IF EXISTS` or `CASCADE`. The
@@ -891,6 +915,11 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-6-a (ADR 0028 Decision 4): the script format gains `CREATE TYPE`, `ALTER TYPE` and
+  `DROP TYPE`, which older drivers refuse. `MigrationOperation` gains `CreateType`, `DropType`,
+  `RenameType`, `RenameValue` and `AddValue`. `MigrationDiagnosticCode` drops `UnsupportedEnum`
+  and gains `UnsupportedEnumValueRemoval` and `UnsupportedEnumValueOrder`.
+  `canonicalDatabaseSchema` accepts enums and returns them.
 - PGA-04-4-b (ADR 0028 Decision 3): `toDatabaseSchema` reports `UnknownEnumValue` for unknown
   labels in defaults, casts and comparisons, and refuses `enum_ops` on a non-enum column of a
   `btree` or `hash` index. Changed message: a built-in operator class name that an undeclared

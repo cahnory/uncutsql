@@ -1022,3 +1022,15 @@ Choices beyond the ADR:
 - An external enum is outlined with the detail `external enum in <schema>`, as other externals are.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-6-a — Enum migrations
+
+Enum object migrations of [ADR 0028](adr/0028-postgresql-enums.md) Decision 4: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums).
+
+- Until PGA-04-6-b, a planned type rename is refused when a column uses the type, so the native test of a type rename on a table column plans from the types alone and applies the script to a table that uses one.
+- Until PGA-04-8, `@uncutsql/postgresql-driver` accepts the statements but cannot apply them: its introspection after the migration refuses enum types. The native tests run at the dialect level.
+- The `valid-enums` fixtures joined the native migration corpus, and the native catalog snapshot now compares enum labels.
+
+Native results, PostgreSQL 18.7: labels added with `BEFORE` and `AFTER` in the schema sort in the declared order and are insertable after the commit; a type rename and a value rename keep a column's rows; a type is dropped after its last column in one migration; a migration that fails after `RENAME VALUE`, `CREATE TYPE` and `ADD VALUE` restores the catalog.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

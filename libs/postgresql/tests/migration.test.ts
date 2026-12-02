@@ -90,7 +90,8 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnresolvedReference: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
-  UnsupportedEnum: true,
+  UnsupportedEnumValueOrder: true,
+  UnsupportedEnumValueRemoval: true,
   UnsupportedExtensionChange: true,
   UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
@@ -133,6 +134,11 @@ for (const name of cases) {
     for (const item of result.failure.diagnostics) {
       // ADR 0026 Decision 5 fixes this message, which offers no remedy.
       if (item.code === "UnsupportedExtensionChange") {
+        continue;
+      }
+      // ADR 0028 Decision 4 fixes this message, whose remedy is its second sentence.
+      if (item.code.startsWith("UnsupportedEnumValue")) {
+        assert.match(item.message, /\. Declare the wanted values under a new type name: /);
         continue;
       }
       // Every message names the object and the remedy.

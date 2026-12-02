@@ -1429,7 +1429,7 @@ for (const declaration of [
 migrationTests(
   native,
   server,
-  [...valid, ...filesOf("valid-triggers")]
+  [...valid, ...filesOf("valid-triggers"), ...filesOf("valid-enums")]
     .filter((file) => !/\bEXTENSION\b/.test(source(file)))
     .map((file) => ({
       file,

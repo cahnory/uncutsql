@@ -1,10 +1,11 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { enumObjects, functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseMigration,
@@ -31,8 +32,9 @@ import {
   foreignKeyReferences,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
-import { dataTypeLabel, fromDataType } from "../model/data-type.ts";
+import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
@@ -82,8 +84,8 @@ import type {
  * compared modulo renames, index changes of surviving tables and views, the sequence phases
  * 6a, 7b, 8b and 11b of ADR 0022 Decision 5, and the function phases 7c, 8c and 9b of ADR 0023
  * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, the extension
- * phases 2b and 12b of ADR 0026 Decision 5, and the trigger phases 2c and 12a of ADR 0027
- * Decision 4.
+ * phases 2b and 12b of ADR 0026 Decision 5, the trigger phases 2c and 12a of ADR 0027
+ * Decision 4, and the enum phases 2d and 9c of ADR 0028 Decision 4.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -236,6 +238,11 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
   for (const view of model.views ?? []) {
     if (reserved(view.name)) {
       report(qualified(view.identity), "View", view.name);
+    }
+  }
+  for (const item of model.enums ?? []) {
+    if (reserved(item.name)) {
+      report(qualified(item.identity), "Type", item.name);
     }
   }
   return diagnostics;
@@ -574,6 +581,126 @@ export const extensionOperations = (
 };
 
 // ---------------------------------------------------------------------------
+// Enum types (ADR 0028 Decision 4).
+
+type EnumAlteration = Extract<MigrationProcedure, { readonly _tag: "AlterEnum" | "RenameEnum" }>;
+
+/**
+ * The `RENAME VALUE` and `ADD VALUE` operations of one surviving enum, or the refusal of a change
+ * that PostgreSQL cannot make: a removed label, or kept labels in another relative order.
+ */
+const labelChanges = ({
+  after,
+  before,
+  values,
+}: EnumAlteration): {
+  readonly adds: readonly MigrationOperation[];
+  readonly diagnostics: readonly MigrationDiagnostic[];
+  readonly renames: readonly MigrationOperation[];
+} => {
+  const identity = qualified(after.identity);
+  const targets = new Map(values.map((value) => [value.before, value.after]));
+  /** The before labels, as they are once renamed. */
+  const mapped = before.values.map((value) => targets.get(value) ?? value);
+  const present = new Set(mapped);
+  const kept = after.values.filter((value) => present.has(value));
+  const code = mapped.some((value) => !after.values.includes(value))
+    ? "UnsupportedEnumValueRemoval"
+    : schemaValueEqual(mapped, kept)
+      ? undefined
+      : "UnsupportedEnumValueOrder";
+  if (code !== undefined) {
+    const old = qualified(before.identity);
+    return {
+      adds: [],
+      diagnostics: [
+        {
+          code,
+          message: `PostgreSQL cannot remove or reorder the values of ${label(old)}. Declare the wanted values under a new type name: the migration creates it, converts the columns through text (rows holding a removed value make it fail), and drops ${label(old)}. A later migration can rename the new type back.`,
+          table: old,
+        },
+      ],
+      renames: [],
+    };
+  }
+  const adds: MigrationOperation[] = [];
+  after.values.forEach((value, index) => {
+    if (present.has(value)) {
+      return;
+    }
+    const next = after.values.slice(index + 1).find((other) => present.has(other));
+    adds.push({
+      _tag: "AddValue",
+      definition: {
+        _tag: "AlterTypeAddValue",
+        label: value,
+        ...identity,
+        ...(next === undefined ? {} : { position: { kind: "BEFORE", label: next } }),
+      },
+    });
+    present.add(value);
+  });
+  return {
+    adds,
+    diagnostics: [],
+    renames: before.values.flatMap((value): MigrationOperation[] => {
+      const target = targets.get(value);
+      return target === undefined || target === value
+        ? []
+        : [{ _tag: "RenameValue", label: value, target, type: identity }];
+    }),
+  };
+};
+
+/**
+ * The enum operations of a migration: `ensure` (phase 2d: type renames, value renames, creates,
+ * then added values, each by key) and `drop` (phase 9c). External enums never produce procedures.
+ */
+const enumOperations = (
+  procedures: readonly MigrationProcedure[],
+): {
+  readonly diagnostics: readonly MigrationDiagnostic[];
+  readonly drop: readonly MigrationOperation[];
+  readonly ensure: readonly MigrationOperation[];
+} => {
+  const created: DatabaseEnum[] = [];
+  const dropped: DatabaseEnum[] = [];
+  const altered = new Map<DatabaseEnum, EnumAlteration>();
+  for (const procedure of procedures) {
+    if (procedure._tag === "CreateEnum") {
+      created.push(procedure.enum);
+    } else if (procedure._tag === "DropEnum") {
+      dropped.push(procedure.enum);
+    } else if (procedure._tag === "AlterEnum" || procedure._tag === "RenameEnum") {
+      altered.set(procedure.after, procedure);
+    }
+  }
+  const alterations = orderEnums([...altered.keys()]).map((item) => altered.get(item)!);
+  const changes = alterations.map(labelChanges);
+  return {
+    diagnostics: changes.flatMap((change) => change.diagnostics),
+    drop: orderEnums(dropped).map((item) => ({ _tag: "DropType", type: qualified(item.identity) })),
+    ensure: [
+      ...alterations.flatMap(({ after, before }): MigrationOperation[] =>
+        tableKey(before.identity) === tableKey(after.identity)
+          ? []
+          : [{ _tag: "RenameType", target: after.name, type: qualified(before.identity) }],
+      ),
+      ...changes.flatMap((change) => change.renames),
+      ...orderEnums(created).map((item): MigrationOperation => ({
+        _tag: "CreateType",
+        definition: {
+          _tag: "CreateEnumType",
+          labels: item.values,
+          ...qualified(item.identity),
+        },
+      })),
+      ...changes.flatMap((change) => change.adds),
+    ],
+  };
+};
+
+// ---------------------------------------------------------------------------
 // Triggers (ADR 0027 Decision 4).
 
 /**
@@ -829,12 +956,6 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
-      // ADR 0028: external enums never produce procedures, so the models are checked.
-      ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedEnum",
-        message: `${item.label} cannot be written: PostgreSQL enum types are not supported yet; remove the enum`,
-        table: item.identity,
-      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -848,6 +969,10 @@ export const lowerMigration = (
     // Lowering refuses exactly what materialization refuses.
     yield* fromDatabaseSchema(before);
     const afterStatements = yield* fromDatabaseSchema(after);
+    const enums = enumOperations(procedures);
+    if (enums.diagnostics.length) {
+      return yield* fail(enums.diagnostics);
+    }
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const afterTables = new Map(
@@ -1354,9 +1479,11 @@ export const lowerMigration = (
             "UnsupportedTypeChange",
             dimensions[0] !== dimensions[1]
               ? `Column ${name} of ${label(newId)} changes its array dimension count from ${dimensions[0]} to ${dimensions[1]}; add a new column, copy the data outside uncutsql, then remove the old column`
-              : involvesExtensionType(beforeType, afterType)
-                ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
+              : isEnumDataType(beforeType) || isEnumDataType(afterType)
+                ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported yet for enum types; add a new column, copy the data outside uncutsql, then remove the old column`
+                : involvesExtensionType(beforeType, afterType)
+                  ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
+                  : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (typeChanged || collationChanged) {
@@ -2124,6 +2251,8 @@ export const lowerMigration = (
     // Phase 2c: drop triggers, before they block a column or function change, or a dropped view or
     // table takes them silently.
     operations.push(...triggerDrops);
+    // Phase 2d: rename, create and extend enum types, before anything that may use them.
+    operations.push(...enums.ensure);
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
@@ -2302,6 +2431,8 @@ export const lowerMigration = (
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
+    // Phase 9c: drop the removed enum types, once phases 3 to 9b removed their dependents.
+    operations.push(...enums.drop);
     // Phase 10: create tables in model order, without foreign keys.
     const createdTables = after.tables.filter((table) =>
       created.has(resolvedTableKey(table.identity)),
@@ -2423,5 +2554,6 @@ export const lowerMigration = (
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
     }
-    return { operations, warnings };
+    // Casts in expressions hold enum model values; the encoders write type names.
+    return { operations: enumTypeSyntax(operations), warnings };
   });

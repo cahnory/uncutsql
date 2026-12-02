@@ -1,4 +1,4 @@
-// ADR 0028 Decisions 1 and 3: the enum model. Canonical and lowering still refuse enums (Decision 2).
+// ADR 0028 Decisions 1 and 3: the enum model. Migrations are in `enum-migrations.test.ts`.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -6,15 +6,9 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import type { DatabaseEnum, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
+import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import {
-  canonicalDatabaseSchema,
-  fromDatabaseSchema,
-  lowerMigration,
-  schema,
-  toDatabaseSchema,
-} from "../src/index.ts";
+import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { dataTypeLabel, fromDataType, toDataType } from "../src/model/data-type.ts";
 import type { EnumDataType } from "../src/model/data-type.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
@@ -337,43 +331,3 @@ test("enum columns are opaque to the semantic resolver until PGA-04-10", () => {
   );
   assert.deepEqual(columns[0]!.insert.omission, { status: "known", value: "allowed" });
 });
-
-const status: DatabaseEnum = {
-  identity: { name: "status", schema: "auth" },
-  name: "status",
-  values: ["a"],
-};
-const empty = Effect.runSync(toDatabaseSchema([]));
-
-for (const [label, enumModel] of [
-  ["Enum auth.status", { ...empty, enums: [status] }],
-  ["External enum auth.status", { ...empty, externals: { enums: [status] } }],
-] as const satisfies readonly (readonly [string, DatabaseSchema])[]) {
-  const refusal = `${label} cannot be written: PostgreSQL enum types are not supported yet`;
-
-  test(`canonicalDatabaseSchema refuses: ${label}`, () => {
-    const result = Effect.runSync(
-      Effect.result<unknown, Error, never>(canonicalDatabaseSchema(enumModel)),
-    );
-    assert.ok(Result.isFailure(result));
-    assert.equal(result.failure.message, `UnsupportedEnum: ${refusal}`);
-  });
-
-  test(`lowerMigration refuses either model: ${label}`, () => {
-    for (const [before, after] of [
-      [empty, enumModel],
-      [enumModel, empty],
-      [enumModel, enumModel],
-    ] as const) {
-      const result = Effect.runSync(
-        Effect.result(lowerMigration({ procedures: [] }, before, after)),
-      );
-      assert.ok(Result.isFailure(result));
-      const error = result.failure as Error & { diagnostics?: { code: string; message: string }[] };
-      assert.deepEqual(
-        error.diagnostics?.map((item) => [item.code, item.message]),
-        [["UnsupportedEnum", `${refusal}; remove the enum`]],
-      );
-    }
-  });
-}

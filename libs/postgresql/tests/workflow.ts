@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { document } from "@uncutsql/codec";
 import {
   diffDatabases,
+  mergeMigrationDecisions,
   planDatabaseMigration,
   planDownMigration,
   prepareMigrationDecisions,
@@ -98,14 +99,19 @@ export const upMigration = (
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
       const pending = yield* prepareMigrationDecisions(before, after);
-      const supplied = {
-        ...pending,
-        decisions: pending.decisions.map((decision) => ({
+      const answer = (file: typeof pending) => ({
+        ...file,
+        decisions: file.decisions.map((decision) => ({
           ...decision,
           resolution: resolutions[decisionKey(decision)] ?? decision.resolution,
         })),
-      };
-      const { diff } = yield* resolveMigrationDecisions(before, after, supplied);
+      });
+      // The value questions of a renamed enum appear once its rename is answered, as with
+      // `--merge-decisions`.
+      const asked = pending.decisions.some((decision) => "enum" in decision)
+        ? yield* mergeMigrationDecisions(pending, answer(pending))
+        : pending;
+      const { diff } = yield* resolveMigrationDecisions(before, after, answer(asked));
       return planDatabaseMigration(diff);
     }),
   );
