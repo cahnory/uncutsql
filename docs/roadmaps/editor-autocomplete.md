@@ -79,9 +79,9 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
 ### EA-04 — PostgreSQL completion context
 
 - [x] Implement ADR 0025 in `libs/postgresql/src/language-service.ts`: `kind` and `text` on every declaration (`function` included), `qualifiedText` on tables, and `complete` with the PostgreSQL tails, `qualify`, written qualifiers, external tables and the `ALTER TABLE` sites of Decision 5.
-  - Done: see [postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#language-service).
+  - Done: [postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#language-service).
 - [x] Record the PostgreSQL completion rows as in EA-03, within the same budget.
-  - Done, all sites within budget: [Completion (EA-04)](../dialects-baseline.md#completion-ea-04).
+  - Done, within budget: [Completion (EA-04)](../dialects-baseline.md#completion-ea-04).
 
 **Acceptance:** unit tests as in EA-03, plus qualification, `public` versus other schemas, external tables and the `OWNED BY` and view non-sites. The existing language-service tests pass unchanged.
 
