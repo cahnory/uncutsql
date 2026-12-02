@@ -129,25 +129,25 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 ### PGA-05 — Extensions and extension-provided types
 
 - [x] Support `CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA s] [VERSION v]` in schema files.
-  - PGA-05-10: the driver applies extension migrations and detects extension drift (breaking for hand-installed extensions). [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
-  - PGA-05-1: syntax, core model and external extensions decided in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
-  - PGA-05-2: core `DatabaseSchema.extensions` and external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
-  - PGA-05-4: `CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` parse, format and model; migrations still refuse them until PGA-05-8; [record](../postgresql-adoption.md#pga-05-4--extension-declarations).
+  - PGA-05-10: driver applies extension migrations and detects drift (breaking for hand-installed extensions); [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
+  - PGA-05-1: syntax, core model and external extensions in [ADR 0026](../adr/0026-postgresql-extensions.md); [record](../postgresql-adoption.md#pga-05-1--extensions-model-adr).
+  - PGA-05-2: core `DatabaseSchema.extensions`, external extensions, `UnsupportedExtension` in every dialect; [record](../postgresql-adoption.md#pga-05-2--core-extensions).
+  - PGA-05-4: `CREATE EXTENSION` and `DECLARE EXTERNAL EXTENSION` parse, format and model; [record](../postgresql-adoption.md#pga-05-4--extension-declarations).
 - [x] Allow types and functions provided by extensions (for example `citext`, `hstore`, `vector`, PostGIS `geometry`) when the extension is declared. Model them as named external types, `opaque` for code generation unless a mapping profile says otherwise.
-  - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
-  - PGA-05-3: catalog of the 11 initial extensions, contrib entries checked natively (`vector` unverified); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).
-  - PGA-05-5: catalog types are accepted in every type position, resolved against declared extensions and mapped to `opaque`. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-5--extension-types).
-  - PGA-05-6: calls to the functions of declared extensions resolve, and `uuid_generate_v4()` defaults make a column optional on insert. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-6--extension-functions).
-  - PGA-05-7: indexes accept the access methods and operator classes of declared extensions, including their default classes (`vector` unverified). Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-7--extension-index-methods-and-operator-classes).
-  - PGA-05-9: the driver introspects extensions, their types, index methods and operator classes (`vector` unverified); managed extensions apply from PGA-05-10. [record](../postgresql-adoption.md#pga-05-9--extension-introspection).
-  - PGA-05-12: the editor outlines extensions and navigates from their types, functions, index methods and operator classes to the declaration. [record](../postgresql-adoption.md#pga-05-12--extension-language-service).
+  - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
+  - PGA-05-3: catalog of 11 initial extensions (`vector` unverified natively); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).
+  - PGA-05-5: catalog types accepted in every type position, mapped to `opaque`; [record](../postgresql-adoption.md#pga-05-5--extension-types).
+  - PGA-05-6: extension function calls resolve; `uuid_generate_v4()` defaults make columns optional on insert; [record](../postgresql-adoption.md#pga-05-6--extension-functions).
+  - PGA-05-7: indexes accept extension access methods and operator classes, including defaults; [record](../postgresql-adoption.md#pga-05-7--extension-index-methods-and-operator-classes).
+  - PGA-05-9: driver introspects extensions, their types, index methods and operator classes; [record](../postgresql-adoption.md#pga-05-9--extension-introspection).
+  - PGA-05-12: editor outlines extensions and navigates from their objects to the declaration; [record](../postgresql-adoption.md#pga-05-12--extension-language-service).
 - [x] Before applying, check that each extension is available on the server, and report a clear error if it is not.
-  - PGA-05-11: every up transaction checks managed extensions (availability, schema, update path, privileges) and external ones (breaking). [record](../postgresql-adoption.md#pga-05-11--apply-time-extension-check).
-  - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
+  - PGA-05-11: every up transaction checks managed (availability, schema, update path, privileges) and external (breaking) extensions; [record](../postgresql-adoption.md#pga-05-11--apply-time-extension-check).
+  - PGA-05-1: check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
 - [x] Never alter or drop objects owned by an extension.
-  - PGA-05-10: a native drop of an extension with a dependent fails instead of cascading. [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
-  - PGA-05-1: phase-ordered migrations that only name extension objects as references, decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-5--migrations).
-  - PGA-05-8: migrations create, update and drop managed extensions; the driver applies them from PGA-05-10. [record](../postgresql-adoption.md#pga-05-8--extension-migrations).
+  - PGA-05-10: dropping an extension with a dependent fails instead of cascading; [record](../postgresql-adoption.md#pga-05-10--extension-drift-and-execution).
+  - PGA-05-1: phase-ordered migrations naming extension objects only as references, in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-5--migrations).
+  - PGA-05-8: migrations create, update and drop managed extensions; [record](../postgresql-adoption.md#pga-05-8--extension-migrations).
 
 **Acceptance:** a schema with `citext` and `vector` columns and a GIN or HNSW index can be generated and applied natively, wherever the test environment provides those extensions.
 
