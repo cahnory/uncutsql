@@ -2,7 +2,6 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
-  enumObjects,
   functionKey,
   functionLabel,
   SchemaDiffError,
@@ -14,6 +13,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
@@ -37,15 +37,17 @@ import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
-import { isUserTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
-import type { TypeName, UserTypeName } from "./codecs/type-name.ts";
+import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
@@ -58,6 +60,19 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  addEnumValue,
+  createEnumStatements,
+  enumCollisions,
+  enumModel,
+  enumScope,
+  enumTypeSyntax,
+  modelUserTypes,
+  orderEnums,
+  resolveUserTypes,
+  shadowedTypeName,
+} from "./model/enums.ts";
+import type { EnumProblem } from "./model/enums.ts";
 import {
   extensionModel,
   extensionPositions,
@@ -293,92 +308,6 @@ const statementIdentity = (statement: Statement): TableIdentity => {
   }
 };
 
-/** The statements that declare or extend an enum type, as written. */
-const enumStatements: Partial<Record<Statement["_tag"], string>> = {
-  AlterTypeAddValue: "ALTER TYPE … ADD VALUE",
-  CreateEnumType: "CREATE TYPE",
-  DeclareExternalType: "DECLARE EXTERNAL TYPE",
-};
-
-/** Every user type name under `value`, with the column that has it. */
-function* userTypes(
-  value: unknown,
-  column?: string,
-): Generator<{ readonly column?: string; readonly type: UserTypeName }> {
-  if (typeof value !== "object" || value === null) {
-    return;
-  }
-  if (isUserTypeName(value)) {
-    yield { type: value, ...(column === undefined ? {} : { column }) };
-    return;
-  }
-  const { _tag: tag, name } = value as { readonly _tag?: unknown; readonly name?: unknown };
-  const owner =
-    (tag === "ColumnDefinition" || tag === "Column") && typeof name === "string" ? name : column;
-  for (const item of Object.values(value)) {
-    yield* userTypes(item, owner);
-  }
-}
-
-/**
- * ADR 0028: until the model writes enum types, every statement that declares or extends one and
- * every user type name in a type position is refused.
- */
-const enumRefusals = (statements: readonly Statement[], side: Side): readonly DiffDiagnostic[] => {
-  const found = new Map<string, DiffDiagnostic>();
-  for (const statement of statements) {
-    const table = statementIdentity(statement);
-    const refuseType = (what: string, column?: string) => {
-      const diagnostic: DiffDiagnostic = {
-        code: "UnsupportedEnum",
-        message: `${what}: PostgreSQL enum types are not supported yet`,
-        side,
-        table,
-        ...(column === undefined ? {} : { column }),
-      };
-      found.set(JSON.stringify(diagnostic), diagnostic);
-    };
-    const declaration = enumStatements[statement._tag];
-    if (declaration !== undefined) {
-      refuseType(`${declaration} ${table.schema}.${table.name}`);
-      continue;
-    }
-    for (const { column, type } of userTypes(statement)) {
-      const name = type.schema === undefined ? type.name : `${type.schema}.${type.name}`;
-      refuseType(`User type ${name} in ${table.schema}.${table.name}`, column);
-    }
-  }
-  return [...found.values()];
-};
-
-/** `value` with every user type name replaced by `text`, keeping its dimensions. */
-const withoutUserTypes = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(withoutUserTypes);
-  }
-  if (typeof value !== "object" || value === null) {
-    return value;
-  }
-  if (isUserTypeName(value)) {
-    return {
-      name: "text",
-      ...(value.dimensions === undefined ? {} : { dimensions: value.dimensions }),
-    };
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, withoutUserTypes(item)]),
-  );
-};
-
-/**
- * The statements the model reads while enum types are refused: the others, with `text` for each
- * user type, so that the rest of the document is still checked.
- */
-const withoutEnums = (statements: readonly Statement[]): readonly Statement[] =>
-  statements
-    .filter((statement) => enumStatements[statement._tag] === undefined)
-    .map((statement) => withoutUserTypes(statement) as Statement);
-
 /**
  * Maps a PostgreSQL schema document to the shared model (ADR 0003 Decision 5). Identities have no
  * catalog: `schema` is the namespace, and unqualified names resolve to `public`. `namespaces`
@@ -389,12 +318,11 @@ const withoutEnums = (statements: readonly Statement[]): readonly Statement[] =>
  * It fails with a `SchemaDiffError` listing every diagnostic.
  */
 export const toDatabaseSchema = (
-  source: readonly Statement[],
+  statements: readonly Statement[],
   side: Side = "after",
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
-    const diagnostics: DiffDiagnostic[] = [...enumRefusals(source, side)];
-    const statements = diagnostics.length === 0 ? source : withoutEnums(source);
+    const diagnostics: DiffDiagnostic[] = [];
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
       diagnostics.push({
         code,
@@ -1230,13 +1158,77 @@ export const toDatabaseSchema = (
         }
       }
     };
+    // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
+    const enums = new Map<string, DatabaseEnum>();
+    const externalEnums: DatabaseEnum[] = [];
+    const enumTypes = enumScope(statements, enums);
+    const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
+      report(identity, code, message, column);
+    const createEnumType = (statement: CreateEnumType) => {
+      const { enum: item, problems } = enumModel(statement);
+      problems.forEach(reportEnum);
+      const shadowed = shadowedTypeName(statement);
+      if (shadowed !== undefined) {
+        reportEnum(shadowed);
+      }
+      const label = `${item.identity.schema}.${item.name}`;
+      if (!namespaces.has(item.identity.schema!)) {
+        report(
+          item.identity,
+          "UndeclaredNamespace",
+          `Type ${label} is in schema ${item.identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const key = tableKey(item.identity);
+      if (enums.has(key)) {
+        report(
+          item.identity,
+          "DuplicateType",
+          `Type ${label} is declared twice; a schema file declares each type once`,
+        );
+        return;
+      }
+      enums.set(key, item);
+    };
+    const alterType = (statement: AlterTypeAddValue) => {
+      const { enum: item, problems } = addEnumValue(statement, enumTypes);
+      problems.forEach(reportEnum);
+      if (item !== undefined) {
+        enums.set(tableKey(item.identity), item);
+      }
+    };
+    const declareExternalType = (statement: DeclareExternalType) => {
+      const { enum: item, problems } = enumModel(statement);
+      problems.forEach(reportEnum);
+      externalEnums.push(item);
+    };
     for (const written of statements) {
       // Extension type names take the model form before the statement is read.
-      const { problems, statement } = resolveExtensionTypes(written, extensionScope);
-      for (const problem of problems) {
-        report(statementIdentity(statement), "UndeclaredType", problem.message, problem.column);
+      const extended = resolveExtensionTypes(written, extensionScope);
+      for (const problem of extended.problems) {
+        report(
+          statementIdentity(extended.statement),
+          "UndeclaredType",
+          problem.message,
+          problem.column,
+        );
       }
+      const { problems, statement } = resolveUserTypes(
+        extended.statement,
+        statementIdentity(extended.statement),
+        enumTypes,
+      );
+      problems.forEach(reportEnum);
       switch (statement._tag) {
+        case "AlterTypeAddValue":
+          alterType(statement);
+          break;
+        case "CreateEnumType":
+          createEnumType(statement);
+          break;
+        case "DeclareExternalType":
+          declareExternalType(statement);
+          break;
         case "AlterSequence":
           alterSequence(statement);
           break;
@@ -1334,27 +1326,48 @@ export const toDatabaseSchema = (
     };
     resolveReferences();
     checkConstraintTriggers();
-    const database: DatabaseSchema = {
+    const external = new Set(externalTables.map((table) => tableKey(table.identity)));
+    enumCollisions(
+      [...enums.values(), ...externalEnums],
+      (key) =>
+        relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "a materialized view"
+              : "a view"
+            : external.has(key)
+              ? "an external table"
+              : undefined,
+      [...extensions, ...externalExtensions],
+    ).forEach(reportEnum);
+    // Casts keep their type names while the statements are read; the model holds enum values.
+    const database: DatabaseSchema = modelUserTypes<DatabaseSchema>({
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
         return items === undefined ? table : { ...table, indexes: items };
       }),
+      ...(enums.size ? { enums: [...enums.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
       ...(extensions.length ? { extensions } : {}),
-      ...(externalTables.length || externalFunctions.length || externalExtensions.length
+      ...(externalEnums.length ||
+      externalTables.length ||
+      externalFunctions.length ||
+      externalExtensions.length
         ? {
             externals: {
+              ...(externalEnums.length ? { enums: externalEnums } : {}),
               ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
         : {}),
-    };
+    });
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
       ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
@@ -1415,7 +1428,15 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   // Extensions are written by requirement and name.
   const extensionsOf = (list: readonly DatabaseExtension[] | undefined) =>
     orderExtensions(list ?? []) as unknown as SchemaValue;
+  // Enums are written by key.
+  const enumsOf = (database: DatabaseSchema) =>
+    orderEnums(database.enums ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
+    schemaValueEqual(
+      externals.enums as unknown as SchemaValue,
+      restoredExternals.enums as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(extensionsOf(model.extensions), extensionsOf(restored.extensions)) &&
     schemaValueEqual(
       extensionsOf(model.externals?.extensions),
@@ -1460,8 +1481,9 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then the extensions, the external declarations
- * (extensions first), the sequences and the functions, then every table with a qualified name, each
+ * for every namespace that is not predefined, then the extensions, the enum types by key, the
+ * external declarations (extensions, then types), the sequences and the functions, then every table
+ * with a qualified name, each
  * followed by its indexes, then every view with a qualified name, then the triggers in pg_dump's
  * shape, by target and name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
@@ -1481,18 +1503,6 @@ export const fromDatabaseSchema = (
     }
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
-    }
-    // ADR 0028: enums are refused by name, never written without them.
-    const enums = enumObjects(model);
-    if (enums.length) {
-      return yield* refuse(
-        enums
-          .map(
-            (item) =>
-              `UnsupportedEnum: ${item.label} cannot be written: PostgreSQL enum types are not supported yet`,
-          )
-          .join("; "),
-      );
     }
     // A built-in call whose name `public` also declares is written `pg_catalog.f(…)`: bare, it
     // would be ambiguous (ADR 0023 Decision 5).
@@ -1529,6 +1539,7 @@ export const fromDatabaseSchema = (
     const statements: Statement[] = [
       ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
       ...(yield* extensionStatements(model)),
+      ...(yield* createEnumStatements(model, declared)),
       ...(yield* externalStatements(model)),
       ...(yield* Effect.forEach(
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
@@ -1555,7 +1566,7 @@ export const fromDatabaseSchema = (
     // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
     // input, so no value is dropped or normalized silently.
     const text = yield* schemaDocument
-      .encode(statements)
+      .encode(enumTypeSyntax(statements))
       .pipe(
         Effect.catchDefect(() =>
           refuse("Invalid PostgreSQL constraint, expression or name in database model"),

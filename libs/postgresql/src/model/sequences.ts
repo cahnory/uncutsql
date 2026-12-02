@@ -11,7 +11,7 @@ import type {
 } from "../codecs/create-sequence.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { regclassName } from "../codecs/type-name.ts";
+import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 
@@ -144,6 +144,7 @@ export const sequenceModel = (statement: CreateSequence): SequenceModel => {
   if (asOption !== undefined) {
     const type = asOption.type;
     if (
+      isUserTypeName(type) ||
       !sequenceTypes.includes(type.name) ||
       type.modifiers !== undefined ||
       type.dimensions !== undefined
@@ -327,7 +328,10 @@ export const nextvalDefault = (expression: unknown): NextvalDefault => {
   const argument: unknown = args[0];
   const literal =
     isRecord(argument) && argument["_tag"] === "CastExpression"
-      ? isRecord(argument["type"]) && argument["type"]["name"] === regclassName
+      ? isRecord(argument["type"]) &&
+        argument["type"]["userDefined"] === undefined &&
+        argument["type"]["kind"] === undefined &&
+        argument["type"]["name"] === regclassName
         ? argument["expression"]
         : undefined
       : argument;

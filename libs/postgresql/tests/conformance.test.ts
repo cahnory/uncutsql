@@ -48,6 +48,7 @@ const fixtures = new URL("./fixtures/schema/", import.meta.url);
 const directories = [
   "valid",
   "valid-triggers",
+  "valid-enums",
   "rejected/invalid",
   "rejected/out-of-scope",
 ] as const;
@@ -101,7 +102,7 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
 
-const valid = [...filesOf("valid"), ...filesOf("valid-triggers")];
+const valid = [...filesOf("valid"), ...filesOf("valid-triggers"), ...filesOf("valid-enums")];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
 // Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.

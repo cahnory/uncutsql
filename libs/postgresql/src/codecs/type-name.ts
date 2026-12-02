@@ -187,6 +187,10 @@ const isUnsupportedBuiltin = (name: string): boolean =>
   unsupportedBuiltins.has(elementName(name)) ||
   (name.startsWith("_") && supportedBuiltins.has(elementName(name)));
 
+/** Whether `pg_catalog` has a type of this name, an array type included. */
+export const isCatalogTypeName = (name: string): boolean =>
+  supportedBuiltins.has(name) || isUnsupportedBuiltin(name);
+
 const unsupportedType = (name: string): string =>
   `built-in type name (type ${name} is not supported yet)`;
 

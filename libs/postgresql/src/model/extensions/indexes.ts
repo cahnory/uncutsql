@@ -2,6 +2,7 @@
 // whether the declared extensions provide what the index names, or the default class it relies on.
 import { isIndexMethod } from "../../codecs/create-index.ts";
 import type { CreateIndex, OperatorClassName } from "../../codecs/create-index.ts";
+import { dataTypeLabel, isEnumDataType } from "../data-type.ts";
 import { defaultNamespace } from "../identity.ts";
 import { termColumn } from "../indexes.ts";
 import type { ColumnTypes } from "../indexes.ts";
@@ -126,7 +127,8 @@ export const indexExtensionProblems = (
       return [];
     }
     const extension = fallback.extension.name;
-    const subject = `Column ${column} of type ${type!.name} has no built-in default operator class for access method ${method}; extension ${extension} provides ${fallback.value.name}`;
+    const typeText = isEnumDataType(type!) ? dataTypeLabel(type!) : type!.name;
+    const subject = `Column ${column} of type ${typeText} has no built-in default operator class for access method ${method}; extension ${extension} provides ${fallback.value.name}`;
     return [
       {
         code: "UndeclaredOperatorClass",

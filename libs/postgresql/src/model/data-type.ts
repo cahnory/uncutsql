@@ -1,6 +1,6 @@
 import { Data, Result } from "effect";
 
-import { isBuiltinTypeName, typeNames } from "../codecs/type-name.ts";
+import { isBuiltinTypeName, isUserTypeName, typeNames } from "../codecs/type-name.ts";
 import type { BuiltinTypeName, TypeName, TypeNameKey } from "../codecs/type-name.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -16,6 +16,7 @@ export type DataTypeName = Exclude<TypeNameKey, "float">;
  */
 export type BuiltinDataType = {
   readonly dimensions?: number;
+  readonly kind?: never;
   readonly modifiers?: readonly number[];
   readonly name: DataTypeName;
   readonly schema?: never;
@@ -27,24 +28,42 @@ export type BuiltinDataType = {
  */
 export type ExtensionDataType = {
   readonly dimensions?: number;
+  readonly kind?: never;
   readonly modifiers?: readonly number[];
   readonly name: string;
   readonly schema: string;
 };
 
-export type DataType = BuiltinDataType | ExtensionDataType;
+/**
+ * A reference to a managed or external enum (ADR 0028 Decision 3), with its resolved schema. The
+ * `kind` tag tells it from a catalog type without the model. Casts in model expressions hold it
+ * too.
+ */
+export type EnumDataType = {
+  readonly dimensions?: number;
+  readonly kind: "enum";
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema: string;
+};
+
+export type DataType = BuiltinDataType | EnumDataType | ExtensionDataType;
 
 export class DataTypeError extends Data.TaggedError("DataTypeError")<{
   readonly message: string;
 }> {}
 
+/** Whether `type` refers to an enum. */
+export const isEnumDataType = (type: object): type is EnumDataType =>
+  (type as { readonly kind?: unknown }).kind === "enum";
+
 /** Whether `type` is provided by an extension. */
 export const isExtensionDataType = (type: DataType): type is ExtensionDataType =>
-  type.schema !== undefined;
+  type.schema !== undefined && !isEnumDataType(type);
 
 /**
- * A type as messages write it: modifiers, then `[]` per dimension, with an extension type
- * qualified by its schema (`public.citext`). `separator` joins the modifiers.
+ * A type as messages write it: modifiers, then `[]` per dimension, with an extension type or an
+ * enum qualified by its schema (`public.citext`). `separator` joins the modifiers.
  */
 export const dataTypeLabel = (type: DataType, separator = ", "): string =>
   `${type.schema === undefined ? "" : `${type.schema}.`}${type.name}${
@@ -156,12 +175,18 @@ const extensionDataType = (type: TypeName): Result.Result<ExtensionDataType, Dat
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const dimensionList = (count: unknown) =>
+  count === undefined ? {} : { dimensions: Array.from({ length: count as number }, () => ({})) };
+
+const isCount = (value: unknown): boolean =>
+  value === undefined || (Number.isSafeInteger(value) && (value as number) > 0);
+
 /**
  * The type-name AST that writes a model value back: the inverse of `toDataType` on its image.
  * An extension type is qualified unless its schema is `public`, as `format_type` writes it under
- * the migrations' `search_path`. A value of another shape, an unknown name or extra fields fail;
- * values whose modifiers `toDataType` would normalize differently are caught by the caller's
- * reparse.
+ * the migrations' `search_path`; an enum is always qualified, as canonical schema files write it.
+ * A value of another shape, an unknown name or extra fields fail; values whose modifiers
+ * `toDataType` would normalize differently are caught by the caller's reparse.
  */
 export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeError> => {
   const invalid = () =>
@@ -170,6 +195,19 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
         message: `unsupported column data type ${JSON.stringify(value)}`,
       }),
     );
+  if (isRecord(value) && value["kind"] === "enum") {
+    const { dimensions, name, schema } = value;
+    return Object.keys(value).every((key) =>
+      ["dimensions", "kind", "name", "schema"].includes(key),
+    ) &&
+      typeof name === "string" &&
+      name !== "" &&
+      typeof schema === "string" &&
+      schema !== "" &&
+      isCount(dimensions)
+      ? Result.succeed({ name, schema, ...dimensionList(dimensions), userDefined: true })
+      : invalid();
+  }
   if (
     !isRecord(value) ||
     Object.keys(value).some(
@@ -194,7 +232,7 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
       (!Array.isArray(modifiers) ||
         modifiers.length === 0 ||
         !modifiers.every((item) => Number.isSafeInteger(item) && item >= 0))) ||
-    (dimensions !== undefined && !(Number.isSafeInteger(dimensions) && (dimensions as number) > 0))
+    !isCount(dimensions)
   ) {
     return invalid();
   }
@@ -202,17 +240,29 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
     name,
     ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
     ...(modifiers === undefined ? {} : { modifiers: [...(modifiers as number[])] }),
-    ...(dimensions === undefined
-      ? {}
-      : {
-          dimensions: Array.from({ length: dimensions as number }, () => ({})),
-        }),
+    ...dimensionList(dimensions),
   } as unknown as TypeName);
 };
 
-/** Maps a type-name AST to its canonical model value, or fails when a modifier is out of range. */
-export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeError> =>
-  isBuiltinTypeName(type) && type.schema === undefined
+/**
+ * Maps a type-name AST to its canonical model value, or fails when a modifier is out of range. A
+ * user type name is an enum reference, whose declaration `toDatabaseSchema` checks. An enum
+ * reference, as a cast in a model expression holds it, is its own value.
+ */
+export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeError> => {
+  if (isEnumDataType(type)) {
+    return Result.succeed(type);
+  }
+  if (isUserTypeName(type)) {
+    const count = type.dimensions?.length ?? 0;
+    return Result.succeed({
+      kind: "enum",
+      name: type.name,
+      schema: type.schema ?? defaultNamespace,
+      ...(count === 0 ? {} : { dimensions: count }),
+    });
+  }
+  return isBuiltinTypeName(type) && type.schema === undefined
     ? Result.map(base(type), ({ modifiers, name }) => ({
         name,
         ...(modifiers === undefined ? {} : { modifiers }),
@@ -221,3 +271,4 @@ export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeErro
           : { dimensions: type.dimensions.length }),
       }))
     : extensionDataType(type);
+};

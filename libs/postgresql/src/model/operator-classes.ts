@@ -1,4 +1,5 @@
 import type { IndexMethod } from "../codecs/create-index.ts";
+import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionDefaultOperatorClass, extensionOperatorClass } from "./extensions/catalog.ts";
 import type { Provided } from "./extensions/catalog.ts";
@@ -259,9 +260,11 @@ export const defaultOperatorClass = (method: string, type: DataType): string | u
   const input =
     type.dimensions !== undefined
       ? "anyarray"
-      : type.name === "character varying"
-        ? "text"
-        : type.name;
+      : isEnumDataType(type)
+        ? "anyenum"
+        : type.name === "character varying"
+          ? "text"
+          : type.name;
   return Object.entries(classesOf(method)).find(
     ([, [found, isDefault]]) => isDefault && found === input,
   )?.[0];
@@ -279,8 +282,10 @@ export const extensionColumnDefault = (
 ): Provided<ExtensionOperatorClass> | undefined =>
   type.dimensions !== undefined || defaultOperatorClass(method, type) !== undefined
     ? undefined
-    : (extensionDefaultOperatorClass(method, type.name) ??
-      (textCoercible.has(type.name) ? extensionDefaultOperatorClass(method, "text") : undefined));
+    : isEnumDataType(type)
+      ? extensionDefaultOperatorClass(method, "anyenum")
+      : (extensionDefaultOperatorClass(method, type.name) ??
+        (textCoercible.has(type.name) ? extensionDefaultOperatorClass(method, "text") : undefined));
 
 /**
  * Whether a written class is the one PostgreSQL would pick anyway, so `pg_get_indexdef` omits it

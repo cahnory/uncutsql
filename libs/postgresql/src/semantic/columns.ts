@@ -108,6 +108,7 @@ const modelType = (value: unknown, ast: boolean): DataType | undefined => {
 };
 
 const sameType = (left: DataType, right: DataType): boolean =>
+  left.kind === right.kind &&
   left.name === right.name &&
   left.schema === right.schema &&
   (left.dimensions ?? 0) === (right.dimensions ?? 0) &&

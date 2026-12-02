@@ -111,7 +111,8 @@ const returnsOf = (fn: DatabaseFunction): Record_ => {
 
 const isTrigger = (fn: DatabaseFunction): boolean => {
   const type = returnsOf(fn)["type"];
-  return isRecord(type) && type["name"] === "trigger";
+  // A `kind` marks an enum of that name.
+  return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
 };
 
 const isSetReturning = (fn: DatabaseFunction): boolean => {

@@ -63,6 +63,7 @@ export type {
   BuiltinDataType,
   DataType,
   DataTypeName,
+  EnumDataType,
   ExtensionDataType,
 } from "./model/data-type.ts";
 export { functionDependents } from "./model/function-calls.ts";

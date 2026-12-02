@@ -418,13 +418,40 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       (`type 'text'`) has no user type form. Rejected by name: `DROP TYPE`, `ALTER TYPE …` `RENAME
       VALUE`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE
       IF NOT EXISTS`; composite, range, base and shell types; `%TYPE`, `%ROWTYPE` and three-part
-      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Until PGA-04-4-a,
-      `toDatabaseSchema` reports `UnsupportedEnum` for each of the three statements and each user
-      type name, and checks the rest of the document with `text` in their place. Cross-statement
-      duplicates and `BEFORE`/`AFTER` labels are not checked yet. Tests: `tests/enum-syntax.test.ts`,
-      `tests/type-name.test.ts`, `tests/enums.test.ts`.
+      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
+      `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
+- [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
+
+## Enums
+
+`model/enums.ts` (ADR 0028 Decisions 1 and 3).
+
+- **Model.** `CREATE TYPE` gives `enums`, `DECLARE EXTERNAL TYPE` `externals.enums`, with labels in
+  sort order. `ADD VALUE` folds into the enum declared earlier; the formatter keeps the statement.
+- **References.** A column, argument, result, external column or cast that names an enum holds
+  `EnumDataType` (`{ kind: "enum", schema, name, dimensions? }`; function types collapse dimensions
+  to 1). Casts keep their type-name AST while statements are read and are converted in the final
+  model; `fromDatabaseSchema` converts them back (`enumTypeSyntax`) before encoding. Code that
+  compares type names must check `kind`: an enum may be named `trigger`, `serial` or `regclass`
+  when qualified.
+- **Resolution.** Enums declared earlier in document order, then external enums, which resolve in
+  any order. Unqualified means `public`. Catalog extension names never read as user types.
+- **Diagnostics**, on the type (or the object that names it, with its column): `UndeclaredType`
+  (declared later; differs only in case; unmanaged schema; `ALTER TYPE` of an external type),
+  `DuplicateType` (second `CREATE TYPE`; a table, view, materialized view or external table of that
+  key; a type of an extension declared in that schema), `ShadowedTypeName`, `DuplicateEnumValue`,
+  `InvalidEnumValue`, `UnknownEnumValue` (`BEFORE`/`AFTER` only, until PGA-04-4-b),
+  `NameTooLong`, `UndeclaredNamespace`, and core's `ExternalInManagedNamespace` and
+  `DuplicateEnum` (managed and external). The array type `_name` never collides (native probe).
+- **Canonical output.** `CREATE TYPE schema.name AS ENUM (…)` by key after the extensions, then
+  `DECLARE EXTERNAL TYPE` before the other externals; references are qualified.
+- **Not yet.** `canonicalDatabaseSchema` and `lowerMigration` refuse enums (`UnsupportedEnum`,
+  PGA-04-6-a); the semantic resolver reads them as opaque (PGA-04-10); `enum_ops` and literal
+  checks are PGA-04-4-b.
+- **Tests.** `tests/enums.test.ts`, `tests/fixtures/schema/valid-enums/` (apart from `valid`, which
+  holds only what migrations support) and their native checks in `native.test.ts`.
 
 ## Triggers
 
@@ -837,6 +864,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-4-a (ADR 0028 Decision 3): `DataType` gains `EnumDataType`, so an exhaustive switch on
+  data types must handle `kind: "enum"`. `toDatabaseSchema` models enums instead of reporting
+  `UnsupportedEnum`, and `fromDatabaseSchema` writes them. An unknown user type, table row types
+  included, is `UndeclaredType`.
 - PGA-04-3 (ADR 0028 Decision 1): `Statement` gains `CreateEnumType`, `AlterTypeAddValue` and
   `DeclareExternalType`, `PostgresqlStatementMembers` gains `TYPE`, `ALTER_TYPE` and
   `DECLARE_TYPE`, and `TypeName` gains `UserTypeName` (`userDefined: true`; `isBuiltinTypeName` is

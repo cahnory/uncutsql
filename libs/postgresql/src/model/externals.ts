@@ -5,6 +5,7 @@ import { functionKey, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseExternals,
   DatabaseFunction,
   DatabaseSchema,
@@ -16,11 +17,13 @@ import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
   ExternalTableElement,
 } from "../codecs/declare-external.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
-import { functionModel, typeSyntax } from "./functions.ts";
+import { externalEnumStatements, orderEnums } from "./enums.ts";
+import { functionModel, isSpecialType, typeSyntax } from "./functions.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 
 /*
@@ -255,7 +258,7 @@ const functionDeclaration = (
     const parameters: { readonly type: TypeName }[] = [];
     for (const value of fn.signature as readonly SchemaValue[]) {
       const type = typeSyntax(value);
-      if (type === undefined || ["record", "trigger", "void"].includes(type.name)) {
+      if (type === undefined || isSpecialType(type)) {
         return yield* refuse(`${label} has an argument with an unsupported type`);
       }
       parameters.push({ type: type as TypeName });
@@ -284,13 +287,18 @@ const functionDeclaration = (
 const byCodePoint = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-/** The externals in canonical order: tables, then functions, each by key and with keys ordered. */
+/**
+ * The externals in canonical order: enums, tables, then functions, each by key and with keys
+ * ordered.
+ */
 export const orderExternals = (
   externals: DatabaseExternals | undefined,
 ): {
+  readonly enums: readonly DatabaseEnum[];
   readonly functions: readonly DatabaseFunction[];
   readonly tables: readonly DatabaseTable[];
 } => ({
+  enums: orderEnums(externals?.enums ?? []),
   functions: (externals?.functions ?? []).toSorted((left, right) =>
     byCodePoint(functionKey(left), functionKey(right)),
   ),
@@ -309,13 +317,16 @@ export const orderExternals = (
  */
 export const externalStatements = (
   model: DatabaseSchema,
-): Effect.Effect<readonly (DeclareExternalFunction | DeclareExternalTable)[], EncodeError> =>
+): Effect.Effect<
+  readonly (DeclareExternalFunction | DeclareExternalTable | DeclareExternalType)[],
+  EncodeError
+> =>
   Effect.gen(function* () {
     const externals: unknown = model.externals;
     if (
       externals !== undefined &&
       (!isRecord(externals) ||
-        ["functions", "tables"].some(
+        ["enums", "functions", "tables"].some(
           (key) =>
             externals[key] !== undefined &&
             !(Array.isArray(externals[key]) && (externals[key] as unknown[]).every(isRecord)),
@@ -331,6 +342,7 @@ export const externalStatements = (
     }
     const ordered = orderExternals(model.externals);
     return [
+      ...(yield* externalEnumStatements(model.externals?.enums ?? [])),
       ...(yield* Effect.forEach(ordered.tables, tableDeclaration)),
       ...(yield* Effect.forEach(ordered.functions, functionDeclaration)),
     ];

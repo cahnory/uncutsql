@@ -984,3 +984,16 @@ Native probe, MySQL 8.4.13.1, embedded server:
 - A member outside the Basic Multilingual Plane is returned intact by queries but as `?` by `INFORMATION_SCHEMA.COLUMNS.COLUMN_TYPE` and `SHOW CREATE TABLE`. The model is right; introspection is not, and this task does not change it ([known limit](../libs/mysql/DEVELOPMENT.md#known-limits)).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-4-a — Enum model
+
+Model and canonical output of [ADR 0028](adr/0028-postgresql-enums.md) Decisions 1 and 3: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums). Migrations and canonicalization still refuse enums.
+
+Choices beyond the ADR:
+
+- External enums resolve in any order, like external tables.
+- `ALTER TYPE … ADD VALUE` on an external enum is `UndeclaredType`; `BEFORE` or `AFTER` an unknown label is `UnknownEnumValue`.
+
+Native probe, PostgreSQL 18.7: the array-type collision is not real. An enum `s` and a type, table or view `_s` coexist in either creation order; the array type of `s` takes another name. No diagnostic. The canonical output of the `valid-enums` fixtures gives the same labels in `enumsortorder` and the same `format_type` as the source.
+
+Corpus ([report](postgresql-corpus-report.md)): acceptance stays 1 of 15 (6.7%). `model: UnsupportedEnum` (6 schemas / 185) is gone and `model: UndeclaredType` appears (4 / 31): enums that dittofeed creates inside `DO` blocks, and table row types used as types (graphile-starter, hatchet, pagila). `model: UndeclaredTable` stays 5 / 323.

@@ -2,7 +2,7 @@
 // extensions, and the model form of their names.
 import type { DatabaseExtension } from "@uncutsql/core";
 
-import { isBuiltinTypeName } from "../../codecs/type-name.ts";
+import { isBuiltinTypeName, isUserTypeName } from "../../codecs/type-name.ts";
 import { defaultNamespace } from "../identity.ts";
 import { extensionType } from "./catalog.ts";
 
@@ -87,7 +87,8 @@ export const resolveExtensionTypes = <T>(
   const problems: ExtensionTypeProblem[] = [];
   const seen = new Set<string>();
   const check = (type: Record_, column: string | undefined): Record_ => {
-    if (typeof type["name"] !== "string") {
+    // User types keep their schema: `resolveUserTypes` resolves them (ADR 0028).
+    if (typeof type["name"] !== "string" || isUserTypeName(type)) {
       return type;
     }
     const schema = type["schema"];

@@ -106,7 +106,7 @@ export const columnTypeDomains = {
  */
 const formatDataType = (type: DataType): string => dataTypeLabel(type, ",");
 
-/** Arrays and extension types (ADR 0026 Decision 4) are opaque. */
+/** Arrays, extension types (ADR 0026 Decision 4) and, until PGA-04-10, enums are opaque. */
 const domainOf = (type: DataType): SemanticValueDomain =>
   type.dimensions === undefined && type.schema === undefined
     ? columnTypeDomains[type.name](type)

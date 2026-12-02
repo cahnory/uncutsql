@@ -19,19 +19,19 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                         | Schemas | Occurrences |
 | ---- | -------------------------------------------- | ------- | ----------- |
 | 1    | `ALTER TABLE … ADD COLUMN`                   | 5       | 110         |
-| 2    | `model: UnsupportedEnum`                     | 4       | 170         |
-| 3    | `DO`                                         | 4       | 115         |
-| 4    | `UPDATE`                                     | 4       | 65          |
-| 5    | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
-| 6    | `DROP INDEX`                                 | 3       | 31          |
-| 7    | `INSERT`                                     | 3       | 20          |
-| 8    | `DROP TABLE`                                 | 3       | 18          |
-| 9    | `WITH`                                       | 3       | 11          |
-| 10   | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`  | 3       | 7           |
-| 11   | `model: UndeclaredTable`                     | 2       | 115         |
-| 12   | `ALTER TABLE … ALTER COLUMN … TYPE`          | 2       | 26          |
-| 13   | `DELETE`                                     | 2       | 22          |
-| 14   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
+| 2    | `DO`                                         | 4       | 115         |
+| 3    | `UPDATE`                                     | 4       | 65          |
+| 4    | `ALTER TABLE … DROP COLUMN`                  | 4       | 28          |
+| 5    | `DROP INDEX`                                 | 3       | 31          |
+| 6    | `INSERT`                                     | 3       | 20          |
+| 7    | `DROP TABLE`                                 | 3       | 18          |
+| 8    | `WITH`                                       | 3       | 11          |
+| 9    | `ALTER TABLE … ALTER COLUMN … SET NOT NULL`  | 3       | 7           |
+| 10   | `model: UndeclaredTable`                     | 2       | 115         |
+| 11   | `ALTER TABLE … ALTER COLUMN … TYPE`          | 2       | 26          |
+| 12   | `DELETE`                                     | 2       | 22          |
+| 13   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
+| 14   | `model: UndeclaredType`                      | 2       | 17          |
 | 15   | `ALTER TABLE … RENAME COLUMN`                | 2       | 16          |
 | 16   | `ALTER TABLE … DROP CONSTRAINT`              | 2       | 6           |
 | 17   | `DROP TRIGGER`                               | 2       | 6           |
@@ -66,7 +66,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `COMMENT ON`                                  | 5       | 64          |
 | 2    | `model: UndeclaredTable`                      | 3       | 208         |
-| 3    | `model: UnsupportedEnum`                      | 2       | 15          |
+| 3    | `model: UndeclaredType`                       | 2       | 14          |
 | 4    | `CREATE TABLE`                                | 2       | 3           |
 | 5    | `INSERT`                                      | 2       | 2           |
 | 6    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
@@ -100,13 +100,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UnsupportedEnum`                      | 6       | 185         |
-| 2    | `model: UndeclaredTable`                      | 5       | 323         |
-| 3    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
-| 4    | `COMMENT ON`                                  | 5       | 64          |
-| 5    | `INSERT`                                      | 5       | 22          |
-| 6    | `DO`                                          | 4       | 115         |
-| 7    | `UPDATE`                                      | 4       | 65          |
+| 1    | `model: UndeclaredTable`                      | 5       | 323         |
+| 2    | `ALTER TABLE … ADD COLUMN`                    | 5       | 110         |
+| 3    | `COMMENT ON`                                  | 5       | 64          |
+| 4    | `INSERT`                                      | 5       | 22          |
+| 5    | `DO`                                          | 4       | 115         |
+| 6    | `UPDATE`                                      | 4       | 65          |
+| 7    | `model: UndeclaredType`                       | 4       | 31          |
 | 8    | `ALTER TABLE … DROP COLUMN`                   | 4       | 28          |
 | 9    | `DROP INDEX`                                  | 3       | 31          |
 | 10   | `DROP TABLE`                                  | 3       | 18          |

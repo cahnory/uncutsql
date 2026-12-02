@@ -146,13 +146,23 @@ usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them
 declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
 [Extensions](#extensions).
 
-**Not supported yet** (rejected with a message naming the form): enums (`CREATE TYPE … AS ENUM`,
-`ALTER TYPE … ADD VALUE`, `DECLARE EXTERNAL TYPE` and user type names are read and formatted, but a
-schema that uses them is refused as `UnsupportedEnum`), domains and other user-defined types,
+**Enums.** `CREATE TYPE … AS ENUM`, `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` after it, and
+`DECLARE EXTERNAL TYPE schema.name AS ENUM (…)` for an enum that another tool owns. Columns, casts,
+function signatures and external columns can use them and their arrays; a type must be declared
+before the statements that use it (external ones in any order). `toDatabaseSchema` and
+`fromDatabaseSchema` read and write them; **migrations and canonicalization do not yet** and refuse
+a schema with an enum as `UnsupportedEnum`. Enum columns have no semantic domain yet. Literals are
+not checked against the labels yet. Errors: `UndeclaredType`, `DuplicateType` (also an enum named
+like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName` (an
+unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a label
+over 63 bytes) and `UnknownEnumValue` (`BEFORE` or `AFTER` an unknown label).
+
+**Not supported yet** (rejected with a message naming the form): domains, composite, range and table
+row types and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
 `EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
-`VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,
+`VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones

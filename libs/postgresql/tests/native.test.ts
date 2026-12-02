@@ -1584,3 +1584,91 @@ native("a failed trigger migration rolls the dropped triggers back", async () =>
     assert.deepEqual(await catalogSnapshot(client), original);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 10. Enums (ADR 0028 Decisions 1 and 3).
+
+/** Every enum with its labels in sort order, and the type of every column and signature. */
+const enumCatalog = async (client: pg.Client) => {
+  await client.query("SET search_path = pg_catalog");
+  const rows = async (query: string) =>
+    (await client.query(query)).rows.map((row: object) => ({ ...row }));
+  return {
+    columns: await rows(`SELECT c.oid::regclass::text AS relation, a.attname,
+        format_type(a.atttypid, a.atttypmod) AS type
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      ORDER BY 1, a.attnum`),
+    enums: await rows(`SELECT format_type(t.oid, NULL) AS type,
+        coalesce(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+          FILTER (WHERE e.oid IS NOT NULL), '{}') AS labels
+      FROM pg_type t LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+      WHERE t.typtype = 'e' GROUP BY t.oid ORDER BY 1`),
+    functions: await rows(`SELECT p.oid::regproc::text AS name,
+        pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
+        ARRAY(SELECT format_type(u.type, NULL)
+          FROM unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY
+            AS u(type, at) ORDER BY u.at) AS types
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2`),
+  };
+};
+
+for (const file of filesOf("valid-enums")) {
+  native(`canonical enum output matches PostgreSQL: ${file}`, async () => {
+    const canonical = Effect.runSync(
+      Effect.flatMap(fromDatabaseSchema(convertModel(source(file))), (statements) =>
+        schemaDocument.encode(statements),
+      ),
+    );
+    const catalogOf = (text: string) =>
+      server.withDatabase(async (client) => {
+        await client.query(runnable(file, text));
+        return enumCatalog(client);
+      });
+    const written = await catalogOf(source(file));
+    assert.ok(written.enums.length >= 3 && written.columns.length > 0);
+    assert.deepEqual(await catalogOf(canonical), written);
+    const model = convertModel(source(file));
+    for (const item of [...(model.enums ?? []), ...(model.externals?.enums ?? [])]) {
+      await server.withDatabase(async (client) => {
+        await client.query(runnable(file, canonical));
+        const { rows } = await client.query<{ labels: string[] }>(
+          `SELECT coalesce(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+              FILTER (WHERE e.oid IS NOT NULL), '{}') AS labels
+            FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+              LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+            WHERE n.nspname = $1 AND t.typname = $2 GROUP BY t.oid`,
+          [item.identity.schema, item.name],
+        );
+        assert.deepEqual(rows[0]?.labels, item.values, `${item.identity.schema}.${item.name}`);
+      });
+    }
+  });
+}
+
+// ADR 0028 Decision 3 hypothesis: the automatic array type `_name` moves out of the way.
+native("an enum, table or domain named like an array type does not collide", async () => {
+  for (const second of [
+    "CREATE TYPE _s AS ENUM ('b')",
+    "CREATE TABLE _s (a integer)",
+    "CREATE VIEW _s AS SELECT 1 AS a",
+  ]) {
+    for (const statements of [
+      ["CREATE TYPE s AS ENUM ('a')", second],
+      [second, "CREATE TYPE s AS ENUM ('a')"],
+    ]) {
+      await server.withDatabase(async (client) => {
+        for (const statement of statements) {
+          await client.query(statement);
+        }
+        const { rows } = await client.query<{ array: string }>(
+          "SELECT t.typname AS array FROM pg_type s JOIN pg_type t ON t.oid = s.typarray WHERE s.typname = 's'",
+        );
+        assert.ok(rows[0] !== undefined && rows[0].array !== "_s", statements.join("; "));
+      });
+    }
+  }
+});
