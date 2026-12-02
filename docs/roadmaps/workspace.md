@@ -76,7 +76,7 @@ The [VS Code extension](../../apps/vscode/DEVELOPMENT.md) reports parser errors,
 
 The extension-host test exercises F12 on both names in `REFERENCES users(id)` in the [multipart demo](../../apps/demo/examples/multipart/schema/blog/posts.uncut.sql). It checks the closed target on disk, then moves the declaration in an unsaved buffer and verifies the new positions. It also checks Outline, syntax diagnostics and recovery after a correction.
 
-The [editor quick wins roadmap](editor.md) shipped the project index, hover, project diagnostics and foreign key references, without dialect changes. The optional safe rename is still pending. Completion inside views waits for name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
+The [editor quick wins roadmap](editor.md) shipped the project index, hover, project diagnostics, foreign key references and safe rename. The [editor autocomplete roadmap](editor-autocomplete.md) adds completion of table and column names. Completion inside views waits for name resolution. The long-term plan is to expose the language service through an LSP server for VS Code and other editors.
 
 ## Project roadmaps
 
@@ -98,3 +98,4 @@ Initiatives that span several packages keep their milestones beside this file:
 - [Multi-dialect support](dialects.md)
 - [Editor quick wins](editor.md)
 - [PostgreSQL adoption](postgresql-adoption.md)
+- [Editor autocomplete](editor-autocomplete.md)
