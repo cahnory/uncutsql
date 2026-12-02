@@ -120,6 +120,7 @@ const kinds: Record<SchemaSymbolKind, vscode.SymbolKind> = {
   namespace: vscode.SymbolKind.Namespace,
   table: vscode.SymbolKind.Struct,
   trigger: vscode.SymbolKind.Event,
+  type: vscode.SymbolKind.Enum,
   view: vscode.SymbolKind.Interface,
 };
 
@@ -375,6 +376,7 @@ export function activate(context: vscode.ExtensionContext) {
                 query: "a CREATE TABLE AS query",
                 table: "a TEMP table",
                 trigger: "a trigger",
+                type: "a type name",
                 view: "a view",
               }[use.context]
             }, which rename cannot update`,

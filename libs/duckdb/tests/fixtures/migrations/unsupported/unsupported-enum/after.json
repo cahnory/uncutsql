@@ -1,0 +1,11 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": {
+    "enums": [
+      { "identity": { "name": "status", "schema": "main" }, "name": "status", "values": ["a"] }
+    ],
+    "externals": {
+      "enums": [{ "identity": { "name": "role", "schema": "ext" }, "name": "role", "values": [] }]
+    }
+  }
+}

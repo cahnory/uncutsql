@@ -122,6 +122,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 
 - [ ] Support `CREATE TYPE … AS ENUM` and columns, arrays, defaults and casts that use enum types.
   - PGA-04-1: design in [ADR 0028](../adr/0028-postgresql-enums.md), slices PGA-04-2 to PGA-04-11; [record](../postgresql-adoption.md#pga-04-1--enums-model-adr).
+  - PGA-04-2-a: core has the `enums` kind, and every dialect refuses it by name until PostgreSQL writes it; [record](../postgresql-adoption.md#pga-04-2-a--core-enums).
 - [ ] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
 - [ ] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
 - [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.

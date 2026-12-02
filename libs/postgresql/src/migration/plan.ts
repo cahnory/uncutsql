@@ -141,6 +141,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
+  | "UnsupportedEnum"
   | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"

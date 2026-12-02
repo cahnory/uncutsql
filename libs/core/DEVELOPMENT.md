@@ -145,6 +145,35 @@ keeps `formatVersion: 2`.
 - Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
   contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
+### Enums
+
+`DatabaseSchema.enums` and `DatabaseExternals.enums`
+([ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2) hold
+`DatabaseEnum { identity, name, values }`; `values` are the labels in sort order, unique, compared
+exactly, possibly empty. The key is `tableKey(identity)`. Absent and `[]` are the same value;
+writers omit the field when it would be empty. Core never reads column types.
+
+- Decoding: `values` is an array of distinct strings and unknown fields are refused. Models,
+  snapshots and locks without enums decode unchanged (`formatVersion: 2`).
+- `validateDatabase`: `DuplicateEnum` (two managed enums of one key, or a key both managed and
+  external), `DuplicateExternal` (two external enums), `DuplicateEnumValue`, `UndeclaredNamespace`
+  (managed) and `ExternalInManagedNamespace`.
+- Diff: `diffEnums(before, after, renames?)` pairs by key: `EnumAdded`, `EnumRemoved`,
+  `EnumChanged` (labels differ, in order) and, only from `renames.enums`, `EnumRenamed`, which also
+  covers label changes. Both carry the value renames of `renames.values` (keyed by the enum's key
+  before) as `{ before, after }` pairs. Removals and order are not judged. External enums are
+  ignored. `diffDatabases` calls it without renames.
+- Procedures: `CreateEnum`, `DropEnum`, `RenameEnum` and `AlterEnum`. `planDownMigration` swaps
+  create with drop, and `before` with `after` in renames, alterations and each value pair.
+- `enumObjects(...models)` lists managed and external enums once by key, with a label.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-04-4 (`fromDatabaseSchema`)
+  and PGA-04-6 (the rest), PostgreSQL refuse both fields in `fromDatabaseSchema`,
+  `canonicalDatabaseSchema` (SQLite has none) and lowering of either model (`UnsupportedEnum`).
+- Language service: `SchemaSymbolKind` and `SchemaNameContext` have `type`.
+- Breaking: a CLI older than this change rejects a lock that holds enums. For exhaustive consumers,
+  `DatabaseDiff["changes"]`, `MigrationProcedure`, `SchemaSymbolKind` and `SchemaNameContext` gain
+  the variants above.
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build

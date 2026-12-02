@@ -1,5 +1,6 @@
-import type { DatabaseDiff, DropGuard, TableAlteration } from "./diff.ts";
+import type { DatabaseDiff, DropGuard, EnumValueRename, TableAlteration } from "./diff.ts";
 import type {
+  DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
@@ -21,6 +22,14 @@ export type MigrationProcedure =
       readonly _tag: "AlterNamespace";
       readonly after: DatabaseNamespace;
       readonly before: DatabaseNamespace;
+    }
+  | { readonly _tag: "CreateEnum" | "DropEnum"; readonly enum: DatabaseEnum }
+  | {
+      readonly _tag: "RenameEnum" | "AlterEnum";
+      readonly after: DatabaseEnum;
+      readonly before: DatabaseEnum;
+      /** Labels to rename; other label differences are additions, removals or order. */
+      readonly values: readonly EnumValueRename[];
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -77,6 +86,17 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "NamespaceChanged":
         return { _tag: "AlterNamespace", after: change.after, before: change.before };
+      case "EnumAdded":
+      case "EnumRemoved":
+        return { _tag: change._tag === "EnumAdded" ? "CreateEnum" : "DropEnum", enum: change.enum };
+      case "EnumRenamed":
+      case "EnumChanged":
+        return {
+          _tag: change._tag === "EnumRenamed" ? "RenameEnum" : "AlterEnum",
+          after: change.after,
+          before: change.before,
+          values: change.values,
+        };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -146,6 +166,14 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       case "CreateTable":
         dropGuards.push({ table: step.table.identity });
         procedures.push({ ...step, _tag: "DropTable" });
+        break;
+      case "CreateEnum":
+      case "DropEnum":
+        procedures.push({ ...step, _tag: step._tag === "CreateEnum" ? "DropEnum" : "CreateEnum" });
+        break;
+      case "RenameEnum":
+      case "AlterEnum":
+        procedures.push({ ...swap(step), values: step.values.map(swap) });
         break;
       case "CreateExtension":
       case "DropExtension":

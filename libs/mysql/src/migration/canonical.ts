@@ -1,3 +1,5 @@
+import { EncodeError } from "@uncutsql/codec";
+import { enumObjects } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -280,7 +282,8 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  *   `query: null`.
  *
  * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,
- * defaults, expression terms, named primary keys and views.
+ * defaults, expression terms, named primary keys and views. A model with enum types, managed or
+ * external, throws an `EncodeError` (`UnsupportedEnum`).
  */
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
@@ -293,6 +296,17 @@ export const canonicalSchemaOf = (
   model: DatabaseSchema,
   defaults: CharsetDefaults,
 ): DatabaseSchema => {
+  const enums = enumObjects(model);
+  if (enums.length) {
+    throw new EncodeError({
+      message: enums
+        .map(
+          (item) =>
+            `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
+        )
+        .join("; "),
+    });
+  }
   const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
   const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
     .map((namespace) => ({

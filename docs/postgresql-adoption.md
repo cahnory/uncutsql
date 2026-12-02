@@ -927,3 +927,13 @@ Slice records: [PGA-07-1](#pga-07-1--triggers-model-adr), [PGA-07-2](#pga-07-2--
 - Slices: PGA-04-2 core, -3 syntax, -4 model and references, -5 language service, -6 enum migrations, -7 retyping through enums, -8 driver, -9 semantic contract with MySQL and DuckDB, -10 PostgreSQL semantic resolution, -11 demo and closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-2-a — Core enums
+
+Core part of [ADR 0028](adr/0028-postgresql-enums.md) Decision 2, without the decision file (PGA-04-2-b). Contract and breaking changes: [core DEVELOPMENT.md](../libs/core/DEVELOPMENT.md#enums).
+
+- Core: `DatabaseEnum`, `enums` and `externals.enums`, strict decoding, validation, `diffEnums`, the four procedures and their reversal, and the language service `type` kind and context. Enum renames reach `diffEnums` only as an argument until PGA-04-2-b.
+- `checkManagedScope` needed no change: it checks namespaces, and a managed enum's namespace must be declared.
+- SQLite, MySQL, MariaDB, DuckDB and PostgreSQL refuse enum models (`UnsupportedEnum`). Lowering reports it as a diagnostic code; `fromDatabaseSchema` and `canonicalDatabaseSchema` prefix their `EncodeError` message with it. SQLite has no `canonicalDatabaseSchema`, and MySQL's, which is synchronous, throws.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  enumObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -475,6 +476,18 @@ const fromSchema = (
           .map(
             (item) =>
               `Function ${functionLabel(item)} cannot be written: the MySQL subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0028: enum types are refused by name; inline `enum` columns are data types.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.subsetName} subset has no enum types yet`,
           )
           .join("; "),
       );

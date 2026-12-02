@@ -12,6 +12,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
@@ -120,6 +121,21 @@ export type FunctionChange =
       readonly before: DatabaseFunction;
     };
 
+export interface EnumValueRename {
+  readonly after: string;
+  readonly before: string;
+}
+
+export type EnumChange =
+  | { readonly _tag: "EnumAdded" | "EnumRemoved"; readonly enum: DatabaseEnum }
+  | {
+      readonly _tag: "EnumRenamed" | "EnumChanged";
+      readonly after: DatabaseEnum;
+      readonly before: DatabaseEnum;
+      /** The accepted value renames. Other label differences are additions, removals or order. */
+      readonly values: readonly EnumValueRename[];
+    };
+
 /** An extension that changes both its version and its schema has one change of each. */
 export type ExtensionChange =
   | { readonly _tag: "ExtensionAdded" | "ExtensionRemoved"; readonly extension: DatabaseExtension }
@@ -146,6 +162,7 @@ export interface DropGuard {
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
+    | EnumChange
     | ExtensionChange
     | TableChange
     | ViewChange
@@ -349,6 +366,45 @@ export const validateDatabase = (
       "CREATE FUNCTION",
     );
   }
+  const enums = new Set<string>();
+  const duplicateEnum = (identity: TableIdentity, message: string) =>
+    diagnostics.push({ code: "DuplicateEnum", message, side, table: identity });
+  const duplicateValues = ({ identity, values }: DatabaseEnum) => {
+    const labels = new Set<string>();
+    for (const label of values) {
+      if (labels.has(label)) {
+        diagnostics.push({
+          code: "DuplicateEnumValue",
+          message: `Duplicate value ${JSON.stringify(label)} in enum ${tableKey(identity)}`,
+          side,
+          table: identity,
+        });
+      }
+      labels.add(label);
+    }
+  };
+  for (const item of database.enums ?? []) {
+    const id = tableKey(item.identity);
+    if (enums.has(id)) {
+      duplicateEnum(item.identity, `Duplicate enum ${id}`);
+    }
+    enums.add(id);
+    duplicateValues(item);
+  }
+  for (const item of database.externals?.enums ?? []) {
+    const { catalog, name, schema } = item.identity;
+    const id = tableKey(item.identity);
+    if (enums.has(id)) {
+      duplicateEnum(item.identity, `Enum ${id} is both managed and external`);
+    }
+    external(
+      `enum ${id}`,
+      item.identity,
+      `enum ${[catalog, schema, name].filter((part) => part !== undefined).join(".")}`,
+      "CREATE TYPE",
+    );
+    duplicateValues(item);
+  }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
     schema === undefined ? { name } : { name, schema };
@@ -437,6 +493,9 @@ export const validateDatabase = (
     }
     for (const fn of database.functions ?? []) {
       undeclared(fn.identity, fn.identity, "Function");
+    }
+    for (const item of database.enums ?? []) {
+      undeclared(item.identity, item.identity, "Enum");
     }
   }
   return diagnostics;
@@ -746,6 +805,66 @@ export const diffTriggers = (
   return changes;
 };
 
+/** The enum and value renames of a migration, keyed by the enum's key before the rename. */
+export interface EnumRenames {
+  readonly enums: ReadonlyMap<string, TableIdentity>;
+  /** Per enum, each renamed label before and after. */
+  readonly values: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+
+/**
+ * Enum changes, paired by `tableKey`. A renamed enum has one `EnumRenamed`, whether or not its
+ * labels differ too. Removals and order are not judged here; external enums are ignored.
+ */
+export const diffEnums = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: EnumRenames = { enums: new Map(), values: new Map() },
+): readonly EnumChange[] => {
+  const changes: EnumChange[] = [];
+  const oldEnums = new Map((before.enums ?? []).map((item) => [tableKey(item.identity), item]));
+  const newEnums = new Map((after.enums ?? []).map((item) => [tableKey(item.identity), item]));
+  const valueRenames = (item: DatabaseEnum): readonly EnumValueRename[] => {
+    const renamed = renames.values.get(tableKey(item.identity));
+    return item.values.flatMap((label) => {
+      const target = renamed?.get(label);
+      return target === undefined ? [] : [{ after: target, before: label }];
+    });
+  };
+  const renamed = new Map<string, DatabaseEnum>();
+  for (const [key, item] of oldEnums) {
+    const target = renames.enums.get(key);
+    if (target && tableKey(target) !== key && newEnums.has(tableKey(target))) {
+      renamed.set(tableKey(target), item);
+    }
+  }
+  const sources = new Set(renamed.values());
+  for (const [key, item] of oldEnums) {
+    if (!sources.has(item) && (!newEnums.has(key) || renamed.has(key))) {
+      changes.push({ _tag: "EnumRemoved", enum: item });
+    }
+  }
+  for (const [key, item] of newEnums) {
+    const source = renamed.get(key);
+    if (source) {
+      changes.push({
+        _tag: "EnumRenamed",
+        after: item,
+        before: source,
+        values: valueRenames(source),
+      });
+      continue;
+    }
+    const old = oldEnums.get(key);
+    if (!old || sources.has(old)) {
+      changes.push({ _tag: "EnumAdded", enum: item });
+    } else if (!schemaValueEqual(old.values, item.values)) {
+      changes.push({ _tag: "EnumChanged", after: item, before: old, values: valueRenames(old) });
+    }
+  }
+  return changes;
+};
+
 /** Extensions are compared by name. Unpinning a version is no change. */
 const diffExtensions = (
   before: DatabaseSchema,
@@ -809,6 +928,7 @@ export const diffDatabases = (
       }
     }
     changes.push(...diffExtensions(before, after));
+    changes.push(...diffEnums(before, after));
     const previous = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
     const next = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
     for (const [key, table] of previous) {

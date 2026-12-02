@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedEnum", "table": { "name": "status", "schema": "public" } },
+  { "code": "UnsupportedEnum", "table": { "name": "role", "schema": "auth" } }
+]

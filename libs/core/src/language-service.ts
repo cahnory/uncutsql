@@ -12,6 +12,7 @@ export type SchemaSymbolKind =
   | "namespace"
   | "table"
   | "trigger"
+  | "type"
   | "view";
 
 export interface SchemaSymbol {
@@ -59,6 +60,7 @@ export type SchemaNameContext =
   | "query"
   | "table"
   | "trigger"
+  | "type"
   | "view";
 
 /** An identifier token the service does not resolve. `nameKey` is built like `SchemaDeclaration.nameKey`. */

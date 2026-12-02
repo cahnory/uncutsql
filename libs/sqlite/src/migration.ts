@@ -1,7 +1,7 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { extensionObjects, externalObjects, functionLabel } from "@uncutsql/core";
+import { enumObjects, extensionObjects, externalObjects, functionLabel } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -62,6 +62,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedNamespace"
     | "UnsupportedSequence"
     | "UnsupportedFunction"
+    | "UnsupportedEnum"
     | "UnsupportedExtension"
     | "UnsupportedExternal";
   readonly column?: string;
@@ -430,6 +431,14 @@ const lowerMigrationOf = (
         ];
       }),
     );
+    // ADR 0028: external enums never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...enumObjects(previous, next).map((item) => ({
+        code: "UnsupportedEnum" as const,
+        message: `${item.label} cannot be written: the SQLite subset has no enum types yet; remove the enum`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
     // ADR 0026: external extensions never produce procedures, so the models are checked.
     sequenceDiagnostics.push(
       ...extensionObjects(previous, next).map((item) => ({
@@ -716,6 +725,9 @@ const lowerMigrationOf = (
       if (
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
+        "enum" in procedure ||
+        procedure._tag === "RenameEnum" ||
+        procedure._tag === "AlterEnum" ||
         "function" in procedure ||
         procedure._tag === "ReplaceFunction" ||
         "extension" in procedure ||

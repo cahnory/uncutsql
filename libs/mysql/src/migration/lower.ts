@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
 import {
+  enumObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -536,6 +537,12 @@ export const lowerMigrationOf = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
+      // ADR 0028: external enums never produce procedures, so the models are checked.
+      ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEnum",
+        message: `${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet; remove the enum`,
+        table: item.identity,
+      })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExtension",

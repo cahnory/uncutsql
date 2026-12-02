@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import { enumObjects, functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -761,6 +761,18 @@ export const canonicalDatabaseSchema = (
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
         `A PostgreSQL database model declares the predefined ${defaultNamespace} namespace`,
+      );
+    }
+    // ADR 0028: enums are refused by name, never compared without them.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: PostgreSQL enum types are not supported yet`,
+          )
+          .join("; "),
       );
     }
     yield* Effect.forEach(model.namespaces, namespaceStatement);

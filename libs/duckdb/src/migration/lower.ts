@@ -1,7 +1,13 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { extensionObjects, externalObjects, functionLabel, tableKey } from "@uncutsql/core";
+import {
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseMigration,
   DatabaseNamespace,
@@ -399,6 +405,12 @@ export const lowerMigration = (
     const { procedures } = migration;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0028: external enums never produce procedures, so the models are checked.
+      ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEnum",
+        message: `${item.label} cannot be written: the DuckDB subset has no enum types yet; remove the enum`,
+        table: identityOf(item.identity),
+      })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExtension",

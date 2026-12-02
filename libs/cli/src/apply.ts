@@ -127,11 +127,13 @@ export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, l
                     ? change.sequence.identity
                     : "function" in change
                       ? change.function.identity
-                      : "extension" in change
-                        ? { name: change.extension.name }
-                        : "identity" in change.after
-                          ? change.after.identity
-                          : { name: change.after.name };
+                      : "enum" in change
+                        ? change.enum.identity
+                        : "extension" in change
+                          ? { name: change.extension.name }
+                          : "identity" in change.after
+                            ? change.after.identity
+                            : { name: change.after.name };
         return `${change._tag} ${JSON.stringify(identity)}`;
       });
       return yield* Effect.fail(

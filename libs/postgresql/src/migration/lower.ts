@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import { enumObjects, functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -829,6 +829,12 @@ export const lowerMigration = (
     const procedures = migration.procedures;
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
+      // ADR 0028: external enums never produce procedures, so the models are checked.
+      ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEnum",
+        message: `${item.label} cannot be written: PostgreSQL enum types are not supported yet; remove the enum`,
+        table: item.identity,
+      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(

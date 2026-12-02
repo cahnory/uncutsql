@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  enumObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -337,6 +338,20 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Function ${functionLabel(item)} cannot be written: SQLite has no stored functions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0028: enums are refused by name, never written without them.
+    const enums = enumObjects(database);
+    if (enums.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: enums
+            .map(
+              (item) =>
+                `UnsupportedEnum: ${item.label} cannot be written: the SQLite subset has no enum types yet`,
             )
             .join("; "),
         }),

@@ -131,7 +131,17 @@ export interface DatabaseExtension {
   readonly version?: string;
 }
 
+/** A named type that holds one of an ordered list of labels. */
+export interface DatabaseEnum {
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** Labels in sort order, unique, compared exactly (case and spaces count). May be empty. */
+  readonly values: readonly string[];
+}
+
 export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly enums?: readonly DatabaseEnum[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly extensions?: readonly DatabaseExtension[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -141,6 +151,8 @@ export interface DatabaseExternals {
 }
 
 export interface DatabaseSchema {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly enums?: readonly DatabaseEnum[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly extensions?: readonly DatabaseExtension[];
   /**
@@ -209,6 +221,31 @@ export const externalObjects = (
         identity: fn.identity,
         label: `External function ${functionLabel(fn)}`,
       });
+    }
+  }
+  return [...found.values()];
+};
+
+export interface EnumObject {
+  readonly identity: TableIdentity;
+  /** `Enum schema.name` or `External enum schema.name`. */
+  readonly label: string;
+}
+
+/** The managed and external enums of the models, each listed once by its key. */
+export const enumObjects = (...databases: readonly DatabaseSchema[]): readonly EnumObject[] => {
+  const found = new Map<string, EnumObject>();
+  for (const database of databases) {
+    for (const [kind, enums] of [
+      ["Enum", database.enums],
+      ["External enum", database.externals?.enums],
+    ] as const) {
+      for (const { identity } of enums ?? []) {
+        const name = [identity.catalog, identity.schema, identity.name]
+          .filter((part) => part !== undefined)
+          .join(".");
+        found.set(tableKey(identity), { identity, label: `${kind} ${name}` });
+      }
     }
   }
   return [...found.values()];

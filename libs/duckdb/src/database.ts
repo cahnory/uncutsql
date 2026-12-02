@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  enumObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -380,6 +381,18 @@ export const fromDatabaseSchema = (
           .map(
             (item) =>
               `Function ${functionLabel(item)} cannot be written: the DuckDB subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0028: enum types are refused by name; inline `ENUM` columns are data types.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: the DuckDB subset has no enum types yet`,
           )
           .join("; "),
       );

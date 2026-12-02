@@ -193,9 +193,27 @@ const extension = (value: unknown, path: string) => {
   }
 };
 
+const databaseEnum = (value: unknown, path: string) => {
+  const item = record(value, path);
+  fields(item, ["identity", "name", "values"], path);
+  identity(item.identity, `${path}.identity`);
+  text(item.name, `${path}.name`);
+  const labels = new Set<unknown>();
+  array(item.values, `${path}.values`, (label, at) => {
+    text(label, at);
+    if (labels.has(label)) {
+      fail(at, "a distinct label");
+    }
+    labels.add(label);
+  });
+};
+
 const externals = (value: unknown, path: string) => {
   const item = record(value, path);
-  fields(item, ["extensions", "functions", "tables"], path);
+  fields(item, ["enums", "extensions", "functions", "tables"], path);
+  if (Object.hasOwn(item, "enums")) {
+    array(item.enums, `${path}.enums`, databaseEnum);
+  }
   if (Object.hasOwn(item, "extensions")) {
     array(item.extensions, `${path}.extensions`, extension);
   }
@@ -229,9 +247,13 @@ export const decodeDatabaseSchema = (
           "functions",
           "externals",
           "extensions",
+          "enums",
         ],
         "$database",
       );
+      if (Object.hasOwn(database, "enums")) {
+        array(database.enums, "$database.enums", databaseEnum);
+      }
       if (Object.hasOwn(database, "extensions")) {
         array(database.extensions, "$database.extensions", extension);
       }

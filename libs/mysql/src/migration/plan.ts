@@ -101,6 +101,7 @@ export type MigrationDiagnosticCode =
   | "ReservedName"
   | "RetainedForeignKey"
   | "UnresolvedCharset"
+  | "UnsupportedEnum"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

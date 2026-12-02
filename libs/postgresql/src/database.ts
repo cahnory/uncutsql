@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  enumObjects,
   functionKey,
   functionLabel,
   SchemaDiffError,
@@ -1392,6 +1393,18 @@ export const fromDatabaseSchema = (
     }
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
+    }
+    // ADR 0028: enums are refused by name, never written without them.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: PostgreSQL enum types are not supported yet`,
+          )
+          .join("; "),
+      );
     }
     // A built-in call whose name `public` also declares is written `pg_catalog.f(…)`: bare, it
     // would be ambiguous (ADR 0023 Decision 5).
