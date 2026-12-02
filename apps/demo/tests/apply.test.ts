@@ -264,7 +264,9 @@ test("demo apply preserves view trigger behavior across a rebuild and detects bo
   const path = join(cwd, "app.sqlite");
   try {
     for (const revision of ["expand", "next"]) {
-      const fixture = fileURLToPath(new URL(`../examples/schema-${revision}.sql`, import.meta.url));
+      const fixture = fileURLToPath(
+        new URL(`../examples/evolution/schema-${revision}.sql`, import.meta.url),
+      );
       const generate = run(cwd, ["generate", fixture]);
       assert.equal(generate.status, 0, generate.stderr);
       const apply = run(cwd, ["apply", path]);

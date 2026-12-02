@@ -212,7 +212,7 @@ Coverage is evidence for the implemented subset, not an exhaustive conformance s
 `tests/conformance.test.ts` runs the shared `@uncutsql/conformance` grammar and model checks.
 The development-only export `@uncutsql/sqlite/conformance` (`tests/conformance/corpus.ts`)
 provides `schemas`: `tests/fixtures/schema/valid/*.sql` and the demo's
-`apps/demo/examples/*.sql`, and `sqliteCorpus` and `extend` from `tests/conformance/rules.ts`: the
+`apps/demo/examples/evolution/*.sql`, and `sqliteCorpus` and `extend` from `tests/conformance/rules.ts`: the
 grammar's rule corpus, which a derived grammar extends with its own inputs. It is not published (absent from `publishConfig.exports`; `files`
 is `dist`).
 

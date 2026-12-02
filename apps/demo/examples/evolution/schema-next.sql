@@ -1,4 +1,4 @@
--- Proposed changes to compare against schema.sql.
+-- Add uniqueness and CHECK constraints, which rebuild users and posts.
 create table users (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) > 0),

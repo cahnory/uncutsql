@@ -227,15 +227,15 @@ grammarConformance("mini", mini, miniCorpus, enumeration);
 
 modelConformance("SQLite", { dialect, fromDatabaseSchema, schemas });
 
-test("the schema corpus has the valid schema fixtures and the demo's top-level examples", () => {
+test("the schema corpus has the valid schema fixtures and the demo's evolution examples", () => {
   const files = schemas.map((fixture) => fixture.file);
   const valid = files.filter((file) => file.startsWith("tests/fixtures/schema/valid/"));
   assert.ok(valid.length >= 5, "at least five valid schema fixtures");
   assert.deepEqual(
     files.filter((file) => file.startsWith("apps/demo/examples/")),
-    globSync("*.sql", { cwd: demo })
+    globSync("*.sql", { cwd: new URL("evolution/", demo) })
       .toSorted()
-      .map((file) => `apps/demo/examples/${file}`),
+      .map((file) => `apps/demo/examples/evolution/${file}`),
   );
   // Tables, indexes, views and triggers all appear in the valid fixtures.
   const models = schemas
