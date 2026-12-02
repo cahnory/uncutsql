@@ -27,15 +27,20 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 
 ## What to expect
 
-- **Start from an empty database.** The first migration runs on a database that contains only
-  the `public` schema. A database that already has tables but no UncutSQL history is refused:
-  `adopt`, `extract` and `compact` are not available for PostgreSQL yet.
+- **Managed schemas only.** The driver reads `public` and the schemas your migrations create.
+  Other schemas, and objects that belong to extensions, are ignored: they are never compared or
+  reported as drift. In a managed schema, an object UncutSQL does not support (such as an
+  operator, a text search configuration or extended statistics) is refused by name, as are
+  columns of extension types and indexes using extension operator classes.
+- **Start from an empty `public` schema.** Objects in other schemas or owned by extensions do not
+  count. A `public` schema that already has tables but no UncutSQL history is refused: `adopt`,
+  `extract` and `compact` are not available for PostgreSQL yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the
   same run stay applied.
 - **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
-  with an aggregate, a procedure, a window function, a function outside the supported subset or a
-  function owned by an extension is refused, and the error names it.
+  with an aggregate, a procedure, a window function or a function outside the supported subset is
+  refused, and the error names it.
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
   advisory lock.
 - **Drift detection.** Before running anything, the driver checks that the live schema still

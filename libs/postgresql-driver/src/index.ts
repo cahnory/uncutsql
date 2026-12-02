@@ -28,7 +28,7 @@ import {
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { forgetMigration, query, readHistory, recordMigration } from "./history.ts";
 import type { HistorySession, HistoryState } from "./history.ts";
-import { inspectDatabase } from "./inspect.ts";
+import { inspectDatabase, listUserNamespaces } from "./inspect.ts";
 import { excerpt, scriptBody } from "./script.ts";
 
 export { PostgresExecutionError } from "./error.ts";
@@ -66,10 +66,13 @@ const reservedNames = (model: DatabaseSchema): boolean =>
     ...(model.views ?? []).map((view) => view.name),
   ].some((name) => name.startsWith(reservedPrefix));
 
+/** Whether the model of the managed scope of an empty history (`public`) holds relations. */
 const isNonempty = (model: DatabaseSchema): boolean =>
-  (model.namespaces ?? []).some((namespace) => namespace.name !== "public") ||
-  model.tables.length > 0 ||
-  (model.views?.length ?? 0) > 0;
+  model.tables.length > 0 || (model.views?.length ?? 0) > 0;
+
+/** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */
+const scopeOf = (state: HistoryState): readonly string[] =>
+  (state.snapshot.namespaces ?? []).map((namespace) => namespace.name);
 
 /** The entries of two fingerprints that differ, in their declared order. */
 const changedEntries = (actual: CatalogFingerprint, expected: CatalogFingerprint) =>
@@ -133,11 +136,23 @@ const executeScript = (session: HistorySession, id: number, sql: string) =>
   });
 
 /** The canonical live model and the catalog fingerprint, read inside the transaction. */
-const inspect = (session: HistorySession) =>
+const inspect = (session: HistorySession, scope: readonly string[]) =>
   Effect.gen(function* () {
-    const model = yield* inspectDatabase(session);
-    const fingerprint = yield* catalogFingerprint(session);
+    const model = yield* inspectDatabase(session, scope);
+    const fingerprint = yield* catalogFingerprint(session, scope);
     return { fingerprint, model };
+  });
+
+/**
+ * Executes an up script and returns the scope after it: the namespaces of `scope` that still
+ * exist and those the script created.
+ */
+const executeUp = (session: HistorySession, id: number, sql: string, scope: readonly string[]) =>
+  Effect.gen(function* () {
+    const before = new Set(yield* listUserNamespaces(session));
+    yield* executeScript(session, id, sql);
+    const after = yield* listUserNamespaces(session);
+    return after.filter((name) => scope.includes(name) || !before.has(name));
   });
 
 /** One `pg.Client` on `target` for the duration of `use`, ended afterward. */
@@ -261,7 +276,8 @@ const runMigrations = <V extends Error, RV>(
                     "Database checkpoint is not a matching prefix of the supplied migrations",
                   );
                 }
-                const actual = yield* inspect(session);
+                const scope = scopeOf(history.tip);
+                const actual = yield* inspect(session, scope);
                 if (history.lastId === 0 && isNonempty(actual.model)) {
                   return yield* fail(
                     "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for PostgreSQL yet)",
@@ -292,9 +308,9 @@ const runMigrations = <V extends Error, RV>(
                   }
                   sql = next.down.sql;
                 }
-                yield* executeScript(session, next.id, sql);
-                const updated = yield* inspect(session);
                 if (down) {
+                  yield* executeScript(session, next.id, sql);
+                  const updated = yield* inspect(session, scopeOf(history.previous));
                   yield* verifySchema(updated.model, history.previous.snapshot, "applied");
                   yield* verifyFingerprint(
                     session,
@@ -306,6 +322,10 @@ const runMigrations = <V extends Error, RV>(
                   yield* commit("Commit rolled back migration");
                   return { done: true, id: next.id - 1, rolledBackId: next.id };
                 }
+                const updated = yield* inspect(
+                  session,
+                  yield* executeUp(session, next.id, sql, scope),
+                );
                 if (next.id === lastId) {
                   yield* verifyDesired(updated.model);
                 }

@@ -30,7 +30,7 @@ uncutsql down postgresql://app@db.example.com/app
 ```
 
 The workflow, lock and messages are those of every other dialect. The first migration starts
-from an empty database (`public` only); a nonempty database without history is refused.
+from an empty `public` schema; without history, a `public` schema holding objects is refused.
 
 ## Unsupported operations
 
@@ -44,7 +44,7 @@ Each call opens one `pg.Client` (no pool). Each migration runs in its own transa
 `BEGIN ISOLATION LEVEL READ COMMITTED`, the session settings below, then
 `pg_advisory_xact_lock(8461810105991786860)` (the bytes of `uncutsql`). Under the lock the driver
 creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint and inspects the
-database. A database without history must be empty (`public` only). Before executing, it checks
+database. Without history, `public` must be empty. Before executing, it checks
 the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
 fingerprint exactly. Body statements run one at a time, and an error names the statement number
 and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
@@ -53,9 +53,51 @@ row with the canonical model and fingerprint. Earlier migrations stay committed 
 fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
 history table.
 
+## Managed scope (ADR 0024 Decision 4)
+
+`inspectDatabase(session, scope)` and `catalogFingerprint(session, scope)` read only the
+namespaces named in `scope` (`managedNamespace` in `src/inspect.ts`; `pg_*`,
+`information_schema` and the session's temporary schema stay excluded).
+
+`runMigrations` chooses the scope:
+
+| Read                            | Scope                                                         |
+| ------------------------------- | ------------------------------------------------------------- |
+| the applied state before a step | the namespaces of the tip snapshot (`public` without history) |
+| after an up script              | those that still exist, plus the schemas the script created   |
+| after a down script             | the namespaces of the previous snapshot                       |
+| `desired` with nothing pending  | the namespaces of the tip snapshot                            |
+
+Created schemas are found by listing every user namespace before and after the script, in its
+transaction.
+
+Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
+(`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
+constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
+an extension's composite type. A managed column of an extension type (`column type citext
+public.t.a`) and an index with an extension operator class (`index public.i`) are still refused.
+
+In managed schemas, objects the model does not cover and no extension owns are refused as
+`Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
+`operator class`, `operator family`, `text search configuration`, `text search dictionary`,
+`text search parser`, `text search template`, `conversion` and `extended statistics`.
+
+History rows recorded earlier verify unchanged: their snapshots name every user namespace of
+their time, and the fingerprint entries are the same.
+
+### Breaking changes
+
+- `inspectDatabase` and `catalogFingerprint` require the managed namespace names.
+- Schemas outside the managed scope are no longer drift (they were a `NamespaceAdded` change or a
+  `schemas` fingerprint difference), and a database holding only unmanaged objects accepts a first
+  migration.
+- Extension-owned objects are ignored. Extension-owned functions were refused
+  (`function public.armor owned by extension pgcrypto`).
+- The unmodeled objects listed above are now refused; they were silently accepted.
+
 ## Sequences (ADR 0022 Decision 6)
 
-Introspection (`src/inspect.ts`) models every sequence of a user namespace without an identity
+Introspection (`src/inspect.ts`) models every sequence of a managed namespace without an identity
 dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay inside their columns.
 
 - `definition.dataType` is `format_type(seqtypid)`; the parameters come from `pg_sequence` through
@@ -77,7 +119,7 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
 
 ## Functions (ADR 0023 Decision 7)
 
-Introspection (`src/inspect.ts`) reads `pg_proc` in user namespaces into `DatabaseFunction`s in
+Introspection (`src/inspect.ts`) reads `pg_proc` in managed namespaces into `DatabaseFunction`s in
 the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omitted, argument
 defaults are `true` (presence only) and the body is `prosrc` verbatim.
 
@@ -89,9 +131,7 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
   `with result type t` (outside the column type list; `record` needs two `OUT` or `TABLE`
   columns), `with configuration work_mem` (any but `search_path`),
   `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
-- Extension-owned functions (`pg_depend` `deptype 'e'`) are refused before any other function
-  check, naming the first function of each extension in one message:
-  `function public.armor owned by extension pgcrypto; function public.… owned by extension citext`.
+- Extension-owned functions are excluded (see Managed scope).
 - `proconfig` `search_path` is split as PostgreSQL splits identifier lists.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
   keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
@@ -142,8 +182,8 @@ and the drop-guard forms), never `CONCURRENTLY`, and must not name
 generated migrations; it is not a sandbox.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint, execution and conformance, 172 tests) runs in
-about 27 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
+(`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in
+about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
 `UNCUTSQL_POSTGRES=off` skips it with its reason, and `UNCUTSQL_POSTGRES_URL` selects an external
 server; any other value, a malformed URL or an embedded server that cannot start fails the run.
 

@@ -26,9 +26,37 @@ import { describeCause, PostgresExecutionError } from "./error.ts";
 export const historySchema = "public";
 export const historyTable = "__uncutsql_migrations";
 
+/** An escape string literal, whatever `standard_conforming_strings` is. */
+export const literal = (value: string): string =>
+  `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
 /** User namespaces: not `pg_*` (system, toast and temporary schemas) nor `information_schema`. */
-export const userNamespace = (alias: string): string =>
+const userNamespace = (alias: string): string =>
   `${alias}.nspname NOT LIKE 'pg\\_%' AND ${alias}.nspname <> 'information_schema' AND ${alias}.oid <> pg_my_temp_schema()`;
+
+/** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */
+export const managedNamespace = (alias: string, scope: readonly string[]): string =>
+  `${alias}.nspname = ANY(ARRAY[${scope.map(literal).join(", ")}]::text[]) AND ${userNamespace(alias)}`;
+
+/** Not a member of an extension, for the row `oid` of the catalog `catalog`. */
+export const notExtensionOwned = (catalog: string, oid: string): string => `NOT EXISTS (
+  SELECT 1 FROM pg_depend member
+  WHERE member.classid = '${catalog}'::regclass AND member.objid = ${oid}
+    AND member.refclassid = 'pg_extension'::regclass AND member.deptype = 'e')`;
+
+/**
+ * Neither a member of an extension nor part of one, for the `pg_class` row `relation`: an index
+ * follows its table, and the relation of a composite type has no membership row of its own.
+ */
+export const notExtensionRelation = (relation: string): string =>
+  [
+    notExtensionOwned("pg_class", `${relation}.oid`),
+    notExtensionOwned(
+      "pg_class",
+      `ANY(SELECT x.indrelid FROM pg_index x WHERE x.indexrelid = ${relation}.oid)`,
+    ),
+    `(${relation}.relkind <> 'c' OR ${notExtensionOwned("pg_type", `${relation}.reltype`)})`,
+  ].join(" AND ");
 
 /** Not the history table, for a relation `relation` in namespace `namespace`. */
 export const notHistory = (namespace: string, relation: string): string =>
@@ -41,7 +69,23 @@ export const identityOwned = (relation: string): string => `EXISTS (
   WHERE dep.classid = 'pg_class'::regclass AND dep.objid = ${relation}.oid
     AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'i' AND owner.attidentity <> '')`;
 
-const queries = {
+/**
+ * The catalogs of namespaced objects the model does not cover (ADR 0024 Decision 4): kind,
+ * catalog, namespace column and name column.
+ */
+const unmodeledCatalogs = [
+  ["operator", "pg_operator", "oprnamespace", "oprname"],
+  ["operator class", "pg_opclass", "opcnamespace", "opcname"],
+  ["operator family", "pg_opfamily", "opfnamespace", "opfname"],
+  ["text search configuration", "pg_ts_config", "cfgnamespace", "cfgname"],
+  ["text search dictionary", "pg_ts_dict", "dictnamespace", "dictname"],
+  ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
+  ["text search template", "pg_ts_template", "tmplnamespace", "tmplname"],
+  ["conversion", "pg_conversion", "connamespace", "conname"],
+  ["extended statistics", "pg_statistic_ext", "stxnamespace", "stxname"],
+] as const;
+
+const queries = (scope: readonly string[]) => ({
   columns: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
@@ -76,7 +120,8 @@ const queries = {
       LIMIT 1
     ) s ON true
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r'
-      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
   constraints: `
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
@@ -99,7 +144,8 @@ const queries = {
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
     LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
-    WHERE con.contype <> 'n' AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE con.contype <> 'n' AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
@@ -116,14 +162,11 @@ const queries = {
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
       p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
-      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform,
-      (SELECT e.extname FROM pg_depend dep JOIN pg_extension e ON e.oid = dep.refobjid
-        WHERE dep.classid = 'pg_proc'::regclass AND dep.objid = p.oid
-          AND dep.refclassid = 'pg_extension'::regclass AND dep.deptype = 'e') AS extension
+      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
     ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
@@ -160,18 +203,20 @@ const queries = {
     JOIN pg_class t ON t.oid = x.indrelid
     JOIN pg_namespace n ON n.oid = t.relnamespace
     JOIN pg_am am ON am.oid = i.relam
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "t")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
   namespaces: `
-    SELECT n.nspname AS name FROM pg_namespace n WHERE ${userNamespace("n")} ORDER BY n.nspname`,
+    SELECT n.nspname AS name FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
+    ORDER BY n.nspname`,
   policies: `
     SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
     FROM pg_policy p
     JOIN pg_class c ON c.oid = p.polrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
@@ -182,14 +227,16 @@ const queries = {
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence"
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
   rules: `
     SELECT n.nspname AS schema, c.relname AS "table", r.rulename AS name
     FROM pg_rewrite r
     JOIN pg_class c ON c.oid = r.ev_class
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE r.rulename <> '_RETURN' AND ${userNamespace("n")}
+    WHERE r.rulename <> '_RETURN' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, r.rulename`,
   // Sequences without an identity dependency, with the owner of their `deptype 'a'` dependency.
   // `last_value` and `is_called` are data state and are never read.
@@ -212,32 +259,44 @@ const queries = {
         AND dep.refclassid = 'pg_class'::regclass AND dep.refobjsubid > 0 AND dep.deptype = 'a'
       LIMIT 1
     ) o ON true
-    WHERE c.relkind = 'S' AND ${userNamespace("n")} AND NOT ${identityOwned("c")}
+    WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
   triggers: `
     SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE NOT t.tgisinternal AND ${userNamespace("n")}
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
   // Composite types are relations (kind `c`); array types are reported through their element.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype <> 'c' AND ${userNamespace("n")}
+    WHERE t.typtype <> 'c' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
     UNION ALL
     SELECT n.nspname, co.collname, 'collation'
     FROM pg_collation co
     JOIN pg_namespace n ON n.oid = co.collnamespace
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ORDER BY 1, 2`,
-} as const;
+  unmodeled: `${unmodeledCatalogs
+    .map(
+      ([kind, catalog, namespace, name], rank) => `
+    SELECT ${rank} AS rank, '${kind}' AS kind, n.nspname AS schema, o.${name} AS name
+    FROM ${catalog} o
+    JOIN pg_namespace n ON n.oid = o.${namespace}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned(catalog, "o.oid")}`,
+    )
+    .join("\n    UNION ALL")}
+    ORDER BY 1, 3, 4`,
+});
 
 type Row = Readonly<Record<string, unknown>>;
-type Rows = { readonly [K in keyof typeof queries]: readonly Row[] };
+type Rows = { readonly [K in keyof ReturnType<typeof queries>]: readonly Row[] };
 
 /** Runs one catalog query of `label`, failing with {@link PostgresExecutionError}. */
 export const catalogQuery = (
@@ -253,10 +312,26 @@ export const catalogQuery = (
     try: async () => (await session.query(sql)).rows,
   });
 
-const readRows = (session: PostgresSession): Effect.Effect<Rows, PostgresExecutionError> =>
+/** The names of every user namespace, managed or not. */
+export const listUserNamespaces = (
+  session: PostgresSession,
+): Effect.Effect<readonly string[], PostgresExecutionError> =>
+  Effect.map(
+    catalogQuery(
+      session,
+      "user namespaces",
+      `SELECT n.nspname AS name FROM pg_namespace n WHERE ${userNamespace("n")} ORDER BY 1`,
+    ),
+    (rows) => rows.map((row) => String(row["name"])),
+  );
+
+const readRows = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<Rows, PostgresExecutionError> =>
   Effect.gen(function* () {
     const rows: Record<string, readonly Row[]> = {};
-    for (const [name, sql] of Object.entries(queries)) {
+    for (const [name, sql] of Object.entries(queries(scope))) {
       rows[name] = yield* catalogQuery(session, name, sql);
     }
     return rows as Rows;
@@ -717,24 +792,6 @@ const searchPath = (value: string): readonly string[] | undefined => {
   }
 };
 
-/** Extension-owned functions are refused together, naming the first function of each extension. */
-const refuseExtensionFunctions = (rows: readonly Row[]): void => {
-  const first = new Map<string, string>();
-  for (const row of rows) {
-    const extension = row["extension"];
-    if (extension !== null && !first.has(text(extension))) {
-      first.set(
-        text(extension),
-        `function ${text(row["schema"])}.${text(row["name"])} owned by extension ${text(extension)}`,
-      );
-    }
-  }
-  if (first.size > 0) {
-    // The first entry's "function" is the kind of the refusal.
-    unsupported("function", [...first.values()].join("; ").slice("function ".length));
-  }
-};
-
 /** The model of a live function in the shape of `canonicalDatabaseSchema`, or its refusal. */
 const functionModel = (row: Row): DatabaseFunction => {
   const schema = text(row["schema"]);
@@ -915,7 +972,6 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
     unsupported("row-level security", secured["schema"], secured["name"]);
   }
   // Before types, so that a function using a user type is the object named.
-  refuseExtensionFunctions(rows.functions);
   const functions = rows.functions.map(functionModel);
   const [type] = rows.types;
   if (type !== undefined) {
@@ -999,6 +1055,11 @@ const buildModel = (rows: Rows): DatabaseSchema => {
   const columns = groupBy(rows.columns, columnModel);
   const constraints = groupBy(rows.constraints, constraintModel);
   const indexes = groupBy(rows.indexes, indexModel);
+  // After the model, so that an index using a user operator class is the object named.
+  const [other] = rows.unmodeled;
+  if (other !== undefined) {
+    unsupported(text(other["kind"]), other["schema"], other["name"]);
+  }
   const byIdentity = (left: Row, right: Row) =>
     byCodePoint(text(left["schema"]), text(right["schema"])) ||
     byCodePoint(text(left["name"]), text(right["name"]));
@@ -1049,17 +1110,19 @@ const buildModel = (rows: Rows): DatabaseSchema => {
 };
 
 /**
- * The canonical model of the database `session` is connected to, in the shape of
- * `canonicalDatabaseSchema` (ADR 0004 Decision 8): user namespaces, `sql` and `plpgsql`
- * functions, sequences, ordinary tables with their
- * columns, physical constraints and indexes, and views, without the history table and the
- * session's temporary schema. Objects outside the model fail with "Unsupported live schema
- * object <kind> <schema.name>"; ownership, grants and comments are ignored.
+ * The canonical model of the managed namespaces `scope` of the database `session` is connected
+ * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
+ * that exist, `sql` and `plpgsql` functions, sequences, ordinary tables with their columns,
+ * physical constraints and indexes, and views, without the history table, the session's temporary
+ * schema and the objects extensions own. Other objects of those namespaces fail with
+ * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
+ * ignored.
  */
 export const inspectDatabase = (
   session: PostgresSession,
+  scope: readonly string[],
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
-  Effect.flatMap(readRows(session), (rows) =>
+  Effect.flatMap(readRows(session, scope), (rows) =>
     Effect.try({
       catch: (cause) =>
         cause instanceof Unsupported

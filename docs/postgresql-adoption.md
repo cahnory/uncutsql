@@ -596,3 +596,9 @@ Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).
 - ADR 0024 Decision 6 says no generator reads foreign keys, but the TypeScript mapper's branding does: it now skips a resolved target outside `relations` instead of failing with `typescript-unresolved-brand-target`.
 - Core has no external symbol kind, so the Outline distinguishes externals by `detail`.
 - Open: the VS Code hover counts view reads under "foreign key references" (as it already counts calls and sequence owners). Calls resolve to a function declared in the same file only, as for `CREATE FUNCTION`.
+
+## PGA-02-7 — Scoped introspection and drift
+
+- The driver reads only managed namespaces, ignores extension-owned objects and refuses the unmodeled catalogs by name ([notes and breaking changes](../libs/postgresql-driver/DEVELOPMENT.md#managed-scope-adr-0024-decision-4)).
+- Native (PostgreSQL 18.7): `pgcrypto`, `citext`, `uuid-ossp`, `pg_trgm`, `btree_gist`, `hstore` and `pg_stat_statements` in `public` introspect as an empty `public`, with the empty fingerprint.
+- ADR 0024 hypothesis confirmed: on 1000 tables (5000 columns), a column query took a median 3.42 ms of execution with `ANY` over a literal array and 3.43 ms with the old filter (60 runs each).

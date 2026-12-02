@@ -92,7 +92,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
   - PGA-02-5-a: externals in the PostgreSQL model, canonical form and migrations; target checks remain (PGA-02-5-b); [record](../postgresql-adoption.md#pga-02-5-a--external-objects-in-the-model).
   - PGA-02-5-b: foreign key and view targets resolve to declared or external objects (breaking); [record](../postgresql-adoption.md#pga-02-5-b--undeclared-reference-targets).
   - PGA-02-6: editor support for externals and resolved foreign keys to them; trigger references join in PGA-07; [record](../postgresql-adoption.md#pga-02-6--language-service-and-semantics).
-- [ ] Make drift detection and introspection ignore unmanaged schemas and objects owned by extensions (`pg_depend` with `deptype = 'e'`).
+- [x] Make drift detection and introspection ignore unmanaged schemas and objects owned by extensions (`pg_depend` with `deptype = 'e'`).
+  - PGA-02-7: scoped introspection and fingerprint, extension objects ignored, new refusals (breaking); [record](../postgresql-adoption.md#pga-02-7--scoped-introspection-and-drift).
 - [ ] Check at apply time that every declared external object exists with compatible columns.
 
 **Acceptance:** a database with an unmanaged schema and a foreign key to an external table can be generated, applied and checked for drift. No statement touches the unmanaged schema.

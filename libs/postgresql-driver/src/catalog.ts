@@ -11,11 +11,14 @@ import {
   historySchema,
   historyTable,
   identityOwned,
+  literal,
+  managedNamespace,
+  notExtensionOwned,
+  notExtensionRelation,
   notHistory,
-  userNamespace,
 } from "./inspect.ts";
 
-const queries = {
+const queries = (scope: readonly string[]) => ({
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
@@ -33,7 +36,8 @@ const queries = {
     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
   constraints: `
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
@@ -41,7 +45,8 @@ const queries = {
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
@@ -56,7 +61,7 @@ const queries = {
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
     ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) COLLATE "C"`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
@@ -69,7 +74,8 @@ const queries = {
       AND dep.refobjsubid = a.attnum AND dep.classid = 'pg_class'::regclass AND dep.deptype = 'i'
     JOIN pg_sequence s ON s.seqrelid = dep.objid
     WHERE a.attidentity <> '' AND NOT a.attisdropped
-      AND ${userNamespace("n")} AND ${notHistory("n", "c")}
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
@@ -78,7 +84,8 @@ const queries = {
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
     JOIN pg_namespace n ON n.oid = t.relnamespace
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "t")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
     ORDER BY 1, 2, 3`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
@@ -86,7 +93,8 @@ const queries = {
       c.relpersistence AS persistence
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${userNamespace("n")} AND ${notHistory("n", "c")}
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
       AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
       AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
         WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
@@ -95,7 +103,7 @@ const queries = {
   schemas: `
     SELECT n.nspname AS name
     FROM pg_namespace n
-    WHERE ${userNamespace("n")}
+    WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
   // Sequences without an identity dependency: type, parameters and owner by name (never the
   // current value, which is data).
@@ -117,39 +125,41 @@ const queries = {
         AND dep.refclassid = 'pg_class'::regclass AND dep.refobjsubid > 0 AND dep.deptype = 'a'
       LIMIT 1
     ) o ON true
-    WHERE c.relkind = 'S' AND ${userNamespace("n")} AND NOT ${identityOwned("c")}
+    WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relkind IN ('v', 'm') AND ${userNamespace("n")}
+    WHERE c.relkind IN ('v', 'm') AND ${managedNamespace("n", scope)}
+      AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
-} as const;
+});
 
 /** The JSON value of one fingerprint entry. */
 export type CatalogValue = string | number | boolean | null;
 
 /** The catalog fingerprint: rows per entry, plain JSON values in a stable order. */
 export type CatalogFingerprint = {
-  readonly [K in keyof typeof queries]: readonly Readonly<Record<string, CatalogValue>>[];
+  readonly [K in keyof ReturnType<typeof queries>]: readonly Readonly<
+    Record<string, CatalogValue>
+  >[];
 };
-
-/** An escape string literal, whatever `standard_conforming_strings` is. */
-const literal = (value: string): string =>
-  `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
 const setting = (session: PostgresSession, sql: string) =>
   Effect.map(catalogQuery(session, "search_path", sql), (rows) => String(rows[0]?.["value"]));
 
 /**
- * The catalog fingerprint of the database `session` is connected to. It runs inside the caller's
+ * The catalog fingerprint of the managed namespaces `scope` of the database `session` is
+ * connected to, without the objects extensions own. It runs inside the caller's
  * transaction with `search_path` set to `pg_catalog` (`SET LOCAL`), so that deparsed names are
  * always qualified the same way, and restores the previous value afterward. Outside a
  * transaction, it fails rather than read with another `search_path`.
  */
 export const catalogFingerprint = (
   session: PostgresSession,
+  scope: readonly string[],
 ): Effect.Effect<CatalogFingerprint, PostgresExecutionError> =>
   Effect.gen(function* () {
     const previous = yield* setting(session, "SELECT current_setting('search_path') AS value");
@@ -163,7 +173,7 @@ export const catalogFingerprint = (
       );
     }
     const entries: Record<string, readonly Readonly<Record<string, CatalogValue>>[]> = {};
-    for (const [name, sql] of Object.entries(queries)) {
+    for (const [name, sql] of Object.entries(queries(scope))) {
       const rows = yield* catalogQuery(session, name, sql);
       entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }
