@@ -291,6 +291,29 @@ test("a materialized view is a view entry of the outline, with its columns", () 
   );
 });
 
+test("the Outline lists functions with their written schema", () => {
+  const source = [
+    "CREATE FUNCTION add_one(a integer) RETURNS integer LANGUAGE sql AS 'SELECT a + 1';",
+    'CREATE OR REPLACE FUNCTION app."Mixed"(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS $$SELECT a$$;',
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.detail,
+      text(source, symbol.selection),
+      symbol.children.length,
+    ]),
+    [
+      ["function", "add_one", undefined, "add_one", 0],
+      ["function", "Mixed", "app", '"Mixed"', 0],
+    ],
+  );
+  assert.ok(text(source, analysis.symbols[0]!.range)!.startsWith("CREATE FUNCTION add_one"));
+});
+
 test("analyze is total on malformed input", () => {
   const inputs = [
     "",

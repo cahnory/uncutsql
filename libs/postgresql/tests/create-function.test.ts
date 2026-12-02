@@ -1,5 +1,5 @@
 // ADR 0023 Decisions 2 and 3: dollar-quoted function bodies and CREATE [OR REPLACE] FUNCTION
-// syntax. The model refuses functions until PGA-06-4.
+// syntax. The model is in functions.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -307,7 +307,7 @@ test("the statement alternatives list FUNCTION", () => {
   assert.match(failure("CREATE FOO x"), /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE or VIEW/);
 });
 
-test("toDatabaseSchema refuses CREATE FUNCTION by name", () => {
+test("toDatabaseSchema needs the schema of a function to be declared", () => {
   const result = Effect.runSync(
     Effect.result(
       toDatabaseSchema(parse("CREATE FUNCTION app.f() RETURNS int LANGUAGE sql AS $$SELECT 1$$")),
@@ -316,7 +316,7 @@ test("toDatabaseSchema refuses CREATE FUNCTION by name", () => {
   assert.ok(Result.isFailure(result));
   assert.ok(
     result.failure.diagnostics.some(
-      (item) => item.code === "UnsupportedFunction" && /app\.f/.test(item.message),
+      (item) => item.code === "UndeclaredNamespace" && /app\.f/.test(item.message),
     ),
   );
 });

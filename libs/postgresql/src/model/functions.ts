@@ -1,0 +1,527 @@
+import { Effect, Result } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import { functionKey } from "@uncutsql/core";
+import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
+
+import type {
+  CreateFunction,
+  FunctionArgument,
+  FunctionOption,
+  FunctionResult,
+  FunctionType,
+} from "../codecs/create-function.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import type { TypeName } from "../codecs/type-name.ts";
+import { stringConstant } from "../lexer/strings.ts";
+import type { FunctionBody } from "../lexer/strings.ts";
+import { fromDataType, toDataType } from "./data-type.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+
+/*
+ * Functions of ADR 0023 Decisions 1, 3 and 4: the model of `CREATE [OR REPLACE] FUNCTION` and the
+ * statement that writes it back. Bodies are opaque text and are never analyzed.
+ */
+
+type Properties = { [key: string]: SchemaValue };
+
+/** A problem PostgreSQL reports at creation; `code` is the diagnostic code. */
+export interface FunctionProblem {
+  readonly code: string;
+  readonly message: string;
+}
+
+/** What `toDatabaseSchema` makes of a `CREATE FUNCTION`. */
+export interface FunctionModel {
+  readonly function: DatabaseFunction;
+  readonly problems: readonly FunctionProblem[];
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const specialTypes: readonly string[] = ["record", "trigger", "void"];
+
+const costDefault = "100";
+const rowsDefault = "1000";
+
+/**
+ * The canonical decimal text of an unsigned numeric constant (`100.0` → `100`, `1e2` → `100`,
+ * `.50` → `0.5`), or `undefined` when it is not a number or its exponent is out of range.
+ */
+export const canonicalDecimal = (text: string): string | undefined => {
+  const match = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (match === null || (match[1] === "" && (match[2] === undefined || match[2] === ""))) {
+    return undefined;
+  }
+  const fraction = match[2] ?? "";
+  const exponent = Number(match[3] ?? "0") - fraction.length;
+  if (Math.abs(exponent) > 400) {
+    return undefined;
+  }
+  const digits = `${match[1]}${fraction}`.replace(/^0+/, "");
+  if (digits === "") {
+    return "0";
+  }
+  if (exponent >= 0) {
+    return digits + "0".repeat(exponent);
+  }
+  const point = digits.length + exponent;
+  const whole = point > 0 ? digits.slice(0, point) : "0";
+  const decimals = (point > 0 ? digits.slice(point) : "0".repeat(-point) + digits).replace(
+    /0+$/,
+    "",
+  );
+  return decimals === "" ? whole : `${whole}.${decimals}`;
+};
+
+/** The value of a function body: the string constant after `AS`, decoded (Decision 4). */
+export const bodyValue = (body: FunctionBody): string | undefined => {
+  if (body.quoting === "dollar") {
+    return body.text;
+  }
+  const source = body.quoting === "escape" ? `E'${body.text}'` : `'${body.text}'`;
+  const result = Effect.runSync(Effect.result(stringConstant.decode({ offset: 0, source })));
+  return Result.isSuccess(result) ? result.success.value : undefined;
+};
+
+/**
+ * The tag a body is written with: the first of `$$`, `$function$`, `$function1$`, … whose first
+ * occurrence in `body + delimiter` is at its end, so the body cannot close it early. The result
+ * is the tag between the dollar signs (`""`, `"function"`, `"function1"`, …).
+ */
+export const dollarTagFor = (body: string): string => {
+  for (let at = 0; ; at++) {
+    const tag = at === 0 ? "" : at === 1 ? "function" : `function${at - 1}`;
+    const delimiter = `$${tag}$`;
+    if (`${body}${delimiter}`.indexOf(delimiter) === body.length) {
+      return tag;
+    }
+  }
+};
+
+/** The type value of the model: the column `dataType` shape without modifiers. */
+const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties => {
+  if (specialTypes.includes(type.name)) {
+    return { name: type.name };
+  }
+  const data = toDataType(type as TypeName);
+  if (Result.isFailure(data)) {
+    problems.push({ code: "InvalidDataType", message: data.failure.message });
+    return { name: type.name };
+  }
+  // PostgreSQL discards modifiers and array sizes: `varchar(10)[3][]` is `character varying[]`.
+  return {
+    name: data.success.name,
+    ...(data.success.dimensions === undefined ? {} : { dimensions: 1 }),
+  };
+};
+
+const modeOf = (argument: FunctionArgument): "in" | "inout" | "out" =>
+  argument.mode === "OUT"
+    ? "out"
+    : argument.mode === "INOUT" || argument.mode === "IN OUT"
+      ? "inout"
+      : "in";
+
+/** The `definition` and `signature` of a function declaration, with PostgreSQL's checks. */
+export const functionModel = (statement: CreateFunction): FunctionModel => {
+  const problems: FunctionProblem[] = [];
+  const identity = relationIdentity(statement.schema, statement.name);
+  const modes = statement.arguments.map(modeOf);
+  const types = statement.arguments.map((argument) => typeValue(argument.type, problems));
+  const signature = types.filter((_, at) => modes[at] !== "out");
+  const outputs = types.filter((_, at) => modes[at] !== "in");
+  let seenDefault = false;
+  statement.arguments.forEach((argument, at) => {
+    if (modes[at] === "out") {
+      if (argument.default !== undefined) {
+        problems.push({
+          code: "InvalidFunctionArguments",
+          message: "only input parameters can have default values",
+        });
+      }
+    } else if (argument.default !== undefined) {
+      seenDefault = true;
+    } else if (seenDefault) {
+      problems.push({
+        code: "InvalidFunctionArguments",
+        message: "input parameters after one with a default value must also have defaults",
+      });
+    }
+  });
+  const arguments_ = statement.arguments.map((argument, at) => ({
+    type: types[at]!,
+    ...(modes[at] === "in" ? {} : { mode: modes[at]! }),
+    ...(argument.name === undefined ? {} : { name: argument.name }),
+    ...(argument.default === undefined
+      ? {}
+      : { default: argument.default.expression as unknown as SchemaValue }),
+  }));
+  const derived: Properties | undefined =
+    outputs.length === 0 ? undefined : outputs.length === 1 ? outputs[0]! : { name: "record" };
+  let returns: Properties;
+  const written: FunctionResult | undefined = statement.returns;
+  if (written?.kind === "table") {
+    returns = {
+      table: written.columns.map((column) => ({
+        name: column.name,
+        type: typeValue(column.type, problems),
+      })),
+    };
+  } else if (written !== undefined) {
+    const type = typeValue(written.type, problems);
+    if (derived !== undefined && JSON.stringify(derived) !== JSON.stringify(type)) {
+      problems.push({
+        code: "InvalidFunctionResult",
+        message: `function result type must be ${String(derived["name"])} because of OUT parameters`,
+      });
+    }
+    returns = { type, ...(written.kind === "setof" ? { setOf: true } : {}) };
+  } else {
+    returns = { type: derived ?? { name: "void" } };
+  }
+  const definition: Properties = {};
+  let language = "sql";
+  let body = "";
+  for (const option of statement.options) {
+    switch (option._tag) {
+      case "Language":
+        language = option.name;
+        break;
+      case "Volatility":
+        if (option.value !== "VOLATILE") {
+          definition["volatility"] = option.value.toLowerCase();
+        }
+        break;
+      case "Strictness":
+        if (option.value !== "CALLED ON NULL INPUT") {
+          definition["strict"] = true;
+        }
+        break;
+      case "Security":
+        if (option.value === "DEFINER") {
+          definition["security"] = "definer";
+        }
+        break;
+      case "Parallel":
+        if (option.value !== "UNSAFE") {
+          definition["parallel"] = option.value.toLowerCase();
+        }
+        break;
+      case "Cost":
+      case "Rows": {
+        const name = option._tag.toUpperCase();
+        const value = canonicalDecimal(option.value);
+        if (value === undefined || value === "0") {
+          problems.push({
+            code: "InvalidFunctionOptions",
+            message: `${name} must be positive`,
+          });
+        } else if (value !== (option._tag === "Cost" ? costDefault : rowsDefault)) {
+          definition[option._tag.toLowerCase()] = value;
+        }
+        break;
+      }
+      case "SetSearchPath":
+        definition["configuration"] = { search_path: option.values.map((item) => item.value) };
+        break;
+      case "As": {
+        const value = bodyValue(option.body);
+        if (value === undefined) {
+          problems.push({
+            code: "InvalidFunctionBody",
+            message: "the body is not a valid string constant",
+          });
+        } else {
+          body = value;
+        }
+        break;
+      }
+    }
+  }
+  // `body` is last, after the optional keys.
+  return {
+    function: {
+      definition: { arguments: arguments_, language, returns, ...definition, body },
+      identity,
+      name: identity.name,
+      signature,
+    },
+    problems,
+  };
+};
+
+// From the model back to the AST.
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+const definitionKeys: readonly string[] = [
+  "arguments",
+  "body",
+  "configuration",
+  "cost",
+  "language",
+  "parallel",
+  "returns",
+  "rows",
+  "security",
+  "strict",
+  "volatility",
+];
+
+/** The type-name AST of a model type value. */
+const typeSyntax = (value: unknown): FunctionType | undefined => {
+  if (
+    isRecord(value) &&
+    typeof value["name"] === "string" &&
+    specialTypes.includes(value["name"])
+  ) {
+    return Object.keys(value).length === 1 ? ({ name: value["name"] } as FunctionType) : undefined;
+  }
+  const type = fromDataType(value);
+  return Result.isSuccess(type) ? type.success : undefined;
+};
+
+/**
+ * The `CREATE FUNCTION` of a function model, in pg_dump's clause order with a qualified name. A
+ * catalog, an undeclared namespace or a definition the subset cannot write fail with
+ * `EncodeError`.
+ */
+export const functionSyntax = (
+  fn: DatabaseFunction,
+  declared: ReadonlySet<string>,
+): Effect.Effect<CreateFunction, EncodeError> =>
+  Effect.gen(function* () {
+    const identity: unknown = fn.identity;
+    if (
+      !isRecord(identity) ||
+      identity["catalog"] !== undefined ||
+      typeof identity["schema"] !== "string" ||
+      identity["name"] !== fn.name ||
+      typeof fn.name !== "string"
+    ) {
+      return yield* refuse(
+        "Database model contains a function identity unsupported by PostgreSQL: no catalog, a schema and a name equal to the function name",
+      );
+    }
+    const label = `${identity["schema"]}.${fn.name}`;
+    if (!declared.has(identity["schema"])) {
+      return yield* refuse(`Function ${label} is in an undeclared namespace ${identity["schema"]}`);
+    }
+    const definition: unknown = fn.definition;
+    if (!isRecord(definition)) {
+      return yield* refuse(`Function ${label} has a malformed definition`);
+    }
+    const unknown = Object.keys(definition).filter((key) => !definitionKeys.includes(key));
+    if (unknown.length) {
+      return yield* refuse(
+        `Function ${label} has definition properties unsupported by PostgreSQL: ${unknown.join(", ")}`,
+      );
+    }
+    const language = definition["language"];
+    if (language !== "sql" && language !== "plpgsql") {
+      return yield* refuse(`Function ${label} has an unsupported language`);
+    }
+    if (typeof definition["body"] !== "string") {
+      return yield* refuse(`Function ${label} has a non-text body`);
+    }
+    const body: string = definition["body"];
+    const rawArguments = definition["arguments"];
+    if (!Array.isArray(rawArguments)) {
+      return yield* refuse(`Function ${label} has malformed arguments`);
+    }
+    const args: FunctionArgument[] = [];
+    for (const raw of rawArguments as unknown[]) {
+      if (
+        !isRecord(raw) ||
+        Object.keys(raw).some((key) => !["default", "mode", "name", "type"].includes(key)) ||
+        (raw["mode"] !== undefined && raw["mode"] !== "out" && raw["mode"] !== "inout") ||
+        (raw["name"] !== undefined && typeof raw["name"] !== "string")
+      ) {
+        return yield* refuse(`Function ${label} has a malformed argument`);
+      }
+      const type = typeSyntax(raw["type"]);
+      if (type === undefined || specialTypes.includes(type.name)) {
+        return yield* refuse(`Function ${label} has an argument with an unsupported type`);
+      }
+      args.push({
+        ...(raw["default"] === undefined
+          ? {}
+          : {
+              default: { expression: raw["default"] as Expression, operator: "DEFAULT" as const },
+            }),
+        ...(raw["mode"] === undefined
+          ? {}
+          : { mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const) }),
+        ...(raw["name"] === undefined ? {} : { name: raw["name"] as string }),
+        type: type as TypeName,
+      });
+    }
+    const rawReturns = definition["returns"];
+    let returns: FunctionResult;
+    if (isRecord(rawReturns) && Array.isArray(rawReturns["table"])) {
+      const columns: { name: string; type: TypeName }[] = [];
+      for (const column of rawReturns["table"] as unknown[]) {
+        const type = isRecord(column) ? typeSyntax(column["type"]) : undefined;
+        if (
+          !isRecord(column) ||
+          typeof column["name"] !== "string" ||
+          type === undefined ||
+          specialTypes.includes(type.name)
+        ) {
+          return yield* refuse(`Function ${label} has a malformed result column`);
+        }
+        columns.push({ name: column["name"], type: type as TypeName });
+      }
+      returns = { columns, kind: "table" };
+    } else if (isRecord(rawReturns)) {
+      const type = typeSyntax(rawReturns["type"]);
+      if (
+        type === undefined ||
+        (rawReturns["setOf"] !== undefined && rawReturns["setOf"] !== true)
+      ) {
+        return yield* refuse(`Function ${label} has a malformed result`);
+      }
+      returns = { kind: rawReturns["setOf"] === true ? "setof" : "type", type };
+    } else {
+      return yield* refuse(`Function ${label} has no result`);
+    }
+    const options: FunctionOption[] = [{ _tag: "Language", name: language, quoted: false }];
+    const volatility = definition["volatility"];
+    if (volatility !== undefined) {
+      if (volatility !== "immutable" && volatility !== "stable") {
+        return yield* refuse(`Function ${label} has an unsupported volatility`);
+      }
+      options.push({ _tag: "Volatility", value: volatility === "stable" ? "STABLE" : "IMMUTABLE" });
+    }
+    const parallel = definition["parallel"];
+    if (parallel !== undefined) {
+      if (parallel !== "safe" && parallel !== "restricted") {
+        return yield* refuse(`Function ${label} has an unsupported parallel safety`);
+      }
+      options.push({ _tag: "Parallel", value: parallel === "safe" ? "SAFE" : "RESTRICTED" });
+    }
+    if (definition["strict"] !== undefined) {
+      if (definition["strict"] !== true) {
+        return yield* refuse(`Function ${label} has a strict value other than true`);
+      }
+      options.push({ _tag: "Strictness", value: "STRICT" });
+    }
+    if (definition["security"] !== undefined) {
+      if (definition["security"] !== "definer") {
+        return yield* refuse(`Function ${label} has an unsupported security value`);
+      }
+      options.push({ _tag: "Security", external: false, value: "DEFINER" });
+    }
+    for (const [key, tag] of [
+      ["cost", "Cost"],
+      ["rows", "Rows"],
+    ] as const) {
+      const value = definition[key];
+      if (value !== undefined) {
+        if (typeof value !== "string" || canonicalDecimal(value) !== value) {
+          return yield* refuse(`Function ${label} has a ${key} that is not a canonical decimal`);
+        }
+        options.push({ _tag: tag, value });
+      }
+    }
+    const configuration = definition["configuration"];
+    if (configuration !== undefined) {
+      const path = isRecord(configuration) ? configuration["search_path"] : undefined;
+      if (
+        !isRecord(configuration) ||
+        Object.keys(configuration).length !== 1 ||
+        !Array.isArray(path) ||
+        path.length === 0 ||
+        !path.every((item) => typeof item === "string")
+      ) {
+        return yield* refuse(`Function ${label} has an unsupported configuration`);
+      }
+      options.push({
+        _tag: "SetSearchPath",
+        operator: "TO",
+        values: (path as string[]).map((value) => ({
+          kind: value === "" ? ("string" as const) : ("identifier" as const),
+          value,
+        })),
+      });
+    }
+    options.push({
+      _tag: "As",
+      body: { quoting: "dollar", tag: dollarTagFor(body), text: body },
+    });
+    return {
+      _tag: "CreateFunction",
+      arguments: args,
+      name: fn.name,
+      options,
+      orReplace: false,
+      returns,
+      schema: identity["schema"],
+    };
+  });
+
+/** The key of the functions an expression calls, in `schema.name` form, in document order. */
+const calledNames = (node: unknown): readonly string[] => {
+  const found: string[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (isRecord(value)) {
+      if (value["_tag"] === "FunctionCall" && typeof value["name"] === "string") {
+        found.push(
+          JSON.stringify([
+            typeof value["schema"] === "string" ? value["schema"] : defaultNamespace,
+            value["name"],
+          ]),
+        );
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(node);
+  return found;
+};
+
+/**
+ * The functions in declaration order, each after the functions its argument defaults call (any
+ * overload of the called name), or `undefined` when those calls are circular.
+ */
+export const orderFunctions = (
+  functions: readonly DatabaseFunction[],
+): readonly DatabaseFunction[] | undefined => {
+  const byName = new Map<string, DatabaseFunction[]>();
+  for (const fn of functions) {
+    const name = JSON.stringify([fn.identity.schema ?? null, fn.name]);
+    byName.set(name, [...(byName.get(name) ?? []), fn]);
+  }
+  const state = new Map<DatabaseFunction, "done" | "visiting">();
+  const ordered: DatabaseFunction[] = [];
+  let circular = false;
+  const visit = (fn: DatabaseFunction): void => {
+    if (state.get(fn) === "done") {
+      return;
+    }
+    if (state.get(fn) === "visiting") {
+      circular = true;
+      return;
+    }
+    state.set(fn, "visiting");
+    const args = fn.definition["arguments"];
+    const defaults = Array.isArray(args)
+      ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
+      : [];
+    for (const name of new Set(calledNames(defaults))) {
+      for (const callee of byName.get(name) ?? []) {
+        if (functionKey(callee) !== functionKey(fn)) {
+          visit(callee);
+        }
+      }
+    }
+    state.set(fn, "done");
+    ordered.push(fn);
+  };
+  functions.forEach(visit);
+  return circular ? undefined : ordered;
+};

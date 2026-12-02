@@ -4,7 +4,14 @@ export interface SourceSpan {
   readonly start: number;
 }
 
-export type SchemaSymbolKind = "column" | "index" | "namespace" | "table" | "trigger" | "view";
+export type SchemaSymbolKind =
+  | "column"
+  | "function"
+  | "index"
+  | "namespace"
+  | "table"
+  | "trigger"
+  | "view";
 
 export interface SchemaSymbol {
   readonly children: readonly SchemaSymbol[];

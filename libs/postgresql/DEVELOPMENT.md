@@ -294,8 +294,35 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types, row and user types,
       `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
       `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
-      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` reports `UnsupportedFunction` (and
-      `NameTooLong`) until PGA-06-4. Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
+      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
+- [x] 14. Function model (PGA-06-4, ADR 0023 Decisions 1, 3 and 4): `src/model/functions.ts` maps each
+      `CreateFunction` to a `DatabaseFunction` in `toDatabaseSchema` and back in `fromDatabaseSchema`.
+      Identity is `public` or the written schema; `signature` lists the `IN` and `INOUT` argument types.
+      A type is `{ name, dimensions?: 1 }`: modifiers and array sizes are dropped, because PostgreSQL
+      discards them in function signatures and results (native test "PostgreSQL discards argument and result type modifiers",
+      so the hypothesis of Decision 1 holds); `float(p)` maps as for columns. `definition` keys: `arguments` (always,
+      `[]` when empty; `{ type, mode?: "out" | "inout", name?, default? }`, `default` the expression as a column default),
+      `language`, `returns` (always; `{ type, setOf? }` or `{ table: [{ name, type }] }`; with `OUT` arguments one gives its type,
+      several give `record`, and an explicit result that differs is `InvalidFunctionResult`), `body`, and,
+      only off PostgreSQL's defaults, `volatility`, `strict`, `security`, `parallel`, `cost` and `rows` (canonical
+      decimal strings via `canonicalDecimal`: `100.0` and `1e2` are `100`; `COST`/`ROWS` 0 is `InvalidFunctionOptions`),
+      `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
+      The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
+      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
+      `OR REPLACE` whose model equals the first), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
+      `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
+      `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
+      `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
+      sequences and before tables, each function after the functions its argument defaults call (any overload of the
+      called name; a cycle is refused). `dollarTagFor(body)` picks the tag: the first of `$$`, `$function$`,
+      `$function1$`, … whose first occurrence in `body + tag` is at its end; PGA-06-6 lowering reuses it. The model is
+      checked by reparsing, with functions compared as a set. The language service outlines functions
+      (kind `function`, new in `@uncutsql/core`'s `SchemaSymbolKind` and mapped to `SymbolKind.Function` in the VS Code
+      extension). `canonicalDatabaseSchema` keeps functions sorted by key. Migrations still refuse functions (`UnsupportedFunction`
+      in lowering) until PGA-06-6, and the shared schema corpus (`conformance/corpus.ts`) and the native migration tests leave
+      out fixtures that declare one. Tests: `tests/functions.test.ts`, `valid/functions*.sql`, native `functions` in the catalog snapshot.
+      `toDatabaseSchema` no longer reports `UnsupportedFunction`; a function in an undeclared schema is `UndeclaredNamespace`.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -309,7 +336,7 @@ is synchronous and total:
 
 - a parse failure gives one diagnostic, one character wide, at the failure offset;
 - the Outline lists `CREATE SCHEMA` (namespace), `CREATE TABLE` (table, one column per column
-  definition), `CREATE INDEX` (index) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
+  definition), `CREATE INDEX` (index), `CREATE FUNCTION` (function, without children) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line

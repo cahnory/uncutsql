@@ -573,7 +573,7 @@ test("the schema corpus is every valid fixture without a sequence or serial colu
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
     valid
-      .filter((file) => !/CREATE SEQUENCE|serial/i.test(source(file)))
+      .filter((file) => !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)))
       .map((file) => `tests/fixtures/schema/${file}`),
   );
 });

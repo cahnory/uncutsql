@@ -104,16 +104,31 @@ To apply those migrations, also install
   refuse it. `USING`, `WITH (…)` storage parameters, `TABLESPACE` and indexes on a materialized
   view are not supported yet; a live database with such an index is refused by name.
 
+**Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
+arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
+`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `PARALLEL`, `COST`, `ROWS` and
+`SET search_path`. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
+identified by its schema, name and input argument types, so overloads coexist. The body is opaque
+text: it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it
+does not know which tables or functions a body uses. Each function is declared once, with a
+signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
+first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
+built-in types below, `void` and `trigger` (`plpgsql` only); PostgreSQL ignores modifiers
+there (`varchar(10)` is `character varying`). Migrations and checks of a live database do not handle
+functions yet: planning a migration for a schema with functions fails naming each function.
+
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
 usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
 
 **Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
-functions,
 triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
+`EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
+`VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,
+`CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
+other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes from
 extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
 parameters on indexes, and expression forms

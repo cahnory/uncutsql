@@ -25,6 +25,7 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateFunction: "function",
   CreateIndex: "index",
   CreateSchema: "namespace",
   CreateTable: "table",
@@ -208,7 +209,7 @@ const analyze = (source: string): SchemaAnalysis => {
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
     const nameNode =
-      outer.kind === "CreateTable" || outer.kind === "CreateView"
+      outer.kind === "CreateTable" || outer.kind === "CreateView" || outer.kind === "CreateFunction"
         ? qualified(target!).name
         : identifiers(node)[0]!;
     const written = target === undefined ? undefined : qualified(target).schema;

@@ -77,10 +77,7 @@ test("records model failures by diagnostic code on the statements that parsed", 
   assert.equal(analysis.accepted, false);
   assert.deepEqual(
     analysis.rejections.map(({ category, form, stage }) => [category, form, stage]),
-    [
-      ["schema", "model: UnsupportedFunction", "model"],
-      ["schema", "model: RelationNameCollision", "model"],
-    ],
+    [["schema", "model: RelationNameCollision", "model"]],
   );
   assert.deepEqual(modelForms({ _tag: "SomeError" }), ["model: SomeError"]);
   assert.deepEqual(modelForms(new Error("boom")), ["model: defect"]);

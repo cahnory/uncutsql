@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  functionKey,
   functionLabel,
   SchemaDiffError,
   schemaValueEqual,
@@ -11,6 +12,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
@@ -44,6 +46,7 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -375,7 +378,8 @@ export const toDatabaseSchema = (
       }
       sequences.set(key, { ...sequence, owner });
     };
-    // ADR 0023: a function declaration is refused by name until PGA-06-4 maps it.
+    // Functions do not share the relation namespace: a table and a function can have one name.
+    const functions = new Map<string, DatabaseFunction>();
     const createFunction = (statement: CreateFunction) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const label = `${identity.schema}.${identity.name}`;
@@ -392,11 +396,32 @@ export const toDatabaseSchema = (
           );
         }
       }
-      report(
-        identity,
-        "UnsupportedFunction",
-        `Function ${label} cannot be read: the PostgreSQL model has no functions yet`,
-      );
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares`,
+        );
+      }
+      const { function: fn, problems } = functionModel(statement);
+      for (const problem of problems) {
+        report(identity, problem.code, `Function ${label}: ${problem.message}`);
+      }
+      const key = functionKey(fn);
+      const existing = functions.get(key);
+      if (existing === undefined) {
+        functions.set(key, fn);
+      } else if (
+        !statement.orReplace ||
+        !schemaValueEqual(existing as unknown as SchemaValue, fn as unknown as SchemaValue)
+      ) {
+        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
+        report(
+          identity,
+          "DuplicateFunction",
+          `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+        );
+      }
     };
     const createSequence = (statement: CreateSequence) => {
       const identity = relationIdentity(statement.schema, statement.name);
@@ -792,6 +817,7 @@ export const toDatabaseSchema = (
         return items === undefined ? table : { ...table, indexes: items };
       }),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
+      ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
@@ -808,6 +834,12 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number => {
   const a = tableKey(left.identity);
   const b = tableKey(right.identity);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number => {
+  const a = functionKey(left);
+  const b = functionKey(right);
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
@@ -849,6 +881,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
       [...(restored.sequences ?? [])].sort(bySequence) as unknown as SchemaValue,
     ) &&
+    // Functions are written after the functions their argument defaults call.
+    schemaValueEqual(
+      [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+      [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
@@ -861,7 +898,7 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then every table with a qualified name, each
+ * for every namespace that is not predefined, then the sequences and the functions, then every table with a qualified name, each
  * followed by its indexes, then every view with a qualified name. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
  * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
@@ -878,15 +915,13 @@ export const fromDatabaseSchema = (
     if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
       return yield* refuse("Database model contains malformed sequences");
     }
-    // ADR 0023: functions are refused by name until the model writes them.
-    if (model.functions?.length) {
+    if (model.functions !== undefined && !Array.isArray(model.functions)) {
+      return yield* refuse("Database model contains malformed functions");
+    }
+    const orderedFunctions = orderFunctions(model.functions ?? []);
+    if (orderedFunctions === undefined) {
       return yield* refuse(
-        model.functions
-          .map(
-            (item) =>
-              `Function ${functionLabel(item)} cannot be written: the PostgreSQL model has no functions yet`,
-          )
-          .join("; "),
+        "Database model contains functions whose argument defaults call each other in a cycle",
       );
     }
     if (model.triggers?.length) {
@@ -910,6 +945,7 @@ export const fromDatabaseSchema = (
         (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
         (item) => sequenceSyntax(item, declared),
       )),
+      ...(yield* Effect.forEach(orderedFunctions, (item) => functionSyntax(item, declared))),
       ...(yield* Effect.forEach(model.tables, (table) =>
         tableStatements(table, declared, serials),
       )).flat(),

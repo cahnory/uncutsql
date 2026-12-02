@@ -54,6 +54,8 @@ const source = (file: string): string => readFileSync(new URL(file, fixtures), "
 const schemaDocument = document(schema, trivia);
 const format = (text: string): string =>
   Effect.runSync(schemaDocument.encode(Effect.runSync(schemaDocument.decode(text))));
+const convertModel = (text: string) =>
+  Effect.runSync(toDatabaseSchema(Effect.runSync(schemaDocument.decode(text))));
 
 // ---------------------------------------------------------------------------
 // 1. Version: always the first test.
@@ -303,6 +305,157 @@ native("catalog snapshots compare sequences and their owners", async () => {
     assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
   }
 });
+
+native("catalog snapshots compare functions, their attributes and bodies", async () => {
+  const base = `CREATE FUNCTION f(a integer DEFAULT 1, OUT b text) STABLE STRICT SECURITY DEFINER PARALLEL SAFE COST 7 SET search_path = a, b LANGUAGE sql AS 'SELECT ''x'''`;
+  const reference = await snapshot(base);
+  assert.equal(reference.functions.length, 1);
+  for (const [from, to] of [
+    ["a integer", "a bigint"],
+    ["a integer", "x integer"],
+    ["DEFAULT 1", "DEFAULT 2"],
+    ["OUT b text", "OUT b varchar"],
+    ["STABLE", "IMMUTABLE"],
+    [" STRICT", ""],
+    ["SECURITY DEFINER", "SECURITY INVOKER"],
+    ["PARALLEL SAFE", "PARALLEL RESTRICTED"],
+    ["COST 7", "COST 8"],
+    ["a, b", "a, c"],
+    ["LANGUAGE sql AS 'SELECT ''x'''", "LANGUAGE sql AS 'SELECT ''x'' '"],
+    ["f(", "g("],
+  ] as const) {
+    assert.notDeepEqual(await snapshot(base.replace(from, to)), reference, `${from} → ${to}`);
+  }
+});
+
+// ADR 0023 Decision 1 (P2): PostgreSQL discards the modifiers and sizes of argument and result
+// types, so `varchar(10)` and `varchar` are the same overload and the model keeps no modifiers.
+native("PostgreSQL discards argument and result type modifiers", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(
+      `CREATE FUNCTION f(a varchar(10), b numeric(8, 2), c integer[3][], d char(4), e timestamp(3)) RETURNS varchar(5) LANGUAGE sql AS 'SELECT NULL'`,
+    );
+    const row = (
+      await client.query<{ arguments: string; result: string }>(
+        `SELECT pg_get_function_identity_arguments(oid) AS arguments, pg_get_function_result(oid) AS result FROM pg_proc WHERE proname = 'f'`,
+      )
+    ).rows[0]!;
+    assert.equal(
+      row.arguments,
+      "a character varying, b numeric, c integer[], d character, e timestamp without time zone",
+    );
+    assert.equal(row.result, "character varying");
+    // The same signature collides, and DROP resolves it without modifiers.
+    await assert.rejects(
+      client.query(
+        `CREATE FUNCTION f(a varchar, b numeric, c integer[], d bpchar, e timestamp) RETURNS text LANGUAGE sql AS 'SELECT NULL'`,
+      ),
+      pg.DatabaseError,
+    );
+    await client.query("DROP FUNCTION f(varchar, numeric, integer[], char, timestamp)");
+  });
+  const model = convertModel(
+    "CREATE FUNCTION f(a varchar(10), b numeric(8, 2), c integer[3][], d char(4), e timestamp(3)) RETURNS varchar(5) LANGUAGE sql AS 'SELECT NULL'",
+  );
+  assert.deepEqual(model.functions![0]!.signature, [
+    { name: "character varying" },
+    { name: "numeric" },
+    { dimensions: 1, name: "integer" },
+    { name: "character" },
+    { name: "timestamp without time zone" },
+  ]);
+});
+
+// ADR 0023 Decision 3 (P4): the search_path of a function is stored as the model normalizes it.
+native("a function's search_path is stored as the model normalizes it", async () => {
+  const cases = [
+    "app, public",
+    "'app', 'public'",
+    "APP, Public",
+    `"App", 'x y', "$user"`,
+    "''",
+    `'Mixed', "quoted""name"`,
+  ];
+  for (const path of cases) {
+    const text = `CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path TO ${path} AS 'SELECT 1'`;
+    const model = convertModel(text);
+    const stored = await server.withDatabase(async (client) => {
+      await client.query(text);
+      return (
+        await client.query<{ names: string[] }>(
+          `SELECT ARRAY(SELECT * FROM unnest(string_to_array(regexp_replace(c, '^search_path=', ''), ', '))) AS names FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
+        )
+      ).rows[0]!.names;
+    });
+    const written = (model.functions![0]!.definition["configuration"] as { search_path: string[] })
+      .search_path;
+    // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
+    const quoted = written.map((name) =>
+      /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
+    );
+    assert.deepEqual(stored, quoted, path);
+  }
+});
+
+// ADR 0023 Decisions 1 and 4: the signature, the derived result and the body of the model are
+// what PostgreSQL stores for the valid fixtures that declare functions.
+for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(source(name)))) {
+  native(`${file}: the functions of the model match pg_proc`, async () => {
+    const model = convertModel(source(file));
+    assert.ok(model.functions!.length > 0);
+    const rows = await server.withDatabase(async (client) => {
+      await client.query(source(file));
+      return (
+        await client.query<{
+          body: string;
+          name: string;
+          result: string;
+          schema: string;
+          types: string[];
+        }>(
+          `SELECT n.nspname AS schema, p.proname AS name, p.prosrc AS body,
+            format_type(p.prorettype, NULL) AS result,
+            ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS u(t, o) ORDER BY o) AS types
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`,
+        )
+      ).rows;
+    });
+    const typeText = (type: unknown) => {
+      const { dimensions, name } = type as { dimensions?: number; name: string };
+      return dimensions === undefined ? name : `${name}[]`;
+    };
+    const declared = model.functions!.map((fn) => {
+      const returns = fn.definition["returns"] as {
+        table?: { type: unknown }[];
+        type?: unknown;
+      };
+      return {
+        body: fn.definition["body"],
+        name: fn.name,
+        result:
+          returns.table === undefined
+            ? typeText(returns.type)
+            : returns.table.length === 1
+              ? typeText(returns.table[0]!.type)
+              : "record",
+        schema: fn.identity.schema,
+        types: (fn.signature as unknown[]).map(typeText),
+      };
+    });
+    const order = (items: readonly { name: string; schema?: string; types: string[] }[]) =>
+      items.toSorted((left, right) =>
+        JSON.stringify([left.schema, left.name, left.types]) <
+        JSON.stringify([right.schema, right.name, right.types])
+          ? -1
+          : 1,
+      );
+    assert.deepEqual(
+      order(rows.map((row) => ({ ...row }))),
+      order(declared as { name: string; schema: string; types: string[] }[]),
+    );
+  });
+}
 
 // ADR 0022 Decision 3 (P1a, P1b, P1e, P10): the model of a serial column has the sequence name,
 // NOT NULL and default PostgreSQL gives it, and equals the explicit owned-sequence form.
@@ -793,8 +946,11 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
+// Until PGA-06-6 lowers functions, the migration corpus leaves out the fixtures that declare one.
 migrationTests(
   native,
   server,
-  valid.map((file) => ({ file, text: source(file) })),
+  valid
+    .map((file) => ({ file, text: source(file) }))
+    .filter(({ text }) => !/CREATE (OR REPLACE )?FUNCTION/i.test(text)),
 );

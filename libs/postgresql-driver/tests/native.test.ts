@@ -113,7 +113,12 @@ native("a url() target connects, passes the version check and sets up a transact
 
 const fixtures = new URL("../../postgresql/tests/fixtures/schema/valid/", import.meta.url);
 const source = (file: string): string => readFileSync(new URL(file, fixtures), "utf8");
-const valid = globSync("*.sql", { cwd: fixtures }).toSorted();
+// Until PGA-06-7 introspects functions, the live fixtures leave out those that declare one.
+const valid = globSync("*.sql", { cwd: fixtures })
+  .toSorted()
+  .filter(
+    (file) => !/CREATE (OR REPLACE )?FUNCTION/i.test(readFileSync(new URL(file, fixtures), "utf8")),
+  );
 
 const declared = (text: string) =>
   Effect.runSync(

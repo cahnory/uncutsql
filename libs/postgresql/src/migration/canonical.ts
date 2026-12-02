@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -16,6 +16,7 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
@@ -703,8 +704,16 @@ export const canonicalDatabaseSchema = (
         } satisfies DatabaseSequence;
       }),
     )).toSorted((left, right) => byIdentity(left.identity, right.identity));
+    if (model.functions !== undefined && !Array.isArray(model.functions)) {
+      return yield* refuse("Database model contains malformed functions");
+    }
+    yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
+    const functions = (model.functions ?? []).toSorted((left, right) =>
+      byCodePoint(functionKey(left), functionKey(right)),
+    );
     return {
       namespaces,
+      ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,
       ...(views.length ? { views } : {}),

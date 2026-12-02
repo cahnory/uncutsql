@@ -459,3 +459,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Model: `toDatabaseSchema` reports `UnsupportedFunction` until PGA-06-4. Fixtures: `rejected/out-of-scope/function-*.sql` and `dollar-quote-outside-function.sql`.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-06-4 — Functions model
+
+- Model: `toDatabaseSchema` and `fromDatabaseSchema` map `CREATE [OR REPLACE] FUNCTION` to `DatabaseFunction` ([ADR 0023](adr/0023-postgresql-functions.md) Decisions 1, 3 and 4), with defaults omitted, derived results, normalized `search_path` and decoded bodies. Output follows pg_dump's clause order, with the first of `$$`, `$function$`, `$function1$`, … that the body cannot close early. The outline lists functions. Details in `libs/postgresql/DEVELOPMENT.md` item 14.
+- Type modifiers: native test on PostgreSQL 18.7 confirms the hypothesis of Decision 1. `varchar(10)`, `numeric(8, 2)`, `integer[3][]`, `char(4)` and `timestamp(3)` in arguments and results are stored as `character varying`, `numeric`, `integer[]`, `character` and `timestamp without time zone`. The same signature written with and without modifiers collides. The model keeps no modifiers and one array dimension.
+- Native: functions are in the catalog snapshot (signature, arguments with defaults, result, language, attributes, `proconfig`, `prosrc`). The two valid fixtures `functions.sql` and `functions-plpgsql.sql` pass the acceptance, formatting and JSON-restored model checks, and their signatures, results and bodies match `pg_proc`. They are left out of the native migration tests and of the shared schema corpus until PGA-06-6.
+- Not done here: call resolution in defaults (PGA-06-5) and lowering (PGA-06-6). Ordering by argument-default calls matches names without resolving them.
+
+Corpus acceptance stays 1 of 15 (6.7%), as before. `UnsupportedFunction` no longer blocks 5 schemas. The next blockers are `ALTER TABLE … ADD COLUMN` (5 schemas), `model: UndeclaredTable` (4), `DO`, `CREATE TYPE … AS ENUM`, `UPDATE` and `CREATE TRIGGER` (4 each). `model: DuplicateFunction` blocks 2 schemas: their `CREATE OR REPLACE` copies differ, which is a replacement history that belongs to migrations. See [the corpus report](postgresql-corpus-report.md).

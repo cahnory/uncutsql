@@ -35,6 +35,20 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
+  // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
+  functions: `
+    SELECT n.nspname AS schema, p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS signature,
+      pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
+      l.lanname AS language, p.provolatile AS volatility, p.proisstrict AS strict,
+      p.prosecdef AS definer, p.proparallel AS parallel, p.procost AS cost, p.prorows AS rows,
+      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_language l ON l.oid = p.prolang
+    WHERE p.prokind = 'f' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
       s.seqtypid::regtype::text AS type, s.seqstart AS start, s.seqincrement AS increment,
