@@ -164,6 +164,25 @@ PostgreSQL enum (managed or external), MySQL `enum` and DuckDB `ENUM` columns, t
 { "types": { "allowedValues": "kind" } }
 ```
 
+## Documentation comments
+
+When the semantic schema carries table and column comments, they become JSDoc comments, which editors show on hover:
+
+| Generator  | Table comment                         | Column comment               |
+| ---------- | ------------------------------------- | ---------------------------- |
+| Kysely     | the table interface and `DB` property | the interface property       |
+| Effect SQL | the model class and `tables` entry    | the field in the model class |
+
+No dialect fills them from SQL yet.
+
+Comment text is copied as written, except that line endings become `\n`, trailing spaces and surrounding blank lines are removed, and `*/` is written `*\/`. Nothing else is escaped, so editors interpret JSDoc tags: a comment with a line starting with `@deprecated` marks the property deprecated.
+
+To generate without comments, set this in the mapper's `options`:
+
+```json
+{ "comments": false }
+```
+
 ## Diagnostics and CI
 
 Views produce qualified warnings and are omitted from `DB`. Unknown write facts, conflicting brand identities, unsupported representations and unrepresentable table keys produce errors. Warnings appear on stderr in both generation and check mode.

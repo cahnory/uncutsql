@@ -2,6 +2,7 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
+import { addJsDocComment } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
@@ -310,13 +311,16 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     }
     const alias = allocate(table.propertyName);
     const fields = columns.map((column) =>
-      entry(
-        column.propertyName,
-        call(id("sqlField"), [
-          field(column, "select"),
-          field(column, "insert"),
-          field(column, "update"),
-        ]),
+      addJsDocComment(
+        entry(
+          column.propertyName,
+          call(id("sqlField"), [
+            field(column, "select"),
+            field(column, "insert"),
+            field(column, "update"),
+          ]),
+        ),
+        column.comment,
       ),
     );
     // export class Alias extends Model.Class<Alias>("table")({ ...fields }) {}
@@ -328,20 +332,19 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
       ),
       [object(fields)],
     );
-    declarations.push([
-      factory.createClassDeclaration(
-        exported,
-        alias,
-        undefined,
-        [
-          factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
-            factory.createExpressionWithTypeArguments(base, undefined),
-          ]),
-        ],
-        [],
-      ),
-    ]);
-    entries.push(entry(table.propertyName, id(alias)));
+    const model = factory.createClassDeclaration(
+      exported,
+      alias,
+      undefined,
+      [
+        factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
+          factory.createExpressionWithTypeArguments(base, undefined),
+        ]),
+      ],
+      [],
+    );
+    declarations.push([addJsDocComment(model, table.comment)]);
+    entries.push(addJsDocComment(entry(table.propertyName, id(alias)), table.comment));
   }
   for (const name of definitions.keys()) {
     named(name, []);

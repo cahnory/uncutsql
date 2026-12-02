@@ -47,7 +47,9 @@ const write = <S extends Schema.Constraint>(omission: S) =>
     Schema.Struct({ allowed: Schema.Literal(false) }),
     Schema.Struct({ allowed: Schema.Literal(true), omission, value }),
   ]);
+const comment = Schema.optionalKey(Schema.NonEmptyString);
 const column = Schema.Struct({
+  comment,
   identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
   insert: write(Schema.Literals(["allowed", "required"])),
   propertyName: Schema.String,
@@ -57,6 +59,7 @@ const column = Schema.Struct({
 const relation = Schema.Union([
   Schema.Struct({
     columns: Schema.Array(column),
+    comment,
     identity: relationIdentitySchema,
     kind: Schema.Literal("table"),
     propertyName: Schema.String,

@@ -36,7 +36,8 @@ the compiler printer, which owns quoting, escaping and layout.
 generated-file header, exported table interfaces and an exported `DB` interface.
 It sorts mapped tables and columns by application property key, and skips
 unmapped relations. Diagnostics for skipped relations are available on the
-input schema. Duplicate keys produce qualified errors. A literal table name
+input schema. A table comment is the JSDoc of its interface and `DB` property,
+and a column comment that of its property. Duplicate keys produce qualified errors. A literal table name
 containing `.` or `as` also produces an error because Kysely parses those
 sequences as qualification or aliasing.
 

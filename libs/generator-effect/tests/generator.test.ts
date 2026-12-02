@@ -93,6 +93,38 @@ test("generated classes retain mapped SQL keys, named dependencies and distinct 
   assert.doesNotThrow(() => Schema.decodeUnknownSync(B)({ "dotted.key": null }));
 });
 
+test("writes table comments on the class and tables entry, column comments on fields", async (t) => {
+  const plain = table("accounts", { kind: "primitive", name: "string" });
+  const commented: TypeScriptTable = {
+    ...plain,
+    columns: [{ ...plain.columns[0]!, comment: "Billing */ plan\rPaid" }],
+    comment: "Registered accounts",
+  };
+  const content = Effect.runSync(generate(input(commented))).artifacts[0]!.content;
+  for (const text of [
+    "\n\n/** Registered accounts */\nexport class Accounts extends Model.Class<Accounts>",
+    '({\n    /**\n     * Billing *\\/ plan\n     * Paid\n     */\n    ["dotted.key"]: sqlField(',
+    'export const tables = {\n    /** Registered accounts */\n    ["accounts"]: Accounts\n} as const;',
+  ]) {
+    assert.ok(content.includes(text), `${text}\nnot found in\n${content}`);
+  }
+  assert.equal(
+    content.replaceAll(/ *\/\*\*(?:[^*]|\*(?!\/))*\*\/\n/g, ""),
+    Effect.runSync(generate(input(plain))).artifacts[0]!.content,
+  );
+  const cwd = mkdtempSync(join(tmpdir(), "effect-comments-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  symlinkSync(
+    fileURLToPath(new URL("../node_modules", import.meta.url)),
+    join(cwd, "node_modules"),
+    "dir",
+  );
+  const path = join(cwd, "models.mts");
+  writeFileSync(path, content);
+  const { tables } = await import(pathToFileURL(path).href);
+  assert.equal(Schema.is(tables.accounts)(new tables.accounts({ "dotted.key": "a" })), true);
+});
+
 test("opaque values and invalid named references produce explicit failures", () => {
   const opaque = table("sample", {
     kind: "external",

@@ -60,11 +60,13 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),
 ]);
 
+const comment = Schema.optionalKey(Schema.NonEmptyString);
 const writePolicy = {
   allowed: fact(Schema.Boolean),
   explicitNull: fact(Schema.Literals(["accepted", "generates-value", "rejected"])),
 };
 const column = Schema.Struct({
+  comment,
   computed: fact(
     Schema.NullOr(Schema.Struct({ storage: fact(Schema.Literals(["stored", "virtual"])) })),
   ),
@@ -102,6 +104,7 @@ const foreignKey = Schema.Struct({
   ]),
 });
 const relation = {
+  comment,
   identity: relationIdentitySchema,
   kind: Schema.Literals(["table", "view"]),
   name: Schema.String,

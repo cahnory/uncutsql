@@ -2,6 +2,7 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
+import { addJsDocComment } from "@uncutsql/typescript";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
 
 import { renderColumnTypes } from "./column-types.ts";
@@ -59,7 +60,12 @@ export const renderDatabaseModule = (schema: TypeScriptApplicationSchema): strin
           );
         }
       }
-      return { alias: allocateAlias(`${propertyName}Table`, reserved), columns, propertyName };
+      return {
+        alias: allocateAlias(`${propertyName}Table`, reserved),
+        columns,
+        comment: table.comment,
+        propertyName,
+      };
     });
 
   const rendered = renderColumnTypes(
@@ -76,22 +82,35 @@ export const renderDatabaseModule = (schema: TypeScriptApplicationSchema): strin
       undefined,
       fields,
     );
-  const field = (name: string, type: ts.TypeNode) =>
-    factory.createPropertySignature(undefined, factory.createStringLiteral(name), undefined, type);
+  const field = (name: string, type: ts.TypeNode, comment: string | undefined) =>
+    addJsDocComment(
+      factory.createPropertySignature(
+        undefined,
+        factory.createStringLiteral(name),
+        undefined,
+        type,
+      ),
+      comment,
+    );
   return printModule([
     rendered.imports,
     ...rendered.namedTypes.map((type) => [type]),
-    ...tables.map(({ alias, columns }) => [
-      declaration(
-        alias,
-        columns.map(({ propertyName }) => field(propertyName, expressions.next().value!)),
+    ...tables.map(({ alias, columns, comment }) => [
+      addJsDocComment(
+        declaration(
+          alias,
+          columns.map((column) =>
+            field(column.propertyName, expressions.next().value!, column.comment),
+          ),
+        ),
+        comment,
       ),
     ]),
     [
       declaration(
         "DB",
-        tables.map(({ alias, propertyName }) =>
-          field(propertyName, factory.createTypeReferenceNode(alias)),
+        tables.map(({ alias, comment, propertyName }) =>
+          field(propertyName, factory.createTypeReferenceNode(alias), comment),
         ),
       ),
     ],

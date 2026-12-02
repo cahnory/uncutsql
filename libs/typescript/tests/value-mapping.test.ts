@@ -551,6 +551,40 @@ const deepDomain: SemanticValueDomain = {
   kind: "list",
 };
 
+const commented = (comment: string, columnComment: string): SemanticDatabaseSchema => {
+  const [table, ...others] = schema(
+    column("id", { comment: columnComment }),
+    column("plain"),
+  ).relations;
+  return { relations: [{ ...table!, comment }, ...others] };
+};
+
+test("table and column comments are copied unless the profile drops them", () => {
+  const input = commented("Records", "Key\r\nof */ a record");
+  assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+  for (const options of [undefined, { comments: true }, { comments: false }]) {
+    const decoded = Effect.runSync(mapper.decodeOptions(options));
+    const { schema: mapped } = Effect.runSync(mapper.map(input, decoded));
+    const [table] = mapped.relations;
+    assert.ok(table?.status === "mapped");
+    const kept = options?.comments !== false;
+    assert.equal(table.comment, kept ? "Records" : undefined);
+    assert.equal("comment" in table, kept);
+    assert.deepEqual(
+      table.columns.map(({ comment }) => comment),
+      [kept ? "Key\r\nof */ a record" : undefined, undefined],
+    );
+    assert.equal("comment" in table.columns[1]!, false);
+  }
+});
+
+test("the mapper input decoder refuses an empty relation or column comment", () => {
+  for (const input of [commented("", "Key"), commented("Records", "")]) {
+    const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
+    assert.equal(error.code, "invalid-input");
+  }
+});
+
 test("the mapper input decoder accepts nested list, struct and map domains at depth", () => {
   const input = schema(column("value", { type: columnType(deepDomain, [deepDomain, text]) }));
   assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);

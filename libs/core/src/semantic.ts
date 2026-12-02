@@ -93,6 +93,8 @@ export interface SemanticInsertPolicy extends SemanticWritePolicy {
 }
 
 export interface SemanticColumn {
+  /** The column's comment: non-empty, as the database stores it. */
+  readonly comment?: string;
   /** A known null means there is no computed expression. */
   readonly computed: SemanticFact<{
     readonly storage: SemanticFact<"stored" | "virtual">;
@@ -138,6 +140,8 @@ export interface SemanticForeignKey {
 }
 
 interface SemanticRelationIdentity {
+  /** The relation's comment: non-empty, as the database stores it. */
+  readonly comment?: string;
   readonly identity: TableIdentity;
   readonly kind: "table" | "view";
   /** Original SQL relation name. */

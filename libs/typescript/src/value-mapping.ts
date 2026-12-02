@@ -254,6 +254,10 @@ const mapValue = (
   return second === undefined ? first : { kind: "union", members: [first, second, ...rest] };
 };
 
+/** The comment property of a mapped table or column, absent when there is nothing to carry. */
+const documentation = (comment: string | undefined, profile: ResolvedTypeScriptProfile) =>
+  comment === undefined || !profile.comments ? {} : { comment };
+
 const mapColumn = (
   column: SemanticColumn,
   tableName: string,
@@ -302,7 +306,14 @@ const mapColumn = (
   if (select === undefined || insert === undefined || update === undefined) {
     return undefined;
   }
-  return { identity, insert, propertyName: column.name, select, update };
+  return {
+    ...documentation(column.comment, profile),
+    identity,
+    insert,
+    propertyName: column.name,
+    select,
+    update,
+  };
 };
 
 const mapRelation = (
@@ -315,7 +326,14 @@ const mapRelation = (
     const columns = relation.columns.flatMap(
       (column) => mapColumn(column, name, profile, diagnostics) ?? [],
     );
-    return { columns, identity, kind, propertyName: name, status: "mapped" };
+    return {
+      columns,
+      ...documentation(relation.comment, profile),
+      identity,
+      kind,
+      propertyName: name,
+      status: "mapped",
+    };
   }
 
   const relationStatus = status === "resolved" ? "unsupported" : status;

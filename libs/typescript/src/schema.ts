@@ -74,6 +74,8 @@ export type TypeScriptInsert = TypeScriptWrite<"allowed" | "required">;
 export type TypeScriptUpdate = TypeScriptWrite<"allowed">;
 
 export interface TypeScriptColumn {
+  /** The column's comment, non-empty. Generators emit it as documentation. */
+  readonly comment?: string;
   readonly identity: ColumnIdentity;
   readonly insert: TypeScriptInsert;
   /** The application property key, preserving the original SQL column name in v1. */
@@ -84,6 +86,8 @@ export interface TypeScriptColumn {
 
 export interface TypeScriptTable {
   readonly columns: readonly TypeScriptColumn[];
+  /** The table's comment, non-empty. Generators emit it as documentation. */
+  readonly comment?: string;
   readonly identity: TableIdentity;
   readonly kind: "table";
   /** The application property key, preserving the original SQL table name in v1. */
