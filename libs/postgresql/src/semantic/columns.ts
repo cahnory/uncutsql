@@ -2,6 +2,7 @@ import { Result } from "effect";
 
 import type {
   Constraint,
+  DatabaseSchema,
   DatabaseTable,
   SemanticColumn,
   SemanticDiagnostic,
@@ -12,6 +13,9 @@ import type {
 
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { extensionByName } from "../model/extensions/catalog.ts";
+import { callName } from "../model/function-calls.ts";
+import { defaultNamespace } from "../model/identity.ts";
 import { resolveColumnType } from "./column-type.ts";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
@@ -29,6 +33,48 @@ export const nonNullDefaultFunctions: readonly string[] = Object.freeze([
   "transaction_timestamp",
   "gen_random_uuid",
 ]);
+
+/**
+ * The zero-argument extension functions whose call never returns NULL (ADR 0026 Decision 4), the
+ * `uuid-ossp` generators and constants and pgcrypto's `gen_random_uuid`. Closed, like the list
+ * above.
+ */
+export const nonNullExtensionDefaultFunctions: readonly string[] = Object.freeze([
+  "gen_random_uuid",
+  "uuid_generate_v1",
+  "uuid_generate_v1mc",
+  "uuid_generate_v4",
+  "uuid_nil",
+  "uuid_ns_dns",
+  "uuid_ns_oid",
+  "uuid_ns_url",
+  "uuid_ns_x500",
+]);
+
+const records = (value: unknown): readonly Readonly<Record<string, unknown>>[] =>
+  Array.isArray(value) ? (value as unknown[]).filter(isRecord) : [];
+
+/**
+ * The qualified calls that are usable defaults because a declared extension, managed or external,
+ * provides the function, by `callName(schema, name)`. A name that the model also declares as a
+ * function of that schema is left out.
+ */
+export const usableExtensionCalls = (model: DatabaseSchema): ReadonlySet<string> => {
+  const declared = new Set(
+    [...records(model.functions), ...records(model.externals?.functions)].map((fn) =>
+      callName(String(isRecord(fn["identity"]) && fn["identity"]["schema"]), String(fn["name"])),
+    ),
+  );
+  const calls = [...records(model.extensions), ...records(model.externals?.extensions)].flatMap(
+    (extension) =>
+      (extensionByName(String(extension["name"]))?.functions ?? [])
+        .filter(
+          (fn) => fn.arguments.length === 0 && nonNullExtensionDefaultFunctions.includes(fn.name),
+        )
+        .map((fn) => callName(String(extension["schema"] ?? defaultNamespace), fn.name)),
+  );
+  return new Set(calls.filter((call) => !declared.has(call)));
+};
 
 /** The SQL value functions that are usable defaults. The user and schema ones are not listed. */
 const nonNullValueFunctions: readonly string[] = [
@@ -140,6 +186,7 @@ const isUsable = (
   expression: Node,
   column: DataType | undefined,
   domain: SemanticValueDomain | undefined,
+  extensionCalls: ReadonlySet<string>,
 ): boolean => {
   // PostgreSQL converts a literal with the type's input function when it accepts CREATE TABLE,
   // but it applies type modifiers (lengths, precisions) at insert time. An explicit conversion to
@@ -206,11 +253,12 @@ const isUsable = (
       return nonNullValueFunctions.includes(expression["name"] as string);
     case "FunctionCall":
       return (
-        expression["schema"] === undefined &&
         expression["distinct"] === undefined &&
         Array.isArray(expression["arguments"]) &&
         expression["arguments"].length === 0 &&
-        nonNullDefaultFunctions.includes(expression["name"] as string)
+        (typeof expression["schema"] === "string"
+          ? extensionCalls.has(callName(expression["schema"], expression["name"] as string))
+          : nonNullDefaultFunctions.includes(expression["name"] as string))
       );
     default:
       return false;
@@ -226,6 +274,7 @@ const resolveDefault = (
   constraint: Constraint | undefined,
   column: DataType | undefined,
   domain: SemanticValueDomain | undefined,
+  extensionCalls: ReadonlySet<string>,
 ): DefaultResolution => {
   if (constraint === undefined) {
     return { kind: known("none"), usable: false };
@@ -242,7 +291,7 @@ const resolveDefault = (
   }
   return {
     kind: known("expression"),
-    usable: isUsable(expression, column, domain),
+    usable: isUsable(expression, column, domain, extensionCalls),
   };
 };
 
@@ -311,11 +360,13 @@ export interface TableColumnsResolution {
 
 /**
  * The column facts of a structural table (ADR 0005, Decision 2). The primary key comes from the
- * resolved keys and from the column and table `PrimaryKey` constraints.
+ * resolved keys and from the column and table `PrimaryKey` constraints. `extensionCalls` is
+ * `usableExtensionCalls` of the table's model.
  */
 export const resolveTableColumns = (
   table: DatabaseTable,
   keys: readonly SemanticKey[],
+  extensionCalls: ReadonlySet<string> = new Set(),
 ): TableColumnsResolution => {
   const primary = new Set<string>(keys.find(({ kind }) => kind === "primary")?.columns ?? []);
   for (const item of table.constraints ?? []) {
@@ -409,7 +460,7 @@ export const resolveTableColumns = (
       };
     }
 
-    const defaultValue = resolveDefault(defaultConstraint, dataType, domain);
+    const defaultValue = resolveDefault(defaultConstraint, dataType, domain, extensionCalls);
     return {
       ...base,
       ...ordinaryWrites(notNull, defaultValue),

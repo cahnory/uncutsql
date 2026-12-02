@@ -9,7 +9,7 @@ import type {
 } from "@uncutsql/core";
 
 import { defaultNamespace } from "../model/identity.ts";
-import { resolveTableColumns } from "./columns.ts";
+import { resolveTableColumns, usableExtensionCalls } from "./columns.ts";
 import { resolveTableKeys } from "./keys.ts";
 
 const quoted = (identity: TableIdentity) =>
@@ -25,11 +25,12 @@ export const resolveSemanticSchema = (
   Effect.sync(() => {
     const { diagnostics: keyDiagnostics, tables } = resolveTableKeys(schema);
     const diagnostics: SemanticDiagnostic[] = [...keyDiagnostics];
+    const extensionCalls = usableExtensionCalls(schema);
     const relations = (Array.isArray(schema.tables) ? schema.tables : []).map(
       (table, index): SemanticRelation => {
         // Key resolution returns one entry per structural table in the same order.
         const { foreignKeys, keys } = tables[index]!;
-        const resolution = resolveTableColumns(table, keys);
+        const resolution = resolveTableColumns(table, keys, extensionCalls);
         diagnostics.push(...resolution.diagnostics);
         if (table.identity.schema !== defaultNamespace) {
           const namespace = JSON.stringify(table.identity.schema);

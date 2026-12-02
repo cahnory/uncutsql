@@ -2,15 +2,23 @@ import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
 import { builtinFunctionNames } from "./builtin-functions.ts";
+import type { ExtensionFunction } from "./extensions/entry.ts";
+import {
+  acceptsExtensionCall,
+  extensionFunctionHint,
+  extensionOverloads,
+} from "./extensions/functions.ts";
+import type { ExtensionScope } from "./extensions/types.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
- * References from schema expressions to declared functions (ADR 0023 Decision 5). A call that
- * resolves to declared functions is qualified in the model, so `f(a)` and `public.f(a)` are one
- * value; a built-in call is left as written. External functions (ADR 0024) resolve like declared
- * ones: they are in unmanaged schemas, so only a qualified call reaches them, and without a
- * declared volatility they are volatile.
+ * References from schema expressions to declared functions (ADR 0023 Decision 5) and to the
+ * functions of declared extensions (ADR 0026 Decision 3). A call that resolves to either is
+ * qualified in the model, so `f(a)` and `public.f(a)` are one value; a built-in call is left as
+ * written, also when an extension overloads its name. External functions (ADR 0024) resolve like
+ * declared ones: they are in unmanaged schemas, so only a qualified call reaches them, and without
+ * a declared volatility they are volatile.
  */
 
 /** Where a call stands; it decides which checks apply. */
@@ -39,6 +47,8 @@ export interface CallScope {
   readonly declared: ReadonlyMap<string, number>;
   /** The functions declared before the statement being read. */
   readonly earlier: () => Iterable<DatabaseFunction>;
+  /** The extensions, whose catalog functions calls reach too (ADR 0026 Decision 3). */
+  readonly extensions: ExtensionScope;
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
@@ -117,23 +127,47 @@ const candidates = (
     (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
   );
 
+/** A function a call may resolve to, declared or provided by an extension. */
+interface Candidate {
+  readonly immutable: boolean;
+  readonly label: string;
+  readonly setReturning: boolean;
+  readonly trigger: boolean;
+}
+
+const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
+  immutable: isImmutable(fn),
+  label: label(fn),
+  setReturning: isSetReturning(fn),
+  trigger: isTrigger(fn),
+});
+
+const extensionCandidate =
+  (schema: string) =>
+  (fn: ExtensionFunction): Candidate => ({
+    immutable: fn.volatility === "immutable",
+    label: `${schema}.${fn.name}(${fn.arguments.join(", ")})`,
+    setReturning: fn.result.startsWith("SETOF ") || fn.result.startsWith("TABLE("),
+    trigger: fn.result === "trigger",
+  });
+
 /** The checks that the position of a call applies to each function it may resolve to. */
 const positionProblems = (
   call: string,
   position: CallPosition,
   place: string,
-  found: readonly DatabaseFunction[],
+  found: readonly Candidate[],
 ): readonly CallProblem[] => {
-  const names = (list: readonly DatabaseFunction[]) => list.map(label).join(", ");
+  const names = (list: readonly Candidate[]) => list.map((item) => item.label).join(", ");
   const problems: CallProblem[] = [];
-  const triggers = found.filter(isTrigger);
+  const triggers = found.filter((item) => item.trigger);
   if (triggers.length) {
     problems.push({
       code: "TriggerFunctionCall",
       message: `${call} in ${place} calls ${names(triggers)}, which returns trigger: only a trigger can call it`,
     });
   }
-  const sets = found.filter(isSetReturning);
+  const sets = found.filter((item) => item.setReturning);
   if (sets.length && position !== "view") {
     problems.push({
       code: "SetReturningFunctionCall",
@@ -150,7 +184,7 @@ const positionProblems = (
     position === "index expression" ||
     position === "index predicate"
   ) {
-    const volatile = found.filter((fn) => !isImmutable(fn));
+    const volatile = found.filter((item) => !item.immutable);
     if (volatile.length) {
       problems.push({
         code: "FunctionNotImmutable",
@@ -215,19 +249,30 @@ export const resolveCalls = <T>(
     }
     const schema = written ?? defaultNamespace;
     const earlier = [...scope.earlier()];
-    const found = candidates(earlier, schema, name, count);
+    const provided = extensionOverloads(schema, name, scope.extensions);
+    const found = [
+      ...candidates(earlier, schema, name, count).map(declaredCandidate),
+      ...provided.filter((fn) => acceptsExtensionCall(fn, count)).map(extensionCandidate(schema)),
+    ];
     if (found.length === 0) {
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
       const total = scope.declared.get(callName(schema, name)) ?? 0;
+      const overloads = [
+        ...same.map(label),
+        ...provided.map((fn) => extensionCandidate(schema)(fn).label),
+      ];
+      const hint = extensionFunctionHint(schema, name, scope.extensions);
       problems.push({
         code: "UndeclaredFunction",
         message: `Call to ${text} in ${place}: no earlier CREATE FUNCTION declares ${schema}.${name} with that arity${
-          same.length === 0 ? "" : `; declared overloads: ${same.map(label).join(", ")}`
+          overloads.length === 0 ? "" : `; declared overloads: ${overloads.join(", ")}`
         }${
           total > same.length
             ? `; ${schema}.${name} is also declared later, and a function must be declared before it is used`
             : ""
-        }${written === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}`,
+        }${written === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}${
+          hint === undefined ? "" : `; ${hint}`
+        }`,
       });
       return call;
     }

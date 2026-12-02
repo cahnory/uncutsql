@@ -63,6 +63,7 @@ import {
   requirementProblems,
 } from "./model/extensions/declarations.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
+import type { ExtensionScope } from "./model/extensions/types.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -345,9 +346,18 @@ export const toDatabaseSchema = (
     const externalExtensions: DatabaseExtension[] = [];
     const externalTables: DatabaseTable[] = [];
     const externalFunctions: DatabaseFunction[] = [];
+    // Extension types and functions resolve against the extensions declared before their statement
+    // (ADR 0026 Decision 3).
+    const declaredExtensions = extensionPositions(statements);
+    const extensionScope: ExtensionScope = {
+      declared: (name) => declaredExtensions.has(name),
+      earlier: (name) =>
+        [...extensions, ...externalExtensions].find((extension) => extension.name === name),
+    };
     const callScope: CallScope = {
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
+      extensions: extensionScope,
     };
     const calls = <T>(
       identity: TableIdentity,
@@ -1013,14 +1023,6 @@ export const toDatabaseSchema = (
         constraints: [...(table.constraints ?? []), model],
       });
     };
-    // Extension types resolve against the extensions declared before their statement (ADR 0026
-    // Decision 3); their names take the model form before the statement is read.
-    const declaredExtensions = extensionPositions(statements);
-    const typeScope = {
-      declared: (name: string) => declaredExtensions.has(name),
-      earlier: (name: string) =>
-        [...extensions, ...externalExtensions].find((extension) => extension.name === name),
-    };
     /** The object a statement's diagnostics are reported on. */
     const statementIdentity = (statement: Statement): TableIdentity => {
       switch (statement._tag) {
@@ -1040,7 +1042,8 @@ export const toDatabaseSchema = (
       }
     };
     for (const written of statements) {
-      const { problems, statement } = resolveExtensionTypes(written, typeScope);
+      // Extension type names take the model form before the statement is read.
+      const { problems, statement } = resolveExtensionTypes(written, extensionScope);
       for (const problem of problems) {
         report(statementIdentity(statement), "UndeclaredType", problem.message, problem.column);
       }

@@ -137,6 +137,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
   - PGA-05-1: closed per-extension catalog, qualification and `opaque` mapping decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-3--what-a-declared-extension-makes-available).
   - PGA-05-3: catalog of the 11 initial extensions, contrib entries checked natively (`vector` unverified); [record](../postgresql-adoption.md#pga-05-3--extension-catalog).
   - PGA-05-5: catalog types are accepted in every type position, resolved against declared extensions and mapped to `opaque`. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-5--extension-types).
+  - PGA-05-6: calls to the functions of declared extensions resolve, and `uuid_generate_v4()` defaults make a column optional on insert. Corpus acceptance stays at 6.7%. [record](../postgresql-adoption.md#pga-05-6--extension-functions).
 - [ ] Before applying, check that each extension is available on the server, and report a clear error if it is not.
   - PGA-05-1: availability, version, update path and privilege check decided in [ADR 0026](../adr/0026-postgresql-extensions.md#decision-7--apply-time-availability-check).
 - [ ] Never alter or drop objects owned by an extension.

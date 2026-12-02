@@ -694,3 +694,13 @@ The catalog's types are accepted in every type position, resolved against the de
 - Open: driver introspection still maps only built-in `format_type` names, so a live column of an extension type is not represented yet.
 
 Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.
+
+## PGA-05-6 — Extension functions
+
+Calls resolve against the catalog functions of declared extensions, as [ADR 0026](adr/0026-postgresql-extensions.md) Decision 3 (functions) decides. Details are in [PostgreSQL DEVELOPMENT](../libs/postgresql/DEVELOPMENT.md#extension-functions).
+
+- Usable defaults (Decision 4) are a closed list of zero-argument calls: the `uuid-ossp` generators and constants, and `gen_random_uuid`. Other extension calls keep conditional omission, because they are not proven non-null.
+- Native, PostgreSQL 18.7: the `valid-external/extension-functions.sql` fixture (`feedbin`'s `DEFAULT public.uuid_generate_v4()`, `uuid-ossp` and `pgcrypto` calls in defaults, a CHECK and an index) and `extension-functions-external.sql` (an external `uuid-ossp` in schema `extensions`) pass the native suite, with 1 test skipped (pgvector). Omitting such a default on a live insert is not probed.
+- Corpus ([report](postgresql-corpus-report.md)): `model: UndeclaredFunction` went from 2 schemas and 3 occurrences to 1 schema and 2 occurrences. `feedbin`'s `public.uuid_generate_v4()` resolves; the rest are `pagila`'s calls to the aggregate `public.group_concat`.
+
+Corpus acceptance stays 1 of 15 (6.7%): ddl 1 of 10, pg_dump 0 of 5.

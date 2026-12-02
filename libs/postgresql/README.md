@@ -23,7 +23,8 @@ To apply those migrations, also install
 - **`CREATE SCHEMA name`.** `public` always exists and must not be declared.
 - **`CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`** and
   **`DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`**. See
-  [Extensions](#extensions): they are declarations only so far, and migrations refuse them.
+  [Extensions](#extensions): their types and functions are usable, and migrations refuse them so
+  far.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
@@ -181,7 +182,7 @@ DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
 ```
 
 Schema files can declare extensions, and formatting keeps them as written. A declared extension
-makes its types usable (see below). **Functions, index access methods and operator classes of
+makes its types and functions usable (see below). **Index access methods and operator classes of
 extensions are not supported yet, and migrations refuse any schema with an extension**
 (`UnsupportedExtension`), managed or external.
 
@@ -233,6 +234,31 @@ CREATE TABLE documents (
 - Reading a live database does not support columns of extension types yet.
 - `tsvector`, other quoted or qualified type names, and the types of other extensions stay
   rejected.
+
+**Extension functions.** Defaults, `CHECK` constraints, generated columns, indexes, views and
+argument defaults can call the functions of the supported extensions.
+
+```sql
+CREATE EXTENSION "uuid-ossp";
+DECLARE EXTERNAL EXTENSION pgcrypto SCHEMA extensions;
+CREATE TABLE tokens (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  salt text NOT NULL DEFAULT extensions.gen_salt('bf')
+);
+```
+
+- The extension must be declared before the statement that calls it. An unqualified call needs
+  its extension in `public`. Otherwise qualify the call with the extension's schema.
+- A call that resolves to nothing is `UndeclaredFunction`, which names the extension to declare:
+  "uuid_generate_v4 is provided by extension uuid-ossp; declare it with CREATE EXTENSION
+  "uuid-ossp"". Arity is checked; argument types are not.
+- The rules for [declared functions](#what-you-can-write-in-a-schema) apply: for example, an index expression
+  cannot call `uuid_generate_v4()`, which is not `IMMUTABLE` (`FunctionNotImmutable`).
+- A built-in name stays built-in when an extension overloads it, such as `gen_random_uuid()` with
+  `pgcrypto` or `replace` with `citext`; it is not ambiguous.
+- For code generation, a `NOT NULL` column whose default is `uuid_generate_v1()`,
+  `uuid_generate_v1mc()`, `uuid_generate_v4()`, a `uuid-ossp` constant such as `uuid_nil()`, or
+  `gen_random_uuid()` can be omitted on insert. Other extension calls leave omission conditional.
 
 ### Objects that another tool owns
 

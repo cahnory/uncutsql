@@ -70,19 +70,19 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 3    | `CREATE TRIGGER`                              | 2       | 31          |
 | 4    | `schema-qualified names`                      | 2       | 15          |
 | 5    | `CREATE TABLE`                                | 2       | 3           |
-| 6    | `model: UndeclaredFunction`                   | 2       | 3           |
-| 7    | `INSERT`                                      | 2       | 2           |
-| 8    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 9    | `regconfig`                                   | 1       | 21          |
-| 10   | `operator class public.gin_trgm_ops`          | 1       | 17          |
-| 11   | `CREATE POLICY`                               | 1       | 12          |
-| 12   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 13   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 14   | `CREATE FUNCTION`                             | 1       | 6           |
-| 15   | `inet`                                        | 1       | 6           |
-| 16   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 17   | `CREATE DOMAIN`                               | 1       | 2           |
-| 18   | `CREATE INDEX`                                | 1       | 2           |
+| 6    | `INSERT`                                      | 2       | 2           |
+| 7    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 8    | `regconfig`                                   | 1       | 21          |
+| 9    | `operator class public.gin_trgm_ops`          | 1       | 17          |
+| 10   | `CREATE POLICY`                               | 1       | 12          |
+| 11   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 12   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 13   | `CREATE FUNCTION`                             | 1       | 6           |
+| 14   | `inet`                                        | 1       | 6           |
+| 15   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 16   | `CREATE DOMAIN`                               | 1       | 2           |
+| 17   | `CREATE INDEX`                                | 1       | 2           |
+| 18   | `model: UndeclaredFunction`                   | 1       | 2           |
 | 19   | `ALTER INDEX`                                 | 1       | 1           |
 | 20   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
 | 21   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
@@ -130,25 +130,25 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 24   | `ALTER TABLE … DROP CONSTRAINT`               | 2       | 6           |
 | 25   | `DROP TRIGGER`                                | 2       | 6           |
 | 26   | `model: DuplicateFunction`                    | 2       | 3           |
-| 27   | `model: UndeclaredFunction`                   | 2       | 3           |
-| 28   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
-| 29   | `ALTER TYPE`                                  | 2       | 2           |
-| 30   | `model: DuplicateConstraintName`              | 2       | 2           |
-| 31   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 32   | `regconfig`                                   | 1       | 21          |
-| 33   | `operator class public.gin_trgm_ops`          | 1       | 17          |
-| 34   | `ALTER TABLE … SET`                           | 1       | 14          |
-| 35   | `CREATE POLICY`                               | 1       | 12          |
-| 36   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 37   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 38   | `inet`                                        | 1       | 6           |
-| 39   | `ALTER SEQUENCE … AS`                         | 1       | 5           |
-| 40   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 41   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
-| 42   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
-| 43   | `CONCURRENTLY`                                | 1       | 2           |
-| 44   | `CREATE DOMAIN`                               | 1       | 2           |
-| 45   | `CREATE INDEX`                                | 1       | 2           |
+| 27   | `ALTER TABLE … ALTER COLUMN … DROP NOT NULL`  | 2       | 2           |
+| 28   | `ALTER TYPE`                                  | 2       | 2           |
+| 29   | `model: DuplicateConstraintName`              | 2       | 2           |
+| 30   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 31   | `regconfig`                                   | 1       | 21          |
+| 32   | `operator class public.gin_trgm_ops`          | 1       | 17          |
+| 33   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 34   | `CREATE POLICY`                               | 1       | 12          |
+| 35   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 36   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 37   | `inet`                                        | 1       | 6           |
+| 38   | `ALTER SEQUENCE … AS`                         | 1       | 5           |
+| 39   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 40   | `ALTER TABLE … ALTER COLUMN … DROP DEFAULT`   | 1       | 3           |
+| 41   | `ALTER TABLE … RENAME TO`                     | 1       | 3           |
+| 42   | `CONCURRENTLY`                                | 1       | 2           |
+| 43   | `CREATE DOMAIN`                               | 1       | 2           |
+| 44   | `CREATE INDEX`                                | 1       | 2           |
+| 45   | `model: UndeclaredFunction`                   | 1       | 2           |
 | 46   | `operator class gin_trgm_ops`                 | 1       | 2           |
 | 47   | `ALTER INDEX`                                 | 1       | 1           |
 | 48   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |

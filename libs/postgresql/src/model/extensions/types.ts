@@ -6,8 +6,8 @@ import { isBuiltinTypeName } from "../../codecs/type-name.ts";
 import { defaultNamespace } from "../identity.ts";
 import { extensionType } from "./catalog.ts";
 
-/** What a statement's types can resolve to. */
-export interface ExtensionTypeScope {
+/** The extensions a statement's types and calls can resolve to. */
+export interface ExtensionScope {
   /** Whether the document declares the extension anywhere, managed or external. */
   readonly declared: (extension: string) => boolean;
   /** The extension of that name declared before the statement, managed or external. */
@@ -40,7 +40,7 @@ export const extensionTypeText = (schema: string, name: string): string =>
  */
 export const extensionTypeProblem = (
   type: { readonly name: string; readonly schema?: string },
-  scope: ExtensionTypeScope,
+  scope: ExtensionScope,
 ): string | undefined => {
   if (isBuiltinTypeName(type) && type.schema === undefined) {
     return undefined;
@@ -79,7 +79,7 @@ const columnOf = (node: Record_): string | undefined =>
  */
 export const resolveExtensionTypes = <T>(
   statement: T,
-  scope: ExtensionTypeScope,
+  scope: ExtensionScope,
 ): {
   readonly problems: readonly ExtensionTypeProblem[];
   readonly statement: T;

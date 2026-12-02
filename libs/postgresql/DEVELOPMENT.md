@@ -503,13 +503,38 @@ ADR 0026 Decision 3 (types) and Decision 4, from PGA-05-5:
 - Semantics (`semantic/column-type.ts`): extension types and their arrays are `opaque`, with
   `postgresql.type.opaque` naming the qualified type (`public.citext`). The contract is unchanged.
 - Not yet: driver introspection maps built-in `format_type` names only. The default operator
-  classes of extension types (index terms) are PGA-05-6.
+  classes of extension types (index terms) are PGA-05-7.
 - Tests: `tests/type-name.test.ts` (codec, modifiers, `fromDataType`) and
   `tests/extension-types.test.ts` (positions, resolution, written form, canonical form, cast
   rules, semantics). Native fixtures: `valid-external/extension-types.sql` (public `citext`,
   `hstore`, `citext[]`, casts and a function) and `extension-types-external.sql` (external
   `citext` in `extensions`, with a setup). The native `pg_proc` check leaves out extension
   members. `public.vector(20)` is tested without a server.
+
+### Extension functions
+
+ADR 0026 Decision 3 (functions), from PGA-05-6:
+
+- Resolution (`model/function-calls.ts`, `model/extensions/functions.ts`): a call's candidates are
+  the declared or external functions of its schema and the catalog overloads of the extensions
+  declared earlier in that schema, filtered by arity (`defaults`, and `variadic` without an upper
+  bound). Volatility, `SETOF`/`TABLE` results and `trigger` results drive the position checks of
+  ADR 0023 Decision 5. A resolved call is qualified in the model, so `uuid_generate_v4()` and
+  `public.uuid_generate_v4()` are one value.
+- An unqualified built-in name never reaches an extension, and extensions do not count for
+  `AmbiguousFunctionCall`. `public.gen_random_uuid()` written qualified is pgcrypto's function.
+- An unresolved call that names a catalog function ends its `UndeclaredFunction` message with the
+  extension to declare, "declared later", or the schema to write.
+- `functionDependents` has no entry for extension functions: they are not model functions.
+- Usable defaults (`semantic/columns.ts`): `nonNullExtensionDefaultFunctions` is a closed list of
+  zero-argument functions that never return NULL. `usableExtensionCalls(model)` gives the
+  qualified calls that a declared extension makes usable, leaving out names the model also
+  declares as functions. ADR 0026 Decision 4 names `uuid_generate_v4()`; the rest of the list
+  follows ADR 0005's closed-list rule.
+- Tests: `tests/extension-functions.test.ts`. Native fixtures:
+  `valid-external/extension-functions.sql` (the `feedbin` form, `uuid-ossp` and `pgcrypto`) and
+  `extension-functions-external.sql` (external `uuid-ossp` in `extensions`, with a setup).
+- Not yet: language service references (PGA-05-12).
 
 ## Language service
 
@@ -639,6 +664,9 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-05-6 (ADR 0026 Decision 3): changed `UndeclaredFunction` messages. A name in the extension
+  catalog adds "; … is provided by extension …" (or "declared later", or the schema to write), and
+  "declared overloads" includes extension overloads.
 - PGA-05-5 (ADR 0026 Decisions 3 and 4): `TypeName` is `BuiltinTypeName | ExtensionTypeName`
   and `DataType` is `BuiltinDataType | ExtensionDataType`. Their `name` is a plain string unless
   narrowed (`isBuiltinTypeName`, `schema === undefined`). Catalog type names parse where

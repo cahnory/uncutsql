@@ -24,7 +24,7 @@ type CatalogLookup = (name: string) => ExtensionEntry | undefined;
 const builtinExtension = "plpgsql";
 
 /** `name` as a statement writes it, for messages. */
-const written = (name: string): string =>
+export const writtenName = (name: string): string =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
 
 /** The model of a declaration. Without `SCHEMA` the extension is in `public` (P3). */
@@ -73,7 +73,7 @@ export const requirementProblems = (
       .map((required) => ({
         code: "ExtensionRequirementMissing",
         extension,
-        message: `Extension ${extension.name} requires extension ${required}; declare it with CREATE EXTENSION ${written(required)}`,
+        message: `Extension ${extension.name} requires extension ${required}; declare it with CREATE EXTENSION ${writtenName(required)}`,
       })),
   );
 };
