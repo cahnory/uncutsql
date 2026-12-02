@@ -40,9 +40,9 @@ Existing nonempty databases cannot be brought under uncutsql yet.
 
 ## Execution
 
-Each call opens one `pg.Client` (no pool). Each migration runs in its own transaction:
-`BEGIN ISOLATION LEVEL READ COMMITTED`, the session settings below, then
-`pg_advisory_xact_lock(8461810105991786860)` (the bytes of `uncutsql`). Under the lock the driver
+Each call opens one `pg.Client` (no pool). `apply` and `down` first take the migration lock (see
+Locking). Each migration then runs in its own transaction:
+`BEGIN ISOLATION LEVEL READ COMMITTED` and the session settings below. The driver
 creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint and inspects the
 database. Without history, `public` must be empty. Before executing, it checks
 the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
@@ -52,6 +52,42 @@ and inspects again. After the last file it verifies the desired model, then reco
 row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
 fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
 history table.
+
+## Locking (ADR 0030 Decision 4)
+
+The migration lock is the session-level advisory lock `8461810105991786860` (the bytes of
+`uncutsql`), handled by `withMigrationLock` (`src/connection.ts`):
+
+- after connecting and before any transaction, `SELECT pg_try_advisory_lock(…)` runs as a single
+  statement every 100 ms, so that a waiting run holds no snapshot, which would block or deadlock a
+  concurrent index build;
+- the deadline is the session's `lock_timeout`, or 5 s when it is `0`; then the run fails with
+  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when
+  it has finished";
+- it is held across all transactions of the run and released with `pg_advisory_unlock`; if that
+  fails, the end of the session releases it.
+
+### Breaking changes
+
+- `pg_advisory_xact_lock` is no longer taken. Older drivers still take it on the same key, which
+  conflicts with the session lock, so mixed versions stay serialized.
+- A second run waits for the whole first run, not for one transaction, within one deadline, and
+  fails with the message above instead of a server lock timeout.
+
+## Invalid indexes (ADR 0030 Decision 6)
+
+`inspectDatabase` reads `indisvalid`, `indisready` and `indislive` of the managed indexes and refuses
+the first index with any of them false, before other refusals: "index public.orders_created_idx is
+invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or
+rebuild it with REINDEX INDEX CONCURRENTLY". Its third argument,
+`{ exemptInvalidIndexes: [{ schema, name }] }`, skips the refusal for the targets of an unfinished
+step. Partitioned indexes are left to the partition refusal. The model and the fingerprint do not
+change, and the external check keeps its own `indisvalid` test (`src/externals.ts`).
+
+### Breaking changes
+
+- Invalid indexes in managed schemas, including one still being built concurrently by another
+  session, are refused; they read as valid ones.
 
 ## Managed scope (ADR 0024 Decision 4)
 
@@ -329,6 +365,10 @@ Each migration transaction sets `search_path = public`, `standard_conforming_str
 `lock_timeout = '5s'` with `SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
 PostgreSQL 18 are refused.
 
+For statements after `COMMIT`, where `SET LOCAL` has no effect, `setUpSteps` sets `search_path`,
+`standard_conforming_strings` and `client_encoding` with session-level `SET` and leaves
+`lock_timeout` to the target. Execution does not use it yet.
+
 ## Supported engine
 
 PostgreSQL 18 only. Every connection reads `server_version_num` and refuses any value that is not
@@ -338,8 +378,10 @@ errors (`src/index.ts`), because a server upgrade can change catalog text withou
 
 ## Script protocol
 
-A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never
-executed: the driver owns the transaction. Body statements must start with an allowed form
+A migration is exactly `BEGIN;`, a body and `COMMIT;`, optionally followed by steps. The envelope,
+which ends at the first statement that is exactly `COMMIT`, is recognized and never executed: the
+driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
+statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
@@ -347,6 +389,13 @@ executed: the driver owns the transaction. Body statements must start with an al
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
 must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
 trusted, generated migrations; it is not a sandbox.
+
+Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
+`IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
+`RESTRICT`) and `COMMENT ON INDEX`, under the same reserved names (`__uncutsql_progress` included).
+Anything else after `COMMIT` is refused as "statement N is not allowed after COMMIT: …". Steps are
+validated but not executed yet: a script with steps fails with "Cannot execute migration N:
+statements after COMMIT are not supported yet", and its transaction rolls back.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
 (`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05

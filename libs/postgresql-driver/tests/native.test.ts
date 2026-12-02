@@ -2444,6 +2444,105 @@ native("drop guards abort on data with the DETAIL reason, and drop empty tables"
 });
 
 // ---------------------------------------------------------------------------
+// Migration lock, invalid indexes and steps (ADR 0030 Decisions 4 and 6).
+
+const withLockTimeout = (target: string, timeout: string) =>
+  `${target}${target.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c lock_timeout=${timeout}`)}`;
+
+/** Another connection to the database of `target` for the duration of `use`. */
+const withSession = async (target: string, use: (client: pg.Client) => Promise<void>) => {
+  const client = await Effect.runPromise(openClient(Effect.runSync(parseTarget(target))));
+  try {
+    await use(client);
+  } finally {
+    await client.end();
+  }
+};
+
+const lockHeld =
+  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished";
+
+native("a run fails on its deadline while another session holds the migration lock", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await client.query("SELECT pg_advisory_lock(8461810105991786860)");
+    // Without a lock_timeout, the deadline is 5 s.
+    const started = Date.now();
+    assert.equal((await applyFailure(target, files, models[1]!)).message, lockHeld);
+    assert.ok(Date.now() - started >= 5000);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+    // A run waiting for the lock proceeds once it is released.
+    const waiting = apply(withLockTimeout(target, "20s"), files, models[1]!);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await client.query("SELECT pg_advisory_unlock(8461810105991786860)");
+    assert.deepEqual(await waiting, { appliedIds: [1], lastAppliedId: 1 });
+    // An older driver takes the transaction lock on the same key.
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(8461810105991786860)");
+      const error = await applyFailure(withLockTimeout(target, "300ms"), files, models[1]!);
+      assert.equal(error.message, lockHeld);
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  });
+});
+
+native("an invalid index in the managed scope is refused by name", async () => {
+  const schema = "CREATE TABLE orders (created_at integer)";
+  const { files, models } = migrationFiles([schema]);
+  const refusal =
+    "index public.orders_created_idx is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await withSession(target, async (writer) => {
+      await writer.query("BEGIN");
+      await writer.query("INSERT INTO orders VALUES (1)");
+      await client.query("SET lock_timeout = '300ms'");
+      await assert.rejects(
+        client.query("CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at)"),
+        /lock timeout/,
+      );
+      await writer.query("ROLLBACK");
+    });
+    assert.equal((await applyFailure(target, files, models[1]!)).message, refusal);
+    const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+    assert.equal(error.message, refusal);
+    // The exemption that resumption needs.
+    const model = await Effect.runPromise(
+      inspectDatabase(client, ["public"], {
+        exemptInvalidIndexes: [{ name: "orders_created_idx", schema: "public" }],
+      }),
+    );
+    assert.equal(model.tables[0]?.indexes?.[0]?.name, "orders_created_idx");
+    await client.query("DROP INDEX CONCURRENTLY orders_created_idx");
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+native("a script with statements after COMMIT is refused at execution", async () => {
+  const table = "CREATE TABLE t (a integer)";
+  const { files, models } = migrationFiles([
+    table,
+    `${table}; CREATE INDEX CONCURRENTLY t_a ON t (a)`,
+  ]);
+  assert.match(files[1]!.sql, /COMMIT;\nCREATE INDEX CONCURRENTLY/);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    const error = await applyFailure(target, files, models[2]!);
+    assert.equal(
+      error.message,
+      "Cannot execute migration 2: statements after COMMIT are not supported yet; migrations 1 were committed before this failure",
+    );
+    assert.equal(error.migrationId, 2);
+    assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
+    assert.equal(await tableExists(client, "t_a"), false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Apply-time check of external objects (ADR 0024 Decision 5).
 
 const externalDeclarations = `DECLARE EXTERNAL TABLE auth.users

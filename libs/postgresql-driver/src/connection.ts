@@ -185,6 +185,32 @@ const queryValue = (
     try: async () => String((await session.query(sql)).rows[0]?.[column] ?? ""),
   });
 
+/** The settings under which every statement of a script is read. */
+const scriptSettings = [
+  "search_path = public",
+  "standard_conforming_strings = on",
+  "client_encoding = 'UTF8'",
+];
+
+const setUp = (
+  session: PostgresSession,
+  statements: readonly string[],
+  target?: PostgresTarget,
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.forEach(
+    statements,
+    (statement) =>
+      Effect.tryPromise({
+        catch: (cause) =>
+          failure(
+            `Session setup (${statement}): ${describeCause(cause)}`,
+            target ? connectionStrings.get(target) : undefined,
+          ),
+        try: () => session.query(statement),
+      }),
+    { discard: true },
+  );
+
 /**
  * The `SET LOCAL` statements of each migration transaction, given the session's `lock_timeout`. A
  * `lock_timeout` set through the target's `options` is kept; `0` (no timeout) becomes `5s`, as
@@ -192,9 +218,7 @@ const queryValue = (
  * pg_dump, because an `sql` body may read a table a later statement creates (ADR 0023 Decision 6).
  */
 export const transactionSettings = (lockTimeout: string): readonly string[] => [
-  "SET LOCAL search_path = public",
-  "SET LOCAL standard_conforming_strings = on",
-  "SET LOCAL client_encoding = 'UTF8'",
+  ...scriptSettings.map((setting) => `SET LOCAL ${setting}`),
   "SET LOCAL check_function_bodies = off",
   ...(lockTimeout.trim() === "0" ? ["SET LOCAL lock_timeout = '5s'"] : []),
 ];
@@ -212,17 +236,80 @@ export const setUpTransaction = (
       "Read lock_timeout",
       target,
     );
-    for (const statement of transactionSettings(lockTimeout)) {
-      yield* Effect.tryPromise({
-        catch: (cause) =>
+    yield* setUp(session, transactionSettings(lockTimeout), target);
+  });
+
+/**
+ * Applies the script settings to the session, for the statements after `COMMIT`, where
+ * `SET LOCAL` has no effect (ADR 0030 Decision 4). `lock_timeout` keeps the target's value.
+ */
+export const setUpSteps = (
+  session: PostgresSession,
+  target?: PostgresTarget,
+): Effect.Effect<void, PostgresExecutionError> =>
+  setUp(
+    session,
+    scriptSettings.map((setting) => `SET ${setting}`),
+    target,
+  );
+
+/** The advisory lock key: the bytes of `uncutsql`, `0x756E63757473716C`. */
+const lockKey = "8461810105991786860";
+const lockPollMillis = 100;
+const defaultLockMillis = 5000;
+
+const acquireMigrationLock = (
+  session: PostgresSession,
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    // `pg_settings` gives the timeout in milliseconds, unlike `SHOW`.
+    const timeout = Number(
+      yield* queryValue(
+        session,
+        "SELECT setting FROM pg_settings WHERE name = 'lock_timeout'",
+        "setting",
+        "Read lock_timeout",
+      ),
+    );
+    const deadline = Date.now() + (timeout || defaultLockMillis);
+    while (true) {
+      const acquired = yield* queryValue(
+        session,
+        `SELECT pg_try_advisory_lock(${lockKey}) AS acquired`,
+        "acquired",
+        "Acquire the migration lock",
+      );
+      if (acquired === "true") {
+        return;
+      }
+      if (Date.now() >= deadline) {
+        return yield* Effect.fail(
           failure(
-            `Session setup (${statement}): ${describeCause(cause)}`,
-            target ? connectionStrings.get(target) : undefined,
+            "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished",
           ),
-        try: () => session.query(statement),
-      });
+        );
+      }
+      yield* Effect.sleep(lockPollMillis);
     }
   });
+
+/**
+ * Runs `use` under the session-level migration lock (ADR 0030 Decision 4). The lock is polled
+ * outside any transaction, because a session waiting for it would hold a snapshot that a concurrent
+ * index build waits for. If releasing it fails, the end of the session releases it.
+ */
+export const withMigrationLock = <A, E, R>(
+  session: PostgresSession,
+  use: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> =>
+  Effect.flatMap(acquireMigrationLock(session), () =>
+    Effect.ensuring(
+      use,
+      Effect.promise(async () => {
+        await session.query(`SELECT pg_advisory_unlock(${lockKey})`).catch(() => undefined);
+      }),
+    ),
+  );
 
 /** Refuses a server whose `server_version_num` is not `18xxxx`. */
 export const checkServerVersion = (

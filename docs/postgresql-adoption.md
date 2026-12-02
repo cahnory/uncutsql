@@ -1296,3 +1296,11 @@ Migrations create and drop opted-in indexes with `CONCURRENTLY` after `COMMIT` (
 - Open: a new unique index without a step that a new foreign key needs is still created after the foreign key (phase 12), as before this slice.
 - Not run natively: the PostgreSQL behavior behind the two added fallbacks and the placement before phase 11. PGA-10-5's native tests can confirm them.
 - Corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-10-4 — Driver protocol, locking and invalid indexes
+
+The PostgreSQL driver validates steps after `COMMIT`, takes the migration lock as a polled session lock and refuses invalid indexes by name ([ADR 0030](adr/0030-postgresql-non-transactional-steps.md) Decisions 4 and 6). The contract is in the [driver development notes](../libs/postgresql-driver/DEVELOPMENT.md#locking-adr-0030-decision-4). Scripts with steps are still refused at execution until PGA-10-5.
+
+- Beyond the ADR's list, `DROP INDEX CONCURRENTLY … RESTRICT` is refused after `COMMIT`.
+- Native (PostgreSQL 18.7): the lock deadline under a held session lock and under a held `pg_advisory_xact_lock`, and the refusal of an index left by a build interrupted with `lock_timeout`.
+- Corpus acceptance stays 1 of 15 (6.7%).

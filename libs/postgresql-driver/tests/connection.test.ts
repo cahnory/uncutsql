@@ -14,6 +14,8 @@ import {
 } from "@uncutsql/postgresql-driver";
 import type { PostgresSession } from "@uncutsql/postgresql-driver";
 
+import { setUpSteps, withMigrationLock } from "../src/connection.ts";
+
 const parse = (target: string) => Effect.runSync(parseTarget(target));
 const refusal = (target: string) => Effect.runSync(Effect.flip(parseTarget(target))).message;
 
@@ -122,6 +124,48 @@ test("each transaction sets the session settings and a 5s lock timeout only when
   const kept = fake({ lock_timeout: "250ms" });
   await Effect.runPromise(setUpTransaction(kept.session));
   assert.deepEqual(kept.queries, ["SHOW lock_timeout", ...transactionSettings("250ms")]);
+});
+
+test("steps set the script settings for the session, without lock_timeout", async () => {
+  const queries: string[] = [];
+  await Effect.runPromise(
+    setUpSteps({
+      query: async (sql) => {
+        queries.push(sql);
+        return { rows: [] };
+      },
+    }),
+  );
+  assert.deepEqual(queries, [
+    "SET search_path = public",
+    "SET standard_conforming_strings = on",
+    "SET client_encoding = 'UTF8'",
+  ]);
+});
+
+test("the migration lock is polled until acquired and released, also on failure", async () => {
+  const queries: string[] = [];
+  let refusals = 2;
+  const session: PostgresSession = {
+    query: async (sql) => {
+      queries.push(sql);
+      if (sql.includes("pg_settings")) {
+        return { rows: [{ setting: "0" }] };
+      }
+      return { rows: [{ acquired: refusals-- <= 0 }] };
+    },
+  };
+  const error = await Effect.runPromise(
+    Effect.flip(withMigrationLock(session, Effect.fail("failed" as const))),
+  );
+  assert.equal(error, "failed");
+  const poll = "SELECT pg_try_advisory_lock(8461810105991786860) AS acquired";
+  assert.deepEqual(queries.slice(1), [
+    poll,
+    poll,
+    poll,
+    "SELECT pg_advisory_unlock(8461810105991786860)",
+  ]);
 });
 
 test("only PostgreSQL 18 servers are accepted", async () => {

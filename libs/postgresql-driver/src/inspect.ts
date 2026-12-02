@@ -325,6 +325,17 @@ const queries = (scope: readonly string[]) => ({
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
+  // ADR 0030 Decision 6: partitioned indexes are left to the partition refusal.
+  invalidIndexes: `
+    SELECT n.nspname AS schema, i.relname AS name
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE i.relkind = 'i' AND NOT (x.indisvalid AND x.indisready AND x.indislive)
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
+    ORDER BY n.nspname, i.relname`,
   namespaces: `
     SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
     FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
@@ -1432,7 +1443,31 @@ const sequenceModel = (row: Row): DatabaseSequence => {
   };
 };
 
-const buildModel = (rows: Rows): DatabaseSchema => {
+/** An index named by its schema and name. */
+export interface IndexName {
+  readonly name: string;
+  readonly schema: string;
+}
+
+export interface InspectOptions {
+  /** Invalid indexes that are not refused: the targets of an unfinished step (ADR 0030). */
+  readonly exemptInvalidIndexes?: readonly IndexName[];
+}
+
+/** Refuses the first invalid index that is not exempt (ADR 0030 Decision 6). */
+const refuseInvalidIndexes = (rows: readonly Row[], exempt: readonly IndexName[]): void => {
+  const row = rows.find(
+    (row) => !exempt.some(({ name, schema }) => row["schema"] === schema && row["name"] === name),
+  );
+  if (row !== undefined) {
+    throw new Refusal(
+      `index ${text(row["schema"])}.${text(row["name"])} is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY`,
+    );
+  }
+};
+
+const buildModel = (rows: Rows, options: InspectOptions): DatabaseSchema => {
+  refuseInvalidIndexes(rows.invalidIndexes, options.exemptInvalidIndexes ?? []);
   const functions = refuseUnsupported(rows).toSorted((left, right) =>
     byCodePoint(functionKey(left), functionKey(right)),
   );
@@ -1545,11 +1580,13 @@ const buildModel = (rows: Rows): DatabaseSchema => {
  * default comments read as none, and a comment the model cannot hold is refused). Columns and functions may use enums of any namespace,
  * and with indexes the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
- * "Unsupported live schema object <kind> <schema.name>"; ownership and grants are ignored.
+ * "Unsupported live schema object <kind> <schema.name>"; ownership and grants are ignored. An
+ * invalid index is refused by name unless `options` exempts it.
  */
 export const inspectDatabase = (
   session: PostgresSession,
   scope: readonly string[],
+  options: InspectOptions = {},
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
   Effect.flatMap(readRows(session, scope), (rows) =>
     Effect.try({
@@ -1559,6 +1596,6 @@ export const inspectDatabase = (
           : new PostgresExecutionError({
               message: `Cannot read the database catalog: ${describeCause(cause)}`,
             }),
-      try: () => buildModel(rows),
+      try: () => buildModel(rows, options),
     }),
   );

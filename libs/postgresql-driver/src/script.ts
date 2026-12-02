@@ -240,15 +240,50 @@ const allowed = (tokens: readonly Token[]): boolean => {
   }
 };
 
+const isIdentifier = (token: Token | undefined) =>
+  token?.kind === "word" || token?.kind === "quoted";
+
+/**
+ * Whether the statement may follow `COMMIT` (ADR 0030 Decision 4): exactly `CREATE [UNIQUE] INDEX
+ * CONCURRENTLY name ON …`, `DROP INDEX CONCURRENTLY schema.name` or `COMMENT ON INDEX …`.
+ */
+const allowedStep = (tokens: readonly Token[]): boolean => {
+  const [first, second, third] = [0, 1, 2].map((index) => wordAt(tokens, index));
+  if (first === "comment") {
+    return second === "on" && third === "index";
+  }
+  if (first === "drop") {
+    const dot = tokens[4];
+    return (
+      second === "index" &&
+      third === "concurrently" &&
+      tokens.length === 6 &&
+      isIdentifier(tokens[3]) &&
+      dot?.kind === "symbol" &&
+      dot.value === "." &&
+      isIdentifier(tokens[5])
+    );
+  }
+  const index = second === "unique" ? 2 : 1;
+  return (
+    first === "create" &&
+    wordAt(tokens, index) === "index" &&
+    wordAt(tokens, index + 1) === "concurrently" &&
+    isIdentifier(tokens[index + 2]) &&
+    // Refuses IF NOT EXISTS and an unnamed index.
+    wordAt(tokens, index + 3) === "on"
+  );
+};
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
-const checkStatement = (statement: Statement): void => {
+/** Refuses the history table and the reserved names, except the table of a drop guard at `guard`. */
+const checkNames = (statement: Statement, guard?: number): void => {
   const { tokens } = statement;
-  const guard = guardIndex(tokens);
   tokens.forEach((token, index) => {
     if (token.kind !== "word" && token.kind !== "quoted") {
       return;
@@ -265,6 +300,12 @@ const checkStatement = (statement: Statement): void => {
       );
     }
   });
+};
+
+const checkStatement = (statement: Statement): void => {
+  const { tokens } = statement;
+  const guard = guardIndex(tokens);
+  checkNames(statement, guard);
   if (guard === undefined && !allowed(tokens)) {
     throw new ScriptError(
       `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
@@ -275,17 +316,39 @@ const checkStatement = (statement: Statement): void => {
 const isExactly = (statement: Statement | undefined, keyword: string) =>
   statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
 
-const body = (source: string): readonly ScriptStatement[] => {
+const checkStep = (statement: Statement): void => {
+  checkNames(statement);
+  if (!allowedStep(statement.tokens)) {
+    throw new ScriptError(
+      `statement ${statement.number} is not allowed after COMMIT: ${excerpt(statement.sql)}`,
+    );
+  }
+};
+
+/** A checked migration script. */
+export interface Script {
+  /** The statements between the `BEGIN` and `COMMIT` envelope, run in the driver's transaction. */
+  readonly body: readonly ScriptStatement[];
+  /** The statements after `COMMIT`, each run alone outside any transaction (ADR 0030). */
+  readonly steps: readonly ScriptStatement[];
+}
+
+const numbered = ({ number, sql }: Statement): ScriptStatement => ({ number, sql });
+
+const checked = (source: string): Script => {
   const statements = split(source);
   if (!isExactly(statements[0], "begin")) {
     throw new ScriptError("the script must start with exactly BEGIN");
   }
-  if (statements.length < 2 || !isExactly(statements.at(-1), "commit")) {
+  const commit = statements.findIndex((statement) => isExactly(statement, "commit"));
+  if (commit < 0) {
     throw new ScriptError("the script must end with exactly COMMIT");
   }
-  const inner = statements.slice(1, -1);
-  inner.forEach(checkStatement);
-  return inner.map(({ number, sql }) => ({ number, sql }));
+  const body = statements.slice(1, commit);
+  body.forEach(checkStatement);
+  const steps = statements.slice(commit + 1);
+  steps.forEach(checkStep);
+  return { body: body.map(numbered), steps: steps.map(numbered) };
 };
 
 const scriptError = (cause: unknown) =>
@@ -305,11 +368,15 @@ export const splitScript = (
   });
 
 /**
- * Checks a migration script before anything executes (Decision 3, steps 1 to 4) and returns its
- * body: the statements between the `BEGIN` and `COMMIT` envelope, which is recognized and never
- * executed because the driver owns the transaction.
+ * Checks a migration script before anything executes (Decision 3, steps 1 to 4, and ADR 0030
+ * Decision 4). The envelope, `BEGIN` and the first `COMMIT`, is recognized and never executed
+ * because the driver owns the transaction.
  */
+export const parseScript = (source: string): Effect.Effect<Script, PostgresExecutionError> =>
+  Effect.try({ catch: scriptError, try: () => checked(source) });
+
+/** The body of a script checked by {@link parseScript}. */
 export const scriptBody = (
   source: string,
 ): Effect.Effect<readonly ScriptStatement[], PostgresExecutionError> =>
-  Effect.try({ catch: scriptError, try: () => body(source) });
+  Effect.map(parseScript(source), ({ body }) => body);

@@ -24,6 +24,7 @@ import {
   redactMessage,
   setUpTransaction,
   verifyServerVersion,
+  withMigrationLock,
 } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { checkExtensions } from "./extensions.ts";
@@ -31,7 +32,7 @@ import { checkExternals } from "./externals.ts";
 import { forgetMigration, query, readHistory, recordMigration } from "./history.ts";
 import type { HistorySession, HistoryState } from "./history.ts";
 import { inspectDatabase, listUserNamespaces } from "./inspect.ts";
-import { excerpt, scriptBody } from "./script.ts";
+import { excerpt, parseScript } from "./script.ts";
 
 export { PostgresExecutionError } from "./error.ts";
 export {
@@ -50,8 +51,6 @@ export { inspectDatabase } from "./inspect.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";
 
-/** The advisory lock key: the bytes of `uncutsql`, `0x756E63757473716C`. */
-const lockKey = "8461810105991786860";
 const reservedPrefix = "__uncutsql_";
 
 const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
@@ -143,8 +142,13 @@ interface DatabaseError {
 /** Executes the checked body of a script one statement at a time. */
 const executeScript = (session: HistorySession, id: number, sql: string) =>
   Effect.gen(function* () {
-    const statements = yield* scriptBody(sql);
-    for (const statement of statements) {
+    const { body, steps } = yield* parseScript(sql);
+    if (steps.length) {
+      return yield* fail(
+        `Cannot execute migration ${id}: statements after COMMIT are not supported yet`,
+      );
+    }
+    for (const statement of body) {
       yield* Effect.tryPromise({
         catch: (cause) => {
           const detail = (cause as Partial<DatabaseError> | undefined)?.detail;
@@ -206,6 +210,12 @@ const withClient = <A, E, R>(
       (client) => Effect.promise(() => client.end().catch(() => undefined)),
     );
   });
+
+/** {@link withClient} under the migration lock, held over all the transactions of a run. */
+const withLockedClient = <A, E, R>(
+  target: string,
+  use: (session: HistorySession) => Effect.Effect<A, E, R>,
+) => withClient(target, (session) => withMigrationLock(session, use(session)));
 
 const checkpoint: MigrationExecutor<PostgresExecutionError>["checkpoint"] = (target) =>
   withClient(target, (session) => {
@@ -275,7 +285,7 @@ const runMigrations = <V extends Error, RV>(
       });
     const appliedIds: number[] = [];
     let currentId: number | undefined;
-    return yield* withClient(target, (session) =>
+    return yield* withLockedClient(target, (session) =>
       Effect.gen(function* () {
         while (true) {
           currentId = undefined;
@@ -294,11 +304,6 @@ const runMigrations = <V extends Error, RV>(
             () =>
               Effect.gen(function* () {
                 yield* setUpTransaction(session);
-                yield* query(
-                  session,
-                  "Acquire the migration lock",
-                  `SELECT pg_advisory_xact_lock(${lockKey})`,
-                );
                 const history = yield* readHistory(session, down, true);
                 if (
                   !continuesRun(run, migrations, start, {

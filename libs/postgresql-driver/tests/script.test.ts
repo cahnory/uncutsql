@@ -6,6 +6,8 @@ import { Effect } from "effect";
 
 import { scriptBody, splitScript } from "@uncutsql/postgresql-driver";
 
+import { parseScript } from "../src/script.ts";
+
 const split = (sql: string) => Effect.runSync(splitScript(sql)).map(({ sql }) => sql);
 const body = (sql: string) => Effect.runSync(scriptBody(sql));
 const failure = (sql: string): string => {
@@ -110,7 +112,7 @@ test("the body is the statements between BEGIN and COMMIT, with trivia around th
   assert.deepEqual(body("BEGIN;\nCOMMIT"), []);
 });
 
-test("the envelope is exactly BEGIN first and COMMIT last", () => {
+test("the envelope is exactly BEGIN first and the first exact COMMIT", () => {
   for (const sql of [
     "",
     "CREATE SCHEMA app;",
@@ -124,7 +126,6 @@ test("the envelope is exactly BEGIN first and COMMIT last", () => {
   for (const sql of [
     "BEGIN;",
     "BEGIN; CREATE SCHEMA app;",
-    "BEGIN; COMMIT; CREATE SCHEMA app;",
     "BEGIN; COMMIT AND CHAIN;",
     "BEGIN; END;",
     "BEGIN; ROLLBACK;",
@@ -211,7 +212,6 @@ test("the allowlist refuses every other statement", () => {
     "COMMENT ON MATERIALIZED TABLE app.t IS 'x'",
     "COMMENT ON \"TABLE\" app.t IS 'x'",
     "BEGIN",
-    "COMMIT",
     "ROLLBACK",
     "START TRANSACTION",
     "SAVEPOINT a",
@@ -288,6 +288,79 @@ test("reserved names are refused outside the exact guard forms", () => {
   assert.equal(
     body(wrap("CREATE VIEW app.v AS SELECT '__uncutsql_migrations' AS a; -- __uncutsql_x")).length,
     1,
+  );
+});
+
+const parsed = (sql: string) => Effect.runSync(parseScript(sql));
+
+test("a script without steps parses to its body alone", () => {
+  assert.deepEqual(parsed(wrap("CREATE SCHEMA app;")), {
+    body: [{ number: 2, sql: "CREATE SCHEMA app" }],
+    steps: [],
+  });
+});
+
+test("the statements after the first COMMIT are the steps", () => {
+  const statements = [
+    "CREATE INDEX CONCURRENTLY i ON app.t (a)",
+    'create unique index concurrently "I;x" on only app.t using btree (a) where a > 0',
+    "CREATE INDEX CONCURRENTLY if ON app.t (a)",
+    "DROP INDEX CONCURRENTLY app.i",
+    'DROP INDEX CONCURRENTLY "App"."I x"',
+    "COMMENT ON INDEX app.i IS 'a; b'",
+  ];
+  const script = parsed(
+    `${wrap("CREATE SCHEMA app;")}\n-- step\n${statements.map((statement) => `${statement};`).join("\n")}`,
+  );
+  assert.deepEqual(script.body, [{ number: 2, sql: "CREATE SCHEMA app" }]);
+  assert.deepEqual(
+    script.steps,
+    statements.map((sql, index) => ({ number: index + 4, sql })),
+  );
+  // An empty body: only the CONCURRENTLY statements remain.
+  assert.equal(parsed("BEGIN; COMMIT; DROP INDEX CONCURRENTLY app.i").steps.length, 1);
+});
+
+test("every other statement is refused after COMMIT, by position", () => {
+  for (const statement of [
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a)",
+    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a)",
+    "CREATE INDEX CONCURRENTLY ON app.t (a)",
+    "CREATE INDEX i ON app.t (a)",
+    "CREATE UNIQUE INDEX i ON app.t (a)",
+    "DROP INDEX app.i",
+    "DROP INDEX CONCURRENTLY i",
+    "DROP INDEX CONCURRENTLY IF EXISTS app.i",
+    "DROP INDEX CONCURRENTLY app.i CASCADE",
+    "DROP INDEX CONCURRENTLY app.i RESTRICT",
+    "DROP INDEX CONCURRENTLY app.i, app.j",
+    "REINDEX INDEX CONCURRENTLY app.i",
+    "COMMENT ON TABLE app.t IS 'x'",
+    "CREATE TABLE app.u (a integer)",
+    "ALTER TABLE app.t ADD COLUMN b integer",
+    "BEGIN",
+    "COMMIT",
+    "SET lock_timeout = 0",
+  ]) {
+    assert.match(
+      failure(`${wrap("CREATE SCHEMA app;")}\nDROP INDEX CONCURRENTLY app.a;\n${statement};`),
+      /statement 5 is not allowed after COMMIT: /,
+      statement,
+    );
+  }
+});
+
+test("reserved names are refused in steps", () => {
+  for (const [statement, reason] of [
+    ["DROP INDEX CONCURRENTLY public.__uncutsql_progress", /reserved identifier/],
+    ["CREATE INDEX CONCURRENTLY i ON public.__uncutsql_progress (id)", /reserved identifier/],
+    ["COMMENT ON INDEX public.__uncutsql_migrations IS 'x'", /applied-history table/],
+  ] as const) {
+    assert.match(failure(`BEGIN; COMMIT; ${statement};`), reason, statement);
+  }
+  assert.match(
+    failure(wrap("DROP TABLE public.__uncutsql_progress;")),
+    /statement 2 uses the reserved identifier "__uncutsql_progress"/,
   );
 });
 

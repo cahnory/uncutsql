@@ -249,6 +249,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a changed comment migrates in on
 - [ ] Support `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, and clean up an invalid index left by a failed concurrent build.
   - PGA-10-2: schema files and the model accept the `CONCURRENTLY` opt-in; migrations refuse it until PGA-10-3; [record](../postgresql-adoption.md#pga-10-2--concurrent-index-syntax-and-model).
   - PGA-10-3: migrations run opted-in index steps after `COMMIT`, with fallbacks; the driver does not apply them yet; [record](../postgresql-adoption.md#pga-10-3--concurrent-steps-in-lowering-and-encoding).
+  - PGA-10-4: the driver validates steps (still refused at execution), polls a session migration lock and refuses invalid indexes; [record](../postgresql-adoption.md#pga-10-4--driver-protocol-locking-and-invalid-indexes).
 - [ ] Reuse the MySQL partial-failure approach where it fits.
 
 **Acceptance:** native tests interrupt a concurrent build and resume it. Migrations without the opt-in stay transactional.

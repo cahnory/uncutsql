@@ -83,7 +83,14 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   `FROM`, is cloned on a partition, or calls a function owned by an extension (such as
   `moddatetime`).
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
-  advisory lock.
+  advisory lock, for your `lock_timeout` or five seconds, then fail: retry when the other run has
+  finished.
+- **Invalid indexes are refused.** An index of a managed schema left invalid by a failed or
+  interrupted `CREATE`, `DROP` or `REINDEX INDEX CONCURRENTLY`, or still being built, makes `apply`
+  and `down` fail with its name. Drop it with `DROP INDEX CONCURRENTLY`, or rebuild it with
+  `REINDEX INDEX CONCURRENTLY`.
+- **Concurrent index migrations are not applied yet.** A migration with statements after
+  `COMMIT` (indexes declared `CONCURRENTLY`) is refused.
 - **Drift detection.** Before running anything, the driver checks that the live schema still
   matches the last applied migration, and reports any difference instead of overwriting it.
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
