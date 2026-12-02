@@ -7,6 +7,7 @@ import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -115,11 +116,25 @@ const extensionTypeOf = (oid: string): string => `(SELECT json_build_object(
   WHERE declared.oid = ${oid}
     AND ${owningExtension("pg_type", "base.oid", "ex.oid")} IS NOT NULL)`;
 
+/**
+ * The enum behind the type `oid`, or NULL: the type itself, or the element (`typelem`) of an array
+ * type, when it is an enum (ADR 0028 Decision 5). Names come from `pg_type`, so they do not depend
+ * on `search_path`.
+ */
+export const enumTypeOf = (oid: string): string => `(SELECT json_build_object(
+    'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid)
+  FROM pg_type declared
+  LEFT JOIN pg_type element ON element.oid = declared.typelem AND element.typarray = declared.oid
+  JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
+  JOIN pg_namespace tn ON tn.oid = base.typnamespace
+  WHERE declared.oid = ${oid} AND base.typtype = 'e')`;
+
 const queries = (scope: readonly string[]) => ({
   columns: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
+      ${enumTypeOf("a.atttypid")} AS "enumType",
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
@@ -179,6 +194,19 @@ const queries = (scope: readonly string[]) => ({
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0028 Decision 5. `enumsortorder` is fractional after `BEFORE` and `AFTER`; the outer join
+  // keeps empty enums.
+  enums: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      ${owningExtension("pg_type", "t.oid", "ex.extname")} AS extension,
+      COALESCE(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+        FILTER (WHERE e.oid IS NOT NULL), ARRAY[]::text[]) AS labels
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
+    GROUP BY n.nspname, t.typname, t.oid
+    ORDER BY n.nspname, t.typname`,
   // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
   extensions: `
     SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
@@ -196,6 +224,10 @@ const queries = (scope: readonly string[]) => ({
       p.prorows::text AS rows, p.proretset AS "returnsSet",
       format_type(p.prorettype, NULL) AS result,
       ${extensionTypeOf("p.prorettype")} AS "resultExtensionType",
+      ${enumTypeOf("p.prorettype")} AS "resultEnumType",
+      (SELECT json_agg(${enumTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i))
+        AS "allEnumTypes",
       ARRAY(SELECT format_type(u.type, NULL)
         FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i)
         ORDER BY u.i) AS "allTypes",
@@ -335,12 +367,13 @@ const queries = (scope: readonly string[]) => ({
     WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
-  // Composite types are relations (kind `c`); array types are reported through their element.
+  // Composite types are relations (kind `c`), enums are modeled and array types are reported
+  // through their element.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype <> 'c' AND ${managedNamespace("n", scope)}
+    WHERE t.typtype NOT IN ('c', 'e') AND ${managedNamespace("n", scope)}
       AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
     UNION ALL
@@ -483,14 +516,37 @@ interface ExtensionTypeRow {
   readonly schema: string;
 }
 
+/** The enum behind a live type, as `enumTypeOf` reads it. */
+export interface EnumTypeRow {
+  readonly array: boolean;
+  readonly name: string;
+  readonly schema: string;
+}
+
 const formattedModifiers = /\((\d+(?:,\d+)*)\)(?:\[\])?$/;
 
 /**
- * The canonical data type of a live type: a type of a catalog extension from its `pg_type`
- * namespace and name with the modifiers `format_type` writes (ADR 0026 Decision 6), otherwise
- * `parseFormatType`. A type of an extension outside the catalog stays outside the type list.
+ * The canonical data type of a live type. An enum is a reference by its `pg_type` namespace and
+ * name, without parsing `format_type`, which quotes and qualifies (ADR 0028 Decision 5). A type of
+ * a catalog extension comes from `pg_type` with the modifiers `format_type` writes (ADR 0026
+ * Decision 6), any other from `parseFormatType`. A type of an extension outside the catalog stays
+ * outside the type list.
  */
-const liveType = (formatted: string, dimensions: number, found: unknown): DataType | undefined => {
+export const liveType = (
+  formatted: string,
+  dimensions: number,
+  found: unknown,
+  enumeration: unknown,
+): DataType | undefined => {
+  const referenced = (enumeration ?? undefined) as EnumTypeRow | undefined;
+  if (referenced !== undefined) {
+    return {
+      kind: "enum",
+      name: referenced.name,
+      schema: referenced.schema,
+      ...(referenced.array ? { dimensions: Math.max(dimensions, 1) } : {}),
+    };
+  }
   const type = (found ?? undefined) as ExtensionTypeRow | undefined;
   if (type === undefined || extensionType(type.name)?.extension.name !== type.extension) {
     return parseFormatType(formatted, dimensions);
@@ -580,7 +636,12 @@ const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
 
 const columnModel = (row: Row): DatabaseColumn => {
   const name = text(row["name"]);
-  const type = liveType(text(row["type"]), Number(row["dimensions"]), row["extensionType"]);
+  const type = liveType(
+    text(row["type"]),
+    Number(row["dimensions"]),
+    row["extensionType"],
+    row["enumType"],
+  );
   if (type === undefined) {
     unsupported(`column type ${text(row["type"])}`, row["schema"], row["table"], name);
   }
@@ -955,15 +1016,18 @@ const functionModel = (row: Row): DatabaseFunction => {
     formatted: string,
     role: "argument" | "result",
     found: unknown,
+    enumeration: unknown,
   ): SchemaValue => {
-    const type = liveType(formatted, 0, found);
+    const type = liveType(formatted, 0, found, enumeration);
     if (type === undefined) {
       refuse(`with ${role} type ${formatted}`);
     }
     return type as unknown as SchemaValue;
   };
   const allExtensionTypes = (row["allExtensionTypes"] ?? []) as readonly unknown[];
+  const allEnumTypes = (row["allEnumTypes"] ?? []) as readonly unknown[];
   const resultExtensionType = row["resultExtensionType"];
+  const resultEnumType = row["resultEnumType"];
   const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
   const inputs = modes.filter(isInput).length;
   const firstDefault = inputs - Number(row["defaultCount"]);
@@ -977,11 +1041,11 @@ const functionModel = (row: Row): DatabaseFunction => {
     if (mode === "t") {
       columns.push({
         name: argumentName,
-        type: typeValue(formatted, "result", allExtensionTypes[at]),
+        type: typeValue(formatted, "result", allExtensionTypes[at], allEnumTypes[at]),
       });
       return;
     }
-    const type = typeValue(formatted, "argument", allExtensionTypes[at]);
+    const type = typeValue(formatted, "argument", allExtensionTypes[at], allEnumTypes[at]);
     const defaulted = isInput(mode) && input >= firstDefault;
     if (isInput(mode)) {
       input += 1;
@@ -1006,7 +1070,7 @@ const functionModel = (row: Row): DatabaseFunction => {
         type:
           specialResults.has(result) && (result !== "record" || outputs > 1)
             ? { name: result }
-            : typeValue(result, "result", resultExtensionType),
+            : typeValue(result, "result", resultExtensionType, resultEnumType),
         ...(setOf ? { setOf: true } : {}),
       };
   let configuration: SchemaValue | undefined;
@@ -1100,6 +1164,13 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
   }
   // Before types, so that a function using a user type is the object named.
   const functions = rows.functions.map(functionModel);
+  const owned = rows.enums.find((row) => row["extension"] !== null);
+  if (owned !== undefined) {
+    unsupported(
+      "type",
+      `${text(owned["schema"])}.${text(owned["name"])} is owned by extension ${text(owned["extension"])}`,
+    );
+  }
   const [type] = rows.types;
   if (type !== undefined) {
     const kind = text(type["kind"]);
@@ -1323,8 +1394,16 @@ const buildModel = (rows: Rows): DatabaseSchema => {
       version: text(row["version"]),
     }))
     .toSorted((left, right) => byCodePoint(left.name, right.name));
+  const enums = rows.enums
+    .toSorted((left, right) => byCodePoint(tableKey(left, "name"), tableKey(right, "name")))
+    .map((row): DatabaseEnum => ({
+      identity: { name: text(row["name"]), schema: text(row["schema"]) },
+      name: text(row["name"]),
+      values: strings(row["labels"]),
+    }));
   return {
     ...(extensions.length ? { extensions } : {}),
+    ...(enums.length ? { enums } : {}),
     ...(functions.length ? { functions } : {}),
     namespaces,
     ...(sequences.length ? { sequences } : {}),
@@ -1337,10 +1416,11 @@ const buildModel = (rows: Rows): DatabaseSchema => {
 /**
  * The canonical model of the managed namespaces `scope` of the database `session` is connected
  * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
- * that exist, their extensions with their versions, `sql` and `plpgsql` functions, sequences,
- * ordinary tables with their columns, physical constraints and indexes, views and triggers,
- * without the history table, the session's temporary schema and the objects extensions own. Columns, functions
- * and indexes may use the types, access methods and operator classes of catalog extensions,
+ * that exist, their extensions with their versions, enum types, `sql` and `plpgsql` functions,
+ * sequences, ordinary tables with their columns, physical constraints and indexes, views and
+ * triggers, without the history table, the session's temporary schema and the objects extensions
+ * own (an extension-owned enum is refused). Columns and functions may use enums of any namespace,
+ * and with indexes the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
  * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
  * ignored.

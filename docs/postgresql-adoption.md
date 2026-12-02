@@ -1060,3 +1060,14 @@ The retyping rules of [ADR 0028](adr/0028-postgresql-enums.md) Decision 4: [Post
 Native results, PostgreSQL 18.7: enum to enum (with a default, an array default, a `CHECK`, a partial index and a view), `text`, `varchar(5)` and `char(1)` to enum, and enum to `text` and `varchar(5)` (with and without dropping the type) each give the catalog of a fresh build and keep the rows. A row that is not a label fails with "invalid input value for enum" and rolls back. A value is removed through a new type and a later rename back, each step equal to a fresh build.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-8 — Enum introspection and drift
+
+[ADR 0028](adr/0028-postgresql-enums.md) Decision 5 in the driver: [driver DEVELOPMENT.md](../libs/postgresql-driver/DEVELOPMENT.md#enums-adr-0028-decision-5).
+
+- No catalog extension provides an enum: with the 10 of 11 available on the embedded server installed, `pg_depend` lists no extension-owned enum. `vector` is not available there and was not checked.
+- Range types stay refused, but the message names their constructor function (`function public.span in language internal`), which is read before types. This predates the change.
+
+Native results, PostgreSQL 18.7, through the driver: the `valid-enums` fixtures (quoted, qualified, empty, `BEFORE`/`AFTER`-ordered, array, signature and external enums) migrate up, verify and roll back; labels added by `BEFORE` and `AFTER` give the model and fingerprint of the inline list. A label added, renamed or reordered by hand and a type created or dropped by hand differ in `enums`; a type renamed by hand differs in `columns` and `enums`. A history row without the entry reports no drift, a database holding only an enum is nonempty, and external enums that are missing, not an enum, or have an extra or reordered label are refused.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

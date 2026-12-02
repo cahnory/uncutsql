@@ -31,6 +31,11 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
   reported as drift. In a managed schema, an object UncutSQL does not support (such as an
   operator, a text search configuration or extended statistics) is refused by name.
+- **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
+  renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
+  reported. Columns and function signatures may use them, and external enums of other schemas.
+  A live database with an enum owned by an extension in a managed schema is refused, with the type
+  named. Domains, composite and range types are still refused.
 - **Extensions.** Columns, function arguments and results and indexes may use the types, index
   methods and operator classes of the
   [supported extensions](../postgresql/README.md#extensions), wherever they are installed; those
@@ -48,14 +53,15 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   intermediate migrations create are not checked. The check also runs when nothing is pending, but
   not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external table, function or extension is missing or incompatible: columns need the declared types
-  (modifiers included), `NOT NULL` and keys; functions need the declared argument types, result and
-  any declared volatility; extensions need the declared schema and any pinned version. Extra
-  columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
+  external type, table, function or extension is missing or incompatible: enums need exactly the
+  declared labels, in order (a label added by the type's owner fails until you declare it); columns
+  need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
+  argument types, result and any declared volatility; extensions need the declared schema and any
+  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
   Privileges on external objects are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
-  installed in `public` do. A `public` schema that already has tables, views or extensions but no
-  UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL
+  installed in `public` do. A `public` schema that already has tables, views, enum types or
+  extensions but no UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL
   yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the

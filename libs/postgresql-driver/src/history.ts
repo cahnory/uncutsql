@@ -54,6 +54,7 @@ export const emptySchema: DatabaseSchema = {
 export const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   constraints: [],
+  enums: [],
   extensions: [],
   functions: [],
   identitySequences: [],
@@ -67,6 +68,7 @@ export const emptyFingerprint: CatalogFingerprint = {
 
 /** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
 const laterEntries: ReadonlySet<string> = new Set([
+  "enums",
   "extensions",
   "functions",
   "sequences",
@@ -166,8 +168,8 @@ const decodeState = (row: Record<string, unknown>) =>
           Object.keys(emptyFingerprint).some((key) => {
             const entry = (fingerprint as Record<string, unknown>)[key];
             // Rows written before an entry existed lack it. A missing `functions` or `sequences`
-            // is then drift; a missing `extensions` or `triggers` decodes as empty (ADR 0026
-            // Decision 6, ADR 0027 Decision 5).
+            // is then drift; a missing `enums`, `extensions` or `triggers` decodes as empty
+            // (ADR 0026 Decision 6, ADR 0027 Decision 5, ADR 0028 Decision 5).
             return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
           })
         ) {
@@ -176,6 +178,7 @@ const decodeState = (row: Record<string, unknown>) =>
         return {
           database: JSON.parse(row["database_json"]) as unknown,
           fingerprint: {
+            enums: [],
             extensions: [],
             triggers: [],
             ...fingerprint,

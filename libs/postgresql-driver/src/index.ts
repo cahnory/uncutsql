@@ -69,11 +69,14 @@ const reservedNames = (model: DatabaseSchema): boolean =>
   ].some((name) => name.startsWith(reservedPrefix));
 
 /**
- * Whether the model of the managed scope of an empty history (`public`) holds relations or
- * extensions.
+ * Whether the model of the managed scope of an empty history (`public`) holds relations,
+ * extensions or enums.
  */
 const isNonempty = (model: DatabaseSchema): boolean =>
-  model.tables.length > 0 || (model.views?.length ?? 0) > 0 || (model.extensions?.length ?? 0) > 0;
+  model.tables.length > 0 ||
+  (model.views?.length ?? 0) > 0 ||
+  (model.extensions?.length ?? 0) > 0 ||
+  (model.enums?.length ?? 0) > 0;
 
 /**
  * `actual` without the live version of the extensions that `desired` does not pin (ADR 0026

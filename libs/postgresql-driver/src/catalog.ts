@@ -48,6 +48,19 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
+  // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
+  // labels are one JSON array in sort order, empty for an empty enum.
+  enums: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      COALESCE(json_agg(e.enumlabel ORDER BY e.enumsortorder) FILTER (WHERE e.oid IS NOT NULL),
+        '[]'::json)::text AS labels
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    GROUP BY n.nspname, t.typname
+    ORDER BY 1, 2`,
   // ADR 0026 Decision 6: the extensions of managed namespaces. Their members are not read.
   extensions: `
     SELECT n.nspname AS schema, e.extname AS name, e.extversion AS version

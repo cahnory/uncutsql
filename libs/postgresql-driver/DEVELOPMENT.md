@@ -74,7 +74,8 @@ transaction.
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
-an extension's composite type. Managed objects can use them (see Extensions).
+an extension's composite type. Managed objects can use them (see Extensions). An extension-owned
+enum is refused instead (see Enums).
 
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
@@ -255,6 +256,30 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   drift: introspection refused every managed trigger then. An older driver still refuses triggers.
 - Triggers are introspected instead of refused as `trigger s.t.x`; the refusals above replace that
   message.
+
+## Enums (ADR 0028 Decision 5)
+
+- Introspection reads the enum types of managed namespaces, labels from `pg_enum` in
+  `enumsortorder` order, empty enums included. One owned by an extension is refused as
+  `Unsupported live schema object type s.t is owned by extension e`.
+- A column, function argument or result of any enum, in any namespace, is
+  `{ kind: "enum", schema, name, dimensions? }`, read from `atttypid` (`typelem` for an array) and
+  `pg_type`, never from `format_type` (`enumTypeOf` in `src/inspect.ts`).
+- The catalog fingerprint has an `enums` entry, one row per managed enum that no extension owns:
+  `schema`, `name` and `labels`, the JSON text of the labels in sort order. It has no OIDs or
+  `enumsortorder` values. A history row without the entry decodes it as empty.
+- Without history, a managed namespace that holds an enum makes the database nonempty.
+- The apply-time check of external enums requires an enum of the declared schema and name with
+  exactly the declared labels. Mismatches write enum column and signature types as
+  `enum schema.name`.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `enums` entry. History rows written before it report no drift:
+  introspection refused every managed enum then. An older driver still refuses enums.
+- Enums, and columns and function signatures that use them, are introspected instead of refused
+  (`type s.t`, `column type …`, `function s.f with argument type …`).
+- A first migration on a `public` holding only an enum is refused as a nonempty database.
 
 ## Targets
 

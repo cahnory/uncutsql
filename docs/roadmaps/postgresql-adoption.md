@@ -131,6 +131,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a foreign key to an external tab
 - [x] Migrations: `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` and `RENAME VALUE`. Removing or reordering values is refused with a way forward, or rewritten through a new type if an ADR accepts the data and locking cost.
   - PGA-04-6-a: enum types and labels are migrated, and removal and reordering are refused; renames are not carried into dependents yet; [record](../postgresql-adoption.md#pga-04-6-a--enum-migrations).
   - PGA-04-7: columns are retyped to, from and between enums, which completes the way forward of a removal; [record](../postgresql-adoption.md#pga-04-7--retyping-through-enums).
+  - PGA-04-8: the PostgreSQL driver introspects enums, reports their drift and checks external enums, so it applies these migrations; [record](../postgresql-adoption.md#pga-04-8--enum-introspection-and-drift).
 - [x] Handle the transaction restriction: a value added by `ADD VALUE` cannot be used in the same transaction. Either refuse plans that add a value and use it, or split them in a documented way.
   - PGA-04-6-b: such plans are refused (`NewEnumValueUsed`), and enum and value renames are carried into dependents without rebuilds; [record](../postgresql-adoption.md#pga-04-6-b--carried-enum-renames-and-new-values).
 - [ ] Add a general "allowed values" refinement to the semantic contract, used by PostgreSQL enums and MySQL `enum` (ADR 0011 lists it as a follow-up). Map it to TypeScript literal unions in Kysely and Effect SQL.

@@ -29,6 +29,7 @@ import {
   canonicalDatabaseSchema,
   dialect,
   encodeMigration,
+  extensionCatalog,
   fromDatabaseSchema,
   lowerMigration,
 } from "@uncutsql/postgresql";
@@ -279,10 +280,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "function public.f with result type t",
   ],
   [
-    "CREATE TYPE mood AS ENUM ('ok'); CREATE FUNCTION f(a mood) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-    "function public.f with argument type mood",
-  ],
-  [
     "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
     "function public.f with result type inet",
   ],
@@ -302,7 +299,19 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
     "function public.f with an argument default reading a sequence",
   ],
-  ["CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok')", "type app.mood"],
+  [
+    // Any extension; no catalog extension provides an enum, and `plpgsql` is on every server.
+    "CREATE TYPE mood AS ENUM ('ok'); ALTER EXTENSION plpgsql ADD TYPE mood",
+    "type public.mood is owned by extension plpgsql",
+  ],
+  // A range type is named through its constructor functions, which are read first.
+  ["CREATE TYPE span AS RANGE (subtype = integer)", "function public.span in language internal"],
+  ["CREATE TYPE shell", "type public.shell"],
+  ["CREATE TYPE mood AS ENUM ('ok'); CREATE DOMAIN good AS mood", "domain public.good"],
+  [
+    "CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok'); CREATE DOMAIN app.good AS app.mood",
+    "domain app.good",
+  ],
   ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
   ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
@@ -2374,6 +2383,234 @@ native("externals accept a partitioned table, arrays, modifiers and arguments", 
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Enum types (ADR 0028 Decision 5).
+
+const enumFixtures = new URL(
+  "../../postgresql/tests/fixtures/schema/valid-enums/",
+  import.meta.url,
+);
+const enumFixture = (file: string): string => readFileSync(new URL(file, enumFixtures), "utf8");
+
+/** Applies one generated migration, again with nothing pending, reads and rolls back. */
+const enumRoundTrip = async (client: pg.Client, text: string, managed?: readonly string[]) => {
+  const { files, models } = migrationFiles([text]);
+  const target = await urlOf(client);
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  const state = await read(client, managed);
+  assert.deepEqual(state.model, declared(text));
+  assert.deepEqual(
+    await Effect.runPromise(
+      rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+    ),
+    { appliedIds: [], lastAppliedId: 0, rolledBackId: 1 },
+  );
+  return state;
+};
+
+native("enums: the fixture is introspected as declared", async () => {
+  const text = enumFixture("enums.sql");
+  assert.deepEqual((await live(text)).model, declared(text));
+});
+
+native("enums: quoted, empty, ordered, array and signature enums migrate through", async () => {
+  await server.withDatabase(async (client) => {
+    const { fingerprint } = await enumRoundTrip(client, enumFixture("enums.sql"));
+    assert.deepEqual(
+      fingerprint.enums.filter((row) => row["schema"] === "app"),
+      [
+        { labels: "[]", name: "empty", schema: "app" },
+        { labels: '["xs", "s", "m", "l", "xl", "xxl"]', name: "size", schema: "app" },
+      ],
+    );
+  });
+});
+
+native("enums: managed references to external enums migrate through", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(enumFixture("external-enums.setup.sql"));
+    const { fingerprint } = await enumRoundTrip(client, enumFixture("external-enums.sql"), [
+      "public",
+    ]);
+    assert.deepEqual(fingerprint.enums, [{ labels: '["ok"]', name: "mood", schema: "public" }]);
+  });
+});
+
+native("enums: equal label orders give equal states", async () => {
+  const added = await live(`CREATE TYPE s AS ENUM ('b', 'd');
+    ALTER TYPE s ADD VALUE 'a' BEFORE 'b'; ALTER TYPE s ADD VALUE 'c' AFTER 'b'`);
+  assert.deepEqual(added, await live("CREATE TYPE s AS ENUM ('a', 'b', 'c', 'd')"));
+});
+
+native("enums: a later migration adds a value before another one", async () => {
+  const first = "CREATE TYPE status AS ENUM ('closed'); CREATE TABLE t (s status DEFAULT 'closed')";
+  const { files, models } = migrationFiles([first]);
+  const next = modelOf(first.replace("('closed')", "('open', 'closed')"));
+  const sql = encode(upMigration(models[1]!, next), models[1]!, next);
+  // PostgreSQL cannot remove a value, so the file has no down SQL.
+  const added: MigrationSource = {
+    down: { reason: "enum values cannot be removed" },
+    id: 2,
+    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
+    sql,
+  };
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, [...files, added], next), {
+      appliedIds: [1, 2],
+      lastAppliedId: 2,
+    });
+    assert.deepEqual(await apply(target, [...files, added], next), {
+      appliedIds: [],
+      lastAppliedId: 2,
+    });
+    assert.deepEqual((await read(client)).model.enums?.[0]?.values, ["open", "closed"]);
+  });
+});
+
+native("enums: hand-made label and type changes are drift", async () => {
+  const lonely = "CREATE TYPE lonely AS ENUM ('a', 'b')";
+  const { files, models } = migrationFiles([
+    `${lonely}; CREATE TYPE status AS ENUM ('open'); CREATE TABLE t (s status)`,
+  ]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    const drifted = async (change: string, restore: string, entries = "enums") => {
+      await client.query(change);
+      assert.match(
+        (await applyFailure(target, files, models[1]!)).message,
+        /^Database schema differs \(applied\): \d+$/,
+        change,
+      );
+      assert.equal(
+        await fingerprintFailure(target, files, models[1]!),
+        `Database catalog differs from the last applied migration: ${entries}`,
+        change,
+      );
+      await client.query(restore);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [],
+        lastAppliedId: 1,
+      });
+    };
+    const recreate = `DROP TYPE lonely; ${lonely}`;
+    await drifted("ALTER TYPE lonely ADD VALUE 'c'", recreate);
+    await drifted(
+      "ALTER TYPE lonely RENAME VALUE 'a' TO 'z'",
+      "ALTER TYPE lonely RENAME VALUE 'z' TO 'a'",
+    );
+    await drifted("DROP TYPE lonely; CREATE TYPE lonely AS ENUM ('b', 'a')", recreate);
+    await drifted("CREATE TYPE extra AS ENUM ()", "DROP TYPE extra");
+    await drifted("DROP TYPE lonely", lonely);
+    await drifted(
+      "ALTER TYPE status RENAME TO state",
+      "ALTER TYPE state RENAME TO status",
+      "columns, enums",
+    );
+  });
+});
+
+native("enums: a history row without the entry reports no drift", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["enums"]);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+native("enums: a database holding only an enum is nonempty", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TYPE s AS ENUM ()");
+    const error = await applyFailure(await urlOf(client), files, models[1]!);
+    assert.match(error.message, /^Refusing to apply to a nonempty database/);
+  });
+});
+
+const externalEnum = `DECLARE EXTERNAL TYPE auth."Level" AS ENUM ('aal1', 'aal2');
+  DECLARE EXTERNAL TABLE auth.sessions (level auth."Level", past auth."Level"[]);
+  DECLARE EXTERNAL FUNCTION auth.next(auth."Level"[]) RETURNS SETOF auth."Level";
+  CREATE TABLE t (level auth."Level")`;
+const externalEnumSetup = (type: string) => `CREATE SCHEMA auth; ${type};
+  CREATE TABLE auth.sessions (level auth."Level", past auth."Level"[]);
+  CREATE FUNCTION auth.next(auth."Level"[]) RETURNS SETOF auth."Level" LANGUAGE sql
+    AS 'SELECT unnest($1)'`;
+const levels = `CREATE TYPE auth."Level" AS ENUM ('aal1', 'aal2')`;
+
+native("enums: apply accepts matching external enums", async () => {
+  const { files, models } = migrationFiles([externalEnum]);
+  await server.withDatabase(async (client) => {
+    await client.query(externalEnumSetup(levels));
+    assert.deepEqual(await apply(await urlOf(client), files, models[1]!), {
+      appliedIds: [1],
+      lastAppliedId: 1,
+    });
+  });
+});
+
+const enumRefusals: readonly (readonly [string, string, string])[] = [
+  [
+    "a missing enum",
+    "CREATE SCHEMA auth",
+    "type auth.Level is missing; table auth.sessions is missing; function auth.next(enum auth.Level[]) is missing",
+  ],
+  [
+    "a type that is not an enum",
+    externalEnumSetup(`CREATE DOMAIN auth."Level" AS text`),
+    'type auth.Level is not an enum; table auth.sessions column level is auth."Level", declared enum auth.Level; table auth.sessions column past is auth."Level"[], declared enum auth.Level[]; function auth.next(enum auth.Level[]) returns SETOF auth."Level", declared SETOF enum auth.Level',
+  ],
+  [
+    "an extra label",
+    externalEnumSetup(`CREATE TYPE auth."Level" AS ENUM ('aal1', 'aal2', 'aal3')`),
+    "type auth.Level has labels ('aal1', 'aal2', 'aal3'), declared ('aal1', 'aal2')",
+  ],
+  [
+    "reordered labels",
+    externalEnumSetup(`CREATE TYPE auth."Level" AS ENUM ('aal2', 'aal1')`),
+    "type auth.Level has labels ('aal2', 'aal1'), declared ('aal1', 'aal2')",
+  ],
+];
+
+for (const [name, setup, message] of enumRefusals) {
+  native(`enums: apply refuses ${name} among the externals`, async () => {
+    const { files, models } = migrationFiles([externalEnum]);
+    await server.withDatabase(async (client) => {
+      await client.query(setup);
+      const error = await applyFailure(await urlOf(client), files, models[1]!);
+      assert.equal(error.message, `${mismatch}${message}`);
+      assert.equal(await tableExists(client, "t"), false);
+    });
+  });
+}
+
+test(
+  "enums: no catalog extension available on the server provides one",
+  { skip: server.skip },
+  async (context) => {
+    await server.withDatabase(async (client) => {
+      const { rows } = await client.query("SELECT name FROM pg_available_extensions");
+      const available = new Set(rows.map((row) => row.name as string));
+      const installed = extensionCatalog.filter(({ name }) => available.has(name));
+      assert.ok(installed.length > 0);
+      for (const { name } of installed) {
+        await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+      }
+      const enums = await client.query(`SELECT t.typname FROM pg_type t
+        JOIN pg_depend d ON d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e'
+        WHERE t.typtype = 'e'`);
+      assert.deepEqual(enums.rows, []);
+      const missing = extensionCatalog.filter(({ name }) => !available.has(name));
+      context.diagnostic(
+        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}`,
+      );
+    });
+  },
+);
 
 native(
   "externals are checked with nothing pending and between migrations, not by down",
