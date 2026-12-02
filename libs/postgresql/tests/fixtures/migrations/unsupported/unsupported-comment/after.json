@@ -1,4 +1,0 @@
-{
-  "sql": "CREATE TABLE public.t (a integer);",
-  "merge": { "tables": [{ "comment": "Items" }] }
-}

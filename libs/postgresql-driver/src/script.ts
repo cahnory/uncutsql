@@ -171,6 +171,21 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
   return undefined;
 };
 
+/** The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` is the other one. */
+const commentKinds: ReadonlySet<string> = new Set([
+  "column",
+  "constraint",
+  "extension",
+  "function",
+  "index",
+  "schema",
+  "sequence",
+  "table",
+  "trigger",
+  "type",
+  "view",
+]);
+
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
@@ -214,6 +229,12 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "lock":
       return second === "table";
+    case "comment":
+      // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
+      return (
+        second === "on" &&
+        (commentKinds.has(third ?? "") || (third === "materialized" && fourth === "view"))
+      );
     default:
       return false;
   }

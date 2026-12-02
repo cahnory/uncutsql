@@ -1,5 +1,5 @@
-// Commented schemas that the native suite applies and reads back from `pg_description`. Migration
-// lowering refuses comments, so they are not fixtures of the migration oracle.
+// Commented schemas that the native suite applies and reads back from `pg_description`, from their
+// canonical output and from a migration out of an empty database.
 
 /** A comment on every target kind (ADR 0029 Decision 1). Functions of one name differ in arity. */
 export const commented = `

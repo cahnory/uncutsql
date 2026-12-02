@@ -3,6 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CommentTarget } from "../codecs/comment.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
@@ -82,7 +83,9 @@ export type MigrationOperation =
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
   | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
   /** One `DROP FUNCTION … RESTRICT`, dependents first. */
-  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] };
+  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
+  /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
+  | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string };
 
 /** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
@@ -157,7 +160,6 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
-  | "UnsupportedComment"
   | "UnsupportedEnumValueOrder"
   | "UnsupportedEnumValueRemoval"
   | "UnsupportedExtensionChange"

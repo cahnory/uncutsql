@@ -573,8 +573,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 `codecs/comment.ts` reads `COMMENT ON target IS string`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
-`CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments; migration
-lowering still refuses them (`UnsupportedComment`). Target names are reported by the
+`CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments, and
+migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
 [language service](#language-service).
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
@@ -620,6 +620,23 @@ lowering still refuses them (`UnsupportedComment`). Target names are reported by
 - `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
 - Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
   canonical output of `tests/fixtures/comment-cases.ts`.
+
+### Comment migrations
+
+Phase 12c (ADR 0029 Decision 3; `migration/comments.ts`), after 12b and before `DROP SCHEMA`,
+writes at most one `COMMENT ON` per object: namespaces, extensions, enums, sequences, functions,
+then each table (itself, columns, constraints, indexes), each view (itself, columns) and triggers.
+
+- Created objects with a comment get `IS '…'`: those of create procedures, added columns and
+  indexes, and added or changed constraints.
+- `SetComment` writes the after text, or `IS NULL`; `public` and extensions get their default text
+  (`defaultComment`), also when the after model no longer lists `public`.
+- Constraint comments are compared again between the constraints that lowering keeps, and
+  function comments between the enum-renamed before model and the after model, because core pairs
+  neither across the renames.
+- A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
+- Not yet (PGA-09-6-b): objects that are dropped and created keep no unchanged comment.
+- Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
 
 ## External declarations
 
@@ -966,7 +983,13 @@ The driver accepts these body statements, matched on their leading keywords:
   `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
 - `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
-- `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`.
+- `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`;
+- `COMMENT ON` followed by `COLUMN`, `CONSTRAINT`, `EXTENSION`, `FUNCTION`, `INDEX`,
+  `MATERIALIZED VIEW`, `SCHEMA`, `SEQUENCE`, `TABLE`, `TRIGGER`, `TYPE` or `VIEW`.
+
+Lowering writes `COMMENT ON kind target IS '…'` or `… IS NULL`, never `IS ''`, with the target
+forms of canonical output. The text is a standard string, so it may span lines. The driver
+refuses every other `COMMENT ON` kind, `DATABASE` and `ROLE` included.
 
 Lowering writes `CREATE TYPE s.n AS ENUM (…)`, `DROP TYPE s.n`, `ALTER TYPE s.n RENAME TO m`,
 `ALTER TYPE s.n RENAME VALUE 'a' TO 'b'` and `ALTER TYPE s.n ADD VALUE 'x' [BEFORE 'y']`, never
@@ -1012,6 +1035,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-09-6-a (ADR 0029 Decision 3): the script format gains `COMMENT ON`, which a driver of this
+  format must accept. `MigrationOperation` gains `CommentOn`, and `MigrationDiagnosticCode` loses
+  `UnsupportedComment`: commented models lower. Changed message: `FunctionRecreated` ends
+  "privileges and ownership set outside uncutsql are lost".
 - PGA-09-4-b (ADR 0029 Decision 1): `ExtensionEntry` gains the required `comment`.
   `toDatabaseSchema` leaves out a comment equal to the default of `public` or of an extension, and
   `fromDatabaseSchema` does not write one.

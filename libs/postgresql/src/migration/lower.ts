@@ -1,13 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import {
-  commentObjects,
-  functionKey,
-  schemaValueEqual,
-  tableKey,
-  triggerKey,
-} from "@uncutsql/core";
+import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -61,6 +55,7 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
+import { commentOperations, constraintSlot } from "./comments.ts";
 import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
 import {
   checkName,
@@ -92,7 +87,8 @@ import type {
  * 6a, 7b, 8b and 11b of ADR 0022 Decision 5, and the function phases 7c, 8c and 9b of ADR 0023
  * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, the extension
  * phases 2b and 12b of ADR 0026 Decision 5, the trigger phases 2c and 12a of ADR 0027
- * Decision 4, and the enum phases 2d and 9c of ADR 0028 Decision 4.
+ * Decision 4, the enum phases 2d and 9c of ADR 0028 Decision 4, and the comment phase 12c of
+ * ADR 0029 Decision 3.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -962,17 +958,6 @@ export const lowerMigration = (
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const early = [
       ...migration.procedures.flatMap(procedureDiagnostics),
-      // ADR 0029: comments are refused by name until phase 12c writes them.
-      ...commentObjects(
-        [original, after],
-        migration.procedures.flatMap((procedure) =>
-          procedure._tag === "SetComment" ? [procedure.target] : [],
-        ),
-      ).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedComment",
-        message: `${item.label}: comments are not supported in PostgreSQL yet; remove the comment`,
-        table: item.identity,
-      })),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -1273,6 +1258,9 @@ export const lowerMigration = (
     const touched = new Set<string>(created);
     /** After key → after names of the columns `ALTER COLUMN TYPE` rewrites. */
     const retyped = new Map<string, Set<string>>();
+    /** Phase 12c: constraints of existing tables that are added, or kept with another comment. */
+    const createdConstraints = new Set<string>();
+    const changedConstraints = new Set<string>();
     /** Non-foreign-key constraints added to existing tables (phase 11, first). */
     const constraintAdds: MigrationOperation[] = [];
     /** Primary and unique keys dropped from surviving tables, by after table and column set. */
@@ -1872,6 +1860,21 @@ export const lowerMigration = (
         ...unmatched,
       ];
       const addedConstraints = desired.filter((item) => !matched.has(item));
+      // A rebuilt CHECK is recreated, not added.
+      const recreatedChecks = [...rebuiltChecks, ...retypedChecks];
+      for (const item of [
+        ...inline,
+        ...addedConstraints.filter(
+          (entry) => !recreatedChecks.some((check) => sameDefinition(check, entry)),
+        ),
+      ]) {
+        createdConstraints.add(constraintSlot(newId, nameOf(item)));
+      }
+      for (const [item, entry] of matched) {
+        if (item.comment !== entry.comment) {
+          changedConstraints.add(constraintSlot(newId, nameOf(item)));
+        }
+      }
       /** Kept name (after derived-name renames) → desired name. */
       const renameTo = new Map([...matched].map(([item, entry]) => [nameOf(entry), nameOf(item)]));
       for (const item of droppedConstraints) {
@@ -2462,7 +2465,7 @@ export const lowerMigration = (
       if (recreatedFunctions.has(functionKey(fn))) {
         warnings.push({
           code: "FunctionRecreated",
-          message: `Function ${functionText(fn)} is dropped and created: privileges, ownership and comments set outside uncutsql are lost`,
+          message: `Function ${functionText(fn)} is dropped and created: privileges and ownership set outside uncutsql are lost`,
           table: qualified(fn.identity),
         });
       }
@@ -2666,6 +2669,17 @@ export const lowerMigration = (
     }
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     operations.push(...extensions.drop);
+    // Phase 12c: comments, once every object is in its after state.
+    operations.push(
+      ...commentOperations({
+        after,
+        before,
+        changedConstraints,
+        createdConstraints,
+        procedures,
+        writtenViews: viewCreates,
+      }),
+    );
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {

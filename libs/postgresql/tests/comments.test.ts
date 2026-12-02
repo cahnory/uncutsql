@@ -11,7 +11,6 @@ import type { DatabaseSchema } from "@uncutsql/core";
 import {
   canonicalDatabaseSchema,
   fromDatabaseSchema,
-  lowerMigration,
   schema,
   toDatabaseSchema,
 } from "../src/index.ts";
@@ -368,15 +367,4 @@ test("a default comment still counts as the comment of its object", () => {
     "COMMENT ON SCHEMA public IS 'standard public schema'; COMMENT ON SCHEMA public IS 'x';",
   );
   assert.equal(diagnostic!.code, "DuplicateComment");
-});
-
-test("migration lowering refuses comments by name", () => {
-  const plain = modelOf("CREATE TABLE public.t (a integer);");
-  const after = modelOf("CREATE TABLE public.t (a integer); COMMENT ON COLUMN t.a IS 'Count';");
-  const result = Effect.runSync(Effect.result(lowerMigration({ procedures: [] }, plain, after)));
-  assert.ok(Result.isFailure(result));
-  assert.match(
-    result.failure.message,
-    /Comment on column public\.t\.a: comments are not supported in PostgreSQL yet/,
-  );
 });

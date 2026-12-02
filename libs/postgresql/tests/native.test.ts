@@ -1396,6 +1396,88 @@ for (const [name, text] of Object.entries({ commented, defaultComments, quotedCo
   });
 }
 
+// ADR 0029 Decision 3: migrations give PostgreSQL the comments of the after model.
+
+const commentMigration = (beforeSql: string, afterSql: string): string => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  return Effect.runSync(script(upMigration(before, after), before, after));
+};
+
+/** The statements of a script without its envelope. */
+const body = (sql: string) => sql.split("\n").filter((line) => !/^(BEGIN|COMMIT|--)/.test(line));
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: migrating from an empty database to ${name} gives its comments`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(
+        commentMigration("", text).replace(
+          /^BEGIN;$/m,
+          "BEGIN;\nSET LOCAL check_function_bodies = off;",
+        ),
+      );
+      await assertDescriptions(client, convertModel(text));
+    });
+  });
+}
+
+const commentedTable = (comments: string) =>
+  `CREATE EXTENSION citext; CREATE TABLE t (a integer); ${comments}`;
+
+for (const [title, beforeComments, afterComments, statement] of [
+  [
+    "a changed comment is one statement",
+    "COMMENT ON COLUMN t.a IS 'old';",
+    "COMMENT ON COLUMN t.a IS 'new';",
+    "COMMENT ON COLUMN public.t.a IS 'new';",
+  ],
+  [
+    "a removed comment is IS NULL",
+    "COMMENT ON TABLE t IS 'old';",
+    "",
+    "COMMENT ON TABLE public.t IS NULL;",
+  ],
+  [
+    "removing an extension's comment restores its default",
+    "COMMENT ON EXTENSION citext IS 'mine';",
+    "",
+    "COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';",
+  ],
+  [
+    "removing the comment of public restores its default",
+    "COMMENT ON SCHEMA public IS 'mine';",
+    "",
+    "COMMENT ON SCHEMA public IS 'standard public schema';",
+  ],
+] as const) {
+  native(`comments: ${title}`, async () => {
+    const beforeSql = commentedTable(beforeComments);
+    const afterSql = commentedTable(afterComments);
+    const sql = commentMigration(beforeSql, afterSql);
+    assert.deepEqual(body(sql), [statement]);
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(beforeSql));
+      await client.query(sql);
+      await assertDescriptions(client, convertModel(afterSql));
+    });
+  });
+}
+
+native("comments: a failing migration rolls the comment back (P6)", async () => {
+  const beforeSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'old';";
+  const afterSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'new';";
+  const sql = commentMigration(beforeSql, afterSql);
+  await server.withDatabase(async (client) => {
+    await client.query(fromModel(beforeSql));
+    await assert.rejects(
+      client.query(sql.replace(/^COMMIT;$/m, "SELECT 1 / 0;\nCOMMIT;")),
+      /division by zero/,
+    );
+    await client.query("ROLLBACK");
+    await assertDescriptions(client, convertModel(beforeSql));
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 7. Column facts (ADR 0005, Decision 2): write policies of identity and generated columns,
 // usable defaults, insert-time narrowing and CREATE TABLE-time literal coercion.

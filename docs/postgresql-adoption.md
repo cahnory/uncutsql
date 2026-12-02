@@ -1183,6 +1183,15 @@ The language service reports `COMMENT ON` target names, so navigation and rename
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
+## PGA-09-6-a — Comment migrations
+
+Migrations write comments in phase 12c for created objects and `SetComment`, including `IS NULL` and the default text of `public` and extensions, and the driver script accepts `COMMENT ON` ([phase notes](../libs/postgresql/DEVELOPMENT.md#comment-migrations)).
+
+- Native, PostgreSQL 18.7: migrating from an empty database to the commented fixtures gives the model's `pg_description`; a changed, removed and default-restoring comment is one statement each; a failing migration rolls the comment back.
+- Remaining (PGA-09-6-b): comments of recreated objects. Until then an unchanged comment is lost when its object is dropped and created.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
 ## PGA-09-8 — Comments in the semantic contract and generators
 
 Relations and columns of the semantic contract carry `comment`. The mapper copies it to mapped tables and columns unless `comments: false`, and `addJsDocComment` renders it in the Kysely and Effect SQL outputs ([ADR 0029](adr/0029-postgresql-comments.md) Decision 5; [user documentation](codegen.md#documentation-comments), [contract notes](../libs/typescript/DEVELOPMENT.md#mapped-schemas)). No resolver fills the field until PGA-09-9. Output for schemas without comments is unchanged.

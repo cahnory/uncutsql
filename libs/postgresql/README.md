@@ -371,8 +371,17 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
   `U&'…'` are rejected.
 
-Migrations do not support comments yet and refuse a schema that has them. Default comments do not
-count.
+Migrations write comments near the end of the script, once every object has its final shape:
+
+- a created object gets its comment;
+- a changed comment on an object that stays is one `COMMENT ON … IS '…'` statement, and a removed
+  one is `COMMENT ON … IS NULL`. Removing your comment from `public` or from an extension gives it
+  its default text back;
+- down migrations restore the previous comments.
+
+Not supported yet: when a migration drops and creates an object again (for example a rebuilt view,
+a recreated function or trigger, or a changed index), its unchanged comment is not written again
+and is missing from the database afterwards.
 
 ### Objects that another tool owns
 
@@ -442,7 +451,7 @@ ones it leaves out. Any other change drops and creates the function, together wi
 indexes, `CHECK` constraints, defaults and generated columns that call it, and the functions whose
 argument defaults call it. The script's `-- WARNING:` lines say:
 
-- that a dropped and created function loses the privileges, ownership and comments set outside
+- that a dropped and created function loses the privileges and ownership set outside
   UncutSQL (`FunctionRecreated`);
 - which indexes, `CHECK` constraints and stored generated columns are rebuilt (`FunctionDependentsRebuilt`).
   PostgreSQL does not rebuild them when a body changes, so any change except `COST`, `ROWS` or

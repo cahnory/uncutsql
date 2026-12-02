@@ -368,13 +368,21 @@ export const commentTypeProblems = (target: CommentTarget) =>
 const publicComment = "standard public schema";
 
 /**
- * Whether `text` is the comment the object has without any `COMMENT ON`: that of `public`, or the
- * one `CREATE EXTENSION` gives (ADR 0029 Decision 1, "Default comments").
+ * The comment a schema or extension has without any `COMMENT ON`: that of `public`, or the one
+ * `CREATE EXTENSION` gives (ADR 0029 Decision 1, "Default comments").
  */
+export const defaultComment = (
+  kind: "extension" | "namespace",
+  name: string,
+): string | undefined =>
+  kind === "extension"
+    ? extensionByName(name)?.comment
+    : name === defaultNamespace
+      ? publicComment
+      : undefined;
+
 const isDefaultComment = (kind: "extension" | "namespace", name: string, text: unknown): boolean =>
-  kind === "namespace"
-    ? name === defaultNamespace && text === publicComment
-    : text !== undefined && text === extensionByName(name)?.comment;
+  text !== undefined && text === defaultComment(kind, name);
 
 /** `database` without the comments that equal a default one, which the model does not hold. */
 export const withoutDefaultComments = (database: DatabaseSchema): DatabaseSchema => {

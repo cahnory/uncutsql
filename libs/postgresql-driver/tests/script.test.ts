@@ -181,8 +181,35 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
   );
 });
 
+test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
+  const statements = [
+    "COLUMN app.t.a",
+    "CONSTRAINT t_pkey ON app.t",
+    "EXTENSION citext",
+    "FUNCTION app.f(integer)",
+    "INDEX app.i",
+    "MATERIALIZED VIEW app.m",
+    "SCHEMA app",
+    "SEQUENCE app.s",
+    "TABLE app.t",
+    "TRIGGER r ON app.t",
+    "TYPE app.e",
+    "VIEW app.v",
+  ].map((target) => `COMMENT ON ${target} IS 'a; ''b''\nc'`);
+  assert.equal(
+    body(wrap(statements.map((statement) => `${statement};`).join("\n"))).length,
+    statements.length,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
+    "COMMENT ON DATABASE other IS 'x'",
+    "COMMENT ON ROLE someone IS 'x'",
+    "COMMENT ON TABLESPACE s IS 'x'",
+    "COMMENT ON DOMAIN app.d IS 'x'",
+    "COMMENT ON MATERIALIZED TABLE app.t IS 'x'",
+    "COMMENT ON \"TABLE\" app.t IS 'x'",
     "BEGIN",
     "COMMIT",
     "ROLLBACK",
