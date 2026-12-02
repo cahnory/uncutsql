@@ -82,6 +82,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   DerivedNameCollision: true,
   GeneratedDependency: true,
   ImplicitSequenceNameCollision: true,
+  NewEnumValueUsed: true,
   PredefinedNamespace: true,
   ReservedName: true,
   RetainedForeignKey: true,
@@ -139,6 +140,10 @@ for (const name of cases) {
       // ADR 0028 Decision 4 fixes this message, whose remedy is its second sentence.
       if (item.code.startsWith("UnsupportedEnumValue")) {
         assert.match(item.message, /\. Declare the wanted values under a new type name: /);
+        continue;
+      }
+      if (item.code === "NewEnumValueUsed") {
+        assert.match(item.message, /\. Generate and apply a migration that adds the value, /);
         continue;
       }
       // Every message names the object and the remedy.

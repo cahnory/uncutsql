@@ -1034,3 +1034,17 @@ Enum object migrations of [ADR 0028](adr/0028-postgresql-enums.md) Decision 4: [
 Native results, PostgreSQL 18.7: labels added with `BEFORE` and `AFTER` in the schema sort in the declared order and are insertable after the commit; a type rename and a value rename keep a column's rows; a type is dropped after its last column in one migration; a migration that fails after `RENAME VALUE`, `CREATE TYPE` and `ADD VALUE` restores the catalog.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-04-6-b — Carried enum renames and new values
+
+The rest of [ADR 0028](adr/0028-postgresql-enums.md) Decision 4 except retyping: [PostgreSQL DEVELOPMENT.md](../libs/postgresql/DEVELOPMENT.md#enums).
+
+- `NewEnumValueUsed` also covers function argument defaults and generation expressions, which the migration writes like the objects the ADR lists.
+- A function that has other changes `CREATE OR REPLACE` cannot make is still dropped and created, under the new type name.
+
+Native results, PostgreSQL 18.7:
+
+- A value rename, and separately a type rename, of an enum used by a column, an enum array, a default, a `CHECK`, a partial index, a view, a trigger `WHEN` and a function signature with an argument default each give a script with the one `ALTER TYPE` statement; the catalog then equals a fresh build.
+- In the transaction that adds a value, PostgreSQL fails with "unsafe use of new value" on a default, a `CHECK`, a partial index, an index expression, a view, a trigger `WHEN` and a function argument default that use it.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

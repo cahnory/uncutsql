@@ -18,6 +18,8 @@ import type {
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { renameEnums } from "../model/enum-renames.ts";
+import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
@@ -247,8 +249,8 @@ const physicalSet = (
 // ---------------------------------------------------------------------------
 // Comparison modulo renames.
 
-/** The table and column renames of a migration, keyed by the before table. */
-export interface Renames {
+/** The renames of a migration, keyed by the before objects. */
+export interface Renames extends EnumRenameMaps {
   /** `tableKey` of the before identity (with its schema) → before column name → after name. */
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
@@ -434,9 +436,15 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
  * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
- * references. View queries are left unchanged.
+ * references. Table and column renames leave view queries unchanged. Enum type and value renames
+ * apply everywhere, view queries and function signatures included.
  */
-export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
+export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
+  const model = renameEnums(database, renames);
+  return renameRelations(model, renames);
+};
+
+const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
   ...(model.triggers === undefined
     ? {}

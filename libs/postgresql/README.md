@@ -455,9 +455,21 @@ As with every dialect, removing or renaming a table or column needs your
 ### Enum migrations
 
 Enum types are created, dropped and renamed, and their labels renamed and added, in place. A
-rename is your answer to the migration's rename question. Added labels take their declared
+rename is your answer to the migration's rename question. PostgreSQL carries it into everything
+that uses the type or label, so columns, defaults, constraints, indexes, views, triggers and
+function signatures that differ only by the rename are left alone. Function bodies are text:
+update the names in them yourself, which replaces the function. Added labels take their declared
 positions. An enum is dropped after the columns and functions that use it. External enums are
 never changed.
+
+**A new label needs two migrations.** PostgreSQL does not let a transaction use a label that it
+adds, so a migration that adds one and writes it in a default, `CHECK` constraint, index, view,
+trigger `WHEN` condition, function argument default or generation expression is refused
+(`NewEnumValueUsed`). This also applies to an existing object that the migration has to create
+again. Add the label in one migration, then use it in the next. A use inside a `LANGUAGE sql`
+function body is not detected: such a migration fails when applied and changes nothing, and the
+same two steps solve it. Existing labels, renamed labels and the labels of a new type can be used
+at once.
 
 PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
 `UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
@@ -466,14 +478,7 @@ make it fail) and drops the old type; a later migration can rename the new type 
 columns is not supported yet. For the same reason, a migration that adds a label has no down
 migration.
 
-Not supported yet:
-
-- Renaming a type that a column uses is refused (`UnsupportedTypeChange`); renaming one that a
-  function signature uses gives a script that fails.
-- Changing a column to or from an enum is refused (`UnsupportedTypeChange`).
-- PostgreSQL does not let a migration use a label that it adds (in a default, a `CHECK`, an index,
-  a view or a function body). Such a script fails and changes nothing: add the label in one
-  migration and use it in the next.
+Not supported yet: changing a column to or from an enum is refused (`UnsupportedTypeChange`).
 
 ## Editor support
 

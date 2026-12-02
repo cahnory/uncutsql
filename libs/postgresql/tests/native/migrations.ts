@@ -440,27 +440,85 @@ export const migrationTests = (
     });
   });
 
-  // The script is planned from the types alone: carrying a type rename into the models of the
-  // columns that use it is PGA-04-6-b. PostgreSQL carries it by itself (P4).
-  native("a type rename and a value rename keep a table column's rows (P4)", async () => {
-    const column = "; CREATE TABLE t (v ";
-    const beforeSql = "CREATE TYPE s AS ENUM ('open', 'done')";
-    const afterSql = "CREATE TYPE state AS ENUM ('new', 'done')";
+  /** Dependents of the enum `type`, whose first label is `open`. */
+  const enumDependents = (type: string, open: string) => `
+    CREATE TYPE ${type} AS ENUM ('${open}', 'done');
+    CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+    CREATE TABLE t (
+      id integer,
+      v ${type} DEFAULT '${open}',
+      many ${type}[] DEFAULT '{${open},done}',
+      CONSTRAINT known CHECK (v IN ('${open}', 'done'))
+    );
+    CREATE INDEX t_open ON t (id) WHERE v = '${open}';
+    CREATE VIEW w AS SELECT id, v FROM t WHERE v = '${open}';
+    CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW WHEN (new.v = '${open}')
+      EXECUTE FUNCTION touch();
+    CREATE FUNCTION keep(s ${type}, d ${type} DEFAULT '${open}'::${type}) RETURNS ${type}
+      LANGUAGE plpgsql AS 'BEGIN RETURN s; END'`;
+
+  /** Migrates a database with rows from one document to another, and compares with a fresh build. */
+  const renameEnum = async (
+    beforeSql: string,
+    afterSql: string,
+    resolutions: Parameters<typeof upMigration>[2],
+    expected: readonly string[],
+  ) => {
     const before = modelOf(beforeSql);
     const after = modelOf(afterSql);
-    const up = upMigration(before, after, {
-      "public.s": { action: "rename", target: "state" },
-      "public.s.open": { action: "rename", target: "new" },
-    });
-    const sql = Effect.runSync(script(up, before, after));
-    assert.match(sql, /^ALTER TYPE public\.s RENAME TO state;$/m);
-    assert.match(sql, /^ALTER TYPE public\.state RENAME VALUE 'open' TO 'new';$/m);
-    const fresh = await snapshotOf(`${afterSql}${column}state)`);
+    const sql = Effect.runSync(script(upMigration(before, after, resolutions), before, after));
+    assert.deepEqual(sql.match(/^(?!BEGIN|COMMIT|--).+;$/gm), expected);
+    const fresh = await snapshotOf(afterSql);
     await server.withDatabase(async (client) => {
-      await execute(client, `${beforeSql}${column}s); INSERT INTO t VALUES ('open')`);
+      await execute(client, `${beforeSql}; INSERT INTO t (id) VALUES (1)`);
       await migrate(client, sql);
       assert.deepEqual(await catalogSnapshot(client), fresh);
-      assert.deepEqual((await client.query("SELECT v::text AS v FROM t")).rows, [{ v: "new" }]);
+      const { rows } = await client.query("SELECT keep(v)::text AS v FROM w");
+      assert.equal(rows.length, 1);
+    });
+  };
+
+  native("a value rename is carried into every dependent (P4)", async () => {
+    await renameEnum(
+      enumDependents("s", "open"),
+      enumDependents("s", "new"),
+      { "public.s.open": { action: "rename", target: "new" } },
+      ["ALTER TYPE public.s RENAME VALUE 'open' TO 'new';"],
+    );
+  });
+
+  native("a type rename is carried into columns and function signatures (P4)", async () => {
+    await renameEnum(
+      enumDependents("s", "open"),
+      enumDependents("state", "open"),
+      { "public.s": { action: "rename", target: "state" } },
+      ["ALTER TYPE public.s RENAME TO state;"],
+    );
+  });
+
+  // The plans that `NewEnumValueUsed` refuses, run by hand.
+  native("PostgreSQL refuses a use of a value added in the same transaction (P2)", async () => {
+    const uses = [
+      "ALTER TABLE t ALTER COLUMN v SET DEFAULT 'b'",
+      "ALTER TABLE t ADD CHECK (v <> 'b')",
+      "CREATE INDEX ON t (id) WHERE v = 'b'",
+      "CREATE INDEX ON t ((v = 'b'))",
+      "CREATE VIEW w AS SELECT id FROM t WHERE v = 'b'",
+      "CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW WHEN (new.v = 'b') EXECUTE FUNCTION touch()",
+      "CREATE FUNCTION f(a s DEFAULT 'b'::s) RETURNS integer LANGUAGE plpgsql AS 'BEGIN RETURN 1; END'",
+    ];
+    await server.withDatabase(async (client) => {
+      await execute(
+        client,
+        `CREATE TYPE s AS ENUM ('a'); CREATE TABLE t (id integer, v s);
+         CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+      );
+      for (const use of uses) {
+        await client.query("BEGIN");
+        await client.query("ALTER TYPE s ADD VALUE 'b'");
+        await assert.rejects(client.query(use), /unsafe use of new value "b"/, use);
+        await client.query("ROLLBACK");
+      }
     });
   });
 

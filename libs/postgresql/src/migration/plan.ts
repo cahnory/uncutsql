@@ -146,6 +146,7 @@ export type MigrationDiagnosticCode =
   | "DerivedNameCollision"
   | "GeneratedDependency"
   | "ImplicitSequenceNameCollision"
+  | "NewEnumValueUsed"
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"

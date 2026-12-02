@@ -55,6 +55,7 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, involvesExtensionType, lossless } from "./casts.ts";
+import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -947,19 +948,18 @@ interface SurvivingTable {
  */
 export const lowerMigration = (
   migration: DatabaseMigration,
-  before: DatabaseSchema,
+  original: DatabaseSchema,
   after: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    const procedures = migration.procedures;
     const early = [
-      ...procedures.flatMap(procedureDiagnostics),
+      ...migration.procedures.flatMap(procedureDiagnostics),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
-        before,
+        original,
         new Set((after.sequences ?? []).map((item) => resolvedTableKey(item.identity))),
       ),
     ];
@@ -967,8 +967,16 @@ export const lowerMigration = (
       return yield* fail(early);
     }
     // Lowering refuses exactly what materialization refuses.
-    yield* fromDatabaseSchema(before);
+    yield* fromDatabaseSchema(original);
     const afterStatements = yield* fromDatabaseSchema(after);
+    // ADR 0028 Decision 4: PostgreSQL carries enum renames into every dependent, so the rest of
+    // the plan reads the before model as renamed. Phase 2d runs before anything that names them.
+    const carried = enumRenames(migration.procedures);
+    const carries = carried.enums.size > 0 || carried.values.size > 0;
+    const before = applyRenames(original, { ...carried, tables: new Map() });
+    const procedures = carries
+      ? carriedProcedures(migration.procedures, before, after)
+      : migration.procedures;
     const enums = enumOperations(procedures);
     if (enums.diagnostics.length) {
       return yield* fail(enums.diagnostics);
@@ -2400,6 +2408,7 @@ export const lowerMigration = (
     // the functions their argument defaults call, before phase 9's defaults and generated columns
     // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
     // attribute it does not state, so the definition is always complete.
+    const writtenFunctions = new Set<string>();
     {
       const written = [
         ...addedFunctions,
@@ -2409,6 +2418,7 @@ export const lowerMigration = (
       ];
       for (const fn of orderFunctions(written) ?? written) {
         const key = functionKey(fn);
+        writtenFunctions.add(key);
         operations.push({
           _tag: "CreateFunction",
           definition: {
@@ -2553,6 +2563,10 @@ export const lowerMigration = (
       if (procedure._tag === "DropNamespace") {
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
+    }
+    const unusable = yield* newValueDiagnostics(after, operations, writtenFunctions);
+    if (unusable.length) {
+      return yield* fail(unusable);
     }
     // Casts in expressions hold enum model values; the encoders write type names.
     return { operations: enumTypeSyntax(operations), warnings };

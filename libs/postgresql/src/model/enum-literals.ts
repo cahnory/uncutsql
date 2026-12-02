@@ -26,6 +26,8 @@ export interface EnumLiteralOwner {
   readonly identity: TableIdentity;
   /** The place as messages write it: `the default of column a of table public.t`. */
   readonly place: string;
+  /** The model object: a constraint of a table or column, an index, view, trigger or function. */
+  readonly source: unknown;
 }
 
 /** Called for each literal that resolves to an enum; returns the label to write there. */
@@ -502,7 +504,12 @@ export const mapEnumLiterals = (
           : item.kind === "Check"
             ? `a CHECK constraint of ${of}`
             : `an expression of ${of}`;
-      const owner = { identity, place, ...(column === undefined ? {} : { column: column.name }) };
+      const owner = {
+        identity,
+        place,
+        source: item,
+        ...(column === undefined ? {} : { column: column.name }),
+      };
       const type = column?.dataType;
       return mapChildren(item, (properties, key) =>
         key === "properties"
@@ -543,6 +550,7 @@ export const mapEnumLiterals = (
           const owner = {
             identity: { name, schema: identity.schema! },
             place: `index ${identity.schema}.${name}`,
+            source: index,
           };
           return mapChildren(index, (part, field) =>
             field === "terms" || field === "where" ? walked(part, owner, environment) : part,
@@ -563,6 +571,7 @@ export const mapEnumLiterals = (
           const owner = {
             identity: view.identity,
             place: `view ${view.identity.schema}.${view.name}`,
+            source: view,
           };
           return mapChildren(view, (query, field) =>
             field === "query" ? walked(query as SchemaValue, owner, untyped) : query,
@@ -578,6 +587,7 @@ export const mapEnumLiterals = (
           const owner = {
             identity: trigger.target,
             place: `the WHEN condition of trigger ${trigger.name} on ${schema}.${name}`,
+            source: trigger,
           };
           return mapChildren(trigger, (definition, field) =>
             field === "definition"
@@ -593,6 +603,7 @@ export const mapEnumLiterals = (
           const owner = {
             identity: fn.identity,
             place: `function ${fn.identity.schema}.${fn.name}`,
+            source: fn,
           };
           return mapChildren(fn, (definition, field) =>
             field === "definition" ? walked(definition, owner, untyped) : definition,

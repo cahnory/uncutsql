@@ -423,6 +423,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
 - [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
 - [x] 23. Enum object migrations (PGA-04-6-a, ADR 0028 Decision 4): see [Enums](#enums).
+- [x] 24. Carried enum renames and `NewEnumValueUsed` (PGA-04-6-b): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -458,19 +459,31 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   `UnsupportedEnumValueOrder`, so the down plan of an added label is unavailable. External enums
   produce no procedure. Lowering converts the enum values of casts in its operations to type names
   (`enumTypeSyntax`).
-- **Not yet.** Renames are not carried into dependents (PGA-04-6-b): a column that uses a renamed
-  type is `UnsupportedTypeChange`, a function with it in its signature gives a script that fails
-  at apply (it drops the signature under the old type name), and dependents that name a renamed
-  label are rebuilt. A use of an added label in the same migration is not refused yet
-  (`NewEnumValueUsed`, PGA-04-6-b) and fails at apply. Retyping to or from an enum is
+- **Carried renames.** `applyRenames` first applies `renameEnums` (`model/enum-renames.ts`): enum
+  declarations, every `EnumDataType` and the literals `mapEnumLiterals` finds. Lowering reads that
+  renamed before model everywhere, since phase 2d precedes whatever names a type.
+  `carriedProcedures` (`migration/enum-changes.ts`) then replaces core's function and `ReplaceView`
+  procedures with a comparison against it, which pairs functions whose `functionKey`s are equal
+  modulo renames: unchanged, replaced in place, or recreated when `CREATE OR REPLACE` cannot make
+  the other changes (dropped under the new type name). Tables and triggers are already compared
+  with the renamed model. Core only asks to rename a name that disappears, so no object that core
+  finds unchanged differs after the renames. A bare literal as a function argument default is not
+  a Decision 3 position: renaming its label replaces the function.
+- **New values.** `newValueDiagnostics` runs on the finished operations: for each `AddValue` label
+  it reports `NewEnumValueUsed` for the literals (`mapEnumLiterals` on the after model, CHECK
+  constraints under their physical names) in objects that an operation writes: defaults,
+  generation expressions, CHECK constraints, indexes, views, trigger `WHEN` and function argument
+  defaults. Function bodies are not read.
+- **Not yet.** Retyping to or from an enum is
   `UnsupportedTypeChange` (PGA-04-7). The semantic resolver reads enums as opaque (PGA-04-10).
   Not planned: a table or view that takes the name of an enum the same migration drops, or an enum
   that takes the name of a relation it drops, fails at apply.
 - **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
-  enum, owner)` for every string literal, or array literal element, that resolves to an enum in the
+  enum, owner)` (`owner.source` is the model object) for every string literal, or array literal element, that resolves to an enum in the
   positions of ADR 0028 Decision 3, and writes back the label it returns; unchanged objects keep
   their identity. `UnknownEnumValue` is built on it, on the final model, so labels added by
-  `ADD VALUE` anywhere count; PGA-04-6-b and PGA-04-10 are meant to use it too. External objects
+  `ADD VALUE` anywhere count. Carried renames and `NewEnumValueUsed` are built on it too, and
+  PGA-04-10 is meant to be. External objects
   are not read. In view queries a column is typed through aliases, joins, outer queries, CTEs and
   other views; a compound query, an unlabelled expression column other than a column reference and
   a `*` over a `USING` join leave a relation's columns unknown, so that nothing is reported through
@@ -481,7 +494,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
   exist for access method gin without extension btree_gin" (as for every built-in class name that
   an extension provides for another method).
 - **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/enum-migrations.test.ts`,
-  `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
+  `tests/enum-carried.test.ts`, `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
   `native.test.ts` and `native/migrations.ts`.
 
 ## Triggers
@@ -915,6 +928,8 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-04-6-b (ADR 0028 Decision 4): `MigrationDiagnosticCode` gains `NewEnumValueUsed`, which
+  refuses plans that lowered before and failed at apply.
 - PGA-04-6-a (ADR 0028 Decision 4): the script format gains `CREATE TYPE`, `ALTER TYPE` and
   `DROP TYPE`, which older drivers refuse. `MigrationOperation` gains `CreateType`, `DropType`,
   `RenameType`, `RenameValue` and `AddValue`. `MigrationDiagnosticCode` drops `UnsupportedEnum`
