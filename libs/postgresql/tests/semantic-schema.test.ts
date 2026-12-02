@@ -436,3 +436,37 @@ for (const file of globSync("*.sql", { cwd: fixtures }).toSorted()) {
     assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
   });
 }
+
+test("a foreign key to an external table resolves; externals are not relations", () => {
+  const resolution = resolve(`
+    DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY, email text, UNIQUE (email));
+    DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;
+    CREATE TABLE profiles (
+      id uuid PRIMARY KEY REFERENCES auth.users,
+      email text REFERENCES auth.users (email),
+      owner uuid NOT NULL DEFAULT auth.uid()
+    );
+  `);
+  assert.deepEqual(resolution.diagnostics, []);
+  assert.deepEqual(
+    resolution.schema.relations.map(({ name }) => name),
+    ["profiles"],
+  );
+  const users = { name: "users", schema: "auth" };
+  const profiles = table(resolution, "profiles");
+  assert.deepEqual(profiles.foreignKeys, [
+    { columns: ["id"], target: { columns: ["id"], status: "resolved", table: users } },
+    { columns: ["email"], target: { columns: ["email"], status: "resolved", table: users } },
+  ]);
+  // An external function gives no proof of a non-NULL value: the column is only conditionally omittable.
+  const owner = profiles.columns.find(({ name }) => name === "owner")!;
+  assert.equal(owner.insert.omission.status, "conditional");
+});
+
+test("a foreign key to columns that are no key of an external table is ineligible", () => {
+  const resolution = resolve(`
+    DECLARE EXTERNAL TABLE auth.users (id uuid);
+    CREATE TABLE t (a uuid REFERENCES auth.users (id));
+  `);
+  assert.deepEqual(codes(resolution.diagnostics), ["postgresql.foreign-key.ineligible-target"]);
+});

@@ -199,11 +199,15 @@ const resolveTargetColumns = (
 const quoted = (identity: TableIdentity) =>
   `${JSON.stringify(identity.schema)}.${JSON.stringify(identity.name)}`;
 
-/** The keys of every table and its foreign keys, resolved against `{ schema, name }` targets. */
+/**
+ * The keys of every table and its foreign keys, resolved against `{ schema, name }` targets:
+ * tables and external tables (ADR 0024 Decision 6). External tables get no entry of their own.
+ */
 export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution => {
   const tables = list(schema.tables).map(deriveTableKeys);
+  const externals = list(schema.externals?.tables).map(deriveTableKeys);
   const parents = new Map<string, TableKeys | null>();
-  for (const table of tables) {
+  for (const table of [...tables, ...externals]) {
     const key = tableKey(table.table.identity);
     parents.set(key, parents.has(key) ? null : table);
   }

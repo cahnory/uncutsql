@@ -588,3 +588,11 @@ Corpus acceptance (`pnpm corpus:postgresql`, report unchanged): 1 of 15 (6.7%).
 - Corpus: `model: UndeclaredTable` rises from 424 to 538 occurrences (DDL 288 to 316, pg_dump 136 to 222), 103 from foreign keys and 11 from views; none names a relation that the parsed statements declare, and no `model: UndeclaredColumn` comes from foreign keys. Schemas blocked are unchanged.
 
 Corpus acceptance (`pnpm corpus:postgresql`): 1 of 15 (6.7%).
+
+## PGA-02-6 — Language service and semantics
+
+- External declarations are declared, outlined and referenced; foreign keys to external tables resolve and generated Kysely and Effect SQL code does not change ([notes](../libs/postgresql/DEVELOPMENT.md#progress-at-a-glance), item 17).
+- ADR 0024 Decision 2 expects view `FROM` items to reference tables, which they did not for any table. They now do, for managed tables too. Rename of a table that a view reads is still refused (ADR 0018).
+- ADR 0024 Decision 6 says no generator reads foreign keys, but the TypeScript mapper's branding does: it now skips a resolved target outside `relations` instead of failing with `typescript-unresolved-brand-target`.
+- Core has no external symbol kind, so the Outline distinguishes externals by `detail`.
+- Open: the VS Code hover counts view reads under "foreign key references" (as it already counts calls and sequence owners). Calls resolve to a function declared in the same file only, as for `CREATE FUNCTION`.

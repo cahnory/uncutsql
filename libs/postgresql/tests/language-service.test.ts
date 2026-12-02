@@ -260,12 +260,15 @@ test("references within the same document and spans of the reference nodes", () 
   assert.deepEqual(definitions(analysis.references[1]!, analysis), []);
 });
 
-test("views, index targets and query tables are not references", () => {
+test("view FROM items are references; index targets and query columns are not", () => {
   const source =
     "CREATE TABLE t (a integer); CREATE INDEX i ON t (a); CREATE VIEW v AS SELECT a FROM t;";
   const analysis = analyze(source);
   assert.deepEqual(analysis.diagnostics, []);
-  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.references.map((reference) => [reference.key, text(source, reference)]),
+    [['["public","t"]', "t"]],
+  );
   assert.deepEqual(
     analysis.declarations.map((declaration) => JSON.parse(declaration.key)),
     [
@@ -603,5 +606,92 @@ test("ALTER SEQUENCE … OWNED BY references the owner table and column and is n
   assert.deepEqual(
     analyze(bare).references.map((reference) => reference.key),
     [JSON.stringify(["public", "t"]), JSON.stringify(["public", "t", "id"])],
+  );
+});
+
+const externalSource = [
+  'DECLARE EXTERNAL TABLE Auth.Users (ID uuid NOT NULL PRIMARY KEY, "Email" text, UNIQUE ("Email", id));',
+  "DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;",
+  "DECLARE EXTERNAL FUNCTION audit() RETURNS trigger;",
+].join("\n");
+const externalDocument = { analysis: analyze(externalSource), source: externalSource };
+
+test("external declarations declare table, column and function keys", () => {
+  const { analysis } = externalDocument;
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      JSON.parse(declaration.key),
+      declaration.nameKey,
+      text(externalSource, declaration.selection),
+    ]),
+    [
+      [["auth", "users"], "users", "Users"],
+      [["auth", "users", "id"], "id", "ID"],
+      [["auth", "users", "Email"], "Email", '"Email"'],
+      [["pg_proc", "auth", "uid"], undefined, "uid"],
+      [["pg_proc", "public", "audit"], undefined, "audit"],
+    ],
+  );
+  assert.deepEqual(analysis.references, []);
+  assert.equal(analysis.unresolvedNames, undefined);
+  assert.deepEqual(sites(externalSource), [
+    ['"Email"', ["auth", "users", "Email"], undefined],
+    ["id", ["auth", "users", "id"], undefined],
+  ]);
+});
+
+test("the Outline lists external tables, with their columns, and external functions", () => {
+  assert.deepEqual(
+    externalDocument.analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.detail,
+      symbol.children.map((child) => child.name),
+    ]),
+    [
+      ["table", "users", "external table in auth", ["id", "Email"]],
+      ["function", "uid", "external function in auth", []],
+      ["function", "audit", "external function", []],
+    ],
+  );
+});
+
+test("foreign keys, view FROM items, ALTER TABLE and calls reach external declarations", () => {
+  const source = [
+    "CREATE TABLE profiles (id uuid REFERENCES auth.users (ID), owner uuid DEFAULT auth.uid());",
+    "ALTER TABLE profiles ADD FOREIGN KEY (owner) REFERENCES AUTH.users;",
+    "CREATE VIEW v AS SELECT u.id FROM auth.USERS AS u WHERE u.id = auth.UID();",
+  ].join("\n");
+  assert.deepEqual(navigate(source, "auth.users (", externalDocument), ["Users"]);
+  assert.deepEqual(navigate(source, "ID)", externalDocument), ["ID"]);
+  assert.deepEqual(navigate(source, "AUTH.users", externalDocument), ["Users"]);
+  assert.deepEqual(navigate(source, "auth.USERS", externalDocument), ["Users"]);
+  // Calls resolve within a document, as for CREATE FUNCTION.
+  const whole = `${externalSource}\n${source}`;
+  const analysis = analyze(whole);
+  const self = { analysis, source: whole };
+  assert.deepEqual(navigate(whole, "auth.uid());", self), ["uid"]);
+  assert.deepEqual(navigate(whole, "auth.UID()", self), ["uid"]);
+  // Rename edits the references by name token; the use in a view makes hosts refuse it.
+  assert.deepEqual(
+    analysis.references
+      .filter((reference) => reference.key === JSON.stringify(["auth", "users"]))
+      .map((reference) => text(whole, reference.selection)),
+    ["users", "users", "USERS"],
+  );
+  assert.ok(analysis.unresolvedNames?.some((use) => use.nameKey === "users"));
+});
+
+test("view FROM items in subqueries and joins are references; names a WITH shadows are not", () => {
+  const source = [
+    "CREATE VIEW v AS WITH c AS (SELECT 1) SELECT (SELECT 1 FROM s.d) FROM c JOIN e ON true;",
+    "CREATE MATERIALIZED VIEW m AS WITH f AS (SELECT 1 FROM s.f) SELECT 1 FROM f;",
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.references.map((reference) => text(source, reference)),
+    ["s.d", "e", "s.f"],
   );
 });

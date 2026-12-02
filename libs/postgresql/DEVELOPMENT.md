@@ -375,9 +375,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       document (PGA-02-5-b); `fromDatabaseSchema` and lowering therefore refuse JSON-restored
       models with unresolved ones. `RetainedForeignKey` remains reachable when a managed table
       becomes external, and `ViewReferencesMissingRelation` for a view that reads a sequence,
-      which lowering does not support. The language service and semantic resolver ignore externals
-      (PGA-02-6). Tests: `tests/externals.test.ts`; native fixtures in
+      which lowering does not support. Tests: `tests/externals.test.ts`; native fixtures in
       `tests/fixtures/schema/valid-external/`.
+- [x] 17. External objects in the language service and semantic resolver (PGA-02-6, ADR 0024
+      Decisions 2 and 6): see [Language service](#language-service). A foreign key to an external
+      table resolves against its declared keys; externals are not in `relations`. A call to an
+      external function is schema-qualified, so a default that calls one is not usable.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -390,7 +393,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 and the written volatility. Clauses and kinds outside the decision are committed errors
 (`… in an external declaration is not supported yet`, `DECLARE EXTERNAL VIEW is not supported yet`);
 argument modes (including `IN`), type modifiers on function types and `record` results are among
-them. The model is item 16; the language service ignores the declarations. Fixtures
+them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
 
@@ -407,6 +410,15 @@ is synchronous and total:
   definition), `CREATE INDEX` (index), `CREATE FUNCTION` (function, without children) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an
   index's target;
+- external declarations: `DECLARE EXTERNAL TABLE` declares table and column keys as
+  `CREATE TABLE` does, with its key lists as rename occurrences, and is outlined as a table with
+  its columns. `DECLARE EXTERNAL FUNCTION` declares the function key and is outlined as a
+  function. Core has no symbol kind for externals, so `detail` is `external table` or
+  `external function`, followed by `in <schema>` when written;
+- view `FROM` items: each table name, at any depth, is a reference with the table key (written
+  schema or `public`), also for managed tables, because one document cannot tell them apart. An
+  unqualified name that a `WITH` of the view uses as a CTE reference gives none anywhere in that
+  view. The names stay in `unresolvedNames`, so rename still refuses a table that a view reads;
 - function calls: each `CREATE FUNCTION` declares the key `["pg_proc", namespace, name]`
   (overloads share it; no `nameKey`, so it is not renamable), and each call whose name is declared
   in the document is a reference with that key, `selection` on the name. `pg_proc` cannot be a
@@ -418,8 +430,8 @@ is synchronous and total:
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
   reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
-  View, index and query tables are not references, and model diagnostics (undeclared schema,
-  name length) are not reported.
+  View names, index targets and query columns are not references, and model diagnostics
+  (undeclared schema, name length) are not reported.
 - rename sites ([ADR 0018](../../docs/adr/0018-language-service-rename.md), Decisions 2, 3, 6):
   - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
     `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the

@@ -193,11 +193,12 @@ CREATE TABLE profiles (
   migration.
 - `DECLARE` is not PostgreSQL: do not run schema files with `psql`.
 
+Generated code has no types for external tables. A foreign key to one is accepted, and its column
+takes no branded type from it.
+
 Not supported yet: external views, types, sequences and other kinds; checking column references
-inside view queries; checking at apply time that the objects exist; ignoring unmanaged schemas in
-drift detection; editor navigation to declarations; and code generation for foreign keys to
-external tables, which it reports as missing targets. Migrations also refuse a view that reads a
-sequence.
+inside view queries; checking at apply time that the objects exist; and ignoring unmanaged schemas
+in drift detection. Migrations also refuse a view that reads a sequence.
 
 ## How migrations are generated
 
@@ -269,8 +270,10 @@ As with every dialect, removing or renaming a table or column needs your
 ## Editor support
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
-configuration selects it: syntax errors, an Outline of schemas, tables, indexes and views,
-and go to definition from `REFERENCES`.
+configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions
+and external declarations, and go to definition from `REFERENCES`, from the tables a view reads
+and from function calls in the file that declares the function. A table that a view reads cannot be
+renamed.
 
 ## Code generation
 

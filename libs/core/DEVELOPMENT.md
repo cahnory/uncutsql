@@ -100,8 +100,8 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   The caller validates the shape of the list.
 - `Dialect.supportsManagedSchemas`: when absent or `false`, the caller refuses a list of managed
   schemas. No dialect sets it yet.
-- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, for now, PostgreSQL refuse non-empty
-  externals in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+- SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
+  `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 
 ```sh
 pnpm --filter @uncutsql/core check
@@ -160,7 +160,10 @@ Consumers can distinguish a known value (including a known absence) from an
 unknown or conditional fact.
 
 Key columns are ordered and use normalized column keys within their relation.
-Foreign-key targets carry a qualified identity even when unresolved. Unsupported
+Foreign-key targets carry a qualified identity even when unresolved. A resolved
+target may be an external table, which is absent from `relations`
+([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md)
+Decision 6): consumers that follow a target must accept that. Unsupported
 relations retain their identity and any declared column names. Diagnostics
 provide a stable code, severity, actionable message, and affected identities.
 Serialization, comparison, and migration planning continue to use the structural

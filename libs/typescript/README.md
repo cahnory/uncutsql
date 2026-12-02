@@ -128,7 +128,8 @@ with it, both when reading and when writing:
 ## Branded keys
 
 Each single-column primary key gets a brand, and every foreign key that references it,
-directly or through a chain, shares that brand. Composite keys stay unbranded. Columns that
+directly or through a chain, shares that brand. Composite keys stay unbranded, and a foreign
+key to a table outside the generated schema (a PostgreSQL external table) adds no brand. Columns that
 share a brand must map to the same type: if you override the type of a primary key, override
 its foreign keys too, or generation reports `typescript-incompatible-brand`.
 
