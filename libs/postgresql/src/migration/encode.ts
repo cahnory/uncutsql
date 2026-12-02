@@ -17,8 +17,9 @@ import type {
 /*
  * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
  * per operation. Names, types and expressions are written by the dialect's own encoders, so the
- * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, RESTART, SET or DO statements,
- * function bodies or dollar quotes. A `nextval` default is written `nextval('…'::regclass)`.
+ * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, RESTART, SET or DO statements. Function
+ * bodies are dollar-quoted with the tag of `dollarTagFor` (ADR 0023 Decision 6). A `nextval`
+ * default is written `nextval('…'::regclass)`.
  */
 
 const { columnId } = grammar.names;
@@ -209,6 +210,17 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "AlterSequence": {
         const sequence = yield* qualified(operation.sequence);
         return `ALTER SEQUENCE ${sequence} ${yield* encodeSequenceAction(operation.action, sequence)}`;
+      }
+      case "CreateFunction":
+        return yield* grammar.createFunction.encode(operation.definition);
+      case "DropFunctions": {
+        const functions = yield* Effect.forEach(operation.functions, (fn) =>
+          Effect.gen(function* () {
+            const types = yield* Effect.forEach(fn.types, (type) => grammar.typeName.encode(type));
+            return `${yield* qualified(fn.identity)}(${types.join(", ")})`;
+          }),
+        );
+        return `DROP FUNCTION ${functions.join(", ")} RESTRICT`;
       }
       case "LockTable":
         return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;

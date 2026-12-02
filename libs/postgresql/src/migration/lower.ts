@@ -1,10 +1,11 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionLabel, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseMigration,
   DatabaseNamespace,
   DatabaseSchema,
@@ -20,6 +21,7 @@ import type {
 
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
 import {
   collateKind,
@@ -28,6 +30,8 @@ import {
 } from "../model/constraints.ts";
 import { fromDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
+import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax } from "../model/indexes.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
@@ -55,6 +59,7 @@ import {
 } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
+  FunctionSignature,
   Generation,
   MigrationDiagnostic,
   MigrationOperation,
@@ -66,8 +71,9 @@ import type {
  * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
  * indexes and deferred foreign keys), table renames, column additions, removals, renames, type,
  * collation, NOT NULL, default, identity and generation changes, the physical constraint set
- * compared modulo renames, index changes of surviving tables and views, and the sequence phases
- * 6a, 7b, 8b and 11b of ADR 0022 Decision 5.
+ * compared modulo renames, index changes of surviving tables and views, the sequence phases
+ * 6a, 7b, 8b and 11b of ADR 0022 Decision 5, and the function phases 7c, 8c and 9b of ADR 0023
+ * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -390,6 +396,145 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
     ? undefined
     : JSON.stringify([resolvedTableKey(sequence.owner.table), sequence.owner.column]);
 
+// ---------------------------------------------------------------------------
+// Functions (ADR 0023 Decision 6).
+
+type Properties = { readonly [key: string]: SchemaValue };
+
+const isProperties = (value: unknown): value is Properties =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const functionTypeLabel = (type: SchemaValue): string =>
+  isProperties(type) && typeof type["name"] === "string"
+    ? `${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
+    : JSON.stringify(type);
+
+/** `schema.name(type, …)`, with the type names of the model. */
+const functionText = (fn: DatabaseFunction): string =>
+  `${schemaOf(fn.identity)}.${fn.name}(${fn.signature.map(functionTypeLabel).join(", ")})`;
+
+const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
+  const args = fn.definition["arguments"];
+  return Array.isArray(args) ? args.filter(isProperties) : [];
+};
+
+/**
+ * The `UnsupportedFunction` diagnostics of a JSON-restored function outside ADR 0023 Decision 3:
+ * another language, a type outside the subset, or a configuration other than `search_path`.
+ */
+const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
+  const problems: string[] = [];
+  const language = fn.definition["language"];
+  if (language !== "sql" && language !== "plpgsql") {
+    problems.push(
+      `is written in language ${JSON.stringify(language ?? null)}, which the PostgreSQL model does not support; write it in sql or plpgsql`,
+    );
+  }
+  const returns = fn.definition["returns"];
+  const resultTypes = isProperties(returns)
+    ? Array.isArray(returns["table"])
+      ? returns["table"].map((column) => (isProperties(column) ? column["type"] : null))
+      : [returns["type"]]
+    : [];
+  const argumentTypes = argumentsOf(fn).map((argument) => argument["type"]);
+  const special = (type: SchemaValue | undefined) =>
+    isProperties(type) && ["record", "trigger", "void"].includes(String(type["name"]));
+  if (
+    resultTypes.some((type) => typeSyntax(type) === undefined) ||
+    argumentTypes.some((type) => typeSyntax(type) === undefined || special(type))
+  ) {
+    problems.push("uses a type outside the PostgreSQL subset; use a supported type");
+  }
+  const configuration = fn.definition["configuration"];
+  if (
+    configuration !== undefined &&
+    (!isProperties(configuration) ||
+      Object.keys(configuration).some((key) => key !== "search_path"))
+  ) {
+    problems.push("sets a configuration parameter other than search_path; remove the setting");
+  }
+  return problems.map((problem) => ({
+    code: "UnsupportedFunction" as const,
+    message: `Function ${functionText(fn)} ${problem}`,
+    table: qualified(fn.identity),
+  }));
+};
+
+/**
+ * The result of a function as `CREATE OR REPLACE` compares it: the type and `setOf`, and the
+ * names and types of the columns when there are two or more. A single `TABLE` column is the same
+ * result as `SETOF` its type (P7).
+ */
+const resultShape = (fn: DatabaseFunction): SchemaValue => {
+  const returns = isProperties(fn.definition["returns"]) ? fn.definition["returns"] : {};
+  const table = returns["table"];
+  if (Array.isArray(table)) {
+    const columns = table.filter(isProperties).map((column) => ({
+      name: column["name"] ?? null,
+      type: column["type"] ?? null,
+    }));
+    return columns.length === 1
+      ? { setOf: true, type: columns[0]!.type }
+      : { columns, setOf: true, type: { name: "record" } };
+  }
+  const outputs = argumentsOf(fn)
+    .filter((argument) => argument["mode"] === "out" || argument["mode"] === "inout")
+    .map((argument) => ({ name: argument["name"] ?? null, type: argument["type"] ?? null }));
+  return {
+    ...(outputs.length >= 2 ? { columns: outputs } : {}),
+    setOf: returns["setOf"] === true,
+    type: returns["type"] ?? null,
+  };
+};
+
+const inputsOf = (fn: DatabaseFunction): readonly Properties[] =>
+  argumentsOf(fn).filter((argument) => argument["mode"] !== "out");
+
+/**
+ * Whether `CREATE OR REPLACE FUNCTION` turns `before` into `after` in place (P7, P14): the same
+ * result, the same input argument names, and no input argument that loses its default.
+ */
+export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
+  const oldInputs = inputsOf(before);
+  const newInputs = inputsOf(after);
+  return (
+    schemaValueEqual(resultShape(before), resultShape(after)) &&
+    schemaValueEqual(
+      oldInputs.map((argument) => argument["name"] ?? null),
+      newInputs.map((argument) => argument["name"] ?? null),
+    ) &&
+    oldInputs.every(
+      (argument, at) =>
+        argument["default"] === undefined || newInputs[at]?.["default"] !== undefined,
+    )
+  );
+};
+
+/** Whether a change can change what the function returns: anything but cost, rows or parallel. */
+export const changesResults = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
+  const behavior = (fn: DatabaseFunction) => {
+    const { cost: _cost, parallel: _parallel, rows: _rows, ...rest } = fn.definition;
+    return rest;
+  };
+  return !schemaValueEqual(behavior(before), behavior(after));
+};
+
+/** The `DROP FUNCTION` name and input types of a function. */
+const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignature, EncodeError> =>
+  Effect.gen(function* () {
+    const types: TypeName[] = [];
+    for (const entry of fn.signature) {
+      const type = fromDataType(entry);
+      if (Result.isFailure(type)) {
+        return yield* Effect.fail(
+          new EncodeError({ message: `Function ${functionText(fn)}: ${type.failure.message}` }),
+        );
+      }
+      types.push(type.success);
+    }
+    return { identity: qualified(fn.identity), types };
+  });
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
@@ -426,16 +571,9 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
       ];
     case "CreateFunction":
     case "DropFunction":
-    case "ReplaceFunction": {
-      const fn = "function" in procedure ? procedure.function : procedure.after;
-      return [
-        {
-          code: "UnsupportedFunction",
-          message: `Function ${functionLabel(fn)} cannot be written: the PostgreSQL model has no functions yet; remove the function`,
-          table: qualified(fn.identity),
-        },
-      ];
-    }
+      return functionDiagnostics(procedure.function);
+    case "ReplaceFunction":
+      return [...functionDiagnostics(procedure.before), ...functionDiagnostics(procedure.after)];
     case "CreateTrigger":
     case "DropTrigger":
     case "ReplaceTrigger": {
@@ -766,6 +904,106 @@ export const lowerMigration = (
       return yield* fail(retained);
     }
 
+    // Functions (ADR 0023 Decision 6). Keys are the same on both sides of a `ReplaceFunction`.
+    const beforeFunctions = before.functions ?? [];
+    const afterFunctions = new Map((after.functions ?? []).map((fn) => [functionKey(fn), fn]));
+    const addedFunctions: DatabaseFunction[] = [];
+    const removedFunctions = new Map<string, DatabaseFunction>();
+    const replacedFunctions = new Map<
+      string,
+      { readonly after: DatabaseFunction; readonly before: DatabaseFunction }
+    >();
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateFunction") {
+        addedFunctions.push(procedure.function);
+      } else if (procedure._tag === "DropFunction") {
+        removedFunctions.set(functionKey(procedure.function), procedure.function);
+      } else if (procedure._tag === "ReplaceFunction") {
+        replacedFunctions.set(functionKey(procedure.before), procedure);
+      }
+    }
+    /** Functions dropped and created again: their changes cannot be made in place. */
+    const recreatedFunctions = new Set(
+      [...replacedFunctions]
+        .filter(([, { after: next, before: old }]) => !replaceableInPlace(old, next))
+        .map(([key]) => key),
+    );
+    const dependents = functionDependents(before);
+    const argumentDefaultCallers = (key: string): readonly string[] =>
+      (dependents.get(key) ?? []).flatMap((dependent) =>
+        dependent.kind === "function argument default" && dependent.function !== undefined
+          ? [dependent.function]
+          : [],
+      );
+    // Phase 7c drops, with every function whose argument default calls one of them: a kept caller
+    // is recreated too, and a removed caller is dropped with them.
+    const earlyFunctionDrops = new Set(recreatedFunctions);
+    {
+      const pending = [...earlyFunctionDrops];
+      while (pending.length) {
+        for (const caller of argumentDefaultCallers(pending.pop()!)) {
+          if (!earlyFunctionDrops.has(caller)) {
+            earlyFunctionDrops.add(caller);
+            if (afterFunctions.has(caller)) {
+              recreatedFunctions.add(caller);
+            }
+            pending.push(caller);
+          }
+        }
+      }
+    }
+    const lateFunctionDrops = [...removedFunctions.keys()].filter(
+      (key) => !earlyFunctionDrops.has(key),
+    );
+    /** Functions written with `CREATE OR REPLACE`; `true` when the change can change results. */
+    const replacedInPlace = new Map<string, boolean>();
+    for (const [key, { after: next, before: old }] of replacedFunctions) {
+      if (!recreatedFunctions.has(key)) {
+        replacedInPlace.set(key, changesResults(old, next));
+      }
+    }
+    // A kept function whose argument default calls a function phase 9b drops is written again,
+    // so that PostgreSQL resolves its default to an overload that remains.
+    for (const key of lateFunctionDrops) {
+      for (const caller of argumentDefaultCallers(key)) {
+        if (
+          afterFunctions.has(caller) &&
+          !recreatedFunctions.has(caller) &&
+          !replacedInPlace.has(caller)
+        ) {
+          replacedInPlace.set(caller, false);
+        }
+      }
+    }
+    /** Functions whose dependents phases 3, 4 and 6 drop: recreated and removed. */
+    const goneFunctions = new Set([...earlyFunctionDrops, ...lateFunctionDrops]);
+    /** Functions whose indexes and CHECK constraints are rebuilt. */
+    const rebuildingFunctions = new Set([
+      ...goneFunctions,
+      ...[...replacedInPlace].filter(([, rebuild]) => rebuild).map(([key]) => key),
+    ]);
+    /** The keys of `keys` that `node` may call. */
+    const callsTo = (node: unknown, keys: ReadonlySet<string>): readonly string[] =>
+      keys.size === 0
+        ? []
+        : [...calledFunctionKeys(node, beforeFunctions)].filter((key) => keys.has(key));
+    /** Function key → the dependents rebuilt for it, named for `FunctionDependentsRebuilt`. */
+    const rebuiltDependents = new Map<string, string[]>();
+    /** Function keys whose rebuilt dependents include a recomputed generated column. */
+    const recomputing = new Set<string>();
+    const noteRebuilt = (keys: readonly string[], text: string, recomputed = false) => {
+      for (const key of keys) {
+        rebuiltDependents.set(key, [...(rebuiltDependents.get(key) ?? []), text]);
+        if (recomputed) {
+          recomputing.add(key);
+        }
+      }
+    };
+    /** Phase 6a: generation releases (`DROP NOT NULL`, `SET EXPRESSION AS (NULL::type)`). */
+    const generationReleases: MigrationOperation[] = [];
+    /** Phase 6a: removed columns whose default or generation calls a function phase 7c drops. */
+    const earlyColumnDrops: MigrationOperation[] = [];
+
     // Surviving tables: diagnostics and the operations of phases 4 to 6, 8, 9, 11 and 12.
     const diagnostics: MigrationDiagnostic[] = [];
     const warnings: MigrationWarning[] = [];
@@ -845,6 +1083,77 @@ export const lowerMigration = (
         if (read !== undefined && droppedSequenceKeys.has(resolvedTableKey(read))) {
           defaultReleases.push(on(oldId, { _tag: "DropDefault", column: column.name }));
           released.add(JSON.stringify([oldKey, column.name]));
+        }
+      }
+
+      // Phase 6a: defaults and stored generations that call a function phase 7c drops (ADR 0023
+      // Decision 6). A removed column is dropped here instead of in phase 9. A generation is
+      // released with `SET EXPRESSION AS (NULL::type)`, after `DROP NOT NULL` when the column has
+      // an explicit NOT NULL, or ended here when the after model ends it.
+      /** Before names of removed columns dropped in phase 6a. */
+      const earlyDropped = new Set<string>();
+      /** Before names of released generations and NOT NULL constraints, restored in phase 9. */
+      const releasedGenerations = new Set<string>();
+      const releasedNotNulls = new Set<string>();
+      /** Before names of stored generations whose `DROP EXPRESSION` moves to phase 6a. */
+      const earlyExpressionDrops = new Set<string>();
+      /** Before names of defaults phase 9 sets again so that they call a kept overload. */
+      const resetDefaults = new Set<string>();
+      /** Before names of defaults released in phase 6a because they call a function. */
+      const releasedFunctionDefaults = new Set<string>();
+      const ownKeys = new Set(primaryKeyColumns(beforeTable) ?? []);
+      for (const column of beforeTable.columns) {
+        const defaultExpression = findKind(column, "Default")?.properties["expression"];
+        const generated = findKind(column, "Generated");
+        const defaultCalls = callsTo(defaultExpression, earlyFunctionDrops);
+        const generationCalls = callsTo(generated?.properties["expression"], earlyFunctionDrops);
+        if (!removedNames.has(column.name) && callsTo(defaultExpression, goneFunctions).length) {
+          resetDefaults.add(column.name);
+        }
+        if (!defaultCalls.length && !generationCalls.length) {
+          continue;
+        }
+        if (removedNames.has(column.name)) {
+          earlyColumnDrops.push(on(oldId, { _tag: "DropColumn", column: column.name }));
+          earlyDropped.add(column.name);
+          continue;
+        }
+        if (defaultCalls.length) {
+          if (!released.has(JSON.stringify([oldKey, column.name]))) {
+            defaultReleases.push(on(oldId, { _tag: "DropDefault", column: column.name }));
+          }
+          releasedFunctionDefaults.add(column.name);
+        }
+        if (generationCalls.length) {
+          const pair = pairs.find((item) => item.before.name === column.name);
+          if (pair === undefined || findKind(pair.after, "Generated") === undefined) {
+            generationReleases.push(on(oldId, { _tag: "DropExpression", column: column.name }));
+            earlyExpressionDrops.add(column.name);
+            continue;
+          }
+          if (findKind(column, "NotNull") !== undefined && !ownKeys.has(column.name)) {
+            generationReleases.push(on(oldId, { _tag: "DropNotNull", column: column.name }));
+            releasedNotNulls.add(column.name);
+          }
+          const type = fromDataType(column.dataType);
+          if (Result.isFailure(type)) {
+            return yield* Effect.fail(
+              new EncodeError({ message: `Column ${column.name}: ${type.failure.message}` }),
+            );
+          }
+          generationReleases.push(
+            on(oldId, {
+              _tag: "SetExpression",
+              column: column.name,
+              expression: {
+                _tag: "CastExpression",
+                expression: { _tag: "NullLiteral" },
+                syntax: "::",
+                type: type.success,
+              },
+            }),
+          );
+          releasedGenerations.add(column.name);
         }
       }
 
@@ -1078,7 +1387,9 @@ export const lowerMigration = (
             afterGenerated === undefined &&
             beforeGenerated.properties["storage"] === "STORED"
           ) {
-            removals.push(on(newId, { _tag: "DropExpression", column: name }));
+            if (!earlyExpressionDrops.has(pair.before.name)) {
+              removals.push(on(newId, { _tag: "DropExpression", column: name }));
+            }
           } else {
             report(
               "UnsupportedGeneratedChange",
@@ -1086,24 +1397,46 @@ export const lowerMigration = (
               name,
             );
           }
+        } else if (afterGenerated !== undefined) {
+          // ADR 0023 Decision 6: restore a released generation, or recompute the stored values of
+          // a generation whose function changes results.
+          const recomputed = callsTo(
+            beforeGenerated?.properties["expression"],
+            rebuildingFunctions,
+          );
+          if (releasedGenerations.has(pair.before.name) || recomputed.length) {
+            additions.push(
+              on(newId, {
+                _tag: "SetExpression",
+                column: name,
+                expression: afterGenerated.properties["expression"] as unknown as Expression,
+              }),
+            );
+            noteRebuilt(recomputed, `generated column ${label(newId)}.${name}`, true);
+          }
         }
-        const wasNotNull = notNullOf(pair.renamed, beforeKeys);
+        const wasNotNull =
+          notNullOf(pair.renamed, beforeKeys) && !releasedNotNulls.has(pair.before.name);
         const isNotNull = notNullOf(pair.after, afterKeys);
         const targetNotNull = resolvedNotNull(afterNames, name);
         if (!wasNotNull && isNotNull) {
-          nulls.push(on(newId, { _tag: "SetNotNull", column: name }));
+          // After a released generation is restored, which the NOT NULL check needs.
+          const target = releasedGenerations.has(pair.before.name) ? additions : nulls;
+          target.push(on(newId, { _tag: "SetNotNull", column: name }));
           const derived = notNullName(newId.name, name);
           if (targetNotNull !== undefined && targetNotNull !== derived) {
-            nulls.push(
+            target.push(
               on(newId, { _tag: "RenameConstraint", name: derived, target: targetNotNull }),
             );
           }
-          alterationWarnings.push({
-            code: "RowsMayFail",
-            column: name,
-            message: `Setting NOT NULL on ${label(newId)}.${name} fails if a row holds NULL.`,
-            table: newId,
-          });
+          if (!releasedNotNulls.has(pair.before.name)) {
+            alterationWarnings.push({
+              code: "RowsMayFail",
+              column: name,
+              message: `Setting NOT NULL on ${label(newId)}.${name} fails if a row holds NULL.`,
+              table: newId,
+            });
+          }
         } else if (wasNotNull && !isNotNull) {
           (identityRemoved ? removals : nulls).push(
             on(newId, { _tag: "DropNotNull", column: name }),
@@ -1123,9 +1456,14 @@ export const lowerMigration = (
         }
         const beforeDefault = findKind(pair.renamed, "Default");
         const afterDefault = findKind(pair.after, "Default");
+        // A released default, or one that calls a dropped function, is set again (ADR 0023
+        // Decision 6): `SET DEFAULT` resolves its calls to the functions that exist then.
+        const releasedAny = releasedDefault || releasedFunctionDefaults.has(pair.before.name);
         if (
-          !schemaValueEqual(unnamed(beforeDefault), unnamed(afterDefault)) &&
-          !(afterDefault === undefined && releasedDefault)
+          (!schemaValueEqual(unnamed(beforeDefault), unnamed(afterDefault)) ||
+            releasedAny ||
+            resetDefaults.has(pair.before.name)) &&
+          !(afterDefault === undefined && releasedAny)
         ) {
           defaults.push(
             afterDefault === undefined
@@ -1158,7 +1496,15 @@ export const lowerMigration = (
           stringList(item.properties["referencedColumns"]).some((column) =>
             removedNames.has(column),
           ));
-      const kept = beforeSet.filter((item) => !uses(item));
+      // ADR 0023 Decision 6: a CHECK that calls a recreated, removed or rebuilt function is dropped
+      // and added again, which revalidates the existing rows.
+      const rebuiltChecks = beforeSet.filter(
+        (item) =>
+          !uses(item) &&
+          item.kind === "Check" &&
+          callsTo(item.properties["expression"], rebuildingFunctions).length > 0,
+      );
+      const kept = beforeSet.filter((item) => !uses(item) && !rebuiltChecks.includes(item));
       const desired = afterSet.filter((item) => !inline.some((entry) => same(entry, item)));
       const nameOf = (item: Constraint): string => String(item.properties["name"]);
       /** Desired constraint → the kept constraint it continues. */
@@ -1179,7 +1525,7 @@ export const lowerMigration = (
           }
         }
       }
-      const droppedConstraints = [...beforeSet.filter(uses), ...unmatched];
+      const droppedConstraints = [...beforeSet.filter(uses), ...rebuiltChecks, ...unmatched];
       const addedConstraints = desired.filter((item) => !matched.has(item));
       /** Kept name (after derived-name renames) → desired name. */
       const renameTo = new Map([...matched].map(([item, entry]) => [nameOf(entry), nameOf(item)]));
@@ -1203,6 +1549,12 @@ export const lowerMigration = (
       for (const item of droppedConstraints) {
         (item.kind === "ForeignKey" ? foreignKeyDrops : constraintDrops).push(
           on(oldId, { _tag: "DropConstraint", name: originalName(item) }),
+        );
+      }
+      for (const item of rebuiltChecks) {
+        noteRebuilt(
+          callsTo(item.properties["expression"], rebuildingFunctions),
+          `CHECK constraint ${originalName(item)} of ${label(oldId)}`,
         );
       }
       const droppedNames = new Set(
@@ -1284,13 +1636,39 @@ export const lowerMigration = (
           dropIndex(index.name);
         }
       }
+      // ADR 0023 Decision 6: an index that calls a recreated, removed or rebuilt function is
+      // dropped and created again from the after model.
+      for (const index of renamed.indexes ?? []) {
+        const calls = callsTo([index.terms, index.where], rebuildingFunctions);
+        if (!calls.length || droppedIndexes.has(index.name)) {
+          continue;
+        }
+        dropIndex(index.name);
+        const changed = changes.find(
+          (change) => change._tag === "IndexChanged" && change.before.name === index.name,
+        );
+        const target =
+          changed?._tag === "IndexChanged"
+            ? changed.after
+            : (afterTable.indexes ?? []).find((item) => item.name === index.name);
+        if (target !== undefined) {
+          indexCreates.push({
+            _tag: "CreateIndex",
+            definition: yield* indexSyntax(target, newId.schema!, newId.name),
+          });
+        }
+        noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
+      }
 
-      // Phase 9: drop columns (generated ones first), add columns, then alter columns.
+      // Phase 9: drop columns (generated ones first), add columns, then alter columns. Columns
+      // dropped in phase 6a are left out.
       for (const column of [
         ...removed.filter((item) => findKind(item, "Generated") !== undefined),
         ...removed.filter((item) => findKind(item, "Generated") === undefined),
       ]) {
-        columnWork.push(on(newId, { _tag: "DropColumn", column: column.name }));
+        if (!earlyDropped.has(column.name)) {
+          columnWork.push(on(newId, { _tag: "DropColumn", column: column.name }));
+        }
         warnings.push({
           code: "ColumnDataLoss",
           column: column.name,
@@ -1438,6 +1816,14 @@ export const lowerMigration = (
         affected.add(resolvedTableKey(procedure.before.identity));
       }
     }
+    // ADR 0023 Decision 6: views that call a recreated or removed function.
+    for (const key of goneFunctions) {
+      for (const dependent of dependents.get(key) ?? []) {
+        if (dependent.kind === "view" || dependent.kind === "materialized view") {
+          affected.add(resolvedTableKey(dependent.identity));
+        }
+      }
+    }
     const readers = new Map<string, string[]>();
     for (const [key, view] of beforeViews) {
       for (const reference of viewReferences(view)) {
@@ -1535,8 +1921,9 @@ export const lowerMigration = (
     operations.push(...indexDrops, ...foreignKeyDrops, ...constraintDrops);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
-    // identities removed from surviving columns (ADR 0022 Decision 5).
-    operations.push(...defaultReleases);
+    // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
+    // call a function phase 7c drops, and the removed columns that call one (ADR 0023 Decision 6).
+    operations.push(...defaultReleases, ...generationReleases);
     for (const { after: next, before: old } of alteredSequences) {
       if (
         old.owner !== undefined &&
@@ -1549,7 +1936,7 @@ export const lowerMigration = (
         });
       }
     }
-    operations.push(...identityDrops);
+    operations.push(...identityDrops, ...earlyColumnDrops);
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
     if (dropped.length) {
       operations.push({ _tag: "DropTables", tables: dropped });
@@ -1592,6 +1979,30 @@ export const lowerMigration = (
           code: "SequenceRestarted",
           message: `Sequence ${label(identity)} moves to ${label(moved.identity)}: it is dropped and created, so numbering restarts at START (${resolvedSequence(moved.definition)?.start}); declare START WITH above the current value to continue it.`,
           table: qualified(moved.identity),
+        });
+      }
+    }
+    // Phase 7c: drop the recreated functions and the removed functions whose argument defaults call
+    // them, dependents through argument defaults first (ADR 0023 Decision 6). After phase 7, whose
+    // tables may hold a dependent.
+    const dropFunctions = (keys: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        const listed = beforeFunctions.filter((fn) => keys.has(functionKey(fn)));
+        if (listed.length) {
+          const ordered = (orderFunctions(listed) ?? listed).toReversed();
+          operations.push({
+            _tag: "DropFunctions",
+            functions: yield* Effect.forEach(ordered, functionSignature),
+          });
+        }
+      });
+    yield* dropFunctions(earlyFunctionDrops);
+    for (const fn of beforeFunctions) {
+      if (recreatedFunctions.has(functionKey(fn))) {
+        warnings.push({
+          code: "FunctionRecreated",
+          message: `Function ${functionText(fn)} is dropped and created: privileges, ownership and comments set outside uncutsql are lost`,
+          table: qualified(fn.identity),
         });
       }
     }
@@ -1640,8 +2051,41 @@ export const lowerMigration = (
         });
       }
     }
+    // Phase 8c: create the added and recreated functions, and replace in place the others, after
+    // the functions their argument defaults call, before phase 9's defaults and generated columns
+    // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
+    // attribute it does not state, so the definition is always complete.
+    {
+      const written = [
+        ...addedFunctions,
+        ...[...afterFunctions].flatMap(([key, fn]) =>
+          recreatedFunctions.has(key) || replacedInPlace.has(key) ? [fn] : [],
+        ),
+      ];
+      for (const fn of orderFunctions(written) ?? written) {
+        const key = functionKey(fn);
+        operations.push({
+          _tag: "CreateFunction",
+          definition: {
+            ...(yield* functionSyntax(fn, declared)),
+            orReplace: replacedInPlace.has(key),
+          },
+        });
+        const rebuilt = rebuiltDependents.get(key);
+        if (rebuilt !== undefined && (recreatedFunctions.has(key) || replacedInPlace.get(key))) {
+          warnings.push({
+            code: "FunctionDependentsRebuilt",
+            message: `Function ${functionText(fn)} ${recreatedFunctions.has(key) ? "is dropped and created" : "changes in place"}, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
+            table: qualified(fn.identity),
+          });
+        }
+      }
+    }
     // Phase 9: column work on surviving tables, per table in model order.
     operations.push(...columnWork);
+    // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
+    // dependent the after model no longer has.
+    yield* dropFunctions(new Set(lateFunctionDrops));
     // Phase 10: create tables in model order, without foreign keys.
     const createdTables = after.tables.filter((table) =>
       created.has(resolvedTableKey(table.identity)),

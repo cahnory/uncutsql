@@ -362,6 +362,30 @@ test("canonical sequences: sorted by identity, with definition and owner (ADR 00
   assert.equal(canonicalOf("CREATE TABLE t (a integer)").sequences, undefined);
 });
 
+test("canonical functions: sorted by key, defaults reduced to presence, bodies kept (ADR 0023)", () => {
+  const model = canonicalOf(`CREATE FUNCTION z(a integer DEFAULT 1 + 1) RETURNS integer
+      LANGUAGE sql AS $$ SELECT a $$;
+    CREATE FUNCTION b(t text, n integer DEFAULT length('x')) RETURNS text
+      LANGUAGE plpgsql STABLE AS $body$
+  BEGIN RETURN t; END;\r\n$body$`);
+  assert.deepEqual(
+    model.functions!.map((fn) => [fn.name, fn.definition["arguments"], fn.definition["body"]]),
+    [
+      [
+        "b",
+        [
+          { name: "t", type: { name: "text" } },
+          { default: true, name: "n", type: { name: "integer" } },
+        ],
+        "\n  BEGIN RETURN t; END;\r\n",
+      ],
+      ["z", [{ default: true, name: "a", type: { name: "integer" } }], " SELECT a "],
+    ],
+  );
+  assert.equal(model.functions![0]!.definition["volatility"], "stable");
+  assert.equal(canonicalOf("CREATE TABLE t (a integer)").functions, undefined);
+});
+
 test("applyRenames renames sequences, their nextval readers and their owners", () => {
   const before = convert(`CREATE SEQUENCE t_id_seq AS integer;
     CREATE TABLE t (id integer NOT NULL DEFAULT nextval('t_id_seq'), b bigint DEFAULT nextval('t_id_seq'));

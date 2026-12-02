@@ -99,10 +99,12 @@ native("a url() target connects, passes the version check and sets up a transact
     assert.equal(await shown("search_path"), "public");
     assert.equal(await shown("standard_conforming_strings"), "on");
     assert.equal(await shown("client_encoding"), "UTF8");
+    assert.equal(await shown("check_function_bodies"), "off");
     assert.equal(await shown("lock_timeout"), "5s");
     await client.query("ROLLBACK");
     // SET LOCAL lasts until the end of the transaction only.
     assert.equal(await shown("lock_timeout"), "0");
+    assert.equal(await shown("check_function_bodies"), "on");
   } finally {
     await client.end();
   }

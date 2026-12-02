@@ -39,7 +39,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   matches the last applied migration, and reports any difference instead of overwriting it.
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
-  instead of blocking your application.
+  instead of blocking your application. Function bodies are not checked when a migration creates
+  them (`check_function_bodies = off`, as with pg_dump): a body error appears at the function's
+  first call.
 - **PostgreSQL 18 only.** Other server versions are refused.
 
 Applied migrations are recorded in `public.__uncutsql_migrations`. Leave it in place.

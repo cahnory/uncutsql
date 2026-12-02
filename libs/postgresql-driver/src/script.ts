@@ -181,6 +181,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "sequence" ||
         second === "table" ||
         second === "view" ||
+        // ADR 0023 Decision 6: functions, with or without OR REPLACE.
+        second === "function" ||
+        (second === "or" && third === "replace" && fourth === "function") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -191,6 +194,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "sequence" ||
         second === "table" ||
         second === "view" ||
+        second === "function" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );

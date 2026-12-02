@@ -1,1 +1,4 @@
-[{ "code": "UnsupportedFunction", "table": { "name": "f", "schema": "public" } }]
+[
+  { "code": "UnsupportedFunction", "table": { "name": "f", "schema": "public" } },
+  { "code": "UnsupportedFunction", "table": { "name": "f", "schema": "public" } }
+]

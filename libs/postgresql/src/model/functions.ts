@@ -270,8 +270,8 @@ const definitionKeys: readonly string[] = [
   "volatility",
 ];
 
-/** The type-name AST of a model type value. */
-const typeSyntax = (value: unknown): FunctionType | undefined => {
+/** The type-name AST of a model type value, or `undefined` for a type outside the subset. */
+export const typeSyntax = (value: unknown): FunctionType | undefined => {
   if (
     isRecord(value) &&
     typeof value["name"] === "string" &&

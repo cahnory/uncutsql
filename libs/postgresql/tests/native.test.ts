@@ -962,11 +962,8 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
-// Until PGA-06-6 lowers functions, the migration corpus leaves out the fixtures that declare one.
 migrationTests(
   native,
   server,
-  valid
-    .map((file) => ({ file, text: source(file) }))
-    .filter(({ text }) => !/CREATE (OR REPLACE )?FUNCTION/i.test(text)),
+  valid.map((file) => ({ file, text: source(file) })),
 );

@@ -3,10 +3,16 @@
   "merge": {
     "functions": [
       {
-        "definition": { "language": "sql" },
+        "definition": {
+          "arguments": [{ "type": { "name": "integer" } }],
+          "language": "plpython3u",
+          "returns": { "type": { "name": "integer" } },
+          "configuration": { "work_mem": ["64MB"] },
+          "body": "return args[0]"
+        },
         "identity": { "name": "f", "schema": "public" },
         "name": "f",
-        "signature": ["integer"]
+        "signature": [{ "name": "integer" }]
       }
     ]
   }

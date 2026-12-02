@@ -319,10 +319,44 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `$function1$`, … whose first occurrence in `body + tag` is at its end; PGA-06-6 lowering reuses it. The model is
       checked by reparsing, with functions compared as a set. The language service outlines functions
       (kind `function`, new in `@uncutsql/core`'s `SchemaSymbolKind` and mapped to `SymbolKind.Function` in the VS Code
-      extension). `canonicalDatabaseSchema` keeps functions sorted by key. Migrations still refuse functions (`UnsupportedFunction`
-      in lowering) until PGA-06-6, and the shared schema corpus (`conformance/corpus.ts`) and the native migration tests leave
-      out fixtures that declare one. Tests: `tests/functions.test.ts`, `valid/functions*.sql`, native `functions` in the catalog snapshot.
+      extension). `canonicalDatabaseSchema` keeps functions sorted by key. Migrations came with PGA-06-6 (item 15); the
+      shared schema corpus (`conformance/corpus.ts`) still leaves out fixtures that declare a function until the driver
+      introspects them (PGA-06-7). Tests: `tests/functions.test.ts`, `valid/functions*.sql`, native `functions` in the catalog snapshot.
       `toDatabaseSchema` no longer reports `UnsupportedFunction`; a function in an undeclared schema is `UndeclaredNamespace`.
+- [x] 15. Function migrations (PGA-06-6, ADR 0023 Decision 6). `ReplaceFunction` lowers to
+      `CREATE OR REPLACE FUNCTION` (`replaceableInPlace`) when the result is the same (type,
+      `setOf`, and the names and types of two or more `OUT`/`TABLE` columns; one `TABLE` column is
+      `SETOF` its type), the input argument names are the same, and no input loses its default;
+      otherwise it is a drop and a create. The statement always carries the full definition
+      (`functionSyntax`, tag from `dollarTagFor`). Sets, computed from `functionDependents(before)`
+      and `calledFunctionKeys`: - recreated: replaced functions not changed in place, closed over the kept functions whose
+      argument default calls one (they are recreated too; removed callers drop in phase 7c); - in place: `CREATE OR REPLACE`; `changesResults` is true unless only `cost`, `rows` or
+      `parallel` differ. A kept function whose argument default calls a function dropped in
+      phase 9b is also written again in place, so its default resolves to a remaining overload; - gone: recreated and removed; rebuilding: gone plus in-place changes that change results.
+      Phases (ADR 0004 Decision 2, as amended): - 3: views and materialized views that call a gone function join the closure; - 4 and 12: indexes that call a rebuilding function are dropped and created from the after
+      model (`FunctionDependentsRebuilt`); - 6 and 11: `CHECK` constraints that call a rebuilding function are dropped and added again,
+      which revalidates the rows; - 6a: `DROP DEFAULT` for defaults that call a function dropped in 7c, then for stored
+      generated columns `DROP NOT NULL` (explicit NOT NULL only) and
+      `SET EXPRESSION AS (NULL::type)`, or `DROP EXPRESSION` when the after model ends the
+      generation (values kept), then `DROP COLUMN` of removed columns whose default or generation
+      calls one; - 7c: one `DROP FUNCTION s.f(types), … RESTRICT` of the recreated functions and their removed
+      argument-default callers, dependents first (`FunctionRecreated` for each recreated one); - 8c: `CREATE FUNCTION` for added and recreated functions and `CREATE OR REPLACE FUNCTION` for
+      in-place changes, after the functions their argument defaults call (`orderFunctions`); - 9: `SET DEFAULT` for released defaults and for defaults that call a removed function;
+      `SET EXPRESSION AS (expr)` for released generations and those of rebuilding functions,
+      then `SET NOT NULL` and the rename to the declared name of a released NOT NULL; - 9b: one `DROP FUNCTION … RESTRICT` of the other removed functions, dependents first.
+      Native result (recorded in the adoption record): `SET EXPRESSION AS (NULL::type)` releases
+      the dependency, including for `varchar(10)`, but fails with "contains null values" on a NOT
+      NULL column with rows, hence the `DROP NOT NULL` release. A primary-key column cannot drop
+      NOT NULL; such a generated key column still fails at apply. `UnsupportedFunction` now
+      reports only JSON-restored functions outside Decision 3 (another language, a type outside
+      the subset, a configuration other than `search_path`). `canonicalDatabaseSchema` reduces
+      argument defaults to `default: true` and keeps bodies exactly. Tests:
+      `tests/function-migrations.test.ts`; pair cases `function-replace` (P16, in place, seeded)
+      and `function-recreate` (P9, bigint result, NOT NULL stored generated column); native
+      section 5 of `tests/native/migrations.ts` (P7 and P14 cases, each drop and create shown to
+      fail as `CREATE OR REPLACE`, and an `sql` body that reads a table created later); the
+      corpus fixtures with functions now migrate both ways. Native migration scripts run with
+      `SET LOCAL check_function_bodies = off`, as the driver does.
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
@@ -394,10 +428,19 @@ Nothing else appears outside the envelope, and an empty plan encodes to `""`.
 The driver accepts these body statements, matched on their leading keywords:
 
 - `CREATE SCHEMA`, `CREATE SEQUENCE`, `CREATE TABLE`, `CREATE VIEW`,
-  `CREATE MATERIALIZED VIEW`, `CREATE [UNIQUE] INDEX`;
+  `CREATE MATERIALIZED VIEW`, `CREATE [UNIQUE] INDEX`, `CREATE FUNCTION`,
+  `CREATE OR REPLACE FUNCTION`;
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
-  `DROP INDEX`;
+  `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
+
+Lowering writes `CREATE [OR REPLACE] FUNCTION s.f(args) RETURNS … LANGUAGE …` with every
+attribute and `AS $tag$body$tag$` (the tag of `dollarTagFor`), `DROP FUNCTION s.f(types), …
+RESTRICT`, and `ALTER TABLE … ALTER COLUMN c SET EXPRESSION AS (NULL::type)` to release a stored
+generated column. The driver runs each migration with `SET LOCAL check_function_bodies = off`,
+so function bodies are checked at their first call, not at apply. Statement splitting is
+unchanged: a dollar-quoted body is one token whatever it contains (`;`, an inner `$$` inside
+`$function$`, a tag that differs only in case).
 
 Lowering writes `CREATE SEQUENCE s.x AS type …` without `OWNED BY`, `DROP SEQUENCE a, b, …
 RESTRICT`, and `ALTER SEQUENCE` with exactly one of `RENAME TO`, `OWNED BY t.c | NONE` or the
@@ -422,6 +465,16 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-06-6 (ADR 0023 Decision 6): the script format accepts the leading keywords
+  `CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION` and `DROP FUNCTION`; an older driver refuses
+  scripts that contain them, so the dialect and the driver move together. The driver's migration
+  transaction adds `SET LOCAL check_function_bodies = off` (`transactionSettings`), so a body error
+  surfaces at the first call instead of at apply. Lowering no longer refuses functions:
+  `UnsupportedFunction` is now only for JSON-restored functions outside Decision 3. Plans gain the
+  operations `CreateFunction` and `DropFunctions` (`FunctionSignature`) and the warning codes
+  `FunctionDependentsRebuilt` and `FunctionRecreated`. A default released in phase 6a, or one
+  that calls a removed function, is set again in phase 9 even when unchanged.
+  `canonicalDatabaseSchema` reduces function argument defaults to `default: true`.
 - PGA-06-5 (ADR 0023 Decision 5): function calls in defaults (inline and `ALTER … SET DEFAULT`),
   `CHECK` constraints, generated columns, index expressions and predicates, view queries and
   argument defaults are resolved against `model/builtin-functions.ts` (the 2,788 names of

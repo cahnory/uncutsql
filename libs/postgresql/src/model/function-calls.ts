@@ -315,6 +315,31 @@ const callsIn = (node: unknown): readonly Record_[] => {
 };
 
 /**
+ * The keys of the declared functions the resolved calls under `node` may reach. A call with several
+ * candidates reaches all of them; built-in calls reach none.
+ */
+export const calledFunctionKeys = (
+  node: unknown,
+  functions: readonly DatabaseFunction[],
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const call of callsIn(node)) {
+    if (typeof call["schema"] !== "string" || call["schema"] === "pg_catalog") {
+      continue;
+    }
+    for (const fn of candidates(
+      functions,
+      call["schema"],
+      call["name"] as string,
+      argumentCount(call),
+    )) {
+      keys.add(functionKey(fn));
+    }
+  }
+  return keys;
+};
+
+/**
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns and
  * the argument defaults of functions. A call with several candidates depends on all of them. Built-in
@@ -327,21 +352,7 @@ export const functionDependents = (
   const functions = model.functions ?? [];
   const result = new Map<string, FunctionDependent[]>();
   const add = (node: unknown, dependent: FunctionDependent) => {
-    const keys = new Set<string>();
-    for (const call of callsIn(node)) {
-      if (typeof call["schema"] !== "string" || call["schema"] === "pg_catalog") {
-        continue;
-      }
-      for (const fn of candidates(
-        functions,
-        call["schema"],
-        call["name"] as string,
-        argumentCount(call),
-      )) {
-        keys.add(functionKey(fn));
-      }
-    }
-    for (const key of keys) {
+    for (const key of calledFunctionKeys(node, functions)) {
       result.set(key, [...(result.get(key) ?? []), dependent]);
     }
   };

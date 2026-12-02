@@ -114,8 +114,8 @@ does not know which tables or functions a body uses. Each function is declared o
 signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
 first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
 built-in types below, `void` and `trigger` (`plpgsql` only); PostgreSQL ignores modifiers
-there (`varchar(10)` is `character varying`). Migrations and checks of a live database do not handle
-functions yet: planning a migration for a schema with functions fails naming each function.
+there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
+live database against a schema with functions does not yet.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
@@ -183,9 +183,30 @@ current value, and its `-- WARNING:` lines say:
 PostgreSQL refuses a new `MINVALUE` or `MAXVALUE` that excludes the sequence's current value, so
 such a migration fails and changes nothing.
 
-Scripts that create or drop materialized views or sequences need `@uncutsql/postgresql-driver` of
-the same release or later: older drivers refuse the `CREATE MATERIALIZED VIEW`,
-`DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE` and `DROP SEQUENCE` statements.
+Functions are created before the tables, defaults and generated columns that call them, and
+dropped after their last caller. A changed function is replaced with `CREATE OR REPLACE FUNCTION`
+when PostgreSQL allows it: the same result (type, `SETOF`, and the names and types of two or more
+`OUT` or `TABLE` columns), the same input argument names, and no input argument that loses its
+default. The statement always states every attribute, because `CREATE OR REPLACE` resets the
+ones it leaves out. Any other change drops and creates the function, together with the views,
+indexes, `CHECK` constraints, defaults and generated columns that call it, and the functions whose
+argument defaults call it. The script's `-- WARNING:` lines say:
+
+- that a dropped and created function loses the privileges, ownership and comments set outside
+  UncutSQL (`FunctionRecreated`);
+- which indexes, `CHECK` constraints and stored generated columns are rebuilt (`FunctionDependentsRebuilt`).
+  PostgreSQL does not rebuild them when a body changes, so any change except `COST`, `ROWS` or
+  `PARALLEL` alone drops and recreates the indexes, re-adds the `CHECK` constraints and recomputes
+  the stored generated columns, which rewrites their table. A row that violates a re-added `CHECK`
+  fails the migration, which then changes nothing.
+
+Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
+read a table the same migration creates later. A body error appears at the function's first call.
+
+Scripts that create or drop materialized views, sequences or functions need
+`@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
+`CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
+`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION` and `DROP FUNCTION` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged.
 

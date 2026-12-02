@@ -3,6 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CreateFunction } from "../codecs/create-function.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
 import type {
@@ -54,7 +55,17 @@ export type MigrationOperation =
       readonly _tag: "AlterSequence";
       readonly action: AlterSequenceAction;
       readonly sequence: TableIdentity;
-    };
+    }
+  /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
+  | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
+  /** One `DROP FUNCTION … RESTRICT`, dependents first. */
+  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] };
+
+/** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
+export interface FunctionSignature {
+  readonly identity: TableIdentity;
+  readonly types: readonly TypeName[];
+}
 
 /** One `ALTER SEQUENCE` action (ADR 0022 Decision 5). It never restarts the sequence. */
 export type AlterSequenceAction =
@@ -150,6 +161,8 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 export interface MigrationWarning {
   readonly code:
     | "ColumnDataLoss"
+    | "FunctionDependentsRebuilt"
+    | "FunctionRecreated"
     | "MaterializedViewComputed"
     | "RowsMayFail"
     | "SequenceDataLoss"

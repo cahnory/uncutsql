@@ -34,15 +34,21 @@ const pairCases = (): readonly string[] =>
 const optional = (url: URL): string | undefined =>
   existsSync(url) ? readFileSync(url, "utf8") : undefined;
 
+type Client = Parameters<Parameters<NativeServer["withDatabase"]>[0]>[0];
+
 /** Runs a script; an empty script runs nothing. */
-const execute = async (
-  client: Parameters<Parameters<NativeServer["withDatabase"]>[0]>[0],
-  sql: string,
-) => {
+const execute = async (client: Client, sql: string) => {
   if (sql.trim() !== "") {
     await client.query(sql);
   }
 };
+
+/**
+ * Runs a migration script with the driver's `SET LOCAL check_function_bodies = off` (ADR 0023
+ * Decision 6): phase 8c creates `sql` functions before phase 10 creates the tables they read.
+ */
+const migrate = (client: Client, sql: string) =>
+  execute(client, sql.replace(/^BEGIN;$/m, "BEGIN;\nSET LOCAL check_function_bodies = off;"));
 
 export const migrationTests = (
   native: Native,
@@ -50,9 +56,11 @@ export const migrationTests = (
   corpus: readonly { readonly file: string; readonly text: string }[],
 ): void => {
   const emptyModel = modelOf("");
-  const snapshotOf = (sql: string): Promise<CatalogSnapshot> =>
+  /** The catalog after `sql`, then the migration script `migration`. */
+  const snapshotOf = (sql: string, migration = ""): Promise<CatalogSnapshot> =>
     server.withDatabase(async (client) => {
       await execute(client, sql);
+      await migrate(client, migration);
       return catalogSnapshot(client);
     });
 
@@ -61,12 +69,12 @@ export const migrationTests = (
     native(`${file}: migrating from an empty database gives a fresh build's catalog`, async () => {
       const after = modelOf(text);
       const up = Effect.runSync(script(upMigration(emptyModel, after), emptyModel, after));
-      assert.deepEqual(await snapshotOf(up), await snapshotOf(text));
+      assert.deepEqual(await snapshotOf("", up), await snapshotOf(text));
     });
     native(`${file}: migrating to an empty schema gives an empty catalog`, async () => {
       const before = modelOf(text);
       const down = Effect.runSync(script(upMigration(before, emptyModel), before, emptyModel));
-      assert.deepEqual(await snapshotOf(`${text};\n${down}`), await snapshotOf(""));
+      assert.deepEqual(await snapshotOf(text, down), await snapshotOf(""));
     });
   }
 
@@ -102,13 +110,13 @@ export const migrationTests = (
         await server.withDatabase(async (client) => {
           await execute(client, beforeSql);
           await execute(client, read("seed.sql") ?? "");
-          await execute(client, upSql());
+          await migrate(client, upSql());
           assert.deepEqual(await catalogSnapshot(client), fresh);
           await execute(client, read("check.sql") ?? "");
           if (typeof down === "string") {
             return;
           }
-          await execute(client, Effect.runSync(script(down, after, before)));
+          await migrate(client, Effect.runSync(script(down, after, before)));
           assert.deepEqual(await catalogSnapshot(client), original);
         });
       },
@@ -246,6 +254,125 @@ export const migrationTests = (
       await assert.rejects(client.query(sql), /RESTART value \(1\) cannot be less than MINVALUE/);
       await client.query("ROLLBACK");
       assert.deepEqual(await catalogSnapshot(client), original);
+    });
+  });
+
+  // 5. Functions (ADR 0023 Decision 6). Each case applies natively and gives the after catalog;
+  // when lowering drops and creates, CREATE OR REPLACE is shown to fail (P7, P14).
+  const functionCases: readonly {
+    readonly after: string;
+    readonly before: string;
+    readonly inPlace: boolean;
+    readonly name: string;
+  }[] = [
+    {
+      after:
+        "CREATE FUNCTION f(a integer DEFAULT 2) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      before:
+        "CREATE FUNCTION f(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: true,
+      name: "a changed default",
+    },
+    {
+      after:
+        "CREATE FUNCTION f(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      before: "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: true,
+      name: "an added default",
+    },
+    {
+      after: "CREATE FUNCTION f() RETURNS TABLE (b integer) LANGUAGE sql AS $$ SELECT 1 $$",
+      before: "CREATE FUNCTION f() RETURNS TABLE (a integer) LANGUAGE sql AS $$ SELECT 1 $$",
+      inPlace: true,
+      name: "a renamed single TABLE column",
+    },
+    {
+      after: "CREATE FUNCTION f(x integer, OUT z integer) LANGUAGE sql AS $$ SELECT x $$",
+      before: "CREATE FUNCTION f(x integer, OUT y integer) LANGUAGE sql AS $$ SELECT x $$",
+      inPlace: true,
+      name: "a renamed single OUT argument",
+    },
+    {
+      after:
+        "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE plpgsql AS $$ BEGIN RETURN a; END $$",
+      before:
+        "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER PARALLEL SAFE COST 7 SET search_path = public AS $$ SELECT a $$",
+      inPlace: true,
+      name: "every attribute reset",
+    },
+    {
+      after: "CREATE FUNCTION f(a integer) RETURNS bigint LANGUAGE sql AS $$ SELECT a $$",
+      before: "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: false,
+      name: "a changed return type",
+    },
+    {
+      after: "CREATE FUNCTION f(a integer) RETURNS SETOF integer LANGUAGE sql AS $$ SELECT a $$",
+      before: "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: false,
+      name: "a result that becomes a set",
+    },
+    {
+      after: "CREATE FUNCTION f(b integer) RETURNS integer LANGUAGE sql AS $$ SELECT b $$",
+      before: "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: false,
+      name: "a renamed input argument",
+    },
+    {
+      after: "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      before:
+        "CREATE FUNCTION f(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS $$ SELECT a $$",
+      inPlace: false,
+      name: "a removed default",
+    },
+    {
+      after: "CREATE FUNCTION f(OUT x integer, OUT z integer) LANGUAGE sql AS $$ SELECT 1, 2 $$",
+      before: "CREATE FUNCTION f(OUT x integer, OUT y integer) LANGUAGE sql AS $$ SELECT 1, 2 $$",
+      inPlace: false,
+      name: "a renamed one of two OUT arguments",
+    },
+    {
+      after:
+        "CREATE FUNCTION f() RETURNS TABLE (a integer, c integer) LANGUAGE sql AS $$ SELECT 1, 2 $$",
+      before:
+        "CREATE FUNCTION f() RETURNS TABLE (a integer, b integer) LANGUAGE sql AS $$ SELECT 1, 2 $$",
+      inPlace: false,
+      name: "a renamed one of two TABLE columns",
+    },
+  ];
+  for (const { after: afterSql, before: beforeSql, inPlace, name } of functionCases) {
+    native(`function migration with ${name} (P7, P14)`, async () => {
+      const sql = scriptOf(beforeSql, afterSql);
+      assert.equal(/^CREATE OR REPLACE FUNCTION /m.test(sql), inPlace, sql);
+      assert.equal(/^DROP FUNCTION /m.test(sql), !inPlace, sql);
+      const fresh = await snapshotOf(afterSql);
+      await server.withDatabase(async (client) => {
+        await execute(client, beforeSql);
+        if (!inPlace) {
+          await client.query("BEGIN");
+          await assert.rejects(
+            client.query(afterSql.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")),
+            /cannot (change|remove)/,
+          );
+          await client.query("ROLLBACK");
+        }
+        await migrate(client, sql);
+        assert.deepEqual(await catalogSnapshot(client), fresh);
+      });
+    });
+  }
+
+  native("a migration creates an sql function before the table its body reads (P10)", async () => {
+    const afterSql = `CREATE TABLE item (n integer);
+      CREATE FUNCTION total() RETURNS bigint LANGUAGE sql STABLE AS $$ SELECT sum(n) FROM public.item $$`;
+    const sql = scriptOf("", afterSql);
+    assert.ok(sql.indexOf("CREATE FUNCTION") < sql.indexOf("CREATE TABLE"), sql);
+    const fresh = await snapshotOf(afterSql);
+    await server.withDatabase(async (client) => {
+      await migrate(client, sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      await client.query("INSERT INTO item VALUES (2), (3)");
+      assert.deepEqual((await client.query("SELECT total() AS t")).rows, [{ t: "5" }]);
     });
   });
 

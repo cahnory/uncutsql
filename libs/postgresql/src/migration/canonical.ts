@@ -5,6 +5,7 @@ import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
@@ -616,6 +617,27 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
   query: null,
 });
 
+/**
+ * A function with each argument default reduced to its presence (`default: true`): the catalog
+ * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
+ */
+const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
+  const args = fn.definition["arguments"];
+  return Array.isArray(args)
+    ? {
+        ...fn,
+        definition: {
+          ...fn.definition,
+          arguments: args.map((argument) =>
+            isRecord(argument) && argument["default"] !== undefined
+              ? { ...argument, default: true }
+              : argument,
+          ),
+        },
+      }
+    : fn;
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -635,7 +657,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   and non-empty options (the
  *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
  * - views reduced to their identity and name, with `query: null`, and the
- *   `postgresql:materialized` option of a materialized view kept.
+ *   `postgresql:materialized` option of a materialized view kept;
+ * - functions sorted by key, with each argument default reduced to `default: true` and the body
+ *   kept exactly (ADR 0023 Decision 6).
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -708,9 +732,9 @@ export const canonicalDatabaseSchema = (
       return yield* refuse("Database model contains malformed functions");
     }
     yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
-    const functions = (model.functions ?? []).toSorted((left, right) =>
-      byCodePoint(functionKey(left), functionKey(right)),
-    );
+    const functions = (model.functions ?? [])
+      .map(canonicalFunction)
+      .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
     return {
       namespaces,
       ...(functions.length ? { functions } : {}),

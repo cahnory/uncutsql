@@ -478,3 +478,18 @@ Corpus acceptance stays 1 of 15 (6.7%), as before. `UnsupportedFunction` no long
 - Language service: each `CREATE FUNCTION` declares `["pg_proc", schema, name]` and each call to a declared name is a reference to it. The parser adds a `FunctionName` source node to calls.
 
 Corpus acceptance stays 1 of 15 (6.7%). Two schemas now report `model: UndeclaredFunction` (3 calls) and one reports `model: AmbiguousFunctionCall` (4 calls); they were already blocked by other forms. See [the corpus report](postgresql-corpus-report.md).
+
+## PGA-06-6 — Function migrations
+
+- Lowering ([ADR 0023](adr/0023-postgresql-functions.md) Decision 6): `ReplaceFunction` is `CREATE OR REPLACE FUNCTION` when the result, the input argument names and the input defaults allow it, otherwise a drop and a create. In-place changes other than `cost`, `rows` or `parallel` alone rebuild the dependent indexes and `CHECK` constraints and recompute stored generated columns. Phases 3, 4, 6, 6a, 7c, 8c, 9, 9b, 11 and 12 follow Decision 6. Warnings `FunctionDependentsRebuilt` and `FunctionRecreated`. Details, phase rules and breaking changes are in `libs/postgresql/DEVELOPMENT.md` item 15.
+- Driver: the script accepts `CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION` and `DROP FUNCTION`, and each migration transaction sets `check_function_bodies = off`.
+- Native probes on PostgreSQL 18.7:
+  - `ALTER COLUMN … SET EXPRESSION AS (NULL::type)` releases a stored generated column's dependency, so `DROP FUNCTION … RESTRICT` succeeds after it. This was checked for `integer` and `varchar(10)` with rows. The Decision 6 hypothesis holds.
+  - On a `NOT NULL` column with rows, the release fails ("column "g" of relation "t" contains null values"). Lowering therefore drops the explicit `NOT NULL` in phase 6a and restores it, with its declared name, in phase 9 after `SET EXPRESSION AS (expr)`. A generated column in a primary key cannot drop `NOT NULL`, so such a migration still fails at apply.
+  - Renaming one of two `TABLE` columns fails with "cannot change return type of existing function". The Decision 6 hypothesis holds.
+  - `TABLE (a integer)` can be replaced in place by `SETOF integer`.
+  - Naming a previously unnamed input argument is accepted in place, and removing a name is refused. Lowering treats any name change as a drop and create.
+  - `DROP FUNCTION g, f` succeeds in either order when `g`'s argument default calls `f`.
+- Native tests: pair cases `function-replace` (P16: index and stored values rebuilt after a body change on 200 rows, cost-only change, added and removed functions) and `function-recreate` (P9: `bigint` result, view, index, `CHECK`, default, `NOT NULL` stored generated column, an argument-default caller and a removed column). Each applies in one transaction, and its down migration restores the catalog. Eleven P7 and P14 cases each show that the lowering choice applies, and that each drop and create fails as `CREATE OR REPLACE`. An `sql` body reads a table that the same migration creates later (P10). The valid fixtures with functions now migrate both ways.
+
+There is no coverage change: corpus acceptance stays 1 of 15 (6.7%).

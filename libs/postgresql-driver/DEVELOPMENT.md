@@ -93,8 +93,9 @@ Every driver error masks the password of the target.
 ## Sessions
 
 Each migration transaction sets `search_path = public`, `standard_conforming_strings = on`,
-`client_encoding = 'UTF8'` and, when the session has no lock timeout, `lock_timeout = '5s'` with
-`SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
+`client_encoding = 'UTF8'`, `check_function_bodies = off` (ADR 0023 Decision 6: phase 8c creates
+`sql` functions before the tables their bodies read) and, when the session has no lock timeout,
+`lock_timeout = '5s'` with `SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
 PostgreSQL 18 are refused.
 
 ## Supported engine
@@ -108,8 +109,9 @@ errors (`src/index.ts`), because a server upgrade can change catalog text withou
 
 A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never
 executed: the driver owns the transaction. Body statements must start with an allowed form
-(`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX`,
-`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
+(`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE OR REPLACE FUNCTION`,
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
 and the drop-guard forms), never `CONCURRENTLY`, and must not name
 `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
 generated migrations; it is not a sandbox.

@@ -132,7 +132,8 @@ Green nodes are done, yellow nodes are in progress. The Status column and the `c
   - PGA-06-2: core `functions` kind keyed by signature, with diff, procedures and a named `UnsupportedFunction` refusal in every dialect; [record](../postgresql-adoption.md#pga-06-2--core-functions).
   - PGA-06-3: dollar-quoted function bodies and `CREATE [OR REPLACE] FUNCTION` syntax without model mapping; [record](../postgresql-adoption.md#pga-06-3--dollar-quotes-and-create-function-syntax).
   - PGA-06-4: functions in `toDatabaseSchema` and `fromDatabaseSchema` with overloads, normalized bodies and `search_path`, and the outline; corpus acceptance stays 6.7%; [record](../postgresql-adoption.md#pga-06-4--functions-model).
-- [ ] Compare bodies as normalized opaque text (invariant 5). Use `CREATE OR REPLACE` when the signature and return type stay the same, and drop and recreate otherwise, ordered around everything that depends on the function.
+- [x] Compare bodies as normalized opaque text (invariant 5). Use `CREATE OR REPLACE` when the signature and return type stay the same, and drop and recreate otherwise, ordered around everything that depends on the function.
+  - PGA-06-6: `CREATE OR REPLACE` under the Decision 6 conditions, otherwise drop and create around views, indexes, `CHECK` constraints, defaults and generated columns, with rebuilt dependents, phases 7c, 8c and 9b, and the driver's function keywords and `check_function_bodies = off` (breaking); no coverage change; [record](../postgresql-adoption.md#pga-06-6--function-migrations).
 - [x] Track dependencies on functions from defaults, `CHECK` constraints, generated columns, indexes, views and triggers.
   - PGA-06-5: calls resolve in every position (breaking: `UndeclaredFunction`), six diagnostics, `functionDependents(model)` and language-service references; triggers join `functionDependents` in PGA-07; corpus acceptance stays 6.7%; [record](../postgresql-adoption.md#pga-06-5--function-references).
 

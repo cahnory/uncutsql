@@ -77,9 +77,9 @@ dialect-normalized `definition` that core compares with `schemaValueEqual` and n
 - Procedures: `CreateFunction`, `DropFunction` and `ReplaceFunction`, one per change.
   `planDownMigration` swaps them. Whether `ReplaceFunction` is `CREATE OR REPLACE` or a drop and a
   create is the dialect's choice.
-- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-06-4 and PGA-06-6,
-  PostgreSQL refuse functions by name and signature in `fromDatabaseSchema` and in lowering
-  (`UnsupportedFunction`).
+- SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse functions by name and signature
+  in `fromDatabaseSchema` and in lowering (`UnsupportedFunction`). PostgreSQL writes and migrates
+  them since PGA-06-4 and PGA-06-6.
 
 ```sh
 pnpm --filter @uncutsql/core check

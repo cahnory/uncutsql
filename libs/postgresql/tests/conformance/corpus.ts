@@ -8,7 +8,7 @@ const valid = new URL("../fixtures/schema/valid/", import.meta.url);
 
 /**
  * `tests/fixtures/schema/valid/*.sql`, without the files that declare a sequence or a function: migrations
- * (PGA-03-7, PGA-06-6) and the driver (PGA-03-8, PGA-06-7) do not handle them yet.
+ * (PGA-03-7) and the driver (PGA-03-8, PGA-06-7) do not handle them yet.
  */
 export const schemas: readonly SchemaFixture[] = globSync("*.sql", { cwd: valid })
   .toSorted()
