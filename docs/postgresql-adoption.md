@@ -637,3 +637,20 @@ PGA-02 has no report form of its own. Scope-related blockers left in the [corpus
 The other blockers keep the owners of the [PGA-03](#pga-03--sequences-and-serial-types-milestone) and [PGA-06](#pga-06--functions-milestone) milestone records.
 
 Slice records: [PGA-02-1](#pga-02-1--managed-scope-adr), [PGA-02-2](#pga-02-2--core-externals-and-managed-scope), [PGA-02-3](#pga-02-3--managed-schemas-configuration), [PGA-02-4](#pga-02-4--declare-external-syntax), [PGA-02-5-a](#pga-02-5-a--external-objects-in-the-model), [PGA-02-5-b](#pga-02-5-b--undeclared-reference-targets), [PGA-02-6](#pga-02-6--language-service-and-semantics), [PGA-02-7](#pga-02-7--scoped-introspection-and-drift), [PGA-02-8](#pga-02-8--apply-time-external-check), [PGA-02-9](#pga-02-9--closure).
+
+## PGA-05-1 — Extensions model ADR
+
+[ADR 0026](adr/0026-postgresql-extensions.md) decides how PGA-05 declares PostgreSQL extensions and makes their objects usable. Its native probes on PostgreSQL 18.7 are recorded in the ADR.
+
+- Syntax: `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA s] [VERSION v]`, kept as written. Without `SCHEMA`, the extension is in `public`. `CASCADE` and `FROM` are rejected by name, and `plpgsql` is never declared. `DECLARE EXTERNAL EXTENSION name SCHEMA s [VERSION v]` declares an extension that another tool installs in an unmanaged schema, such as Supabase's `extensions`.
+- Core: optional `DatabaseSchema.extensions` and `DatabaseExternals.extensions`, each extension being `{ name, schema?, version? }`, with `DuplicateExtension` and the managed-scope rules of ADR 0024. Diff reports added, removed, version and schema changes. The other dialects refuse extensions with `UnsupportedExtension`.
+- Availability: a closed per-extension catalog in the dialect lists types (with modifier rules, such as `vector(n)`), functions, index access methods, operator classes (with defaults, such as `btree_gist`'s `gist_int4_ops`) and requirements for 11 extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`, `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. A declared extension makes its entries available. Unqualified names resolve only to extensions in `public`, and qualified names must match the extension's schema. An unknown extension is `UnknownExtension`, and uses of undeclared extensions are `Undeclared…` diagnostics.
+- Codegen: extension types are `opaque` unless a per-column override maps them. No new contract data.
+- Migrations: `CREATE`, `DROP` and `ALTER EXTENSION … UPDATE TO` are transactional (probed), and run by phase: creates right after schemas, drops right before schema drops. A version update has no down migration. A schema change is refused. Extension-owned objects and external extensions are never touched.
+- Driver: introspection reads `pg_extension` in managed schemas, plus extension-typed columns and extension methods and classes, which are no longer refused. A new `extensions` fingerprint entry is added. Breaking: a hand-installed extension in a managed schema is drift for older rows, and makes a database without history nonempty.
+- Apply check: before the external check, every up transaction checks that each extension is available, at the pinned version, in the right schema, with an update path and the needed privileges. All problems are reported in one error.
+- Language service: an `extension` symbol kind. Extension types, calls, methods and classes reference the declaration. Extensions are not renamable.
+- Native tests: the embedded server provides every contrib extension of the catalog, and a missing one fails the run. `vector` is not available there, so its tests skip with a reason, and run against a server with pgvector through `UNCUTSQL_POSTGRES_URL`.
+- Slices: PGA-05-2 core, -3 catalog, -4 declarations, -5 types, -6 functions, -7 index methods and classes, -8 migrations, -9 introspection, -10 drift and execution, -11 apply check, -12 language service, -13 closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
