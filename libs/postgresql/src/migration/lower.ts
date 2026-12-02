@@ -42,7 +42,7 @@ import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { concurrentlyOption, includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
+import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
@@ -56,7 +56,9 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
-import { commentOperations, constraintSlot, indexSlot } from "./comments.ts";
+import { commentOperations, constraintSlot, indexSlot, splitIndexComments } from "./comments.ts";
+import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
+import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
 import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
 import {
   checkName,
@@ -77,6 +79,7 @@ import type {
   MigrationDiagnostic,
   MigrationOperation,
   MigrationPlan,
+  MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
 
@@ -1253,8 +1256,13 @@ export const lowerMigration = (
     const released = new Set<string>();
     const foreignKeyAdds: MigrationOperation[] = [];
     const indexCreates: MigrationOperation[] = [];
-    /** Created, changed and dropped indexes with the `CONCURRENTLY` opt-in, by name, refused below. */
-    const concurrent = new Map<string, TableIdentity>();
+    /** The drops and creations of the indexes of surviving tables, for `indexSteps`. */
+    const droppedIndexInfo = new Map<MigrationOperation, IndexDrop>();
+    const createdIndexInfo = new Map<MigrationOperation, IndexCreate>();
+    /** Whether a kept index only gains or loses the `CONCURRENTLY` opt-in (ADR 0030 Decision 1). */
+    let optInChanged = false;
+    /** The foreign keys of existing tables that phase 11 adds, again or not. */
+    const addedForeignKeys: AddedForeignKey[] = [];
     /** Before keys of tables whose readers join the phase-3 view closure. */
     const viewSeeds = new Set<string>();
     /** After keys of tables whose derived names are checked for collisions. */
@@ -1934,6 +1942,7 @@ export const lowerMigration = (
       for (const item of [...inline, ...addedConstraints].filter(
         (entry) => entry.kind === "ForeignKey",
       )) {
+        addedForeignKeys.push({ constraint: item, table: newId });
         foreignKeyAdds.push(
           on(newId, {
             _tag: "AddConstraint",
@@ -1956,30 +1965,70 @@ export const lowerMigration = (
       // Phases 4 and 12: removed and changed indexes, unless equal modulo renames, and indexes
       // on a removed column.
       const droppedIndexes = new Set<string>();
-      const noteConcurrent = (index: DatabaseIndex | undefined) => {
-        if (index?.options?.[concurrentlyOption] !== undefined) {
-          concurrent.set(`${oldId.schema}.${index.name}`, newId);
+      /** Whether the predicate or an expression of the index reads a column retyped for an enum. */
+      const readsRetypedColumn = (index: DatabaseIndex): boolean =>
+        readsRetyped(index.where) ||
+        (index.terms as unknown as readonly { readonly expression: Expression }[]).some(
+          (term) => termColumn(term.expression) === undefined && readsRetyped(term.expression),
+        );
+      /** Why a column or function change of the migration needs the index gone before `COMMIT`. */
+      const neededGone = (index: DatabaseIndex): string | undefined => {
+        const included = index.options?.[includeOption];
+        const used = [
+          ...expressionColumns([index.terms, index.where]),
+          ...(Array.isArray(included) ? included.map(String) : []),
+        ];
+        const removedColumn = used.find((column) => removedNames.has(column));
+        if (removedColumn !== undefined) {
+          return `the migration drops column ${removedColumn}, which it uses`;
         }
+        if (readsRetypedColumn(index)) {
+          return "it reads a column that the migration retypes to or from an enum";
+        }
+        const retypedColumn = used.find((column) => retyped.get(newKey)?.has(column));
+        if (retypedColumn !== undefined) {
+          return `the migration retypes column ${retypedColumn}, which it uses`;
+        }
+        const [called] = callsTo([index.terms, index.where], goneFunctions);
+        const fn = beforeFunctions.find((item) => functionKey(item) === called);
+        return fn === undefined
+          ? undefined
+          : `the migration drops or recreates function ${functionText(fn)}, which it calls`;
       };
       const dropIndex = (name: string) => {
-        noteConcurrent((renamed.indexes ?? []).find((index) => index.name === name));
-        if (!droppedIndexes.has(name)) {
-          droppedIndexes.add(name);
-          indexDrops.push({
-            _tag: "DropIndex",
-            index: { name, schema: oldId.schema },
-          });
+        if (droppedIndexes.has(name)) {
+          return;
         }
+        droppedIndexes.add(name);
+        const operation = { _tag: "DropIndex" as const, index: { name, schema: oldId.schema } };
+        indexDrops.push(operation);
+        const index = (renamed.indexes ?? []).find((item) => item.name === name)!;
+        const reason = optedIn(index) ? neededGone(index) : undefined;
+        droppedIndexInfo.set(operation, {
+          index,
+          operation,
+          ...(reason === undefined ? {} : { reason }),
+          table: newId,
+        });
       };
+      const createIndex = (index: DatabaseIndex) =>
+        Effect.gen(function* () {
+          createdIndexes.add(indexSlot(newId, index.name));
+          const operation = {
+            _tag: "CreateIndex" as const,
+            definition: yield* indexSyntax(index, newId.schema!, newId.name),
+          };
+          indexCreates.push(operation);
+          createdIndexInfo.set(operation, { index, operation, table: newId });
+        });
       for (const change of changes) {
         if (change._tag === "IndexChanged") {
-          // A change of the opt-in alone has no statement, and is refused too.
-          noteConcurrent(change.before);
-          noteConcurrent(change.after);
           const current = (renamed.indexes ?? []).find(
             (index) => index.name === change.before.name,
           );
           if (current !== undefined && sameIndexDefinition(current, change.after)) {
+            // A change of the opt-in alone has no statement, but the plan records it.
+            optInChanged ||= optedIn(change.before) !== optedIn(change.after);
             continue;
           }
         }
@@ -1987,12 +2036,7 @@ export const lowerMigration = (
           dropIndex(change._tag === "IndexRemoved" ? change.index.name : change.before.name);
         }
         if (change._tag === "IndexAdded" || change._tag === "IndexChanged") {
-          const index = change._tag === "IndexAdded" ? change.index : change.after;
-          createdIndexes.add(indexSlot(newId, index.name));
-          indexCreates.push({
-            _tag: "CreateIndex",
-            definition: yield* indexSyntax(index, newId.schema!, newId.name),
-          });
+          yield* createIndex(change._tag === "IndexAdded" ? change.index : change.after);
         }
       }
       for (const index of renamed.indexes ?? []) {
@@ -2013,11 +2057,7 @@ export const lowerMigration = (
       // plain column term itself.
       for (const index of renamed.indexes ?? []) {
         const calls = callsTo([index.terms, index.where], rebuildingFunctions);
-        const reads =
-          readsRetyped(index.where) ||
-          (index.terms as unknown as readonly { readonly expression: Expression }[]).some(
-            (term) => termColumn(term.expression) === undefined && readsRetyped(term.expression),
-          );
+        const reads = readsRetypedColumn(index);
         if ((!calls.length && !reads) || droppedIndexes.has(index.name)) {
           continue;
         }
@@ -2030,11 +2070,7 @@ export const lowerMigration = (
             ? changed.after
             : (afterTable.indexes ?? []).find((item) => item.name === index.name);
         if (target !== undefined) {
-          createdIndexes.add(indexSlot(newId, target.name));
-          indexCreates.push({
-            _tag: "CreateIndex",
-            definition: yield* indexSyntax(target, newId.schema!, newId.name),
-          });
+          yield* createIndex(target);
         }
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
       }
@@ -2114,6 +2150,7 @@ export const lowerMigration = (
         });
         redropped.add(JSON.stringify([resolvedTableKey(table), current]));
         createdConstraints.add(constraintSlot(table, String(item.properties["name"])));
+        addedForeignKeys.push({ constraint: item, table });
       }
     }
     const constraintRenameOps = constraintRenames
@@ -2342,6 +2379,32 @@ export const lowerMigration = (
       }
     }
 
+    // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
+    const createdTables = after.tables.filter((table) =>
+      created.has(resolvedTableKey(table.identity)),
+    );
+    const createdForeignKeys: AddedForeignKey[] = [];
+    for (const table of createdTables) {
+      for (const constraint of yield* physicalConstraints(table, after)) {
+        if (constraint.kind === "ForeignKey") {
+          createdForeignKeys.push({ constraint, table: qualified(table.identity) });
+        }
+      }
+    }
+    // ADR 0030 Decision 3: which index steps of phases 4 and 12 run after COMMIT.
+    const steps = yield* indexSteps({
+      after,
+      creates: indexCreates.map((operation) => createdIndexInfo.get(operation)!),
+      droppedExtensions: new Set(
+        procedures.flatMap((procedure) =>
+          procedure._tag === "DropExtension" ? [procedure.extension.name] : [],
+        ),
+      ),
+      drops: indexDrops.map((operation) => droppedIndexInfo.get(operation)!),
+      foreignKeys: [...createdForeignKeys, ...addedForeignKeys],
+    });
+    warnings.push(...steps.warnings);
+
     const operations: MigrationOperation[] = [];
 
     // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
@@ -2394,7 +2457,7 @@ export const lowerMigration = (
       });
     }
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
-    operations.push(...indexDrops, ...foreignKeyDrops, ...constraintDrops);
+    operations.push(...steps.drops, ...foreignKeyDrops, ...constraintDrops);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
@@ -2567,9 +2630,6 @@ export const lowerMigration = (
     // Phase 9c: drop the removed enum types, once phases 3 to 9b removed their dependents.
     operations.push(...enums.drop);
     // Phase 10: create tables in model order, without foreign keys.
-    const createdTables = after.tables.filter((table) =>
-      created.has(resolvedTableKey(table.identity)),
-    );
     for (const table of createdTables) {
       operations.push({
         _tag: "CreateTable",
@@ -2578,19 +2638,17 @@ export const lowerMigration = (
     }
     // Phase 11: the other constraints of existing tables, then every foreign key of the created
     // tables, once all referenced keys exist.
-    operations.push(...constraintAdds);
-    for (const table of createdTables) {
-      const constraints = yield* physicalConstraints(table, after);
-      for (const item of constraints.filter((entry) => entry.kind === "ForeignKey")) {
-        operations.push({
-          _tag: "AlterTable",
-          action: {
-            _tag: "AddConstraint",
-            constraint: yield* tableConstraintSyntax(item),
-          },
-          table: qualified(table.identity),
-        });
-      }
+    // Opted-in unique indexes that a foreign key needs are created before it (ADR 0030).
+    operations.push(...constraintAdds, ...steps.early);
+    for (const { constraint, table } of createdForeignKeys) {
+      operations.push({
+        _tag: "AlterTable",
+        action: {
+          _tag: "AddConstraint",
+          constraint: yield* tableConstraintSyntax(constraint),
+        },
+        table,
+      });
     }
     // Phase 11, continued: foreign keys of added columns, added or changed ones, and those
     // dropped for a retype or a key change.
@@ -2633,13 +2691,16 @@ export const lowerMigration = (
     for (const table of createdTables) {
       const identity = qualified(table.identity);
       for (const index of table.indexes ?? []) {
-        operations.push({
-          _tag: "CreateIndex",
-          definition: yield* indexSyntax(index, identity.schema!, identity.name),
-        });
+        // A new table is empty and invisible until COMMIT: its indexes are built here.
+        operations.push(
+          inTransaction({
+            _tag: "CreateIndex",
+            definition: yield* indexSyntax(index, identity.schema!, identity.name),
+          }),
+        );
       }
     }
-    operations.push(...indexCreates);
+    operations.push(...steps.creates);
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
@@ -2682,8 +2743,8 @@ export const lowerMigration = (
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     operations.push(...extensions.drop);
     // Phase 12c: comments, once every object is in its after state.
-    operations.push(
-      ...commentOperations({
+    const comments = splitIndexComments(
+      commentOperations({
         after,
         before,
         changedConstraints,
@@ -2694,33 +2755,25 @@ export const lowerMigration = (
         writtenTriggers: triggerCreates,
         writtenViews: viewCreates,
       }),
+      steps.laterCreates,
     );
+    operations.push(...comments.transaction);
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
     }
-    // Until concurrent steps are lowered (ADR 0030 Decision 3), the opt-in is refused, not ignored.
-    for (const operation of operations) {
-      if (operation._tag === "CreateIndex" && operation.definition.concurrently === true) {
-        const { name, schema, table } = operation.definition;
-        concurrent.set(`${schema}.${name}`, { name: table, schema: schema! });
-      }
-    }
-    if (concurrent.size) {
-      return yield* fail(
-        [...concurrent].map(([index, table]) => ({
-          code: "UnsupportedConcurrentIndex" as const,
-          message: `Index ${index} is declared CONCURRENTLY: concurrent index builds are not supported yet; remove CONCURRENTLY from its CREATE INDEX`,
-          table,
-        })),
-      );
-    }
     const unusable = yield* newValueDiagnostics(after, operations, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);
     }
     // Casts in expressions hold enum model values; the encoders write type names.
-    return { operations: enumTypeSyntax(operations), warnings };
+    const later: readonly MigrationStep[] = [...steps.laterDrops, ...comments.steps];
+    return {
+      operations: enumTypeSyntax(operations),
+      ...(later.length ? { steps: enumTypeSyntax(later) } : {}),
+      ...(optInChanged ? { optInChanged: true as const } : {}),
+      warnings,
+    };
   });

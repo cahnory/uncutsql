@@ -13,14 +13,12 @@ import {
   createIndex,
   fromDatabaseSchema,
   grammar,
-  lowerMigration,
   schema,
   toDatabaseSchema,
 } from "../src/index.ts";
 import type { CreateIndex } from "../src/index.ts";
 import { sameIndexDefinition } from "../src/migration/canonical.ts";
 import { trivia } from "../src/tokens.ts";
-import { upMigration } from "./workflow.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 
@@ -263,37 +261,6 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
     assert.ok(Result.isFailure(result));
     assert.match(result.failure.message, /whose only value is true/);
   }
-});
-
-test("migrations refuse an index with the CONCURRENTLY opt-in by name", () => {
-  const without = `${table} CREATE INDEX i ON t (a);`;
-  const keyed = `${table} CREATE INDEX CONCURRENTLY i ON t (a);`;
-  const changed = `${table} CREATE INDEX CONCURRENTLY i ON t (b);`;
-  for (const [title, before, after] of [
-    ["created", table, keyed],
-    ["created with its table", "", keyed],
-    ["dropped", keyed, table],
-    ["changed", keyed, changed],
-    ["changed from a plain index", without, changed],
-    ["opted in", without, keyed],
-    ["opted out", keyed, without],
-    ["dropped with its column", keyed, "CREATE TABLE t (b integer);"],
-  ] as const) {
-    const from = modelOfDocument(before);
-    const to = modelOfDocument(after);
-    const result = run(Effect.result(lowerMigration(upMigration(from, to), from, to)));
-    assert.ok(Result.isFailure(result), title);
-    assert.match(
-      result.failure.message,
-      /Index public\.i .*concurrent index builds are not supported yet/,
-      title,
-    );
-  }
-  // An index that stays, in a migration that changes something else, is not refused.
-  const from = modelOfDocument(keyed);
-  const to = modelOfDocument(`${keyed} CREATE TABLE u (a integer);`);
-  const plan = run(lowerMigration(upMigration(from, to), from, to));
-  assert.equal(plan.operations.length, 1);
 });
 
 test("out-of-scope forms are committed errors naming the form", () => {

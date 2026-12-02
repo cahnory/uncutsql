@@ -88,9 +88,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `CONCURRENTLY` (PGA-10-2, ADR 0030 Decisions 1 and 2) is the index option
       `postgresql:concurrently`, whose only value is `true`; an absent key means no opt-in.
       `fromDatabaseSchema` writes it back. It is a migration option, not live state:
-      `canonicalDatabaseSchema` removes it and `sameIndexDefinition` ignores it. Until PGA-10-3,
-      `lowerMigration` refuses a created, changed or dropped index that has it, in either model
-      (`UnsupportedConcurrentIndex`). The indexes of a dropped table go with it. Native fixtures:
+      `canonicalDatabaseSchema` removes it and `sameIndexDefinition` ignores it. Lowering is under
+      [Concurrent index steps](#concurrent-index-steps). Native fixtures:
       `valid-concurrent/`, kept out of `valid/` because that corpus is migrated; the native checks
       run each concurrent statement as a query of its own.
 - [x] 9b. CREATE SEQUENCE and nextval defaults (PGA-03-5-a, ADR 0022 Decisions 2 and 4):
@@ -663,6 +662,37 @@ then each table (itself, columns, constraints, indexes), each view (itself, colu
 - A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
 - Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
 
+## Concurrent index steps
+
+ADR 0030 Decisions 1 and 3 (`migration/concurrent.ts`). `MigrationPlan.operations` is the
+transaction; `steps` holds the statements after `COMMIT`: `DropIndex` with `concurrently`, in
+phase 4 order, then each `CreateIndex` with `definition.concurrently`, in phase 12 order, followed
+by its phase 12c `CommentOn`. The key of the before model (renamed) governs a drop, the key of the
+after model a creation. Only indexes of surviving tables can become steps: those of created tables
+are built in phase 12 without a warning, and those of dropped tables go with them.
+
+An opted-in step stays in the transaction, with a `ConcurrentIndexFallback` warning
+(`index s.t.i is built in the migration transaction: <reason>`, for drops too), when:
+
+- a creation is a unique index that alone resolves the referenced columns of a foreign key that
+  phase 11 adds (no non-deferrable primary key, unique constraint or kept unique index does). It is
+  then created before the foreign keys of phase 11, not in phase 12;
+- a drop's index uses a column the migration drops or retypes, reads a column retyped to or from an
+  enum, calls a dropped or recreated function, uses an access method or operator class of a dropped
+  extension, could be picked by an added foreign key on its columns (PostgreSQL takes the oldest
+  matching unique index), or has the name of a relation the transaction creates.
+
+`UniquenessNotEnforced` is written for a unique index dropped and built concurrently and unique on
+both sides; its text differs when the drop stayed in the transaction.
+
+A kept index that only gains or loses the key sets `optInChanged`: without any statement, the
+script is a comment line, `BEGIN;` and `COMMIT;`. `NewEnumValueUsed` reads the transaction only.
+
+Known gap, with or without the key: a new unique index that a new foreign key needs is created in
+phase 12, after the foreign key, unless it is an opted-in index of a surviving table.
+
+Tests: `tests/concurrent-migrations.test.ts`.
+
 ## External declarations
 
 `codecs/declare-external.ts` reads `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION`
@@ -996,8 +1026,16 @@ is synchronous and total:
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-first and exactly `COMMIT;` last, with one `;`-terminated statement per operation between them.
-Nothing else appears outside the envelope, and an empty plan encodes to `""`.
+and exactly `COMMIT;`, with one `;`-terminated statement per operation between them. An empty plan
+encodes to `""`.
+
+Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
+statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name
+ON …` (never `IF NOT EXISTS`) and `COMMENT ON INDEX`. The line before `BEGIN;` is then
+`-- Statements after COMMIT run one at a time outside the transaction: a failed apply resumes at the
+failed one.`; the transaction may be empty. A plan that only changes the opt-in is
+`-- Only the CONCURRENTLY opt-in of an index changes: no statement to run.`, `BEGIN;`, `COMMIT;`.
+`@uncutsql/postgresql-driver` refuses scripts with steps until PGA-10-4 and PGA-10-5.
 
 The driver accepts these body statements, matched on their leading keywords:
 
@@ -1043,7 +1081,7 @@ changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `STA
 `CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
 `nextval('name'::regclass)`, schema-qualified outside `public`.
 
-`CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
+`CONCURRENTLY` is refused in the body, and no statement may name `__uncutsql_migrations` or another
 `__uncutsql_` identifier, except in the drop-guard forms below.
 
 Drop guards use three exact forms, all on `"__uncutsql_drop_guard"`:
@@ -1060,6 +1098,10 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-10-3 (ADR 0030 Decision 3): the script format gains steps after `COMMIT`, which an older
+  driver refuses. `MigrationPlan` gains `steps` and `optInChanged`, `DropIndex` gains
+  `concurrently`, `MigrationWarning` gains `ConcurrentIndexFallback` and `UniquenessNotEnforced`,
+  and `MigrationDiagnosticCode` loses `UnsupportedConcurrentIndex`.
 - PGA-10-2 (ADR 0030 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedConcurrentIndex`.
   Changed message: `CREATE INDEX CONCURRENTLY` parses instead of "CONCURRENTLY is not supported",
   and `lowerMigration` refuses it ("concurrent index builds are not supported yet").

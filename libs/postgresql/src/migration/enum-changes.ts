@@ -167,6 +167,7 @@ const writtenObject = (
  * `NewEnumValueUsed` for each object the plan writes whose literals resolve to a label that the
  * plan adds with `ADD VALUE`: PostgreSQL refuses the label until the transaction commits.
  * `functions` holds the keys of the functions the plan writes. Function bodies are not read.
+ * `operations` are those of the transaction: a step after `COMMIT` may use the label (ADR 0030).
  */
 export const newValueDiagnostics = (
   after: DatabaseSchema,

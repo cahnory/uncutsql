@@ -17,8 +17,9 @@ import type {
 
 /*
  * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
- * per operation. Names, types and expressions are written by the dialect's own encoders, so the
- * script never writes CASCADE, IF NOT EXISTS, CONCURRENTLY, RESTART, SET or DO statements. Function
+ * per operation, then the steps of ADR 0030 Decision 3. Names, types and expressions are written
+ * by the dialect's own encoders, so the script never writes CASCADE, IF NOT EXISTS, RESTART, SET
+ * or DO statements, and writes CONCURRENTLY only after COMMIT. Function
  * bodies are dollar-quoted with the tag of `dollarTagFor` (ADR 0023 Decision 6). A `nextval`
  * default is written `nextval('…'::regclass)`.
  */
@@ -228,7 +229,7 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "CreateIndex":
         return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });
       case "DropIndex":
-        return `DROP INDEX ${yield* qualified(operation.index)}`;
+        return `DROP INDEX ${operation.concurrently === true ? "CONCURRENTLY " : ""}${yield* qualified(operation.index)}`;
       case "CreateTrigger":
         return yield* grammar.createTrigger.encode(operation.definition);
       case "DropTrigger":
@@ -298,13 +299,23 @@ const createGuard =
   'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP';
 const dropGuard = `DROP TABLE ${guardTable}`;
 
+/** Written before `BEGIN;` when steps follow `COMMIT;`. */
+const stepsComment =
+  "-- Statements after COMMIT run one at a time outside the transaction: a failed apply resumes at the failed one.";
+
+/** Written before the empty transaction of a plan that only changes the opt-in of an index. */
+const optInComment = "-- Only the CONCURRENTLY opt-in of an index changes: no statement to run.";
+
 /**
  * Writes a plan as a script: `""` for an empty plan, otherwise its `-- WARNING:` lines, `BEGIN;`,
- * one statement per operation and `COMMIT;`. Every name is schema-qualified.
+ * one statement per operation, `COMMIT;` and one statement per step. Every name is
+ * schema-qualified.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
-    if (!plan.operations.length) {
+    const steps = plan.steps ?? [];
+    const unchanged = !plan.operations.length && !steps.length;
+    if (unchanged && plan.optInChanged !== true) {
       return "";
     }
     // Consecutive `CheckEmpty` operations share one guard table, created before the first and
@@ -323,10 +334,13 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
+    const later = yield* Effect.forEach(steps, encodeOperation);
     return [
       ...warnings,
+      ...(steps.length ? [stepsComment] : unchanged ? [optInComment] : []),
       "BEGIN;",
       ...statements.map((statement) => `${statement};`),
       "COMMIT;",
+      ...later.map((statement) => `${statement};`),
     ].join("\n");
   });

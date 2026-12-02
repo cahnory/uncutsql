@@ -1,2 +1,0 @@
-CREATE TABLE t (a integer);
-CREATE INDEX CONCURRENTLY i ON t (a);

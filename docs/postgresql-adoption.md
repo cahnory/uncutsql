@@ -1285,3 +1285,14 @@ Schema files accept `CREATE [UNIQUE] INDEX CONCURRENTLY`, modeled as `postgresql
 
 - Corpus acceptance stays 1 of 15 (6.7%). `CONCURRENTLY` leaves the blocking forms, and `hatchet` goes from 65 to 63 blocking occurrences; its other blockers remain.
 - Native: `valid-concurrent/index-concurrently.sql` (the former rejected fixture, now on its own table) passes the PostgreSQL 18.7 fixture checks with each concurrent statement run alone. It is outside `valid/`, whose files are also migrated.
+
+## PGA-10-3 — Concurrent steps in lowering and encoding
+
+Migrations create and drop opted-in indexes with `CONCURRENTLY` after `COMMIT` ([ADR 0030](adr/0030-postgresql-non-transactional-steps.md) Decisions 1 and 3). The rules, fallbacks and script format are in the [package development notes](../libs/postgresql/DEVELOPMENT.md#concurrent-index-steps). The driver refuses scripts with steps until PGA-10-4 and PGA-10-5.
+
+- Added to the ADR's fallbacks, each a case where the migration could not apply: a drop whose index uses an access method or operator class of a dropped extension, and a drop of a unique index that an added foreign key could pick.
+- A creation kept for a foreign key is placed before the foreign keys of phase 11; in phase 12 it would come too late.
+- The unique warning reads "between its drop in the transaction and its concurrent build" when the drop did not become a step.
+- Open: a new unique index without a step that a new foreign key needs is still created after the foreign key (phase 12), as before this slice.
+- Not run natively: the PostgreSQL behavior behind the two added fallbacks and the placement before phase 11. PGA-10-5's native tests can confirm them.
+- Corpus acceptance stays 1 of 15 (6.7%).

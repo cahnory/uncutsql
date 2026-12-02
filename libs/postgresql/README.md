@@ -57,11 +57,9 @@ To apply those migrations, also install
   the index, and a class that does not belong to the method is reported. `INCLUDE (column, …)`
   adds plain columns to the index, in the order written; the index stays unique on its terms only.
   Renaming an included column keeps the index, other changes to the list recreate it, and
-  `INCLUDE` with `hash`, `gin` or `brin` is reported. Schema files also accept
-  `CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON …`, but migrations do not run
-  concurrent builds yet: a migration that creates, changes or drops such an index is refused
-  (`UnsupportedConcurrentIndex`, "concurrent index builds are not supported yet") until a later
-  release.
+  `INCLUDE` with `hash`, `gin` or `brin` is reported.
+  `CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON …` builds and drops the index without
+  blocking writes (see [Concurrent indexes](#concurrent-indexes)).
 - **`CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`** with `AS smallint | integer | bigint`,
   `INCREMENT [BY]`, `MINVALUE` / `NO MINVALUE`, `MAXVALUE` / `NO MAXVALUE`, `START [WITH]`, `CACHE`,
   `[NO] CYCLE` and `OWNED BY [schema.]table.column | NONE`, in any order, each at most once. The
@@ -478,7 +476,8 @@ Scripts that create or drop materialized views, sequences, functions, triggers o
 `DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
 `DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE` statements.
 
-Each migration runs in one transaction, so a failure leaves the database unchanged.
+Each migration runs in one transaction, so a failure leaves the database unchanged. The only
+exception is [concurrent indexes](#concurrent-indexes).
 
 Some changes are refused with an explanation and a way forward, before any SQL is written:
 
@@ -495,6 +494,29 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
 
+### Concurrent indexes
+
+Write `CONCURRENTLY` on an index of a large table. When a migration creates or drops it and the
+table exists both before and after, the script runs `CREATE INDEX CONCURRENTLY` (followed by the
+index's comment) or `DROP INDEX CONCURRENTLY` after `COMMIT`, drops first. Adding or removing the
+keyword alone generates a migration with an empty transaction.
+
+> `@uncutsql/postgresql-driver` does not apply scripts with statements after `COMMIT` yet: it
+> refuses them.
+
+- An index of a table that the migration creates is built in the transaction: the table is empty.
+- A changed index is dropped, then built: the table has neither in between. For a unique index,
+  the script warns that uniqueness is not enforced during that interval.
+- A step that the transaction depends on stays in it, with the line
+  `-- WARNING: index <schema>.<table>.<name> is built in the migration transaction: <reason>`
+  (also for a drop):
+  - a new unique index is the only key for a foreign key that the migration adds: add the foreign
+    key in a later migration to build the index concurrently;
+  - a dropped or changed index uses a column that the migration drops or retypes, a function it
+    drops or recreates, or an extension it drops;
+  - a foreign key added by the migration could depend on the unique index being dropped;
+  - the migration creates another table, view, index or constraint with the index's name.
+
 ### Enum migrations
 
 Enum types are created, dropped and renamed, and their labels renamed and added, in place. A
@@ -509,7 +531,8 @@ never changed.
 adds, so a migration that adds one and writes it in a default, `CHECK` constraint, index, view,
 trigger `WHEN` condition, function argument default or generation expression is refused
 (`NewEnumValueUsed`). This also applies to an existing object that the migration has to create
-again. Add the label in one migration, then use it in the next. A use inside a `LANGUAGE sql`
+again. An index [built concurrently](#concurrent-indexes), after `COMMIT`, is the exception. Add
+the label in one migration, then use it in the next. A use inside a `LANGUAGE sql`
 function body is not detected: such a migration fails when applied and changes nothing, and the
 same two steps solve it. Existing labels, renamed labels and the labels of a new type can be used
 at once.

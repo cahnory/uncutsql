@@ -31,10 +31,23 @@ import type { TypeName } from "../codecs/type-name.ts";
 export type Generation = IdentityColumnConstraint["generation"];
 
 export interface MigrationPlan {
-  /** Already in execution order (Decision 2). */
+  /** The statements of the transaction, already in execution order (Decision 2). */
   readonly operations: readonly MigrationOperation[];
+  /** A kept index only gains or loses `CONCURRENTLY`: the plan is not empty without statements. */
+  readonly optInChanged?: true;
+  /** The statements after `COMMIT`, in execution order (ADR 0030 Decision 3). Absent when empty. */
+  readonly steps?: readonly MigrationStep[];
   readonly warnings: readonly MigrationWarning[];
 }
+
+/**
+ * A statement that runs after `COMMIT`, outside the transaction: a drop or a build with
+ * `concurrently` (a `CreateIndex` has it in its definition), or the comment of a built index.
+ */
+export type MigrationStep = Extract<
+  MigrationOperation,
+  { readonly _tag: "CommentOn" | "CreateIndex" | "DropIndex" }
+>;
 
 /** One statement each, except `CheckEmpty` (Decision 4). Every name is schema-qualified. */
 export type MigrationOperation =
@@ -66,7 +79,7 @@ export type MigrationOperation =
       readonly table: TableIdentity;
     }
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
-  | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
+  | { readonly _tag: "DropIndex"; readonly concurrently?: true; readonly index: TableIdentity }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
@@ -160,7 +173,6 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
-  | "UnsupportedConcurrentIndex"
   | "UnsupportedEnumValueOrder"
   | "UnsupportedEnumValueRemoval"
   | "UnsupportedExtensionChange"
@@ -194,6 +206,7 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 export interface MigrationWarning {
   readonly code:
     | "ColumnDataLoss"
+    | "ConcurrentIndexFallback"
     | "FunctionDependentsRebuilt"
     | "FunctionRecreated"
     | "MaterializedViewComputed"
@@ -202,7 +215,8 @@ export interface MigrationWarning {
     | "SequenceRestarted"
     | "SequenceStartChanged"
     | "TableDataLoss"
-    | "TypeConversion";
+    | "TypeConversion"
+    | "UniquenessNotEnforced";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;

@@ -58,6 +58,7 @@ export type {
   MigrationDiagnosticCode,
   MigrationOperation,
   MigrationPlan,
+  MigrationStep,
   MigrationWarning,
 } from "./migration/plan.ts";
 export type {

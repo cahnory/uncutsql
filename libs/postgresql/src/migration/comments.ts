@@ -16,7 +16,7 @@ import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../mod
 import { viewColumns } from "../model/triggers.ts";
 import { isMaterialized } from "../model/views.ts";
 import { namedConstraints, resolvedTableKey } from "./names.ts";
-import type { MigrationOperation } from "./plan.ts";
+import type { MigrationOperation, MigrationStep } from "./plan.ts";
 
 /** The object a statement of phase 12c is on, as one string. */
 const slot = (...parts: readonly string[]): string => JSON.stringify(parts);
@@ -180,6 +180,38 @@ const commentSlots = (phase: CommentPhase) => {
 const functionTarget = (fn: DatabaseFunction): CommentTarget =>
   // The target does not depend on the text.
   functionComments({ ...fn, comment: "x" })[0]!.target;
+
+type CommentOn = Extract<MigrationOperation, { readonly _tag: "CommentOn" }>;
+
+/**
+ * Moves the comments of the indexes built after `COMMIT` out of phase 12c: each follows its build,
+ * since the index exists only then (ADR 0030 Decision 3).
+ */
+export const splitIndexComments = (
+  comments: readonly MigrationOperation[],
+  builds: readonly Extract<MigrationOperation, { readonly _tag: "CreateIndex" }>[],
+): {
+  readonly steps: readonly MigrationStep[];
+  readonly transaction: readonly MigrationOperation[];
+} => {
+  const moved = new Set<MigrationOperation>();
+  const steps = builds.flatMap((build): MigrationStep[] => {
+    const { name, schema } = build.definition;
+    const found = comments.find(
+      (item): item is CommentOn =>
+        item._tag === "CommentOn" &&
+        item.target.kind === "INDEX" &&
+        item.target.name === name &&
+        item.target.schema === schema,
+    );
+    if (found === undefined) {
+      return [build];
+    }
+    moved.add(found);
+    return [build, found];
+  });
+  return { steps, transaction: comments.filter((item) => !moved.has(item)) };
+};
 
 /**
  * Phase 12c: at most one `COMMENT ON` per object, in model order. A created or recreated object
