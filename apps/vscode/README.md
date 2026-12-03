@@ -30,6 +30,22 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   quoted or schema-qualified when the dialect requires it. Each suggestion shows the file that
   declares it. See [Completion](#completion).
 
+## Statements in order
+
+The statements of a file are read in order, as the dialect understands them:
+
+- A statement that cannot apply, such as adding a column that already exists, is an error in
+  Problems at that statement. Statements on objects that the file never declares are only checked
+  by the CLI.
+- Completion, Go to Definition and hover follow `ALTER TABLE` and `DROP`: an added column is
+  suggested after it is added, a dropped one is not, and after `ALTER TABLE a RENAME TO b` a use
+  of `b` leads to that statement.
+- Rename edits one name of an object: renaming `a` leaves the uses of `b`.
+
+The dialect packages list their limits:
+[SQLite](https://github.com/cahnory/uncutsql/blob/main/libs/sqlite/README.md#editor-support),
+[PostgreSQL](https://github.com/cahnory/uncutsql/blob/main/libs/postgresql/README.md#editor-support).
+
 ## Completion
 
 Names are suggested at these places, including each following item of a list:

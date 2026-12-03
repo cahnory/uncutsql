@@ -2,6 +2,10 @@ const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
 const vscode = require("vscode");
 
+// Polls of 50 ms before a check fails. VS Code can report file system changes more than a minute
+// late; a check that holds returns at once.
+const ATTEMPTS = 2400;
+
 const folder = (name) => {
   const found = vscode.workspace.workspaceFolders.find((folder) => folder.name === name);
   assert.ok(found, `Missing workspace folder ${name}`);
@@ -9,7 +13,7 @@ const folder = (name) => {
 };
 
 async function waitFor(read, expected, message) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < ATTEMPTS; i++) {
     const value = await read();
     if (expected(value)) {
       return value;
@@ -45,7 +49,7 @@ async function expectReferences(doc, offset, expected) {
   const sorted = [...expected].sort();
   let found = [];
   // The index may lag a file system change by a moment: poll, then compare the last result.
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < ATTEMPTS; i++) {
     found = (
       await vscode.commands.executeCommand(
         "vscode.executeReferenceProvider",
@@ -313,6 +317,14 @@ async function checks(workspaceRoot) {
   assert.equal(typeof loaded.languageService.analyze, "function");
   await sqliteFolder();
   await postgresqlFolder();
+  await scriptFolder("sqlite-script", {
+    columns: { clients: ["id", "email"], drafts: ["body"] },
+    tables: ["clients", "drafts", "logins", "sessions"],
+  });
+  await scriptFolder("postgresql-script", {
+    columns: { clients: ["id", "email"] },
+    tables: ["clients", "logins", "sessions"],
+  });
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -416,7 +428,7 @@ async function expectCompletion(doc, statement, kind, expected, typed = "") {
   try {
     let items = [];
     let found = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < ATTEMPTS; i++) {
       items = await completionsAt(doc, offset);
       found = items.map((item) => `${item.label.label} @ ${item.label.description}`).sort();
       if (JSON.stringify(found) === JSON.stringify(sorted)) {
@@ -581,6 +593,94 @@ async function postgresqlCompletion(root) {
     probe: "CREATE INDEX i ON ▮",
     tables,
   });
+}
+
+/**
+ * Script semantics inside one file (ADR 0036 Decision 6). Both fixtures add `accounts.email`, drop
+ * a `legacy` column (PostgreSQL) or the table that had it (SQLite), then rename `accounts` to
+ * `clients`. `tables` and `columns` are what the end of the script offers.
+ */
+async function scriptFolder(name, { columns, tables }) {
+  const path = "schema/script.uncut.sql";
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder(name), path));
+  const source = doc.getText();
+  const offsetOf = (text, shift = 0) => {
+    const at = source.indexOf(text);
+    assert.ok(at >= 0, `Missing ${text} in ${name}`);
+    return at + shift;
+  };
+  const created = offsetOf("CREATE TABLE accounts", "CREATE TABLE ".length);
+  const early = offsetOf("REFERENCES accounts", "REFERENCES ".length);
+  const renamedTo = offsetOf("RENAME TO clients", "RENAME TO ".length);
+  const late = offsetOf("REFERENCES clients", "REFERENCES ".length);
+  const lineOf = (offset) => doc.positionAt(offset).line + 1;
+  // Go to definition and hover follow the name that each reference uses.
+  for (const [use, token, declaration, line] of [
+    [early, "accounts", created, "CREATE TABLE accounts ("],
+    [late, "clients", renamedTo, "ALTER TABLE accounts RENAME TO clients"],
+  ]) {
+    await expectHover(
+      doc,
+      use,
+      [use, use + token.length],
+      [`${path}:${lineOf(declaration)}`, line],
+    );
+    const found = await vscode.commands.executeCommand(
+      "vscode.executeDefinitionProvider",
+      doc.uri,
+      doc.positionAt(use),
+    );
+    assert.deepEqual(found.map(spotOf), [spot(path, source, declaration)], `F12 on ${token}`);
+  }
+  assert.deepEqual(severityOf(doc.uri, vscode.DiagnosticSeverity.Error), []);
+  // A failed precondition is reported at its statement, and clears with it.
+  const failing = "ALTER TABLE clients ADD COLUMN email text;";
+  await replaceText(doc, source.length, source.length, failing);
+  const [error] = await waitForMessages(doc.uri, vscode.DiagnosticSeverity.Error, "", 1);
+  assert.ok(error.message.startsWith("ALTER TABLE"), error.message);
+  assert.ok(
+    error.range.isEqual(
+      new vscode.Range(doc.positionAt(source.length), doc.positionAt(doc.getText().length)),
+    ),
+    `the diagnostic spans the failing statement in ${name}`,
+  );
+  await replaceText(doc, source.length, doc.getText().length, "");
+  await waitForMessages(doc.uri, vscode.DiagnosticSeverity.Error, "", 0);
+  // Completion: the added column and the new name are offered; dropped columns and the old name are not.
+  const offered = (names) => names.map((item) => [item, path]);
+  await expectCompletion(doc, "CREATE INDEX probe ON ▮", "Struct", offered(tables));
+  for (const [table, names] of Object.entries(columns)) {
+    await expectCompletion(doc, `CREATE INDEX probe ON ${table} (▮`, "Field", offered(names));
+  }
+  // Rename edits one lifetime: the name before the in-script rename, or the one after it.
+  for (const [at, edited] of [
+    [late, [renamedTo, late]],
+    [
+      created,
+      [
+        created,
+        early,
+        offsetOf("ALTER TABLE accounts ADD", "ALTER TABLE ".length),
+        ...(source.includes("DROP COLUMN")
+          ? [offsetOf("ALTER TABLE accounts DROP", "ALTER TABLE ".length)]
+          : []),
+        offsetOf("ON accounts", "ON ".length),
+        offsetOf("ALTER TABLE accounts RENAME", "ALTER TABLE ".length),
+      ],
+    ],
+  ]) {
+    const old = at === late ? "clients" : "accounts";
+    const edit = await plannedRename(doc, at, "members", "members", { [path]: edited.length });
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    const expected = edited
+      .toSorted((a, b) => b - a)
+      .reduce(
+        (text, from) => text.slice(0, from) + "members" + text.slice(from + old.length),
+        source,
+      );
+    assert.equal(doc.getText(), expected, `rename of ${old} in ${name}`);
+    await replaceText(doc, 0, doc.getText().length, source);
+  }
 }
 
 /** A closed schema file created, edited, then deleted on disk is reflected by F12. */
@@ -841,7 +941,7 @@ function summarize(edit, text) {
 /** Polls until the rename at `offset` edits exactly the `expected` files (the index may lag disk). */
 async function plannedRename(doc, offset, name, text, expected) {
   let last;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < ATTEMPTS; i++) {
     try {
       const edit = await renameAt(doc, offset, name);
       last = summarize(edit, text);
@@ -859,7 +959,7 @@ async function plannedRename(doc, offset, name, text, expected) {
 /** The rename at `offset` is refused with a message containing every part. */
 async function expectRefusal(doc, offset, name, parts) {
   let last = "not refused";
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < ATTEMPTS; i++) {
     try {
       await renameAt(doc, offset, name);
       last = "not refused";

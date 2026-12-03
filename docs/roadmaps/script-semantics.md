@@ -33,20 +33,20 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status         |
-| ------ | ------------------------------ | -------------------------------- | -------------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done        |
-| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done        |
-| SCR-03 | SCR-02                         | SQLite                           | ✅ Done        |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done        |
-| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done        |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | ✅ Done        |
-| SCR-07 | SCR-02                         | DuckDB                           | ✅ Done        |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | 🚧 In progress |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending        |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending        |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending        |
-| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending        |
+| ID     | Depends on                     | Deliverable                      | Status  |
+| ------ | ------------------------------ | -------------------------------- | ------- |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
+| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done |
+| SCR-03 | SCR-02                         | SQLite                           | ✅ Done |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done |
+| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | ✅ Done |
+| SCR-07 | SCR-02                         | DuckDB                           | ✅ Done |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | ✅ Done |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
 
 ```mermaid
 flowchart TD
@@ -69,8 +69,7 @@ flowchart TD
     S11 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7 done
-    class S8 active
+    class S1,S2,S3,S4,S5,S6,S7,S8 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -190,9 +189,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Report the diagnostics of failed preconditions at their statement in the SQLite and PostgreSQL language services.
 - [x] Apply the ADR's decisions on what completion, hover, go-to-definition and rename see inside a script, including objects changed by `ALTER` or `RENAME`.
-- [ ] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
+- [x] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
 
-SQLite (SCR-08-1) and PostgreSQL (SCR-08-2) services done with unit tests, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6); the extension-host test remains.
+Done, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6).
 
 **Acceptance:** `pnpm check` and `pnpm --filter uncutsql-vscode check:editor` pass. A schema file that adds a column with `ALTER TABLE` offers that column at the completion sites of [ADR 0025](../adr/0025-language-service-completion.md), as the ADR decides.
 
