@@ -152,12 +152,16 @@ export const resolveUserTypes = <T>(
   statement: T,
   identity: TableIdentity,
   scope: EnumScope,
+  onExternal?: (item: DatabaseEnum) => void,
 ): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
   const found = new Map<string, EnumProblem>();
   const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
     const target = relationIdentity(type.schema, type.name);
     const key = tableKey(target);
-    if (!scope.declared.has(key) && !scope.external.has(key)) {
+    const external = scope.declared.has(key) ? undefined : scope.external.get(key);
+    if (external !== undefined) {
+      onExternal?.(external);
+    } else if (!scope.declared.has(key)) {
       const message = undeclared(target, `Type ${label(target)}`, scope);
       found.set(JSON.stringify([message, column ?? null]), {
         code: "UndeclaredType",

@@ -1,7 +1,14 @@
 import type { Effect } from "effect";
 
 import type { decodeDatabaseSchema, diffDatabases } from "../src/index.ts";
-import type { SchemaDiffError, SchemaModelError } from "../src/index.ts";
+import type {
+  DatabaseExternals,
+  Dialect,
+  ExternalUse,
+  MigrationSource,
+  SchemaDiffError,
+  SchemaModelError,
+} from "../src/index.ts";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<A extends true> = A;
@@ -13,4 +20,18 @@ type _ModelErrors = Assert<
 >;
 type _ModelServices = Assert<
   Equal<Effect.Services<ReturnType<typeof decodeDatabaseSchema>>, never>
+>;
+
+type _ExternalUseCallback = Assert<
+  Equal<
+    NonNullable<Parameters<Dialect<unknown, unknown>["toDatabaseSchema"]>[2]>["onExternalUse"],
+    ((use: ExternalUse) => void) | undefined
+  >
+>;
+type _SourceExternals = Assert<Equal<MigrationSource["externals"], DatabaseExternals | undefined>>;
+type _DownExternals = Assert<
+  Equal<
+    Extract<NonNullable<MigrationSource["down"]>, { readonly sql: string }>["externals"],
+    DatabaseExternals | undefined
+  >
 >;

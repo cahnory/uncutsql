@@ -12,6 +12,8 @@ export interface ExtensionScope {
   readonly declared: (extension: string) => boolean;
   /** The extension of that name declared before the statement, managed or external. */
   readonly earlier: (extension: string) => DatabaseExtension | undefined;
+  /** Told each declared extension that provides an object a statement names. */
+  readonly used?: (extension: DatabaseExtension) => void;
 }
 
 /** An `UndeclaredType` problem, with the column whose type or expression holds the type. */
@@ -58,9 +60,11 @@ export const extensionTypeProblem = (
       : `Type ${text} is provided by extension ${extension}, which no CREATE EXTENSION or DECLARE EXTERNAL EXTENSION declares`;
   }
   const schema = found.schema ?? defaultNamespace;
-  return schema === (type.schema ?? defaultNamespace)
-    ? undefined
-    : `Type ${text}: extension ${extension} is in schema ${schema}; write ${extensionTypeText(schema, type.name)}`;
+  if (schema !== (type.schema ?? defaultNamespace)) {
+    return `Type ${text}: extension ${extension} is in schema ${schema}; write ${extensionTypeText(schema, type.name)}`;
+  }
+  scope.used?.(found);
+  return undefined;
 };
 
 /** The column a node belongs to: a table or external table column. */

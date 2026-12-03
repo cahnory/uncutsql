@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { migrationConformance } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
@@ -729,17 +729,25 @@ native("GET_LOCK survives DDL and COMMIT in the holding session (P17)", async ()
 native("two concurrent applies record each migration once", async () => {
   const { files, models } = migrationFiles(steps);
   await withTarget(async (client, target) => {
-    const results = await Promise.all([
-      apply(target, files, models[3]!),
-      apply(target, files, models[3]!),
-    ]);
+    // The second run waits at most `lockTimeout` (5 s) for the lock. Under load the first run can
+    // take longer, and the second then fails with the lock message instead of finding everything
+    // applied: either outcome is correct, as long as each migration is recorded once.
+    const outcome = () =>
+      Effect.runPromise(Effect.result(applyMigrations(target, files, models[3]!, verify)));
+    const outcomes = await Promise.all([outcome(), outcome()]);
+    const results = outcomes.filter(Result.isSuccess).map((result) => result.success);
+    for (const result of outcomes.filter(Result.isFailure)) {
+      assert.ok(result.failure instanceof MysqlExecutionError, String(result.failure));
+      assert.match(result.failure.message, /holds the migration lock/);
+    }
+    assert.ok(results.length > 0, "one run takes the lock");
     assert.deepEqual(
       results.flatMap((result) => result.appliedIds).toSorted(),
       files.map((file) => file.id),
     );
     assert.deepEqual(
       results.map((result) => result.lastAppliedId),
-      [3, 3],
+      results.map(() => 3),
     );
     assert.deepEqual(
       (await historyRows(client)).map((row) => row["id"]),

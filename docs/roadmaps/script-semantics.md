@@ -293,6 +293,7 @@ Externals are owned by another tool and change on its schedule, not with the cha
 - [x] Decide, in the same ADR: whether history rows record a fingerprint of the live declared parts of each external when a migration is applied, and report "changed since migration N was applied" on later runs; how rows written before this change are read; and the implementation slices.
   - Done: no fingerprint, and rows keep their format ([ADR 0038](../adr/0038-externals-at-up-and-down.md) Decision 4); slices SCR-13-2 to SCR-13-4 (Decision 6) also touch `libs/core` and `libs/postgresql`.
 - [ ] Implement it in `libs/postgresql-driver` and `libs/cli` as the ADR decides, and document it in `libs/cli/README.md`.
+  - SCR-13-2: dialect report of external uses and source fields ([notes](../../libs/postgresql/DEVELOPMENT.md#external-uses)).
 
 **Acceptance:** `pnpm check` passes. Native PostgreSQL tests cover: an up range where a middle migration needs an external column that the live database lacks (nothing applied, the report names the migration); a rollback whose down script recreates a foreign key to an external whose key column changed type (nothing rolled back); and a compatible range that applies.
 

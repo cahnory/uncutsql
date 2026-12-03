@@ -35,7 +35,12 @@ const missing = (extension: string, scope: ExtensionScope, objects: string): str
 /** `USING method requires extension …`, or `undefined` when the method is available. */
 const methodProblem = (method: string, scope: ExtensionScope): string | undefined => {
   const extension = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
-  if (extension === undefined || scope.earlier(extension) !== undefined) {
+  if (extension === undefined) {
+    return undefined;
+  }
+  const found = scope.earlier(extension);
+  if (found !== undefined) {
+    scope.used?.(found);
     return undefined;
   }
   return scope.declared(extension)
@@ -78,9 +83,11 @@ const classProblem = (
     return `Operator class ${text} ${subject}, ${missing(extension, scope, "operator classes")}`;
   }
   const actual = found.schema ?? defaultNamespace;
-  return actual === (schema ?? defaultNamespace)
-    ? undefined
-    : `Operator class ${text}: extension ${extension} is in schema ${actual}; write ${actual === defaultNamespace ? name : `${writtenName(actual)}.${name}`}`;
+  if (actual !== (schema ?? defaultNamespace)) {
+    return `Operator class ${text}: extension ${extension} is in schema ${actual}; write ${actual === defaultNamespace ? name : `${writtenName(actual)}.${name}`}`;
+  }
+  scope.used?.(found);
+  return undefined;
 };
 
 /**
@@ -128,7 +135,12 @@ export const indexExtensionProblems = (
     }
     const type = column === undefined ? undefined : columnTypes(column);
     const fallback = type === undefined ? undefined : extensionColumnDefault(method, type);
-    if (fallback === undefined || scope.earlier(fallback.extension.name) !== undefined) {
+    if (fallback === undefined) {
+      return [];
+    }
+    const provider = scope.earlier(fallback.extension.name);
+    if (provider !== undefined) {
+      scope.used?.(provider);
       return [];
     }
     const extension = fallback.extension.name;

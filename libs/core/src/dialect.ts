@@ -29,6 +29,18 @@ export class StatementEditError extends Data.TaggedError("StatementEditError")<{
   readonly statement: number;
 }> {}
 
+/**
+ * What a statement resolved against externals (ADR 0038 Decision 1), told to the
+ * `onExternalUse` option of `Dialect.toDatabaseSchema`.
+ */
+export interface ExternalUse {
+  /** Index of the document in a combined schema, as in `DiffDiagnostic`. */
+  readonly document?: number;
+  /** The part used: a table with only the used columns and keys, a function, an enum or an extension. */
+  readonly externals: DatabaseExternals;
+  readonly statement: number;
+}
+
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
   Ast,
@@ -84,6 +96,11 @@ export interface Dialect<
    * as declared before the first statement, one is hidden while the structure manages it, and
    * none causes a diagnostic by existing (ADR 0036 amendment A2). When absent or `false`, the
    * options are ignored.
+   *
+   * `options.onExternalUse` is honored only when this is `true`: it is told what references
+   * resolved against externals, seeded or declared in the document, with that declaration's shape.
+   * It reports on the same conversion, whose result and diagnostics do not depend on it (ADR 0038
+   * Decision 1).
    */
   readonly supportsExternals?: boolean;
   /**
@@ -94,6 +111,9 @@ export interface Dialect<
   readonly toDatabaseSchema: (
     ast: Ast,
     side?: DiffDiagnostic["side"],
-    options?: { readonly externals?: DatabaseExternals },
+    options?: {
+      readonly externals?: DatabaseExternals;
+      readonly onExternalUse?: (use: ExternalUse) => void;
+    },
   ) => Effect.Effect<DatabaseSchema, E, R>;
 }

@@ -232,6 +232,15 @@ Static replay ([ADR 0036](../../docs/adr/0036-script-semantics.md) Decisions 3 a
   (not `schemaValueEqual`), keyed by `tableKey` (enums, tables), `functionKey` or extension name.
   Removals are not listed.
 
+External uses ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decisions 1 and 2):
+
+- `toDatabaseSchema(ast, side, { onExternalUse })` is honored when `Dialect.supportsExternals` is
+  true. Each `ExternalUse` holds the statement (and the document of a combined schema) and the used
+  part of the externals. The result and the diagnostics do not depend on the callback; core only
+  defines the type.
+- `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on. No
+  executor or command reads or sets them yet.
+
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
 validation is separate from duplicate-identity checking in the diff. Lock versions,

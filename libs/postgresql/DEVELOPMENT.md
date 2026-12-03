@@ -731,6 +731,28 @@ treats the seed as declared before the first statement, and the resulting `exter
 - A missing referenced key is `MissingReferencedKey`, checked by `ALTER TABLE … ADD` only, as for
   managed tables.
 
+### External uses
+
+`options.onExternalUse` (`model/external-uses.ts`,
+[ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decision 1) reports what references
+resolved against externals, seeded or declared by the document, in statement order, once per
+statement and part. It is called only when the conversion succeeds.
+
+| Reference                                                                   | Reported part                                                                 |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Foreign key (`CREATE TABLE`, `ADD COLUMN`, `ADD CONSTRAINT`)                | Table with the referenced columns (the primary key's if implicit) and the key |
+| View `FROM` item; `LOCK TABLE`; `INSERT` query relation                     | Table with no column or constraint                                            |
+| `INSERT` target                                                             | Table with the listed columns                                                 |
+| Call resolved to an external function (defaults, expressions, triggers)     | Function, each candidate overload                                             |
+| Type name resolved to an external enum (columns, arguments, results, casts) | Enum                                                                          |
+| Extension type, function, index method or operator class                    | Extension                                                                     |
+| `CREATE EXTENSION` requiring an external extension                          | Extension                                                                     |
+
+- `DECLARE EXTERNAL` statements report nothing.
+- Not reported: an enum label written without its type name (`SET DEFAULT 'x'` on an existing
+  column, `INSERT` values), calls inside an `INSERT` query (not resolved), and later changes of a
+  column that already references an external.
+
 ## Extract: definitions and parts
 
 `src/extract.ts` is the dialect side of `extract`

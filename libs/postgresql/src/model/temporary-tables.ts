@@ -1,7 +1,7 @@
 // Temporary tables and data statements of static replay (ADR 0036 Decisions 3 and 4). A temporary
 // table is kept apart from the structure, which never holds it; data statements only resolve names.
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseTable } from "@uncutsql/core";
+import type { DatabaseTable, TableIdentity } from "@uncutsql/core";
 
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert, LockTable } from "../codecs/session-data.ts";
@@ -106,6 +106,7 @@ export const insertRefusals = (
   state: Structure,
   temporaries: Temporaries,
   statement: Insert,
+  onRead?: (identity: TableIdentity) => void,
 ): readonly Refusal[] => {
   const identity = relationIdentity(statement.schema, statement.name);
   const key = tableKey(identity);
@@ -147,6 +148,7 @@ export const insertRefusals = (
     if (schema === temporarySchema) {
       return temporaries.has(name);
     }
+    onRead?.({ name, schema });
     const relation = tableKey({ name, schema });
     return (
       state.relations.has(relation) ||

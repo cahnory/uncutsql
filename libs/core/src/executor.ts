@@ -5,7 +5,15 @@ import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
   readonly baselineCheckpoint?: string;
-  readonly down?: { readonly sql: string } | { readonly reason: string };
+  readonly down?:
+    | {
+        /** What the down SQL relies on (ADR 0038 Decision 2). */
+        readonly externals?: DatabaseExternals;
+        readonly sql: string;
+      }
+    | { readonly reason: string };
+  /** What the up SQL relies on (ADR 0038 Decision 2). */
+  readonly externals?: DatabaseExternals;
   readonly id: number;
   readonly sha256: string;
   /** The whole migration file, including the CLI's `-- ` header lines. */

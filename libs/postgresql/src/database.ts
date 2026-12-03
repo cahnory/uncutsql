@@ -25,6 +25,7 @@ import type {
   DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
+  ExternalUse,
   MissingObject,
   SchemaValue,
   TableIdentity,
@@ -147,6 +148,7 @@ import {
 import { indexExtensionProblems } from "./model/extensions/indexes.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
+import { externalUses } from "./model/external-uses.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -498,11 +500,16 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
  * It fails with a `SchemaDiffError` listing every diagnostic.
  *
  * `options.externals` seeds the document with externals declared elsewhere (`seedExternals`).
+ * `options.onExternalUse` is told, on success, what references resolved against externals
+ * (`externalUses`).
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
-  options: { readonly externals?: DatabaseExternals } = {},
+  options: {
+    readonly externals?: DatabaseExternals;
+    readonly onExternalUse?: (use: ExternalUse) => void;
+  } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -582,11 +589,13 @@ export const toDatabaseSchema = (
       declared: (name) => declaredExtensions.has(name),
       earlier: (name) =>
         [...extensions, ...externalExtensions].find((extension) => extension.name === name),
+      used: (extension) => uses.extension(extension),
     };
     const callScope: CallScope = {
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
       extensions: extensionScope,
+      used: (fn) => uses.function(fn),
     };
     const calls = <T>(
       identity: TableIdentity,
@@ -1057,6 +1066,7 @@ export const toDatabaseSchema = (
           scan: (place, node, column) => scan(identity, place, node, column),
         },
       );
+      uses.foreignKeys(table);
       if (!namespaces.has(identity.schema!)) {
         report(
           identity,
@@ -1204,6 +1214,7 @@ export const toDatabaseSchema = (
         identity,
       );
       scan(identity, "a view", statement);
+      queryRelations(view.query).forEach((relation) => uses.relation(relation));
       if (taken(key)) {
         const existing = views.get(key);
         if (
@@ -1359,6 +1370,7 @@ export const toDatabaseSchema = (
             scan: (place, node, column) => scan(target, place, node, column),
           },
         );
+        uses.foreignKeys(added);
         const column = added.columns[0]!;
         const next = { ...table, columns: [...table.columns, column] };
         const problem = addedConstraintProblem(
@@ -1585,6 +1597,15 @@ export const toDatabaseSchema = (
             `Name ${JSON.stringify(name)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
           );
         }
+      }
+      if (model.kind === "ForeignKey") {
+        uses.foreignKeys({
+          columns: [],
+          constraints: [model],
+          identity: target,
+          name: target.name,
+          options: {},
+        });
       }
       const table = alteredTable(target, verb);
       if (table === undefined) {
@@ -1936,9 +1957,12 @@ export const toDatabaseSchema = (
     const data = (statement: Insert | LockTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const verb = `${statement._tag === "Insert" ? "INSERT INTO" : "LOCK TABLE"} ${identity.schema}.${identity.name}`;
+      if (temporaryOf(temporaries, statement.schema, statement.name) === undefined) {
+        uses.relation(identity, statement._tag === "Insert" ? statement.columns : []);
+      }
       const refusals =
         statement._tag === "Insert"
-          ? insertRefusals(structure, temporaries, statement)
+          ? insertRefusals(structure, temporaries, statement, (relation) => uses.relation(relation))
           : [lockRefusal(structure, temporaries, statement)];
       for (const refusal of refusals) {
         if (refusal !== undefined) {
@@ -1980,6 +2004,17 @@ export const toDatabaseSchema = (
       triggers,
       views,
     };
+    const uses = externalUses(
+      statements,
+      {
+        declaredTables: externalTables,
+        extensions: externalExtensions,
+        functions: externalFunctions,
+        managed: (key) => relations.has(key) || views.has(key) || sequences.has(key),
+        tables: () => structure.externalTables,
+      },
+      options.onExternalUse,
+    );
     /** Locates the diagnostics reported since `from` at the statement `position`. */
     const locate = (from: number, position: number) => {
       for (let at = from; at < diagnostics.length; at += 1) {
@@ -1989,6 +2024,8 @@ export const toDatabaseSchema = (
     for (const [position, written] of statements.entries()) {
       seed.sync();
       const before = diagnostics.length;
+      // What a declaration of an external names is not a use of it.
+      uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
       for (const problem of extended.problems) {
@@ -2003,6 +2040,7 @@ export const toDatabaseSchema = (
         extended.statement,
         statementIdentity(extended.statement),
         enumTypes,
+        uses.enum,
       );
       problems.forEach(reportEnum);
       const onTemporary = temporaryTarget(temporaries, statement);
@@ -2245,9 +2283,11 @@ export const toDatabaseSchema = (
       const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
       return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
     });
-    return located.length
-      ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
-      : Effect.succeed(database);
+    if (located.length) {
+      return Effect.fail(new SchemaDiffError({ diagnostics: located }));
+    }
+    uses.report();
+    return Effect.succeed(database);
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
