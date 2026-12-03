@@ -41,9 +41,10 @@ instead of the count. `uncutsql verify` requires a dialect.
 
 ## Rebase
 
-`rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?)` (`rebase.ts`)
-implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1, 2 and 7. Rebase decisions
-(Decisions 3 to 5) are not implemented yet, so any failure is final.
+`rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?, answers?)`
+(`rebase.ts`) implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1 to 4 and 7 for
+`skip`, `retarget` and `pending`. `regenerate` and the parse and `final` decisions are not
+implemented yet, so a branch file that does not parse and a failed final check are final.
 
 - Both directory writer locks are held from the first read to the end of publication. `--onto`
   may not be the migrations directory.
@@ -54,15 +55,39 @@ implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1, 2 and 7. Rebas
   lock's schema is not compared, and a target file that `verify` only warns about (a statement
   that does not parse, such as in some SQLite baselines) stops rebase.
 - A branch file that does not parse stops the replay there; statement failures before it are
-  reported first.
+  reported first, and no decision is made.
 - Copied files are written from their strictly decoded text, so their bytes do not change.
   Files already identical in the directory are not rewritten. Without own migrations the target
   lock's text is written as is.
 - `publish` stages every file and the lock, renames the files, removes other numbered files and
   renames the lock last.
-- `RebaseResult.lockPath` is absent when the target is a prefix of the branch.
+- `RebaseResult.lockPath` is absent when the target is a prefix of the branch. `edited` lists the
+  migrations that decisions changed, `kept` the others.
 
-Tests: `tests/rebase.test.ts`.
+### Rebase decisions
+
+`rebase-decisions.ts` holds the document (`schemas/rebase.schema.json`): its decoder and the rule
+for the answers a merge keeps (same id; a `retarget` only while the code is `Undeclared<Kind>`).
+
+- One decision per failing statement, with its first diagnostic. Statements are answered in chain
+  order and each answer is applied through `editStatements` to the original file before the next
+  replay, so a statement has a decision when it fails with the earlier answers applied. A failure
+  that an earlier answer causes or reveals gets a new decision.
+- `prepareRebaseDecisions(…, previous?)` returns the document, all pending or with the answers of
+  `previous`. Here an answer that the dialect refuses is kept and has no effect.
+- With a decision file or `ask`, a refused answer or a retargeted statement that still fails stops
+  rebase. Without `editStatements`, `ask` is not called.
+- A file is read only with `--decisions`; the default `uncutsql.rebase.json` is where the writer
+  modes write when no path is given.
+- `migration` is accepted as an object, neither validated nor kept by a merge, until `regenerate`
+  exists. `regenerate` resolutions are refused.
+- An edited migration's down section or unavailable line is replaced (ADR 0037 Decision 3 item 5),
+  with statement numbers of the original file. Skipping every statement leaves a migration without
+  statements.
+- `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
+  schema file and closing message (`DecisionFile`).
+
+Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
 ## Initialize a project
 
@@ -324,10 +349,11 @@ from the working directory. Configured paths resolve from the config directory.
 ## JSON schemas
 
 JSON config and decision files support an optional `$schema` property for editor
-completion and validation. The CLI package includes and exports both schemas:
+completion and validation. The CLI package includes and exports these schemas:
 
 - `@uncutsql/cli/schemas/config.schema.json`
 - `@uncutsql/cli/schemas/decisions.schema.json`
+- `@uncutsql/cli/schemas/rebase.schema.json`
 
 For example, in a project's `uncutsql.config.json`:
 

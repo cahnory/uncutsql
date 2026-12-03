@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UncutSQL rebase decisions",
+  "description": "Working document of uncutsql rebase. Edit resolutions only. The CLI also checks the target tip, decision identities and retarget names.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "version": {
+      "const": 1
+    },
+    "onto": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Hash of the target's tip migration; do not edit."
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/decision"
+      }
+    },
+    "migration": {
+      "type": "object",
+      "description": "Migration decisions of a regenerate, which is not supported yet."
+    }
+  },
+  "required": ["version", "onto", "decisions"],
+  "additionalProperties": false,
+  "definitions": {
+    "decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Generated identity; do not edit."
+        },
+        "migration": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "statement": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "code": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "message": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "object"
+        }
+      },
+      "required": ["id", "migration", "statement", "code", "message", "resolution"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^Undeclared[A-Z]"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "resolution": {
+            "$ref": "#/definitions/retargetResolution"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "resolution": {
+            "$ref": "#/definitions/skipResolution"
+          }
+        }
+      }
+    },
+    "retargetResolution": {
+      "type": "object",
+      "description": "Choose skip or retarget. Pending stops rebase.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "skip", "retarget"],
+          "description": "skip removes the statement. retarget uses another existing name for the missing object in this statement."
+        },
+        "target": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The name of an existing object of the same kind. Required only for retarget."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "retarget"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
+    },
+    "skipResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "skip"],
+          "description": "skip removes the statement. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    }
+  }
+}

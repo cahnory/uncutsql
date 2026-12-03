@@ -257,7 +257,7 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 ### SCR-11 — `rebase` command
 
 - [ ] Implement `uncutsql rebase` in `libs/cli` as the SCR-10 ADR decides, with rebase decisions in the decision flow (`libs/cli/src/decision-file.ts`, `libs/cli/src/commands/decision-flags.ts`) and the interactive prompt.
-  - SCR-11-1 done: rebase without decisions ([notes](../../libs/cli/DEVELOPMENT.md#rebase)). SCR-11-2 done: [`Dialect.editStatements`](../../libs/core/DEVELOPMENT.md#statement-edits) for SQLite and PostgreSQL; SCR-11-3 and SCR-11-4 remain.
+  - SCR-11-1 done: rebase without decisions ([notes](../../libs/cli/DEVELOPMENT.md#rebase)). SCR-11-2 done: [`Dialect.editStatements`](../../libs/core/DEVELOPMENT.md#statement-edits) for SQLite and PostgreSQL; SCR-11-3 done: [rebase decisions](../../libs/cli/DEVELOPMENT.md#rebase-decisions) for `skip`, `retarget` and `pending`; SCR-11-4 remains.
 - [ ] Document the command, rebase decisions and the shared-database limit in `libs/cli/README.md`.
 
 **Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: two branches that both generated `000005` (rebased cleanly); a branch statement on a column renamed on the target, resolved by `retarget`, by `skip` and by `regenerate`, and left `pending` (rebase stops with a nonzero exit); and a final check that fails.

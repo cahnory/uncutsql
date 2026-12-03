@@ -2,7 +2,7 @@ import { Console, Effect } from "effect";
 import { Command, Flag } from "effect/cli";
 
 import { resolveConfig, UsageError } from "../config.ts";
-import { readDecisions, writeDecisions } from "../decision-file.ts";
+import { migrationDecisionFile, readDecisions, writeDecisions } from "../decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions } from "../generate.ts";
 import type { ConfirmExternals } from "../generate.ts";
 import { reportCommand, withConversation } from "../prompts/conversation.ts";
@@ -76,7 +76,7 @@ export const generate = Command.make("generate", inputs, (input) =>
     const ast = yield* readSchemaWith(dialect, path, process.stdin);
     if (review.mode === "write") {
       const fresh = yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas);
-      const message = yield* writeDecisions(fresh, review.path, review.flag);
+      const message = yield* writeDecisions(fresh, review.path, review.flag, migrationDecisionFile);
       return yield* Console.log(message.trimEnd());
     }
     const write = <E, R>(reviewed: unknown, confirm?: ConfirmExternals<E, R>) =>

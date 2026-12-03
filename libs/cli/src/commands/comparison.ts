@@ -4,7 +4,12 @@ import { Argument, Command } from "effect/cli";
 import { prepareMigrationDecisions, SchemaDiffError } from "@uncutsql/core";
 
 import { resolveConfig, UsageError } from "../config.ts";
-import { decisionDocument, readDecisions, writeDecisions } from "../decision-file.ts";
+import {
+  decisionDocument,
+  migrationDecisionFile,
+  readDecisions,
+  writeDecisions,
+} from "../decision-file.ts";
 import { compareGeneratedSchema } from "../generate.ts";
 import { InputError, loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { compareSchemas, renderMigration } from "../workflow.ts";
@@ -98,7 +103,7 @@ export const decisions = Command.make("decisions", paths, ({ source, target }) =
     const fresh = yield* prepareMigrationDecisions(comparison.before, comparison.after);
     const document = yield* Effect.tryPromise({
       catch: (cause) => new InputError({ message: String(cause) }),
-      try: () => decisionDocument(fresh),
+      try: () => decisionDocument(fresh, migrationDecisionFile.schema),
     });
     yield* Console.log(JSON.stringify(document, null, 2));
   }),
@@ -118,7 +123,12 @@ export const migration = Command.make("migration", { ...paths, ...decisionFlags 
     );
     if (writer) {
       const fresh = yield* prepareMigrationDecisions(comparison.before, comparison.after);
-      const message = yield* writeDecisions(fresh, writer.path ?? config.decisions, writer.flag);
+      const message = yield* writeDecisions(
+        fresh,
+        writer.path ?? config.decisions,
+        writer.flag,
+        migrationDecisionFile,
+      );
       return yield* Console.log(message.trimEnd());
     }
     const reviewed = yield* readDecisions(config);

@@ -11,6 +11,7 @@ import { prepareMigrationDecisions, resolveMigrationDecisions } from "@uncutsql/
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { resolveConfig } from "../src/config.ts";
+import { decodeRebaseDecisions } from "../src/rebase-decisions.ts";
 
 const compile = (name: string) =>
   new Ajv({ strict: true }).compile(
@@ -234,4 +235,33 @@ test("action completion offers column choices before a target exists and offers 
       assert.equal(labels.includes('"rename"'), candidates.length > 0, JSON.stringify(labels));
     }
   }
+});
+
+test("rebase decisions schema agrees with the decoder", () => {
+  const validate = compile("rebase");
+  const document = (code: string, resolution: object) => ({
+    $schema: "./rebase.schema.json",
+    decisions: [
+      { code, id: "abc/1", message: "m", migration: "000002.sql", resolution, statement: 1 },
+    ],
+    onto: "def",
+    version: 1,
+  });
+  for (const [code, resolution, valid] of [
+    ["UndeclaredColumn", { action: "pending" }, true],
+    ["UndeclaredColumn", { action: "retarget", target: "y" }, true],
+    ["DuplicateTable", { action: "skip" }, true],
+    ["UndeclaredColumn", { action: "retarget" }, false],
+    ["UndeclaredColumn", { action: "skip", target: "y" }, false],
+    ["UndeclaredColumn", { action: "regenerate" }, false],
+  ] as const) {
+    const value = document(code, resolution);
+    assert.equal(validate(value), valid, JSON.stringify(resolution));
+    if (valid) {
+      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+    } else {
+      assert.throws(() => decodeRebaseDecisions(value));
+    }
+  }
+  assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
 });
