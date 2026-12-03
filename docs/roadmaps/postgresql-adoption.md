@@ -304,10 +304,10 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the CLI adopts and then changes 
 
 ### PGA-15 — Next coverage wave
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); ADR 0035 chooses the next forms from the re-run report ([milestone record](../postgresql-adoption.md#pga-15--next-coverage-wave-milestone)).
+Closed; outcome in the [milestone record](../postgresql-adoption.md#pga-15--next-coverage-wave-milestone).
 
 - [x] Re-run the corpus report and choose the next forms. Likely candidates: domains and composite types, row-level security (`ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`), partitioned tables, `EXCLUDE` constraints, generated columns that use functions, and grants if the managed scope is extended to them.
-  - PGA-15-1: [ADR 0035](../adr/0035-postgresql-next-coverage-wave.md) proposes built-in types, table row types, partitioned tables, row-level security with policies, and extension operators, and defers the rest ([record](../postgresql-adoption.md#pga-15-1--next-coverage-wave-adr)).
+  - PGA-15-1: [ADR 0035](../adr/0035-postgresql-next-coverage-wave.md) chooses built-in types, table row types, partitioned tables, row-level security with policies and extension operators, and defers the rest ([record](../postgresql-adoption.md#pga-15-1--next-coverage-wave-adr)).
 
 **Acceptance:** an ADR records the choice, backed by the report.
 
