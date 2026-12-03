@@ -97,14 +97,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SCR-02 — Static replay conformance checks
 
 - [x] Add a static replay check to `libs/conformance` next to `migrationFiles` (`libs/conformance/src/migration.ts`): for each schema fixture, `toDatabaseSchema(parse(up file))` equals the fixture's model, and `toDatabaseSchema(parse(up file + teardown file))` equals the baseline, with the equality decided by SCR-01.
-  - Done (SCR-02-1): [`replayConformance`](../../libs/conformance/README.md), with core `diffStructures`; no dialect runs it yet.
+  - Done (SCR-02-1): [`replayConformance`](../../libs/conformance/README.md), with core `diffStructures`.
 - [x] Add equivalence fixtures in the format the ADR decides: pairs of scripts that must give equal structures (for example `CREATE TABLE` + `ALTER TABLE … ADD COLUMN` against one `CREATE TABLE`).
-  - SQLite, D1 and libSQL done (SCR-02-2): [shared pairs](../../libs/sqlite/DEVELOPMENT.md#verification).
-  - PostgreSQL, MySQL, MariaDB and DuckDB done (SCR-02-3): [PostgreSQL pairs](../../libs/postgresql/DEVELOPMENT.md#verification).
+  - Done: SQLite, D1, libSQL (SCR-02-2, [shared pairs](../../libs/sqlite/DEVELOPMENT.md#verification)); PostgreSQL, MySQL, MariaDB, DuckDB (SCR-02-3, [PostgreSQL pairs](../../libs/postgresql/DEVELOPMENT.md#verification)).
 - [x] Wire the check into each dialect's conformance test with an explicit list of fixtures not replayable yet. Each dialect milestone empties its own list.
-  - SQLite, D1 and libSQL done (SCR-02-2).
-  - PostgreSQL, MySQL, MariaDB and DuckDB done (SCR-02-3): each list maps its failing fixtures to the slice that fixes them.
-  - Done (SCR-02-4): the `@uncutsql/core` changeset for SCR-02 is `minor`, since it adds a public export and optional fields.
+  - Done: SQLite, D1, libSQL (SCR-02-2); PostgreSQL, MySQL, MariaDB, DuckDB (SCR-02-3), whose lists map failing fixtures to the fixing slice. `@uncutsql/core` changeset is `minor` (SCR-02-4).
 
 **Acceptance:** `pnpm check` passes. Every dialect's conformance test runs the check, and the lists of fixtures not replayable yet are explicit in the test files.
 
