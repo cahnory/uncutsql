@@ -157,6 +157,13 @@ const walk = (rename: TableRename, value: unknown, outer: Scope): unknown => {
   return result;
 };
 
+/** The expressions and queries of a data statement; `onTable` when it writes the renamed table. */
+export const renameInExpression = (
+  rename: TableRename,
+  value: unknown,
+  onTable: boolean,
+): unknown => walk(rename, value, onTable ? own(rename) : empty);
+
 export const renameInView = (rename: TableRename, view: CreateView): CreateView => ({
   ...view,
   query: walk(rename, view.query, empty) as CreateView["query"],

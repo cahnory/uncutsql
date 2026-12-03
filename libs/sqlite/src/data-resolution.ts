@@ -35,6 +35,8 @@ export interface ResolutionFailure {
   readonly code: "UndeclaredColumn" | "UndeclaredIndex" | "UndeclaredTable";
   readonly column?: string;
   readonly message: string;
+  /** The relation that misses the column, when the reference tells which one it is. */
+  readonly owner?: { readonly name: string; readonly schema?: string };
   /** Absent for a column. */
   readonly relation?: { readonly name: string; readonly schema?: string };
 }
@@ -55,6 +57,8 @@ interface Source {
   readonly rowid: boolean;
   /** Absent for an aliased source, which only its alias qualifies. */
   readonly schema?: string;
+  /** The relation read; absent for a query or a missing one. */
+  readonly table?: { readonly name: string; readonly schema?: string };
 }
 
 interface Scope {
@@ -123,9 +127,10 @@ const resolver = (catalog: Catalog) => {
     }
   };
 
-  const noColumn = (env: Environment, parts: readonly string[]) =>
+  const noColumn = (env: Environment, parts: readonly string[], source?: Source) =>
     fail({
       code: "UndeclaredColumn",
+      ...(source?.table === undefined ? {} : { owner: source.table }),
       column: foldIdentifier(parts.at(-1)!),
       message: `${env.verb}: column ${parts.join(".")} is not declared`,
     });
@@ -135,8 +140,10 @@ const resolver = (catalog: Catalog) => {
     const name = folded.at(-1)!;
     const table = folded.at(-2);
     const schema = folded.length === 3 ? folded[0] : undefined;
+    let nearest: readonly Source[] = [];
     for (let current = scope; current !== undefined; current = current.parent) {
       if (table === undefined) {
+        nearest = nearest.length ? nearest : current.sources;
         if (current.sources.some((source) => has(source, name)) || current.aliases.has(name)) {
           return;
         }
@@ -147,13 +154,13 @@ const resolver = (catalog: Catalog) => {
       );
       if (named.length) {
         if (!named.some((source) => has(source, name))) {
-          noColumn(env, parts);
+          noColumn(env, parts, named.length === 1 ? named[0] : undefined);
         }
         return;
       }
     }
     if (table === undefined) {
-      noColumn(env, parts);
+      noColumn(env, parts, nearest.length === 1 ? nearest[0] : undefined);
     } else {
       const qualifier = parts.slice(0, -1).join(".");
       fail({
@@ -188,8 +195,20 @@ const resolver = (catalog: Catalog) => {
       ...own,
       source:
         found.kind === "table"
-          ? { columns: found.columns, name: folded, rowid: found.rowid, ...own }
-          : { columns: view(found.view, found.schema, env), name: folded, rowid: false, ...own },
+          ? {
+              columns: found.columns,
+              name: folded,
+              rowid: found.rowid,
+              table: { name: folded, ...own },
+              ...own,
+            }
+          : {
+              columns: view(found.view, found.schema, env),
+              name: folded,
+              rowid: false,
+              table: { name: folded, ...own },
+              ...own,
+            },
     };
   };
 
@@ -332,7 +351,14 @@ const resolver = (catalog: Catalog) => {
     // A missing relation stays a source, so that its columns are not reported too.
     const source = found?.source ?? { columns: undefined, name: folded, rowid: false };
     return [
-      alias === undefined ? source : { columns: source.columns, name: alias, rowid: source.rowid },
+      alias === undefined
+        ? source
+        : {
+            columns: source.columns,
+            name: alias,
+            rowid: source.rowid,
+            ...("table" in source ? { table: source.table } : {}),
+          },
     ];
   };
 

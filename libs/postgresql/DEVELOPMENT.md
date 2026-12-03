@@ -436,6 +436,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
 
+## Statement edits (ADR 0037, SCR-11-2)
+
+`dialect.editStatements` finds the statement through the document's source map. `skip` removes it and its `;`. `retarget` writes it in encoded form, so comments inside it are lost; the target is one unqualified name, and the schema stays.
+
+- `UndeclaredTable`, `UndeclaredView`: statement targets (`ALTER`, `DROP`, `CREATE INDEX` and `TRIGGER`, `INSERT`, `LOCK`, `COMMENT ON`), foreign-key parents, and query sources with their qualifiers.
+- `UndeclaredColumn`: `ALTER TABLE` column actions and constraint column lists, referenced columns, index terms and `INCLUDE`, trigger `UPDATE OF` and `WHEN`, `INSERT` columns, `COMMENT ON COLUMN`, and column references that the table can hold. Without a catalog, an unqualified reference belongs to the innermost level that has sources.
+- `UndeclaredIndex`: `DROP INDEX`. `UndeclaredTrigger`: `DROP TRIGGER`.
+
+Other kinds (sequences, types, functions, schemas, extensions), targets in another schema, and a failure whose diagnostic carries no column (a missing column of `COMMENT ON`) are not supported yet: they fail with `UnsupportedRetarget`, as does a statement in which nothing is renamed. Failures reported on another object than the missing one set `DiffDiagnostic.missing`.
+
 ## Enums
 
 `model/enums.ts` (ADR 0028 Decisions 1 and 3).

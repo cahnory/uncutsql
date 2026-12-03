@@ -165,6 +165,8 @@ export interface UnresolvedName {
   readonly column?: string;
   /** What is not declared, as messages write it. */
   readonly name: string;
+  /** The missing table, or the one that misses the column when the reference tells which. */
+  readonly relation?: { readonly name: string; readonly schema: string };
 }
 
 /** The columns every table has without declaring them. */
@@ -196,6 +198,21 @@ export const unresolvedNames = (
     const declares = (entry: Entry) =>
       entry.columns === undefined || entry.columns.includes(name) || systemColumns.has(name);
     const written = [schema, qualifier, name].filter((part) => part !== undefined).join(".");
+    const missing = (entries: readonly Entry[]) => {
+      const [only, ...others] = entries;
+      const key = others.length ? undefined : only?.relation;
+      if (key !== undefined) {
+        const [, namespace, table] = JSON.parse(key) as [null, string, string];
+        add({
+          code: "UndeclaredColumn",
+          column: name,
+          name: written,
+          relation: { name: table, schema: namespace },
+        });
+      } else {
+        add({ code: "UndeclaredColumn", column: name, name: written });
+      }
+    };
     for (const level of scope.levels) {
       if (qualifier === undefined) {
         // A bare name can also be a whole row.
@@ -209,12 +226,12 @@ export const unresolvedNames = (
       );
       if (named.length) {
         if (!named.some(declares)) {
-          add({ code: "UndeclaredColumn", column: name, name: written });
+          missing(named);
         }
         return;
       }
     }
-    add({ code: "UndeclaredColumn", column: name, name: written });
+    missing(scope.levels.find((level) => level.length) ?? []);
   };
 
   const walk = (value: unknown, scope: Scope): void => {
@@ -232,7 +249,11 @@ export const unresolvedNames = (
       case "TableReference": {
         const { schema, table } = value as { schema?: string; table: string };
         if (schema !== undefined && !relationExists(schema, table)) {
-          add({ code: "UndeclaredTable", name: `${schema}.${table}` });
+          add({
+            code: "UndeclaredTable",
+            name: `${schema}.${table}`,
+            relation: { name: table, schema },
+          });
         }
         return;
       }

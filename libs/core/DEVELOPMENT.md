@@ -270,6 +270,12 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
 - Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
   the options.
 
+### Statement edits
+
+`Dialect.editStatements?(source, edits)` (ADR 0037 Decision 3) skips or retargets statements of one source by their 0-based index and keeps every character outside them. It parses and writes through the dialect's codecs; core never reads SQL text, and the result is not replayed. A refused edit fails with `StatementEditError`: `OutOfRange`, `DuplicateEdit`, `InvalidTarget` or `UnsupportedRetarget`.
+
+`DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
+
 ### Extract
 
 Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.

@@ -25,6 +25,7 @@ import type {
   DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
+  MissingObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
@@ -505,13 +506,20 @@ export const toDatabaseSchema = (
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
-    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+    const report = (
+      table: TableIdentity,
+      code: string,
+      message: string,
+      column?: string,
+      missing?: MissingObject,
+    ) => {
       diagnostics.push({
         code,
         message,
         side,
         table,
         ...(column === undefined ? {} : { column }),
+        ...(missing === undefined ? {} : { missing }),
       });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
@@ -1106,6 +1114,8 @@ export const toDatabaseSchema = (
           identity,
           "UndeclaredTable",
           `Index ${identity.schema}.${identity.name} is on table ${target.schema}.${target.name}, which no earlier CREATE TABLE declares`,
+          undefined,
+          { table: target },
         );
         return;
       }
@@ -1224,7 +1234,7 @@ export const toDatabaseSchema = (
       if (refusal.missing !== undefined) {
         failed.add(refusal.missing);
       }
-      report(identity, refusal.code, `${verb}: ${refusal.reason}`, refusal.column);
+      report(identity, refusal.code, `${verb}: ${refusal.reason}`, refusal.column, refusal.object);
     };
     /** The table an `ALTER TABLE` names, after reporting why it names none. */
     const alteredTable = (target: TableIdentity, verb: string): DatabaseTable | undefined => {
@@ -2142,6 +2152,7 @@ export const toDatabaseSchema = (
               "UndeclaredTable",
               `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
               column,
+              { table: target },
             );
             continue;
           }
@@ -2152,6 +2163,7 @@ export const toDatabaseSchema = (
                 "UndeclaredColumn",
                 `${label} references column ${item} of ${name}, which the table does not declare`,
                 column,
+                { column: item, table: target },
               );
             }
           }
@@ -2165,6 +2177,8 @@ export const toDatabaseSchema = (
               view.identity,
               "UndeclaredTable",
               `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+              undefined,
+              { table: relation },
             );
           }
         }

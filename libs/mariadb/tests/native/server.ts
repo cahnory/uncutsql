@@ -198,6 +198,9 @@ export const mariadb: Distribution = {
       `--lc-messages-dir=${join(basedir, "share")}`,
       `--plugin-dir=${join(basedir, "lib", "plugin")}`,
       "--skip-networking",
+      // Without a configured certificate, MariaDB generates an RSA key at every start: seconds of
+      // CPU, and past the startup timeout under load. The server listens on a Unix socket only.
+      "--skip-ssl",
       `--socket=${socket}`,
       `--pid-file=${pidFile}`,
       `--tmpdir=${directory}`,

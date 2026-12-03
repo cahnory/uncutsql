@@ -1,10 +1,11 @@
 import { document } from "@uncutsql/codec";
 import type { EncodeError, ParseError } from "@uncutsql/codec";
-import type { Dialect, SchemaDiffError } from "@uncutsql/core";
+import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
+import { editStatements } from "./edit-statements.ts";
 import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
@@ -25,10 +26,11 @@ const schemaDocument = document(schema, trivia);
 export const dialect: Dialect<
   readonly Statement[],
   MigrationPlan,
-  ParseError | EncodeError | SchemaDiffError | MigrationPlanError
+  ParseError | EncodeError | SchemaDiffError | MigrationPlanError | StatementEditError
 > & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
+  editStatements,
   // An empty PostgreSQL database holds only its predefined namespace.
   emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
   encodeMigration,

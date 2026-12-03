@@ -41,6 +41,7 @@ test("the dialect record is named d1 and composes SQLite's members with D1's low
   assert.notEqual(dialect.encodeMigration, sqlite.encodeMigration);
   for (const member of [
     "combineSchemas",
+    "editStatements",
     "format",
     "parse",
     "resolveSemanticSchema",

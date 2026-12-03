@@ -11,6 +11,7 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  MissingObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
@@ -61,6 +62,8 @@ export interface Refusal {
   readonly column?: string;
   /** The missing object, as `missingColumn` and its twins name it. */
   readonly missing?: string;
+  /** The missing object, when it is not the one the failure is reported on. */
+  readonly object?: MissingObject;
   readonly reason: string;
 }
 
@@ -1589,14 +1592,22 @@ export const addedConstraintProblem = (
           kind === undefined
             ? `table ${parentName} is not declared by an earlier statement`
             : `${parentName} is ${kind}, not a table`,
-          { missing: target },
+          {
+            missing: target,
+            object: {
+              table: {
+                name: properties(constraint)["table"] as string,
+                schema: properties(constraint)["schema"] as string,
+              },
+            },
+          },
         );
       }
       const written = referencedColumns(constraint);
       const absent = written.find((item) => !parent.columns.some((other) => other.name === item));
       if (absent !== undefined) {
         const { column: _, ...problem } = undeclaredColumn(parent, absent);
-        return problem;
+        return { ...problem, object: { column: absent, table: parent.identity } };
       }
       const referenced = written.length ? written : primaryKeyColumns(parent);
       if (

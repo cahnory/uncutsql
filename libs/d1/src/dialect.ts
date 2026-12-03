@@ -1,5 +1,5 @@
 import type { EncodeError, ParseError } from "@uncutsql/codec";
-import type { Dialect, SchemaDiffError } from "@uncutsql/core";
+import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 import type { MigrationPlan, MigrationPlanError, Statement } from "@uncutsql/sqlite";
 
@@ -14,7 +14,12 @@ import { encodeMigration, lowerMigration } from "./lowering.ts";
 export const dialect: Dialect<
   readonly Statement[],
   MigrationPlan,
-  ParseError | EncodeError | SchemaDiffError | MigrationPlanError | D1PlanError,
+  | ParseError
+  | EncodeError
+  | SchemaDiffError
+  | MigrationPlanError
+  | StatementEditError
+  | D1PlanError,
   never,
   never
 > & { readonly resolveSemanticSchema: typeof sqlite.resolveSemanticSchema } = {

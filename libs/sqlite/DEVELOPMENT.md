@@ -269,6 +269,18 @@ Tests: `tests/alter-table.test.ts`.
 
 Tests: `tests/data-statements.test.ts`.
 
+### Statement edits (ADR 0037, SCR-11-2)
+
+`dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.
+
+| Failure                                | Renamed in the statement                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                 |
+| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` assignments and column references that the table can hold |
+| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                           |
+
+Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
+
 ### Static replay: native comparison (ADR 0036, S3-5)
 
 - [x] Rebuilds and drop guards replay through their statements' own effects; no pattern is

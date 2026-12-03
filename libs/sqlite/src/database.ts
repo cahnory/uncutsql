@@ -1163,7 +1163,7 @@ const structureBuilder = (
       statement._tag === "Select" ? (read[0] ?? { name: "" }) : statement;
     const reported: DiffDiagnostic[] = [];
     const missing: FailedName[] = [];
-    for (const { code, column, message, relation } of failures) {
+    for (const { code, column, message, owner, relation } of failures) {
       const name: FailedName | undefined = relation && { kind: "relation", ...relation };
       if (name === undefined ? affected : isFailed(name)) {
         continue;
@@ -1178,6 +1178,13 @@ const structureBuilder = (
         side,
         table: { catalog: schema, name: table },
         ...(column === undefined ? {} : { column }),
+        // The column belongs to another relation than the one the failure is reported on.
+        ...(column === undefined ||
+        owner === undefined ||
+        (owner.name === foldIdentifier(table) &&
+          foldIdentifier(owner.schema ?? "main") === foldIdentifier(schema))
+          ? {}
+          : { missing: { column, table: { catalog: owner.schema ?? "main", name: owner.name } } }),
       });
     }
     failed.push(...missing);

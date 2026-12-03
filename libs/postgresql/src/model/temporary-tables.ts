@@ -163,6 +163,14 @@ export const insertRefusals = (
     refusals.push({
       code: item.code,
       ...(item.column === undefined ? {} : { column: item.column }),
+      ...(item.relation === undefined
+        ? {}
+        : {
+            object: {
+              ...(item.column === undefined ? {} : { column: item.column }),
+              table: item.relation,
+            },
+          }),
       reason:
         item.code === "UndeclaredTable"
           ? `relation ${item.name} is not declared by an earlier statement`

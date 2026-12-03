@@ -206,6 +206,8 @@ export type {
 export type { SqliteProfileGrammar } from "./profile-codecs.ts";
 
 export { dialect } from "./dialect.ts";
+export { sqliteStatementEditor } from "./edit-statements.ts";
+export type { EditableGrammar } from "./edit-statements.ts";
 export { languageService } from "./language-service.ts";
 
 export { queryGrammar, sqlQuery } from "./query.ts";

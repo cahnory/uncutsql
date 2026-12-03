@@ -1,9 +1,33 @@
+import { Data } from "effect";
 import type { Effect } from "effect";
 
 import type { DiffDiagnostic } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
 import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
+
+/** One change of one statement of a source (ADR 0037 Decision 3). */
+export type StatementEdit =
+  | {
+      readonly action: "skip";
+      /** 0-based index of the statement in the source, as `DiffDiagnostic.statement`. */
+      readonly statement: number;
+    }
+  | {
+      readonly action: "retarget";
+      /** The `Undeclared<Kind>` failure of the statement, as `toDatabaseSchema` reported it. */
+      readonly diagnostic: DiffDiagnostic;
+      readonly statement: number;
+      /** The name of an existing object of the same kind and owner, written as the dialect's SQL. */
+      readonly target: string;
+    };
+
+export class StatementEditError extends Data.TaggedError("StatementEditError")<{
+  readonly message: string;
+  readonly reason: "DuplicateEdit" | "InvalidTarget" | "OutOfRange" | "UnsupportedRetarget";
+  /** The index the refused edit gave. */
+  readonly statement: number;
+}> {}
 
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
@@ -16,6 +40,17 @@ export interface Dialect<
 > {
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
+  /**
+   * Applies edits to the statements of one source, through the dialect's own parser and codecs,
+   * and returns the source with every character outside the edited statements unchanged.
+   * `skip` removes the statement and its terminator; `retarget` rewrites, in that statement only,
+   * the names that denote the missing object, and writes the statement in its encoded form. The
+   * result is not replayed. Absent when the dialect cannot edit statements yet.
+   */
+  readonly editStatements?: (
+    source: string,
+    edits: readonly StatementEdit[],
+  ) => Effect.Effect<string, E | StatementEditError, R>;
   /** The model of an empty database, used as the migration baseline before the first migration. Defaults to `{ tables: [] }`. */
   readonly emptyDatabaseSchema?: DatabaseSchema;
   readonly encodeMigration: (plan: PhysicalPlan) => Effect.Effect<string, E, R>;
