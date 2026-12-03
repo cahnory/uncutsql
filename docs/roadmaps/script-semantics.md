@@ -113,14 +113,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Parse, encode and format every statement form of the SQLite inventory, symmetrically (dialects invariant 6), in `libs/sqlite`.
 - [x] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including the rebuild pattern of `libs/sqlite/src/rebuild.ts`.
-  - S3-1 done (SCR-03-1): source order, statement locations and session statements ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
-  - S3-2 done (SCR-03-2): the four `DROP` forms and end resolution of references to dropped objects; H1 confirmed ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-drops-adr-0036-s3-2)).
-  - S3-3 done (SCR-03-3): `ALTER TABLE … RENAME TO` and `ADD COLUMN`; H4 confirmed except `x IN t` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s3-3)).
-  - S3-4 done (SCR-03-4): data statements and system relations; the SQLite, D1 and libSQL lists of fixtures not replayable yet are empty ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
+  - SCR-03-1: source order, statement locations, session statements ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
+  - SCR-03-2: four `DROP` forms, end resolution of dropped references ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-drops-adr-0036-s3-2)).
+  - SCR-03-3: `ALTER TABLE … RENAME TO` and `ADD COLUMN` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s3-3)).
+  - SCR-03-4: data statements, system relations; SQLite, D1, libSQL not-replayable lists empty ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
 - [x] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
 - [x] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
-  - S3-5 done (SCR-03-5): static and native replay agree, rebuilds and drop guards included; H9 confirmed without a SQLite normal form ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-native-comparison-adr-0036-s3-5)).
-  - SCR-03-6 done: `IF NOT EXISTS` over an equal object has no effect, over a different one is `IgnoredIfNotExists` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
+  - SCR-03-5: static and native replay agree, no SQLite normal form needed ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-native-comparison-adr-0036-s3-5)).
+  - SCR-03-6: `IF NOT EXISTS` over an equal object is a no-op, over a different one `IgnoredIfNotExists`.
 
 **Acceptance:** `pnpm check` passes. The SQLite list of fixtures not replayable yet is empty, and the equivalence fixtures pass. On every conformance fixture, static replay equals the model the SQLite driver reads back after native replay.
 
