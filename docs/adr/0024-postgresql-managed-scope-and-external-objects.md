@@ -186,6 +186,8 @@ export interface DatabaseSchema {
 
 ## Decision 5 — Apply-time check of external objects
 
+**Note (2026-12-03, SCR-14-1):** static replay (`verify`) also uses externals, seeded from the schema files, and `generate` writes a new or changed external into the lock only after confirmation ([ADR 0036 amendment](0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay)). The apply-time check below is unchanged.
+
 - **What is checked.** The externals of `desired`, the lock's model that `apply` already receives (`index.ts:195`). They are the declarations that the generated migrations rely on (Decision 3).
 - **When.** In every up transaction of `runMigrations`: after the advisory lock and the history verification (`index.ts:264-276`), and before the script runs. This includes the final transaction that verifies `desired` with nothing pending. A failure in the first transaction therefore stops `apply` before anything is committed, even if only a later migration uses the external. Later transactions repeat the check, because another tool may have changed the external in between.
 - **Compatible table:**

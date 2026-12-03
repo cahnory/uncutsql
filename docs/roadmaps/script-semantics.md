@@ -21,33 +21,34 @@ Terms used in this roadmap:
 ## Architectural invariants
 
 1. One language. Schema files, migration files and concatenated chains go through the same `Dialect.parse` and `Dialect.toDatabaseSchema`. There is no migration-only parser, mode or flag.
-2. Structure comes from SQL statements only. Static replay never reads the lock snapshot, Git, or comments (`-- uncutsql-chain`, `-- uncutsql-decisions`, the down section) to compute a structure. Commands may still compare the result with the lock or a header.
+2. Structure comes from SQL statements only. Static replay never reads the lock snapshot, Git, or comments (`-- uncutsql-chain`, `-- uncutsql-decisions`, the down section) to compute a structure. It is seeded with the externals that the schema files declare with `DECLARE EXTERNAL` ([ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay)). Commands may still compare the result with the lock or a header.
 3. Statements apply in source order. Several documents apply in `Dialect.combineSchemas` order.
 4. A statement whose precondition fails (missing object, existing object, incompatible change) is an error located at that statement. It is never skipped or applied partly.
 5. Two structures are equal when `diffDatabases` reports no change between them after the dialect's normal form, which ignores only distinctions the engine does not store ([ADR 0036](../adr/0036-script-semantics.md) Decision 5). `generate` still compares raw models with `diffDatabases`.
 6. Every generated migration can be replayed statically. For every conformance fixture, the static replay of the generated up file gives the fixture's model, and the up file followed by the teardown file gives the baseline.
 7. The [dialects roadmap invariants](dialects.md#architectural-invariants) apply, in particular: core never interprets SQL text, a base dialect never branches on its derivatives, shared components are extracted only when two dialects need them, and parsing and encoding stay symmetrical for every new statement.
 8. Left open on purpose: how decisions and object identity (renames) are tracked across migrations, whether by reading the SQL or by metadata. No task decides it, adds metadata for it, or infers renames across migrations. Rebase decisions are resolved by the user, with no suggestions.
-9. Existing behavior does not change unless a milestone says so: the lock format, the `uncutsql-chain v1` header, `apply`, `adopt`, `compact` and native replay.
+9. Existing behavior does not change unless a milestone says so: the lock format, the `uncutsql-chain v1` header, `apply`, `adopt`, `compact` and native replay. SCR-14 adds that `verify` needs a dialect and reads the schema files, and that `generate` needs confirmation to write a new or changed external into the lock; the lock format, the chain header and native, adopt and compact replay do not change.
 10. User-facing documentation describes statements that are not understood yet as "not supported yet", never as excluded.
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status  |
-| ------ | ------------------------------ | -------------------------------- | ------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
-| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done |
-| SCR-03 | SCR-02                         | SQLite                           | ✅ Done |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done |
-| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | ✅ Done |
-| SCR-07 | SCR-02                         | DuckDB                           | ✅ Done |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | ✅ Done |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
-| SCR-12 | SCR-08, SCR-11, SCR-13         | Release                          | Pending |
-| SCR-13 | SCR-09                         | Externals at up and down         | Pending |
+| ID     | Depends on                             | Deliverable                         | Status  |
+| ------ | -------------------------------------- | ----------------------------------- | ------- |
+| SCR-01 | —                                      | Script semantics ADR                | ✅ Done |
+| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done |
+| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done |
+| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done |
+| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done |
+| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done |
+| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done |
+| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | Pending |
+| SCR-10 | SCR-01                                 | Rebase ADR                          | Pending |
+| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | Pending |
+| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending |
+| SCR-13 | SCR-09                                 | Externals at up and down            | Pending |
+| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -63,6 +64,8 @@ flowchart TD
     S5 --> S9
     S6 --> S9
     S7 --> S9
+    S5 --> S14[SCR-14 Externals in static replay]
+    S14 --> S9
     S1 --> S10[SCR-10 Rebase ADR]
     S9 --> S11[SCR-11 rebase command]
     S10 --> S11
@@ -72,7 +75,7 @@ flowchart TD
     S13 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7,S8 done
+    class S1,S2,S3,S4,S5,S6,S7,S8,S14 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -202,18 +205,41 @@ Done, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#languag
 
 **Design:** SCR-01 ADR; [ADR 0006](../adr/0006-language-service-dialect-selection.md), [ADR 0018](../adr/0018-language-service-rename.md), [ADR 0025](../adr/0025-language-service-completion.md).
 
+### SCR-14 — Externals in static replay (design)
+
+Generated PostgreSQL migrations carry no `DECLARE EXTERNAL`, so a valid chain that uses an external type or table does not replay on its own (`UndeclaredType`, `UndeclaredTable`).
+
+- [x] Amend invariants 2 and 9 and [ADR 0036](../adr/0036-script-semantics.md) Decision 7, and note the change in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md). Decided, to be recorded:
+  - static replay is seeded with the externals that the schema files declare with `DECLARE EXTERNAL`; the chain header does not change;
+  - a declaration must stay, and cover every column, key and function the chain uses, while any migration since the baseline relies on it; `compact` frees it; `verify` otherwise fails, naming the migration and the external;
+  - `generate` requires confirmation to write a new or changed external into the lock, used by the migration or not: an interactive prompt, or an explicit flag in CI, which fails without it. `adopt` needs none;
+  - the lock records what is confirmed: its externals, including those of existing locks, are confirmed. The first `generate` after `extract` confirms the extracted ones; there is no side file;
+  - an edit to externals only still generates no migration and needs no confirmation until a migration relies on it;
+  - `verify` fails with a clear error when no dialect is configured.
+- [x] Decide the implementation slices (core `Dialect` input, `libs/postgresql`, `generate` confirmation, SCR-09) and the confirmation flag.
+
+Done: [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay), with the flag `--confirm-externals` and the SCR-09 slices.
+
+**Acceptance:** the amendments are accepted and decide every item above.
+
+**Depends on:** SCR-05
+
+**Design:** this milestone's decided list; [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md), [ADR 0036](../adr/0036-script-semantics.md).
+
 ### SCR-09 — Chain verification
 
-- [ ] `uncutsql verify` statically replays the chain, from the root or from a compacted baseline, and checks each migration against its header schema digest, or against the structural equality of invariant 5 ([ADR 0036](../adr/0036-script-semantics.md) Decision 5), since that decision says exact digests cannot match.
-- [ ] It checks that the replayed tip equals the lock's `database`.
-- [ ] It handles migrations with statements not supported yet as the ADR decides.
-- [ ] Document the check in `libs/cli/README.md`.
+The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay).
 
-**Acceptance:** `pnpm check` passes. CLI tests cover a valid chain, a migration whose SQL was edited so that its structure no longer matches its header, a lock whose snapshot differs from the chain, and a compacted baseline, for SQLite and PostgreSQL.
+- [ ] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
+- [ ] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
+- [ ] SCR-09-3: verify a chain from a compacted baseline.
+- [ ] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).
 
-**Depends on:** SCR-04, SCR-05, SCR-06, SCR-07
+**Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: a valid chain, an edited non-tip migration, a lock snapshot that differs from the chain, a compacted baseline, and a migration with a statement not supported yet. They also cover the confirmation of externals.
 
-**Design:** SCR-01 ADR.
+**Depends on:** SCR-04, SCR-05, SCR-06, SCR-07, SCR-14
+
+**Design:** SCR-01 ADR; SCR-14 amendment.
 
 ### SCR-10 — Rebase ADR
 
@@ -282,6 +308,7 @@ Externals are owned by another tool and change on its schedule, not with the cha
 
 - SCR-01 is the entry milestone. It is one task (inventory and ADR together); plan nothing else until the ADR is accepted.
 - SCR-03 to SCR-07 follow the slices of the SCR-01 ADR. They are independent of each other except SCR-04 after SCR-03; the preferred order is SQLite, D1 and libSQL, PostgreSQL, MySQL and MariaDB, DuckDB.
+- SCR-14 is one design task; SCR-09 is planned after it is accepted, along its slices: 1, 2, 3 in order, and 4 after 1.
 - SCR-10 may be planned as soon as SCR-01 is accepted. SCR-11 waits for SCR-09 and SCR-10.
 - A shared helper (for example in `libs/core`) is planned only when two dialect milestones have implemented the same structural operation, and it never interprets SQL text.
 

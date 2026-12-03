@@ -128,6 +128,8 @@ Each pattern replays through its statements' own effects (Decision 1, item 3).
 4. When replay reaches the tip, the replayed structure must equal the lock's `database` (Decision 5); a difference is an error listing the changes, as `verifySchema` lists them (`libs/cli/src/apply.ts:113-140`).
 5. An edited migration is caught by the hash chain when it is not the tip, by the lock's `lastMigrationSha256` when it is, and by the tip comparison when it changes the structure.
 
+**Amended 2026-12-03 (SCR-14-1):** replay is seeded with the externals of the schema files, and `verify` needs a dialect ([amendment](#amendment-2026-12-03-scr-14-1--externals-in-static-replay)).
+
 ## Decision 8 — Equivalence fixtures and lists of fixtures not replayable yet
 
 1. **Format.** Each dialect has `tests/fixtures/equivalence/<name>.a.sql` and `<name>.b.sql`: two scripts that must give equal structures, for example `CREATE TABLE a (id int); ALTER TABLE a ADD COLUMN b text;` and `CREATE TABLE a (id int, b text);`. `tests/fixtures/difference/<name>.a.sql` and `<name>.b.sql` must give different structures; they pin the decisions that make structures differ (column order, enum label order). Each file is a whole script; no comment in it has meaning (invariant 2). A derived target runs its base's fixtures and may add its own directory.
@@ -192,3 +194,53 @@ Each is confirmed or corrected by the slice named, against the native database w
 - Analyses of documents without `DROP` or rename keep their keys; documents with them get lifetime keys, and rename edits one lifetime.
 - `verify` gains a structural check that stops, with a warning, at the first migration it cannot parse.
 - SCR-10 (rebase) builds on the per-statement application and locations decided here; cross-migration identity and decision tracking stay out of scope (invariant 8).
+
+## Amendment (2026-12-03, SCR-14-1) — externals in static replay
+
+**Accepted (SCR-14-1, 2026-12-03).** This amends invariants 2 and 9 of the [roadmap](../roadmaps/script-semantics.md) and Decision 7, for SCR-09. The operator decided that only `generate` confirms, that nothing records which externals `extract` produced, and that every new or changed external entering the lock is confirmed. Generated PostgreSQL migrations carry no `DECLARE EXTERNAL`, so a valid chain that uses an external does not replay on its own.
+
+### A1 — Invariants 2 and 9, Decision 7
+
+- **Invariant 2** gains: "Static replay is seeded with the externals that the schema files declare with `DECLARE EXTERNAL`."
+- **Invariant 9** gains the exception: `verify` needs a dialect and reads the schema files, and writing a new or changed external into the lock needs confirmation (A4). The lock format, the chain header and native, adopt and compact replay do not change.
+- **Decision 7** gains:
+  - `verify` fails with a clear error when no dialect is configured.
+  - It seeds replay with the externals of the configured `schema`; without that setting the seed is empty.
+  - A declaration must stay, and cover every column, key and function the chain uses, while any migration since the baseline (the baseline file included) relies on it. `compact` frees it. Otherwise replay fails with a precondition failure, and `verify` names the file, the statement number and the external. Coverage is what replay resolves: columns read by view queries are not checked yet (ADR 0024 Decision 2).
+  - An edit to externals only still generates no migration and needs no confirmation until a migration relies on it.
+
+### A2 — Seeding
+
+- `Dialect.toDatabaseSchema(ast, side?, options?: { externals?: DatabaseExternals })` and `Dialect.supportsExternals?: boolean` (PostgreSQL). Schema files and migrations still go through the same `parse` and `toDatabaseSchema`.
+- Seeded externals count as declared before the first statement of the first document. One is hidden while the structure manages its namespace (for an extension, has a managed extension of its name), and never causes a diagnostic by existing.
+- `verify` converts the schema files without a seed, then replays with their `externals`. It reads them only for a dialect with `supportsExternals`.
+
+### A3 — The lock records what is confirmed
+
+The lock's externals, those of existing locks included, are confirmed. A migration relies on the externals of the lock written with it (ADR 0024 Decision 3). An external is new or changed when the lock has none with its key or has a different declaration; a removal needs no confirmation.
+
+### A4 — Confirmation flag
+
+`generate` writes a new or changed external into the lock only after confirmation: `--confirm-externals`, or a prompt under `--interactive`. Otherwise it fails, listing each external and naming the flag, and writes nothing. Decision-file writing modes write no lock and ask nothing. `generateMigration` refuses unless its caller confirms.
+
+### A5 — `adopt` and `extract`
+
+- `adopt` asks for no confirmation: it writes no lock. Only a new migration can change the lock's externals, because the tip header digest covers them (`libs/cli/src/lock.ts:131`).
+- Externals that `extract` produces are not confirmed automatically: `extract` writes no lock and no side file, so the first `generate` after it needs confirmation. `extract`'s message says so.
+
+### A6 — SCR-09 slices
+
+| Slice    | Scope and tests                                                                                                                                                                                                                                                                                                                                                                                 | Packages and files                                                                                                                                                               |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SCR-09-1 | A2, and a helper listing new or changed externals by structural equality. Tests: seeded resolution; a missing column, key, type and function; hiding; the helper                                                                                                                                                                                                                                | `libs/core/src/dialect.ts`, `structure.ts`, `index.ts`; `libs/postgresql/src/database.ts`, `dialect.ts`; tests; both `DEVELOPMENT.md`                                            |
+| SCR-09-2 | `verify` (Decision 7, A1): replay, warning on a statement not supported yet, tip against the lock with `diffStructures`. Tests for SQLite and PostgreSQL: a valid chain, an edited non-tip migration, a lock snapshot that differs from the chain, a migration with a statement not supported yet; for PostgreSQL, an external that is undeclared or lacks a used column; no dialect configured | `libs/cli/src/apply.ts`, `lock.ts`, `commands/verify.ts`, `schema-input.ts`, `api.ts` (`verifyGenerated` takes the dialect and schema AST); tests; `README.md`, `DEVELOPMENT.md` |
+| SCR-09-3 | Compacted baseline. Tests for SQLite and PostgreSQL: it verifies; for PostgreSQL, it still needs the externals it uses, and one used only before it can be removed                                                                                                                                                                                                                              | `libs/cli/src/apply.ts`; `compact.ts` only where `verify` needs what it exports, with no change to compaction; tests; `README.md`                                                |
+| SCR-09-4 | Confirmation in `generate` (A3, A4), and the `extract` message when the extracted schema declares externals. Tests: a new, a changed and an unused new external fail without confirmation and write nothing; the flag; the prompt; none needed for a removal, an unchanged lock external or an externals-only edit; the first `generate` after `extract` needs it                               | `libs/cli/src/generate.ts`, `commands/generate.ts`, `commands/database.ts` (`extract` message), `prompts/generate.ts`, `api.ts`; tests; `README.md`, `DEVELOPMENT.md`            |
+
+SCR-09-1, then SCR-09-2, then SCR-09-3. SCR-09-4 follows SCR-09-1.
+
+### Rejected
+
+- `adopt` writing externals into the lock: it needs a rewritten tip header, which databases that applied the tip would no longer match, or a digest without externals.
+- `adopt` confirming the lock's externals: they are already confirmed (A3).
+- A side file written by `extract`, or a lock without migrations: a new file or a lock format change to save one confirmation.
