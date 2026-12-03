@@ -283,10 +283,10 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a database created outside Uncut
 
 ### PGA-13 — `compact`
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); applied migrations are compacted through the CLI, and the baseline builds the same database as the originals ([PGA-13-4](../postgresql-adoption.md#pga-13-4--closure), [milestone record](../postgresql-adoption.md#pga-13--compact-milestone)).
+Closed: corpus acceptance stays 1 of 15 (6.7%); the baseline builds the same database as the original migrations ([milestone record](../postgresql-adoption.md#pga-13--compact-milestone)).
 
 - [x] Replace migrations 1 to N with a PostgreSQL baseline, as SQLite does. Databases already past N continue unchanged.
-  - Done per [ADR 0033](../adr/0033-postgresql-compact.md) ([PGA-13-3](../postgresql-adoption.md#pga-13-3--compact-and-restore-check), [PGA-13-4](../postgresql-adoption.md#pga-13-4--closure)): the replayed tip is written as a baseline, then replayed and compared, data included.
+  - Done per [ADR 0033](../adr/0033-postgresql-compact.md) ([PGA-13-3](../postgresql-adoption.md#pga-13-3--compact-and-restore-check), [PGA-13-4](../postgresql-adoption.md#pga-13-4--closure)): the CLI writes the replayed tip as a baseline, then replays it and compares the result, data included.
 
 **Acceptance:** a database created from the baseline and a database created from the original migrations have identical introspection.
 
