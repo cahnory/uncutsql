@@ -8,6 +8,7 @@ import { decisions, diff, diffAgainstLock, migration } from "./commands/comparis
 import { adopt, apply, compact, down, extract, up } from "./commands/database.ts";
 import { generate } from "./commands/generate.ts";
 import { init } from "./commands/init.ts";
+import { rebase } from "./commands/rebase.ts";
 import { check, format } from "./commands/schema.ts";
 import { root } from "./commands/shared.ts";
 import { verify } from "./commands/verify.ts";
@@ -19,6 +20,7 @@ const registered = [
   format,
   verify,
   generate,
+  rebase,
   codegen,
   diff,
   decisions,

@@ -33,22 +33,22 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                             | Deliverable                         | Status  |
-| ------ | -------------------------------------- | ----------------------------------- | ------- |
-| SCR-01 | —                                      | Script semantics ADR                | ✅ Done |
-| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done |
-| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done |
-| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done |
-| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done |
-| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done |
-| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done |
-| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done |
-| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done |
-| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | Pending |
-| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending |
-| SCR-13 | SCR-09                                 | Externals at up and down            | Pending |
-| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done |
+| ID     | Depends on                             | Deliverable                         | Status         |
+| ------ | -------------------------------------- | ----------------------------------- | -------------- |
+| SCR-01 | —                                      | Script semantics ADR                | ✅ Done        |
+| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done        |
+| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done        |
+| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done        |
+| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done        |
+| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done        |
+| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done        |
+| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done        |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done        |
+| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done        |
+| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | 🟡 In progress |
+| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending        |
+| SCR-13 | SCR-09                                 | Externals at up and down            | Pending        |
+| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done        |
 
 ```mermaid
 flowchart TD
@@ -76,6 +76,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S14 done
+    class S11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -256,6 +257,7 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 ### SCR-11 — `rebase` command
 
 - [ ] Implement `uncutsql rebase` in `libs/cli` as the SCR-10 ADR decides, with rebase decisions in the decision flow (`libs/cli/src/decision-file.ts`, `libs/cli/src/commands/decision-flags.ts`) and the interactive prompt.
+  - SCR-11-1 done: rebase without decisions ([notes](../../libs/cli/DEVELOPMENT.md#rebase)); SCR-11-2 to SCR-11-4 remain.
 - [ ] Document the command, rebase decisions and the shared-database limit in `libs/cli/README.md`.
 
 **Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: two branches that both generated `000005` (rebased cleanly); a branch statement on a column renamed on the target, resolved by `retarget`, by `skip` and by `regenerate`, and left `pending` (rebase stops with a nonzero exit); and a final check that fails.

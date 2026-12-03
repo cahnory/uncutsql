@@ -39,6 +39,31 @@ explicitly declares its selected dialect and driver.
 **Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
 instead of the count. `uncutsql verify` requires a dialect.
 
+## Rebase
+
+`rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?)` (`rebase.ts`)
+implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1, 2 and 7. Rebase decisions
+(Decisions 3 to 5) are not implemented yet, so any failure is final.
+
+- Both directory writer locks are held from the first read to the end of publication. `--onto`
+  may not be the migrations directory.
+- Chains are compared from the higher of the two compacted baseline IDs; the hash there is
+  `baseline.checkpoint`, which covers the compacted prefix through the parent chain.
+- The target is replayed alone first, then with the branch's own files (`replayDocuments`,
+  shared with `verify`), then once per earlier own migration for its header digest. The target
+  lock's schema is not compared, and a target file that `verify` only warns about (a statement
+  that does not parse, such as in some SQLite baselines) stops rebase.
+- A branch file that does not parse stops the replay there; statement failures before it are
+  reported first.
+- Copied files are written from their strictly decoded text, so their bytes do not change.
+  Files already identical in the directory are not rewritten. Without own migrations the target
+  lock's text is written as is.
+- `publish` stages every file and the lock, renames the files, removes other numbered files and
+  renames the lock last.
+- `RebaseResult.lockPath` is absent when the target is a prefix of the branch.
+
+Tests: `tests/rebase.test.ts`.
+
 ## Initialize a project
 
 Run `uncutsql init` from the project directory. The wizard lists available configs

@@ -106,7 +106,7 @@ export const loadRange = (
     },
   });
 
-const describeChanges = (diff: DatabaseDiff) =>
+export const describeChanges = (diff: DatabaseDiff) =>
   diff.changes
     .map((change) => {
       const identity =
@@ -167,6 +167,30 @@ const preconditionMessage = (files: readonly ReplayFile[], error: Error, directo
 };
 
 /**
+ * The structure of parsed documents applied in order, by the dialect alone. `externals` seeds the
+ * replay (ADR 0036 amendment A2).
+ */
+export const replayDocuments = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  parts: readonly Ast[],
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    if (parts.length > 1 && !dialect.combineSchemas) {
+      return yield* Effect.fail(
+        new ApplicationError({
+          message: `Dialect ${dialect.name} does not support multipart schemas`,
+        }),
+      );
+    }
+    return yield* dialect.toDatabaseSchema(
+      parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
+      "after",
+      externals && { externals },
+    );
+  });
+
+/**
  * Static replay of ADR 0036 Decision 7: each file is one document, parsed and converted by the
  * dialect alone. Returns the warning when a file does not parse; nothing from that file on is
  * checked then.
@@ -201,25 +225,13 @@ const replayChain = <Ast, Plan, E extends Error, R>(
     }
     let replayed: DatabaseSchema | undefined;
     if (parts.length) {
-      if (parts.length > 1 && !dialect.combineSchemas) {
-        return yield* Effect.fail(
-          new ApplicationError({
-            message: `Dialect ${dialect.name} does not support multipart schemas`,
-          }),
-        );
-      }
-      replayed = yield* dialect
-        .toDatabaseSchema(
-          parts.length > 1 ? dialect.combineSchemas!(parts) : parts[0]!,
-          "after",
-          externals && { externals },
-        )
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new ApplicationError({ message: preconditionMessage(files, error, directory) }),
-          ),
-        );
+      replayed = yield* replayDocuments(dialect, parts, externals).pipe(
+        Effect.mapError((error) =>
+          error instanceof ApplicationError
+            ? error
+            : new ApplicationError({ message: preconditionMessage(files, error, directory) }),
+        ),
+      );
     }
     if (unparsed) {
       const { error, path } = unparsed;
