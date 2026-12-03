@@ -259,7 +259,7 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 ### SCR-11 — `rebase` command
 
 - [x] Implement `uncutsql rebase` in `libs/cli` as the SCR-10 ADR decides, with rebase decisions in the decision flow (`libs/cli/src/decision-file.ts`, `libs/cli/src/commands/decision-flags.ts`) and the interactive prompt.
-  - Done (SCR-11-1 to SCR-11-4): [rebase](../../libs/cli/DEVELOPMENT.md#rebase), [`Dialect.editStatements`](../../libs/core/DEVELOPMENT.md#statement-edits) for SQLite and PostgreSQL, and [rebase decisions](../../libs/cli/DEVELOPMENT.md#rebase-decisions), including `regenerate`; H1 needed a MySQL and MariaDB normal-form fix.
+  - Done (SCR-11-1 to SCR-11-4): [rebase](../../libs/cli/DEVELOPMENT.md#rebase), [`Dialect.editStatements`](../../libs/core/DEVELOPMENT.md#statement-edits) (SQLite, PostgreSQL), [rebase decisions](../../libs/cli/DEVELOPMENT.md#rebase-decisions) incl. `regenerate`.
 - [x] Document the command, rebase decisions and the shared-database limit in `libs/cli/README.md`.
   - Done (SCR-11-5, SCR-11-6): [README](../../libs/cli/README.md#rebase-migrations).
 
