@@ -123,7 +123,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
  * their relation or type, and identity sequences to their table. Other rules and policies have no
  * unit.
  */
-const dependencyQuery = (): string => {
+export const unitAddresses = (): string => {
   const own = (catalog: string, where = "true") =>
     `SELECT '${catalog}'::regclass AS classid, o.oid AS objid,
       ${unitAddress(catalog, "o.oid")} AS unit FROM ${catalog} o WHERE ${where}`;
@@ -156,20 +156,35 @@ const dependencyQuery = (): string => {
     own("pg_collation"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];
-  return `
-    WITH address AS (${addresses.join("\n    UNION ALL ")})
+  return addresses.join("\n    UNION ALL ");
+};
+
+const dependencyQuery = (): string => `
+    WITH address AS (${unitAddresses()})
     SELECT DISTINCT a.unit AS dependent, b.unit AS referenced
     FROM pg_depend d
     JOIN address a ON a.classid = d.classid AND a.objid = d.objid
     JOIN address b ON b.classid = d.refclassid AND b.objid = d.refobjid
     WHERE d.deptype IN ('n', 'a') AND a.unit <> b.unit
     ORDER BY 1, 2`;
-};
+
+/** The dependencies between units, read from `pg_depend`. */
+export const readDependencies = (
+  session: PostgresSession,
+): Effect.Effect<readonly UnitDependency[], PostgresExecutionError> =>
+  Effect.map(catalogQuery(session, "dependencies", dependencyQuery()), (rows) =>
+    rows.map((row) => ({
+      dependent: String(row["dependent"]),
+      referenced: String(row["referenced"]),
+    })),
+  );
 
 export interface ExtractModel {
   /** The model without the refused units and their dependents. */
   readonly model: DatabaseSchema;
   readonly omitted: readonly ExtractOmission[];
+  /** The addresses of the omitted units: the refused ones and their dependents. */
+  readonly units: ReadonlySet<string>;
 }
 
 /**
@@ -180,15 +195,8 @@ export const omitDependents = (
   session: PostgresSession,
   inspection: ExtractInspection,
 ): Effect.Effect<ExtractModel, PostgresExecutionError> =>
-  Effect.map(catalogQuery(session, "dependencies", dependencyQuery()), (rows) => {
-    const dependents = dependentUnits(
-      inspection.refusals,
-      inspection.units,
-      rows.map((row) => ({
-        dependent: String(row["dependent"]),
-        referenced: String(row["referenced"]),
-      })),
-    );
+  Effect.map(readDependencies(session), (dependencies) => {
+    const dependents = dependentUnits(inspection.refusals, inspection.units, dependencies);
     const objects = new Set(
       [...dependents.keys()].map((unit) => inspection.units.get(unit)!.object),
     );
@@ -197,6 +205,10 @@ export const omitDependents = (
       omitted: sortOmissions([
         ...inspection.refusals.map(omissionOfRefusal),
         ...dependents.values(),
+      ]),
+      units: new Set([
+        ...inspection.refusals.flatMap(({ unit }) => (unit === undefined ? [] : [unit])),
+        ...dependents.keys(),
       ]),
     };
   });

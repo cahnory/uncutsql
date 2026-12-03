@@ -141,7 +141,7 @@ const owningExtension = (catalog: string, oid: string, value: string): string =>
  * type, when an extension owns it. Names come from `pg_type`, so they do not depend on
  * `search_path`.
  */
-const extensionTypeOf = (oid: string): string => `(SELECT json_build_object(
+export const extensionTypeOf = (oid: string): string => `(SELECT json_build_object(
     'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid,
     'extension', ${owningExtension("pg_type", "base.oid", "ex.extname")})
   FROM pg_type declared
@@ -1147,7 +1147,7 @@ const relationKinds: Readonly<Record<string, string>> = {
 // ---------------------------------------------------------------------------
 // Functions (ADR 0023 Decision 7).
 
-const functionKinds: Readonly<Record<string, string>> = {
+export const functionKinds: Readonly<Record<string, string>> = {
   a: "aggregate",
   p: "procedure",
   w: "window function",

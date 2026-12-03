@@ -1436,3 +1436,19 @@ For PGA-11-6:
 - Texts of absent objects are ignored, so `restoreDefinitions` can run again on the model without dependents.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-5 — External references
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decision 8: `inspectExternalReferences` in `libs/postgresql-driver` ([contract](../libs/postgresql-driver/DEVELOPMENT.md#external-references-adr-0031-decision-8)). Not called by `extract` yet.
+
+**H4** holds on PostgreSQL 18.7: a function argument default that calls a function records a `deptype 'n'` row on it.
+
+Native tests (`tests/references.native.test.ts`): ADR test 6 without the apply step, the unsupported forms, omitted referrers and H4.
+
+Findings and differences from the ADR:
+
+- Pinned relations (OID below 12000, such as `pg_catalog.pg_class`) record no `pg_depend` row. The columns a view reads from them come from the `RTEPERMISSIONINFO` entries of its `pg_rewrite.ev_action` tree.
+- A column default reading an unmanaged sequence is already refused by the inspection as `default reading a sequence`. `unsupported external sequence` covers the other sites, such as views.
+- A column of an external table whose type is outside the column type list, and is not itself a refused type or extension, is `unsupported external column type <type> s.t.c`. Only the units that use the column depend on it.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

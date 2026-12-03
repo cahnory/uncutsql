@@ -63,6 +63,33 @@ Not exported yet; `extract` will use it.
 - Order: category as above, then name in code-point order.
 - Roles, grants and ownership are not read.
 
+## External references (ADR 0031 Decision 8)
+
+Not exported yet; `extract` will use it.
+
+`inspectExternalReferences(session, scope, omitted)` (`src/references.ts`) runs in the transaction
+of the inspection. `omitted` holds the unit addresses already dropped (`units` of
+`omitDependents`); those units reference nothing. It returns:
+
+- `externals`: the `DatabaseExternals` that the remaining units need, each list ordered by key.
+- `omitted`: an `unsupported` omission per external object that cannot be declared, and the
+  `dependent` units, transitively.
+- `units`: the addresses of those dependents. The caller removes them from the model.
+
+External means outside `scope`; for relations this includes `pg_catalog` and
+`information_schema`, whose pinned relations are read from the view's node tree.
+
+- Table: foreign key targets and the relations views read, with the columns they use. Keys are
+  those of each foreign key's index. Other relation kinds: `external view`, `external sequence`.
+- Function: ordinary, with `IN` arguments without defaults and listed, enum or catalog extension
+  types; the result may also be `trigger` or `void`. Otherwise `external function` with a detail.
+- Type: enums are declared; any other is `external type`.
+- Extension: declared without version when a unit, or a declaration, uses a member and it is
+  installed outside `scope`, except `plpgsql`. Outside the catalog: `external extension`.
+- External table column of any other unlisted type: `external column type <type>`.
+- Not declared: what only function bodies use. A column default reading an unmanaged sequence is
+  refused earlier, by the inspection.
+
 ## Execution
 
 Each call opens one `pg.Client` (no pool). `apply` and `down` first take the migration lock (see
