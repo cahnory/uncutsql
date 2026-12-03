@@ -198,9 +198,22 @@ export const shared: RuleCorpus = {
   },
   schemaGrammar: {
     accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
-    rejected: [`${createTableSource}\n${createTableSource}`, "ALTER TABLE t RENAME TO u;"],
+    rejected: [`${createTableSource}\n${createTableSource}`, "ALTER TABLE t RENAME COLUMN a TO b;"],
   },
-  // The session, transaction and DROP statements read from their first word.
+  // The ALTER, session, transaction and DROP statements read from their first word.
+  "statements.ALTER.codec": {
+    accepted: [
+      `ALTER TABLE "main"."t" RENAME TO "u"`,
+      `ALTER TABLE "t" ADD COLUMN "b" TEXT NOT NULL DEFAULT 'x'`,
+      "alter table t add b",
+    ],
+    rejected: [
+      `ALTER TABLE "t" RENAME TO "u";`,
+      `ALTER TABLE "t" RENAME COLUMN "a" TO "b"`,
+      `ALTER TABLE "t" DROP COLUMN "a"`,
+      `ALTER TABLE "t" ADD`,
+    ],
+  },
   "statements.BEGIN.codec": {
     accepted: ["BEGIN", "BEGIN IMMEDIATE"],
     rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],

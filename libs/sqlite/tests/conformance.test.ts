@@ -233,8 +233,6 @@ const notReplayableYet: Readonly<Record<string, string>> = {
   "apps/demo/examples/evolution/schema-expand.sql": "S3-5",
   "apps/demo/examples/evolution/schema-next.sql": "S3-5",
   "apps/demo/examples/evolution/schema-renamed.sql": "S3-5",
-  "equivalence/add-column": "S3-3",
-  "equivalence/rename-table": "S3-3",
   "tests/fixtures/schema/valid/main-qualified.sql": "S3-5",
   "tests/fixtures/schema/valid/triggers.sql": "S3-5",
   "tests/fixtures/schema/valid/views.sql": "S3-5",

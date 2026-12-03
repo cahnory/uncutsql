@@ -9,7 +9,7 @@ import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 
-const definition = ({ actions, event, timing, when }: CreateTrigger) =>
+export const triggerDefinition = ({ actions, event, timing, when }: CreateTrigger) =>
   semanticValue({ actions, event, timing: timing ?? "BEFORE", when });
 
 const relations = (database: DatabaseSchema) => [...database.tables, ...(database.views ?? [])];
@@ -46,7 +46,7 @@ export const triggerModel = (trigger: CreateTrigger, database: DatabaseSchema) =
       );
     }
     return {
-      definition: definition(trigger),
+      definition: triggerDefinition(trigger),
       identity: { catalog, name: foldIdentifier(trigger.name) },
       name: trigger.name,
       target: target.identity,

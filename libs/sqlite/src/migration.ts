@@ -10,6 +10,7 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
+import { lacksRequiredDefault } from "./add-column.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
@@ -148,10 +149,7 @@ const unsupportedColumn = (column: ColumnDefinition): string | undefined => {
   if (value && !literalDefault(value)) {
     return "ADD COLUMN requires a literal default or a signed numeric default";
   }
-  if (
-    column.constraints.some((constraint) => constraint._tag === "NotNull") &&
-    (!value || value._tag === "NullLiteral")
-  ) {
+  if (lacksRequiredDefault(column)) {
     return "A new NOT NULL column requires a non-NULL literal default for existing rows";
   }
   return undefined;

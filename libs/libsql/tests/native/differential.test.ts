@@ -94,6 +94,7 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   query: statement,
   schema: statement,
   schemaGrammar: statement,
+  "statements.ALTER.codec": statement,
   "statements.BEGIN.codec": statement,
   "statements.COMMIT.codec": (input) => `BEGIN; ${input}`,
   "statements.DROP.codec": statement,

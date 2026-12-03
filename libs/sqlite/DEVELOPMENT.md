@@ -197,6 +197,36 @@ Changed diagnostics: new codes `UndeclaredIndex`, `UndeclaredView` (as a drop fa
 `UndeclaredTrigger` and `IncompatibleChange`. libSQL's vector index rules read the latest table
 declared before the index. Tests: `tests/drop.test.ts`.
 
+### Static replay: ALTER TABLE (ADR 0036, S3-3)
+
+- [x] `ALTER TABLE [schema.]t RENAME TO n | ADD [COLUMN] <column definition>`
+      (`src/codecs/alter-table.ts`) is one statement member, `ALTER`. The table is looked up as a
+      `DROP TABLE` target is.
+- [x] **H4 confirmed, with one exception**, on SQLite 3.54.1
+      (`libs/sqlite-driver/tests/replay-alter.test.ts`): with foreign keys on or off, the rename
+      rewrites foreign-key parents of the table's schema, view and trigger bodies, trigger and
+      index targets and table-qualified columns (`CHECK`, partial index `WHERE`). It does not
+      rewrite `x IN t`. `src/rename-references.ts` mirrors this.
+- [x] ADD COLUMN refuses what `src/add-column.ts` names; the planner's `unsupportedColumn` shares
+      its NOT NULL rule and stays stricter (`CHECK`, `REFERENCES`, virtual generated columns and
+      non-literal defaults replay). A foreign key of an added column resolves at the end and is
+      reported at the `ADD COLUMN`.
+- [ ] Not mirrored: SQLite also refuses a rename while a view or trigger reads a missing column,
+      and accepts some refused `ADD COLUMN` forms on an empty table.
+
+Corrections to ADR 0036, observed natively:
+
+- Decision 3: `RENAME TO` also requires every view and trigger of the table's schema and of
+  `temp` to find its tables and indexes, before and after the rename (`DependentObject`). Names
+  starting with `sqlite_` or `pragma_` are not required. A `sqlite_` target is
+  `IncompatibleChange`.
+- Decision 4, item 2: a view that still names `t` after `DROP TABLE main.t` makes the rename of the
+  replacement fail. Lowering drops the affected views before, so generated rebuilds are not
+  affected.
+
+For S4-2: libSQL's vector index and reserved-name rules do not read `ALTER TABLE` yet. Tests:
+`tests/alter-table.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -218,14 +248,14 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE                                                            |
+| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
 | Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
 | Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
 
 The migration renderer can emit some of these statements without exposing parsers
-for them. For example, generating ALTER TABLE ADD COLUMN does **not** mean that
-`schema.decode` accepts arbitrary ALTER TABLE input.
+for them. For example, generating INSERT … SELECT does **not** mean that
+`schema.decode` accepts it.
 
 ## Model and migration coverage
 
@@ -724,6 +754,18 @@ service. No grammar or codec changes.
 - **New:** `Statement` also holds the four drops, `SqliteSchemaStatements` has `dropStatement`, and
   the record has the member `DROP` (`withoutCreate`).
 - **Migration:** narrow on `_tag`: a drop has `name` and `schema` but no `temporary`.
+
+### ALTER TABLE statements join `Statement` (SCR-03-3)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementSources`,
+  `SqliteStatementRules`, `SqliteStatementMembers`, `grammar.statements`; new
+  `AlterTableStatement`, `AlterTableRename`, `AlterTableAddColumn`.
+- **Old:** `ALTER` was a parse error; `SqliteStatementSources` had no column definition.
+- **New:** `Statement` also holds the two forms and takes a third parameter, `Column`.
+  `SqliteStatementSources` requires `columnDefinition` (a grammar has it), `SqliteSchemaStatements`
+  has `alterTable` and takes `Column`, and the record has the member `ALTER` (`withoutCreate`).
+- **Migration:** narrow on `_tag`; a grammar with other column constraints passes its column
+  definition type as `Column` when it annotates these types.
 
 ## Roadmap
 

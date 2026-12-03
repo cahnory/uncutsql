@@ -153,7 +153,7 @@ test("a statement that is not read is a parse error at that statement", () => {
     ["PRAGMA foreign_keys", "PRAGMA"],
     ["DROP TABLE t, u", "DROP"],
     ["DROP SCHEMA s", "DROP"],
-    ["alter TABLE t ADD COLUMN b", "ALTER"],
+    ["alter TABLE t DROP COLUMN b", "ALTER"],
     ["INSERT INTO t VALUES (1)", "INSERT"],
   ] as const) {
     const error = Effect.runSync(Effect.flip(dialect.parse(`${prefix}${statement};`)));

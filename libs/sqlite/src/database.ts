@@ -19,6 +19,8 @@ import type {
   DiffDiagnostic,
 } from "@uncutsql/core";
 
+import { refusedAddColumn } from "./add-column.ts";
+import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
@@ -34,10 +36,17 @@ import { codecsOf } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
 import { foreignKeyParents, triggerReferences, viewReferences } from "./references.ts";
 import type { NameReference } from "./references.ts";
+import {
+  renameInIndex,
+  renameInTable,
+  renameInTrigger,
+  renameInView,
+} from "./rename-references.ts";
+import type { TableRename } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
-import { triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
+import { triggerDefinition, triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
 import { viewsFromDatabaseSchema } from "./views.ts";
 
 /**
@@ -165,6 +174,14 @@ const lookups: Readonly<Record<ObjectKind, readonly ObjectKind[]>> = {
   "a view": ["a table", "a view"],
 };
 
+/** Replaces the entries of a map, keeping the map. */
+const replace = <Value>(map: Map<string, Value>, entries: ReadonlyMap<string, Value>) => {
+  map.clear();
+  for (const [name, value] of entries) {
+    map.set(name, value);
+  }
+};
+
 /** An object that a failed statement names; without a schema it stands for any schema. */
 interface FailedName {
   readonly kind: "relation" | "trigger";
@@ -181,6 +198,8 @@ interface Entry<Model, Statement> {
 
 /** The model of a table is without its indexes, which later statements add. */
 interface TableEntry extends Entry<DatabaseTable, CreateTable> {
+  /** The columns that ADD COLUMN added, by key, with the index of that statement. */
+  readonly added: ReadonlyMap<string, number>;
   readonly indexes: CreateIndex[];
 }
 
@@ -245,7 +264,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     if (diagnostics.length) {
       return refuse([{ kind: "relation", name: id.name, schema: id.schema }], diagnostics);
     }
-    tables.set(identity, { at, indexes: [], model, statement });
+    tables.set(identity, { added: new Map(), at, indexes: [], model, statement });
     relationNames.set(identity, "a table");
     return [];
   };
@@ -555,6 +574,279 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     return fail(code, `${kind.slice(kind.indexOf(" ") + 1)} ${target} is not declared`);
   };
 
+  /** The table that an ALTER TABLE names, or the diagnostics of a name that denotes none. */
+  const altered = (
+    statement: AlterTableAddColumn | AlterTableRename,
+    verb: string,
+    own: readonly FailedName[],
+  ):
+    | { readonly diagnostics: readonly DiffDiagnostic[] }
+    | { readonly entry: TableEntry; readonly identity: string; readonly schema: string } => {
+    const name = foldIdentifier(statement.name);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const source: FailedName = {
+      kind: "relation",
+      name,
+      ...(schema === undefined ? {} : { schema }),
+    };
+    const fail = (code: string, reason: string, found = schema) => {
+      const silent = isFailed(source);
+      const reported = refuse(
+        [source, ...own],
+        [
+          {
+            code,
+            message: `${verb}: ${reason}`,
+            side,
+            table: { catalog: found ?? "main", name: statement.name },
+          },
+        ],
+      );
+      return { diagnostics: silent ? [] : reported };
+    };
+    // SQLite looks the name up among tables and views.
+    const schemas = search(
+      [...relationNames].filter(([, kind]) => kind !== "an index").map(([identity]) => identity),
+      name,
+      schema,
+    );
+    if (schemas.length > 1) {
+      return fail("IncompatibleChange", "the name is in several schemas; qualify it");
+    }
+    const [found] = schemas;
+    if (found !== undefined) {
+      const identity = key(found, name);
+      const entry = tables.get(identity);
+      return entry
+        ? { entry, identity, schema: found }
+        : fail("WrongObjectKind", `${statement.name} is a view, not a table`, found);
+    }
+    const [index] = search(relationNames.keys(), name, schema);
+    return index === undefined
+      ? fail(
+          "UndeclaredTable",
+          `table ${written(statement.schema, statement.name)} is not declared by an earlier statement`,
+        )
+      : fail("WrongObjectKind", `${statement.name} is an index, not a table`, index);
+  };
+
+  const addColumn = (statement: AlterTableAddColumn, at: number): readonly DiffDiagnostic[] => {
+    const { column } = statement;
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} ADD COLUMN ${column.name}`;
+    const target = altered(statement, verb, []);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { entry, identity, schema } = target;
+    const next: CreateTable = { ...entry.statement, columns: [...entry.statement.columns, column] };
+    const model = tableModel(next, tableOptions);
+    const columnKey = foldIdentifier(column.name);
+    const table = model.identity;
+    const refusal = refusedAddColumn(column);
+    const diagnostics: readonly DiffDiagnostic[] = entry.model.columns.some(
+      (item) => item.key === columnKey,
+    )
+      ? [
+          {
+            code: "DuplicateColumn",
+            column: columnKey,
+            message: `${verb}: the table already has this column`,
+            side,
+            table,
+          },
+        ]
+      : refusal === undefined
+        ? validateDatabase({ tables: [model] }, side)
+        : [
+            {
+              code: "IncompatibleChange",
+              column: columnKey,
+              message: `${verb}: ${refusal}`,
+              side,
+              table,
+            },
+          ];
+    if (diagnostics.length) {
+      return refuse(
+        [{ kind: "relation", name: foldIdentifier(statement.name), schema }],
+        diagnostics,
+      );
+    }
+    tables.set(identity, {
+      ...entry,
+      added: new Map([...entry.added, [columnKey, at]]),
+      model,
+      statement: next,
+    });
+    return [];
+  };
+
+  /** The structure after SQLite's rename of a table, with the references it rewrites (H4). */
+  const renamed = (identity: string, schema: string, to: string) => {
+    const [, from] = parts(identity);
+    const next = key(schema, foldIdentifier(to));
+    const relationsOf = [...relationNames]
+      .filter(([, kind]) => kind !== "an index")
+      .map(([item]) => item);
+    // Unqualified names resolve in the holder's schema; those of `temp`, as SQLite searches.
+    const rename = (holder: string | undefined): TableRename => ({
+      from,
+      schema,
+      to,
+      unqualified:
+        holder === "temp" ? search(relationsOf, from, undefined)[0] === schema : holder === schema,
+    });
+    const nextTables = new Map(
+      Array.from(tables, ([item, entry]) => {
+        const isRenamed = item === identity;
+        if (entry.model.identity.catalog !== schema) {
+          return [item, entry] as const;
+        }
+        const statement = renameInTable(rename(schema), entry.statement, isRenamed);
+        return [
+          isRenamed ? next : item,
+          {
+            ...entry,
+            indexes: isRenamed
+              ? entry.indexes.map((index) => renameInIndex(rename(schema), index))
+              : entry.indexes,
+            model: tableModel(statement, tableOptions),
+            statement,
+          },
+        ] as const;
+      }),
+    );
+    const nextViews = new Map(
+      Array.from(views, ([item, entry]) => {
+        const statement = renameInView(rename(entry.model.identity.catalog), entry.statement);
+        return [item, { ...entry, model: viewModel(statement), statement }] as const;
+      }),
+    );
+    const nextTriggers = new Map(
+      Array.from(triggers, ([item, entry]) => {
+        const { target } = entry.model;
+        const onTable = target.catalog === schema && target.name === from;
+        const statement = renameInTrigger(
+          rename(entry.model.identity.catalog),
+          entry.statement,
+          onTable,
+        );
+        const model: DatabaseTrigger = {
+          ...entry.model,
+          definition: triggerDefinition(statement),
+          target: onTable ? { ...target, name: foldIdentifier(to) } : target,
+        };
+        return [item, { ...entry, model, statement }] as const;
+      }),
+    );
+    const names = new Map(relationNames);
+    names.delete(identity);
+    names.set(next, "a table");
+    return { names, next, tables: nextTables, triggers: nextTriggers, views: nextViews };
+  };
+
+  /**
+   * The first view or trigger of `schema` or `temp` that reads a missing name: SQLite reparses
+   * them all around a table rename, and refuses it (H4).
+   */
+  const broken = (
+    schema: string,
+    names: ReadonlyMap<string, RelationKind>,
+    viewEntries: typeof views,
+    triggerEntries: typeof triggers,
+  ) => {
+    const holders = [
+      ...Array.from(viewEntries.values(), ({ model, statement }) => ({
+        catalog: model.identity.catalog!,
+        holder: `view ${written(statement.schema, statement.name)}`,
+        references: viewReferences(statement),
+      })),
+      ...Array.from(triggerEntries.values(), ({ model, statement }) => ({
+        catalog: model.identity.catalog!,
+        holder: `trigger ${written(statement.schema, statement.name)}`,
+        references: triggerReferences(statement),
+      })),
+    ];
+    for (const { catalog, holder, references } of holders) {
+      if (catalog !== schema && catalog !== "temp") {
+        continue;
+      }
+      const reference = references.find((item) => {
+        const scope = item.schema ?? (catalog === "temp" ? undefined : catalog);
+        // SQLite's own tables and table-valued pragmas are not declared by statements.
+        return (
+          !/^(?:sqlite_|pragma_)/.test(item.name) &&
+          ![...names].some(([identity, kind]) => {
+            const [found, name] = parts(identity);
+            return (
+              name === item.name &&
+              (scope === undefined || found === scope) &&
+              (item.kind === "index") === (kind === "an index")
+            );
+          })
+        );
+      });
+      if (reference) {
+        return { holder, reference };
+      }
+    }
+    return undefined;
+  };
+
+  const renameTable = (statement: AlterTableRename): readonly DiffDiagnostic[] => {
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME TO ${statement.newName}`;
+    const to = foldIdentifier(statement.newName);
+    const requested = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const own: FailedName = {
+      kind: "relation",
+      name: to,
+      ...(requested === undefined ? {} : { schema: requested }),
+    };
+    const target = altered(statement, verb, [own]);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { identity, schema } = target;
+    const source: FailedName = { kind: "relation", name: foldIdentifier(statement.name), schema };
+    const table = { catalog: schema, name: target.entry.model.name };
+    const fail = (code: string, reason: string) =>
+      refuse([source, { ...own, schema }], [{ code, message: `${verb}: ${reason}`, side, table }]);
+    const kind = relationNames.get(key(schema, to));
+    if (kind === "a table") {
+      return fail("DuplicateTable", "the name is taken by a table");
+    }
+    if (kind !== undefined) {
+      return fail("RelationNameCollision", `the name is taken by ${kind}`);
+    }
+    if (to.startsWith("sqlite_")) {
+      return fail("IncompatibleChange", "SQLite reserves names that start with sqlite_");
+    }
+    const after = renamed(identity, schema, statement.newName);
+    const found =
+      broken(schema, relationNames, views, triggers) ??
+      broken(schema, after.names, after.views, after.triggers);
+    if (found) {
+      const { holder, reference } = found;
+      const missing: FailedName = {
+        kind: "relation",
+        name: reference.name,
+        ...(reference.schema === undefined ? {} : { schema: reference.schema }),
+      };
+      const silent = isFailed(missing);
+      const reported = fail(
+        "DependentObject",
+        `${holder} reads ${written(reference.schema, reference.name)}, which SQLite does not find during the rename`,
+      );
+      return silent ? [] : reported;
+    }
+    release(identity);
+    relationNames.set(after.next, "a table");
+    replace(tables, after.tables);
+    replace(views, after.views);
+    replace(triggers, after.triggers);
+    return [];
+  };
+
   /**
    * The references of the final structure that name a dropped object and no longer resolve, each
    * at the statement that holds it (ADR 0036 Decision 3, H1).
@@ -633,16 +925,28 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
         });
       }
     };
-    for (const { at, model, statement } of tables.values()) {
+    const parents = (table: CreateTable): readonly NameReference[] =>
+      foreignKeyParents(table).map((parent) => ({ kind: "table", name: foldIdentifier(parent) }));
+    for (const { added, at, model, statement } of tables.values()) {
+      const name = written(statement.schema, statement.name);
+      const declared = statement.columns.filter((item) => !added.has(foldIdentifier(item.name)));
       check(
         at,
-        `CREATE TABLE ${written(statement.schema, statement.name)}`,
+        `CREATE TABLE ${name}`,
         model.identity,
-        foreignKeyParents(statement).map((parent) => ({
-          kind: "table",
-          name: foldIdentifier(parent),
-        })),
+        parents({ ...statement, columns: declared }),
       );
+      for (const column of statement.columns) {
+        const addedAt = added.get(foldIdentifier(column.name));
+        if (addedAt !== undefined) {
+          check(
+            addedAt,
+            `ALTER TABLE ${name} ADD COLUMN ${column.name}`,
+            model.identity,
+            parents({ ...statement, columns: [column], tableConstraints: [] }),
+          );
+        }
+      }
     }
     for (const { at, model, statement } of views.values()) {
       check(
@@ -669,6 +973,12 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     at: number,
   ): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
     switch (statement._tag) {
+      case "AlterTableAddColumn": {
+        return Effect.sync(() => addColumn(statement, at));
+      }
+      case "AlterTableRename": {
+        return Effect.sync(() => renameTable(statement));
+      }
       case "CreateTable": {
         return Effect.sync(() => createTable(statement, at));
       }
@@ -753,6 +1063,11 @@ const toDatabaseSchemaOf = (
     yield* Effect.forEach(
       statements.filter((statement) => statement._tag === "CreateIndex"),
       codecs.createIndex.encode,
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      statements.filter((statement) => statement._tag === "AlterTableAddColumn"),
+      (statement) => codecs.columnDefinition.encode(statement.column),
       { discard: true },
     );
     yield* viewsFromDatabaseSchema(database, codecs.createView);

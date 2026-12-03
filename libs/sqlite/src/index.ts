@@ -150,6 +150,11 @@ export type {
   StatementOf,
 } from "./schema.ts";
 export type {
+  AlterTableAddColumn,
+  AlterTableRename,
+  AlterTableStatement,
+} from "./codecs/alter-table.ts";
+export type {
   DropIndex,
   DropStatement,
   DropTable,

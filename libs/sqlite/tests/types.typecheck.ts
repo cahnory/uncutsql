@@ -34,6 +34,7 @@ import {
   stringValue,
 } from "../src/index.ts";
 import type {
+  AlterTableStatement,
   CreateIndex,
   CreateTable,
   CreateTableAs,
@@ -529,6 +530,7 @@ type _DefaultStatement = Assert<
     | CreateIndex
     | CreateView
     | CreateTrigger
+    | AlterTableStatement
     | DropStatement
     | SessionStatement
   >
@@ -661,6 +663,7 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
+    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>>
     | DropStatement
     | SessionStatement
   >
@@ -730,7 +733,10 @@ const miniIndex: CreateIndex<MiniExpression> = {
 const sqliteIndex: CreateIndex = miniIndex;
 // @ts-expect-error The statements over the mini expression are not the SQLite ones.
 const sqliteStatements: SqliteSchemaStatements = sqliteSchemaStatements(mini);
-const miniStatements: SqliteSchemaStatements<MiniExpression> = sqliteSchemaStatements(mini);
+const miniStatements: SqliteSchemaStatements<
+  MiniExpression,
+  ColumnDefinition<MiniColumnConstraint>
+> = sqliteSchemaStatements(mini);
 void sqliteIndex;
 void sqliteStatements;
 void miniStatements;

@@ -39,11 +39,18 @@ their combined order):
 - **`DROP TABLE`**, **`DROP INDEX`**, **`DROP VIEW`** and **`DROP TRIGGER`**, one name each, with
   an optional schema and `IF EXISTS`. Dropping a table removes its indexes and triggers; dropping
   a view removes its triggers.
+- **`ALTER TABLE [schema.]t RENAME TO n`**. As in SQLite, other tables' foreign keys, indexes,
+  views and triggers follow the new name. It is refused while a view or trigger of the table's
+  schema, or a `temp` one, reads a table that does not exist at that point, including through
+  `x IN t` on the renamed table.
+- **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
+  cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
+  default.
 - **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
   have no effect on the schema.
 
 The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
-must be declared by an earlier statement; in a schema directory, which is read in sorted path
+or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path
 order, that is the same file or an earlier one. A `DROP` of a missing object is an error unless it
 says `IF EXISTS`, and so is a `DROP` of an object of another kind (`DROP TABLE` on a view).
 
@@ -56,7 +63,7 @@ and comparison operators, function calls (including aggregates with `FILTER` and
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-Other statements (`ALTER TABLE`, other `DROP` forms, `INSERT`, `SAVEPOINT`, `ROLLBACK`, other
+Other statements (other `ALTER TABLE` forms, other `DROP` forms, `INSERT`, `SAVEPOINT`, `ROLLBACK`, other
 pragmas, …)
 are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS
 SELECT` can be parsed but not used for migrations: tables need explicit columns.

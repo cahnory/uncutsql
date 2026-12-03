@@ -12,6 +12,9 @@ import {
 } from "@uncutsql/codec";
 import type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } from "@uncutsql/codec";
 
+import { alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTableStatement } from "./codecs/alter-table.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import { createIndexBodyRule } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import { createTableAsRule } from "./codecs/create-table-as/create-table-as-rule.ts";
@@ -49,13 +52,16 @@ import { unsupportedStatement } from "./unsupported-statement.ts";
 
 /**
  * Supported statements, in source order. `CreateTableBody` is the statement
- * read after `CREATE TABLE`, and `Self` the expression type of the other
- * statements. Extend this union with further statements.
+ * read after `CREATE TABLE`, `Self` the expression type of the other
+ * statements and `Column` the column definition of ALTER TABLE ADD COLUMN.
+ * Extend this union with further statements.
  */
 export type Statement<
   CreateTableBody = CreateTableStatement,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 > =
+  | AlterTableStatement<Column>
   | CreateTableBody
   | CreateIndex<Self>
   | CreateView<Self>
@@ -65,10 +71,16 @@ export type Statement<
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
- * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, and the
- * DROP statements.
+ * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
+ * TABLE over the column definition `Column`, and the DROP statements.
  */
-export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression> {
+export interface SqliteSchemaStatements<
+  Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+> {
+  readonly alterTable: Codec<AlterTableStatement<Column>, E, R>;
   readonly createIndexBody: Codec<CreateIndex<Self>>;
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
@@ -77,10 +89,16 @@ export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression
 }
 
 /**
- * The expression, queries and lexical record that
+ * The column definition, expression, queries and lexical record that
  * {@link sqliteSchemaStatements} reads. A grammar is one.
  */
-export interface SqliteStatementSources<Self extends ExpressionNode = Expression> {
+export interface SqliteStatementSources<
+  Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+> {
+  readonly columnDefinition: Codec<Column, E, R>;
   readonly expression: Codec<Self>;
   /** The names, table references and CREATE headers of the statements. */
   readonly lexical: SqliteLexical;
@@ -88,11 +106,18 @@ export interface SqliteStatementSources<Self extends ExpressionNode = Expression
 }
 
 /** Builds the SQLite statements over a grammar's expression, queries and lexical record. */
-export const sqliteSchemaStatements = <Self extends ExpressionNode>({
+export const sqliteSchemaStatements = <
+  Self extends ExpressionNode,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+>({
+  columnDefinition,
   expression,
   lexical,
   queries,
-}: SqliteStatementSources<Self>): SqliteSchemaStatements<Self> => ({
+}: SqliteStatementSources<Self, Column, E, R>): SqliteSchemaStatements<Self, Column, E, R> => ({
+  alterTable: alterTableRule({ columnDefinition, lexical }),
   createIndexBody: createIndexBodyRule(expression, lexical),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
@@ -155,7 +180,9 @@ export type SqliteStatementMembers<
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 > = {
+  readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
   readonly DROP: StatementMember<DropStatement>;
@@ -172,10 +199,11 @@ export interface SqliteStatementRules<
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 > {
   /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTable: Codec<CreateTableBody, E, R>;
-  readonly statements: SqliteSchemaStatements<Self>;
+  readonly statements: SqliteSchemaStatements<Self, Column, E, R>;
 }
 
 const temporary = ["TEMP", "TEMPORARY"];
@@ -224,6 +252,13 @@ export const sqliteStatements = ({
     tags: { DropIndex: true, DropTable: true, DropTrigger: true, DropView: true },
     withoutCreate: true,
   },
+
+  ALTER: {
+    codec: statements.alterTable,
+    modifiers: [],
+    tags: { AlterTableAddColumn: true, AlterTableRename: true },
+    withoutCreate: true,
+  },
 });
 
 /**
@@ -236,9 +271,10 @@ export const sqliteStatementMembers: <
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 >(
-  rules: SqliteStatementRules<CreateTableStatement<Definition, Self>, E, R, Self>,
-) => SqliteStatementMembers<CreateTableStatement<Definition, Self>, E, R, Self> =
+  rules: SqliteStatementRules<CreateTableStatement<Definition, Self>, E, R, Self, Column>,
+) => SqliteStatementMembers<CreateTableStatement<Definition, Self>, E, R, Self, Column> =
   sqliteStatements as never;
 
 /** One or more words. */

@@ -292,6 +292,7 @@ test("queryFamily reads aliases, CTE names, qualifiers, index hints and windows 
 
 test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record", () => {
   const reserving = sqliteSchemaStatements({
+    columnDefinition: grammar.columnDefinition,
     expression: grammar.expression,
     lexical: arrayLexical,
     queries: arrayQueries,
