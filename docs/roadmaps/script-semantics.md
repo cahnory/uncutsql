@@ -79,15 +79,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Record an inventory in `docs/script-semantics.md`: for each dialect and derived target, every statement form its migration lowering and encoding can emit (with the source file that emits it), and every statement form its schema language accepts today.
   - Done (SCR-01-1): [inventory](../script-semantics.md).
 - [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) that decides:
-  - the classes of statements: structural (changes the structure), data (`INSERT`, `UPDATE`, `DELETE`, `INSERT … SELECT`: checked against the structure at that point, structure unchanged), session and transaction (`BEGIN`, `COMMIT`, `SAVEPOINT`, `PRAGMA`, `SET`), and not supported yet;
-  - which of the data and session statements a schema file may contain, and the diagnostic for the others;
-  - the precondition of each structural statement form in the inventory, and the diagnostic when it fails (invariant 4);
-  - how each dialect handles the generated multi-statement patterns, in particular the SQLite rebuild and PostgreSQL enum and type changes;
-  - structural equality (invariant 5): whether column order, table order and other orderings take part, and whether a replayed chain can match the exact schema digest in the `uncutsql-chain` header or only `diffDatabases` equality;
-  - what the language services show inside a script: the structure as of a statement or the final structure, for completion, hover, go-to-definition and rename, and how an object defined by `CREATE` and later changed by `ALTER` or `RENAME` in the same script is navigated;
-  - what `verify` (SCR-09) does with a migration that contains a statement not supported yet;
-  - the implementation slices per dialect for SCR-03 to SCR-07.
-  - Done (SCR-01-1): [ADR 0036](../adr/0036-script-semantics.md). Its Decision 5 compares structures with `diffDatabases` after a per-dialect normal form, because raw models differ in written form (PostgreSQL column `REFERENCES` against the generated `ADD CONSTRAINT … FOREIGN KEY`). It amends invariant 5.
+  - statement classes (structural, data, session and transaction, not supported yet); which data and session statements a schema file may contain, with diagnostics; structural preconditions and diagnostics (invariant 4); per-dialect multi-statement patterns (SQLite rebuild, PostgreSQL enum and type changes); structural equality (invariant 5); language services inside a script; `verify` (SCR-09) on unsupported statements; implementation slices for SCR-03 to SCR-07.
+  - Done (SCR-01-1): [ADR 0036](../adr/0036-script-semantics.md); Decision 5 compares structures with `diffDatabases` after a per-dialect normal form, amending invariant 5.
 
 **Acceptance:** the ADR is accepted, it decides every item above, and the inventory lists every dialect and derived target.
 
