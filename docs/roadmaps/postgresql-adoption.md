@@ -295,10 +295,10 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the baseline builds the same dat
 Closed: corpus acceptance stays 1 of 15 (6.7%); the CLI adopts and then changes Hoppscotch's database, with a Supabase-style external schema ([milestone record](../postgresql-adoption.md#pga-14--end-to-end-adoption-milestone)).
 
 - [x] Choose an open-source application from the corpus with a realistic database. Run extract, adopt, a schema change, generate, apply and codegen on it.
-  - PGA-14-1: [ADR 0034](../adr/0034-postgresql-end-to-end-adoption.md) chooses Hoppscotch, whose whole CLI sequence passes on native PostgreSQL, and plans the demo (PGA-14-2) and the CLI guide (PGA-14-3) ([record](../postgresql-adoption.md#pga-14-1--end-to-end-adoption-adr)).
-  - PGA-14-2: the demo runs the whole sequence, then compact, on Hoppscotch through the CLI on native PostgreSQL ([record](../postgresql-adoption.md#pga-14-2--end-to-end-adoption-demo)).
+  - PGA-14-1: [ADR 0034](../adr/0034-postgresql-end-to-end-adoption.md) chooses Hoppscotch ([record](../postgresql-adoption.md#pga-14-1--end-to-end-adoption-adr)).
+  - PGA-14-2: the demo runs the whole sequence, then compact, on Hoppscotch on native PostgreSQL ([record](../postgresql-adoption.md#pga-14-2--end-to-end-adoption-demo)).
 - [x] Add it to the demo and document the workflow in the CLI guide, including Supabase-style external schemas.
-  - PGA-14-3: the demo (PGA-14-2) and a CLI guide walkthrough cover the workflow ([record](../postgresql-adoption.md#pga-14-3--closure)).
+  - PGA-14-3: a CLI guide walkthrough covers the workflow ([record](../postgresql-adoption.md#pga-14-3--closure)).
 
 **Acceptance:** the demo runs in CI against native PostgreSQL. The documentation covers each command without a SQLite-only note.
 
