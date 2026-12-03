@@ -4,7 +4,15 @@
 // `UNCUTSQL_POSTGRES=off` skips the file with its reason.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -491,6 +499,84 @@ test(
       } finally {
         rmSync(cwd, { recursive: true });
       }
+    });
+  },
+);
+
+// ADR 0031 Decision 12, slice PGA-11-8: extract an existing database through the CLI.
+test(
+  "CLI extract refuses omissions without the flag, and its files rebuild the database",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      await server.withDatabase(async (fresh) => {
+        const url = target.url(client.database!);
+        const cwd = project();
+        const ok = (args: string[]) => {
+          const result = run(cwd, args);
+          assert.equal(result.status, 0, result.stderr);
+          return result;
+        };
+        const schema = join(cwd, "schema");
+        const external = `CREATE SCHEMA auth;
+          CREATE TABLE auth.users (id integer PRIMARY KEY, email text)`;
+        try {
+          await client.query(`${external};
+            COMMENT ON SCHEMA public IS 'Application data.';
+            CREATE TABLE public.projects (id integer PRIMARY KEY, name text NOT NULL);
+            CREATE TABLE public.notes (
+              id integer PRIMARY KEY,
+              project_id integer NOT NULL REFERENCES public.projects (id),
+              author_id integer REFERENCES auth.users (id),
+              body text
+            );
+            CREATE INDEX notes_project_idx ON public.notes (project_id);
+            CREATE VIEW public.note_bodies AS SELECT id, body FROM public.notes;
+            CREATE POLICY notes_read ON public.notes FOR SELECT USING (true)`);
+
+          const omission = /^unmanaged policy public\.notes\.notes_read\b/m;
+          const refused = run(cwd, ["extract", url, "schema"]);
+          assert.equal(refused.status, 1, refused.stdout);
+          assert.equal(refused.stdout, "");
+          assert.match(refused.stderr, /Cannot extract 1 objects?:/);
+          assert.match(refused.stderr, omission);
+          assert.equal(existsSync(schema), false);
+
+          const extracted = ok(["extract", url, "schema", "--allow-omissions"]);
+          assert.match(extracted.stderr, /Omitted 1 objects?:/);
+          assert.match(extracted.stderr, omission);
+          assert.match(
+            extracted.stdout,
+            /^Extracted schema to schema\. This driver cannot adopt an existing database yet: generate migrations from this schema and apply them to a new database; applying them to this database is not supported\.$/m,
+          );
+          const files = readdirSync(schema, { encoding: "utf8", recursive: true })
+            .filter((file) => file.endsWith(".uncut.sql"))
+            .sort();
+          assert.deepEqual(files, [
+            "0-schemas.uncut.sql",
+            "3-externals.uncut.sql",
+            "6-tables/public/notes.uncut.sql",
+            "6-tables/public/projects.uncut.sql",
+            "7-views.uncut.sql",
+          ]);
+          const contents = () => files.map((file) => readFileSync(join(schema, file), "utf8"));
+          const written = contents();
+
+          for (const [index, file] of files.entries()) {
+            const formatted = ok(["format", join("schema", file)]).stdout;
+            assert.equal(formatted.trimEnd(), written[index]!.trimEnd(), file);
+          }
+          assert.deepEqual(contents(), written);
+
+          ok(["generate", "schema"]);
+          // The new database holds only what the schema declares as external.
+          await fresh.query(external);
+          assert.equal(ok(["apply", target.url(fresh.database!)]).stdout, "Applied 000001.sql.\n");
+        } finally {
+          rmSync(cwd, { recursive: true });
+        }
+      });
     });
   },
 );

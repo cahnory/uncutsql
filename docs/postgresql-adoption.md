@@ -1492,3 +1492,33 @@ The acceptance holds: the three `pg_dump` entries that load are `omissions` with
 `umami` (`ddl`, not counted) fails because its migration history renames a column, which keeps the old `NOT NULL` constraint name (`event_data_event_data_type_not_null`). The model holds no such names ([PGA-11-4](#pga-11-4--definitions-and-parts)), so the replayed database gets the default one, and extract reports nothing. Keeping or reporting the name needs a decision.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-8 — Closure
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`), on a database with a commented `public` schema, two tables, an index, a view, a foreign key to `auth.users` in an unmanaged schema and a policy:
+
+- `extract` without `--allow-omissions` exits with status 1, prints `Cannot extract …` with `unmanaged policy public.notes.notes_read`, and writes nothing.
+- With the flag it writes `0-schemas`, `3-externals`, `6-tables/public/notes`, `6-tables/public/projects` and `7-views`, prints the omission on stderr and the success message for a driver without `adopt`.
+- `format` returns each file's text.
+- `generate` from the files, then `apply` to a new database holding only the external `auth` objects, succeeds.
+
+No defect was found. The corpus report is up to date (`pnpm corpus:postgresql --check`).
+
+## PGA-11 — Extract (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). Extract on the [corpus](postgresql-corpus-report.md): ddl 6 round-trip and 2 extract with complete omissions; pg_dump 0 round-trip and 3 extract with complete omissions.
+
+Acceptance: the `pg_dump` entries that load produce complete omissions and none fails ([PGA-11-7](#pga-11-7--corpus-extract-stage)); no `pg_dump` entry uses only supported forms. Six `ddl` entries round-trip. One exception: `umami` (`ddl`) extracts without omissions for its renamed `NOT NULL` constraint and fails the replay comparison. Through the CLI, extracted files rebuild a new database ([PGA-11-8](#pga-11-8--closure)).
+
+Open items:
+
+- An extracted schema cannot be applied to its source database: `adopt` is PGA-12.
+- `compact`: PGA-13.
+- Row-level security, policies and rules are `unmanaged` omissions: PGA-15 decides.
+- Physical attributes (`fillfactor`, column statistics and storage, replica identity, tablespace, clustering) are reported and left out: no milestone.
+- H3: `pg_get_*def` reads the latest catalog, and the self-check does not catch an expression changed concurrently ([PGA-11-6](#pga-11-6--extract-operation)): no milestone.
+- User-named `NOT NULL` constraints get the default name, unreported (`umami`): needs a decision, no milestone.
+- Literals deparsed as `::bpchar` are refused ([PGA-11-4](#pga-11-4--definitions-and-parts)): no milestone.
+- `pagila` and `supabase-postgres` are not checked: the server lacks their extensions.
+
+Slice records: [PGA-11-1](#pga-11-1--extract-adr), [PGA-11-2](#pga-11-2--extract-contract-and-cli), [PGA-11-3](#pga-11-3--collecting-introspection), [PGA-11-4](#pga-11-4--definitions-and-parts), [PGA-11-5](#pga-11-5--external-references), [PGA-11-6](#pga-11-6--extract-operation), [PGA-11-7](#pga-11-7--corpus-extract-stage), [PGA-11-8](#pga-11-8--closure).
