@@ -31,7 +31,9 @@ export interface DeclaredKey {
  * The terms of the keys that can cover a foreign key: a `HASH` index covers none, since the
  * server adds its own supporting index next to it (ADR 0021 Decision 2, probe I15).
  */
-const coveringTerms = (indexes: readonly DatabaseIndex[]): readonly (readonly SchemaValue[])[] =>
+export const coveringTerms = (
+  indexes: readonly DatabaseIndex[],
+): readonly (readonly SchemaValue[])[] =>
   indexes.filter((index) => indexTypeOf(index) === undefined).map((index) => index.terms);
 
 /** The generated key of a `FOREIGN KEY` of a `CREATE TABLE`, a candidate until survival. */
@@ -48,6 +50,8 @@ export interface GeneratedKey {
 export interface LiveKey {
   readonly columns: readonly string[];
   readonly foreignKey: string;
+  /** Whether the key is also one of the model's indexes (`model/key-alterations.ts`). */
+  readonly modeled?: boolean;
   readonly name: string;
 }
 
@@ -93,7 +97,7 @@ export const covers = (
  * The candidates the server keeps, in order: none covered by one of `keys`, by a candidate with
  * more columns, or by a later candidate with the same columns.
  */
-const surviving = <T extends { readonly columns: readonly string[] }>(
+export const surviving = <T extends { readonly columns: readonly string[] }>(
   candidates: readonly T[],
   keys: readonly (readonly SchemaValue[])[],
   usable: UsableKeyPart,
@@ -128,7 +132,7 @@ const derivedBase = (parts: readonly KeyPart[], spelling: (column: string) => st
  * Reports a declared index name that is `PRIMARY` or already used; `true` when usable. `subject`
  * names the declaration in messages.
  */
-const checkName = (
+export const checkIndexName = (
   name: string,
   used: ReadonlySet<string>,
   label: string,
@@ -193,14 +197,14 @@ export const tableIndexes = (
       // A refused declared name stays live, as `supportIndexes` keeps it, so the form check
       // does not report it again.
       if (key.name !== undefined) {
-        checkName(key.name, taken, label, report, `Foreign key ${key.foreignKey}`);
+        checkIndexName(key.name, taken, label, report, `Foreign key ${key.foreignKey}`);
       }
       const name = key.name ?? freeName(spelling(key.columns[0]!), taken);
       taken.add(foldKey(name));
       live.push({ columns: key.columns, foreignKey: key.foreignKey, name });
       continue;
     }
-    if (key.name !== undefined && !checkName(key.name, taken, label, report)) {
+    if (key.name !== undefined && !checkIndexName(key.name, taken, label, report)) {
       continue;
     }
     const name = key.name ?? freeName(derivedBase(key.parts, spelling), taken);
@@ -224,16 +228,20 @@ export const withIndex = (
   usable: UsableKeyPart,
 ): { readonly live: readonly LiveKey[]; readonly table: DatabaseTable } => {
   const label = `table ${relationLabel(table.identity)}`;
-  const existing = table.indexes ?? [];
   const index = indexModel(statement.name, statement.unique, statement.keyParts, statement.using);
   const remaining = live.filter(
     (key) => !coveringTerms([index]).some((terms) => covers(terms, key.columns, usable)),
   );
+  // A covered generated key that the model holds as an index goes too.
+  const gone = new Set(
+    live.filter((key) => key.modeled && !remaining.includes(key)).map((key) => foldKey(key.name)),
+  );
+  const existing = (table.indexes ?? []).filter((item) => !gone.has(item.key));
   const used = new Set([
     ...existing.map((item) => item.key),
     ...remaining.map((key) => foldKey(key.name)),
   ]);
-  if (!checkName(statement.name, used, label, report)) {
+  if (!checkIndexName(statement.name, used, label, report)) {
     return { live, table };
   }
   const columns = new Set(table.columns.map((column) => column.key));
@@ -360,13 +368,14 @@ export const checkFormDependence = (
   const id = (key: { readonly columns: readonly string[]; readonly name: string }) =>
     JSON.stringify([foldKey(key.name), key.columns]);
   const expectedIds = new Set(expected.map(id));
-  const liveIds = new Set(live.map(id));
+  const held = live.filter((key) => !key.modeled);
+  const liveIds = new Set(held.map(id));
   if (expectedIds.size === liveIds.size && [...liveIds].every((item) => expectedIds.has(item))) {
     return;
   }
   const label = `table ${relationLabel(table.identity)}`;
   const remedy = "declare the covering index inside CREATE TABLE or name the foreign key";
-  const differing = live.filter((key) => !expectedIds.has(id(key)));
+  const differing = held.filter((key) => !expectedIds.has(id(key)));
   for (const key of differing) {
     const model = expected.find(
       (item) => JSON.stringify(item.columns) === JSON.stringify(key.columns),

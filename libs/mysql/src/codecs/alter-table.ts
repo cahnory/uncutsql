@@ -4,21 +4,29 @@ import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
+  anyOf,
   encodeTableName,
   finish,
   member,
   memberUnion,
   need,
   nonEmpty,
+  peek,
   reader,
   take,
 } from "./create-table/clauses.ts";
 import type { Reader, TableName } from "./create-table/clauses.ts";
 import type {
   CharacterSetOption,
+  CheckElement,
   CollateOption,
   ColumnDefinition,
   DefaultAttribute,
+  ForeignKeyElement,
+  IndexElement,
+  PrimaryKeyElement,
+  TableElement,
+  UniqueElement,
 } from "./create-table/types.ts";
 import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
@@ -67,14 +75,46 @@ interface DefaultCharset {
   readonly collation?: string;
 }
 
+/** `ADD [CONSTRAINT [symbol]] PRIMARY KEY (…)`. */
+type AddedPrimaryKey = { readonly _tag: "AddPrimaryKey" } & Omit<PrimaryKeyElement, "_tag">;
+
+/** `ADD` followed by an index, `CHECK` or `FOREIGN KEY` table element. */
+type AddedElement =
+  | { readonly _tag: "AddIndex"; readonly element: IndexElement | UniqueElement }
+  | { readonly _tag: "AddCheck"; readonly element: CheckElement }
+  | { readonly _tag: "AddForeignKey"; readonly element: ForeignKeyElement };
+
+/** `DROP {INDEX | KEY} name`, `DROP FOREIGN KEY name` and `DROP CHECK name`. */
+interface DroppedKey {
+  readonly _tag: "DropCheck" | "DropForeignKey" | "DropIndex";
+  readonly name: string;
+}
+
+/** `DROP PRIMARY KEY`. */
+interface DroppedPrimaryKey {
+  readonly _tag: "DropPrimaryKey";
+}
+
+/** `RENAME {INDEX | KEY} name TO target`. */
+interface RenamedIndex {
+  readonly _tag: "RenameIndex";
+  readonly name: string;
+  readonly target: string;
+}
+
 /** One action of `ALTER TABLE`. */
 export type AlterTableAction =
+  | AddedElement
+  | AddedPrimaryKey
   | AlteredDefault
   | ChangedColumn
   | DefaultCharset
   | DroppedColumn
+  | DroppedKey
+  | DroppedPrimaryKey
   | PlacedColumn
-  | RenamedColumn;
+  | RenamedColumn
+  | RenamedIndex;
 
 /** `ALTER TABLE [db.]name action [, …]`. */
 export interface AlterTable {
@@ -92,6 +132,7 @@ export interface AlterTableRules {
   readonly defaultAttribute: Codec<DefaultAttribute>;
   readonly names: MysqlNames;
   readonly syntax: MysqlSyntax;
+  readonly tableElement: Codec<TableElement>;
 }
 
 /** Builds one `ALTER TABLE` action. An action it does not read fails uncommitted. */
@@ -102,6 +143,7 @@ export const alterTableActionRule = ({
   defaultAttribute,
   names,
   syntax,
+  tableElement,
 }: AlterTableRules): Codec<AlterTableAction> => {
   const { keyword, openParen, phrase, rejectAt } = syntax;
   const words = {
@@ -277,17 +319,125 @@ export const alterTableActionRule = ({
       }),
   });
 
+  const addWord = keyword("ADD");
+  const elementStarts = [
+    "CHECK",
+    "CONSTRAINT",
+    "FOREIGN",
+    "FULLTEXT",
+    "INDEX",
+    "KEY",
+    "PRIMARY",
+    "SPATIAL",
+    "UNIQUE",
+  ].map((word) => keyword(word));
+  // One codec for the four `ADD` forms: the element it reads gives the tag.
+  const addElement = make<AddedElement | AddedPrimaryKey>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        if ((yield* take(state, addWord)) === undefined) {
+          return yield* Effect.fail(parseError(cursor, "ADD"));
+        }
+        let starts = false;
+        for (const word of elementStarts) {
+          starts ||= yield* peek(state, word);
+        }
+        if (!starts) {
+          return yield* Effect.fail(parseError(cursor, "a key or constraint after ADD"));
+        }
+        const element = yield* need(state, tableElement);
+        switch (element._tag) {
+          case "PrimaryKey": {
+            const { _tag: _, ...rest } = element;
+            return finish(state, { _tag: "AddPrimaryKey" as const, ...rest });
+          }
+          case "Index":
+          case "Unique":
+            return finish(state, { _tag: "AddIndex" as const, element });
+          case "Check":
+            return finish(state, { _tag: "AddCheck" as const, element });
+          case "ForeignKey":
+            return finish(state, { _tag: "AddForeignKey" as const, element });
+          default:
+            return yield* Effect.fail(parseError(cursor, "a key or constraint after ADD", true));
+        }
+      }),
+    encode: (value) => {
+      let element: TableElement;
+      if (value._tag === "AddPrimaryKey") {
+        const { _tag: _, ...rest } = value;
+        element = { _tag: "PrimaryKey", ...rest };
+      } else {
+        element = value.element;
+      }
+      return Effect.map(tableElement.encode(element), (text) => `ADD ${text}`);
+    },
+  });
+
+  const dropKey = (
+    tag: DroppedKey["_tag"],
+    verb: string,
+    leading: Codec<void> = phrase(verb),
+  ): Codec<DroppedKey> =>
+    member<DroppedKey>(
+      verb,
+      leading,
+      (state) =>
+        Effect.gen(function* () {
+          yield* refuseUnread(syntax, state, [[phrase("IF EXISTS"), `${verb} IF EXISTS`]]);
+          return { _tag: tag, name: yield* need(state, names.identifier) };
+        }),
+      (value) => Effect.map(name(value.name), (text) => `${verb} ${text}`),
+    );
+
+  const dropPrimaryKey = member<DroppedPrimaryKey>(
+    "DROP PRIMARY KEY",
+    phrase("DROP PRIMARY KEY"),
+    () => Effect.succeed({ _tag: "DropPrimaryKey" as const }),
+    () => Effect.succeed("DROP PRIMARY KEY"),
+  );
+
+  const renameIndex = member<RenamedIndex>(
+    "RENAME INDEX",
+    anyOf(phrase("RENAME INDEX"), phrase("RENAME KEY")),
+    (state) =>
+      Effect.gen(function* () {
+        const old = yield* need(state, names.identifier);
+        yield* need(state, words.to);
+        const target = yield* need(state, names.identifier);
+        return { _tag: "RenameIndex" as const, name: old, target };
+      }),
+    (value) =>
+      Effect.gen(function* () {
+        return `RENAME INDEX ${yield* name(value.name)} TO ${yield* name(value.target)}`;
+      }),
+  );
+
   return located(
     "AlterTableAction",
     memberUnion<AlterTableAction>(
       {
+        AddCheck: addElement,
         AddColumn: definition("AddColumn", "ADD"),
+        AddForeignKey: addElement,
+        AddIndex: addElement,
+        AddPrimaryKey: addElement,
         ChangeColumn: change,
         DefaultCharset: defaultCharset,
+        DropCheck: dropKey("DropCheck", "DROP CHECK"),
         DropColumn: drop,
         DropDefault: alterColumn,
+        DropForeignKey: dropKey("DropForeignKey", "DROP FOREIGN KEY"),
+        DropIndex: dropKey(
+          "DropIndex",
+          "DROP INDEX",
+          anyOf(phrase("DROP INDEX"), phrase("DROP KEY")),
+        ),
+        DropPrimaryKey: dropPrimaryKey,
         ModifyColumn: definition("ModifyColumn", "MODIFY"),
         RenameColumn: rename,
+        RenameIndex: renameIndex,
         SetDefault: alterColumn,
       } as unknown as Readonly<Record<string, Codec<never>>>,
       "ALTER TABLE action",

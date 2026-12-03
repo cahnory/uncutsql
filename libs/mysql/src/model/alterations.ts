@@ -10,13 +10,20 @@ import type {
 } from "@uncutsql/core";
 
 import type { AlterTableAction, ColumnPosition } from "../codecs/alter-table.ts";
-import type { ColumnAttribute, ColumnDefinition } from "../codecs/create-table/types.ts";
+import type {
+  ColumnAttribute,
+  ColumnDefinition,
+  ForeignKeyElement,
+  KeyPart,
+} from "../codecs/create-table/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
 import type { CharsetPair } from "./charsets.ts";
 import {
+  checkModel,
   columnAttributeModel,
   expressionColumns,
+  foreignKeyModel,
   indexModel,
   keyPartColumns,
   primaryKeyModel,
@@ -29,15 +36,23 @@ import {
   relationIdentity,
   relationLabel,
 } from "./identity.ts";
-import { covers } from "./indexes.ts";
+import { checkIndexName, coveringTerms, covers } from "./indexes.ts";
 import type { LiveKey } from "./indexes.ts";
+import {
+  addGeneratedKeys,
+  adoptKeys,
+  checkNeededKeys,
+  checkReference,
+  dropKeys,
+  nameConstraints,
+} from "./key-alterations.ts";
 import { foldKey } from "./names.ts";
 import type { ModelRules } from "./profile.ts";
 import { checkAutoIncrement, columnModel } from "./tables.ts";
 import type { Report } from "./tables.ts";
 
 /*
- * The column actions of `ALTER TABLE` on the model (ADR 0036 Decision 3, H6), as MySQL 8.4 applies
+ * `ALTER TABLE` on the model; keys and constraints are in `key-alterations.ts`. The column actions (ADR 0036 Decision 3, H6), as MySQL 8.4 applies
  * one statement: every target names a column as it was before the statement, and each column is
  * targeted once. Renamed and redefined columns keep their place; then added columns and columns
  * with `FIRST` or `AFTER` are placed in statement order, `AFTER` naming a column as it is after the
@@ -50,7 +65,7 @@ import type { Report } from "./tables.ts";
 /** The columns a statement renames, by their previous key. */
 export type ColumnRenames = ReadonlyMap<string, string>;
 
-export interface AlteredColumns {
+export interface AlteredTable {
   /** The generated keys of foreign keys the server holds after the statement. */
   readonly live: readonly LiveKey[];
   readonly renames: ColumnRenames;
@@ -78,15 +93,33 @@ export const describeAction = (action: AlterTableAction): string => {
       return `ALTER COLUMN ${action.column} DROP DEFAULT`;
     case "DefaultCharset":
       return "DEFAULT CHARACTER SET";
+    case "AddPrimaryKey":
+      return "ADD PRIMARY KEY";
+    case "AddIndex": {
+      const name = action.element.name;
+      return `ADD ${action.element._tag === "Unique" ? "UNIQUE KEY" : "INDEX"}${name === undefined ? "" : ` ${name}`}`;
+    }
+    case "AddCheck":
+    case "AddForeignKey": {
+      const name = action.element.constraint;
+      return `ADD ${name === undefined ? "" : `CONSTRAINT ${name} `}${action._tag === "AddCheck" ? "CHECK" : "FOREIGN KEY"}`;
+    }
+    case "DropPrimaryKey":
+      return "DROP PRIMARY KEY";
+    case "DropIndex":
+      return `DROP INDEX ${action.name}`;
+    case "DropForeignKey":
+      return `DROP FOREIGN KEY ${action.name}`;
+    case "DropCheck":
+      return `DROP CHECK ${action.name}`;
+    case "RenameIndex":
+      return `RENAME INDEX ${action.name} TO ${action.target}`;
   }
 };
 
 /** The name of the existing column an action targets. */
 const targetOf = (action: AlterTableAction): string | undefined => {
   switch (action._tag) {
-    case "AddColumn":
-    case "DefaultCharset":
-      return undefined;
     case "ModifyColumn":
       return action.column.name;
     case "ChangeColumn":
@@ -96,6 +129,8 @@ const targetOf = (action: AlterTableAction): string | undefined => {
     case "SetDefault":
     case "DropDefault":
       return action.column;
+    default:
+      return undefined;
   }
 };
 
@@ -164,18 +199,19 @@ export const renameReferencedColumns = (
 
 /**
  * The table after the actions of one statement, or `undefined` after reporting why the statement
- * cannot apply. `tables` are all the declared tables, this one included, for the foreign keys that
- * reference it; `live` its generated keys.
+ * cannot apply. `declared` are all the declared tables, this one included, for the foreign keys
+ * that reference it; `held` its generated keys. Drops and index renames apply first
+ * (`model/key-alterations.ts`), then the columns, then what the statement adds.
  */
-export const alterColumns = (
-  table: DatabaseTable,
-  live: readonly LiveKey[],
+export const alterTableModel = (
+  original: DatabaseTable,
+  held: readonly LiveKey[],
   actions: readonly AlterTableAction[],
-  tables: readonly DatabaseTable[],
+  declared: readonly DatabaseTable[],
   report: Report,
   rules: ModelRules,
-): AlteredColumns | undefined => {
-  const label = relationLabel(table.identity);
+): AlteredTable | undefined => {
+  const label = relationLabel(original.identity);
   let refused = false;
   const fail = (what: string, code: string, message: string, column?: string) => {
     refused = true;
@@ -183,6 +219,11 @@ export const alterColumns = (
   };
   const refuse = (action: AlterTableAction, code: string, message: string, column?: string) =>
     fail(describeAction(action), code, message, column);
+
+  const pruned = dropKeys(original, held, actions, refuse, rules);
+  const { live, table } = pruned;
+  const self = tableKey(original.identity);
+  const tables = declared.map((item) => (tableKey(item.identity) === self ? table : item));
 
   // The default charset, which new definitions without their own pair inherit.
   const charsets = actions.flatMap((action) => (action._tag === "DefaultCharset" ? [action] : []));
@@ -515,7 +556,7 @@ export const alterColumns = (
   }
 
   // New expressions read columns of the table as it is after the statement.
-  const final = new Set(entries.map((entry) => entry.column.key));
+  const final = new Map(entries.map((entry) => [entry.column.key, entry.column.name]));
   for (const action of actions) {
     const attributes: readonly ColumnAttribute[] = defines(action)
       ? action.column.attributes
@@ -549,38 +590,153 @@ export const alterColumns = (
       primaryKey = { ...previousPrimary, properties: { parts } };
     }
   }
-  let remaining = live.map((key) => ({ ...key, columns: key.columns.map(renamed) }));
-  const cover = (terms: readonly SchemaValue[]) => {
-    remaining = remaining.filter((key) => !covers(terms, key.columns, rules.usableKeyPart));
-  };
-  for (const action of actions) {
-    if (!defines(action)) {
-      continue;
+  // Generated keys follow the columns; those the model holds follow their index.
+  let remaining: readonly LiveKey[] = live.flatMap((key) => {
+    if (!key.modeled) {
+      return [{ ...key, columns: key.columns.map(renamed) }];
     }
-    for (const attribute of action.column.attributes) {
-      const parts = [{ column: action.column.name }];
-      if (attribute._tag === "PrimaryKey") {
-        if (primaryKey !== undefined) {
-          refuse(action, "IncompatibleChange", `${label} already has a primary key`);
-          continue;
-        }
-        primaryKey = primaryKeyModel(parts);
-        cover(primaryKey.properties["parts"] as readonly SchemaValue[]);
-      } else if (attribute._tag === "Unique") {
-        cover(indexModel("", true, parts).terms);
-        // The server names it after the column, with `_2`, `_3`, … while the name is taken.
-        const taken = new Set([
-          "primary",
-          ...indexes.map((index) => index.key),
-          ...remaining.map((key) => foldKey(key.name)),
-        ]);
-        let name = action.column.name;
-        for (let suffix = 2; taken.has(foldKey(name)); suffix++) {
-          name = `${action.column.name}_${suffix}`;
-        }
-        indexes.push(indexModel(name, true, parts));
+    const index = indexes.find((item) => item.key === foldKey(key.name));
+    return index === undefined ? [] : [{ ...key, columns: keyPartColumns(index.terms) }];
+  });
+  /** Removes the generated keys that a new key covers. */
+  const cover = (terms: readonly SchemaValue[]) => {
+    const covered = remaining.filter((key) => covers(terms, key.columns, rules.usableKeyPart));
+    remaining = remaining.filter((key) => !covered.includes(key));
+    for (const key of covered.filter((item) => item.modeled)) {
+      const at = indexes.findIndex((index) => index.key === foldKey(key.name));
+      if (at >= 0) {
+        indexes.splice(at, 1);
       }
     }
+  };
+  const addPrimaryKey = (action: AlterTableAction, parts: readonly KeyPart[]) => {
+    if (primaryKey !== undefined) {
+      refuse(action, "IncompatibleChange", `${label} already has a primary key`);
+      return;
+    }
+    primaryKey = primaryKeyModel(parts);
+    cover(primaryKey.properties["parts"] as readonly SchemaValue[]);
+  };
+  const takenNames = () =>
+    new Set([
+      "primary",
+      ...indexes.map((index) => index.key),
+      ...remaining.map((key) => foldKey(key.name)),
+    ]);
+  /** `base`, else the first of `base_2`, `base_3`, … that is free. */
+  const freeName = (base: string): string => {
+    const taken = takenNames();
+    let name = base;
+    for (let suffix = 2; taken.has(foldKey(name)); suffix++) {
+      name = `${base}_${suffix}`;
+    }
+    return name;
+  };
+  const read = (action: AlterTableAction, what: string, columns: Iterable<string>) => {
+    for (const column of columns) {
+      if (!final.has(column)) {
+        refuse(
+          action,
+          "UndeclaredColumn",
+          `${what} ${column}, which is not a column of ${label} after the statement`,
+          column,
+        );
+      }
+    }
+  };
+  const readParts = (action: AlterTableAction, parts: readonly KeyPart[]) => {
+    for (const part of parts) {
+      if ("column" in part) {
+        read(action, "a key part is on", [foldKey(part.column)]);
+      } else {
+        read(action, "an expression reads", expressionColumns(part.expression));
+      }
+    }
+  };
+  // The new constraints, in statement order.
+  const added: Constraint[] = [];
+  const newConstraints: Constraint[] = [];
+  const foreignKeys: { action: AlterTableAction; element: ForeignKeyElement }[] = [];
+  for (const action of actions) {
+    switch (action._tag) {
+      case "AddColumn":
+      case "ModifyColumn":
+      case "ChangeColumn":
+        added.push(
+          ...definitions.get(action)!.column.constraints.filter((item) => item.kind === "Check"),
+        );
+        for (const attribute of action.column.attributes) {
+          const parts = [{ column: action.column.name }];
+          if (attribute._tag === "PrimaryKey") {
+            addPrimaryKey(action, parts);
+          } else if (attribute._tag === "Unique") {
+            cover(indexModel("", true, parts).terms);
+            // The server names it after the column.
+            indexes.push(indexModel(freeName(action.column.name), true, parts));
+          }
+        }
+        break;
+      case "AddPrimaryKey":
+        readParts(action, action.keyParts);
+        addPrimaryKey(action, action.keyParts);
+        break;
+      case "AddIndex": {
+        const element = action.element;
+        readParts(action, element.keyParts);
+        const unique = element._tag === "Unique";
+        const index = indexModel("", unique, element.keyParts, element.using);
+        for (const terms of coveringTerms([index])) {
+          cover(terms);
+        }
+        const declaredName =
+          element.name ?? (element._tag === "Unique" ? element.constraint : undefined);
+        const first = element.keyParts[0]!;
+        const name =
+          declaredName ??
+          freeName(
+            "column" in first
+              ? (final.get(foldKey(first.column)) ?? first.column)
+              : "functional_index",
+          );
+        if (
+          checkIndexName(name, takenNames(), label, (code, message) =>
+            refuse(action, code, message),
+          )
+        ) {
+          indexes.push(indexModel(name, unique, element.keyParts, element.using));
+        }
+        break;
+      }
+      case "AddCheck": {
+        const item = checkModel(action.element);
+        read(action, "an expression reads", expressionColumns(item.properties["expression"]));
+        added.push(item);
+        newConstraints.push(item);
+        break;
+      }
+      case "AddForeignKey": {
+        const item = foreignKeyModel(action.element, table.identity.schema);
+        read(action, "the foreign key is on", columnsOf(item, "columns"));
+        added.push(item);
+        newConstraints.push(item);
+        foreignKeys.push({ action, element: action.element });
+        break;
+      }
+    }
+  }
+  if (foreignKeys.length && !refused) {
+    const next = addGeneratedKeys(
+      primaryKey?.properties["parts"] as readonly SchemaValue[] | undefined,
+      indexes,
+      remaining,
+      foreignKeys,
+      (column) => final.get(column) ?? column,
+      label,
+      refuse,
+      rules,
+    );
+    indexes.splice(0, indexes.length, ...next.indexes);
+    remaining = next.live;
   }
 
   // Primary-key columns are NOT NULL.
@@ -626,6 +782,11 @@ export const alterColumns = (
     }
   }
 
+  const previous = new Map(
+    pruned.names
+      .filter((item) => !pruned.removed.has(item.constraint) && !removed.has(item.constraint))
+      .map((item) => [item.constraint, item]),
+  );
   const constraints = table.constraints.flatMap((item) => {
     if (item.kind === "PrimaryKey" || removed.has(item)) {
       return [];
@@ -633,19 +794,28 @@ export const alterColumns = (
     if (item.kind !== "ForeignKey") {
       return [item];
     }
-    return [
-      {
-        ...item,
-        properties: { ...item.properties, columns: columnsOf(item, "columns").map(renamed) },
+    const next = {
+      ...item,
+      properties: {
+        ...item.properties,
+        columns: columnsOf(item, "columns").map(renamed),
+        ...(referencesTable(item, table)
+          ? { referencedColumns: columnsOf(item, "referencedColumns").map(renamed) }
+          : {}),
       },
-    ];
+    };
+    const named = previous.get(item);
+    if (named !== undefined) {
+      previous.set(next, named);
+    }
+    return [next];
   });
   checkAutoIncrement(
     columns.filter((column) => find(column, "AutoIncrement")).map((column) => column.name),
     "the table",
     primaryKey,
     indexes,
-    constraints,
+    [...constraints, ...newConstraints],
     (code, message, column) => fail("", code, message, column),
   );
   if (refused) {
@@ -655,9 +825,60 @@ export const alterColumns = (
   const result: DatabaseTable = {
     ...rest,
     columns,
-    constraints: [...(primaryKey === undefined ? [] : [primaryKey]), ...constraints],
+    constraints: [
+      ...(primaryKey === undefined ? [] : [primaryKey]),
+      ...constraints,
+      ...newConstraints,
+    ],
     ...(indexes.length ? { indexes } : {}),
     ...(charsets.length ? { options: charsetOptions(pair) } : {}),
   };
-  return { live: remaining, renames, table: renameReferencedColumns(result, table, renames) };
+  const droppedForeignKeys = pruned.names
+    .filter((item) => item.kind === "ForeignKey" && pruned.removed.has(item.constraint))
+    .map((item) => item.name);
+  const named = nameConstraints(result, previous, added, droppedForeignKeys);
+  const after = named.renamed
+    ? adoptKeys(result, named.table, remaining, rules.usableKeyPart)
+    : { live: remaining, table: named.table };
+
+  if (added.length) {
+    const seen = new Set<string>();
+    for (const name of named.names) {
+      if (seen.has(foldKey(name))) {
+        fail("", "DuplicateConstraintName", `constraint name ${name} is used twice in ${label}`);
+      }
+      seen.add(foldKey(name));
+    }
+  }
+  const droppedNames = new Set(droppedForeignKeys.map(foldKey));
+  for (const [index, { action, element }] of foreignKeys.entries()) {
+    const name = element.constraint;
+    if (name !== undefined && droppedNames.has(foldKey(name))) {
+      refuse(
+        action,
+        "DuplicateConstraintName",
+        `the server cannot add foreign key ${name} in the statement that drops it: add it in a later statement`,
+      );
+    }
+    const item = newConstraints.filter((entry) => entry.kind === "ForeignKey")[index]!;
+    checkReference(item, after.table, tables, (code, message, column) =>
+      refuse(action, code, message, column),
+    );
+  }
+  const keyDrop = actions.find(
+    (action) => action._tag === "DropIndex" || action._tag === "DropPrimaryKey",
+  );
+  if (keyDrop !== undefined) {
+    checkNeededKeys(
+      keyDrop,
+      { live: held, table: original },
+      after,
+      declared,
+      pruned.removed,
+      renamed,
+      refuse,
+      rules.usableKeyPart,
+    );
+  }
+  return refused ? undefined : { ...after, renames };
 };

@@ -108,9 +108,18 @@ const mysqlCorpus: RuleCorpus = {
       "ALTER COLUMN a SET DEFAULT 1",
       "ALTER COLUMN a DROP DEFAULT",
       "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
+      "ADD PRIMARY KEY (a)",
+      "ADD UNIQUE KEY u (a)",
+      "ADD CONSTRAINT c CHECK (a > 0)",
+      "ADD FOREIGN KEY (a) REFERENCES p (id)",
+      "DROP PRIMARY KEY",
+      "DROP INDEX i",
+      "DROP FOREIGN KEY f",
+      "DROP CHECK c",
+      "RENAME INDEX i TO j",
     ],
     rejected: [
-      "DROP INDEX i",
+      "DROP CONSTRAINT c",
       "ADD a INT",
       "RENAME COLUMN a b",
       "ALTER COLUMN a SET DEFAULT NOW()",
@@ -621,11 +630,7 @@ test("two grammar instances are independent, frozen and leave shared state untou
 modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
-const notReplayableYet: Readonly<Record<string, string>> = {
-  "tests/fixtures/schema/valid/checks.sql": "S6-4",
-  "tests/fixtures/schema/valid/foreign-keys.sql": "S6-4",
-  "tests/fixtures/schema/valid/qualified-names.sql": "S6-4",
-};
+const notReplayableYet: Readonly<Record<string, string>> = {};
 
 replayConformance(
   "MySQL",

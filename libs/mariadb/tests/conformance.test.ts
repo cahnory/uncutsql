@@ -117,7 +117,7 @@ const mariadbCorpus: RuleCorpus = {
       "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
     ],
     rejected: [
-      "DROP INDEX i",
+      "DROP CONSTRAINT c",
       "ADD a INT",
       "RENAME COLUMN a b",
       "ALTER COLUMN a SET DEFAULT NOW()",
@@ -607,6 +607,7 @@ modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
 const notReplayableYet: Readonly<Record<string, string>> = {
   "../mysql/tests/fixtures/schema/valid/foreign-keys.sql": "S6-5",
   "../mysql/tests/fixtures/schema/valid/qualified-names.sql": "S6-5",
+  "equivalence/key-actions": "S6-5",
   "tests/fixtures/schema/valid/checks.sql": "S6-5",
   "tests/fixtures/schema/valid/generated.sql": "S6-5",
   "tests/fixtures/schema/valid/name-scope.sql": "S6-5",

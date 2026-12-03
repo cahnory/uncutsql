@@ -34,7 +34,7 @@ import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts
 import { statementLocation } from "./documents.ts";
 import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { alterColumns, describeAction, renameReferencedColumns } from "./model/alterations.ts";
+import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
@@ -652,7 +652,7 @@ const toSchema = (
         return;
       }
       const table = relations.get(key)!;
-      const altered = alterColumns(
+      const altered = alterTableModel(
         table,
         generated.get(key) ?? [],
         statement.actions,

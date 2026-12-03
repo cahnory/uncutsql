@@ -54,7 +54,10 @@ test("every column action parses, formats and survives JSON", () => {
 
 test("the actions that are not read are named", () => {
   for (const [source, subject] of [
-    ["ALTER TABLE t ADD INDEX i (a)", /^ALTER TABLE … ADD INDEX at 1:15 is not supported yet/],
+    [
+      "ALTER TABLE t DROP CONSTRAINT c",
+      /^ALTER TABLE … DROP CONSTRAINT at 1:15 is not supported yet/,
+    ],
     ["ALTER TABLE t DROP COLUMN a, ENGINE = InnoDB", /^ALTER TABLE … ENGINE at 1:30/],
     ["ALTER TABLE t RENAME TO u", /^ALTER TABLE … RENAME TO/],
     ["ALTER TABLE t ADD COLUMN (a INT)", /^ADD COLUMN \(…\)/],

@@ -1265,3 +1265,58 @@ native("a replayed column script is the live structure (S6-3)", async () => {
     });
   assert.deepEqual(await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${replayed}`), await catalog(script));
 });
+
+// ADR 0036 S6-4: the key and constraint actions of ALTER TABLE as static replay applies them.
+
+native("what MySQL refuses of a key or constraint action (S6-4)", async () => {
+  const refusals: readonly (readonly [string, number])[] = [
+    ["ALTER TABLE t DROP INDEX i", 1553],
+    ["ALTER TABLE p DROP INDEX pu, ADD KEY pv (u)", 1553],
+    ["ALTER TABLE p DROP INDEX pu, ADD UNIQUE KEY pv (u, id)", 1553],
+    ["ALTER TABLE t ADD FOREIGN KEY (b) REFERENCES p (k)", 6125],
+    ["ALTER TABLE t DROP FOREIGN KEY f, ADD CONSTRAINT f FOREIGN KEY (a) REFERENCES p (u)", 1826],
+    ["ALTER TABLE t ADD CONSTRAINT i FOREIGN KEY (b) REFERENCES p (id)", 1061],
+    ["ALTER TABLE t DROP INDEX i, RENAME INDEX i TO j", 1176],
+  ];
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE p (id INT PRIMARY KEY, u INT, k INT, UNIQUE KEY pu (u))");
+    await client.query(
+      "CREATE TABLE t (a INT, b INT, KEY i (a), CONSTRAINT f FOREIGN KEY (a) REFERENCES p (u))",
+    );
+    for (const [statement, errno] of refusals) {
+      await assert.rejects(client.query(statement), { errno }, statement);
+    }
+  });
+});
+
+native("a replayed key and constraint script is the live structure (S6-4)", async () => {
+  const script = `
+    CREATE TABLE p (id INT NOT NULL, u INT, k INT);
+    ALTER TABLE p ADD PRIMARY KEY (id), ADD UNIQUE KEY pu (u);
+    CREATE TABLE t (a INT, b INT, c INT, d INT NOT NULL, CHECK (a > 0), CHECK (b > 0),
+      FOREIGN KEY (a) REFERENCES p (id), FOREIGN KEY (b) REFERENCES p (id),
+      CONSTRAINT f FOREIGN KEY (c) REFERENCES p (u));
+    ALTER TABLE t DROP CHECK t_chk_1, DROP FOREIGN KEY t_ibfk_1;
+    ALTER TABLE t ADD CHECK (c > 0), ADD FOREIGN KEY ix (d) REFERENCES p (u);
+    ALTER TABLE t ADD COLUMN e INT, ADD FOREIGN KEY (e) REFERENCES p (id), ADD UNIQUE (e),
+      ADD KEY ef ((e + 1)), ADD CHECK (e > a);
+    ALTER TABLE t DROP FOREIGN KEY f;
+    ALTER TABLE t ADD KEY cd (c, d);
+    ALTER TABLE t ADD CONSTRAINT g FOREIGN KEY (c) REFERENCES p (id);
+    ALTER TABLE t DROP FOREIGN KEY g;
+    ALTER TABLE t RENAME INDEX b TO z, DROP INDEX a;
+    ALTER TABLE t ADD KEY b2 (b), ADD PRIMARY KEY (d), ADD CONSTRAINT __uncutsql_guard_1 CHECK (c IS NULL);
+    ALTER TABLE t DROP COLUMN c, DROP PRIMARY KEY;
+    ALTER TABLE t DROP FOREIGN KEY t_ibfk_4, ADD FOREIGN KEY (e) REFERENCES p (id)`;
+  const replayed = Effect.runSync(
+    Effect.flatMap(fromDatabaseSchema(modelOf(script)), (statements) =>
+      document(schema, trivia).encode(statements),
+    ),
+  );
+  const catalog = (sql: string) =>
+    server.withDatabase(async (client) => {
+      await client.query(sql);
+      return catalogSnapshot(client, []);
+    });
+  assert.deepEqual(await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${replayed}`), await catalog(script));
+});

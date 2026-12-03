@@ -157,10 +157,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-06 — MySQL and MariaDB
 
-- [ ] Parse, encode and format every statement form of the MySQL inventory in `libs/mysql`, including `CHANGE`, `MODIFY`, `RENAME TABLE` and `RENAME INDEX`, and apply them in `toDatabaseSchema`.
+- [x] Parse, encode and format every statement form of the MySQL inventory in `libs/mysql`, including `CHANGE`, `MODIFY`, `RENAME TABLE` and `RENAME INDEX`, and apply them in `toDatabaseSchema`.
   - SCR-06-1: source-order replay with statement locations, `ALTER DATABASE` and `DROP DATABASE`, for MariaDB too ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1)).
   - SCR-06-2: `DROP TABLE`, `RENAME TABLE` and `DROP VIEW` replay; H2 and the drop part of H6 confirmed on MySQL ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-tables-and-views-adr-0036-s6-2)).
   - SCR-06-3: `ALTER TABLE` column actions replay; H6 for columns confirmed on MySQL, with keys following a reused column name ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-columns-adr-0036-s6-3)).
+  - SCR-06-4: key and constraint actions and drop guards replay; H9 confirmed with a MySQL normal form, and the MySQL list is empty ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-keys-and-constraints-adr-0036-s6-4)).
 - [ ] Cover the forms MariaDB emits differently, in `libs/mariadb`, without MySQL branching on it.
 - [ ] Accept them in schema files as the ADR decides; document them in both README.md files.
 

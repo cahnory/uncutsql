@@ -282,6 +282,7 @@ export const assembleMysqlGrammar = (
     defaultAttribute: columnAttributes.Default as Codec<DefaultAttribute>,
     names,
     syntax,
+    tableElement,
   });
   const alterTable = alterTableRule({ action: alterTableAction, names, syntax });
   const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });

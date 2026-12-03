@@ -42,25 +42,24 @@ const encodeAction = (
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     switch (action._tag) {
-      case "DropForeignKey":
-        return `DROP FOREIGN KEY ${yield* name(action.name)}`;
       case "DropCheck":
         return rules.dropCheck === "dropConstraint"
           ? `DROP CONSTRAINT ${yield* name(action.name)}`
-          : `DROP CHECK ${yield* name(action.name)}`;
+          : yield* grammar.alterTableAction.encode({ _tag: "DropCheck", name: action.name });
+      // Every other action is written as schema files read it.
+      case "DropForeignKey":
       case "DropIndex":
-        return `DROP INDEX ${yield* name(action.name)}`;
+        return yield* grammar.alterTableAction.encode({ _tag: action._tag, name: action.name });
       case "DropPrimaryKey":
-        return "DROP PRIMARY KEY";
       case "RenameIndex":
-        return `RENAME INDEX ${yield* name(action.name)} TO ${yield* name(action.target)}`;
-      // The column actions and the default charset are those schema files read.
       case "DropColumn":
       case "AddColumn":
       case "ModifyColumn":
       case "ChangeColumn":
       case "DropDefault":
       case "DefaultCharset":
+      case "AddPrimaryKey":
+      case "AddIndex":
         return yield* grammar.alterTableAction.encode(action);
       case "RenameColumn":
         return yield* grammar.alterTableAction.encode({ ...action, _tag: "RenameColumn" });
@@ -69,16 +68,12 @@ const encodeAction = (
           return yield* fail(`SetDefault on column ${action.column} needs a DEFAULT attribute`);
         }
         return yield* grammar.alterTableAction.encode({ ...action, value: action.value });
-      case "AddPrimaryKey":
-        return `ADD ${yield* grammar.tableElement.encode({ _tag: "PrimaryKey", keyParts: action.keyParts })}`;
-      case "AddIndex":
-        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
       case "AddCheck":
       case "AddForeignKey":
         if (action.element.constraint === undefined) {
           return yield* fail(`${action._tag} needs a constraint name`);
         }
-        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
+        return yield* grammar.alterTableAction.encode(action);
     }
   });
 

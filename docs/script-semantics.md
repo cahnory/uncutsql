@@ -186,8 +186,9 @@ No data or session statement is emitted.
 | `DROP TABLE a[, b …]`, `DROP VIEW a[, b …]` (no `IF EXISTS`, `CASCADE` or `RESTRICT`)        | `codecs/table-changes.ts` (S6-2)                       |
 | `RENAME TABLE a TO b[, c TO d …]`                                                            | `codecs/table-changes.ts` (S6-2)                       |
 | `ALTER TABLE t <column actions and DEFAULT CHARACTER SET>[, …]` (`COLUMN` required)          | `codecs/alter-table.ts` (S6-3)                         |
+| `ALTER TABLE t <key and constraint actions of the emitted list>[, …]` (no `DROP CONSTRAINT`) | `codecs/alter-table.ts` (S6-4)                         |
 
-Emitted but not accepted yet: the `ALTER TABLE` actions on keys, indexes and constraints, drop guards included.
+Every emitted form is accepted.
 
 ## MariaDB (derived from MySQL)
 

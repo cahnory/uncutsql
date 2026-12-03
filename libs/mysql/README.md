@@ -40,7 +40,19 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   - `ALTER COLUMN column SET DEFAULT` (a literal or an `(expression)`) or `DROP DEFAULT`;
   - `DEFAULT CHARACTER SET = … [COLLATE = …]`.
 
-  The word `COLUMN` is required. A statement applies whole or not at all, as MySQL applies it:
+  and these key and constraint actions:
+  - `ADD PRIMARY KEY`, `ADD UNIQUE`, `ADD INDEX | KEY name`, `ADD [CONSTRAINT name] CHECK` and
+    `ADD [CONSTRAINT name] FOREIGN KEY`;
+  - `DROP PRIMARY KEY`, `DROP INDEX | KEY name`, `DROP FOREIGN KEY name`, `DROP CHECK name` and
+    `RENAME INDEX | KEY old TO new`.
+
+  Drops name what the table holds before the statement. Unnamed constraints have the names MySQL
+  gives them (`<table>_chk_<n>`, `<table>_ibfk_<n>`), and the index MySQL creates for a foreign key
+  stays when the key is dropped. Refused: a second primary key; a foreign key whose parent table,
+  columns or primary or unique key is missing; dropping an index or key that a foreign key needs
+  when no other serves it; dropping a foreign key and adding its name again in one statement.
+
+  The word `COLUMN` is required for column actions. A statement applies whole or not at all, as MySQL applies it:
   actions name columns as they are before the statement, each column once, and `AFTER` names a
   column as it is after it. Dropped columns leave their indexes (an index left empty goes) and
   take the `CHECK`s that read only them. Renames carry into indexes and foreign keys; views keep
@@ -80,7 +92,7 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 trailing spaces of `enum` and `set` members are deleted.
 
 **Not supported yet** (rejected with a message naming the form): other `ALTER TABLE` actions
-(indexes, keys, constraints, table renames and options), `ADD`, `DROP` and the like without
+(`DROP CONSTRAINT`, table renames and options), `ADD`, `DROP` and the like without
 `COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
 renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,

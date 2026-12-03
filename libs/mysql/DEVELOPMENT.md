@@ -463,7 +463,7 @@ server. The script header is the profile's and keeps MySQL's wording by default.
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
 document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
-`encodeMigration`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
+`encodeMigration`, `normalizeSchema`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
 `emptyDatabaseSchema`, so the CLI's default empty baseline applies.
 
 ## Static replay: databases (ADR 0036 S6-1)
@@ -545,6 +545,38 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
   action, so the server would put the key on the new column.
 - Native checks: `tests/native.test.ts` (S6-3). MariaDB is not probed (S6-5).
 
+## Static replay: keys and constraints (ADR 0036 S6-4)
+
+- `ADD PRIMARY KEY`, `ADD <index element>`, `ADD [CONSTRAINT n] CHECK | FOREIGN KEY`,
+  `DROP PRIMARY KEY | INDEX | FOREIGN KEY | CHECK` and `RENAME INDEX` apply through
+  `model/key-alterations.ts`, with the same statement rules as the column actions: drops and index
+  renames name what the table holds before the statement, and new keys read the columns after it.
+- Codes: `UndeclaredConstraint`, `UndeclaredIndex`, `DuplicateIndex`, `ReservedIndexName`,
+  `DuplicateConstraintName`, `IncompatibleChange` (a second primary key, a column count),
+  `UndeclaredTable`, `UndeclaredColumn`, `MissingReferencedKey` and `DependentObject`.
+- **Server behavior, probed on MySQL 8.4.13.1 and replayed:**
+  - an unnamed `CHECK` or foreign key added by `ALTER TABLE` takes the number after the highest
+    `<table>_chk_<n>` or `<table>_ibfk_<n>` of the table; foreign keys the statement drops still
+    count, dropped checks do not. The model writes a name only when its position no longer derives
+    it, which also applies to checks that column actions move;
+  - an index InnoDB generated for a foreign key stays after `DROP FOREIGN KEY` and is still
+    replaced by a later covering key; `RENAME INDEX` makes it ordinary. The model holds such a key
+    as an index (`LiveKey.modeled`);
+  - an index a foreign key needs is dropped only if another serves it (1553); a referenced key only
+    if another primary or unique key is on exactly the referenced columns;
+  - a foreign key name cannot be dropped and added in one statement (1826); a `CHECK` name can.
+- Drop guards replay as ordinary checks (ADR 0036 Decision 4.4); H6 confirmed for them.
+- **H9, normal form** (`model/normal-form.ts`): column checks become table constraints; every
+  `CHECK` and foreign key gets its written or derived name; `supportIndexes` join the indexes and
+  foreign keys lose their `index` name; constraints are sorted. Confirmed: the list of fixtures not
+  replayable yet is empty. Referential actions are not folded.
+- Not checked, though the server refuses it: foreign-key column types, and `ADD PRIMARY KEY` on a
+  nullable foreign-key column (1832). The model shares one name space between `CHECK`s and foreign
+  keys, as for `CREATE TABLE`; the server does not.
+- For S6-5: MariaDB inherits these actions, with MySQL's derived names and numbering in replay and
+  with `DROP CHECK` accepted; it has no normal form.
+- Native checks: `tests/native.test.ts` (S6-4).
+
 ## Migration script format
 
 An empty plan is `""`. Otherwise the script is:
@@ -579,6 +611,8 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-4: `AlterTableAction` and `MysqlGrammar.alterTableAction` gain the key and constraint
+  actions; the dialect record gains `normalizeSchema`.
 - SCR-06-3: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `ALTER TABLE`
   (`alterTable`, `alterTableAction`). Changed message: an `ALTER TABLE` the grammar does not read
   names its action instead of `The ALTER TABLE statement`.
@@ -637,5 +671,5 @@ Any other value, a malformed URL, a failed download or a server that cannot star
 `tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
 Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
-keys, checks and the normal form wait for S6-4. MariaDB runs these pairs too.
+the MySQL list is empty. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.
