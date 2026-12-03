@@ -1,0 +1,258 @@
+# SQL script semantics roadmap
+
+## Goal and scope
+
+UncutSQL understands any SQL script it reads as a sequence of statements that change a structure. The structural schema of a script is what its statements produce, applied in order. A schema file, one migration file, and a chain of migrations are all scripts in the same language. For example, `CREATE TABLE a (id int); ALTER TABLE a ADD COLUMN b text;` has the same structural schema as `CREATE TABLE a (id int, b text);`.
+
+The end goal is to understand every statement of each dialect. This roadmap covers the first part, ordered by what unblocks the most:
+
+1. **Every statement the migration generators emit**, in every dialect (SQLite, D1, libSQL, PostgreSQL, MySQL, MariaDB, DuckDB). This includes `ALTER`, `DROP` and `RENAME` statements, the SQLite table rebuild (`CREATE` a temporary table, `INSERT … SELECT`, `DROP`, `ALTER TABLE … RENAME TO`), data statements and transaction statements.
+2. **Schema files** may contain the same statements. Code generation, `generate`, `verify` and the language services all use the final structure.
+3. **Chain verification:** `uncutsql verify` computes the structure of the migration chain from its SQL and checks it against the headers and the lock.
+4. **`rebase`:** moves a branch's unmerged migrations on top of another chain by replaying their SQL, with rebase decisions when a statement no longer applies.
+
+Today, the SQLite, MySQL and DuckDB schema languages accept only `CREATE` statements. PostgreSQL also accepts some `ALTER TABLE` and `ALTER SEQUENCE` forms (`libs/postgresql/src/codecs/alter-table.ts`, `alter-sequence.ts`). Each migration starts with `-- uncutsql-chain v1 <parent sha256> <schema digest>` (`libs/cli/src/generate.ts`), may hold `-- uncutsql-decisions: <json>` and a commented down section (`libs/cli/src/workflow.ts`). `apply` checks the parent hashes (`libs/cli/src/apply.ts`).
+
+Terms used in this roadmap:
+
+- **Static replay:** computing the structural schema of a script from its SQL text, through the dialect's `parse` and `toDatabaseSchema`, without a database.
+- **Native replay:** running migrations on a real database and reading its schema back, as `adopt` and `compact` do today ([ADR 0032](../adr/0032-postgresql-adopt.md), [ADR 0033](../adr/0033-postgresql-compact.md), `ReplayOptions` in `libs/core/src/executor.ts`). This roadmap does not change native replay. Tests use it as an oracle for static replay.
+
+## Architectural invariants
+
+1. One language. Schema files, migration files and concatenated chains go through the same `Dialect.parse` and `Dialect.toDatabaseSchema`. There is no migration-only parser, mode or flag.
+2. Structure comes from SQL statements only. Static replay never reads the lock snapshot, Git, or comments (`-- uncutsql-chain`, `-- uncutsql-decisions`, the down section) to compute a structure. Commands may still compare the result with the lock or a header.
+3. Statements apply in source order. Several documents apply in `Dialect.combineSchemas` order.
+4. A statement whose precondition fails (missing object, existing object, incompatible change) is an error located at that statement. It is never skipped or applied partly.
+5. Two structures are equal when `diffDatabases` reports no change between them, the comparison `generate` already uses, unless the SCR-01 ADR decides a stricter one.
+6. Every generated migration can be replayed statically. For every conformance fixture, the static replay of the generated up file gives the fixture's model, and the up file followed by the teardown file gives the baseline.
+7. The [dialects roadmap invariants](dialects.md#architectural-invariants) apply, in particular: core never interprets SQL text, a base dialect never branches on its derivatives, shared components are extracted only when two dialects need them, and parsing and encoding stay symmetrical for every new statement.
+8. Left open on purpose: how decisions and object identity (renames) are tracked across migrations, whether by reading the SQL or by metadata. No task decides it, adds metadata for it, or infers renames across migrations. Rebase decisions are resolved by the user, with no suggestions.
+9. Existing behavior does not change unless a milestone says so: the lock format, the `uncutsql-chain v1` header, `apply`, `adopt`, `compact` and native replay.
+10. User-facing documentation describes statements that are not understood yet as "not supported yet", never as excluded.
+
+## Milestones
+
+| ID     | Depends on                     | Deliverable                      | Status  |
+| ------ | ------------------------------ | -------------------------------- | ------- |
+| SCR-01 | —                              | Script semantics ADR             | Pending |
+| SCR-02 | SCR-01                         | Static replay conformance checks | Pending |
+| SCR-03 | SCR-02                         | SQLite                           | Pending |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | Pending |
+| SCR-05 | SCR-02                         | PostgreSQL                       | Pending |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending |
+| SCR-07 | SCR-02                         | DuckDB                           | Pending |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
+
+```mermaid
+flowchart TD
+    S1[SCR-01 Semantics ADR] --> S2[SCR-02 Conformance checks]
+    S2 --> S3[SCR-03 SQLite]
+    S3 --> S4[SCR-04 D1 and libSQL]
+    S2 --> S5[SCR-05 PostgreSQL]
+    S2 --> S6[SCR-06 MySQL and MariaDB]
+    S2 --> S7[SCR-07 DuckDB]
+    S3 --> S8[SCR-08 Language services]
+    S5 --> S8
+    S4 --> S9[SCR-09 Chain verification]
+    S5 --> S9
+    S6 --> S9
+    S7 --> S9
+    S1 --> S10[SCR-10 Rebase ADR]
+    S9 --> S11[SCR-11 rebase command]
+    S10 --> S11
+    S8 --> S12[SCR-12 Release]
+    S11 --> S12
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+```
+
+Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
+
+### SCR-01 — Script semantics ADR
+
+- [ ] Record an inventory in `docs/script-semantics.md`: for each dialect and derived target, every statement form its migration lowering and encoding can emit (with the source file that emits it), and every statement form its schema language accepts today.
+- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) that decides:
+  - the classes of statements: structural (changes the structure), data (`INSERT`, `UPDATE`, `DELETE`, `INSERT … SELECT`: checked against the structure at that point, structure unchanged), session and transaction (`BEGIN`, `COMMIT`, `SAVEPOINT`, `PRAGMA`, `SET`), and not supported yet;
+  - which of the data and session statements a schema file may contain, and the diagnostic for the others;
+  - the precondition of each structural statement form in the inventory, and the diagnostic when it fails (invariant 4);
+  - how each dialect handles the generated multi-statement patterns, in particular the SQLite rebuild and PostgreSQL enum and type changes;
+  - structural equality (invariant 5): whether column order, table order and other orderings take part, and whether a replayed chain can match the exact schema digest in the `uncutsql-chain` header or only `diffDatabases` equality;
+  - what the language services show inside a script: the structure as of a statement or the final structure, for completion, hover, go-to-definition and rename, and how an object defined by `CREATE` and later changed by `ALTER` or `RENAME` in the same script is navigated;
+  - what `verify` (SCR-09) does with a migration that contains a statement not supported yet;
+  - the implementation slices per dialect for SCR-03 to SCR-07.
+
+**Acceptance:** the ADR is accepted, it decides every item above, and the inventory lists every dialect and derived target.
+
+**Depends on:** —
+
+**Design:** Decided: the rule in Goal and scope and invariants 1 to 10. Undecided: every item listed in this milestone. Out of this ADR: cross-migration decision and identity tracking (invariant 8).
+
+### SCR-02 — Static replay conformance checks
+
+- [ ] Add a static replay check to `libs/conformance` next to `migrationFiles` (`libs/conformance/src/migration.ts`): for each schema fixture, `toDatabaseSchema(parse(up file))` equals the fixture's model, and `toDatabaseSchema(parse(up file + teardown file))` equals the baseline, with the equality decided by SCR-01.
+- [ ] Add equivalence fixtures in the format the ADR decides: pairs of scripts that must give equal structures (for example `CREATE TABLE` + `ALTER TABLE … ADD COLUMN` against one `CREATE TABLE`).
+- [ ] Wire the check into each dialect's conformance test with an explicit list of fixtures not replayable yet. Each dialect milestone empties its own list.
+
+**Acceptance:** `pnpm check` passes. Every dialect's conformance test runs the check, and the lists of fixtures not replayable yet are explicit in the test files.
+
+**Depends on:** SCR-01
+
+**Design:** SCR-01 ADR.
+
+### SCR-03 — SQLite
+
+- [ ] Parse, encode and format every statement form of the SQLite inventory, symmetrically (dialects invariant 6), in `libs/sqlite`.
+- [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including the rebuild pattern of `libs/sqlite/src/rebuild.ts`.
+- [ ] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
+- [ ] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
+
+**Acceptance:** `pnpm check` passes. The SQLite list of fixtures not replayable yet is empty, and the equivalence fixtures pass. On every conformance fixture, static replay equals the model the SQLite driver reads back after native replay.
+
+**Depends on:** SCR-02
+
+**Design:** SCR-01 ADR and its SQLite slice.
+
+### SCR-04 — D1 and libSQL
+
+- [ ] Cover the statement forms that the D1 and libSQL lowering profiles emit differently from SQLite (for example `INSERT` instead of `INSERT OR ROLLBACK` in the rebuild copy), in `libs/d1` and `libs/libsql`, without SQLite branching on them.
+- [ ] Document accepted statements in their README.md.
+
+**Acceptance:** `pnpm check` passes, and the D1 and libSQL lists of fixtures not replayable yet are empty.
+
+**Depends on:** SCR-03
+
+**Design:** SCR-01 ADR; [dialects roadmap](dialects.md#dia-12--cloudflare-d1-provider-target) for how these targets derive from SQLite.
+
+### SCR-05 — PostgreSQL
+
+- [ ] Parse, encode and format every statement form of the PostgreSQL inventory in `libs/postgresql`, extending the existing `ALTER TABLE` and `ALTER SEQUENCE` codecs.
+- [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including types, enums, sequences, functions and comments.
+- [ ] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
+- [ ] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
+
+**Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
+
+**Depends on:** SCR-02
+
+**Design:** SCR-01 ADR and its PostgreSQL slice; [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md) for external objects.
+
+### SCR-06 — MySQL and MariaDB
+
+- [ ] Parse, encode and format every statement form of the MySQL inventory in `libs/mysql`, including `CHANGE`, `MODIFY`, `RENAME TABLE` and `RENAME INDEX`, and apply them in `toDatabaseSchema`.
+- [ ] Cover the forms MariaDB emits differently, in `libs/mariadb`, without MySQL branching on it.
+- [ ] Accept them in schema files as the ADR decides; document them in both README.md files.
+
+**Acceptance:** `pnpm check` passes, and the MySQL and MariaDB lists of fixtures not replayable yet are empty.
+
+**Depends on:** SCR-02
+
+**Design:** SCR-01 ADR and its MySQL slice; [ADR 0010](../adr/0010-mysql-migrations-and-driver.md), [ADR 0012](../adr/0012-mariadb-target.md).
+
+### SCR-07 — DuckDB
+
+- [ ] Parse, encode and format every statement form of the DuckDB inventory in `libs/duckdb`, including its rebuild through a temporary table, and apply them in `toDatabaseSchema`.
+- [ ] Accept them in schema files as the ADR decides; document them in `libs/duckdb/README.md`.
+
+**Acceptance:** `pnpm check` passes, and the DuckDB list of fixtures not replayable yet is empty.
+
+**Depends on:** SCR-02
+
+**Design:** SCR-01 ADR and its DuckDB slice; [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md).
+
+### SCR-08 — Language services
+
+- [ ] Report the diagnostics of failed preconditions at their statement in the SQLite and PostgreSQL language services.
+- [ ] Apply the ADR's decisions on what completion, hover, go-to-definition and rename see inside a script, including objects changed by `ALTER` or `RENAME`.
+- [ ] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
+
+**Acceptance:** `pnpm check` and `pnpm --filter uncutsql-vscode check:editor` pass. A schema file that adds a column with `ALTER TABLE` offers that column at the completion sites of [ADR 0025](../adr/0025-language-service-completion.md), as the ADR decides.
+
+**Depends on:** SCR-03, SCR-05
+
+**Design:** SCR-01 ADR; [ADR 0006](../adr/0006-language-service-dialect-selection.md), [ADR 0018](../adr/0018-language-service-rename.md), [ADR 0025](../adr/0025-language-service-completion.md).
+
+### SCR-09 — Chain verification
+
+- [ ] `uncutsql verify` statically replays the chain, from the root or from a compacted baseline, and checks each migration against its header schema digest, or against `diffDatabases` equality if the ADR decides that exact digests cannot match.
+- [ ] It checks that the replayed tip equals the lock's `database`.
+- [ ] It handles migrations with statements not supported yet as the ADR decides.
+- [ ] Document the check in `libs/cli/README.md`.
+
+**Acceptance:** `pnpm check` passes. CLI tests cover a valid chain, a migration whose SQL was edited so that its structure no longer matches its header, a lock whose snapshot differs from the chain, and a compacted baseline, for SQLite and PostgreSQL.
+
+**Depends on:** SCR-04, SCR-05, SCR-06, SCR-07
+
+**Design:** SCR-01 ADR.
+
+### SCR-10 — Rebase ADR
+
+- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) for `uncutsql rebase`. Decided, to be recorded:
+  - the branch's own migrations are those after the longest common prefix of migration hashes between the branch's chain and the target chain;
+  - the base structure is the static replay of the target chain, and each branch migration's SQL is replayed on it statement by statement;
+  - when every statement applies, the migration keeps its SQL: it is renumbered after the target's tip, its header gets the new parent hash and schema digest, and the lock is rewritten;
+  - when a statement fails, rebase records a rebase decision: `retarget` (with a target object), `skip`, `regenerate` (rebuild this step with the existing migration decisions flow) or `pending` (the default: rebase stops, `--interactive` prompts, CI fails). Rebase makes no suggestions (invariant 8);
+  - after the last migration, the replayed structure must equal the structure of the branch's schema sources; a difference stops rebase and lists the differences;
+  - rebase is only for migrations that have not reached a shared database. A database that applied the old branch migrations must be rolled back or reset; this is documented, not detected.
+- [ ] Decide, in the same ADR:
+  - how rebase obtains the target chain (for example a Git ref's tip read with `git show`, a directory path, or the working tree after a conflicted merge). Rebase never reads past versions of the lock from Git history;
+  - the command name, arguments and output;
+  - where rebase decisions are written, and whether the existing decision file format is extended;
+  - what happens to a rebased migration's `-- uncutsql-decisions` comment;
+  - what rebase does when the final check fails: stop only, or offer an extra migration;
+  - the implementation slices for SCR-11.
+
+**Acceptance:** the ADR is accepted and decides every item above.
+
+**Depends on:** SCR-01
+
+**Design:** this milestone's decided list; SCR-01 ADR.
+
+### SCR-11 — `rebase` command
+
+- [ ] Implement `uncutsql rebase` in `libs/cli` as the SCR-10 ADR decides, with rebase decisions in the decision flow (`libs/cli/src/decision-file.ts`, `libs/cli/src/commands/decision-flags.ts`) and the interactive prompt.
+- [ ] Document the command, rebase decisions and the shared-database limit in `libs/cli/README.md`.
+
+**Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: two branches that both generated `000005` (rebased cleanly); a branch statement on a column renamed on the target, resolved by `retarget`, by `skip` and by `regenerate`, and left `pending` (rebase stops with a nonzero exit); and a final check that fails.
+
+**Depends on:** SCR-09, SCR-10
+
+**Design:** SCR-10 ADR.
+
+### SCR-12 — Release
+
+- [ ] Add changesets for every changed package: the dialects (statements accepted in schema files), `@uncutsql/cli` (`verify` chain check, `rebase`), the language services and the VS Code extension where they changed.
+- [ ] Check that every README lists the newly accepted statements and describes the others as not supported yet.
+
+**Acceptance:** `pnpm check` passes and the branch is ready for a pull request. Running Prepare release stays with the maintainer ([releasing](../releasing.md)).
+
+**Depends on:** SCR-08, SCR-11
+
+**Design:** [releasing](../releasing.md).
+
+## Planning rules
+
+- SCR-01 is the entry milestone. It is one task (inventory and ADR together); plan nothing else until the ADR is accepted.
+- SCR-03 to SCR-07 follow the slices of the SCR-01 ADR. They are independent of each other except SCR-04 after SCR-03; the preferred order is SQLite, D1 and libSQL, PostgreSQL, MySQL and MariaDB, DuckDB.
+- SCR-10 may be planned as soon as SCR-01 is accepted. SCR-11 waits for SCR-09 and SCR-10.
+- A shared helper (for example in `libs/core`) is planned only when two dialect milestones have implemented the same structural operation, and it never interprets SQL text.
+
+## Out of scope
+
+- Cross-migration tracking of decisions or object identity, and retarget suggestions in rebase (invariant 8). A later roadmap decides them.
+- Statements that no migration generator emits, beyond what the SCR-01 ADR includes. Understanding every statement of each dialect is the end goal for later roadmaps.
+- Native replay, `adopt` and `compact`, apart from using native replay as a test oracle.
+- A new chain header version, a Git merge driver, multiple heads in the migration history, and generating migrations only on the main branch.
+- Parser performance.
+
+## References
+
+- [Dialects roadmap](dialects.md) and its invariants.
+- [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md): migration files and decisions.
+- [ADR 0032](../adr/0032-postgresql-adopt.md) and [ADR 0033](../adr/0033-postgresql-compact.md): native replay.
+- `libs/cli/src/generate.ts`, `libs/cli/src/lock.ts`, `libs/cli/src/apply.ts`, `libs/cli/src/workflow.ts`: chain header, lock, parent checks, decisions comment.
+- `libs/conformance/src/migration.ts`: generated migration fixtures.
