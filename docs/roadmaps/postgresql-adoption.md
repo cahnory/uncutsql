@@ -273,12 +273,12 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); CLI-extracted files rebuild a ne
 
 ### PGA-12 — `adopt`
 
-Closed: corpus acceptance stays 1 of 15 (6.7%); through the CLI, a database created outside UncutSQL is adopted and then migrated ([PGA-12-6](../postgresql-adoption.md#pga-12-6--closure)); see the [milestone record](../postgresql-adoption.md#pga-12--adopt-milestone).
+Closed: corpus acceptance stays 1 of 15 (6.7%); a database created outside UncutSQL is adopted, then migrated, through the CLI ([PGA-12-6](../postgresql-adoption.md#pga-12-6--closure), [milestone record](../postgresql-adoption.md#pga-12--adopt-milestone)).
 
 - [x] Mark migrations 1 to N as applied to an existing PostgreSQL database by replaying them in memory and comparing the result with live introspection, as SQLite does.
-  - Done per [ADR 0032](../adr/0032-postgresql-adopt.md) ([PGA-12-5](../postgresql-adoption.md#pga-12-5--adopt), [PGA-12-6](../postgresql-adoption.md#pga-12-6--closure)): the replay runs in a rolled-back transaction on a temporary or supplied database rather than in memory.
+  - Done per [ADR 0032](../adr/0032-postgresql-adopt.md) ([PGA-12-5](../postgresql-adoption.md#pga-12-5--adopt)): replay runs in a rolled-back transaction on a temporary or supplied database, not in memory.
 - [x] Explain differences in terms of objects, not raw catalog rows.
-  - Done ([PGA-12-3](../postgresql-adoption.md#pga-12-3--object-level-differences)): `adopt`, and `apply` and `down` drift, list missing, unexpected or changed objects.
+  - Done ([PGA-12-3](../postgresql-adoption.md#pga-12-3--object-level-differences)): `adopt`, `apply` and `down` drift list missing, unexpected or changed objects.
 
 **Acceptance:** native tests adopt a database created outside UncutSQL, then apply a new migration to it.
 
