@@ -62,9 +62,26 @@ entry.
   `CREATE [TEMP] TRIGGER` ends at the `;` after its body: `BEGIN` and `CASE` open a block, `END`
   closes it. It needs no SQL engine, so the dialect imports no driver.
 
+## Static replay (ADR 0036, S4-1)
+
+- [x] D1's scripts replay through SQLite's `parse` and `toDatabaseSchema`, each statement with its
+      own effect. The closure, plain `INSERT`, `main` scratch tables and the missing envelope need
+      nothing specific to D1; `notReplayableYet` is empty.
+- [x] **H4 confirmed for the closure order** on `node:sqlite`, foreign keys on, one transaction per
+      script: after the drops (children first), each rename of a replacement (parents first)
+      rewrites the other replacements' `REFERENCES` to the final name. No SQLite normal form is
+      needed (H9).
+- [ ] Open, in lowering rather than replay: a closure rebuild of a table whose `CHECK` qualifies a
+      column with the table's name (`CHECK (t.id > 0)`) fails natively with `no such column`: the
+      replacement keeps the old qualifier. Static replay accepts the script.
+
 ## Testing
 
-`pnpm --filter @uncutsql/d1 check:test`, no database needed:
+`pnpm --filter @uncutsql/d1 check:test`, no database server needed:
+
+- `tests/replay.test.ts`: closure rebuilds (chain, self-reference with `AUTOINCREMENT`, table
+  rename) and drop guards. Static replay equals the target model and the structure of the
+  declarations `node:sqlite` stores after running the same files.
 
 - `tests/conformance.test.ts`: `captureIsolation` takes SQLite's default scripts over SQLite's
   migration corpus (each `@uncutsql/sqlite/conformance` fixture created, dropped behind a drop

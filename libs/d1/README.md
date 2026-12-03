@@ -13,6 +13,14 @@ Everything [@uncutsql/sqlite accepts](../sqlite/README.md#what-you-can-write-in-
 parser, the formatter, the schema model, the editor support and the code generation facts are
 SQLite's.
 
+That is `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`; `DROP` of those four;
+`ALTER TABLE … RENAME TO` and `ADD [COLUMN]`; and `INSERT [OR ROLLBACK] INTO … SELECT`,
+`UPDATE … SET`, `SELECT`, `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys`, which
+change nothing in the schema. [SQLite's rules](../sqlite/README.md#what-you-can-write-in-a-schema)
+apply. They include every statement `uncutsql generate` writes for D1: a migration's script, read
+after the schema it starts from, gives the schema it targets. Other statements are not supported
+yet.
+
 ## How migrations are generated
 
 Migrations are planned as in [@uncutsql/sqlite](../sqlite/README.md#how-migrations-are-generated),

@@ -84,7 +84,7 @@ D1 runs SQLite's lowering with `d1LoweringProfile` (`libs/d1/src/lowering.ts:31-
 | `scratchSchema: "main"`        | The guard and drop-guard tables are created and dropped in `main`.                                                                                                                                                                                                                                                             |
 | `referencedRebuild: "closure"` | Every table that references a rebuilt table is rebuilt with it, its replacement referencing the parent's replacement (`migration.ts:345-352`). The script writes all replacements and copies parents first, then the drops children first, then the renames parents first (`migration.ts:904-911`). Foreign keys stay enabled. |
 
-D1 accepts SQLite's schema language unchanged (`libs/d1/src/dialect.ts:10-21`).
+D1 accepts SQLite's schema language unchanged (`libs/d1/src/dialect.ts:10-21`). Every form above replays statically (S4-1, [record](../libs/d1/DEVELOPMENT.md#static-replay-adr-0036-s4-1)).
 
 ## libSQL (derived from SQLite)
 
