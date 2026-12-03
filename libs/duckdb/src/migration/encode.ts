@@ -3,14 +3,15 @@ import { Effect } from "effect";
 import type { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterTableAction } from "../codecs/alter-table.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
+import type { MigrationPlan, PlannedStatement } from "./plan.ts";
 
 /*
  * The script of ADR 0014 Decision 3: `-- WARNING:` lines, then one transaction with one statement
- * per line. `BEGIN`, `COMMIT` and the `DROP` statements are written by the grammar, the other
- * migration-only statements here from the grammar's name, string,
+ * per line. `BEGIN`, `COMMIT`, `ALTER TABLE` and the `DROP` statements are written by the grammar,
+ * the other migration-only statements here from the grammar's name, string,
  * type-name and expression codecs; they are not grammar rules. The script never writes SET,
  * RESET, PRAGMA, ATTACH, DETACH, USE, INSTALL, LOAD, COPY, EXPORT, IMPORT, CHECKPOINT or CALL,
  * nor block comments, `e'…'` strings or dollar quotes.
@@ -44,31 +45,13 @@ const copyName = (copy: string) => `"${copy.replaceAll('"', '""')}"`;
 /** `'…'` with `''`, written by the string codec of the expression grammar. */
 const literal = (value: string) => grammar.expression.encode({ _tag: "StringLiteral", value });
 
-/** The text after `ALTER TABLE s.t` of one action. */
-const encodeAction = (action: AlterAction): Effect.Effect<string, EncodeError> =>
-  Effect.gen(function* () {
-    switch (action._tag) {
-      case "AddColumn":
-        return `ADD COLUMN ${yield* grammar.columnDefinition.encode(action.column)}`;
-      case "AddPrimaryKey":
-        return `ADD PRIMARY KEY (${yield* names(action.columns)})`;
-      case "AddUnique":
-        return `ADD UNIQUE (${yield* names(action.columns)})`;
-      case "DropColumn":
-        return `DROP COLUMN ${yield* name(action.column)}`;
-      case "RenameColumn":
-        return `RENAME COLUMN ${yield* name(action.column)} TO ${yield* name(action.target)}`;
-      case "DropDefault":
-        return `ALTER COLUMN ${yield* name(action.column)} DROP DEFAULT`;
-      case "SetNotNull":
-        return `ALTER COLUMN ${yield* name(action.column)} SET NOT NULL`;
-      case "DropNotNull":
-        return `ALTER COLUMN ${yield* name(action.column)} DROP NOT NULL`;
-      case "SetDataType":
-        return `ALTER COLUMN ${yield* name(action.column)} SET DATA TYPE ${yield* grammar.typeName.encode(action.type)}`;
-      case "SetDefault":
-        return `ALTER COLUMN ${yield* name(action.column)} SET DEFAULT ${yield* grammar.expression.encode(action.value)}`;
-    }
+/** `ALTER TABLE schema.name action`, written by the grammar. */
+const alter = (identity: TableIdentity, action: AlterTableAction) =>
+  grammar.statement.encode({
+    _tag: "AlterTable",
+    action,
+    name: identity.name,
+    schema: identity.schema ?? defaultNamespace,
   });
 
 const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, EncodeError> =>
@@ -94,9 +77,9 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
       case "DropTable":
         return yield* drop("DropTable", statement.table);
       case "RenameTable":
-        return `ALTER TABLE ${yield* qualified(statement.table)} RENAME TO ${yield* name(statement.target)}`;
+        return yield* alter(statement.table, { _tag: "RenameTo", target: statement.target });
       case "AlterTable":
-        return `ALTER TABLE ${yield* qualified(statement.table)} ${yield* encodeAction(statement.action)}`;
+        return yield* alter(statement.table, statement.action);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...statement.definition, ifNotExists: false });
       case "CopyIn": {

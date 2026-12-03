@@ -17,7 +17,8 @@ It reads and writes this subset of a DuckDB schema:
 - enforced constraints: `NOT NULL`, `DEFAULT`, `CHECK`, `PRIMARY KEY`, `UNIQUE` and
   `FOREIGN KEY`;
 - **`CREATE INDEX`** and **`CREATE VIEW`**;
-- **`DROP SCHEMA`**, **`DROP TABLE`**, **`DROP VIEW`**, **`DROP INDEX`**, `BEGIN` and `COMMIT`.
+- **`ALTER TABLE`**, **`DROP SCHEMA`**, **`DROP TABLE`**, **`DROP VIEW`**, **`DROP INDEX`**,
+  `BEGIN` and `COMMIT`.
 
 **Not supported yet**, and rejected with a message naming the form when the package reads
 schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
@@ -66,6 +67,10 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
     integer constants.
 - **`DROP SCHEMA name`**, **`DROP TABLE [schema.]name`**, **`DROP VIEW [schema.]name`** and
   **`DROP INDEX [schema.]name`**, each with an optional `RESTRICT`.
+- **`ALTER TABLE [schema.]name`** with one action: `RENAME TO name`, `ADD COLUMN` with a column
+  definition, `ADD PRIMARY KEY (…)`, `ADD UNIQUE (…)`, `DROP COLUMN c`, `RENAME COLUMN c TO d`
+  or `ALTER COLUMN c` followed by `SET DEFAULT expr`, `DROP DEFAULT`, `SET NOT NULL`,
+  `DROP NOT NULL` or `SET DATA TYPE type`.
 - **`BEGIN`** and **`COMMIT`**, each with an optional `TRANSACTION` or `WORK`. They change
   nothing in the schema.
 
@@ -95,7 +100,10 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
   joins and query operands, column aliases after a table alias, samples, `OFFSET` without `LIMIT`,
   and `LIMIT ALL`, percentages or expressions;
 - on `DROP`: `IF EXISTS` and `CASCADE`; `BEGIN … READ ONLY` and `READ WRITE`;
-- every other statement, including `CREATE SEQUENCE`, `ALTER TABLE`, `INSERT`, `SELECT` and
+- on `ALTER TABLE`: `IF EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DROP COLUMN` with `IF EXISTS`,
+  `CASCADE` or `RESTRICT`, struct field actions (`ADD COLUMN s.f`), `TYPE` (write
+  `SET DATA TYPE`), `USING`, leaving out `COLUMN`, and every other action;
+- every other statement, including `CREATE SEQUENCE`, `ALTER VIEW`, `INSERT`, `SELECT` and
   `ROLLBACK`: the error ends with "is not supported yet".
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
@@ -117,6 +125,23 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
   `DROP SCHEMA` needs an empty schema, and `main` cannot be dropped. As in DuckDB, dropping what
   a view reads is not refused: the view stays, and a later view cannot read it while it is
   broken.
+- **Alterations.** `ALTER TABLE` needs a table, existing columns and free new names, and is
+  refused where DuckDB refuses it. Rows are not checked.
+  - A table with an index, or referenced by a foreign key of another table, takes only
+    `SET DEFAULT`, `DROP DEFAULT` and `ADD COLUMN` without `NOT NULL` or `UNIQUE`. After
+    `DROP INDEX` inside a transaction, adding a key, and dropping or retyping some columns, stay
+    refused until `COMMIT`.
+  - `ADD COLUMN` takes no `PRIMARY KEY`, `CHECK`, `REFERENCES` or generation.
+  - `DROP COLUMN` is refused for a column in a key or foreign key, before such a column, read by
+    a generated column or by a `CHECK` that reads other columns, and for the last stored column.
+    A `CHECK` that reads only the dropped column goes with it.
+  - `SET DATA TYPE` is refused for a generated column and for a column in a key, foreign key,
+    `CHECK` or generation, and when a struct keeps none of its fields. `RENAME COLUMN` is
+    refused for foreign-key columns, and otherwise renames the column in constraints and
+    generations.
+  - A generated column takes no `SET DEFAULT`, `DROP DEFAULT`, `SET NOT NULL` or key, and a
+    primary-key column no `DROP NOT NULL`.
+  - Views do not follow a rename. A view cannot be renamed with `ALTER TABLE`.
 - **Schemas.** The model always holds `main`, the schema of unqualified names. `CREATE SCHEMA`
   of `main`, `temp`, `system`, `pg_catalog` or `information_schema` is an error. A table must
   follow the `CREATE SCHEMA` of its schema.

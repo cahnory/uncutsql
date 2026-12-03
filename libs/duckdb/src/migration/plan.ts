@@ -2,12 +2,12 @@ import { Data } from "effect";
 
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterAction } from "../codecs/alter-table.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { CreateSchema } from "../codecs/create-schema.ts";
-import type { ColumnDefinition, CreateTable } from "../codecs/create-table/types.ts";
+import type { CreateTable } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { TypeName } from "../codecs/type-name.ts";
 
 /*
  * The physical migration plan of ADR 0014 Decision 1. It is never serialized and leaves the
@@ -59,18 +59,8 @@ export type PlannedStatement =
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
   | { readonly _tag: "CreateView"; readonly definition: CreateView };
 
-/** One `ALTER TABLE` action: DuckDB accepts one per statement. */
-export type AlterAction =
-  /** `DEFAULT` and `NOT NULL` only. */
-  | { readonly _tag: "AddColumn"; readonly column: ColumnDefinition }
-  | {
-      readonly _tag: "DropColumn" | "DropDefault" | "DropNotNull" | "SetNotNull";
-      readonly column: string;
-    }
-  | { readonly _tag: "RenameColumn"; readonly column: string; readonly target: string }
-  | { readonly _tag: "SetDataType"; readonly column: string; readonly type: TypeName }
-  | { readonly _tag: "SetDefault"; readonly column: string; readonly value: Expression }
-  | { readonly _tag: "AddPrimaryKey" | "AddUnique"; readonly columns: readonly string[] };
+/** One `ALTER TABLE` action of a plan; an added column has `DEFAULT` and `NOT NULL` only. */
+export type { AlterAction };
 
 /** The diagnostic codes of ADR 0014 Decision 1. */
 export type MigrationDiagnosticCode =

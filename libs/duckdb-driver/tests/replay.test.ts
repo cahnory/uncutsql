@@ -1,6 +1,6 @@
-// Native checks of the static replay rules of ADR 0036 slice S7-1: the pinned DuckDB engine and
-// `toDatabaseSchema` accept and refuse the same scripts, hypothesis H3 included. Skipped under
-// `UNCUTSQL_DUCKDB=off`.
+// Native checks of the static replay rules of ADR 0036 slices S7-1 and S7-2: the pinned DuckDB
+// engine and `toDatabaseSchema` accept and refuse the same scripts, hypotheses H3 and H7
+// included. Skipped under `UNCUTSQL_DUCKDB=off`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -35,7 +35,7 @@ const view = ["CREATE TABLE t (a INTEGER, b INTEGER)", "CREATE VIEW v AS SELECT 
 const keys = ["CREATE TABLE p (id INTEGER PRIMARY KEY)", "CREATE TABLE c (p INTEGER REFERENCES p)"];
 const indexed = ["CREATE SCHEMA s", "CREATE TABLE s.t (a INTEGER)", "CREATE INDEX i ON s.t (a)"];
 
-const accepted: readonly (readonly string[])[] = [
+const accepted: (readonly string[])[] = [
   ["BEGIN", "CREATE TABLE t (a INTEGER)", "COMMIT"],
   ["BEGIN TRANSACTION", "COMMIT TRANSACTION", "BEGIN WORK", "COMMIT WORK"],
   // H3: a later drop of what a view reads is not refused.
@@ -49,7 +49,7 @@ const accepted: readonly (readonly string[])[] = [
 ];
 
 // Each script is refused at its last statement.
-const rejected: readonly (readonly string[])[] = [
+const rejected: (readonly string[])[] = [
   ["DROP TABLE t"],
   ["DROP VIEW v"],
   ["DROP INDEX i"],
@@ -71,6 +71,126 @@ const rejected: readonly (readonly string[])[] = [
     "DROP SCHEMA s",
   ],
 ];
+
+// H7: the actions that an index or a referencing foreign key of the table blocks.
+const blockedActions = [
+  "RENAME TO u",
+  "RENAME COLUMN a TO a2",
+  "DROP COLUMN b",
+  "ALTER COLUMN a SET NOT NULL",
+  "ALTER COLUMN a DROP NOT NULL",
+  "ALTER COLUMN a SET DATA TYPE BIGINT",
+  "ADD PRIMARY KEY (a)",
+  "ADD UNIQUE (a)",
+  "ADD COLUMN c INTEGER UNIQUE",
+  "ADD COLUMN c INTEGER NOT NULL DEFAULT 0",
+];
+const unblockedActions = [
+  "ADD COLUMN c INTEGER",
+  "ALTER COLUMN a SET DEFAULT 1",
+  "ALTER COLUMN a DROP DEFAULT",
+];
+
+const altered = ["CREATE TABLE t (id INTEGER, a INTEGER, b INTEGER)", "CREATE INDEX i ON t (id)"];
+const referenced = [
+  "CREATE TABLE t (id INTEGER UNIQUE, a INTEGER, b INTEGER)",
+  "CREATE TABLE c (p INTEGER REFERENCES t (id))",
+];
+const self = "CREATE TABLE s (id INTEGER PRIMARY KEY, up INTEGER REFERENCES s (id), x INTEGER)";
+/** A table with an index on `column`, dropped in the open transaction. */
+const held = (column: string) => [
+  "CREATE TABLE t (a INTEGER, b INTEGER, c INTEGER)",
+  `CREATE INDEX i ON t (${column})`,
+  "BEGIN",
+  "DROP INDEX i",
+];
+
+accepted.push(
+  ...unblockedActions.flatMap((action) => [
+    [...altered, `ALTER TABLE t ${action}`],
+    [...referenced, `ALTER TABLE t ${action}`],
+  ]),
+  ...blockedActions.map((action) => [
+    ...referenced,
+    "BEGIN",
+    "DROP TABLE c",
+    `ALTER TABLE t ${action === "DROP COLUMN b" ? "DROP COLUMN a" : action}`,
+    "COMMIT",
+  ]),
+  [self, "ALTER TABLE s RENAME COLUMN x TO y", "ALTER TABLE s ALTER COLUMN y SET DATA TYPE BIGINT"],
+  [self, "ALTER TABLE s RENAME TO s2", "DROP TABLE s2"],
+  ["CREATE TABLE t (a INTEGER)", "ALTER TABLE t RENAME TO T", "ALTER TABLE t RENAME COLUMN a TO A"],
+  [...view, "ALTER TABLE t RENAME TO u"],
+  [...view, "ALTER TABLE t DROP COLUMN a"],
+  [
+    "CREATE TABLE t (a INTEGER, b INTEGER, CHECK (a > 0), z INTEGER)",
+    "ALTER TABLE t DROP COLUMN a",
+    "ALTER TABLE t ADD COLUMN a INTEGER UNIQUE",
+    "ALTER TABLE t ADD PRIMARY KEY (b)",
+    "ALTER TABLE t ADD UNIQUE (b)",
+  ],
+  [
+    "CREATE TABLE t (a INTEGER, g INTEGER AS (a + 1))",
+    "ALTER TABLE t RENAME COLUMN a TO z",
+    "ALTER TABLE t RENAME COLUMN g TO h",
+    "ALTER TABLE t ALTER COLUMN h DROP NOT NULL",
+  ],
+  [...held("a"), "ALTER TABLE t RENAME COLUMN a TO z", "ALTER TABLE t DROP COLUMN b", "COMMIT"],
+  [...held("a"), "ALTER TABLE t ALTER COLUMN b SET DATA TYPE BIGINT", "COMMIT"],
+  [...held("a"), "COMMIT", "ALTER TABLE t ADD UNIQUE (a)"],
+);
+
+const columns =
+  "CREATE TABLE t (x INTEGER, k INTEGER PRIMARY KEY, c INTEGER, d INTEGER, g INTEGER, h INTEGER AS (g + 1), s STRUCT(a INTEGER), CHECK (c > d))";
+
+rejected.push(
+  ...blockedActions.flatMap((action) => [
+    [...altered, `ALTER TABLE t ${action}`],
+    [...referenced, `ALTER TABLE t ${action}`],
+  ]),
+  ...[
+    "DROP COLUMN k",
+    "DROP COLUMN x",
+    "DROP COLUMN c",
+    "DROP COLUMN g",
+    "ALTER COLUMN k SET DATA TYPE BIGINT",
+    "ALTER COLUMN c SET DATA TYPE BIGINT",
+    "ALTER COLUMN g SET DATA TYPE BIGINT",
+    "ALTER COLUMN h SET DATA TYPE BIGINT",
+    "ALTER COLUMN s SET DATA TYPE STRUCT(b INTEGER)",
+    "ALTER COLUMN h SET DEFAULT 1",
+    "ALTER COLUMN h DROP DEFAULT",
+    "ALTER COLUMN h SET NOT NULL",
+    "ALTER COLUMN k DROP NOT NULL",
+    "ADD PRIMARY KEY (x)",
+    "ADD UNIQUE (h)",
+    "ADD UNIQUE (x, X)",
+    "ADD COLUMN X INTEGER",
+    "ADD COLUMN n INTEGER PRIMARY KEY",
+    "ADD COLUMN n INTEGER CHECK (n > 0)",
+    "ADD COLUMN n INTEGER AS (1)",
+    "RENAME COLUMN x TO k",
+    "RENAME COLUMN nope TO n",
+  ].map((action) => [columns, `ALTER TABLE t ${action}`]),
+  ["ALTER TABLE t RENAME TO u"],
+  [...view, "ALTER TABLE v ADD COLUMN c INTEGER"],
+  [...view, "ALTER TABLE t RENAME TO v"],
+  [...view, "ALTER TABLE t RENAME TO u", "CREATE VIEW w AS SELECT a FROM v"],
+  ["CREATE TABLE t (a INTEGER)", "ALTER TABLE t DROP COLUMN a"],
+  ["CREATE TABLE t (a INTEGER, g INTEGER AS (1))", "ALTER TABLE t DROP COLUMN a"],
+  ["CREATE TABLE t (a INTEGER UNIQUE)", "ALTER TABLE t ADD UNIQUE (a)"],
+  [self, "ALTER TABLE s RENAME COLUMN id TO i"],
+  [...referenced, "ALTER TABLE c RENAME TO d", "DROP TABLE d", "DROP TABLE t"],
+  ...[
+    ["c", "ADD PRIMARY KEY (a)"],
+    ["c", "ADD UNIQUE (a)"],
+    ["c", "ADD COLUMN d INTEGER UNIQUE"],
+    ["(a + 1)", "ALTER COLUMN a SET DATA TYPE BIGINT"],
+    ["a", "DROP COLUMN a"],
+    ["c", "DROP COLUMN a"],
+  ].map(([column, action]) => [...held(column!), `ALTER TABLE t ${action}`]),
+  [...held("a"), "ALTER TABLE t RENAME TO u", "ALTER TABLE u ADD UNIQUE (a)"],
+);
 
 test("DuckDB runs the scripts that static replay accepts", { skip: engine.skip }, async () => {
   for (const statements of accepted) {

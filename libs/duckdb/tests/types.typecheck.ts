@@ -4,6 +4,7 @@ import type { Codec } from "@uncutsql/codec";
 import type { PrimitiveTypeName } from "../src/codecs/type-name.ts";
 import type {
   AllColumns,
+  AlterTable,
   Begin,
   ColumnAttribute,
   ColumnDefinition,
@@ -64,6 +65,7 @@ assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
 assertType<
   Equal<
     Statement,
+    | AlterTable
     | Begin
     | Commit
     | CreateIndex

@@ -22,6 +22,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
@@ -32,6 +33,12 @@ import type { Statement } from "./codecs/schema.ts";
 import { statementLocation } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import {
+  alterTableModel,
+  foreignKeyTargets,
+  indexColumns,
+  referencing,
+} from "./model/alterations.ts";
 import { expressionModel, sequenceCalls, sequenceMessage } from "./model/constraints.ts";
 import {
   defaultNamespace,
@@ -81,7 +88,9 @@ const withoutIndexes = ({ indexes: _indexes, ...table }: DatabaseTable): Databas
  * view's schema, then in `main`), which must still resolve, through the views it reads too. A
  * later drop of what a view reads is not refused. `IF NOT EXISTS` on an existing object adds
  * nothing. `DROP TABLE` removes the table's indexes and is refused while another table's foreign
- * key references it; `DROP SCHEMA` takes an empty schema. `BEGIN` and `COMMIT` change nothing.
+ * key references it; `DROP SCHEMA` takes an empty schema. `ALTER TABLE` applies one action with
+ * DuckDB's refusals (`model/alterations.ts`). `BEGIN` and `COMMIT` change no structure; some
+ * actions stay refused until the `COMMIT` after a `DROP INDEX`.
  * A statement applies whole or not at all, and nothing more is reported on an object that a
  * failed statement names. It fails with a `SchemaDiffError` listing every diagnostic, each with
  * the `statement` (and, in a combined document, the `document`) it comes from.
@@ -108,6 +117,11 @@ export const toDatabaseSchema = (
     const failedNamespaces = new Set<string>();
     const failedRelations = new Set<string>();
     const failedIndexes = new Set<string>();
+    // Per table, the columns of each index dropped in the open transaction.
+    const droppedIndexes = new Map<string, ReadonlySet<string>[]>();
+    let inTransaction = false;
+    // The tables that DuckDB still counts as referenced after the referencing table was renamed.
+    const staleReferences = new Map<string, string>();
     let position = 0;
     // Whether the current statement failed, reported or not: it then changes nothing.
     let failed = false;
@@ -396,6 +410,8 @@ export const toDatabaseSchema = (
       views.delete(key);
       reads.delete(key);
       origin.delete(key);
+      droppedIndexes.delete(key);
+      staleReferences.delete(key);
     };
 
     // The table's indexes go with it.
@@ -408,23 +424,21 @@ export const toDatabaseSchema = (
       );
       const what = `DROP TABLE ${label}`;
       if (existing(identity, "table", what)) {
-        const child = [...relations].find(
-          ([other, table]) =>
-            other !== key &&
-            table.constraints.some(
-              (item) =>
-                item.kind === "ForeignKey" &&
-                tableKey({
-                  name: item.properties["table"] as string,
-                  schema: item.properties["schema"] as string,
-                }) === key,
-            ),
-        );
-        if (child !== undefined && !silenced(failedRelations, child[0])) {
+        const child = referencing(relations, key)[0];
+        const renamedChild = staleReferences.get(key);
+        if (child !== undefined) {
+          if (!silenced(failedRelations, child[0])) {
+            report(
+              identity,
+              "DependentObject",
+              `${what}: a foreign key of table ${labelOf(child[1].identity)} references it`,
+            );
+          }
+        } else if (renamedChild !== undefined) {
           report(
             identity,
             "DependentObject",
-            `${what}: a foreign key of table ${labelOf(child[1].identity)} references it`,
+            `${what}: DuckDB still counts the foreign key of table ${renamedChild}, which was renamed`,
           );
         }
       }
@@ -475,14 +489,141 @@ export const toDatabaseSchema = (
       }
       indexNames.get(schema)!.delete(identity.name);
       for (const [key, table] of relations) {
-        if (
-          table.identity.schema === schema &&
-          table.indexes?.some((index) => index.key === identity.name)
-        ) {
-          const indexes = table.indexes.filter((index) => index.key !== identity.name);
+        const found =
+          table.identity.schema === schema
+            ? table.indexes?.find((index) => index.key === identity.name)
+            : undefined;
+        if (found !== undefined) {
+          const indexes = table.indexes!.filter((index) => index !== found);
           relations.set(key, indexes.length ? { ...table, indexes } : withoutIndexes(table));
+          if (inTransaction) {
+            droppedIndexes.set(key, [
+              ...(droppedIndexes.get(key) ?? []),
+              indexColumns(table, found),
+            ]);
+          }
         }
       }
+    };
+
+    const actionText = (action: AlterTableAction): string => {
+      switch (action._tag) {
+        case "RenameTo":
+          return `RENAME TO ${action.target}`;
+        case "AddColumn":
+          return `ADD COLUMN ${action.column.name}`;
+        case "AddPrimaryKey":
+          return `ADD PRIMARY KEY (${action.columns.join(", ")})`;
+        case "AddUnique":
+          return `ADD UNIQUE (${action.columns.join(", ")})`;
+        case "DropColumn":
+          return `DROP COLUMN ${action.column}`;
+        case "RenameColumn":
+          return `RENAME COLUMN ${action.column} TO ${action.target}`;
+        case "DropDefault":
+          return `ALTER COLUMN ${action.column} DROP DEFAULT`;
+        case "SetDefault":
+          return `ALTER COLUMN ${action.column} SET DEFAULT`;
+        case "SetNotNull":
+          return `ALTER COLUMN ${action.column} SET NOT NULL`;
+        case "DropNotNull":
+          return `ALTER COLUMN ${action.column} DROP NOT NULL`;
+        case "SetDataType":
+          return `ALTER COLUMN ${action.column} SET DATA TYPE`;
+      }
+    };
+
+    /** Moves what the script knows about a renamed table to its new key. */
+    const rekey = (key: string, next: DatabaseTable) => {
+      const target = tableKey(next.identity);
+      const dropped = droppedIndexes.get(key);
+      const stale = staleReferences.get(key);
+      removeRelation(key);
+      relations.set(target, next);
+      if (dropped !== undefined) {
+        droppedIndexes.set(target, dropped);
+      }
+      if (stale !== undefined) {
+        staleReferences.set(target, stale);
+      }
+      // Fact 4 of ADR 0014: the referenced table keeps counting the old name.
+      for (const parent of foreignKeyTargets(next)) {
+        if (parent !== target) {
+          staleReferences.set(parent, labelOf(next.identity));
+        }
+      }
+      failedRelations.delete(target);
+    };
+
+    const alterTable = (statement: AlterTable) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = relationLabel(
+        namespaceName(identity.schema!, statement.schema),
+        statement.name,
+      );
+      const { action } = statement;
+      const what = `ALTER TABLE ${label} ${actionText(action)}`;
+      const target =
+        action._tag === "RenameTo"
+          ? tableKey(relationIdentity(statement.schema, action.target))
+          : undefined;
+      const abandon = () => {
+        failedRelations.add(key);
+        if (target !== undefined) {
+          failedRelations.add(target);
+        }
+      };
+      const table = relations.get(key);
+      if (table === undefined) {
+        if (views.has(key)) {
+          report(
+            identity,
+            "AlterTableTargetNotTable",
+            `${what}: ${labelOf(identity)} is a view, not a table`,
+          );
+        } else {
+          existing(identity, "table", what);
+        }
+        abandon();
+        return;
+      }
+      const child = referencing(relations, key)[0];
+      const result = alterTableModel(table, action, label, {
+        child: child === undefined ? undefined : labelOf(child[1].identity),
+        droppedIndexes: droppedIndexes.get(key) ?? [],
+      });
+      if ("refusals" in result) {
+        // A table that a failed statement names may differ from the one the script means.
+        if (!silenced(failedRelations, key)) {
+          for (const item of result.refusals) {
+            report(identity, item.code, `${what}: ${item.message}`, item.column);
+          }
+        }
+        abandon();
+        return;
+      }
+      const taken =
+        target === undefined || target === key
+          ? undefined
+          : (relations.get(target) ?? views.get(target));
+      if (taken !== undefined) {
+        if (!silenced(failedRelations, target!)) {
+          report(
+            identity,
+            "DuplicateRelation",
+            `${what}: the schema already has a table or view named ${taken.name}`,
+          );
+        }
+        abandon();
+        return;
+      }
+      if (target === undefined) {
+        relations.set(key, result.table);
+      } else {
+        rekey(key, result.table);
+      }
+      origin.set(tableKey(result.table.identity), position);
     };
 
     // DuckDB drops a schema only when it is empty: no CASCADE is read.
@@ -530,8 +671,13 @@ export const toDatabaseSchema = (
       position = index;
       failed = false;
       switch (statement._tag) {
+        case "AlterTable":
+          alterTable(statement);
+          break;
         case "Begin":
         case "Commit":
+          inTransaction = statement._tag === "Begin";
+          droppedIndexes.clear();
           break;
         case "CreateIndex":
           createIndex(statement);

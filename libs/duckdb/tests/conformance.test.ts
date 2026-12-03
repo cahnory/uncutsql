@@ -331,6 +331,37 @@ const duckdbCorpus: RuleCorpus = {
       "CREATE TABLE t (a INTEGER);",
     ],
   },
+  "statements.ALTER_TABLE.codec": {
+    accepted: [
+      'ALTER TABLE t RENAME TO "U"',
+      "ALTER TABLE s.t ADD COLUMN b INTEGER NOT NULL DEFAULT 1",
+      "alter table t add primary key (a, b)",
+      "ALTER TABLE t ADD UNIQUE (a)",
+      "ALTER TABLE t DROP COLUMN a",
+      "ALTER TABLE t RENAME COLUMN a TO b",
+      "ALTER TABLE t ALTER COLUMN a DROP DEFAULT",
+      "ALTER TABLE t ALTER COLUMN a SET DEFAULT 1 + 1",
+      "ALTER TABLE t ALTER COLUMN a SET NOT NULL",
+      "ALTER TABLE t ALTER COLUMN a DROP NOT NULL",
+      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE STRUCT(x INTEGER)[]",
+    ],
+    rejected: [
+      "ALTER TABLE IF EXISTS t RENAME TO u",
+      "ALTER TABLE t RENAME TO s.u",
+      "ALTER TABLE t RENAME a TO b",
+      "ALTER TABLE t ADD b INTEGER",
+      "ALTER TABLE t ADD COLUMN IF NOT EXISTS b INTEGER",
+      "ALTER TABLE t ADD COLUMN s.b INTEGER",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+      "ALTER TABLE t DROP COLUMN IF EXISTS a",
+      "ALTER TABLE t DROP COLUMN a CASCADE",
+      "ALTER TABLE t DROP COLUMN s.a",
+      "ALTER TABLE t ALTER COLUMN a TYPE BIGINT",
+      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE BIGINT USING a",
+      "ALTER TABLE t ADD COLUMN b INTEGER, ADD COLUMN c INTEGER",
+      "ALTER VIEW v RENAME TO w",
+    ],
+  },
   "statements.BEGIN.codec": {
     accepted: ["BEGIN", "begin transaction", "BEGIN WORK"],
     rejected: ["BEGIN TRANSACTION READ ONLY", "COMMIT"],
@@ -462,10 +493,7 @@ test("every valid fixture formats to a fixed point", () => {
 modelConformance("DuckDB", { dialect, fromDatabaseSchema, schemas });
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
-const notReplayableYet: Readonly<Record<string, string>> = {
-  "equivalence/add-column": "S7-2",
-  "equivalence/rename-table": "S7-2",
-};
+const notReplayableYet: Readonly<Record<string, string>> = {};
 
 replayConformance(
   "DuckDB",

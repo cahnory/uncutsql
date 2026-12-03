@@ -1,6 +1,7 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterTableRule } from "./codecs/alter-table.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
@@ -149,6 +150,13 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
   const createView = createViewRule({ names: lexical, query, syntax });
   const statements = Object.freeze(
     rules.statements({
+      alterTable: alterTableRule({
+        columnDefinition,
+        expression,
+        names: lexical,
+        syntax,
+        typeName: type,
+      }),
       begin: beginRule(syntax),
       commit: commitRule(syntax),
       createIndex,

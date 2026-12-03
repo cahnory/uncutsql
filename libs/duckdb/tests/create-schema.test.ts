@@ -94,7 +94,7 @@ test("statements dispatch on the keyword after CREATE and its modifiers", () => 
     /^The CREATE SEQUENCE statement at 1:1 is not supported yet$/,
   );
   assert.match(failureOf("create  unique macro m() AS 1"), /^The CREATE MACRO statement/);
-  assert.match(failureOf("ALTER TABLE t ADD COLUMN a INTEGER"), /^The ALTER TABLE statement/);
+  assert.match(failureOf("ALTER VIEW v RENAME TO w"), /^The ALTER VIEW statement/);
   assert.match(failureOf("DROP SEQUENCE s"), /^The DROP SEQUENCE statement/);
   assert.match(failureOf("SELECT 1"), /^The SELECT statement/);
   assert.match(failureOf("ROLLBACK"), /^The ROLLBACK statement/);

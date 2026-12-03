@@ -5,6 +5,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
+import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
@@ -15,6 +16,7 @@ import { notSupportedYet } from "./unsupported.ts";
 
 /** A schema statement. */
 export type Statement =
+  | AlterTable
   | Begin
   | Commit
   | CreateIndex
@@ -37,11 +39,12 @@ export interface StatementMember<A extends { readonly _tag: string }> {
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
   /** The first word of the statement, in lower case; `create` when absent. */
-  readonly verb?: "begin" | "commit" | "drop";
+  readonly verb?: "alter" | "begin" | "commit" | "drop";
 }
 
 /** The DuckDB statement kinds. */
 export interface DuckdbStatementMembers {
+  readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
   readonly DROP_INDEX: StatementMember<DropIndex>;
@@ -56,6 +59,7 @@ export interface DuckdbStatementMembers {
 
 /** Builds the statement kinds of the subset. */
 export const duckdbStatementMembers = (codecs: {
+  readonly alterTable: Codec<AlterTable>;
   readonly begin: Codec<Begin>;
   readonly commit: Codec<Commit>;
   readonly createIndex: Codec<CreateIndex>;
@@ -67,6 +71,13 @@ export const duckdbStatementMembers = (codecs: {
   readonly dropTable: Codec<DropTable>;
   readonly dropView: Codec<DropView>;
 }): DuckdbStatementMembers => ({
+  ALTER_TABLE: {
+    codec: codecs.alterTable,
+    keywords: ["table"],
+    modifiers: [],
+    tags: { AlterTable: true },
+    verb: "alter",
+  },
   BEGIN: {
     codec: codecs.begin,
     keywords: [],

@@ -30,6 +30,7 @@ export {
   typeName,
 } from "./grammar.ts";
 export type { DuckdbGrammar } from "./grammar.ts";
+export type { AlterTable, AlterTableAction, RenameTo } from "./codecs/alter-table.ts";
 export type {
   ColumnIndexTerm,
   CreateIndex,

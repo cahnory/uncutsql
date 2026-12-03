@@ -330,6 +330,37 @@ so a new view over a broken one is refused, and replay checks FROM relations the
 also binds columns; replay does not resolve a view's columns, so a view naming a missing column,
 or reading a view that lost one, is accepted.
 
+## Static replay: ALTER TABLE (ADR 0036 S7-2)
+
+`codecs/alter-table.ts` reads one action per statement, and lowering's encoder writes through it.
+`model/alterations.ts` applies it; the first refusal is reported, the table's own rules before its
+dependents. Codes: `UndeclaredTable`, `AlterTableTargetNotTable`, `UndeclaredColumn`,
+`DuplicateColumn`, `DuplicateRelation`, `DuplicateConstraintName` (a repeated `UNIQUE`),
+`SequenceNotSupported`, `IncompatibleChange` and `DependentObject`.
+
+**H7 confirmed and corrected** on DuckDB 2.0.1 (`libs/duckdb-driver/tests/replay.test.ts`). It
+changes ADR 0036 Decision 3's DuckDB rows as follows:
+
+- Any index of the table blocks every action but `SET`/`DROP DEFAULT` and `ADD COLUMN` without
+  `NOT NULL` or `UNIQUE`. So `DROP COLUMN` is refused with any index, and a rename never has an
+  index to carry into: renames carry into constraints and generations only.
+- A foreign key of another table that references the table blocks the same actions. A
+  self-reference does not.
+- An index dropped (or created and dropped) in the open transaction still blocks
+  `ADD PRIMARY KEY`, `ADD UNIQUE` and `ADD COLUMN … UNIQUE`, `SET DATA TYPE` of a column it
+  reads, and `DROP COLUMN` of a column it reads or that precedes one. A referencing table
+  dropped in the transaction blocks nothing.
+- After `RENAME TO` of a table holding a foreign key, DuckDB refuses `DROP TABLE` of the parent
+  even once the child is gone, and replay does too. A renamed self-referencing table replays with
+  the reference on its new name, but DuckDB then fails its row changes (ADR 0014 fact 4).
+- DuckDB accepts `ALTER TABLE <view> RENAME TO`; replay refuses it
+  (`AlterTableTargetNotTable`, Decision 3: the source has that kind).
+
+**Open: lowering.** An in-place `DROP COLUMN` or `SET DATA TYPE` drops the table's indexes in the
+same transaction, which the third rule above does not allow when an index reads the column (or,
+for `DROP COLUMN`, a later one). Such a script fails natively and in replay; lowering needs a
+rebuild there. This corrects the DIA-14-16 finding, which probed indexes on other columns only.
+
 ## Migrations
 
 `src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), in-place
@@ -416,8 +447,8 @@ An empty plan encodes to `""`. Otherwise the script is:
 4. `COMMIT;`.
 
 Every relation is schema-qualified. Names use the bare-or-`"…"` codec, rebuild copies are always
-`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. `BEGIN`, `COMMIT` and the `DROP` statements are grammar
-rules; the other migration-only statements are not yet. The script never contains
+`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. `BEGIN`, `COMMIT`, `ALTER TABLE` and the `DROP`
+statements are grammar rules; the other migration-only statements are not yet. The script never contains
 `SET`, `RESET`, `PRAGMA`, `ATTACH`, `DETACH`, `USE`, `INSTALL`, `LOAD`, `COPY`, `EXPORT`,
 `IMPORT`, `CHECKPOINT` or `CALL`, block comments, backticks, `e'…'` strings, dollar quotes,
 `IF NOT EXISTS`, `CASCADE` or `CONSTRAINT`. The migration-only forms are:

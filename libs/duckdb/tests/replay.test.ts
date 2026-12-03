@@ -187,6 +187,220 @@ test("a failed statement changes nothing, and nothing more is reported on what i
   );
 });
 
+test("ALTER TABLE actions change the table as a CREATE TABLE would declare it", () => {
+  assert.deepEqual(
+    model(
+      `CREATE TABLE t (a INTEGER, gone INTEGER, n INTEGER NOT NULL, CHECK (t.a > 0), CHECK (gone > 0));
+       ALTER TABLE t DROP COLUMN gone;
+       ALTER TABLE t RENAME COLUMN a TO b;
+       ALTER TABLE t ALTER COLUMN b SET DEFAULT 1;
+       ALTER TABLE t ALTER COLUMN b SET NOT NULL;
+       ALTER TABLE t ALTER COLUMN n DROP NOT NULL;
+       ALTER TABLE t ALTER COLUMN n SET DATA TYPE BIGINT;
+       ALTER TABLE t ADD COLUMN c VARCHAR NOT NULL DEFAULT 'x';
+       ALTER TABLE t ADD COLUMN d INTEGER UNIQUE;
+       ALTER TABLE t ADD PRIMARY KEY (c);
+       ALTER TABLE t ADD UNIQUE (b, n);
+       ALTER TABLE t RENAME TO U;`,
+    ),
+    model(
+      `CREATE TABLE U (b INTEGER NOT NULL DEFAULT 1, n BIGINT, c VARCHAR NOT NULL DEFAULT 'x',
+         d INTEGER, CHECK (U.b > 0), UNIQUE (d), PRIMARY KEY (c), UNIQUE (b, n))`,
+    ),
+  );
+  assert.deepEqual(
+    model(
+      `CREATE TABLE t (a INTEGER DEFAULT 1, g INTEGER AS (a + 1));
+       ALTER TABLE t ALTER COLUMN a DROP DEFAULT; ALTER TABLE t RENAME COLUMN a TO z`,
+    ),
+    model("CREATE TABLE t (z INTEGER, g INTEGER AS (z + 1))"),
+  );
+  // A renamed table keeps its self-reference, and its old name is free.
+  assert.deepEqual(
+    model(
+      `CREATE TABLE s (id INTEGER PRIMARY KEY, up INTEGER REFERENCES s);
+       ALTER TABLE s RENAME TO r; CREATE TABLE s (a INTEGER)`,
+    ).tables.toSorted((a, b) => a.name.localeCompare(b.name)),
+    model(
+      "CREATE TABLE r (id INTEGER PRIMARY KEY, up INTEGER REFERENCES r); CREATE TABLE s (a INTEGER)",
+    ).tables,
+  );
+  // The spelling of a name can change; a plain column and its default take an indexed table.
+  assert.deepEqual(
+    model(
+      `CREATE TABLE t (a INTEGER); CREATE INDEX i ON t (a); ALTER TABLE t ADD COLUMN b INTEGER;
+       ALTER TABLE t ALTER COLUMN a SET DEFAULT 1; DROP INDEX i; ALTER TABLE t RENAME TO T;
+       ALTER TABLE t RENAME COLUMN a TO A`,
+    ),
+    model("CREATE TABLE T (A INTEGER DEFAULT 1, b INTEGER)"),
+  );
+  const text =
+    "ALTER TABLE s.t ADD COLUMN b INTEGER;\nALTER TABLE t ADD PRIMARY KEY (a, b);\nALTER TABLE t RENAME TO u;";
+  assert.equal(Effect.runSync(dialect.format(parse(text))), text);
+});
+
+/** The statement, code and message of the failure of the last statement of `setup; action`. */
+const refusal = (setup: string, action: string) => {
+  const [statement, code, message] = single(`${setup}; ${action}`);
+  assert.equal(statement, parse(setup).length, action);
+  return [code, message] as const;
+};
+
+test("ALTER TABLE needs a table, its columns and free names", () => {
+  const setup = "CREATE TABLE t (a INTEGER, b INTEGER); CREATE VIEW v AS SELECT a FROM t";
+  assert.deepEqual(single("ALTER TABLE t ADD COLUMN b INTEGER"), [
+    0,
+    "UndeclaredTable",
+    "ALTER TABLE main.t ADD COLUMN b: table main.t is not declared by an earlier statement",
+  ]);
+  assert.deepEqual(refusal(setup, "ALTER TABLE v RENAME TO w"), [
+    "AlterTableTargetNotTable",
+    "ALTER TABLE main.v RENAME TO w: main.v is a view, not a table",
+  ]);
+  for (const [action, code] of [
+    ["ALTER TABLE t RENAME TO v", "DuplicateRelation"],
+    ["ALTER TABLE t ADD COLUMN B VARCHAR", "DuplicateColumn"],
+    ["ALTER TABLE t RENAME COLUMN a TO b", "DuplicateColumn"],
+    ["ALTER TABLE t RENAME COLUMN x TO y", "UndeclaredColumn"],
+    ["ALTER TABLE t DROP COLUMN x", "UndeclaredColumn"],
+    ["ALTER TABLE t ALTER COLUMN x SET NOT NULL", "UndeclaredColumn"],
+    ["ALTER TABLE t ADD UNIQUE (x)", "UndeclaredColumn"],
+    ["ALTER TABLE t ADD UNIQUE (a, A)", "IncompatibleChange"],
+    ["ALTER TABLE t ADD COLUMN c INTEGER PRIMARY KEY", "IncompatibleChange"],
+    ["ALTER TABLE t ADD COLUMN c INTEGER CHECK (c > 0)", "IncompatibleChange"],
+    ["ALTER TABLE t ADD COLUMN c INTEGER REFERENCES t", "IncompatibleChange"],
+    ["ALTER TABLE t ADD COLUMN c INTEGER AS (1)", "IncompatibleChange"],
+    ["ALTER TABLE t ADD COLUMN c INTEGER DEFAULT nextval('s')", "SequenceNotSupported"],
+    ["ALTER TABLE t ALTER COLUMN a SET DEFAULT nextval('s')", "SequenceNotSupported"],
+  ] as const) {
+    assert.equal(refusal(setup, action)[0], code, action);
+  }
+});
+
+test("ALTER TABLE is refused on the columns that keys, checks and generations involve", () => {
+  const setup = `CREATE TABLE p (id INTEGER PRIMARY KEY);
+    CREATE TABLE t (x INTEGER, k INTEGER PRIMARY KEY, f INTEGER REFERENCES p, c INTEGER, d INTEGER,
+      g INTEGER, h INTEGER AS (g + 1), z INTEGER, CHECK (c > d), s STRUCT(a INTEGER));
+    ALTER TABLE t ADD UNIQUE (z)`;
+  for (const [action, code] of [
+    ["ALTER TABLE t DROP COLUMN k", "DependentObject"],
+    ["ALTER TABLE t DROP COLUMN x", "DependentObject"],
+    ["ALTER TABLE t DROP COLUMN c", "DependentObject"],
+    ["ALTER TABLE t DROP COLUMN g", "DependentObject"],
+    ["ALTER TABLE t RENAME COLUMN f TO f2", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN k SET DATA TYPE BIGINT", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN c SET DATA TYPE BIGINT", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN g SET DATA TYPE BIGINT", "DependentObject"],
+    ["ALTER TABLE t ALTER COLUMN h SET DATA TYPE BIGINT", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN s SET DATA TYPE STRUCT(b INTEGER)", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN h SET DEFAULT 1", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN h DROP DEFAULT", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN h SET NOT NULL", "IncompatibleChange"],
+    ["ALTER TABLE t ALTER COLUMN k DROP NOT NULL", "IncompatibleChange"],
+    ["ALTER TABLE t ADD PRIMARY KEY (x)", "IncompatibleChange"],
+    ["ALTER TABLE t ADD UNIQUE (h)", "IncompatibleChange"],
+    ["ALTER TABLE t ADD UNIQUE (z)", "DuplicateConstraintName"],
+  ] as const) {
+    assert.equal(refusal(setup, action)[0], code, action);
+  }
+  for (const [sql, message] of [
+    ["CREATE TABLE t (a INTEGER); ALTER TABLE t DROP COLUMN a", "without a column"],
+    [
+      "CREATE TABLE t (a INTEGER, g INTEGER AS (1)); ALTER TABLE t DROP COLUMN a",
+      "generated columns only",
+    ],
+  ] as const) {
+    const [, code, found] = single(sql);
+    assert.equal(code, "IncompatibleChange");
+    assert.ok(found.includes(message), found);
+  }
+});
+
+const blockedActions = [
+  "RENAME TO u",
+  "RENAME COLUMN a TO a2",
+  "DROP COLUMN b",
+  "ALTER COLUMN a SET NOT NULL",
+  "ALTER COLUMN a DROP NOT NULL",
+  "ALTER COLUMN a SET DATA TYPE BIGINT",
+  "ADD PRIMARY KEY (a)",
+  "ADD UNIQUE (a)",
+  "ADD COLUMN c INTEGER UNIQUE",
+  "ADD COLUMN c INTEGER NOT NULL DEFAULT 0",
+];
+
+test("an index or a referencing foreign key refuses the actions that DuckDB refuses", () => {
+  const indexed = "CREATE TABLE t (id INTEGER, a INTEGER, b INTEGER); CREATE INDEX i ON t (id)";
+  const referenced =
+    "CREATE TABLE t (id INTEGER UNIQUE, a INTEGER, b INTEGER); CREATE TABLE c (p INTEGER REFERENCES t (id))";
+  for (const action of blockedActions) {
+    assert.equal(refusal(indexed, `ALTER TABLE t ${action}`)[0], "DependentObject", action);
+    assert.equal(refusal(referenced, `ALTER TABLE t ${action}`)[0], "DependentObject", action);
+    model(
+      `${referenced}; DROP TABLE c; ALTER TABLE t ${action.replace("DROP COLUMN b", "DROP COLUMN a")}`,
+    );
+  }
+  assert.deepEqual(refusal(indexed, "ALTER TABLE t DROP COLUMN b"), [
+    "DependentObject",
+    "ALTER TABLE main.t DROP COLUMN b: index i depends on the table; drop its indexes first",
+  ]);
+  assert.deepEqual(refusal(referenced, "ALTER TABLE t RENAME TO u"), [
+    "DependentObject",
+    "ALTER TABLE main.t RENAME TO u: a foreign key of table main.c references it",
+  ]);
+  for (const action of ["ADD COLUMN c INTEGER", "ALTER COLUMN a DROP DEFAULT"]) {
+    model(`${indexed}; ALTER TABLE t ${action}`);
+    model(`${referenced}; ALTER TABLE t ${action}`);
+  }
+  // A renamed table that holds a foreign key leaves its parent referenced.
+  assert.deepEqual(
+    refusal(`${referenced}; ALTER TABLE c RENAME TO d; DROP TABLE d`, "DROP TABLE t"),
+    [
+      "DependentObject",
+      "DROP TABLE main.t: DuckDB still counts the foreign key of table main.d, which was renamed",
+    ],
+  );
+});
+
+test("an index dropped in the open transaction still blocks some actions", () => {
+  const setup = (column: string) =>
+    `CREATE TABLE t (a INTEGER, b INTEGER, c INTEGER); CREATE INDEX i ON t (${column}); BEGIN; DROP INDEX i`;
+  for (const [column, action] of [
+    ["c", "ADD PRIMARY KEY (a)"],
+    ["c", "ADD UNIQUE (a)"],
+    ["c", "ADD COLUMN d INTEGER UNIQUE"],
+    ["(a + 1)", "ALTER COLUMN a SET DATA TYPE BIGINT"],
+    ["a", "DROP COLUMN a"],
+    ["c", "DROP COLUMN a"],
+  ] as const) {
+    assert.equal(refusal(setup(column), `ALTER TABLE t ${action}`)[0], "DependentObject", action);
+    model(`${setup(column)}; COMMIT; ALTER TABLE t ${action}`);
+  }
+  assert.equal(
+    refusal(`${setup("a")}; ALTER TABLE t RENAME TO u`, "ALTER TABLE u ADD UNIQUE (a)")[0],
+    "DependentObject",
+  );
+  for (const action of [
+    "RENAME COLUMN a TO z",
+    "DROP COLUMN c",
+    "ALTER COLUMN b SET DATA TYPE BIGINT",
+    "ALTER COLUMN a SET NOT NULL",
+    "ADD COLUMN d INTEGER NOT NULL DEFAULT 0",
+  ]) {
+    model(`${setup("a")}; ALTER TABLE t ${action}`);
+  }
+});
+
+test("nothing more is reported on the table of a failed ALTER TABLE", () => {
+  assert.equal(
+    single(
+      `CREATE TABLE t (a INTEGER); ALTER TABLE t ADD COLUMN b INTEGER CHECK (b > 0);
+       ALTER TABLE t DROP COLUMN b; ALTER TABLE t RENAME TO u; DROP TABLE u`,
+    )[0],
+    1,
+  );
+});
+
 test("diagnostics locate the statement in its document of a combined script", () => {
   const combined = dialect.combineSchemas!([
     parse("CREATE TABLE a (x INTEGER); BEGIN"),
