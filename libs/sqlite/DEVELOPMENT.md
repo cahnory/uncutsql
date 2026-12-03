@@ -105,6 +105,30 @@ parenthesized constant expressions and rejects column references and bind parame
 CHECK and generated expressions can reference columns. SQLite validates their
 context restrictions, including prohibiting subqueries.
 
+## Language service inside a script (ADR 0036 Decision 6)
+
+- `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and drops failures about
+  names the document never declares, and `UnsupportedSchemaStatement` (`CREATE TABLE … AS`). It
+  tells end-of-script failures and the missing name of a refused rename from the message text:
+  change both together.
+- `src/script-lifetimes.ts` holds tables and their lifetimes. A statement that failed changes
+  nothing. Foreign-key parent tokens stay unbound until a rename of the name (SQLite rewrites
+  them) or the DROP of their table; otherwise they name what holds the name at the end.
+- Ended lifetimes have a key suffix made from a hash of the source, so documents do not collide,
+  and no completion `kind`. `ALTER` and `DROP` names are occurrences, not references, and not
+  completion sites.
+- In a document with `DROP` or `RENAME`, each view and index adds a declaration with an empty
+  selection, so that the editor's rename clash check refuses its name. The check is not limited
+  to the renamed lifetime.
+- `complete` reparses the whole document when it contains the word `ALTER` or `DROP`.
+
+Limits:
+
+- The extension also offers the declarations of the current document's last analysis, so a table
+  or column declared after the site can still be listed. Excluding them needs a change of the
+  completion contract or of the extension.
+- Data statements have no rename sites: renaming a table or column that one names leaves it.
+
 ## CREATE TABLE and schema files
 
 - [x] CREATE TABLE, TEMP/TEMPORARY, IF NOT EXISTS and optional schema qualification.

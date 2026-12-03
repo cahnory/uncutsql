@@ -123,7 +123,10 @@ back; rows are never skipped or replaced to make it succeed.
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this package by default:
 syntax errors in Problems, tables, columns, indexes and views in the Outline, and go to
-definition from `REFERENCES`.
+definition from `REFERENCES`. Statements are read in order: a statement that cannot apply (for
+example a second `DROP TABLE`) is reported in Problems, and completion, go to definition and
+rename follow `ALTER TABLE` and `DROP`. Statements on objects that the file never declares are
+only checked by the CLI.
 
 ## Code generation
 
