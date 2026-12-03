@@ -2976,6 +2976,17 @@ const authUid =
   "CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS 'SELECT NULL::uuid'";
 const authSetup = `CREATE SCHEMA auth; ${authUsers}; ${authUid}`;
 const mismatch = "External objects do not match their declarations: ";
+const preflightHeader =
+  "External objects are not compatible with the migrations to apply; nothing was applied:";
+
+/** The preflight report of a first migration without `externals`, which relies on all `relied`. */
+const preflightReport = (message: string, relied: readonly string[]): string =>
+  [
+    preflightHeader,
+    ...message.split("; ").map((line) => `  ${line}: needed by migration 1`),
+    "Migrations relying on each external (change one before the first or after the last):",
+    ...relied.map((label) => `  ${label}: 1`),
+  ].join("\n");
 
 /** Applies a migration that uses the externals after the other tool's `setup`. */
 const refusedExternals = (setup: string, message: string) => async () => {
@@ -2984,9 +2995,12 @@ const refusedExternals = (setup: string, message: string) => async () => {
     await client.query(setup);
     const target = await urlOf(client);
     const error = await applyFailure(target, files, models[1]!);
-    assert.equal(error.message, `${mismatch}${message}`);
+    assert.equal(
+      error.message,
+      preflightReport(message, ["table auth.users", "function auth.uid()"]),
+    );
     assert.deepEqual(error.appliedIds, []);
-    // The first transaction commits nothing, the history table included.
+    // The preflight creates nothing, the history table included.
     assert.equal(await tableExists(client, "profiles"), false);
     assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
   });
@@ -3061,7 +3075,10 @@ withAvailableExtensions(
     const error = await applyFailure(target, files, models[1]!);
     assert.equal(
       error.message,
-      `${mismatch}extension citext is version 1.6, declared 1.8; extension pgcrypto is missing; extension uuid-ossp is in schema other, declared extensions`,
+      preflightReport(
+        "extension citext is version 1.6, declared 1.8; extension pgcrypto is missing; extension uuid-ossp is in schema other, declared extensions",
+        ["extension citext", "extension pgcrypto", "extension uuid-ossp"],
+      ),
     );
     assert.equal(await tableExists(client, "t"), false);
     assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
@@ -3073,7 +3090,7 @@ withAvailableExtensions(
     await client.query("DROP EXTENSION pgcrypto");
     assert.equal(
       (await applyFailure(target, files, models[1]!)).message,
-      `${mismatch}extension pgcrypto is missing`,
+      `${preflightHeader}\n  extension pgcrypto is missing: declared in the lock; no migration to apply relies on it`,
     );
   },
 );
@@ -3320,7 +3337,14 @@ for (const [name, setup, message] of enumRefusals) {
     await server.withDatabase(async (client) => {
       await client.query(setup);
       const error = await applyFailure(await urlOf(client), files, models[1]!);
-      assert.equal(error.message, `${mismatch}${message}`);
+      assert.equal(
+        error.message,
+        preflightReport(message, [
+          "type auth.Level",
+          "table auth.sessions",
+          "function auth.next(enum auth.Level[])",
+        ]),
+      );
       assert.equal(await tableExists(client, "t"), false);
     });
   });
@@ -3351,7 +3375,7 @@ test(
 );
 
 native(
-  "externals are checked with nothing pending and between migrations, not by down",
+  "externals are checked with nothing pending and between migrations, not by a bare down",
   async () => {
     const { files, models } = migrationFiles([
       referencing,
@@ -3375,7 +3399,7 @@ native(
       assert.deepEqual(between.appliedIds, [2]);
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
-        `${mismatch}table auth.users column email is nullable, declared NOT NULL`,
+        `${preflightHeader}\n  table auth.users column email is nullable, declared NOT NULL: declared in the lock; no migration to apply relies on it`,
       );
       assert.deepEqual(
         await Effect.runPromise(

@@ -65,8 +65,29 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   declared labels, in order (a label added by the type's owner fails until you declare it); columns
   need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
   argument types, result and any declared volatility; extensions need the declared schema and any
-  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
+  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending.
   Privileges on external objects are not checked.
+- **Checked before anything runs.** On a mismatch, no migration runs and the history table is not
+  created. The report names the pending migrations that need each part, then the first and last of
+  those relying on each object, so you know before or after which one its owner may change it:
+
+  ```
+  External objects are not compatible with the migrations to apply; nothing was applied:
+    table auth.profiles column email is text, declared character varying(255): needed by migrations 4, 6
+    function auth.uid() is missing: needed by migration 5
+    table auth.audit is missing: declared in the lock; no migration to apply relies on it
+  Migrations relying on each external (change one before the first or after the last):
+    table auth.profiles: 4–6
+    function auth.uid(): 5
+  ```
+
+  Which migration needs what comes from the `externals` of each migration source. A source without
+  them counts as needing every declared external; the `uncutsql` CLI does not set them yet.
+  Externals are checked again in each migration's transaction, in case they change during the run.
+
+- **`down` checks what its SQL needs**, when the source gives `down.externals`: before running and
+  in its transaction, with the same report ("…the rollback of migration 7; nothing was rolled
+  back"). Without them, as with the `uncutsql` CLI for now, `down` checks no external.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
   types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
