@@ -1550,3 +1550,23 @@ Slice records: [PGA-11-1](#pga-11-1--extract-adr), [PGA-11-2](#pga-11-2--extract
 - Slices: PGA-12-2 core and CLI options, -3 object-level differences, -4 replay, -5 `adopt`, -6 closure through the CLI.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-13-1 — Compact ADR
+
+[ADR 0033](adr/0033-postgresql-compact.md) decides how PGA-13 implements `compact` for PostgreSQL. It uses ADR 0032's replay on `--replay-database` unchanged. Its six native probes on PostgreSQL 18.7 are recorded in the ADR. Two hypotheses (H1, H2) are left to the slices.
+
+- Baseline: in the replay transaction, `extractSchema` reads the tip. The baseline is the first migration from an empty schema to that model, as `generate` writes it, behind `-- uncutsql-down unavailable: Compacted baseline.`. Any omission fails compaction.
+  - Extension versions are written only where the migrations pinned them.
+  - Indexes are never built `CONCURRENTLY`.
+  - Externals are not created.
+- Data:
+  - the script protocol refuses `INSERT`, `COPY` and `SELECT`, so migrations write no rows and the baseline writes none;
+  - rows that a function called by DDL inserts are reproduced by the same statement and compared;
+  - sequence positions, which `START` changes leave behind, are written as `RESTART WITH`;
+  - a sequence advanced by `nextval` fails compaction.
+- Restore check: the baseline is replayed in a second rolled-back transaction on the same replay database. Its model, fingerprint, row digests, sequence positions and materialized-view population must equal the tip's.
+- History: no CLI or core change. A root baseline already applies through the driver as row N with migration N's checksum, and the next migration continues from it (P6).
+- Breaking change: PostgreSQL `compact` works instead of "Driver does not support compaction", and requires `--replay-database`.
+- Slices: PGA-13-2 rendering on a session, -3 the `compact` operation with the restore check, -4 closure through the CLI.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

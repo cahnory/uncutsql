@@ -35,7 +35,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 | PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | ✅ Done        |
 | PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | ✅ Done        |
 | PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | 🟡 In progress |
-| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | Pending        |
+| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | 🟡 In progress |
 | PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | Pending        |
 | PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending        |
 
@@ -60,7 +60,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11 done
-    class P12 active
+    class P12,P13 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -283,6 +283,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); CLI-extracted files rebuild a ne
 ### PGA-13 — `compact`
 
 - [ ] Replace migrations 1 to N with a PostgreSQL baseline, as SQLite does. Databases already past N continue unchanged.
+  - Planned in [ADR 0033](../adr/0033-postgresql-compact.md) ([PGA-13-1](../postgresql-adoption.md#pga-13-1--compact-adr)): the replayed tip is extracted and written as a first migration with sequence positions, then replayed again and compared, data included.
 
 **Acceptance:** a database created from the baseline and a database created from the original migrations have identical introspection.
 
@@ -332,6 +333,7 @@ This roadmap comes from a review of the repository after DIA-10, the [PostgreSQL
 - [ADR 0030 — PostgreSQL non-transactional steps: concurrent index creation, opt-in, partial failure, resumption and history](../adr/0030-postgresql-non-transactional-steps.md)
 - [ADR 0031 — PostgreSQL extract: scope, executor contract, omissions, file layout, external declarations and corpus round trip](../adr/0031-postgresql-extract.md)
 - [ADR 0032 — PostgreSQL adopt: replay environment, prefix replay, comparison, object-level differences, history initialization and slices](../adr/0032-postgresql-adopt.md)
+- [ADR 0033 — PostgreSQL compact: replay reuse, baseline rendering, data, restore check, history and slices](../adr/0033-postgresql-compact.md)
 - [Multi-dialect roadmap](dialects.md)
 - [PostgreSQL ALTER TYPE](https://www.postgresql.org/docs/current/sql-altertype.html)
 - [PostgreSQL CREATE INDEX (concurrent builds)](https://www.postgresql.org/docs/current/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)
