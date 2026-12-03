@@ -21,6 +21,8 @@ import type {
   DatabaseOption,
   DefaultAttribute,
   DropDatabase,
+  DropTable,
+  DropView,
   Expression,
   ExpressionDefault,
   ExpressionKeyPart,
@@ -39,6 +41,7 @@ import type {
   NowDefault,
   Query,
   query,
+  RenameTable,
   schema,
   Statement,
   StatementMember,
@@ -63,7 +66,15 @@ assertType<Equal<typeof query, Codec<Query>>>();
 assertType<
   Equal<
     Statement,
-    AlterDatabase | CreateDatabase | CreateIndex | CreateTable | CreateView | DropDatabase
+    | AlterDatabase
+    | CreateDatabase
+    | CreateIndex
+    | CreateTable
+    | CreateView
+    | DropDatabase
+    | DropTable
+    | DropView
+    | RenameTable
   >
 >();
 

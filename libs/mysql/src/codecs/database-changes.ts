@@ -4,13 +4,14 @@ import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
 import type { DatabaseOption } from "./create-database.ts";
-import { finish, memberUnion, need, nonEmpty, peek, reader, take } from "./create-table/clauses.ts";
+import { finish, memberUnion, need, nonEmpty, reader, take } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
 import type { CharacterSetOption, CollateOption } from "./create-table/types.ts";
 import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
-import { notSupportedYet } from "./unsupported.ts";
+import { refuseUnread } from "./unsupported.ts";
+import type { Unread } from "./unsupported.ts";
 
 /** `ALTER {DATABASE | SCHEMA} name option […]`: new default charset and collation. */
 export interface AlterDatabase {
@@ -35,23 +36,6 @@ export interface DatabaseChangeRules {
   readonly names: MysqlNames;
   readonly syntax: MysqlSyntax;
 }
-
-/** A form that is refused, by the codec that detects it and its name in the message. */
-type Unread = readonly [Codec<void>, string];
-
-const refuseUnread = (
-  syntax: MysqlSyntax,
-  state: Reader,
-  forms: readonly Unread[],
-): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const [codec, what] of forms) {
-      if (yield* peek(state, codec)) {
-        const { next } = yield* syntax.trivia.decode(state.cursor);
-        return yield* Effect.fail(notSupportedYet(next, what));
-      }
-    }
-  });
 
 /** Reads `<verb> {DATABASE | SCHEMA}`; anything else fails uncommitted. */
 const head = (syntax: MysqlSyntax, verb: "ALTER" | "DROP") => {

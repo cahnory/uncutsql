@@ -1,5 +1,11 @@
+import { Effect } from "effect";
+
 import { ParseError } from "@uncutsql/codec";
-import type { Cursor } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
+
+import { peek } from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import type { MysqlSyntax } from "./syntax.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -34,3 +40,21 @@ export const notSupportedYet = (cursor: Cursor, subject: string): ParseError =>
     },
     subject,
   );
+
+/** A form that is refused, by the codec that detects it and its name in the message. */
+export type Unread = readonly [Codec<void>, string];
+
+/** Fails with `notSupportedYet` when one of `forms` starts at the reader. */
+export const refuseUnread = (
+  syntax: MysqlSyntax,
+  state: Reader,
+  forms: readonly Unread[],
+): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    for (const [codec, what] of forms) {
+      if (yield* peek(state, codec)) {
+        const { next } = yield* syntax.trivia.decode(state.cursor);
+        return yield* Effect.fail(notSupportedYet(next, what));
+      }
+    }
+  });

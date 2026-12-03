@@ -10,6 +10,7 @@ import type { CreateTable } from "./create-table/types.ts";
 import { createViewKeywords, createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type { AlterDatabase, DropDatabase } from "./database-changes.ts";
+import type { DropTable, DropView, RenameTable } from "./table-changes.ts";
 import { notSupportedYet } from "./unsupported.ts";
 
 /** A schema statement. */
@@ -19,7 +20,10 @@ export type Statement =
   | CreateIndex
   | CreateTable
   | CreateView
-  | DropDatabase;
+  | DropDatabase
+  | DropTable
+  | DropView
+  | RenameTable;
 
 /** A statement kind: the codec of the statements read after a verb and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -32,7 +36,7 @@ export interface StatementMember<A extends { readonly _tag: string }> {
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
   /** The first word of the statement, in lower case; `create` when absent. */
-  readonly verb?: "alter" | "drop";
+  readonly verb?: "alter" | "drop" | "rename";
 }
 
 /** The MySQL statement kinds. */
@@ -40,7 +44,10 @@ export interface MysqlStatementMembers {
   readonly ALTER_DATABASE: StatementMember<AlterDatabase>;
   readonly DATABASE: StatementMember<CreateDatabase>;
   readonly DROP_DATABASE: StatementMember<DropDatabase>;
+  readonly DROP_TABLE: StatementMember<DropTable>;
+  readonly DROP_VIEW: StatementMember<DropView>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly RENAME_TABLE: StatementMember<RenameTable>;
   readonly TABLE: StatementMember<CreateTable>;
   readonly VIEW: StatementMember<CreateView>;
 }
@@ -53,6 +60,9 @@ export const mysqlStatementMembers = (codecs: {
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
   readonly dropDatabase: Codec<DropDatabase>;
+  readonly dropTable: Codec<DropTable>;
+  readonly dropView: Codec<DropView>;
+  readonly renameTable: Codec<RenameTable>;
 }): MysqlStatementMembers => ({
   ALTER_DATABASE: {
     codec: codecs.alterDatabase,
@@ -74,12 +84,34 @@ export const mysqlStatementMembers = (codecs: {
     tags: { DropDatabase: true },
     verb: "drop",
   },
+  DROP_TABLE: {
+    codec: codecs.dropTable,
+    keywords: ["table"],
+    // Rejected by the DROP TABLE codec with a message naming it.
+    modifiers: ["temporary"],
+    tags: { DropTable: true },
+    verb: "drop",
+  },
+  DROP_VIEW: {
+    codec: codecs.dropView,
+    keywords: ["view"],
+    modifiers: [],
+    tags: { DropView: true },
+    verb: "drop",
+  },
   INDEX: {
     codec: codecs.createIndex,
     keywords: ["index"],
     // FULLTEXT and SPATIAL are rejected by the CREATE INDEX codec with a message naming them.
     modifiers: ["fulltext", "spatial", "unique"],
     tags: { CreateIndex: true },
+  },
+  RENAME_TABLE: {
+    codec: codecs.renameTable,
+    keywords: ["table"],
+    modifiers: [],
+    tags: { RenameTable: true },
+    verb: "rename",
   },
   TABLE: {
     codec: codecs.createTable,

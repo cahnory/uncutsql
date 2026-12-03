@@ -203,6 +203,65 @@ const failureMessage = async (effect: Effect.Effect<unknown, { message: string }
   return exit._tag === "Success" ? exit.value.message : "";
 };
 
+// ---------------------------------------------------------------------------
+// ADR 0036 S6-2: DROP TABLE, RENAME TABLE and DROP VIEW as static replay applies them.
+
+native("H2: a view body is checked at CREATE VIEW only (S6-2)", async () => {
+  await server.withDatabase(async (client) => {
+    await assert.rejects(client.query("CREATE VIEW w AS SELECT x FROM missing"), { errno: 1146 });
+    await client.query("CREATE TABLE a (x INT); CREATE VIEW v AS SELECT x FROM a");
+    await client.query("RENAME TABLE a TO b");
+    await assert.rejects(client.query("SELECT * FROM v"), { errno: 1356 });
+    await client.query("RENAME TABLE b TO a");
+    await client.query("SELECT * FROM v");
+    await client.query("DROP TABLE a");
+    await assert.rejects(client.query("SELECT * FROM v"), { errno: 1356 });
+    await client.query("DROP VIEW v");
+  });
+});
+
+native("H6: DROP TABLE of a foreign-key parent is refused (S6-2)", async () => {
+  await server.withDatabase(async (client) => {
+    const family = (p: string, c: string) =>
+      `CREATE TABLE ${p} (id INT PRIMARY KEY); CREATE TABLE ${c} (id INT, FOREIGN KEY (id) REFERENCES ${p} (id))`;
+    await client.query(family("p", "c"));
+    await assert.rejects(client.query("DROP TABLE p"), { errno: 3730 });
+    // All or none, and tables referenced only from within the list go in either order.
+    await assert.rejects(client.query("DROP TABLE c, missing"), { errno: 1051 });
+    await client.query("DROP TABLE p, c");
+    await client.query(family("p", "c"));
+    await client.query("DROP TABLE c, p");
+    await client.query("CREATE DATABASE s6_other");
+    await client.query("CREATE TABLE s6_other.p (id INT PRIMARY KEY)");
+    await client.query("CREATE TABLE c (id INT, FOREIGN KEY (id) REFERENCES s6_other.p (id))");
+    await assert.rejects(client.query("DROP DATABASE s6_other"), { errno: 3730 });
+  });
+});
+
+native("a replayed DROP and RENAME script is the live structure (S6-2)", async () => {
+  const script = `
+    CREATE TABLE a (id INT NOT NULL PRIMARY KEY, x INT, KEY x (x),
+      CONSTRAINT a_chk_7 CHECK (x > 0), CONSTRAINT other CHECK (x < 9), CHECK (x <> 5),
+      CONSTRAINT own FOREIGN KEY (x) REFERENCES a (id));
+    CREATE TABLE b (y INT);
+    CREATE TABLE c (a INT, KEY a (a), CONSTRAINT c_a FOREIGN KEY (a) REFERENCES a (id));
+    CREATE TABLE gone (z INT);
+    CREATE VIEW v AS SELECT y FROM b;
+    RENAME TABLE a TO t, b TO a, t TO b;
+    RENAME TABLE a TO t, b TO a, t TO b;
+    RENAME TABLE a TO r;
+    DROP VIEW v;
+    DROP TABLE gone`;
+  const model = modelOf(script);
+  await withSchema(script, async (session) => {
+    const live = await Effect.runPromise(inspectDatabase(session, []));
+    const diff = await Effect.runPromise(
+      diffDatabases(canonicalDatabaseSchema(model, live.defaults), live.schema),
+    );
+    assert.deepEqual(diff.changes, []);
+  });
+});
+
 for (const fixture of schemas) {
   test(
     `${fixture.file}: the canonical live model is the canonical desired model`,

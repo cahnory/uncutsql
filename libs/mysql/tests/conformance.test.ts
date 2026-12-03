@@ -280,6 +280,22 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["DROP DATABASE d"],
     rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
   },
+  dropTable: {
+    accepted: ["DROP TABLE t", "drop table db.a, `B`"],
+    rejected: [
+      "DROP TABLE",
+      "DROP TABLE t,",
+      "DROP TABLE IF EXISTS t",
+      "DROP TEMPORARY TABLE t",
+      "DROP TABLE t CASCADE",
+      "DROP TABLE a.b.c",
+      "DROP VIEW v",
+    ],
+  },
+  dropView: {
+    accepted: ["DROP VIEW v", "drop view db.a, b"],
+    rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v RESTRICT", "DROP TABLE t"],
+  },
   expression: {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
     rejected: ["a AND", "(SELECT 1)", "1 +"],
@@ -322,6 +338,10 @@ const mysqlCorpus: RuleCorpus = {
       "SELECT a FROM t OFFSET 1",
     ],
   },
+  renameTable: {
+    accepted: ["RENAME TABLE a TO b", "rename table db.a to db.`c`, b TO a"],
+    rejected: ["RENAME TABLE a", "RENAME TABLE a TO", "RENAME TABLE a TO b,", "RENAME USER a TO b"],
+  },
   schema: {
     accepted: [
       "",
@@ -343,7 +363,7 @@ const mysqlCorpus: RuleCorpus = {
     ],
     rejected: [
       "CREATE",
-      "DROP TABLE t",
+      "TRUNCATE TABLE t",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE ALGORITHM = UNDEFINED VIEW v AS SELECT a FROM t",
       "CREATE TRIGGER x",
@@ -365,9 +385,21 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["DROP SCHEMA d"],
     rejected: ["DROP VIEW v"],
   },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v"],
+    rejected: ["DROP TABLE t"],
+  },
   "statements.INDEX.codec": {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t (a) INVISIBLE"],
+  },
+  "statements.RENAME_TABLE.codec": {
+    accepted: ["RENAME TABLE a TO b"],
+    rejected: ["DROP TABLE t"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -566,21 +598,9 @@ modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
 const notReplayableYet: Readonly<Record<string, string>> = {
   "equivalence/add-column": "S6-3",
   "equivalence/change-column": "S6-3",
-  "equivalence/rename-table": "S6-2",
   "tests/fixtures/schema/valid/checks.sql": "S6-4",
-  "tests/fixtures/schema/valid/columns.sql": "S6-2",
-  "tests/fixtures/schema/valid/comments-and-case.sql": "S6-2",
-  "tests/fixtures/schema/valid/create-index.sql": "S6-2",
-  "tests/fixtures/schema/valid/defaults.sql": "S6-2",
-  "tests/fixtures/schema/valid/empty-statements.sql": "S6-2",
   "tests/fixtures/schema/valid/foreign-keys.sql": "S6-4",
-  "tests/fixtures/schema/valid/generated.sql": "S6-2",
-  "tests/fixtures/schema/valid/index-types.sql": "S6-2",
-  "tests/fixtures/schema/valid/indexes.sql": "S6-2",
-  "tests/fixtures/schema/valid/keys.sql": "S6-2",
-  "tests/fixtures/schema/valid/qualified-names.sql": "S6-2",
-  "tests/fixtures/schema/valid/view-characteristics.sql": "S6-2",
-  "tests/fixtures/schema/valid/views.sql": "S6-2",
+  "tests/fixtures/schema/valid/qualified-names.sql": "S6-4",
 };
 
 replayConformance(

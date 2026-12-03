@@ -54,6 +54,8 @@ import type { Query } from "./codecs/query/types.ts";
 import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { mysqlSyntax } from "./codecs/syntax.ts";
+import { dropTableRule, dropViewRule, renameTableRule } from "./codecs/table-changes.ts";
+import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts";
 import {
   copyTypeNameMembers,
   mysqlTypeNameMembers,
@@ -87,6 +89,10 @@ export interface MysqlGrammar {
   readonly createView: Codec<CreateView>;
   /** `DROP {DATABASE | SCHEMA} name`. */
   readonly dropDatabase: Codec<DropDatabase>;
+  /** `DROP TABLE [db.]name [, …]`. */
+  readonly dropTable: Codec<DropTable>;
+  /** `DROP VIEW [db.]name [, …]`. */
+  readonly dropView: Codec<DropView>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
   /** A database, table, column, index or constraint name: bare unless reserved, or backticked. */
@@ -98,6 +104,8 @@ export interface MysqlGrammar {
    * `ORDER BY` and `LIMIT`.
    */
   readonly query: Codec<Query>;
+  /** `RENAME TABLE [db.]a TO [db.]b [, …]`. */
+  readonly renameTable: Codec<RenameTable>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** One statement without terminator, dispatched on its verb and the keyword after it. */
@@ -255,6 +263,10 @@ export const assembleMysqlGrammar = (
   const createDatabase = createDatabaseRule(databaseRules);
   const alterDatabase = alterDatabaseRule(databaseRules);
   const dropDatabase = dropDatabaseRule(databaseRules);
+  const tableChangeRules = { names, syntax };
+  const dropTable = dropTableRule(tableChangeRules);
+  const dropView = dropViewRule(tableChangeRules);
+  const renameTable = renameTableRule(tableChangeRules);
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
   const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
@@ -268,6 +280,9 @@ export const assembleMysqlGrammar = (
       createTable,
       createView,
       dropDatabase,
+      dropTable,
+      dropView,
+      renameTable,
     }),
   );
   const statement = statementRule(statements, tokens.trivia);
@@ -282,10 +297,13 @@ export const assembleMysqlGrammar = (
     createTable,
     createView,
     dropDatabase,
+    dropTable,
+    dropView,
     expression,
     identifier: names.identifier,
     lexicon: freezeLexicon(lexicon),
     query,
+    renameTable,
     schema: schemaRule(statement, tokens.trivia),
     statement,
     statements,

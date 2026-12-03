@@ -4,10 +4,11 @@ import type {
   DerivedNames,
   LoweringProfile,
   MysqlLowering,
-  RenameRule,
 } from "@uncutsql/mysql";
 
-import { mariadbModelProfile } from "./model.ts";
+import { mariadbModelProfile, mariadbRenameRule } from "./model.ts";
+
+export { mariadbRenameRule };
 
 /*
  * MariaDB's lowering profile (ADR 0012 Decision 4, rows 22, 25 and 31 after P12, P13, P14 and
@@ -49,9 +50,6 @@ export const mariadbDerivedNames: DerivedNames = Object.freeze({
     return String(numbered.length + 1);
   },
 });
-
-/** P14: `RENAME TABLE` keeps every constraint name. */
-export const mariadbRenameRule: RenameRule = (name) => name;
 
 /** The first line of MariaDB's scripts. */
 export const mariadbScriptHeader =

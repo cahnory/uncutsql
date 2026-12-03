@@ -9,6 +9,8 @@ import type {
 import type { IndexType } from "../codecs/create-table/types.ts";
 import { charsetRules, mysqlCharsets } from "./charsets.ts";
 import type { CharsetRules, CharsetTable } from "./charsets.ts";
+import { renamedConstraintName } from "./rename.ts";
+import type { RenameRule } from "./rename.ts";
 
 /*
  * The model profile of ADR 0012 Decision 4: the data and rules that `mysqlModel(profile)`
@@ -62,6 +64,8 @@ export interface ModelProfile {
    * Decision 2): none on MySQL.
    */
   readonly indexTypes: readonly IndexType[];
+  /** The name a declared `CHECK` or foreign key has after `RENAME TABLE`. */
+  readonly renameRule: RenameRule;
   /** The name of the subset in diagnostics that refuse an extension; absent means `MySQL`. */
   readonly subsetName?: string;
   /** Which key parts count when a key covers a foreign key. */
@@ -108,6 +112,7 @@ export const mysqlModelProfile: ModelProfile = Object.freeze({
   constraintNameScope: mysqlConstraintNameScope,
   impliedIndexType: () => undefined,
   indexTypes: Object.freeze([]),
+  renameRule: renamedConstraintName,
   usableKeyPart: mysqlUsableKeyPart,
 });
 
@@ -117,6 +122,7 @@ export interface ModelRules {
   readonly constraintNameScope: ConstraintNameScope;
   readonly impliedIndexType: ImpliedIndexType;
   readonly indexTypes: readonly IndexType[];
+  readonly renameRule: RenameRule;
   readonly subsetName: string;
   readonly usableKeyPart: UsableKeyPart;
 }
@@ -126,6 +132,7 @@ export const modelRules = (profile: ModelProfile): ModelRules => ({
   constraintNameScope: profile.constraintNameScope,
   impliedIndexType: profile.impliedIndexType,
   indexTypes: profile.indexTypes,
+  renameRule: profile.renameRule,
   subsetName: profile.subsetName ?? "MySQL",
   usableKeyPart: profile.usableKeyPart,
 });

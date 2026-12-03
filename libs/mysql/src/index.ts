@@ -74,6 +74,8 @@ export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts
 export type { CreateIndex } from "./codecs/create-index.ts";
 export type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type { DropTable, DropView, RenameTable, TableRename } from "./codecs/table-changes.ts";
+export type { TableName } from "./codecs/create-table/clauses.ts";
 export type {
   AllColumns,
   CompoundSelect,

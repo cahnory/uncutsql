@@ -27,6 +27,12 @@ const relation = (identity: TableIdentity) =>
     return identity.schema === undefined ? table : `${yield* name(identity.schema)}.${table}`;
   });
 
+/** The AST name of a relation. */
+const tableName = (identity: TableIdentity) =>
+  identity.schema === undefined
+    ? { name: identity.name }
+    : { database: identity.schema, name: identity.name };
+
 /** `CHARACTER SET = x COLLATE = y`. */
 const charsetPair = (charset: string, collation: string) =>
   Effect.gen(function* () {
@@ -142,19 +148,24 @@ const encodeStatement = (
           name: statement.name,
         });
       case "DropViews":
-        return `DROP VIEW ${(yield* Effect.forEach(statement.views, relation)).join(", ")}`;
+        return yield* grammar.dropView.encode({
+          _tag: "DropView",
+          views: statement.views.map(tableName),
+        });
       case "DropTables":
-        return `DROP TABLE ${(yield* Effect.forEach(statement.tables, relation)).join(", ")}`;
-      case "RenameTables": {
+        return yield* grammar.dropTable.encode({
+          _tag: "DropTable",
+          tables: statement.tables.map(tableName),
+        });
+      case "RenameTables":
         // The target keeps the source's database: an unqualified target would move the table.
-        const pairs = yield* Effect.forEach(statement.pairs, ([table, target]) =>
-          Effect.gen(function* () {
-            const to = yield* relation({ ...table, name: target });
-            return `${yield* relation(table)} TO ${to}`;
-          }),
-        );
-        return `RENAME TABLE ${pairs.join(", ")}`;
-      }
+        return yield* grammar.renameTable.encode({
+          _tag: "RenameTable",
+          renames: statement.pairs.map(([table, target]) => ({
+            from: tableName(table),
+            to: tableName({ ...table, name: target }),
+          })),
+        });
       case "CreateTable": {
         // The elements on one line: `format` lays the same codecs out one element per line.
         const definition = statement.definition;

@@ -24,10 +24,12 @@ import type {
 
 import type { CreateDatabase } from "./codecs/create-database.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
+import type { TableName } from "./codecs/create-table/clauses.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import type { Statement } from "./codecs/schema.ts";
+import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts";
 import { statementLocation } from "./documents.ts";
 import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
@@ -39,6 +41,7 @@ import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/nam
 import { namespaceStatement } from "./model/namespaces.ts";
 import { modelRules, mysqlModelProfile } from "./model/profile.ts";
 import type { ModelProfile, ModelRules } from "./model/profile.ts";
+import { renameReferences, renameTableModel } from "./model/renames.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
 import { queryRelations, viewModel, viewsInDependencyOrder, viewSyntax } from "./model/views.ts";
 
@@ -50,6 +53,13 @@ const collisions: ReadonlySet<string> = new Set([
   "DuplicateConstraintName",
   "IgnoredIfNotExists",
   "RelationNameCollision",
+]);
+
+/** The codes of a reference to a relation that does not exist. */
+const absences: ReadonlySet<string> = new Set([
+  "UndeclaredTable",
+  "UndeclaredView",
+  "UnknownTable",
 ]);
 
 /** The comparison key of a relation under the case rules: its database and folded name. */
@@ -94,7 +104,9 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * Statements apply in source order, as MySQL executes them (ADR 0036 Decision 3): a qualifier
  * must name a database that an earlier `CREATE DATABASE` declares and no later `DROP DATABASE`
  * removed, and `IF NOT EXISTS` on an existing object adds nothing. `ALTER DATABASE` changes the
- * defaults that later tables inherit. Names that differ only by case, and references whose
+ * defaults that later tables inherit. `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or
+ * not at all; a rename carries into foreign keys, and view bodies, checked at `CREATE VIEW`, are
+ * kept as written. Names that differ only by case, and references whose
  * spelling differs from the declaration only by case, are reported, since their meaning depends
  * on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every diagnostic, each
  * with the `statement` (and, in a combined document, the `document`) it comes from.
@@ -108,8 +120,14 @@ const toSchema = (
     const diagnostics: DiffDiagnostic[] = [];
     // Databases that a refused DROP DATABASE keeps: what then collides with them is not reported.
     const kept = new Set<string>();
+    // The relations that a refused DROP or RENAME names: nothing more is reported on their
+    // existence (ADR 0036 Decision 3).
+    const failed = new Set<string>();
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
       if (table.schema !== undefined && kept.has(table.schema) && collisions.has(code)) {
+        return;
+      }
+      if (failed.has(tableKey(table)) && (collisions.has(code) || absences.has(code))) {
         return;
       }
       diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
@@ -119,7 +137,7 @@ const toSchema = (
       { readonly model: DatabaseNamespace; readonly pair: CharsetPair | undefined }
     >();
     const namespaceCase = new Map<string, string>();
-    const relations = new Map<string, DatabaseTable>();
+    let relations = new Map<string, DatabaseTable>();
     // Views share the table name space, and its case rules.
     const views = new Map<string, DatabaseView>();
     const relationCase = new Map<string, string>();
@@ -378,6 +396,7 @@ const toSchema = (
           relationCase.set(relationCaseKey(identity), statement.name);
         }
         relations.set(key, table);
+        failed.delete(key);
         origin.set(key, position);
         generated.set(key, live);
         for (const item of ownNames) {
@@ -420,6 +439,9 @@ const toSchema = (
         generated.set(key, next.live);
         return;
       }
+      if (failed.has(key)) {
+        return;
+      }
       if (views.has(key)) {
         local("UnknownTable", `${what}: ${label} is a view, which has no index`);
         return;
@@ -449,7 +471,7 @@ const toSchema = (
           continue;
         }
         const key = tableKey(target);
-        if (relations.has(key) || views.has(key)) {
+        if (relations.has(key) || views.has(key) || failed.has(key)) {
           continue;
         }
         const declared = relationCase.get(relationCaseKey(target));
@@ -478,7 +500,234 @@ const toSchema = (
         relationCase.set(relationCaseKey(identity), statement.name);
       }
       views.set(key, viewModel(statement, identity));
+      failed.delete(key);
       origin.set(key, position);
+    };
+
+    /** Checks that a statement's target is a relation of `kind`, reporting why it is not. */
+    const existing = (identity: TableIdentity, kind: "table" | "view", verb: string): boolean => {
+      const label = relationLabel(identity);
+      const what = `${verb} ${label}`;
+      const local = (code: string, message: string) => report(identity, code, message);
+      if (
+        identity.schema !== undefined &&
+        !database(
+          identity,
+          identity.schema,
+          (declared) =>
+            `${what}: database ${identity.schema} is declared as ${declared}: the spellings differ only by case`,
+          `${what}: database ${identity.schema} is not declared by an earlier statement`,
+        )
+      ) {
+        return false;
+      }
+      const key = tableKey(identity);
+      if ((kind === "table" ? relations : views).has(key)) {
+        return true;
+      }
+      if ((kind === "table" ? views : relations).has(key)) {
+        local("WrongObjectKind", `${what}: ${label} is a ${kind === "table" ? "view" : "table"}`);
+        return false;
+      }
+      const declared = relationCase.get(relationCaseKey(identity));
+      if (declared !== undefined) {
+        local(
+          "CaseMismatch",
+          `${what}: ${kind} ${label} is declared as ${declared}: the spellings differ only by case`,
+        );
+        return false;
+      }
+      local(
+        kind === "table" ? "UndeclaredTable" : "UndeclaredView",
+        `${what}: ${kind} ${label} is not declared by an earlier statement`,
+      );
+      return false;
+    };
+
+    const identityOf = (item: TableName) => relationIdentity(item.database, item.name);
+
+    // All or none. As MySQL does, a table referenced only by tables of the same list is dropped,
+    // whatever their order.
+    const dropTable = (statement: DropTable) => {
+      const targets = statement.tables.map(identityOf);
+      const listed = new Set(targets.map(tableKey));
+      const dropped = new Set<string>();
+      let refused = false;
+      for (const identity of targets) {
+        const key = tableKey(identity);
+        const label = relationLabel(identity);
+        if (dropped.has(key)) {
+          report(
+            identity,
+            "UndeclaredTable",
+            `DROP TABLE ${label}: table ${label} is listed twice`,
+          );
+          refused = true;
+          continue;
+        }
+        if (!existing(identity, "table", "DROP TABLE")) {
+          refused = true;
+          continue;
+        }
+        dropped.add(key);
+        const child = [...relations].find(
+          ([other, table]) =>
+            !listed.has(other) &&
+            table.constraints.some(
+              (item) =>
+                item.kind === "ForeignKey" &&
+                tableKey(
+                  relationIdentity(
+                    item.properties["database"] as string | undefined,
+                    item.properties["table"] as string,
+                  ),
+                ) === key,
+            ),
+        );
+        if (child !== undefined) {
+          report(
+            identity,
+            "DependentObject",
+            `DROP TABLE ${label}: a foreign key of table ${relationLabel(child[1].identity)} references it`,
+          );
+          refused = true;
+        }
+      }
+      if (refused) {
+        for (const key of listed) {
+          failed.add(key);
+        }
+        return;
+      }
+      for (const identity of targets) {
+        removeRelation(identity);
+      }
+    };
+
+    const dropView = (statement: DropView) => {
+      const targets = statement.views.map(identityOf);
+      const dropped = new Set<string>();
+      let refused = false;
+      for (const identity of targets) {
+        const key = tableKey(identity);
+        const label = relationLabel(identity);
+        if (dropped.has(key)) {
+          report(identity, "UndeclaredView", `DROP VIEW ${label}: view ${label} is listed twice`);
+          refused = true;
+        } else if (existing(identity, "view", "DROP VIEW")) {
+          dropped.add(key);
+        } else {
+          refused = true;
+        }
+      }
+      if (refused) {
+        for (const identity of targets) {
+          failed.add(tableKey(identity));
+        }
+        return;
+      }
+      for (const identity of targets) {
+        removeRelation(identity);
+      }
+    };
+
+    /** Applies one pair of `RENAME TABLE`; `false`, after reporting why, when it cannot. */
+    const renameOne = (from: TableIdentity, to: TableIdentity): boolean => {
+      const verb = "RENAME TABLE";
+      if (!existing(from, "table", verb)) {
+        return false;
+      }
+      const what = `${verb} ${relationLabel(from)} TO ${relationLabel(to)}`;
+      const local = (code: string, message: string) => {
+        report(to, code, `${what}: ${message}`);
+        return false;
+      };
+      if (
+        to.schema !== undefined &&
+        !database(
+          to,
+          to.schema,
+          (declared) =>
+            `${what}: database ${to.schema} is declared as ${declared}: the spellings differ only by case`,
+          `${what}: database ${to.schema} is not declared by an earlier statement`,
+        )
+      ) {
+        return false;
+      }
+      const source = tableKey(from);
+      const target = tableKey(to);
+      if (relations.has(target) || views.has(target)) {
+        return local(
+          "RelationNameCollision",
+          `the name of a table or view of its database is taken`,
+        );
+      }
+      const other = relationCase.get(relationCaseKey(to));
+      // A table may change the case of its own name.
+      if (other !== undefined && !(relationCaseKey(to) === relationCaseKey(from))) {
+        return local(
+          "CaseCollision",
+          `relations ${other} and ${to.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+        );
+      }
+      const table = relations.get(source)!;
+      const renamed = renameTableModel(table, to, rules.renameRule);
+      const live = generated.get(source) ?? [];
+      const declaredAt = origin.get(source)!;
+      const nameScope = rules.constraintNameScope;
+      const at = [...relations.keys()].indexOf(source);
+      removeRelation(from);
+      const scope = nameScope.scope(to);
+      for (const name of nameScope.names(renamed)) {
+        const claimed = JSON.stringify([scope, foldKey(name)]);
+        if (constraintNames.has(claimed)) {
+          return local(
+            "DuplicateConstraintName",
+            `constraint name ${name} is already used in ${nameScope.within} by a CHECK or FOREIGN KEY`,
+          );
+        }
+        constraintNames.add(claimed);
+      }
+      // The table keeps its position, and other tables' foreign keys follow it.
+      const entries = [...relations];
+      entries.splice(at, 0, [target, renamed]);
+      relations = new Map(
+        entries.map(([key, item]) => [key, renameReferences(item, from, to)] as const),
+      );
+      generated.set(target, live);
+      origin.set(target, declaredAt);
+      relationCase.set(relationCaseKey(to), to.name);
+      failed.delete(target);
+      return true;
+    };
+
+    // Pairs apply left to right, so a swap through a third name works; a failed one undoes all.
+    const renameTable = (statement: RenameTable) => {
+      const saved = {
+        constraintNames: [...constraintNames],
+        generated: [...generated],
+        origin: [...origin],
+        relationCase: [...relationCase],
+        relations,
+      };
+      relations = new Map(relations);
+      const pairs = statement.renames.map(
+        (item) => [identityOf(item.from), identityOf(item.to)] as const,
+      );
+      if (pairs.every(([from, to]) => renameOne(from, to))) {
+        return;
+      }
+      relations = saved.relations;
+      constraintNames.clear();
+      for (const name of saved.constraintNames) {
+        constraintNames.add(name);
+      }
+      restore(generated, saved.generated);
+      restore(origin, saved.origin);
+      restore(relationCase, saved.relationCase);
+      for (const identity of pairs.flat()) {
+        failed.add(tableKey(identity));
+      }
     };
 
     /** Locates the diagnostics reported since `from` at the statement `index`. */
@@ -508,6 +757,15 @@ const toSchema = (
           break;
         case "DropDatabase":
           dropDatabase(statement);
+          break;
+        case "DropTable":
+          dropTable(statement);
+          break;
+        case "DropView":
+          dropView(statement);
+          break;
+        case "RenameTable":
+          renameTable(statement);
           break;
       }
       locate(before, index);
@@ -541,6 +799,14 @@ const toSchema = (
       ? Effect.fail(new SchemaDiffError({ diagnostics }))
       : Effect.succeed(result);
   });
+
+/** Replaces the entries of a map. */
+const restore = <K, V>(map: Map<K, V>, entries: readonly (readonly [K, V])[]): void => {
+  map.clear();
+  for (const [key, value] of entries) {
+    map.set(key, value);
+  }
+};
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 

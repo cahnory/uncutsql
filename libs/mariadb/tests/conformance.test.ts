@@ -284,6 +284,22 @@ const mariadbCorpus: RuleCorpus = {
     accepted: ["DROP DATABASE d"],
     rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
   },
+  dropTable: {
+    accepted: ["DROP TABLE t", "drop table db.a, `B`"],
+    rejected: [
+      "DROP TABLE",
+      "DROP TABLE t,",
+      "DROP TABLE IF EXISTS t",
+      "DROP TEMPORARY TABLE t",
+      "DROP TABLE t CASCADE",
+      "DROP TABLE a.b.c",
+      "DROP VIEW v",
+    ],
+  },
+  dropView: {
+    accepted: ["DROP VIEW v", "drop view db.a, b"],
+    rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v RESTRICT", "DROP TABLE t"],
+  },
   expression: {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END", "json_valid(a)"],
     rejected: ["a AND", "(SELECT 1)", "1 +", "a || b", "CAST(a AS YEAR)"],
@@ -309,6 +325,10 @@ const mariadbCorpus: RuleCorpus = {
       "SELECT a FROM t RETURNING a",
       "SELECT a FROM t /*M! WHERE a > 1 */",
     ],
+  },
+  renameTable: {
+    accepted: ["RENAME TABLE a TO b", "rename table db.a to db.`c`, b TO a"],
+    rejected: ["RENAME TABLE a", "RENAME TABLE a TO", "RENAME TABLE a TO b,", "RENAME USER a TO b"],
   },
   schema: {
     accepted: [
@@ -337,7 +357,7 @@ const mariadbCorpus: RuleCorpus = {
     ],
     rejected: [
       "CREATE",
-      "DROP TABLE t",
+      "TRUNCATE TABLE t",
       "CREATE SEQUENCE s",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE TEMPORARY TABLE t (a INT)",
@@ -356,9 +376,21 @@ const mariadbCorpus: RuleCorpus = {
     accepted: ["DROP SCHEMA d"],
     rejected: ["DROP VIEW v"],
   },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v"],
+    rejected: ["DROP TABLE t"],
+  },
   "statements.INDEX.codec": {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t ((a + 1))"],
+  },
+  "statements.RENAME_TABLE.codec": {
+    accepted: ["RENAME TABLE a TO b"],
+    rejected: ["DROP TABLE t"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -547,24 +579,12 @@ modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
  * MariaDB runs MySQL's equivalence and difference pairs as well as its own schemas.
  */
 const notReplayableYet: Readonly<Record<string, string>> = {
-  "../mysql/tests/fixtures/schema/valid/columns.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/comments-and-case.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/create-index.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/empty-statements.sql": "S6-5",
   "../mysql/tests/fixtures/schema/valid/foreign-keys.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/index-types.sql": "S6-5",
   "../mysql/tests/fixtures/schema/valid/qualified-names.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/view-characteristics.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/views.sql": "S6-5",
   "equivalence/add-column": "S6-5",
   "equivalence/change-column": "S6-5",
-  "equivalence/rename-table": "S6-5",
   "tests/fixtures/schema/valid/checks.sql": "S6-5",
-  "tests/fixtures/schema/valid/comments.sql": "S6-5",
   "tests/fixtures/schema/valid/generated.sql": "S6-5",
-  "tests/fixtures/schema/valid/index-types.sql": "S6-5",
-  "tests/fixtures/schema/valid/json-as-longtext.sql": "S6-5",
-  "tests/fixtures/schema/valid/keys.sql": "S6-5",
   "tests/fixtures/schema/valid/name-scope.sql": "S6-5",
 };
 

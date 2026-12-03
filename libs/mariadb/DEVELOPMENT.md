@@ -80,6 +80,7 @@ MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `tri
 | `charsets`            | `src/charsets.ts`: the subset's collations by full name, the `0900` aliases as their own names, MariaDB defaults | Rows 14, 15, P9       |
 | `constraintNameScope` | Per table: `CHECK` names, and each foreign key's constraint name, else its `index_name`                          | Row 23, P12, P13      |
 | `usableKeyPart`       | No prefix length; a `DESC` part covers a foreign key                                                             | Row 24, P13           |
+| `renameRule`          | `mariadbRenameRule`: `RENAME TABLE` keeps every constraint name                                                  | P14                   |
 | `indexTypes`          | `["HASH"]`: `USING HASH` is `mysql:using: "HASH"`                                                                | ADR 0021, I1–I4       |
 | `impliedIndexType`    | `mariadbImpliedIndexType`: `HASH` for a long unique key (see below)                                              | ADR 0021, PGA-08-11-b |
 
@@ -153,6 +154,10 @@ Decision 8) over MariaDB's schemas and over MySQL's `equivalences` and `differen
 `@uncutsql/mysql/conformance`). Every fixture in its `notReplayableYet` list waits for S6-5. `ALTER DATABASE` and
 `DROP DATABASE` replay through MySQL's grammar and model under MariaDB's profile
 ([notes](../mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1)).
+`DROP TABLE`, `DROP VIEW` and `RENAME TABLE` replay the same way
+([notes](../mysql/DEVELOPMENT.md#static-replay-tables-and-views-adr-0036-s6-2)). Their rules
+(H2, H6, and a `DROP TABLE` list holding a parent and its child) are probed on MySQL only;
+S6-5 confirms them on MariaDB.
 
 ### Fixtures and corpus
 

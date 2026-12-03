@@ -18,6 +18,21 @@ const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const parse = (text: string) => run(schemaDocument.decode(text));
 const modelOf = (text: string): DatabaseSchema => run(toDatabaseSchema(parse(text)));
 
+test("RENAME TABLE keeps every constraint name, and foreign keys follow the table", () => {
+  const { tables } = modelOf(`CREATE TABLE a (id INT NOT NULL PRIMARY KEY, KEY up (id),
+      CONSTRAINT a_chk_1 CHECK (id > 0), CONSTRAINT a_ibfk_1 FOREIGN KEY up (id) REFERENCES a (id));
+    RENAME TABLE a TO b`);
+  assert.deepEqual(
+    tables[0]!.constraints
+      .filter((item) => item.kind !== "PrimaryKey")
+      .map(({ properties }) => [properties["name"], properties["table"]]),
+    [
+      ["a_chk_1", undefined],
+      ["a_ibfk_1", "b"],
+    ],
+  );
+});
+
 const diagnostics = (text: string) => {
   const result = run(Effect.result(toDatabaseSchema(parse(text))));
   assert.ok(Result.isFailure(result), `${text} is accepted`);

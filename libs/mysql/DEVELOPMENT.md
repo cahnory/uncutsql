@@ -323,6 +323,7 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
 | `charsets`            | `CharsetTable`: `{ collations, defaults }`                           | `mysqlCharsets`: `collationCharsets` and `defaultCollations` of `model/charsets.ts`                                 |
 | `constraintNameScope` | `ConstraintNameScope`: `{ names(table), scope(identity), within }`   | Named `CHECK` and `FOREIGN KEY` constraints (column checks included), scoped per database, `within: "its database"` |
 | `usableKeyPart`       | `UsableKeyPart`: `(term: { column, length?, order? }) => boolean`    | No length and no `order` (`DESC`)                                                                                   |
+| `renameRule`          | `RenameRule`: `(name, from, to) => string`, on `RENAME TABLE`        | `renamedConstraintName` (`model/rename.ts`)                                                                         |
 | `indexTypes`          | `readonly IndexType[]`: the types kept as `mysql:using`              | `[]`                                                                                                                |
 | `impliedIndexType`    | `ImpliedIndexType`: `(index, column(key)) => IndexType \| undefined` | `() => undefined`                                                                                                   |
 
@@ -477,13 +478,36 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
   table); existing tables keep theirs, which generated scripts change with `ALTER TABLE`.
 - `DROP DATABASE` removes the namespace, its tables and views and the names they claim. A
   foreign key of another database that references it gives `DependentObject` (MySQL error
-  3730; not probed natively, to confirm with H6 in S6-2); collisions with what the refused drop
+  3730, confirmed natively in S6-2); collisions with what the refused drop
   keeps are then not reported. Views of other databases that read it are left as written (H2).
 - Statements the grammar does not read fail with `… at <line>:<column> is not supported yet`
   (`src/codecs/unsupported.ts`). An unknown keyword after `CREATE` ends with
   `(other statements are not supported yet)`.
 - Statement members have a `verb` (`create` when absent); `ALTER_DATABASE` and `DROP_DATABASE`
   are the `alter` and `drop` ones. The migration writer uses their codecs.
+
+## Static replay: tables and views (ADR 0036 S6-2)
+
+- `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` (`codecs/table-changes.ts`, also used by the
+  migration writer) apply whole or not at all. Codes: `UndeclaredTable`, `UndeclaredView`,
+  `WrongObjectKind`, `DependentObject`, `UndeclaredNamespace`, `CaseMismatch` and, for a rename
+  target, `RelationNameCollision`, `CaseCollision` and `DuplicateConstraintName`. After a refused
+  statement, no existence or collision diagnostic is reported on the relations it names, until a
+  statement creates them.
+- `RENAME TABLE` (`model/renames.ts`) applies the profile's `renameRule` to declared constraint
+  names and rewrites foreign keys, its own included. Index names are unchanged, so a rename that
+  renames a foreign key whose generated key bears that name fails with `FormDependentIndexName`.
+  MySQL also renames views with `RENAME TABLE`; the replay refuses it (`WrongObjectKind`), since
+  ADR 0036 requires a table source.
+- Views are checked at `CREATE VIEW` only and keep their query. `fromDatabaseSchema` and
+  lowering refuse a model whose view reads a missing relation.
+- **H2 confirmed** on MySQL 8.4.13.1: `CREATE VIEW` over a missing table fails (1146); after a
+  `DROP TABLE` or `RENAME TABLE` of what a view reads, the statement succeeds and querying the view
+  fails (1356).
+- **H6 (drop part) confirmed, with one precision:** `DROP TABLE` of a parent fails (3730), but one
+  statement listing the parent and its child succeeds in either order.
+- Native checks: `libs/mysql-driver/tests/native.test.ts` (S6-2), including the replayed model of a
+  swap-and-drop script against the live one. MariaDB is not probed (S6-5).
 
 ## Migration script format
 
@@ -519,6 +543,9 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-2: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `DROP TABLE`,
+  `DROP VIEW` and `RENAME TABLE`, and a member's `verb` may be `rename`. `ModelProfile` gains the
+  required `renameRule`.
 - SCR-06-1: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain the `ALTER DATABASE`
   and `DROP DATABASE` forms. Changed messages: the unknown-`CREATE` rejection ends with "not
   supported yet"; another leading verb gives `The <VERB> <OBJECT> statement at … is not
@@ -571,6 +598,5 @@ Any other value, a malformed URL, a failed download or a server that cannot star
 `tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
 Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
-`DROP TABLE`, `DROP VIEW` and `RENAME TABLE` wait for S6-2, column actions for S6-3, keys and
-checks for S6-4. MariaDB runs these pairs too.
+column actions wait for S6-3, keys, checks and the normal form for S6-4. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.

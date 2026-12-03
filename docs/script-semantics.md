@@ -183,8 +183,10 @@ No data or session statement is emitted.
 | `CREATE [OR REPLACE] [SQL SECURITY {DEFINER \| INVOKER}] VIEW …` (no `ALGORITHM`, `DEFINER`) | `codecs/create-view.ts:44-57`                          |
 | `ALTER {DATABASE \| SCHEMA} name <charset and collation options>`                            | `codecs/database-changes.ts` (S6-1)                    |
 | `DROP {DATABASE \| SCHEMA} name` (no `IF EXISTS`)                                            | `codecs/database-changes.ts` (S6-1)                    |
+| `DROP TABLE a[, b …]`, `DROP VIEW a[, b …]` (no `IF EXISTS`, `CASCADE` or `RESTRICT`)        | `codecs/table-changes.ts` (S6-2)                       |
+| `RENAME TABLE a TO b[, c TO d …]`                                                            | `codecs/table-changes.ts` (S6-2)                       |
 
-Emitted but not accepted yet: every `ALTER TABLE`, `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` form.
+Emitted but not accepted yet: every `ALTER TABLE` form.
 
 ## MariaDB (derived from MySQL)
 

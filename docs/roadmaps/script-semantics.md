@@ -159,6 +159,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Parse, encode and format every statement form of the MySQL inventory in `libs/mysql`, including `CHANGE`, `MODIFY`, `RENAME TABLE` and `RENAME INDEX`, and apply them in `toDatabaseSchema`.
   - SCR-06-1: source-order replay with statement locations, `ALTER DATABASE` and `DROP DATABASE`, for MariaDB too ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1)).
+  - SCR-06-2: `DROP TABLE`, `RENAME TABLE` and `DROP VIEW` replay; H2 and the drop part of H6 confirmed on MySQL ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-tables-and-views-adr-0036-s6-2)).
 - [ ] Cover the forms MariaDB emits differently, in `libs/mariadb`, without MySQL branching on it.
 - [ ] Accept them in schema files as the ADR decides; document them in both README.md files.
 

@@ -6,6 +6,7 @@ import type {
   ImpliedIndexType,
   ModelProfile,
   MysqlModel,
+  RenameRule,
   UsableKeyPart,
 } from "@uncutsql/mysql";
 
@@ -133,12 +134,16 @@ export const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
   return known && total > maxBtreeKeyBytes ? "HASH" : undefined;
 };
 
+/** P14: `RENAME TABLE` keeps every constraint name. */
+export const mariadbRenameRule: RenameRule = (name) => name;
+
 /** MariaDB 12.3.4's model profile. */
 export const mariadbModelProfile: ModelProfile = Object.freeze({
   charsets: mariadbCharsets,
   constraintNameScope: mariadbConstraintNameScope,
   impliedIndexType: mariadbImpliedIndexType,
   indexTypes: Object.freeze(["HASH" as const]),
+  renameRule: mariadbRenameRule,
   subsetName: "MariaDB",
   usableKeyPart: mariadbUsableKeyPart,
 });

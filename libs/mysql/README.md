@@ -26,6 +26,13 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   earlier statement. Tables created after `ALTER DATABASE` inherit the new defaults; existing
   tables keep theirs. `DROP DATABASE` removes the database's tables and views, and is refused
   while a foreign key of another database references one of its tables.
+- **`DROP TABLE a[, b …]`**, **`DROP VIEW a[, b …]`** and **`RENAME TABLE a TO b[, c TO d …]`**.
+  Each statement applies whole or not at all, left to right. `DROP TABLE` removes the table's
+  indexes and constraints, and is refused while a foreign key of a table outside the statement
+  references it. `RENAME TABLE` renames tables only (not views): other tables' foreign keys
+  follow, and constraint names starting with `<old>_chk_` or `<old>_ibfk_` take the new
+  table's name, as MySQL does. A view is checked when it is created; a later drop or rename of
+  what it reads leaves it as written, and MySQL then fails any query on it.
 - **`CREATE TABLE`** with `ENGINE = InnoDB`, a table character set and collation, and:
   - column attributes `NOT NULL` / `NULL`, `DEFAULT` (a literal, `CURRENT_TIMESTAMP` or an
     `(expression)`), `ON UPDATE CURRENT_TIMESTAMP`, `AUTO_INCREMENT`, `CHECK`, `UNIQUE`,
@@ -54,8 +61,8 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 trailing spaces of `enum` and `set` members are deleted.
 
 **Not supported yet** (rejected with a message naming the form): other `ALTER`, `DROP` and
-`RENAME` statements, data statements, `DROP DATABASE IF EXISTS`, `ALTER DATABASE` without a
-name, the `bit` and spatial types,
+`RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
+renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
 `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events.
 
