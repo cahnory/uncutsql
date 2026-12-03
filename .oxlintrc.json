@@ -10,7 +10,8 @@
     "**/dist/**",
     "apps/demo/examples/codegen-duckdb/generated/**",
     "apps/demo/examples/codegen-mysql/generated/**",
-    "apps/demo/examples/codegen-postgresql/generated/**"
+    "apps/demo/examples/codegen-postgresql/generated/**",
+    "apps/demo/examples/postgresql-adoption/generated/**"
   ],
   "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.ts"],
   "plugins": ["import", "oxc", "typescript", "unicorn"],

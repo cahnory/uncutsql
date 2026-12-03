@@ -1,0 +1,1 @@
+CREATE EXTENSION pg_trgm SCHEMA public VERSION '1.6';

@@ -1719,3 +1719,20 @@ Probe of the CLI sequence per candidate, on a database that also holds a Supabas
 - Slices: PGA-14-2 the demo, its native and codegen tests and the demo README; PGA-14-3 the CLI guide, the corpus re-check and closure.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-14-2 — End-to-end adoption demo
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql-adoption.test.ts`), on the database built by `auth.sql` and Hoppscotch's 22 Prisma migrations, with `managedSchemas` set to `public`, in [`apps/demo/examples/postgresql-adoption`](../apps/demo/examples/postgresql-adoption):
+
+- `extract` writes no `3-externals.uncut.sql`, nothing on stderr and no omission; stdout names `auth` as not extracted. Migration 1 matches the committed file.
+- `adopt <url> 1` prints `Initialized database history through migration 1.`; `apply` reports the database up to date.
+- Declaring `auth.users` and appending `"authUserId"` with its foreign key gives migration 2, which applies and keeps the row with a NULL column. History is `[1, 2]`.
+- A second `extract` equals the committed `schema/`, and `codegen --check` passes on the committed `generated/`, which also compiles with `tsc --strict` without a database.
+- `compact 2` writes a baseline that applies to a database holding only `auth`, and extracts to the same files.
+- The `auth` relations and columns are unchanged.
+
+**H1 confirmed on one machine** (macOS, embedded PostgreSQL): the schema files, migrations, lock and generated code are byte-identical across runs. Other platforms are checked only where CI runs the test. **H2 confirmed:** the native test takes about 10 seconds.
+
+The configuration is strict JSON, so the note that the `json` mapping assumes a driver returning JSON as text is in the demo README. No defect was found and no dependency was added.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

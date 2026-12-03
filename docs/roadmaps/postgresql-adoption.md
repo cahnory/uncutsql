@@ -293,8 +293,9 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the baseline builds the same dat
 
 ### PGA-14 — End-to-end adoption of an existing database
 
-- [ ] Choose an open-source application from the corpus with a realistic database. Run extract, adopt, a schema change, generate, apply and codegen on it.
+- [x] Choose an open-source application from the corpus with a realistic database. Run extract, adopt, a schema change, generate, apply and codegen on it.
   - PGA-14-1: [ADR 0034](../adr/0034-postgresql-end-to-end-adoption.md) chooses Hoppscotch, whose whole CLI sequence passes on native PostgreSQL, and plans the demo (PGA-14-2) and the CLI guide (PGA-14-3) ([record](../postgresql-adoption.md#pga-14-1--end-to-end-adoption-adr)).
+  - PGA-14-2: the demo runs the whole sequence, then compact, on Hoppscotch through the CLI on native PostgreSQL ([record](../postgresql-adoption.md#pga-14-2--end-to-end-adoption-demo)).
 - [ ] Add it to the demo and document the workflow in the CLI guide, including Supabase-style external schemas.
 
 **Acceptance:** the demo runs in CI against native PostgreSQL. The documentation covers each command without a SQLite-only note.
