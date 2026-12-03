@@ -414,12 +414,82 @@ test("diagnostics locate the statement in its document of a combined script", ()
   assert.ok(!("document" in one!));
 });
 
+test("a temporary copy takes the source types and never reaches the structure", () => {
+  const base = "CREATE TABLE t (a INTEGER NOT NULL, b VARCHAR)";
+  assert.deepEqual(
+    model(
+      `${base}; CREATE TEMPORARY TABLE c AS SELECT a, CAST(b AS BIGINT), t.b FROM main.t;
+       INSERT INTO main.t (a, b) SELECT a, "CAST(b AS BIGINT)" FROM temp.c;
+       INSERT INTO c (b) SELECT b FROM t;`,
+    ),
+    model(base),
+  );
+  // An unqualified name finds the temporary table first, as long as it exists.
+  assert.deepEqual(
+    model(`${base}; CREATE TEMP TABLE t AS SELECT a FROM t; DROP TABLE t; DROP TABLE t;`),
+    model(""),
+  );
+  const text = [
+    'CREATE TEMPORARY TABLE "c" AS SELECT a, CAST(b AS BIGINT) FROM main.t;',
+    'INSERT INTO main.t (a) SELECT a FROM temp."c";',
+    'DROP TABLE temp."c";',
+    "SELECT error('it''s') FROM main.t WHERE b IS NOT NULL LIMIT 1;",
+  ].join("\n");
+  assert.equal(Effect.runSync(dialect.format(parse(text))), text);
+});
+
+test("copy statements and guards resolve their names", () => {
+  const base = "CREATE TABLE t (a INTEGER); CREATE VIEW v AS SELECT a FROM t";
+  const copy = "CREATE TEMP TABLE c AS SELECT a FROM t";
+  for (const [sql, code, message] of [
+    ["CREATE TEMP TABLE c AS SELECT a FROM u", "UndeclaredTable", "table main.u is not declared"],
+    ["CREATE TEMP TABLE c AS SELECT z FROM t", "UndeclaredColumn", "main.t has no column z"],
+    ["CREATE TEMP TABLE c AS SELECT a FROM v", "IncompatibleChange", "copying a view"],
+    ["CREATE TEMP TABLE c AS SELECT a, a FROM t", "IncompatibleChange", "column a twice"],
+    [`${copy}; ${copy}`, "DuplicateRelation", "already exists"],
+    ["INSERT INTO u (a) SELECT a FROM t", "UndeclaredTable", "table main.u is not declared"],
+    ["INSERT INTO v (a) SELECT a FROM t", "WrongObjectKind", "main.v is a view"],
+    ["INSERT INTO t (z) SELECT a FROM t", "UndeclaredColumn", "main.t has no column z"],
+    ["INSERT INTO t (a, A) SELECT a, a FROM t", "DuplicateColumn", "column A is repeated"],
+    ["INSERT INTO t (a) SELECT a, a FROM t", "IncompatibleChange", "1 columns take 2 values"],
+    ["INSERT INTO t (a) SELECT a FROM temp.c", "UndeclaredTable", "table temp.c is not declared"],
+    ["SELECT error('m') FROM u LIMIT 1", "UndeclaredTable", "table main.u is not declared"],
+    ["SELECT error('m') FROM t WHERE z IS NOT NULL LIMIT 1", "UndeclaredColumn", "column z"],
+    ["DROP TABLE temp.c", "UndeclaredTable", "table temp.c is not declared"],
+    [`${copy}; ALTER TABLE c ADD COLUMN b INTEGER`, "UnsupportedTemporaryTable", "temporary"],
+    [`${copy}; CREATE INDEX i ON c (a)`, "UnsupportedTemporaryTable", "temporary"],
+  ] as const) {
+    const [, found, text] = single(`${base}; ${sql}`);
+    assert.equal(found, code, sql);
+    assert.ok(text.includes(message), `${sql}: ${text}`);
+  }
+  // Nothing more is reported on a copy that failed.
+  assert.equal(
+    diagnosticsOf(
+      parse(
+        `CREATE TEMP TABLE c AS SELECT a FROM u; INSERT INTO c (a) SELECT a FROM temp.c;
+         DROP TABLE temp.c`,
+      ),
+    ).length,
+    1,
+  );
+});
+
 test("unread statements and forms are parse errors saying they are not supported yet", () => {
   for (const [sql, message] of [
     ["DROP TABLE IF EXISTS t", "DROP TABLE IF EXISTS at 1:12 is not supported yet"],
     ["DROP VIEW v CASCADE", "DROP VIEW … CASCADE at 1:13 is not supported yet"],
     ["BEGIN TRANSACTION READ ONLY", "BEGIN … READ at 1:19 is not supported yet"],
     ["BEGIN;\nINSERT INTO t VALUES (1)", "The INSERT statement at 2:1 is not supported yet"],
+    ["SELECT 1", "The SELECT statement at 1:1 is not supported yet"],
+    [
+      "CREATE TEMP TABLE c AS SELECT a + 1 FROM t",
+      "A select item other than a column or a CAST of a column at 1:31 is not supported yet",
+    ],
+    [
+      "INSERT INTO t (a) SELECT a FROM u WHERE a",
+      "A clause after the FROM table at 1:35 is not supported yet",
+    ],
   ] as const) {
     const result = Effect.runSync(Effect.result(dialect.parse(sql)));
     assert.ok(Result.isFailure(result), sql);

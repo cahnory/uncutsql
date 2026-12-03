@@ -226,13 +226,19 @@ A rebuild drops the table's indexes, copies the surviving columns out (parents f
 
 ### Accepted by the schema language today
 
-`libs/duckdb/src/codecs/schema.ts:44-68` dispatches on the word after `CREATE`. `OR REPLACE`, `TEMP`/`TEMPORARY`, `SECURE` and `… AS query` are dispatched and then refused by name (`create-table/clauses.ts:166-171`, `create-view.ts:68-83`, `create-index.ts:65-91`, `create-schema.ts:29-40`).
+`duckdbStatementMembers` (`libs/duckdb/src/codecs/schema.ts`) dispatches on the verb and the word after it.
 
-| Form                                      | Rule                      |
-| ----------------------------------------- | ------------------------- |
-| `CREATE SCHEMA [IF NOT EXISTS] …`         | `codecs/create-schema.ts` |
-| `CREATE [UNIQUE] INDEX [IF NOT EXISTS] …` | `codecs/create-index.ts`  |
-| `CREATE TABLE [IF NOT EXISTS] …`          | `codecs/create-table`     |
-| `CREATE VIEW [IF NOT EXISTS] …`           | `codecs/create-view.ts`   |
+| Form                                                                                | Rule                           |
+| ----------------------------------------------------------------------------------- | ------------------------------ |
+| `CREATE SCHEMA [IF NOT EXISTS] …`                                                   | `codecs/create-schema.ts`      |
+| `CREATE [UNIQUE] INDEX …` (no `IF NOT EXISTS`)                                      | `codecs/create-index.ts`       |
+| `CREATE TABLE [IF NOT EXISTS] …`                                                    | `codecs/create-table`          |
+| `CREATE VIEW …` (no `IF NOT EXISTS`)                                                | `codecs/create-view.ts`        |
+| `BEGIN`, `COMMIT`                                                                   | `codecs/session.ts` (S7-1)     |
+| `DROP {SCHEMA \| TABLE \| VIEW \| INDEX} …` (one name; no `IF EXISTS` or `CASCADE`) | `codecs/drop.ts` (S7-1)        |
+| `ALTER TABLE …` with the actions of the emitted list                                | `codecs/alter-table.ts` (S7-2) |
+| `CREATE {TEMP \| TEMPORARY} TABLE … AS SELECT <column or cast>, … FROM …`           | `codecs/data.ts` (S7-3)        |
+| `INSERT INTO … (<columns>) SELECT <column or cast>, … FROM …`                       | `codecs/data.ts` (S7-3)        |
+| `SELECT error('…') FROM … [WHERE … IS NOT NULL] LIMIT 1`                            | `codecs/data.ts` (S7-3)        |
 
-Emitted but not accepted: `BEGIN`, `COMMIT`, the guard `SELECT`, every `DROP` and `ALTER` form, `CREATE TEMPORARY TABLE … AS SELECT`, the copy-in `INSERT … SELECT`.
+Every emitted form is accepted.

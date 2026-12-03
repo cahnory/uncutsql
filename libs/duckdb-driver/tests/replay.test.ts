@@ -140,6 +140,35 @@ accepted.push(
   [...held("a"), "COMMIT", "ALTER TABLE t ADD UNIQUE (a)"],
 );
 
+const copied = [
+  "CREATE TABLE t (a INTEGER, b INTEGER)",
+  "CREATE TEMPORARY TABLE c AS SELECT a, CAST(b AS BIGINT) FROM main.t",
+];
+accepted.push(
+  [
+    ...copied,
+    'INSERT INTO main.t (a, b) SELECT a, "CAST(b AS BIGINT)" FROM temp.c',
+    "DROP TABLE temp.c",
+    "SELECT error('m') FROM main.t WHERE a IS NOT NULL LIMIT 1",
+  ],
+  [
+    "CREATE TABLE t (a INTEGER)",
+    "CREATE TEMPORARY TABLE t AS SELECT a FROM t",
+    "DROP TABLE t",
+    "DROP TABLE t",
+  ],
+);
+rejected.push(
+  ...[
+    "INSERT INTO main.t (a) SELECT z FROM temp.c",
+    "INSERT INTO main.t (a) SELECT a, a FROM temp.c",
+    "INSERT INTO main.t (a, a) SELECT a, a FROM temp.c",
+    "CREATE TEMPORARY TABLE c AS SELECT a FROM main.t",
+    "SELECT error('m') FROM main.t WHERE z IS NOT NULL LIMIT 1",
+  ].map((statement) => [...copied, statement]),
+  [...copied, "DROP TABLE temp.c", "INSERT INTO main.t (a) SELECT a FROM temp.c"],
+);
+
 const columns =
   "CREATE TABLE t (x INTEGER, k INTEGER PRIMARY KEY, c INTEGER, d INTEGER, g INTEGER, h INTEGER AS (g + 1), s STRUCT(a INTEGER), CHECK (c > d))";
 

@@ -390,13 +390,53 @@ const duckdbCorpus: RuleCorpus = {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON s.t ((a * 2))"],
     rejected: ["CREATE INDEX i ON t (a) WHERE a", "CREATE TABLE t (a INTEGER)"],
   },
+  "statements.INSERT.codec": {
+    accepted: [
+      'INSERT INTO s.t (a, b) SELECT a, CAST(b AS BIGINT) FROM temp."__uncutsql_copy_1"',
+      "insert into t (a) select u.a::VARCHAR from u",
+    ],
+    rejected: [
+      "INSERT INTO t VALUES (1)",
+      "INSERT INTO t SELECT a FROM u",
+      "INSERT OR REPLACE INTO t (a) SELECT a FROM u",
+      "INSERT INTO t (a) SELECT a + 1 FROM u",
+      "INSERT INTO t (a) SELECT a AS b FROM u",
+      "INSERT INTO t (a) SELECT v.a FROM u",
+      "INSERT INTO t (a) SELECT a FROM u WHERE a > 0",
+    ],
+  },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s", "CREATE SCHEMA IF NOT EXISTS s"],
     rejected: ["CREATE OR REPLACE SCHEMA s", "CREATE TABLE t (a INTEGER)"],
   },
+  "statements.SELECT.codec": {
+    accepted: [
+      "SELECT error('m') FROM s.t LIMIT 1",
+      "select error('it''s') from t where c is not null limit 1",
+    ],
+    rejected: [
+      "SELECT a FROM t",
+      "SELECT error('m') FROM t",
+      "SELECT error('m') FROM t LIMIT 2",
+      "SELECT error('m') FROM t WHERE c IS NULL LIMIT 1",
+    ],
+  },
   "statements.TABLE.codec": {
-    accepted: ["CREATE TABLE t (a INTEGER)", table],
-    rejected: ["CREATE TEMP TABLE t (a INTEGER)", "CREATE SCHEMA s"],
+    accepted: [
+      "CREATE TABLE t (a INTEGER)",
+      table,
+      'CREATE TEMPORARY TABLE "__uncutsql_copy_1" AS SELECT a, CAST(b AS BIGINT) FROM main.t',
+      "create temp table c as select t.a from t",
+    ],
+    rejected: [
+      "CREATE TEMP TABLE t (a INTEGER)",
+      "CREATE TABLE c AS SELECT a FROM t",
+      "CREATE TEMP TABLE c AS SELECT * FROM t",
+      "CREATE TEMP TABLE c AS SELECT lower(a) FROM t",
+      "CREATE TEMP TABLE c AS SELECT TRY_CAST(a AS INTEGER) FROM t",
+      "CREATE TEMP TABLE c AS SELECT a FROM t, u",
+      "CREATE SCHEMA s",
+    ],
   },
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT a FROM t", "CREATE VIEW s.v (x) AS SELECT * FROM t"],

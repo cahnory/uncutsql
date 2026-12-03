@@ -10,7 +10,9 @@ import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import type { CreateView } from "./create-view.ts";
+import type { CreateTemporaryTable, Guard, Insert } from "./data.ts";
 import type { DropIndex, DropSchema, DropTable, DropView } from "./drop.ts";
+import { attempt } from "./expression/members.ts";
 import type { Begin, Commit } from "./session.ts";
 import { notSupportedYet } from "./unsupported.ts";
 
@@ -22,11 +24,14 @@ export type Statement =
   | CreateIndex
   | CreateSchema
   | CreateTable
+  | CreateTemporaryTable
   | CreateView
   | DropIndex
   | DropSchema
   | DropTable
-  | DropView;
+  | DropView
+  | Guard
+  | Insert;
 
 /** A statement kind: the codec of the statements read after a verb and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -39,7 +44,7 @@ export interface StatementMember<A extends { readonly _tag: string }> {
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
   /** The first word of the statement, in lower case; `create` when absent. */
-  readonly verb?: "alter" | "begin" | "commit" | "drop";
+  readonly verb?: "alter" | "begin" | "commit" | "drop" | "insert" | "select";
 }
 
 /** The DuckDB statement kinds. */
@@ -52,10 +57,28 @@ export interface DuckdbStatementMembers {
   readonly DROP_TABLE: StatementMember<DropTable>;
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly INSERT: StatementMember<Insert>;
   readonly SCHEMA: StatementMember<CreateSchema>;
-  readonly TABLE: StatementMember<CreateTable>;
+  readonly SELECT: StatementMember<Guard>;
+  readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
   readonly VIEW: StatementMember<CreateView>;
 }
+
+/** `CREATE TEMPORARY TABLE … AS` when it matches, otherwise `CREATE TABLE`. */
+const tableStatement = (
+  temporary: Codec<CreateTemporaryTable>,
+  table: Codec<CreateTable>,
+): Codec<CreateTable | CreateTemporaryTable> =>
+  make<CreateTable | CreateTemporaryTable>({
+    decode: (cursor) =>
+      Effect.flatMap(attempt(temporary, cursor), (found) =>
+        found === undefined
+          ? (table.decode(cursor) as Effect.Effect<Read<CreateTable | CreateTemporaryTable>, never>)
+          : Effect.succeed(found),
+      ),
+    encode: (value) =>
+      value?._tag === "CreateTemporaryTable" ? temporary.encode(value) : table.encode(value),
+  });
 
 /** Builds the statement kinds of the subset. */
 export const duckdbStatementMembers = (codecs: {
@@ -65,11 +88,14 @@ export const duckdbStatementMembers = (codecs: {
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createView: Codec<CreateView>;
   readonly dropIndex: Codec<DropIndex>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropTable: Codec<DropTable>;
   readonly dropView: Codec<DropView>;
+  readonly guard: Codec<Guard>;
+  readonly insert: Codec<Insert>;
 }): DuckdbStatementMembers => ({
   ALTER_TABLE: {
     codec: codecs.alterTable,
@@ -127,6 +153,13 @@ export const duckdbStatementMembers = (codecs: {
     modifiers: ["or", "replace", "unique"],
     tags: { CreateIndex: true },
   },
+  INSERT: {
+    codec: codecs.insert,
+    keywords: [],
+    modifiers: [],
+    tags: { Insert: true },
+    verb: "insert",
+  },
   SCHEMA: {
     codec: codecs.createSchema,
     keywords: ["schema"],
@@ -134,12 +167,19 @@ export const duckdbStatementMembers = (codecs: {
     modifiers: ["or", "replace"],
     tags: { CreateSchema: true },
   },
+  SELECT: {
+    codec: codecs.guard,
+    keywords: [],
+    modifiers: [],
+    tags: { Guard: true },
+    verb: "select",
+  },
   TABLE: {
-    codec: codecs.createTable,
+    codec: tableStatement(codecs.createTemporaryTable, codecs.createTable),
     keywords: ["table"],
-    // Rejected by the CREATE TABLE codec with a message naming them.
+    // TEMP before … AS is read; the CREATE TABLE codec rejects the other forms by name.
     modifiers: ["or", "replace", "temp", "temporary"],
-    tags: { CreateTable: true },
+    tags: { CreateTable: true, CreateTemporaryTable: true },
   },
   VIEW: {
     codec: codecs.createView,

@@ -27,6 +27,7 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { createTemporaryTableRule, guardRule, insertRule } from "./codecs/data.ts";
 import { dropIndexRule, dropSchemaRule, dropTableRule, dropViewRule } from "./codecs/drop.ts";
 import { duckdbExpressionMembers, rejectedSubqueries } from "./codecs/expression/duckdb-members.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -162,11 +163,14 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
       createIndex,
       createSchema,
       createTable,
+      createTemporaryTable: createTemporaryTableRule({ expression, names: lexical, syntax }),
       createView,
       dropIndex: dropIndexRule({ names: lexical, syntax }),
       dropSchema: dropSchemaRule({ names: lexical, syntax }),
       dropTable: dropTableRule({ names: lexical, syntax }),
       dropView: dropViewRule({ names: lexical, syntax }),
+      guard: guardRule({ expression, names: lexical, syntax }),
+      insert: insertRule({ expression, names: lexical, syntax }),
     }),
   );
   const statement = statementRule(statements, trivia);

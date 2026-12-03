@@ -201,7 +201,8 @@ and the TypeScript packages.
   records from `duckdbGrammarRules`: `columnAttributes` (`Check`, `Default`, `Generated`,
   `NotNull`, `Null`, `PrimaryKey`, `References`, `Unique`), `tableConstraints` (`Check`,
   `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`BEGIN`, `COMMIT`, `DROP_INDEX`,
-  `DROP_SCHEMA`, `DROP_TABLE`, `DROP_VIEW`, `INDEX`, `SCHEMA`, `TABLE`, `VIEW`).
+  `DROP_SCHEMA`, `DROP_TABLE`, `DROP_VIEW`, `INDEX`, `INSERT`, `SCHEMA`, `SELECT`, `TABLE`,
+  `VIEW`; `ALTER_TABLE` too).
   Each record is keyed by the tag its member writes and tried in key order. The rule codecs
   (`columnAttribute`, `columnDefinition`, `tableElement`, `createSchema`, `createTable`,
   `createIndex`, `query`, `createView`, `statement`, `schema`) are grammar fields too.
@@ -241,7 +242,7 @@ and the TypeScript packages.
 - **Dispatch** (`statementRule`). Members name their verb (`create` when absent). It reads the
   verb, skips that verb's modifiers (after `CREATE`: `OR`, `REPLACE`, `TEMP`, `TEMPORARY`,
   `UNIQUE`, `SECURE`) and runs the member of the next word, or the verb's own member (`BEGIN`,
-  `COMMIT`), from the verb. Any other statement is the committed "The CREATE SEQUENCE statement
+  `COMMIT`, `INSERT`, `SELECT`), from the verb. Any other statement is the committed "The CREATE SEQUENCE statement
   at 1:1 is not supported yet" (`unsupported.ts`). A keyword or tag claimed twice throws at
   assembly.
 - **Drops and transactions** (`drop.ts`, `session.ts`). One name per `DROP`, as in DuckDB;
@@ -253,7 +254,8 @@ and the TypeScript packages.
 - **Refusals** (`ddlMessages`). Committed errors naming the form: `CONSTRAINT name` before an
   attribute or a table constraint, `COLLATE`, `USING COMPRESSION`, `ON DELETE`/`ON UPDATE`,
   `DEFERRABLE`/`NOT DEFERRABLE`/`INITIALLY`/`DEFERRED`, `STORED`, an untyped generated column,
-  `OR REPLACE`, `TEMP`/`TEMPORARY`, `CREATE TABLE … AS`, three-part and qualified schema names,
+  `OR REPLACE`, `TEMP`/`TEMPORARY` (except before `… AS SELECT`), `CREATE TABLE … AS`, three-part
+  and qualified schema names,
   `AUTHORIZATION` and a trailing comma in the element list. P7 and P9 placed their fixtures: what
   DuckDB accepts is in `rejected/out-of-scope/`, what it refuses in `rejected/invalid/`.
 
@@ -361,6 +363,27 @@ same transaction, which the third rule above does not allow when an index reads 
 for `DROP COLUMN`, a later one). Such a script fails natively and in replay; lowering needs a
 rebuild there. This corrects the DIA-14-16 finding, which probed indexes on other columns only.
 
+## Static replay: rebuild, drop guard and normal form (ADR 0036 S7-3)
+
+`codecs/data.ts` reads the statements of a rebuild and of a drop guard, and lowering's encoder
+writes through the grammar; names in `temp` are written quoted, as the driver's allowlist expects.
+
+- `CREATE {TEMP | TEMPORARY} TABLE name AS SELECT` shares the `TABLE` member: it fails uncommitted
+  before `AS`, so `CREATE TABLE` keeps its messages for other temporary tables.
+- Select lists (also of `INSERT`) hold `column`, `table.column` and casts of them, from one table,
+  without aliases or other clauses; the rest is not supported yet.
+- Temporary tables are kept outside the structure. Unqualified names of `DROP TABLE`, `INSERT`,
+  the guard and a copy's source find them first. A copy takes the source types without
+  constraints; DuckDB names a cast column `CAST(c AS T)`.
+- Data statements resolve relations, columns and the `INSERT` value count. Types, constraints,
+  generated targets and columns of a view are not checked.
+- Not supported yet: copying a view or one column twice (`IncompatibleChange`), and `ALTER TABLE`
+  or `CREATE INDEX` on a temporary table (`UnsupportedTemporaryTable`), which DuckDB accepts.
+
+**H9 confirmed:** the dialect's `normalizeSchema` (`model/normal-form.ts`) only sorts table
+constraints, since `ADD PRIMARY KEY` and `ADD UNIQUE` append. The list of fixtures not replayable
+yet is empty, and every migration case replays up and down (`tests/replay-migrations.test.ts`).
+
 ## Migrations
 
 `src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), in-place
@@ -447,8 +470,7 @@ An empty plan encodes to `""`. Otherwise the script is:
 4. `COMMIT;`.
 
 Every relation is schema-qualified. Names use the bare-or-`"…"` codec, rebuild copies are always
-`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. `BEGIN`, `COMMIT`, `ALTER TABLE` and the `DROP`
-statements are grammar rules; the other migration-only statements are not yet. The script never contains
+`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. Every statement is a grammar rule. The script never contains
 `SET`, `RESET`, `PRAGMA`, `ATTACH`, `DETACH`, `USE`, `INSTALL`, `LOAD`, `COPY`, `EXPORT`,
 `IMPORT`, `CHECKPOINT` or `CALL`, block comments, backticks, `e'…'` strings, dollar quotes,
 `IF NOT EXISTS`, `CASCADE` or `CONSTRAINT`. The migration-only forms are:
@@ -519,9 +541,10 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   combination rules on decode and encode, and the member records' keys and freezing.
 - `tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
   Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
-  `ADD COLUMN` and `RENAME TO` wait for S7-2.
+- `tests/replay-migrations.test.ts`: each migration case's golden up script, and its down,
+  replay statically to the other side's structure.
 - `tests/replay.test.ts`: source order, locations in combined documents, each `DROP` refusal,
-  view binding, failure silencing and the unread forms. `libs/duckdb-driver/tests/replay.test.ts`
+  view binding, temporary copies, data statements, failure silencing and the unread forms. `libs/duckdb-driver/tests/replay.test.ts`
   runs the same rules on the native engine.
 - `tests/conformance.test.ts`: `captureIsolation` at module load, `grammarConformance` over a
   corpus covering every rule (each attribute, constraint and statement member, the name classes,
@@ -658,5 +681,9 @@ lowering of either model (`UnsupportedExternal`). So are `extensions` and `exter
   supported yet", instead of "… (other statements are not supported)". A statement with a
   diagnostic is no longer applied, so errors that followed from it are no longer reported.
   `StatementMember` gains `verb`, and `Statement` six members.
+- SCR-07-3: `Statement` gains `CreateTemporaryTable`, `Guard` and `Insert`;
+  `DuckdbStatementMembers` gains `INSERT` and `SELECT`, and `TABLE` also writes
+  `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. `DROP` writes a name in `temp`
+  quoted. Unread `INSERT` and `SELECT` forms keep the "not supported yet" message.
 - PGA-04-9: `resolveSemanticSchema` gives `ENUM`, also nested, a `text` domain with `values`, so
   generated types become literal unions ([opt-out](../../docs/codegen.md#enum-columns)).

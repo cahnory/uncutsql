@@ -4,32 +4,28 @@ import type { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
 import type { AlterTableAction } from "../codecs/alter-table.ts";
+import type { Expression } from "../codecs/expression/types.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import type { MigrationPlan, PlannedStatement } from "./plan.ts";
 
 /*
  * The script of ADR 0014 Decision 3: `-- WARNING:` lines, then one transaction with one statement
- * per line. `BEGIN`, `COMMIT`, `ALTER TABLE` and the `DROP` statements are written by the grammar,
- * the other migration-only statements here from the grammar's name, string,
- * type-name and expression codecs; they are not grammar rules. The script never writes SET,
+ * per line, every statement written by the grammar. The script never writes SET,
  * RESET, PRAGMA, ATTACH, DETACH, USE, INSTALL, LOAD, COPY, EXPORT, IMPORT, CHECKPOINT or CALL,
  * nor block comments, `e'…'` strings or dollar quotes.
  */
 
-const { columnId } = grammar.lexical;
+/** Every relation is schema-qualified. */
+const relation = (identity: TableIdentity) => ({
+  name: identity.name,
+  schema: identity.schema ?? defaultNamespace,
+});
 
-/** A name, bare or `"…"`. */
-const name = (value: string) => columnId.encode(value);
+/** A rebuild copy in `temp`, which the grammar writes quoted (Decision 3). */
+const copyRelation = (copy: string) => ({ name: copy, schema: "temp" });
 
-/** `schema.name`, every relation schema-qualified. */
-const qualified = (identity: TableIdentity) =>
-  Effect.gen(function* () {
-    return `${yield* name(identity.schema ?? defaultNamespace)}.${yield* name(identity.name)}`;
-  });
-
-const names = (values: readonly string[]) =>
-  Effect.map(Effect.forEach(values, name), (items) => items.join(", "));
+const reference = (column: string): Expression => ({ _tag: "ColumnReference", path: [column] });
 
 /** `DROP … schema.name`, written by the grammar. */
 const drop = (tag: "DropIndex" | "DropTable" | "DropView", identity: TableIdentity) =>
@@ -38,12 +34,6 @@ const drop = (tag: "DropIndex" | "DropTable" | "DropView", identity: TableIdenti
     name: identity.name,
     schema: identity.schema ?? defaultNamespace,
   });
-
-/** A rebuild copy, always quoted as the driver's allowlist expects (Decision 3). */
-const copyName = (copy: string) => `"${copy.replaceAll('"', '""')}"`;
-
-/** `'…'` with `''`, written by the string codec of the expression grammar. */
-const literal = (value: string) => grammar.expression.encode({ _tag: "StringLiteral", value });
 
 /** `ALTER TABLE schema.name action`, written by the grammar. */
 const alter = (identity: TableIdentity, action: AlterTableAction) =>
@@ -57,13 +47,13 @@ const alter = (identity: TableIdentity, action: AlterTableAction) =>
 const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     switch (statement._tag) {
-      case "Guard": {
-        const where =
-          statement.column === undefined
-            ? ""
-            : ` WHERE ${yield* name(statement.column)} IS NOT NULL`;
-        return `SELECT error(${yield* literal(statement.message)}) FROM ${yield* qualified(statement.table)}${where} LIMIT 1`;
-      }
+      case "Guard":
+        return yield* grammar.statement.encode({
+          _tag: "Guard",
+          ...(statement.column === undefined ? {} : { column: statement.column }),
+          message: statement.message,
+          ...relation(statement.table),
+        });
       case "CreateSchema":
         return yield* grammar.createSchema.encode({ ...statement.definition, ifNotExists: false });
       case "DropSchema":
@@ -73,7 +63,12 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
       case "DropIndex":
         return yield* drop("DropIndex", { name: statement.name, schema: statement.schema });
       case "CopyOut":
-        return `CREATE TEMPORARY TABLE ${copyName(statement.copy)} AS SELECT ${yield* names(statement.columns)} FROM ${yield* qualified(statement.table)}`;
+        return yield* grammar.statement.encode({
+          _tag: "CreateTemporaryTable",
+          columns: statement.columns.map(reference),
+          name: statement.copy,
+          source: relation(statement.table),
+        });
       case "DropTable":
         return yield* drop("DropTable", statement.table);
       case "RenameTable":
@@ -82,14 +77,19 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
         return yield* alter(statement.table, statement.action);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...statement.definition, ifNotExists: false });
-      case "CopyIn": {
-        const values = yield* Effect.forEach(statement.values, (value) =>
-          grammar.expression.encode(value),
-        );
-        return `INSERT INTO ${yield* qualified(statement.table)} (${yield* names(statement.columns)}) SELECT ${values.join(", ")} FROM temp.${copyName(statement.copy)}`;
-      }
+      case "CopyIn":
+        return yield* grammar.statement.encode({
+          _tag: "Insert",
+          columns: statement.columns,
+          ...relation(statement.table),
+          source: copyRelation(statement.copy),
+          values: statement.values,
+        });
       case "DropCopy":
-        return `DROP TABLE temp.${copyName(statement.copy)}`;
+        return yield* grammar.statement.encode({
+          _tag: "DropTable",
+          ...copyRelation(statement.copy),
+        });
       case "CreateIndex":
         return yield* grammar.createIndex.encode(statement.definition);
       case "CreateView":

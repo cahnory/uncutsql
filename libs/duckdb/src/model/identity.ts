@@ -11,6 +11,9 @@ import { foldKey } from "./names.ts";
 /** The namespace of unqualified names, which every database has. */
 export const defaultNamespace = "main";
 
+/** The schema of temporary tables, which no statement declares. */
+export const temporaryNamespace = "temp";
+
 /** The option that marks `main`: no `CREATE SCHEMA` is written for it. */
 export const predefinedOption = "duckdb:predefined";
 

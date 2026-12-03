@@ -18,11 +18,14 @@ It reads and writes this subset of a DuckDB schema:
   `FOREIGN KEY`;
 - **`CREATE INDEX`** and **`CREATE VIEW`**;
 - **`ALTER TABLE`**, **`DROP SCHEMA`**, **`DROP TABLE`**, **`DROP VIEW`**, **`DROP INDEX`**,
-  `BEGIN` and `COMMIT`.
+  `BEGIN` and `COMMIT`;
+- the statements of a table rebuild and of a drop guard: `CREATE TEMPORARY TABLE … AS SELECT`,
+  `INSERT … SELECT` and `SELECT error(…)`. So every generated migration can be read as a schema
+  file.
 
 **Not supported yet**, and rejected with a message naming the form when the package reads
-schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
-objects. Comments are not kept, and a DuckDB `#` is not a comment.
+schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and other
+temporary objects. Comments are not kept, and a DuckDB `#` is not a comment.
 
 ## Schema documents
 
@@ -73,6 +76,13 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
   `DROP NOT NULL` or `SET DATA TYPE type`.
 - **`BEGIN`** and **`COMMIT`**, each with an optional `TRANSACTION` or `WORK`. They change
   nothing in the schema.
+- **`CREATE {TEMPORARY | TEMP} TABLE name AS SELECT item, … FROM [schema.]table`**.
+- **`INSERT INTO [schema.]table (column, …) SELECT item, … FROM [schema.]table`**.
+- **`SELECT error('message') FROM [schema.]table [WHERE column IS NOT NULL] LIMIT 1`**.
+
+An `item` is a column (`c` or `table.c`) or a cast of one, without alias. `INSERT` and
+`SELECT error(…)` are checked (the tables and columns they name, and the number of values) and
+change nothing: no row is read or written.
 
 Formatting writes one statement per line, each followed by `;`, and one column or constraint per
 line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
@@ -86,7 +96,7 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
 - `COLLATE`, `USING COMPRESSION`, a generated column without a type, and `STORED` (which DuckDB
   refuses too);
 - `DEFERRABLE` and `INITIALLY DEFERRED`, which DuckDB refuses too;
-- `OR REPLACE`, `TEMP`/`TEMPORARY` tables, `CREATE TABLE … AS`, names with three parts or a
+- `OR REPLACE`, `TEMP`/`TEMPORARY` tables other than `… AS SELECT`, other `CREATE TABLE … AS`, names with three parts or a
   qualified schema name, `AUTHORIZATION`, and a trailing comma after the last column;
 - on `CREATE INDEX`: `IF NOT EXISTS`, `USING`, `WITH (…)`, `ASC`, `DESC`, `NULLS FIRST`/`LAST`,
   and expression terms without parentheses, such as `lower(b)` (write `(lower(b))`); `WHERE` and
@@ -103,7 +113,9 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
 - on `ALTER TABLE`: `IF EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DROP COLUMN` with `IF EXISTS`,
   `CASCADE` or `RESTRICT`, struct field actions (`ADD COLUMN s.f`), `TYPE` (write
   `SET DATA TYPE`), `USING`, leaving out `COLUMN`, and every other action;
-- every other statement, including `CREATE SEQUENCE`, `ALTER VIEW`, `INSERT`, `SELECT` and
+- other forms of `INSERT` and `SELECT`, such as `VALUES`, expressions, aliases, `WHERE` or joins
+  in a copy;
+- every other statement, including `CREATE SEQUENCE`, `ALTER VIEW`, `UPDATE`, `DELETE` and
   `ROLLBACK`: the error ends with "is not supported yet".
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
@@ -142,6 +154,9 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
   - A generated column takes no `SET DEFAULT`, `DROP DEFAULT`, `SET NOT NULL` or key, and a
     primary-key column no `DROP NOT NULL`.
   - Views do not follow a rename. A view cannot be renamed with `ALTER TABLE`.
+- **Temporary tables** exist until their `DROP TABLE` and are never in the model. An unqualified
+  name finds a temporary table first. Copying a view or the same column twice, and `ALTER TABLE`
+  or `CREATE INDEX` on a temporary table, are not supported yet.
 - **Schemas.** The model always holds `main`, the schema of unqualified names. `CREATE SCHEMA`
   of `main`, `temp`, `system`, `pg_catalog` or `information_schema` is an error. A table must
   follow the `CREATE SCHEMA` of its schema.

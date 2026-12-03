@@ -352,7 +352,9 @@ test("the member records are frozen and keyed by tag, in decoding order", () => 
     "DROP_TABLE",
     "DROP_VIEW",
     "INDEX",
+    "INSERT",
     "SCHEMA",
+    "SELECT",
     "TABLE",
     "VIEW",
   ]);

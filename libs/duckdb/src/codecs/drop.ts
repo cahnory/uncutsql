@@ -6,6 +6,7 @@ import type { Codec, ParseError } from "@uncutsql/codec";
 import { finish, need, peek, phrase, reader, take } from "./create-table/clauses.ts";
 import type { DdlSyntax, QualifiedName, Reader } from "./create-table/clauses.ts";
 import { ddlMessages } from "./create-table/clauses.ts";
+import { encodeRelation } from "./data.ts";
 import { encodeError } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { DuckdbNames } from "./lexical.ts";
@@ -120,8 +121,9 @@ const dropRule = <A extends Drop>(
           if (!qualified && schema !== undefined) {
             return yield* encodeError("DROP SCHEMA takes an unqualified name");
           }
-          const name = yield* syntax.encodeQualifiedName(
+          const name = yield* encodeRelation(
             names,
+            syntax,
             schema === undefined ? { name: value.name } : { name: value.name, schema },
           );
           return `DROP ${object} ${name}${value.restrict === true ? " RESTRICT" : ""}`;

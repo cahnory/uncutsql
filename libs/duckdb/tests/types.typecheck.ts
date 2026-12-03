@@ -17,6 +17,7 @@ import type {
   createSchema,
   CreateTable,
   createTable,
+  CreateTemporaryTable,
   CreateView,
   createView,
   DropIndex,
@@ -33,7 +34,9 @@ import type {
   FromItem,
   GeneratedAttribute,
   grammar,
+  Guard,
   IndexTerm,
+  Insert,
   Join,
   Query,
   query,
@@ -71,11 +74,14 @@ assertType<
     | CreateIndex
     | CreateSchema
     | CreateTable
+    | CreateTemporaryTable
     | CreateView
     | DropIndex
     | DropSchema
     | DropTable
     | DropView
+    | Guard
+    | Insert
   >
 >();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
@@ -102,7 +108,11 @@ assertType<Equal<typeof grammar.columnAttributes, DuckdbColumnAttributeMembers>>
 assertType<Equal<typeof grammar.tableConstraints, DuckdbTableConstraintMembers>>();
 assertType<Equal<typeof grammar.statements, DuckdbStatementMembers>>();
 assertType<Equal<DuckdbStatementMembers["SCHEMA"], StatementMember<CreateSchema>>>();
-assertType<Equal<DuckdbStatementMembers["TABLE"], StatementMember<CreateTable>>>();
+assertType<
+  Equal<DuckdbStatementMembers["TABLE"], StatementMember<CreateTable | CreateTemporaryTable>>
+>();
+assertType<Equal<DuckdbStatementMembers["INSERT"], StatementMember<Insert>>>();
+assertType<Equal<DuckdbStatementMembers["SELECT"], StatementMember<Guard>>>();
 
 // Every attribute and constraint tag has a member, and every member writes its own tag.
 assertType<Equal<keyof DuckdbColumnAttributeMembers, ColumnAttribute["_tag"]>>();
