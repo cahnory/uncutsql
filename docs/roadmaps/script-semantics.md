@@ -174,9 +174,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SCR-07 — DuckDB
 
 - [x] Parse, encode and format every statement form of the DuckDB inventory in `libs/duckdb`, including its rebuild through a temporary table, and apply them in `toDatabaseSchema`.
-  - SCR-07-1: source-order replay with statement locations, `BEGIN`, `COMMIT` and the four `DROP` forms; H3 confirmed ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-source-order-session-and-drops-adr-0036-s7-1)).
-  - SCR-07-2: every `ALTER TABLE` action done, H7 confirmed and corrected; lowering of some in-place column drops and retypes on indexed tables fails natively and is open ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s7-2)).
-  - SCR-07-3: rebuild and drop guard statements replay; H9 confirmed with a normal form that sorts table constraints, and the DuckDB list is empty ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-rebuild-drop-guard-and-normal-form-adr-0036-s7-3)).
+  - SCR-07-1: source-order replay, `BEGIN`/`COMMIT` and the four `DROP` forms; H3 confirmed ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-source-order-session-and-drops-adr-0036-s7-1)).
+  - SCR-07-2: every `ALTER TABLE` action; H7 confirmed and corrected; native lowering of some column drops and retypes on indexed tables still open ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s7-2)).
+  - SCR-07-3: rebuild and drop guards replay, normal form sorts table constraints; H9 confirmed, DuckDB list empty ([notes](../../libs/duckdb/DEVELOPMENT.md#static-replay-rebuild-drop-guard-and-normal-form-adr-0036-s7-3)).
 - [x] Accept them in schema files as the ADR decides; document them in `libs/duckdb/README.md`.
 
 **Acceptance:** `pnpm check` passes, and the DuckDB list of fixtures not replayable yet is empty.
