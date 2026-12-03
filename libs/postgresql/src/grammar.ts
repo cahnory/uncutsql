@@ -52,6 +52,8 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import { dropIndexRule, dropTriggerRule, dropViewRule } from "./codecs/drop-objects.ts";
+import type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
 import { dropTableRule } from "./codecs/drop-table.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -127,8 +129,14 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
+  readonly dropIndex: Codec<DropIndex>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
+  /** `DROP TRIGGER name ON [schema.]relation`. */
+  readonly dropTrigger: Codec<DropTrigger>;
+  /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
+  readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's key words. */
@@ -219,6 +227,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   });
   const createView = createViewRule({ names, query });
   const dropTable = dropTableRule(names);
+  const dropIndex = dropIndexRule(names);
+  const dropTrigger = dropTriggerRule(names);
+  const dropView = dropViewRule(names);
   const alterTable = alterTableRule({
     columnDefinition,
     generatedExpression: constraintLexical.generatedExpression,
@@ -257,7 +268,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      dropIndex,
       dropTable,
+      dropTrigger,
+      dropView,
     }),
   );
   const statement = statementRule(statements);
@@ -283,7 +297,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    dropIndex,
     dropTable,
+    dropTrigger,
+    dropView,
     expression,
     lexicon: freezeLexicon(lexicon),
     names,
@@ -324,6 +341,15 @@ export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
 /** `DROP TABLE` of the default grammar. */
 export const dropTable: Codec<DropTable> = grammar.dropTable;
+
+/** `DROP INDEX` of the default grammar. */
+export const dropIndex: Codec<DropIndex> = grammar.dropIndex;
+
+/** `DROP TRIGGER` of the default grammar. */
+export const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
+
+/** `DROP [MATERIALIZED] VIEW` of the default grammar. */
+export const dropView: Codec<DropView> = grammar.dropView;
 
 /** `ALTER TYPE … ADD VALUE` of the default grammar. */
 export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;

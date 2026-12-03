@@ -124,6 +124,7 @@ export type {
   AlterTableSetIdentity,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+export type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";

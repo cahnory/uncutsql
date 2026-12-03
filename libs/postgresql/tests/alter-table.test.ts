@@ -187,8 +187,8 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     /The BEGIN statement at 1:1 is not supported yet/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP VIEW v"),
-    /The DROP VIEW statement at 2:1 is not supported yet/,
+    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP SCHEMA s"),
+    /The DROP SCHEMA statement at 2:1 is not supported yet/,
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE DOMAIN x AS text"),

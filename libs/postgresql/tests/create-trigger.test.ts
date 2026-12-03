@@ -191,11 +191,6 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
 });
 
 test("forms outside the subset are rejected by name", () => {
-  rejected(
-    "DROP TRIGGER x ON t",
-    "DROP TRIGGER is not supported yet: a schema file declares the end state; remove the CREATE TRIGGER instead",
-    "DROP",
-  );
   for (const [source, what, at] of [
     ["ALTER TRIGGER x ON t RENAME TO y", "ALTER TRIGGER … RENAME TO", "RENAME"],
     ['ALTER TRIGGER "X" ON s."T" DEPENDS ON EXTENSION e', "ALTER TRIGGER … DEPENDS", "DEPENDS"],

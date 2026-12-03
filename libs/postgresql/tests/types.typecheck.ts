@@ -38,7 +38,10 @@ import type {
   DeclareExternalFunction,
   DeclareExternalTable,
   DeclareExternalType,
+  DropIndex,
   DropTable,
+  DropTrigger,
+  DropView,
   Expression,
   ExpressionColumn,
   FromItem,
@@ -104,7 +107,10 @@ assertType<
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
+    | DropIndex
     | DropTable
+    | DropTrigger
+    | DropView
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

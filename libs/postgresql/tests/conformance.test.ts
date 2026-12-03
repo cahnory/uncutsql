@@ -168,6 +168,18 @@ const alterType = {
   accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
   rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
 };
+const dropIndex = {
+  accepted: ["DROP INDEX i", `drop index concurrently s."I"`],
+  rejected: ["DROP INDEX", "DROP INDEX IF EXISTS i", "DROP INDEX i, j", "DROP VIEW v"],
+};
+const dropTrigger = {
+  accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
+  rejected: ["DROP TRIGGER x", "DROP TRIGGER IF EXISTS x ON t", "DROP TRIGGER x ON t CASCADE"],
+};
+const dropView = {
+  accepted: ["DROP VIEW v", "drop materialized view s.m"],
+  rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP INDEX i"],
+};
 const dropTable = {
   accepted: ["DROP TABLE t", `drop table s.a, "B"`],
   rejected: [
@@ -513,7 +525,10 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  dropIndex,
   dropTable,
+  dropTrigger,
+  dropView,
   expression: {
     accepted: [
       "a AND b OR NOT c",
@@ -595,7 +610,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
-      "DROP VIEW v",
+      "DROP SCHEMA s",
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
@@ -626,7 +641,10 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TRIGGER.codec": dropTrigger,
+  "statements.DROP_VIEW.codec": dropView,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],

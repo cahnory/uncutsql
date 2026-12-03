@@ -143,6 +143,8 @@ Enum value removal and reordering are refused by lowering (`UnsupportedEnumValue
 
 Added by S5-1: `DROP TABLE a[, b …]` (`codecs/drop-table.ts`) and `ALTER TABLE … RENAME TO`, `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `DROP CONSTRAINT`, `RENAME CONSTRAINT` (`codecs/alter-table.ts`, applied by `model/alterations.ts`). Also the `ALTER TABLE … ALTER [COLUMN]` actions of the emitted table above (`SET DEFAULT` now replaces a default); `SET DATA TYPE` and `RESTART` are not accepted.
 
+Added by S5-2: `DROP INDEX [CONCURRENTLY] i`, `DROP [MATERIALIZED] VIEW v` and `DROP TRIGGER x ON t`, one object each (`codecs/drop-objects.ts`).
+
 Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, every `DROP` except `DROP TABLE`, `ALTER EXTENSION … UPDATE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`, `ALTER SEQUENCE` except `OWNED BY <column>`, `COMMENT ON … IS NULL`.
 
 ## MySQL

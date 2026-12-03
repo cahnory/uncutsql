@@ -196,10 +196,9 @@ test("CONCURRENTLY is written after INDEX and before IF NOT EXISTS", () => {
   );
 });
 
-test("DROP INDEX, REINDEX, ALTER INDEX and materialized view indexes stay rejected by name", () => {
+test("REINDEX, ALTER INDEX and materialized view indexes stay rejected by name", () => {
   const statements = document(schema, trivia);
   for (const [source, name] of [
-    ["DROP INDEX CONCURRENTLY i", "DROP"],
     ["REINDEX INDEX CONCURRENTLY i", "REINDEX"],
     ["ALTER INDEX i RENAME TO j", "INDEX"],
   ] as const) {

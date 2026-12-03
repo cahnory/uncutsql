@@ -50,6 +50,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -64,7 +65,10 @@ import {
   alterColumn,
   dropColumn,
   dropConstraint,
+  dropIndex,
   dropTables,
+  dropTrigger,
+  dropView,
   missingColumn,
   missingConstraint,
   relationKindOf,
@@ -408,6 +412,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return commentIdentity(statement);
     case "AlterTable":
     case "CreateTrigger":
+    case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
@@ -1119,6 +1124,32 @@ export const toDatabaseSchema = (
       }
       keys.forEach((key) => origin.delete(key));
     };
+    const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      let refusal: Refusal | undefined;
+      let verb: string;
+      switch (statement._tag) {
+        case "DropIndex":
+          verb = `DROP INDEX ${label}`;
+          refusal = dropIndex(structure, identity);
+          break;
+        case "DropTrigger":
+          verb = `DROP TRIGGER ${statement.name} ON ${label}`;
+          refusal = dropTrigger(structure, identity, statement.name);
+          break;
+        case "DropView":
+          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${label}`;
+          refusal = dropView(structure, identity, statement.materialized === true);
+          if (refusal === undefined) {
+            origin.delete(tableKey(identity));
+          }
+          break;
+      }
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+      }
+    };
     const addColumn = (
       statement: AlterTable,
       action: AlterTableAddColumn,
@@ -1709,6 +1740,11 @@ export const toDatabaseSchema = (
           break;
         case "DropTable":
           dropTable(statement);
+          break;
+        case "DropIndex":
+        case "DropTrigger":
+        case "DropView":
+          dropObject(statement);
           break;
         case "CreateSchema":
           createSchema(statement);

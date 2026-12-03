@@ -27,6 +27,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
+import type { DropIndex, DropTrigger, DropView } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
@@ -70,7 +71,10 @@ export type Statement =
   | DeclareExternalFunction
   | DeclareExternalTable
   | DeclareExternalType
-  | DropTable;
+  | DropIndex
+  | DropTable
+  | DropTrigger
+  | DropView;
 
 /** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -100,8 +104,14 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
+  readonly DROP_INDEX: StatementMember<DropIndex>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
+  /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
+  readonly DROP_TRIGGER: StatementMember<DropTrigger>;
+  /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
+  readonly DROP_VIEW: StatementMember<DropView>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
@@ -132,7 +142,10 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly dropIndex: Codec<DropIndex>;
   readonly dropTable: Codec<DropTable>;
+  readonly dropTrigger: Codec<DropTrigger>;
+  readonly dropView: Codec<DropView>;
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
@@ -158,7 +171,10 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+  DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
+  DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -331,12 +347,22 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
           return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;
         }
         if (create?.word === "drop") {
-          const dropped = word((yield* trivia.decode(create.next)).next)?.word.toUpperCase();
-          const key = `${dropPrefix}${dropped}`;
+          const first = word((yield* trivia.decode(create.next)).next);
+          const dropped = first?.word.toUpperCase();
+          // `DROP MATERIALIZED VIEW`: the member keyed by `VIEW` lists the modifier.
+          const second =
+            first === undefined ? undefined : word((yield* trivia.decode(first.next)).next);
+          const modified = `${dropPrefix}${second?.word.toUpperCase()}`;
+          const key =
+            first !== undefined &&
+            Object.hasOwn(record, modified) &&
+            record[modified]!.modifiers.includes(first.word)
+              ? modified
+              : `${dropPrefix}${dropped}`;
           if (Object.hasOwn(record, key)) {
             return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
           }
-          if (dropped === "TRIGGER" || dropped === "TYPE") {
+          if (dropped === "TYPE") {
             return yield* Effect.fail(
               parseError(
                 start,

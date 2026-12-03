@@ -59,7 +59,14 @@ To apply those migrations, also install
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
   before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
   rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`, `CASCADE` and `RESTRICT` on
-  these statements, and other statements such as `DROP VIEW`, are not supported yet.
+  these statements, and other statements such as `DROP SCHEMA`, are not supported yet.
+- **`DROP INDEX [CONCURRENTLY] index`**, **`DROP [MATERIALIZED] VIEW view`** and
+  **`DROP TRIGGER name ON table`**, one object per statement. They apply where they are written and
+  fail at that statement when the object is not declared or is of another kind. A dropped view
+  takes its triggers and comments with it, and is refused while another view reads it. An index of
+  a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
+  kept while a foreign key needs it. `IF EXISTS`, `CASCADE`, `RESTRICT` and lists of objects are
+  not supported yet.
 - **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
@@ -157,8 +164,7 @@ A trigger name is unique per table or view. Limits:
 
 - a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
   catalog fingerprint, not by comparing it with the schema files;
-- there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
-  supported in schema files;
+- there are no trigger renames, and `ALTER TRIGGER` and disabling a trigger are not supported yet;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;
 - whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
 - code generation ignores triggers: a required column that a trigger fills is still required on

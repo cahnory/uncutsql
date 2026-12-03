@@ -551,8 +551,12 @@ const assignment = (
       case "AlterSequence":
         return table(statement.owner.table, statement.owner.schema);
       case "CreateView":
+      case "DropView":
         return category("7-views");
+      case "DropIndex":
+        return indexes.get(key(statement.name, statement.schema))!;
       case "CreateTrigger":
+      case "DropTrigger":
         return relation(statement.table, statement.schema);
       case "CommentOn": {
         const target = statement.target;

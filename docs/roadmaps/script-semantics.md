@@ -143,6 +143,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
 - [ ] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
   - S5-1 done (SCR-05-1, SCR-05-2): `DROP TABLE`, table, column and constraint renames and drops, `ADD COLUMN`, every `ALTER COLUMN` action of the inventory (`SET DEFAULT` now replaces a default), statement locations; H5 corrected ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
+  - S5-2 done (SCR-05-3): `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and `DROP TRIGGER … ON` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-indexes-views-and-triggers-adr-0036-s5-2)).
 
 **Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
 

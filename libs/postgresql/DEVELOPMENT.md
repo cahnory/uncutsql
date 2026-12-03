@@ -1411,6 +1411,16 @@ until the normal form (S5-6).
 default with `SET DEFAULT` alone, so it now replaces an existing one, `serial` defaults included;
 `DuplicateDefault` and the `ALTER TABLE` case of `InvalidSerialColumn` are gone.
 
+## Static replay: indexes, views and triggers (ADR 0036, S5-2)
+
+`codecs/drop-objects.ts` reads `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and
+`DROP TRIGGER … ON` of one object; `model/alterations.ts` applies them. `CONCURRENTLY` has no model
+meaning. `DROP INDEX` of a constraint's index, or of the only unique index serving a foreign key,
+is `DependentObject`. `DROP TRIGGER` on an undeclared relation is `UndeclaredTable`.
+
+**Changed message:** "DROP TRIGGER is not supported yet: a schema file declares the end state; …"
+is gone, since schema files accept the statement (supersedes ADR 0027 Decision 1 on this point).
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
