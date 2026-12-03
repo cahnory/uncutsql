@@ -142,7 +142,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including types, enums, sequences, functions and comments.
 - [ ] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
 - [ ] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
-  - S5-1 first half done (SCR-05-1): `DROP TABLE`, table, column and constraint renames and drops, `ADD COLUMN`, statement locations; H5 corrected ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
+  - S5-1 done (SCR-05-1, SCR-05-2): `DROP TABLE`, table, column and constraint renames and drops, `ADD COLUMN`, every `ALTER COLUMN` action of the inventory (`SET DEFAULT` now replaces a default), statement locations; H5 corrected ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
 
 **Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
 

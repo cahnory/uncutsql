@@ -141,9 +141,9 @@ Enum value removal and reordering are refused by lowering (`UnsupportedEnumValue
 | `COMMENT ON <target> IS '…'` (not `IS NULL`)                                                                                          | `codecs/comment.ts:61-66`, `:152-153`; `encode.ts:272`             |
 | `DECLARE EXTERNAL {EXTENSION \| FUNCTION \| TABLE \| TYPE} …` (UncutSQL's declaration of objects outside the managed scope, ADR 0024) | `codecs/declare-external.ts`                                       |
 
-Added by S5-1: `DROP TABLE a[, b …]` (`codecs/drop-table.ts`) and `ALTER TABLE … RENAME TO`, `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `DROP CONSTRAINT`, `RENAME CONSTRAINT` (`codecs/alter-table.ts`, applied by `model/alterations.ts`).
+Added by S5-1: `DROP TABLE a[, b …]` (`codecs/drop-table.ts`) and `ALTER TABLE … RENAME TO`, `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `DROP CONSTRAINT`, `RENAME CONSTRAINT` (`codecs/alter-table.ts`, applied by `model/alterations.ts`). Also the `ALTER TABLE … ALTER [COLUMN]` actions of the emitted table above (`SET DEFAULT` now replaces a default); `SET DATA TYPE` and `RESTART` are not accepted.
 
-Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, every `DROP` except `DROP TABLE`, `ALTER EXTENSION … UPDATE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`, every `ALTER TABLE … ALTER COLUMN` action except `SET DEFAULT`, `ALTER SEQUENCE` except `OWNED BY <column>`, `COMMENT ON … IS NULL`.
+Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, every `DROP` except `DROP TABLE`, `ALTER EXTENSION … UPDATE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`, `ALTER SEQUENCE` except `OWNED BY <column>`, `COMMENT ON … IS NULL`.
 
 ## MySQL
 

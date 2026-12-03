@@ -137,13 +137,7 @@ test("a schema document dispatches ALTER TABLE and keeps statement order", () =>
 test("every other action, form and statement is a committed error that names it", () => {
   const cases: readonly (readonly [string, string])[] = [
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
-    [
-      "ALTER TABLE ONLY s.t ALTER COLUMN a DROP DEFAULT",
-      "ALTER TABLE … ALTER COLUMN … DROP DEFAULT",
-    ],
-    ["ALTER TABLE t ALTER COLUMN a SET NOT NULL", "ALTER TABLE … ALTER COLUMN … SET NOT NULL"],
-    ["ALTER TABLE t ALTER COLUMN a DROP NOT NULL", "ALTER TABLE … ALTER COLUMN … DROP NOT NULL"],
-    ["ALTER TABLE t ALTER COLUMN a TYPE varchar(10)", "ALTER TABLE … ALTER COLUMN … TYPE"],
+    ["ALTER TABLE ONLY s.t ALTER COLUMN a RESTART", "ALTER TABLE … ALTER COLUMN … RESTART"],
     [
       "ALTER TABLE t ALTER COLUMN a SET DATA TYPE text",
       "ALTER TABLE … ALTER COLUMN … SET DATA TYPE",
@@ -207,6 +201,6 @@ test("other ALTER and leading verbs keep their generic messages", () => {
 });
 
 test("an AlterTable without a supported action fails to encode", () => {
-  const bad = { _tag: "AlterTable", action: { _tag: "SetNotNull" }, table: "t" };
+  const bad = { _tag: "AlterTable", action: { _tag: "SetStatistics" }, table: "t" };
   assert.ok(Result.isFailure(run(Effect.result(statements.encode(bad as unknown as AlterTable)))));
 });

@@ -14,7 +14,11 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterIdentityChange } from "../codecs/alter-table.ts";
+import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { identitySequence } from "../migration/canonical.ts";
+import { retypableWithoutUsing } from "../migration/casts.ts";
 import {
   expressionColumns,
   namedConstraints,
@@ -25,8 +29,11 @@ import type { NamedConstraint } from "../migration/names.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
 import type { ColumnsOf, Entry, RelationChange } from "./column-uses.ts";
 import { collateKind } from "./constraints.ts";
+import { dataTypeLabel } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
+import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import { queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
@@ -39,8 +46,6 @@ export interface Structure {
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly sequences: Map<string, DatabaseSequence>;
-  /** The serial columns whose default the expansion wrote, by `serialKey`. */
-  readonly serialOwned: Set<string>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
@@ -55,8 +60,6 @@ export interface Refusal {
   readonly missing?: string;
   readonly reason: string;
 }
-
-export const serialKey = (table: string, column: string): string => `${table}\0${column}`;
 
 export const missingColumn = (table: string, column: string): string =>
   JSON.stringify(["column", table, column]);
@@ -305,9 +308,6 @@ export const dropTables = (state: Structure, keys: readonly string[]): Refusal |
       gone.add(tableKey(relationIdentity(state.relations.get(key)!.identity.schema, index.name)));
     }
     setIndexes(state, key, []);
-    for (const column of state.relations.get(key)!.columns) {
-      state.serialOwned.delete(serialKey(key, column.name));
-    }
     state.relations.delete(key);
     for (const [identity, trigger] of state.triggers) {
       if (tableKey(trigger.target) === key) {
@@ -559,11 +559,6 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       });
     }
   }
-  for (const column of table.columns) {
-    if (state.serialOwned.delete(serialKey(key, column.name))) {
-      state.serialOwned.add(serialKey(next, renamedColumn(column.name)));
-    }
-  }
   moveComments(state, (kind, owner, name) => {
     if (owner !== key) {
       return slot(kind, owner, name);
@@ -746,7 +741,6 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
   ]);
   setIndexes(state, key, kept);
   state.relations.set(key, next);
-  state.serialOwned.delete(serialKey(key, name));
   for (const sequenceKey of owned) {
     state.sequences.delete(sequenceKey);
   }
@@ -757,6 +751,297 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
       ? undefined
       : slot(kind, owner, item),
   );
+  return undefined;
+};
+
+/** An `ALTER COLUMN` action other than `SET DEFAULT`, with its types and expressions resolved. */
+export type ColumnAlteration =
+  | { readonly _tag: "DropNotNull" }
+  | { readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "SetNotNull" }
+  | { readonly _tag: "SetExpression"; readonly expression: Expression }
+  | {
+      readonly _tag: "AlterColumnType";
+      readonly collation?: string;
+      readonly dataType: DataType;
+      readonly using?: Expression;
+    }
+  | { readonly _tag: "AddIdentity"; readonly constraint: Constraint }
+  | { readonly _tag: "SetIdentity"; readonly changes: readonly AlterIdentityChange[] };
+
+const integerTypes: readonly string[] = ["smallint", "integer", "bigint"];
+
+const isIntegerType = (type: DataType): boolean =>
+  type.schema === undefined && type.dimensions === undefined && integerTypes.includes(type.name);
+
+/** The column with its NOT NULL constraint added, after its collation. */
+const withNotNull = (column: DatabaseColumn): DatabaseColumn =>
+  column.constraints.some((item) => item.kind === "NotNull")
+    ? column
+    : {
+        ...column,
+        constraints: [
+          ...column.constraints.filter((item) => item.kind === collateKind),
+          { kind: "NotNull", properties: {} },
+          ...column.constraints.filter((item) => item.kind !== collateKind),
+        ],
+      };
+
+const without = (column: DatabaseColumn, kind: string): DatabaseColumn => ({
+  ...column,
+  constraints: column.constraints.filter((item) => item.kind !== kind),
+});
+
+/**
+ * The identity after `changes`. PostgreSQL keeps every value a change does not set, so the
+ * resolved sequence is changed and its defaults are left out again.
+ */
+const changedIdentity = (
+  identity: Constraint,
+  dataType: DatabaseColumn["dataType"],
+  changes: readonly AlterIdentityChange[],
+): Constraint => {
+  const { generation, name, ...written } = properties(identity);
+  const resolved = identitySequence(written as Record<string, SchemaValue>, dataType);
+  const values: Record<string, SchemaValue> =
+    resolved === undefined
+      ? (written as Record<string, SchemaValue>)
+      : sequenceProperties([
+          { _tag: "Increment", value: String(resolved.increment) },
+          { _tag: "MinValue", value: String(resolved.minValue) },
+          { _tag: "MaxValue", value: String(resolved.maxValue) },
+          { _tag: "Start", value: String(resolved.start) },
+          { _tag: "Cache", value: String(resolved.cache) },
+          { _tag: "Cycle", cycle: resolved.cycle },
+        ]);
+  let nextGeneration = generation;
+  const options: SequenceOption[] = [];
+  for (const change of changes) {
+    if (change._tag === "Generation") {
+      nextGeneration = change.generation;
+      continue;
+    }
+    if (change._tag === "NoMinValue") {
+      delete values["minValue"];
+    } else if (change._tag === "NoMaxValue") {
+      delete values["maxValue"];
+    } else if (change._tag === "Cycle" && !change.cycle) {
+      delete values["cycle"];
+    }
+    options.push(change);
+  }
+  return {
+    ...identity,
+    properties: {
+      ...(name === undefined ? {} : { name: name as SchemaValue }),
+      generation: nextGeneration as SchemaValue,
+      ...canonicalSequenceValues(
+        { ...values, ...sequenceProperties(options) },
+        String((dataType as unknown as DataType | null)?.name),
+      ),
+    },
+  };
+};
+
+/** What depends on the column in a way that PostgreSQL refuses a new type for. */
+const retypeDependent = (
+  state: Structure,
+  table: DatabaseTable,
+  name: string,
+): string | undefined => {
+  const key = tableKey(table.identity);
+  const change: RelationChange = { column: { from: name, to: name }, relation: key };
+  const read = columnsOf(state);
+  const view = [...state.views.values()].find(
+    (item) => rewriteRelation(item.query, change, read).used,
+  );
+  if (view !== undefined) {
+    return `view ${label(view.identity)}`;
+  }
+  const generated = table.columns.find(
+    (item) =>
+      item.name !== name &&
+      item.constraints.some(
+        (constraint) =>
+          constraint.kind === "Generated" &&
+          rewriteRelation(properties(constraint)["expression"], change, read, [tableEntry(table)])
+            .used,
+      ),
+  );
+  if (generated !== undefined) {
+    return `generated column ${generated.name}`;
+  }
+  const trigger = [...state.triggers.values()].find((item) => {
+    const definition = triggerCondition(item);
+    return (
+      tableKey(item.target) === key &&
+      ((definition.columns?.includes(name) ?? false) ||
+        (definition.when !== undefined &&
+          rewriteRelation(definition.when, change, read, triggerEntries(table)).used))
+    );
+  });
+  return trigger === undefined ? undefined : `trigger ${trigger.name}`;
+};
+
+/** The column after `change`, or why PostgreSQL refuses it. Row-dependent changes are not checked. */
+const alteredColumn = (
+  state: Structure,
+  table: DatabaseTable,
+  column: DatabaseColumn,
+  change: Exclude<ColumnAlteration, { readonly _tag: "DropNotNull" }>,
+): DatabaseColumn | Refusal => {
+  const name = column.name;
+  const find = (kind: string) => column.constraints.find((item) => item.kind === kind);
+  const identity = find("Identity");
+  const generated = find("Generated");
+  const incompatible = (reason: string) =>
+    refusal("IncompatibleChange", `column ${name} ${reason}`, { column: name });
+  const undeclaredIn = (expression: Expression) => {
+    const unknown = expressionColumns(expression).find(
+      (item) => item !== table.name && !table.columns.some((other) => other.name === item),
+    );
+    return unknown === undefined ? undefined : undeclaredColumn(table, unknown);
+  };
+  switch (change._tag) {
+    case "DropDefault":
+      return identity !== undefined
+        ? incompatible("is an identity column; DROP IDENTITY removes its values")
+        : generated !== undefined
+          ? incompatible("is a generated column; DROP EXPRESSION removes its expression")
+          : without(column, "Default");
+    case "SetNotNull":
+      return (primaryKeyColumns(table) ?? []).includes(name) ? column : withNotNull(column);
+    case "DropIdentity":
+      if (identity === undefined) {
+        return incompatible("is not an identity column");
+      }
+      // PostgreSQL keeps the column NOT NULL.
+      return without(
+        (primaryKeyColumns(table) ?? []).includes(name) ? column : withNotNull(column),
+        "Identity",
+      );
+    case "DropExpression":
+      if (generated === undefined) {
+        return incompatible("is not a generated column");
+      }
+      return properties(generated)["storage"] === "STORED"
+        ? without(column, "Generated")
+        : incompatible("is a virtual generated column, whose expression cannot be dropped");
+    case "SetExpression": {
+      if (generated === undefined) {
+        return incompatible("is not a generated column");
+      }
+      return (
+        undeclaredIn(change.expression) ?? {
+          ...column,
+          constraints: column.constraints.map((item) =>
+            item === generated
+              ? {
+                  ...item,
+                  properties: {
+                    ...item.properties,
+                    expression: change.expression as unknown as SchemaValue,
+                  },
+                }
+              : item,
+          ),
+        }
+      );
+    }
+    case "AddIdentity": {
+      const type = column.dataType as unknown as DataType | null;
+      const notNull = namedConstraints(table).some(
+        (item) => item.kind === "NotNull" && item.column === name,
+      );
+      const reason =
+        identity !== undefined
+          ? "is already an identity column"
+          : generated !== undefined
+            ? "is a generated column"
+            : find("Default") !== undefined
+              ? "already has a default"
+              : !notNull
+                ? "must be NOT NULL before it becomes an identity column"
+                : type !== null && !isIntegerType(type)
+                  ? "is not smallint, integer or bigint, as an identity column must be"
+                  : undefined;
+      return reason === undefined
+        ? { ...column, constraints: [...column.constraints, change.constraint] }
+        : incompatible(reason);
+    }
+    case "SetIdentity":
+      return identity === undefined
+        ? incompatible("is not an identity column")
+        : {
+            ...column,
+            constraints: column.constraints.map((item) =>
+              item === identity ? changedIdentity(item, column.dataType, change.changes) : item,
+            ),
+          };
+    case "AlterColumnType": {
+      const before = column.dataType as unknown as DataType | null;
+      const after = change.dataType;
+      if (change.using !== undefined) {
+        const unknown = undeclaredIn(change.using);
+        if (unknown !== undefined) {
+          return unknown;
+        }
+        if (generated !== undefined) {
+          return incompatible("is a generated column, whose type changes without USING");
+        }
+      } else if (before !== null && !retypableWithoutUsing(before, after)) {
+        return incompatible(
+          `has type ${dataTypeLabel(before)}, which PostgreSQL does not cast to ${dataTypeLabel(after)} without USING`,
+        );
+      }
+      if (identity !== undefined && !isIntegerType(after)) {
+        return incompatible("is an identity column, which must stay smallint, integer or bigint");
+      }
+      const dependent = retypeDependent(state, table, name);
+      if (dependent !== undefined) {
+        return refusal("DependentObject", `${dependent} depends on column ${name}`, {
+          column: name,
+        });
+      }
+      // Without COLLATE the column takes the collation of its new type.
+      return {
+        ...column,
+        constraints: [
+          ...(change.collation === undefined || change.collation === "default"
+            ? []
+            : [{ kind: collateKind, properties: { collation: change.collation } }]),
+          ...column.constraints.filter((item) => item.kind !== collateKind),
+        ],
+        dataType: after as unknown as DatabaseColumn["dataType"],
+      };
+    }
+  }
+};
+
+export const alterColumn = (
+  state: Structure,
+  key: string,
+  name: string,
+  change: ColumnAlteration,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const column = table.columns.find((item) => item.name === name);
+  if (column === undefined) {
+    return undeclaredColumn(table, name);
+  }
+  if (change._tag === "DropNotNull") {
+    const target = namedConstraints(table).find(
+      (item) => item.kind === "NotNull" && item.column === name,
+    );
+    return target === undefined ? undefined : dropConstraint(state, key, target.name);
+  }
+  const next = alteredColumn(state, table, column, change);
+  if ("reason" in next) {
+    return next;
+  }
+  state.relations.set(key, {
+    ...table,
+    columns: table.columns.map((item) => (item === column ? next : item)),
+  });
   return undefined;
 };
 

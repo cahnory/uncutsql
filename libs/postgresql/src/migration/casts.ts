@@ -129,6 +129,10 @@ export const enumRetype = (
   return isEnumDataType(before) && textLike(after) ? "automatic" : undefined;
 };
 
+/** Whether PostgreSQL retypes `before` to `after` without `USING`. */
+export const retypableWithoutUsing = (before: DataType, after: DataType): boolean =>
+  castable(before, after) || enumRetype(before, after) === "automatic";
+
 /** Types whose every value the target type holds exactly, by base name. */
 const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
   bigint: ["numeric"],

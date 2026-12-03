@@ -285,8 +285,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `AlterTableTargetNotTable`, `DuplicateConstraintName`); `fromDatabaseSchema`, migrations and
       the driver are unchanged. Native: `ONLY` and no `ONLY` give equal catalogs on a plain table.
       PGA-03-2 adds the action `SetDefault` (`ALTER [COLUMN] c SET DEFAULT a_expr`), folded into the
-      column as a `Default` constraint (`UndeclaredColumn`, `DuplicateDefault`,
-      `InvalidColumnDefault` for identity and generated columns).
+      column as a `Default` constraint (`UndeclaredColumn`, `InvalidColumnDefault` for identity and
+      generated columns). Since ADR 0036 S5-1 it replaces an existing default.
 - [x] 13. Function syntax (PGA-06-3, ADR 0023 Decisions 2 and 3): `createFunction` reads
       `CREATE [OR REPLACE] FUNCTION [schema.]name (args) [RETURNS type | SETOF type | TABLE (…)] option …`
       into `CreateFunction`, with no model mapping yet. Arguments are `[IN | OUT | INOUT | IN OUT] [name] type
@@ -1397,6 +1397,19 @@ Known differences from PostgreSQL:
   column and PostgreSQL's does not.
 - A column rename under a `USING` join is refused as not supported yet.
 - The language service reads only the table name of the new actions (SCR-08).
+
+**`ALTER COLUMN` actions** (`alterColumn` in `model/alterations.ts`). `TYPE` without `USING` uses
+`retypableWithoutUsing` (`migration/casts.ts`). `SET <identity option>` changes the resolved
+identity sequence, so values it does not set stay, as in PostgreSQL. Beyond ADR 0036 Decision 3,
+the other refusals of PostgreSQL are applied: `DROP DEFAULT` on identity and generated columns,
+`ADD … AS IDENTITY` on a nullable, defaulted, generated or non-integer column, `DROP EXPRESSION`
+on a virtual column, and `TYPE` on a column that a generated column or a trigger uses. The up
+files still differ from their model by names PostgreSQL does not store and by implied `NOT NULL`
+until the normal form (S5-6).
+
+**Changed behavior** (supersedes ADR 0019 Decision 3 for defaults): generated migrations change a
+default with `SET DEFAULT` alone, so it now replaces an existing one, `serial` defaults included;
+`DuplicateDefault` and the `ALTER TABLE` case of `InvalidSerialColumn` are gone.
 
 ## Roadmap
 

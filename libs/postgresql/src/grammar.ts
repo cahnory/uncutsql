@@ -221,9 +221,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTable = dropTableRule(names);
   const alterTable = alterTableRule({
     columnDefinition,
+    generatedExpression: constraintLexical.generatedExpression,
+    identity: columnConstraints.Identity,
     names,
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
+    typeName: type,
+    usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
   const alterSequence = alterSequenceRule(names);
   const createExtension = createExtensionRule(names);

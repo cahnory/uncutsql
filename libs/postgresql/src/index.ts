@@ -106,15 +106,22 @@ export type {
 } from "./model/extensions/entry.ts";
 export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
+  AlterIdentityChange,
   AlterTable,
   AlterTableAddColumn,
   AlterTableAddConstraint,
+  AlterTableAddIdentity,
+  AlterTableColumnAction,
+  AlterTableColumnSwitch,
+  AlterTableColumnType,
   AlterTableDropColumn,
   AlterTableDropConstraint,
   AlterTableRenameColumn,
   AlterTableRenameConstraint,
   AlterTableRenameTable,
   AlterTableSetDefault,
+  AlterTableSetExpression,
+  AlterTableSetIdentity,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";

@@ -34,8 +34,19 @@ To apply those migrations, also install
   `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
-  is accepted the same way: it sets the column default, and a column that already has a default or
-  is an identity or generated column is an error.
+  is accepted the same way: it sets or replaces the column default, and is an error on an identity
+  or generated column.
+- **`ALTER TABLE [ONLY] table ALTER [COLUMN] column`** with `DROP DEFAULT`, `SET NOT NULL`,
+  `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]`,
+  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …` and `SET` identity
+  sequence options, `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
+  PostgreSQL refuses them: identity actions on the wrong kind of column (adding one also needs a
+  `NOT NULL` integer column without a default), expression actions on a column that is not
+  generated (`DROP EXPRESSION` needs a stored one), `DROP NOT NULL` on a primary key or identity
+  column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
+  known yet) or while a view, generated column or trigger uses the column. Existing rows are not
+  checked. `SET DATA TYPE`, `RESTART`, `IF EXISTS` and other `ALTER COLUMN` actions are not
+  supported yet.
 - **`DROP TABLE a [, …]`** and **`ALTER TABLE [ONLY] table`** with `RENAME TO`,
   `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT` or
   `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them

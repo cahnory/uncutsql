@@ -29,7 +29,11 @@ import type {
 } from "@uncutsql/core";
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
-import type { AlterTable, AlterTableAddColumn } from "./codecs/alter-table.ts";
+import type {
+  AlterTable,
+  AlterTableAddColumn,
+  AlterTableColumnAction,
+} from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
@@ -47,6 +51,7 @@ import type {
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
+import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -56,6 +61,7 @@ import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
 import {
   addedConstraintProblem,
+  alterColumn,
   dropColumn,
   dropConstraint,
   dropTables,
@@ -65,9 +71,8 @@ import {
   renameColumn,
   renameConstraint,
   renameTable,
-  serialKey,
 } from "./model/alterations.ts";
-import type { Refusal, Structure } from "./model/alterations.ts";
+import type { ColumnAlteration, Refusal, Structure } from "./model/alterations.ts";
 import {
   applyComments,
   commentStatements,
@@ -342,8 +347,44 @@ const actionText = (action: AlterTable["action"]): string => {
       return `RENAME TO ${action.target}`;
     case "SetDefault":
       return `ALTER COLUMN ${action.column} SET DEFAULT`;
+    case "DropDefault":
+      return `ALTER COLUMN ${action.column} DROP DEFAULT`;
+    case "SetNotNull":
+      return `ALTER COLUMN ${action.column} SET NOT NULL`;
+    case "DropNotNull":
+      return `ALTER COLUMN ${action.column} DROP NOT NULL`;
+    case "DropIdentity":
+      return `ALTER COLUMN ${action.column} DROP IDENTITY`;
+    case "DropExpression":
+      return `ALTER COLUMN ${action.column} DROP EXPRESSION`;
+    case "SetExpression":
+      return `ALTER COLUMN ${action.column} SET EXPRESSION`;
+    case "AlterColumnType":
+      return `ALTER COLUMN ${action.column} TYPE`;
+    case "AddIdentity":
+      return `ALTER COLUMN ${action.column} ADD GENERATED`;
+    case "SetIdentity":
+      return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
   }
 };
+
+/** The `ALTER COLUMN` actions that change a column in place; `SET DEFAULT` is read apart. */
+type ColumnChangeAction = Exclude<AlterTableColumnAction, { readonly _tag: "SetDefault" }>;
+
+const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]>([
+  "AddIdentity",
+  "AlterColumnType",
+  "DropDefault",
+  "DropExpression",
+  "DropIdentity",
+  "DropNotNull",
+  "SetExpression",
+  "SetIdentity",
+  "SetNotNull",
+]);
+
+const isColumnChange = (action: AlterTable["action"]): action is ColumnChangeAction =>
+  columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
 const commentIdentity = ({ target }: CommentOn): TableIdentity => {
@@ -431,8 +472,6 @@ export const toDatabaseSchema = (
           break;
       }
     }
-    // The serial columns whose default the expansion wrote, by table key and column.
-    const serialOwned = new Set<string>();
     const taken = (key: string) =>
       relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
@@ -830,7 +869,6 @@ export const toDatabaseSchema = (
           name,
           owner: { column, table: identity },
         });
-        serialOwned.add(serialKey(tableKey(identity), column));
       }
     };
     const createTable = (statement: CreateTable) => {
@@ -1142,12 +1180,93 @@ export const toDatabaseSchema = (
         failed.add(missingColumn(key, name));
       }
     };
+    /** An `ALTER COLUMN` action other than `SET DEFAULT`. */
+    const alterTableColumn = (
+      statement: AlterTable,
+      action: ColumnChangeAction,
+      verb: string,
+      before: number,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const name = action.column;
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      /** The expression with its calls resolved; it is checked as one in `position`. */
+      const resolve = (position: CallPosition, place: string, expression: Expression) =>
+        calls(target, position, `${place} of column ${name}`, expression, name);
+      let change: ColumnAlteration;
+      switch (action._tag) {
+        case "SetExpression": {
+          const generated = table.columns
+            .find((column) => column.name === name)
+            ?.constraints.find((item) => item.kind === "Generated");
+          const expression = resolve(
+            generated?.properties["storage"] === "VIRTUAL" ? "virtual" : "generated",
+            "the generated expression",
+            action.expression,
+          );
+          scan(target, `the generated expression of column ${name}`, expression, name);
+          change = { _tag: action._tag, expression };
+          break;
+        }
+        case "AlterColumnType": {
+          const dataType = toDataType(action.type);
+          if (Result.isFailure(dataType)) {
+            report(target, "InvalidDataType", `Column ${name}: ${dataType.failure.message}`, name);
+            return;
+          }
+          if (action.collation !== undefined && nameTooLong(action.collation)) {
+            report(
+              target,
+              "NameTooLong",
+              `Name ${JSON.stringify(action.collation)} in table ${target.schema}.${target.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+              name,
+            );
+          }
+          change = {
+            _tag: action._tag,
+            dataType: dataType.success,
+            ...(action.collation === undefined ? {} : { collation: action.collation }),
+            ...(action.using === undefined
+              ? {}
+              : { using: resolve("default", "the USING expression", action.using) }),
+          };
+          break;
+        }
+        case "AddIdentity":
+          change = {
+            _tag: action._tag,
+            constraint: columnConstraintModel({
+              _tag: "Identity",
+              generation: action.generation,
+              ...(action.options === undefined ? {} : { options: action.options }),
+            }),
+          };
+          break;
+        case "SetIdentity":
+          change = { _tag: action._tag, changes: action.changes };
+          break;
+        default:
+          change = { _tag: action._tag };
+      }
+      // Problems of the type or of an expression are reported above.
+      if (diagnostics.length > before) {
+        return;
+      }
+      const refusal = alterColumn(structure, key, name, change);
+      if (refusal !== undefined) {
+        refused(target, verb, refusal);
+      }
+    };
     /** The actions that only rewrite the structure as it is. */
     const rewriteTableAction = (
       statement: AlterTable,
       action: Exclude<
         AlterTable["action"],
-        { readonly _tag: "AddColumn" | "AddConstraint" | "SetDefault" }
+        AlterTableColumnAction | { readonly _tag: "AddColumn" | "AddConstraint" }
       >,
       verb: string,
     ) => {
@@ -1212,6 +1331,10 @@ export const toDatabaseSchema = (
       const verb = `ALTER TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (isColumnChange(action)) {
+        alterTableColumn(statement, action, verb, before);
         return;
       }
       if (action._tag !== "AddConstraint" && action._tag !== "SetDefault") {
@@ -1279,44 +1402,28 @@ export const toDatabaseSchema = (
         }
         const column = columns[index]!;
         const kinds = (column.constraints ?? []).map((item) => item.kind);
-        if (serialOwned.has(`${key}\0${action.column}`)) {
-          report(
-            target,
-            "InvalidSerialColumn",
-            `ALTER TABLE ${label} sets the default of column ${action.column}, which is a serial column: its default is the nextval of its sequence`,
-            action.column,
-          );
-          return;
-        }
-        const reason = kinds.includes("Default")
-          ? "already has a default"
-          : kinds.includes("Identity")
-            ? "is an identity column, which cannot have a default"
-            : kinds.includes("Generated")
-              ? "is a generated column, which cannot have a default"
-              : undefined;
+        const reason = kinds.includes("Identity")
+          ? "is an identity column, which cannot have a default"
+          : kinds.includes("Generated")
+            ? "is a generated column, which cannot have a default"
+            : undefined;
         if (reason !== undefined) {
           report(
             target,
-            reason === "already has a default" ? "DuplicateDefault" : "InvalidColumnDefault",
+            "InvalidColumnDefault",
             `ALTER TABLE ${label} sets the default of column ${action.column}, which ${reason}`,
             action.column,
           );
           return;
         }
+        const resolved = resolveDefault(target, model, action.column);
+        // As in PostgreSQL, a new default replaces the one the column has.
+        const constraints = kinds.includes("Default")
+          ? column.constraints.map((item) => (item.kind === "Default" ? resolved : item))
+          : [...column.constraints, resolved];
         relations.set(key, {
           ...table,
-          columns: columns.map((item, at) =>
-            at === index
-              ? {
-                  ...item,
-                  constraints: [
-                    ...(item.constraints ?? []),
-                    resolveDefault(target, model, action.column),
-                  ],
-                }
-              : item,
-          ),
+          columns: columns.map((item, at) => (at === index ? { ...item, constraints } : item)),
         });
         return;
       }
@@ -1556,7 +1663,6 @@ export const toDatabaseSchema = (
       indexes,
       relations,
       sequences,
-      serialOwned,
       tableIndexes,
       triggers,
       views,
