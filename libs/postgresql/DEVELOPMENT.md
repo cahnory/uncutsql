@@ -422,10 +422,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       "type X is not supported yet", and a quoted spelling of a supported, serial or extension type
       is rejected too. In an argument list, `character varying`, `bit varying` and
       `time`/`timestamp without …` are one type, not a name and a type. A typed literal
-      (`type 'text'`) has no user type form. Rejected by name: `DROP TYPE`, `ALTER TYPE …` `RENAME
-      VALUE`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE
-      IF NOT EXISTS`; composite, range, base and shell types; `%TYPE`, `%ROWTYPE` and three-part
-      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
+      (`type 'text'`) has no user type form. Rejected by name: `ALTER TYPE …` `SET SCHEMA`,
+      `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE IF NOT EXISTS`; composite, range,
+      base and shell types; `%TYPE`, `%ROWTYPE` and three-part type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
       `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
 - [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
 - [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
@@ -1420,6 +1419,28 @@ is `DependentObject`. `DROP TRIGGER` on an undeclared relation is `UndeclaredTab
 
 **Changed message:** "DROP TRIGGER is not supported yet: a schema file declares the end state; …"
 is gone, since schema files accept the statement (supersedes ADR 0027 Decision 1 on this point).
+
+## Static replay: types and enums (ADR 0036, S5-3)
+
+`codecs/create-type.ts` reads `ALTER TYPE … RENAME TO` and `RENAME VALUE` beside `ADD VALUE`, and
+`codecs/drop-objects.ts` reads `DROP TYPE`; `model/type-changes.ts` applies the three. Renames
+convert the structure's casts to their model form and go through `renameEnums`
+(`mapEnumLiterals`), so repeated declarations compare in model form (`sameDeclaration`). Labels
+follow only in `mapEnumLiterals` positions: a bare literal as a function argument default keeps the
+old label and is not reported. Function bodies are text and follow neither rename.
+
+**H8 confirmed:** generated scripts do not use a value added in the same transaction, because
+`newValueDiagnostics` refuses the plan (`NewEnumValueUsed`) for every written literal and `USING`
+retype; static replay does not check it. Not covered: function bodies, which are not read, so a
+generated `LANGUAGE sql` function whose body uses the new label fails when applied.
+
+**Breaking changes:** `alterType` and `grammar.alterType` are `Codec<AlterType>`, a union that adds
+`AlterTypeRename` and `AlterTypeRenameValue`; `Statement` also gains `DropType`, and
+`PostgresqlStatementMembers` gains `DROP_TYPE`.
+
+**Changed messages:** the "a schema file declares the end state" rejections of `DROP TYPE`,
+`ALTER TYPE … RENAME TO` and `RENAME VALUE` are gone (supersedes ADR 0028 Decision 1 on this
+point); `SET SCHEMA` is now only "not supported yet".
 
 ## Roadmap
 

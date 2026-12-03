@@ -65,6 +65,14 @@ const externalDetails: Readonly<Record<string, string>> = {
 };
 
 /** The statements that declare what their `QualifiedName` names. */
+/** The statements that only use the type they name. */
+const typeStatements: ReadonlySet<string> = new Set([
+  "AlterTypeAddValue",
+  "AlterTypeRename",
+  "AlterTypeRenameValue",
+  "DropType",
+]);
+
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
   "CreateEnumType",
   "CreateFunction",
@@ -525,8 +533,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
       continue;
     }
-    if (outer.kind === "AlterTypeAddValue") {
-      // The statement declares and outlines nothing; its labels are data.
+    if (typeStatements.has(outer.kind)) {
+      // These statements declare and outline nothing; their labels are data.
       const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
       const target = node.children.find((child) => child.kind === "QualifiedName")!;
       const { name, schema } = qualified(target);

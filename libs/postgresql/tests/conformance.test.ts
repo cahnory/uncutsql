@@ -165,8 +165,17 @@ const parsesButInvalid = new Set([
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const alterType = {
-  accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
-  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
+  accepted: [
+    "ALTER TYPE s.t ADD VALUE 'a'",
+    "alter type t add value 'a' before 'b'",
+    `ALTER TYPE s.t RENAME TO "U"`,
+    "alter type t rename value 'a' to 'b'",
+  ],
+  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t SET SCHEMA s", "CREATE TABLE t ()"],
+};
+const dropType = {
+  accepted: ["DROP TYPE t", `drop type s."T"`],
+  rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
 };
 const dropIndex = {
   accepted: ["DROP INDEX i", `drop index concurrently s."I"`],
@@ -528,6 +537,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropIndex,
   dropTable,
   dropTrigger,
+  dropType,
   dropView,
   expression: {
     accepted: [
@@ -644,6 +654,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TRIGGER.codec": dropTrigger,
+  "statements.DROP_TYPE.codec": dropType,
   "statements.DROP_VIEW.codec": dropView,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],

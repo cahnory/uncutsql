@@ -67,6 +67,15 @@ To apply those migrations, also install
   a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
   kept while a foreign key needs it. `IF EXISTS`, `CASCADE`, `RESTRICT` and lists of objects are
   not supported yet.
+- **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
+  **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
+  `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or
+  function uses the type, external ones included. A renamed type is renamed wherever it is used; a
+  renamed label is renamed in the type and in every literal listed under **Enums** below. So to
+  remove a value, create a new type, run
+  `ALTER TABLE t ALTER COLUMN c TYPE new USING c::text::new` (dropping a default that uses the old
+  type first), then `DROP TYPE old`. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists of types and
+  `SET SCHEMA` are not supported yet.
 - **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
@@ -194,7 +203,6 @@ or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` wi
 
 Limits:
 
-- `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
 - Code generation types enum columns as the union of their labels. Enum arrays have no semantic
   domain yet: they are opaque and need a column override.
 - Literals in other positions are not checked, nor are function bodies.

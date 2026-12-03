@@ -531,6 +531,9 @@ const assignment = (
         return category("1-extensions");
       case "CreateEnumType":
       case "AlterTypeAddValue":
+      case "AlterTypeRename":
+      case "AlterTypeRenameValue":
+      case "DropType":
         return category("2-types");
       case "DeclareExternalExtension":
       case "DeclareExternalFunction":

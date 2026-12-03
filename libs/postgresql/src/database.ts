@@ -42,7 +42,12 @@ import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+import type {
+  AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
+  CreateEnumType,
+} from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type {
   DeclareExternalExtension,
@@ -50,7 +55,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
-import type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
+import type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -76,7 +81,7 @@ import {
   renameConstraint,
   renameTable,
 } from "./model/alterations.ts";
-import type { ColumnAlteration, Refusal, Structure } from "./model/alterations.ts";
+import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import {
   applyComments,
   commentStatements,
@@ -106,6 +111,7 @@ import {
   enumModel,
   enumScope,
   enumTypeSyntax,
+  managedEnum,
   modelUserTypes,
   orderEnums,
   resolveUserTypes,
@@ -154,6 +160,8 @@ import {
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
+import { dropType, renameType, renameValue } from "./model/type-changes.ts";
+import type { TypeStructure } from "./model/type-changes.ts";
 import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -429,6 +437,13 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.name);
   }
 };
+
+/**
+ * Whether two declarations of an object are equal. A type rename leaves casts in their model
+ * form, which a declaration still writes as type names.
+ */
+const sameDeclaration = (left: unknown, right: unknown): boolean =>
+  schemaValueEqual(modelUserTypes(left) as SchemaValue, modelUserTypes(right) as SchemaValue);
 
 /**
  * Maps a PostgreSQL schema document to the shared model (ADR 0003 Decision 5). Identities have no
@@ -709,10 +724,7 @@ export const toDatabaseSchema = (
       const existing = functions.get(key);
       if (existing === undefined) {
         functions.set(key, fn);
-      } else if (
-        !statement.orReplace ||
-        !schemaValueEqual(existing as unknown as SchemaValue, fn as unknown as SchemaValue)
-      ) {
+      } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
         // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
         report(
           identity,
@@ -903,7 +915,7 @@ export const toDatabaseSchema = (
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !schemaValueEqual(existing as unknown as SchemaValue, table as unknown as SchemaValue)
+        !sameDeclaration(existing, table)
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -993,7 +1005,7 @@ export const toDatabaseSchema = (
         !statement.ifNotExists ||
         existing === undefined ||
         existing.table !== owner ||
-        !schemaValueEqual(existing.index as unknown as SchemaValue, index as unknown as SchemaValue)
+        !sameDeclaration(existing.index, index)
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -1038,7 +1050,7 @@ export const toDatabaseSchema = (
         if (
           statement.ifNotExists !== true ||
           existing === undefined ||
-          !schemaValueEqual(existing as unknown as SchemaValue, view as unknown as SchemaValue)
+          !sameDeclaration(existing, view)
         ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
@@ -1548,10 +1560,7 @@ export const toDatabaseSchema = (
       const existing = triggers.get(identity);
       if (existing === undefined) {
         triggers.set(identity, trigger);
-      } else if (
-        !statement.orReplace ||
-        !schemaValueEqual(existing as unknown as SchemaValue, trigger as unknown as SchemaValue)
-      ) {
+      } else if (!statement.orReplace || !sameDeclaration(existing, trigger)) {
         // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
         report(
           target,
@@ -1608,6 +1617,41 @@ export const toDatabaseSchema = (
         return;
       }
       enums.set(key, item);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`. */
+    const changeType = (statement: AlterTypeRename | AlterTypeRenameValue | DropType) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const name = `${identity.schema}.${identity.name}`;
+      const subject = `${statement._tag === "DropType" ? "DROP" : "ALTER"} TYPE ${name}`;
+      const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
+      if ("problem" in found) {
+        reportEnum(found.problem);
+        return;
+      }
+      if (statement._tag === "AlterTypeRenameValue") {
+        const refusal = renameValue(structure, identity, statement.label, statement.target);
+        if (refusal !== undefined) {
+          const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      const refusal =
+        statement._tag === "DropType"
+          ? dropType(structure, identity)
+          : renameType(structure, identity, statement.target);
+      if (refusal !== undefined) {
+        const verb =
+          statement._tag === "DropType" ? subject : `${subject} RENAME TO ${statement.target}`;
+        refused(identity, verb, refusal);
+        return;
+      }
+      enumTypes.removed.add(key);
+      if (statement._tag === "AlterTypeRename") {
+        enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
+      }
     };
     const alterType = (statement: AlterTypeAddValue) => {
       const { enum: item, problems } = addEnumValue(statement, enumTypes);
@@ -1685,12 +1729,16 @@ export const toDatabaseSchema = (
     };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
-    const structure: Structure = {
+    const structure: TypeStructure = {
       comments,
+      declaredExternalFunctions: externalFunctions,
+      declaredExternalTables: externalTables,
       enums,
+      externalEnums: [...enumTypes.external.values()],
       externalTables: statements.flatMap((statement) =>
         statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
       ),
+      functions,
       indexes,
       relations,
       sequences,
@@ -1725,6 +1773,11 @@ export const toDatabaseSchema = (
           break;
         case "AlterTypeAddValue":
           alterType(statement);
+          break;
+        case "AlterTypeRename":
+        case "AlterTypeRenameValue":
+        case "DropType":
+          changeType(statement);
           break;
         case "CreateEnumType":
           createEnumType(statement);

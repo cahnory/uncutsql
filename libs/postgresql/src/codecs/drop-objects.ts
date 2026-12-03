@@ -1,5 +1,6 @@
-// `DROP INDEX`, `DROP [MATERIALIZED] VIEW` and `DROP TRIGGER` of one object, as migrations write
-// them (ADR 0036). `IF EXISTS`, `CASCADE`, `RESTRICT` and lists are committed errors.
+// `DROP INDEX`, `DROP [MATERIALIZED] VIEW`, `DROP TRIGGER` and `DROP TYPE` of one object, as
+// migrations write them (ADR 0036). `IF EXISTS`, `CASCADE`, `RESTRICT` and lists are committed
+// errors.
 import { Effect } from "effect";
 
 import { located, make, parseError } from "@uncutsql/codec";
@@ -47,6 +48,13 @@ export interface DropTrigger {
   readonly table: string;
 }
 
+/** `DROP TYPE [schema.]name`. */
+export interface DropType {
+  readonly _tag: "DropType";
+  readonly name: string;
+  readonly schema?: string;
+}
+
 const words = {
   cascade: keyword("CASCADE"),
   concurrently: keyword("CONCURRENTLY"),
@@ -57,8 +65,36 @@ const words = {
   on: keyword("ON"),
   restrict: keyword("RESTRICT"),
   trigger: keyword("TRIGGER"),
+  type: keyword("TYPE"),
   view: keyword("VIEW"),
 };
+
+/** Builds `DROP TYPE`. */
+export const dropTypeRule = (names: PostgresNames): Codec<DropType> =>
+  located(
+    "DropType",
+    make<DropType>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.type)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP TYPE"));
+          }
+          yield* rejectIfExists(state, "DROP TYPE");
+          const type = yield* decodeQualifiedName(names, state);
+          yield* rejectTail(state, "DROP TYPE");
+          return finish(state, { _tag: "DropType" as const, ...type });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const type = yield* encodeQualifiedName(names, target(value.name, value.schema));
+          return `DROP TYPE ${type}`;
+        }),
+    }),
+  );
 
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 

@@ -18,7 +18,7 @@ import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./create-type.ts";
+import type { AlterType, CreateEnumType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type {
@@ -27,7 +27,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
-import type { DropIndex, DropTrigger, DropView } from "./drop-objects.ts";
+import type { DropIndex, DropTrigger, DropType, DropView } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
@@ -56,7 +56,7 @@ class UnsupportedStatementError extends ParseError {
 export type Statement =
   | AlterSequence
   | AlterTable
-  | AlterTypeAddValue
+  | AlterType
   | CommentOn
   | CreateEnumType
   | CreateExtension
@@ -74,6 +74,7 @@ export type Statement =
   | DropIndex
   | DropTable
   | DropTrigger
+  | DropType
   | DropView;
 
 /** A statement kind: the codec of the statements read after its leading words. */
@@ -93,7 +94,7 @@ export interface PostgresqlStatementMembers {
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
-  readonly ALTER_TYPE: StatementMember<AlterTypeAddValue>;
+  readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
@@ -110,6 +111,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_TABLE: StatementMember<DropTable>;
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
   readonly DROP_TRIGGER: StatementMember<DropTrigger>;
+  readonly DROP_TYPE: StatementMember<DropType>;
   /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly EXTENSION: StatementMember<CreateExtension>;
@@ -127,7 +129,7 @@ export interface PostgresqlStatementMembers {
 export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
-  readonly alterType: Codec<AlterTypeAddValue>;
+  readonly alterType: Codec<AlterType>;
   readonly commentOn: Codec<CommentOn>;
   readonly createEnumType: Codec<CreateEnumType>;
   readonly createExtension: Codec<CreateExtension>;
@@ -145,11 +147,16 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropIndex: Codec<DropIndex>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTrigger: Codec<DropTrigger>;
+  readonly dropType: Codec<DropType>;
   readonly dropView: Codec<DropView>;
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
-  ALTER_TYPE: { codec: codecs.alterType, modifiers: [], tags: { AlterTypeAddValue: true } },
+  ALTER_TYPE: {
+    codec: codecs.alterType,
+    modifiers: [],
+    tags: { AlterTypeAddValue: true, AlterTypeRename: true, AlterTypeRenameValue: true },
+  },
   COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
@@ -174,6 +181,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
+  DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
@@ -361,15 +369,6 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
               : `${dropPrefix}${dropped}`;
           if (Object.hasOwn(record, key)) {
             return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
-          }
-          if (dropped === "TYPE") {
-            return yield* Effect.fail(
-              parseError(
-                start,
-                `supported syntax (DROP ${dropped} is not supported yet: a schema file declares the end state; remove the CREATE ${dropped} instead)`,
-                true,
-              ),
-            );
           }
         }
         if (create?.word !== "create") {

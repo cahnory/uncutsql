@@ -37,7 +37,7 @@ import type {
 import { createTriggerRule } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
@@ -52,8 +52,13 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
-import { dropIndexRule, dropTriggerRule, dropViewRule } from "./codecs/drop-objects.ts";
-import type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
+import {
+  dropIndexRule,
+  dropTriggerRule,
+  dropTypeRule,
+  dropViewRule,
+} from "./codecs/drop-objects.ts";
+import type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
 import { dropTableRule } from "./codecs/drop-table.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -80,8 +85,8 @@ export interface PostgresqlGrammar {
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
-  /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
-  readonly alterType: Codec<AlterTypeAddValue>;
+  /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
+  readonly alterType: Codec<AlterType>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
@@ -135,6 +140,8 @@ export interface PostgresqlGrammar {
   readonly dropTable: Codec<DropTable>;
   /** `DROP TRIGGER name ON [schema.]relation`. */
   readonly dropTrigger: Codec<DropTrigger>;
+  /** `DROP TYPE [schema.]name`. */
+  readonly dropType: Codec<DropType>;
   /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
@@ -229,6 +236,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
+  const dropType = dropTypeRule(names);
   const dropView = dropViewRule(names);
   const alterTable = alterTableRule({
     columnDefinition,
@@ -271,6 +279,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropIndex,
       dropTable,
       dropTrigger,
+      dropType,
       dropView,
     }),
   );
@@ -300,6 +309,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropIndex,
     dropTable,
     dropTrigger,
+    dropType,
     dropView,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -351,8 +361,11 @@ export const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
 /** `DROP [MATERIALIZED] VIEW` of the default grammar. */
 export const dropView: Codec<DropView> = grammar.dropView;
 
-/** `ALTER TYPE … ADD VALUE` of the default grammar. */
-export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;
+/** `DROP TYPE` of the default grammar. */
+export const dropType: Codec<DropType> = grammar.dropType;
+
+/** `ALTER TYPE` of the default grammar. */
+export const alterType: Codec<AlterType> = grammar.alterType;
 
 /** `COMMENT ON` of the default grammar. */
 export const commentOn: Codec<CommentOn> = grammar.commentOn;

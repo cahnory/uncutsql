@@ -145,7 +145,9 @@ Added by S5-1: `DROP TABLE a[, b …]` (`codecs/drop-table.ts`) and `ALTER TABLE
 
 Added by S5-2: `DROP INDEX [CONCURRENTLY] i`, `DROP [MATERIALIZED] VIEW v` and `DROP TRIGGER x ON t`, one object each (`codecs/drop-objects.ts`).
 
-Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, every `DROP` except `DROP TABLE`, `ALTER EXTENSION … UPDATE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`, `ALTER SEQUENCE` except `OWNED BY <column>`, `COMMENT ON … IS NULL`.
+Added by S5-3: `DROP TYPE t` (`codecs/drop-objects.ts`) and `ALTER TYPE … RENAME TO` and `RENAME VALUE` (`codecs/create-type.ts`), applied by `model/type-changes.ts`.
+
+Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, `DROP SCHEMA`, `DROP EXTENSION`, `DROP FUNCTION`, `DROP SEQUENCE`, `ALTER EXTENSION … UPDATE`, `ALTER SEQUENCE` except `OWNED BY <column>`, `COMMENT ON … IS NULL`.
 
 ## MySQL
 

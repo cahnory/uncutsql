@@ -18,6 +18,7 @@ export {
   declareExternalFunction,
   declareExternalTable,
   declareExternalType,
+  dropType,
   expression,
   grammar,
   postgresqlGrammar,
@@ -124,11 +125,17 @@ export type {
   AlterTableSetIdentity,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
-export type { DropIndex, DropTrigger, DropView } from "./codecs/drop-objects.ts";
+export type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
-export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+export type {
+  AlterType,
+  AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
+  CreateEnumType,
+} from "./codecs/create-type.ts";
 export type {
   CreateFunction,
   FunctionArgument,

@@ -21,6 +21,8 @@ import type {
   AlterSequence,
   AlterTable,
   AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
   ColumnConstraint,
   ColumnDefinition,
   CommentOn,
@@ -41,6 +43,7 @@ import type {
   DropIndex,
   DropTable,
   DropTrigger,
+  DropType,
   DropView,
   Expression,
   ExpressionColumn,
@@ -93,6 +96,8 @@ assertType<
     | AlterSequence
     | AlterTable
     | AlterTypeAddValue
+    | AlterTypeRename
+    | AlterTypeRenameValue
     | CommentOn
     | CreateEnumType
     | CreateExtension
@@ -110,6 +115,7 @@ assertType<
     | DropIndex
     | DropTable
     | DropTrigger
+    | DropType
     | DropView
   >
 >();
