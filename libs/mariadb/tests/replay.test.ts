@@ -67,3 +67,16 @@ test("an added CHECK may not take a name the statement declares", () => {
     ),
   );
 });
+
+test("a column CHECK that reads another column refuses that column's drop", () => {
+  const found = diagnostics(
+    "CREATE TABLE t (a INT, b INT, d INT CHECK (b > 0)); ALTER TABLE t DROP COLUMN b",
+  );
+  assert.equal(found.length, 1);
+  assert.match(found[0]!, /^DependentObject/);
+  assert.ok(
+    Result.isSuccess(
+      replay("CREATE TABLE t (a INT, b INT CHECK (b > 0)); ALTER TABLE t DROP COLUMN b"),
+    ),
+  );
+});

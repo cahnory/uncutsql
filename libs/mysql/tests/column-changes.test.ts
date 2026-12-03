@@ -298,3 +298,14 @@ test("a generated key whose name follows the column is reported after a rename",
     [["FormDependentIndexName", 2]],
   );
 });
+
+test("a table CHECK that reads only a dropped column goes with it under the MySQL profile", () => {
+  // modelOf throws on any diagnostic, so a returned model means no diagnostics.
+  const model = modelOf(
+    "CREATE TABLE t (a INT, b INT, CONSTRAINT ck CHECK (b > 0)); ALTER TABLE t DROP COLUMN b",
+  );
+  assert.deepEqual(
+    model.tables[0]!.constraints.filter((item) => item.kind === "Check"),
+    [],
+  );
+});

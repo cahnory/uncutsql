@@ -517,7 +517,8 @@ export const alterTableModel = (
     }
   }
 
-  // CHECKs: one that reads only a dropped column goes with it.
+  // CHECKs: one that reads only a dropped column goes with it. Under "attribute" a column CHECK
+  // belongs to its own column, so it refuses the drop of another column it reads.
   const removed = new Set<Constraint>(
     rules.columnChecks === "constraint"
       ? []
@@ -528,10 +529,11 @@ export const alterTableModel = (
             : [];
         }),
   );
-  for (const item of [
-    ...table.constraints,
-    ...table.columns.flatMap((column) => column.constraints),
-  ]) {
+  const checks = [
+    ...table.constraints.map((item) => ({ column: undefined, item })),
+    ...table.columns.flatMap((column) => column.constraints.map((item) => ({ column, item }))),
+  ];
+  for (const { column, item } of checks) {
     if (item.kind !== "Check" || removed.has(item)) {
       continue;
     }
@@ -540,8 +542,14 @@ export const alterTableModel = (
     if (used === undefined) {
       continue;
     }
-    if (dropped.has(used) && read.size === 1) {
+    if (
+      dropped.has(used) &&
+      read.size === 1 &&
+      (column === undefined || rules.columnChecks === "constraint")
+    ) {
       removed.add(item);
+    } else if (column !== undefined && rules.columnChecks === "attribute") {
+      dependent(used, `CHECK of column ${column.name}`);
     } else {
       dependent(used, `CHECK ${String(item.properties["name"] ?? "without a name")}`);
     }

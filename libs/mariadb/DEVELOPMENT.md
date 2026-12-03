@@ -152,12 +152,12 @@ Replay is MySQL's grammar and model
 hooks: `dropConstraint: true` on the grammar and these `ModelProfile` fields, each probed on
 MariaDB 12.3.4:
 
-| Field                   | MariaDB value                                                                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `addedNames`            | `CHECK`: as in `CREATE TABLE`, dropped names free again; FK: `index_name`, else highest numeric FK name (dropped ones included) + 1 |
-| `columnChecks`          | `"attribute"`: redefining or dropping the column removes it; `DROP CONSTRAINT` cannot (1091)                                        |
-| `dropListOrder`         | `"childrenFirst"`: `DROP TABLE parent, child` fails (1451) after dropping the child                                                 |
-| `foreignKeyReplacement` | `"accepted"`: one statement drops and adds a foreign key of one name                                                                |
+| Field                   | MariaDB value                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `addedNames`            | `CHECK`: as in `CREATE TABLE`, dropped names free again; FK: `index_name`, else highest numeric FK name (dropped ones included) + 1                                      |
+| `columnChecks`          | `"attribute"`: redefining or dropping the column removes it; `DROP CONSTRAINT` cannot (1091); a column CHECK that reads another column refuses that column's drop (1054) |
+| `dropListOrder`         | `"childrenFirst"`: `DROP TABLE parent, child` fails (1451) after dropping the child                                                                                      |
+| `foreignKeyReplacement` | `"accepted"`: one statement drops and adds a foreign key of one name                                                                                                     |
 
 - `DROP CONSTRAINT` replays on table `CHECK`s only. MariaDB also drops foreign keys and keys with
   it; the replay refuses them (`UndeclaredConstraint`, "not supported yet").

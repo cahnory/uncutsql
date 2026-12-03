@@ -168,6 +168,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - SCR-06-4: key and constraint actions and drop guards replay; H9 confirmed with a MySQL normal form, and the MySQL list is empty ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-keys-and-constraints-adr-0036-s6-4)).
 - [x] Cover the forms MariaDB emits differently, in `libs/mariadb`, without MySQL branching on it.
   - SCR-06-5: `DROP CONSTRAINT`, MariaDB's replay rules and normal form through generic hooks; the MariaDB list is empty ([notes](../../libs/mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)).
+  - SCR-06-6: a column CHECK that reads another column refuses that column's drop under MariaDB (1054), instead of being removed with the dropped column; done ([notes](../../libs/mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)).
 - [x] Accept them in schema files as the ADR decides; document them in both README.md files.
 
 **Acceptance:** `pnpm check` passes, and the MySQL and MariaDB lists of fixtures not replayable yet are empty.
