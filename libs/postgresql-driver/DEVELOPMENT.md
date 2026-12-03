@@ -84,7 +84,11 @@ compares definitions as presence, a changed expression is written as the new one
   - `unsupported`: the refusals, with the message suffix as `detail`; and the attributes only
     `inspectForExtract` reads, whose object is kept: `storage parameter <name>` (tables,
     materialized views, indexes, `toast.` ones included), `column statistics target`,
-    `column storage`, `replica identity`, `tablespace <name>` and `clustered index`.
+    `column storage`, `replica identity`, `tablespace <name>`, `clustered index` and
+    `not-null constraint name` (name `schema.table.column`, `detail` the constraint name). The
+    latter is reported when the name differs from `defaultNotNullName`: PostgreSQL's
+    `<table>_<column>_not_null`, shortening the longer of table and column (the column when equal)
+    to fit 63 bytes, clipped at a UTF-8 character. A numbered name (`t_id_not_null1`) differs.
   - `unmanaged`: `row-level security` (detail `enabled`, `forced` or `enabled, forced`),
     `policy` and `rule`. The table is kept.
   - `dependent`: units that depend on a dropped unit through `pg_depend` `n` or `a` rows,

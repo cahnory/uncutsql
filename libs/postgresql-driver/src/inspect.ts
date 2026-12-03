@@ -558,6 +558,51 @@ const attributeQuery = (scope: readonly string[]): string => {
     ORDER BY 2, 3, 4, 1`;
 };
 
+/** The `NOT NULL` constraints of managed tables. Only `inspectForExtract` reads them. */
+const notNullQuery = (scope: readonly string[]): string => `
+  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name
+  FROM pg_constraint con
+  JOIN pg_class c ON c.oid = con.conrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1]
+  WHERE con.contype = 'n' AND c.relkind = 'r' AND ${managedNamespace("n", scope)}
+    AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
+  ORDER BY 1, 2, 3`;
+
+/** The longest prefix of `name` of at most `bytes` UTF-8 bytes that ends at a character. */
+const clipBytes = (name: string, bytes: number): string => {
+  let clipped = "";
+  let length = 0;
+  for (const character of name) {
+    length += Buffer.byteLength(character);
+    if (length > bytes) {
+      break;
+    }
+    clipped += character;
+  }
+  return clipped;
+};
+
+/**
+ * The name PostgreSQL gives the `NOT NULL` constraint of `column` unless it is taken:
+ * `makeObjectName(table, column, "not_null")`, which shortens the longer name until the whole
+ * fits an identifier of 63 bytes.
+ */
+export const defaultNotNullName = (table: string, column: string): string => {
+  const label = "not_null";
+  const available = 63 - label.length - 2;
+  let tableBytes = Buffer.byteLength(table);
+  let columnBytes = Buffer.byteLength(column);
+  while (tableBytes + columnBytes > available) {
+    if (tableBytes > columnBytes) {
+      tableBytes -= 1;
+    } else {
+      columnBytes -= 1;
+    }
+  }
+  return `${clipBytes(table, tableBytes)}_${clipBytes(column, columnBytes)}_${label}`;
+};
+
 type Row = Readonly<Record<string, unknown>>;
 type Rows = { readonly [K in keyof ReturnType<typeof queries>]: readonly Row[] };
 
@@ -1893,12 +1938,21 @@ export const inspectForExtract = (
   Effect.gen(function* () {
     const rows = yield* readRows(session, scope);
     const attributes = yield* catalogQuery(session, "attributes", attributeQuery(scope));
+    const notNulls = yield* catalogQuery(session, "notNullConstraints", notNullQuery(scope));
     return yield* building(() => {
       const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
       const model = buildModel(rows, {}, collection);
       for (const row of attributes) {
         const names = [row["schema"], row["name"], row["column"]].filter((name) => name !== null);
         attempt(collection, undefined, () => unsupported(text(row["kind"]), ...names));
+      }
+      for (const row of notNulls) {
+        const name = text(row["name"]);
+        if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
+          attempt(collection, undefined, () =>
+            refused("not-null constraint name", name, row["schema"], row["table"], row["column"]),
+          );
+        }
       }
       return { model, refusals: collection.refusals, units: collection.units };
     });

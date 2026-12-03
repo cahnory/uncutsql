@@ -1482,14 +1482,14 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%). The corpus extract s
 | `nextjs-saas-starter` | ddl     | round-trips                                           |
 | `temporal`            | ddl     | round-trips                                           |
 | `vercel-ai-chatbot`   | ddl     | round-trips                                           |
-| `hatchet`             | ddl     | omissions: 180 unsupported, 5 dependent               |
+| `hatchet`             | ddl     | omissions: 181 unsupported, 5 dependent               |
 | `temporal-visibility` | ddl     | omissions: 1 unsupported, 76 dependent                |
-| `umami`               | ddl     | fails (replay)                                        |
+| `umami`               | ddl     | omissions: 5 unsupported                              |
 | `harbor`              | ddl     | not run: does not load                                |
 
 The acceptance holds: the three `pg_dump` entries that load are `omissions` with complete omissions, and none is `fails`. No `pg_dump` entry round-trips yet.
 
-`umami` (`ddl`, not counted) fails because its migration history renames a column, which keeps the old `NOT NULL` constraint name (`event_data_event_data_type_not_null`). The model holds no such names ([PGA-11-4](#pga-11-4--definitions-and-parts)), so the replayed database gets the default one, and extract reports nothing. Keeping or reporting the name needs a decision.
+A `NOT NULL` constraint name that is not the default, which the model does not hold ([PGA-11-4](#pga-11-4--definitions-and-parts)), is reported as an omission (PGA-11-review-1): five in `umami`, kept through renames (for example `event_data_event_data_type_not_null`), and one in `hatchet` (`v1_sandbox_provider_id_not_null1`).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 
@@ -1506,9 +1506,9 @@ No defect was found. The corpus report is up to date (`pnpm corpus:postgresql --
 
 ## PGA-11 — Extract (milestone)
 
-Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). Extract on the [corpus](postgresql-corpus-report.md): ddl 6 round-trip and 2 extract with complete omissions; pg_dump 0 round-trip and 3 extract with complete omissions.
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). Extract on the [corpus](postgresql-corpus-report.md): ddl 6 round-trip and 3 extract with complete omissions; pg_dump 0 round-trip and 3 extract with complete omissions.
 
-Acceptance: the `pg_dump` entries that load produce complete omissions and none fails ([PGA-11-7](#pga-11-7--corpus-extract-stage)); no `pg_dump` entry uses only supported forms. Six `ddl` entries round-trip. One exception: `umami` (`ddl`) extracts without omissions for its renamed `NOT NULL` constraint and fails the replay comparison. Through the CLI, extracted files rebuild a new database ([PGA-11-8](#pga-11-8--closure)).
+Acceptance: the `pg_dump` entries that load produce complete omissions and none fails ([PGA-11-7](#pga-11-7--corpus-extract-stage)); no `pg_dump` entry uses only supported forms. Six `ddl` entries round-trip. Through the CLI, extracted files rebuild a new database ([PGA-11-8](#pga-11-8--closure)).
 
 Open items:
 
@@ -1517,7 +1517,7 @@ Open items:
 - Row-level security, policies and rules are `unmanaged` omissions: PGA-15 decides.
 - Physical attributes (`fillfactor`, column statistics and storage, replica identity, tablespace, clustering) are reported and left out: no milestone.
 - H3: `pg_get_*def` reads the latest catalog, and the self-check does not catch an expression changed concurrently ([PGA-11-6](#pga-11-6--extract-operation)): no milestone.
-- User-named `NOT NULL` constraints get the default name, unreported (`umami`): needs a decision, no milestone.
+- `NOT NULL` constraint names that are not the default are reported and not kept: no milestone.
 - Literals deparsed as `::bpchar` are refused ([PGA-11-4](#pga-11-4--definitions-and-parts)): no milestone.
 - `pagila` and `supabase-postgres` are not checked: the server lacks their extensions.
 

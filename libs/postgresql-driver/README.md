@@ -155,7 +155,9 @@ layout. This driver cannot `adopt` yet: generate migrations from the files and a
 - **Limits.**
   - Function bodies are copied as they are. What only a body uses is neither declared nor
     reported.
-  - Names of `NOT NULL` constraints are not kept.
+  - Names of `NOT NULL` constraints are not kept. A name that is not the default one, for example
+    after a column rename, is listed as `unsupported not-null constraint name`, and the table is
+    written with the default name.
   - A check or default comparing a `char(n)` column with a literal is not supported yet.
   - Concurrent indexes are written without `CONCURRENTLY`.
   - Do not change the schema while extracting. PostgreSQL reads definitions from its latest

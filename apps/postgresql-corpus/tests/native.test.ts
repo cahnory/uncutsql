@@ -72,7 +72,7 @@ test(
 );
 
 test(
-  "loaded entries are extracted: round-trips, omissions, managed schemas and fails",
+  "loaded entries are extracted: round-trips, omissions and managed schemas",
   { skip: server.skip },
   async () => {
     const cluster = await server.cluster();
@@ -81,14 +81,8 @@ test(
       entry("omissions", "omissions.sql"),
       entry("managed", "omissions.sql", ["public"]),
       entry("invalid", "invalid.sql"),
-      entry("fails", "fails.sql"),
     ]);
     assert.deepEqual(Object.fromEntries([...results].map(([id, result]) => [id, result.extract])), {
-      fails: {
-        detail: 'replay: constraints[0].name: expected "t_id_required", got "t_id_not_null"',
-        server: "18.7",
-        status: "fails",
-      },
       invalid: undefined,
       managed: {
         detail:

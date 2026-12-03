@@ -461,7 +461,7 @@
         "status": "valid"
       },
       "extract": {
-        "detail": "180 unsupported, 5 dependent: unsupported function public.claim_agg_deltas (with polymorphic type anyelement); unsupported partitioned index public.idx_v1_otel_trace_olap_task_lookup; unsupported partitioned index public.idx_v1_otel_trace_olap_workflow_lookup",
+        "detail": "181 unsupported, 5 dependent: unsupported function public.claim_agg_deltas (with polymorphic type anyelement); unsupported partitioned index public.idx_v1_otel_trace_olap_task_lookup; unsupported partitioned index public.idx_v1_otel_trace_olap_workflow_lookup",
         "server": "18.7",
         "status": "omissions"
       }
@@ -834,9 +834,9 @@
         "status": "valid"
       },
       "extract": {
-        "detail": "replay: constraints[54].name: expected \"event_data_event_data_type_not_null\", got \"event_data_data_key_not_null\"",
+        "detail": "5 unsupported: unsupported not-null constraint name public.event_data.data_key (event_data_event_key_not_null); unsupported not-null constraint name public.event_data.data_type (event_data_event_data_type_not_null); unsupported not-null constraint name public.event_data.event_data_id (event_data_event_id_not_null)",
         "server": "18.7",
-        "status": "fails"
+        "status": "omissions"
       }
     },
     {

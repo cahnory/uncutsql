@@ -112,6 +112,22 @@ native("a dropped sequence, enum or function makes its users dependents", () =>
   }),
 );
 
+native("a NOT NULL constraint name that is not the default is reported", () =>
+  server.withDatabase(async (client) => {
+    // The long names check the default against the server's own truncation.
+    await client.query(`
+      CREATE TABLE public.t (id integer CONSTRAINT t_id_required NOT NULL, n integer NOT NULL);
+      CREATE TABLE public.${"a".repeat(40)} (${"b".repeat(40)} integer NOT NULL,
+        ${"é".repeat(31)} integer NOT NULL, c integer NOT NULL)`);
+    const { lines, model } = await extract(client);
+    assert.deepEqual(lines, ["unsupported not-null constraint name public.t.id (t_id_required)"]);
+    assert.deepEqual(names(model.tables), ["a".repeat(40), "t"]);
+    const target = (await server.cluster()).url(client.database!);
+    const { parts } = await Effect.runPromise(extractOperation(target, { managedSchemas: scope }));
+    assert.ok(parts.some(({ sql }) => sql.includes("CREATE TABLE public.t ")));
+  }),
+);
+
 native("physical attributes are reported and the objects are kept", () =>
   server.withDatabase(async (client) => {
     await client.query("SET allow_in_place_tablespaces = on");
