@@ -1,5 +1,59 @@
 # @uncutsql/postgresql-driver
 
+## 0.3.0
+
+### Minor Changes
+
+- 0d630aa: Add `adopt` for PostgreSQL: it replays migrations 1 to N in a temporary database (needs `CREATEDB`) or in `--replay-database`, compares the target with the result and writes its history.
+
+  **Breaking message changes:** `apply`'s refusal of a nonempty database without migration history now points to `adopt`, and `uncutsql extract` prints its adopt instructions for PostgreSQL.
+
+- 59160d5: **Breaking:** Comments on the objects of managed schemas are introspected and checked for drift. A comment added, changed or removed outside UncutSQL is reported, including one set before this release: declare it with `COMMENT ON` or remove it. A live database is refused for a comment on a `NOT NULL` constraint, a constraint trigger's constraint, the index of a primary key or unique constraint, or an identity column's sequence. Migration scripts may contain `COMMENT ON`.
+- a2cdf2a: Add `compact` for PostgreSQL: it replays migrations 1 to N in `--replay-database`, writes one baseline migration of the result and returns it only if replaying the baseline gives the same schema and data.
+
+  **Breaking change:** `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support compaction"; it requires `--replay-database` and writes a baseline.
+
+- 4e76c7a: **Breaking:** Invalid indexes in managed schemas, left by a failed or interrupted concurrent build or drop, are refused by name.
+
+  Runs are serialized by a session-level advisory lock held for the whole run: a second run fails after `lock_timeout` (five seconds without one).
+
+  Migrations with statements after `COMMIT` (indexes declared `CONCURRENTLY`) are applied and rolled back: each statement after the transaction runs on its own, a failure leaves the migration partly applied with its progress in the new `public.__uncutsql_progress` table, and the next `apply` (or `down`) cleans up the invalid index and resumes. Older drivers refuse a database that has this table.
+
+- e7dd32d: **Breaking:** Enums are introspected: columns, function arguments and function results that use an enum are read instead of refused. The catalog fingerprint has a new `enums` entry (the labels of each managed enum), so a label added by hand shows as drift. History rows written before this release report no enum drift. A first migration on a `public` schema that holds only an enum is refused as a nonempty database. External enums are checked at apply: the schema, name and exact labels must match the declaration.
+
+  Upgrade `@uncutsql/postgresql-driver` before the `@uncutsql/postgresql` migrations that create or change enums, since older drivers refuse them.
+
+- 2b1a582: **Breaking:** Extensions are introspected: extensions, and the types, methods and operator classes they provide, are read from a live database. The catalog fingerprint has a new `extensions` entry, so a changed extension shows as drift. History rows written before this release decode as no extensions. Before a migration runs, `apply` checks that each managed extension is available on the server and that each external extension matches its declaration; a mismatch is now refused, which is breaking. The script keywords `CREATE EXTENSION`, `ALTER EXTENSION` and `DROP EXTENSION` are supported.
+
+  Upgrade `@uncutsql/postgresql-driver` before migrations that use extensions, since older drivers refuse them.
+
+- 7a3492e: Add `extract` for PostgreSQL: `uncutsql extract` writes the managed schemas of an existing database as schema files, with the external objects they use, and lists the objects it cannot write, and the `NOT NULL` constraint names it does not keep. Fix `apply` refusing a correctly declared external column or function type that an extension provides outside `public`.
+- a5bf251: **Breaking message change:** when the PostgreSQL catalog differs from the last applied migration, `apply` and `down` now list each missing, unexpected or changed object, with the changed attributes, instead of the names of the differing catalog entries.
+- 2b1a582: **Breaking:** Triggers are introspected, and drift is detected through the new `triggers` fingerprint entry. History rows written before this release decode as no triggers. A live database is refused, with the trigger named, when a trigger is disabled, is set to `ENABLE REPLICA` or `ENABLE ALWAYS`, is a constraint trigger with `FROM`, or calls a function owned by an extension.
+
+  Upgrade `@uncutsql/postgresql-driver` before migrations that create or drop triggers, since older drivers refuse them.
+
+### Patch Changes
+
+- 2e03809: Add the introspection that PostgreSQL `extract` will use to list what it cannot represent. `apply` and drift checks are unchanged.
+- bae04b0: Add the collection of external declarations that PostgreSQL `extract` will write for objects outside the managed schemas. `apply` and drift checks are unchanged.
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+- Updated dependencies [59160d5]
+- Updated dependencies [974a3ff]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [019feb2]
+- Updated dependencies [2b1a582]
+  - @uncutsql/core@0.4.0
+  - @uncutsql/postgresql@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
