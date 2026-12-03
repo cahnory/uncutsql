@@ -276,6 +276,19 @@ const allowedStep = (tokens: readonly Token[]): boolean => {
   );
 };
 
+/**
+ * A step as it runs inside a transaction (ADR 0032 Decision 2): without its `CONCURRENTLY` key
+ * word, at the position {@link allowedStep} checks. `COMMENT ON INDEX` is unchanged.
+ */
+export const transactionalStep = ({ sql }: ScriptStatement): string => {
+  const { tokens } = split(sql)[0]!;
+  if (wordAt(tokens, 0) === "comment") {
+    return sql;
+  }
+  const concurrently = tokens[wordAt(tokens, 1) === "unique" ? 3 : 2]!;
+  return sql.slice(0, concurrently.start) + sql.slice(concurrently.end);
+};
+
 /** The name at `index`, qualified or in `public` (the steps' `search_path`), and the next index. */
 const qualifiedAt = (tokens: readonly Token[], index: number): [ObjectName, number] => {
   const first = tokens[index] as { readonly value: string };

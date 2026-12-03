@@ -2,8 +2,6 @@
 // the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031; `adopt` and
 // `compact` are not exported (ADR 0004, "Execution loop and executor operations"). This entry
 // point exposes no `pg` type.
-import { createHash } from "node:crypto";
-
 import { Effect } from "effect";
 
 import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
@@ -16,19 +14,22 @@ import type {
 } from "@uncutsql/core";
 import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
 
-import { catalogFingerprint } from "./catalog.ts";
 import type { CatalogFingerprint } from "./catalog.ts";
-import {
-  openClient,
-  parseTarget,
-  redactMessage,
-  setUpSteps,
-  setUpTransaction,
-  verifyServerVersion,
-  withMigrationLock,
-} from "./connection.ts";
+import { redactMessage, setUpSteps, setUpTransaction, withMigrationLock } from "./connection.ts";
 import { describeDifferences } from "./differences.ts";
-import { describeCause, PostgresExecutionError } from "./error.ts";
+import { PostgresExecutionError } from "./error.ts";
+import {
+  describeServerError,
+  digest,
+  executeScript,
+  executeUp,
+  fail,
+  inspect,
+  inTransaction,
+  isNonempty,
+  scopeOf,
+  withClient,
+} from "./execution.ts";
 import { checkExtensions } from "./extensions.ts";
 import { checkExternals } from "./externals.ts";
 import { extractSchema } from "./extract.ts";
@@ -44,8 +45,7 @@ import {
   updateProgress,
 } from "./history.ts";
 import type { History, HistorySession, HistoryState, Progress } from "./history.ts";
-import { inspectDatabase, listUserNamespaces, readInvalidIndexes } from "./inspect.ts";
-import type { InspectOptions } from "./inspect.ts";
+import { readInvalidIndexes } from "./inspect.ts";
 import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
 import { excerpt, parseScript } from "./script.ts";
@@ -70,10 +70,6 @@ export type { ScriptStatement } from "./script.ts";
 
 const reservedPrefix = "__uncutsql_";
 
-const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
-
-const fail = (message: string) => Effect.fail(new PostgresExecutionError({ message }));
-
 const reservedNames = (model: DatabaseSchema): boolean =>
   [
     ...(model.namespaces ?? []).map((namespace) => namespace.name),
@@ -83,16 +79,6 @@ const reservedNames = (model: DatabaseSchema): boolean =>
     ]),
     ...(model.views ?? []).map((view) => view.name),
   ].some((name) => name.startsWith(reservedPrefix));
-
-/**
- * Whether the model of the managed scope of an empty history (`public`) holds relations,
- * extensions or enums.
- */
-const isNonempty = (model: DatabaseSchema): boolean =>
-  model.tables.length > 0 ||
-  (model.views?.length ?? 0) > 0 ||
-  (model.extensions?.length ?? 0) > 0 ||
-  (model.enums?.length ?? 0) > 0;
 
 /**
  * `actual` without the live version of the extensions that `desired` does not pin (ADR 0026
@@ -115,10 +101,6 @@ const withoutUnpinnedVersions = (
     ),
   };
 };
-
-/** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */
-const scopeOf = (state: Pick<HistoryState, "snapshot">): readonly string[] =>
-  (state.snapshot.namespaces ?? []).map((namespace) => namespace.name);
 
 /** The entries of two fingerprints that differ, in their declared order. */
 const changedEntries = (actual: CatalogFingerprint, expected: CatalogFingerprint) =>
@@ -158,47 +140,6 @@ const verifyFingerprint = (
     );
   });
 
-interface DatabaseError {
-  readonly detail?: string;
-  readonly message: string;
-}
-
-/** A server error with its DETAIL. */
-const describeServerError = (cause: unknown): string => {
-  const detail = (cause as Partial<DatabaseError> | undefined)?.detail;
-  return `${describeCause(cause)}${detail ? `. DETAIL: ${detail}` : ""}`;
-};
-
-/** Executes the checked body of a script one statement at a time. */
-const executeScript = (session: HistorySession, id: number, script: Script) =>
-  Effect.gen(function* () {
-    for (const statement of script.body) {
-      yield* Effect.tryPromise({
-        catch: (cause) =>
-          new PostgresExecutionError({
-            message: `Execute migration ${id}, statement ${statement.number} (${excerpt(statement.sql)}): ${describeServerError(cause)}`,
-          }),
-        try: () => session.query(statement.sql),
-      });
-    }
-    const [temporary] = yield* query(
-      session,
-      "Inspect temporary schema",
-      "SELECT count(*)::integer AS count FROM pg_class WHERE relnamespace = pg_my_temp_schema()",
-    );
-    if (Number(temporary?.["count"]) > 0) {
-      return yield* fail("Migration left temporary schema objects behind");
-    }
-  });
-
-/** The canonical live model and the catalog fingerprint, read inside the transaction. */
-const inspect = (session: HistorySession, scope: readonly string[], options?: InspectOptions) =>
-  Effect.gen(function* () {
-    const model = yield* inspectDatabase(session, scope, options);
-    const fingerprint = yield* catalogFingerprint(session, scope);
-    return { fingerprint, model };
-  });
-
 /** The state recorded in history and progress rows, as a progress state. */
 const stateOf = ({
   fingerprint,
@@ -207,18 +148,6 @@ const stateOf = ({
   fingerprint: CatalogFingerprint;
   model: DatabaseSchema;
 }) => ({ fingerprint, snapshot: model }) satisfies ProgressState;
-
-/**
- * Executes an up script and returns the scope after it: the namespaces of `scope` that still
- * exist and those the script created.
- */
-const executeUp = (session: HistorySession, id: number, script: Script, scope: readonly string[]) =>
-  Effect.gen(function* () {
-    const before = new Set(yield* listUserNamespaces(session));
-    yield* executeScript(session, id, script);
-    const after = yield* listUserNamespaces(session);
-    return after.filter((name) => scope.includes(name) || !before.has(name));
-  });
 
 /** The statement numbers of a progress row: the last committed one and the script's count. */
 const spanOf = (script: Script, done: number) => ({
@@ -293,28 +222,6 @@ const withCommitted = (message: string, appliedIds: readonly number[]): string =
   return `${message} ${ids} committed before this failure.`;
 };
 
-/** One `pg.Client` on `target` for the duration of `use`, ended afterward. */
-const withClient = <A, E, R>(
-  target: string,
-  use: (session: HistorySession) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | PostgresExecutionError, R> =>
-  Effect.gen(function* () {
-    const parsed = yield* parseTarget(target);
-    return yield* Effect.acquireUseRelease(
-      Effect.tap(openClient(parsed), (client) =>
-        Effect.sync(() => {
-          // A terminated connection fails the pending query; the event itself is not fatal.
-          client.on("error", () => undefined);
-        }),
-      ),
-      (client) =>
-        Effect.flatMap(verifyServerVersion(client, parsed), () =>
-          use(client as unknown as HistorySession),
-        ),
-      (client) => Effect.promise(() => client.end().catch(() => undefined)),
-    );
-  });
-
 /** {@link withClient} under the migration lock, held over all the transactions of a run. */
 const withLockedClient = <A, E, R>(
   target: string,
@@ -371,37 +278,6 @@ export const extract: NonNullable<MigrationExecutor<PostgresExecutionError>["ext
       (error) => new PostgresExecutionError({ message: redactMessage(error.message, target) }),
     ),
   );
-
-/**
- * Runs `use` in a READ COMMITTED transaction with the script settings, rolled back unless `use`
- * commits it.
- */
-const inTransaction = <A, E, R>(
-  session: HistorySession,
-  use: (
-    commit: (label: string) => Effect.Effect<void, PostgresExecutionError>,
-  ) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | PostgresExecutionError, R> => {
-  let open = false;
-  return Effect.acquireUseRelease(
-    Effect.map(
-      query(session, "Begin migration transaction", "BEGIN ISOLATION LEVEL READ COMMITTED"),
-      () => {
-        open = true;
-      },
-    ),
-    () =>
-      Effect.flatMap(setUpTransaction(session), () =>
-        use((label) =>
-          Effect.map(query(session, label, "COMMIT"), () => {
-            open = false;
-          }),
-        ),
-      ),
-    () =>
-      open ? Effect.promise(() => session.query("ROLLBACK").catch(() => undefined)) : Effect.void,
-  );
-};
 
 /** The outcome of a run's first transaction for one file. */
 type Pending =

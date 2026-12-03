@@ -137,6 +137,46 @@ fails, and the error lists them. A migration with steps after `COMMIT` is execut
 progress. `checkpoint` is read-only, takes no lock and never creates the
 history table.
 
+## Replay (ADR 0032 Decisions 1 and 2)
+
+`src/replay.ts` replays a migration prefix for `adopt` and `compact`. Neither is exported yet.
+
+**Replay database.** `withReplayDatabase(target, options, use)` runs `use` on:
+
+- `options.replayDatabase`, when set: a PostgreSQL 18 database with no user namespace other than
+  `public` and no relation, extension or enum in `public` (`isNonempty`, the test of apply's first
+  migration). Otherwise it fails with "The replay database must be empty: it holds <first
+  objects>". Functions and sequences alone are not counted.
+- else a temporary database on the server of `target` (its URL and open session, outside any
+  transaction): `__uncutsql_replay_` and the first 16 hex digits of the SHA-256 of the target's
+  database name, created from `template0` with the target's encoding and locales. A leftover of
+  that name is dropped first, so the caller must hold the migration lock. It is dropped with
+  `WITH (FORCE)` after success, failure or interruption; a failed drop names it. It needs
+  `CREATEDB`.
+- without either, it fails with the `compact` message that asks for `--replay-database`.
+
+Messages mask the password of the URL in use.
+
+**Replay.** `replay(session, prefix, externals, use?)` checks the prefix before any query
+(`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
+`READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
+root baseline may be the first entry. `externals` must be empty: stand-ins are not implemented.
+
+- **Steps** run in the same transaction after their migration's body, as `transactionalStep`
+  (`src/script.ts`) writes them: without `CONCURRENTLY`. No progress row is written.
+- **Scope** is apply's (`executeUp`): `public`, then the namespaces each migration creates.
+- **Snapshots.** After each migration, `replay` reads the canonical model and the catalog
+  fingerprint, the content of apply's history row, and returns them with the `MigrationSource`.
+  `use` receives them before the rollback.
+- A failure reads "Replay of migration 3 failed at statement 5 of 8 (<excerpt>): <server error>.
+  Nothing was written to the target database."
+
+`src/execution.ts` holds what apply and replay share.
+
+**Limit (H1).** That two PostgreSQL 18 minor versions give the same fingerprint for the same DDL
+is not verified: only 18.7 is tested. A supplied replay database of another minor version may
+therefore report differences that are not schema changes.
+
 ## Object differences (ADR 0032 Decision 4)
 
 `describeDifferences(expected, actual)` (`src/differences.ts`) gives one line per object that
@@ -583,9 +623,9 @@ Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its 
 (`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05
 acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
 included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
-`tests/extract.native.test.ts` and `tests/references.native.test.ts` (ADR 0031) start their own
-clusters. `UNCUTSQL_POSTGRES=off` skips them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an
-external server; any other value, a malformed URL or an embedded server that cannot start fails the
+`tests/extract.native.test.ts`, `tests/references.native.test.ts` (ADR 0031) and
+`tests/replay.native.test.ts` (ADR 0032) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
+them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it
 (ADR 0026 Decision 9).

@@ -6,7 +6,7 @@ import { Effect } from "effect";
 
 import { scriptBody, splitScript } from "@uncutsql/postgresql-driver";
 
-import { parseScript } from "../src/script.ts";
+import { parseScript, transactionalStep } from "../src/script.ts";
 
 const split = (sql: string) => Effect.runSync(splitScript(sql)).map(({ sql }) => sql);
 const body = (sql: string) => Effect.runSync(scriptBody(sql));
@@ -335,6 +335,22 @@ test("the statements after the first COMMIT are the steps", () => {
   );
   // An empty body: only the CONCURRENTLY statements remain.
   assert.equal(parsed("BEGIN; COMMIT; DROP INDEX CONCURRENTLY app.i").steps.length, 1);
+});
+
+test("a step in a transaction loses its CONCURRENTLY key word only", () => {
+  const inTransaction = (step: string) =>
+    transactionalStep(parsed(`BEGIN; COMMIT; ${step};`).steps[0]!);
+  assert.equal(
+    inTransaction("CREATE INDEX CONCURRENTLY concurrently ON t (a)"),
+    "CREATE INDEX  concurrently ON t (a)",
+  );
+  assert.equal(
+    inTransaction('create unique /* c */ index Concurrently "I" on app.t (a)'),
+    'create unique /* c */ index  "I" on app.t (a)',
+  );
+  assert.equal(inTransaction("DROP INDEX CONCURRENTLY app.i"), "DROP INDEX  app.i");
+  const comment = "COMMENT ON INDEX app.i IS 'CONCURRENTLY'";
+  assert.equal(inTransaction(comment), comment);
 });
 
 test("a step's target: unqualified names are in public, comments are decoded", () => {

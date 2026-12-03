@@ -1,0 +1,165 @@
+// The execution primitives that apply, rollback and replay share: one client, one transaction, the
+// body of a script and the live snapshot.
+import { createHash } from "node:crypto";
+
+import { Effect } from "effect";
+
+import type { DatabaseSchema } from "@uncutsql/core";
+
+import { catalogFingerprint } from "./catalog.ts";
+import { openClient, parseTarget, setUpTransaction, verifyServerVersion } from "./connection.ts";
+import { describeCause, PostgresExecutionError } from "./error.ts";
+import { query } from "./history.ts";
+import type { HistorySession, HistoryState } from "./history.ts";
+import { inspectDatabase, listUserNamespaces } from "./inspect.ts";
+import type { InspectOptions } from "./inspect.ts";
+import { excerpt } from "./script.ts";
+import type { Script, ScriptStatement } from "./script.ts";
+
+export const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
+
+export const fail = (message: string) => Effect.fail(new PostgresExecutionError({ message }));
+
+/**
+ * Whether the model of the managed scope of an empty history (`public`) holds relations,
+ * extensions or enums.
+ */
+export const isNonempty = (model: DatabaseSchema): boolean =>
+  model.tables.length > 0 ||
+  (model.views?.length ?? 0) > 0 ||
+  (model.extensions?.length ?? 0) > 0 ||
+  (model.enums?.length ?? 0) > 0;
+
+/** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */
+export const scopeOf = (state: Pick<HistoryState, "snapshot">): readonly string[] =>
+  (state.snapshot.namespaces ?? []).map((namespace) => namespace.name);
+
+interface DatabaseError {
+  readonly detail?: string;
+  readonly message: string;
+}
+
+/** A server error with its DETAIL. */
+export const describeServerError = (cause: unknown): string => {
+  const detail = (cause as Partial<DatabaseError> | undefined)?.detail;
+  return `${describeCause(cause)}${detail ? `. DETAIL: ${detail}` : ""}`;
+};
+
+/** The error of a body statement of migration `id` that the server refused. */
+export type StatementFailure = (
+  id: number,
+  statement: ScriptStatement,
+  cause: unknown,
+) => PostgresExecutionError;
+
+const executionFailure: StatementFailure = (id, statement, cause) =>
+  new PostgresExecutionError({
+    message: `Execute migration ${id}, statement ${statement.number} (${excerpt(statement.sql)}): ${describeServerError(cause)}`,
+  });
+
+/** Executes the checked body of a script one statement at a time. */
+export const executeScript = (
+  session: HistorySession,
+  id: number,
+  script: Script,
+  statementFailure: StatementFailure = executionFailure,
+) =>
+  Effect.gen(function* () {
+    for (const statement of script.body) {
+      yield* Effect.tryPromise({
+        catch: (cause) => statementFailure(id, statement, cause),
+        try: () => session.query(statement.sql),
+      });
+    }
+    const [temporary] = yield* query(
+      session,
+      "Inspect temporary schema",
+      "SELECT count(*)::integer AS count FROM pg_class WHERE relnamespace = pg_my_temp_schema()",
+    );
+    if (Number(temporary?.["count"]) > 0) {
+      return yield* fail("Migration left temporary schema objects behind");
+    }
+  });
+
+/**
+ * Executes an up script and returns the scope after it: the namespaces of `scope` that still
+ * exist and those the script created.
+ */
+export const executeUp = (
+  session: HistorySession,
+  id: number,
+  script: Script,
+  scope: readonly string[],
+  statementFailure?: StatementFailure,
+) =>
+  Effect.gen(function* () {
+    const before = new Set(yield* listUserNamespaces(session));
+    yield* executeScript(session, id, script, statementFailure);
+    const after = yield* listUserNamespaces(session);
+    return after.filter((name) => scope.includes(name) || !before.has(name));
+  });
+
+/** The canonical live model and the catalog fingerprint, read inside the transaction. */
+export const inspect = (
+  session: HistorySession,
+  scope: readonly string[],
+  options?: InspectOptions,
+) =>
+  Effect.gen(function* () {
+    const model = yield* inspectDatabase(session, scope, options);
+    const fingerprint = yield* catalogFingerprint(session, scope);
+    return { fingerprint, model };
+  });
+
+/** One `pg.Client` on `target` for the duration of `use`, ended afterward. */
+export const withClient = <A, E, R>(
+  target: string,
+  use: (session: HistorySession) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> =>
+  Effect.gen(function* () {
+    const parsed = yield* parseTarget(target);
+    return yield* Effect.acquireUseRelease(
+      Effect.tap(openClient(parsed), (client) =>
+        Effect.sync(() => {
+          // A terminated connection fails the pending query; the event itself is not fatal.
+          client.on("error", () => undefined);
+        }),
+      ),
+      (client) =>
+        Effect.flatMap(verifyServerVersion(client, parsed), () =>
+          use(client as unknown as HistorySession),
+        ),
+      (client) => Effect.promise(() => client.end().catch(() => undefined)),
+    );
+  });
+
+/**
+ * Runs `use` in a READ COMMITTED transaction with the script settings, rolled back unless `use`
+ * commits it.
+ */
+export const inTransaction = <A, E, R>(
+  session: HistorySession,
+  use: (
+    commit: (label: string) => Effect.Effect<void, PostgresExecutionError>,
+  ) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> => {
+  let open = false;
+  return Effect.acquireUseRelease(
+    Effect.map(
+      query(session, "Begin migration transaction", "BEGIN ISOLATION LEVEL READ COMMITTED"),
+      () => {
+        open = true;
+      },
+    ),
+    () =>
+      Effect.flatMap(setUpTransaction(session), () =>
+        use((label) =>
+          Effect.map(query(session, label, "COMMIT"), () => {
+            open = false;
+          }),
+        ),
+      ),
+    () =>
+      open ? Effect.promise(() => session.query("ROLLBACK").catch(() => undefined)) : Effect.void,
+  );
+};

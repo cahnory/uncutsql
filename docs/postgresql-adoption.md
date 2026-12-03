@@ -1589,3 +1589,13 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Beyond the ADR: an absent `functions` or `sequences` entry in an old history row, with no such object, has no object to name, so the message says `unrecorded catalog entry <entry>`. The server version sentence starts its own line.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-4-a — Replay environment and replay
+
+[ADR 0032](adr/0032-postgresql-adopt.md) Decisions 1 and 2 without stand-ins (PGA-12-4-b). `withReplayDatabase` and `replay` (`libs/postgresql-driver/src/replay.ts`, [notes](../libs/postgresql-driver/DEVELOPMENT.md#replay-adr-0032-decisions-1-and-2)) are not exported yet.
+
+- **Decision 8 tests 1 and 2** (`tests/replay.native.test.ts`, PostgreSQL 18.7): replayed snapshots equal apply's history rows on a four-migration prefix and on a root-baseline prefix; the temporary and supplied database cases pass. A temporary database copies an `icu` target's locale.
+- **H1 not tested, a documented limit:** only PostgreSQL 18.7 is available, so equal fingerprints across 18 minor versions are unverified.
+- The emptiness test of a supplied database follows `isNonempty`, so functions or sequences alone in `public` are not refused. Such leftovers enter the replayed snapshots.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
