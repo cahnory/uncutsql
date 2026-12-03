@@ -183,8 +183,8 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     );
   }
   assert.match(
-    failure(documents as unknown as typeof statements, "BEGIN"),
-    /The BEGIN statement at 1:1 is not supported yet/,
+    failure(documents as unknown as typeof statements, "ROLLBACK"),
+    /The ROLLBACK statement at 1:1 is not supported yet/,
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP ROLE s"),

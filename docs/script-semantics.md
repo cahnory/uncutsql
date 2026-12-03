@@ -151,7 +151,7 @@ Added by S5-4: `DROP SEQUENCE a[, b …] RESTRICT` and `DROP FUNCTION f(<types>)
 
 Added by S5-5: `DROP SCHEMA s` and `DROP EXTENSION e` (`codecs/drop-objects.ts`), `ALTER EXTENSION e UPDATE TO v` (`codecs/create-extension.ts`) and `COMMENT ON <target> IS NULL` (`codecs/comment.ts`).
 
-Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`.
+Added by S5-6: `BEGIN` and `COMMIT`, `LOCK TABLE t IN ACCESS EXCLUSIVE MODE` and `INSERT INTO t [(columns)] <query>` (`codecs/session-data.ts`), and `CREATE TEMPORARY \| TEMP TABLE … [ON COMMIT DROP]` (`codecs/create-table`), applied by `model/temporary-tables.ts`. Every emitted form is now accepted.
 
 ## MySQL
 

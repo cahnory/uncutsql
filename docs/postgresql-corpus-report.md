@@ -20,9 +20,9 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | -------------------------------------------- | ------- | ----------- |
 | 1    | `DO`                                         | 4       | 115         |
 | 2    | `UPDATE`                                     | 4       | 65          |
-| 3    | `model: UndeclaredTable`                     | 3       | 116         |
-| 4    | `INSERT`                                     | 3       | 20          |
-| 5    | `ALTER TABLE … DROP COLUMN`                  | 3       | 14          |
+| 3    | `model: UndeclaredTable`                     | 3       | 118         |
+| 4    | `ALTER TABLE … DROP COLUMN`                  | 3       | 14          |
+| 5    | `INSERT`                                     | 3       | 11          |
 | 6    | `WITH`                                       | 3       | 11          |
 | 7    | `ALTER TABLE … ADD COLUMN`                   | 2       | 54          |
 | 8    | `DELETE`                                     | 2       | 22          |
@@ -39,13 +39,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 19   | `ALTER TABLE … DROP CONSTRAINT`              | 1       | 3           |
 | 20   | `CREATE FUNCTION`                            | 1       | 2           |
 | 21   | `EXCLUDE`                                    | 1       | 2           |
-| 22   | `model: UndeclaredIndex`                     | 1       | 2           |
-| 23   | `ALTER TABLE IF EXISTS`                      | 1       | 1           |
-| 24   | `BEGIN`                                      | 1       | 1           |
-| 25   | `COMMIT`                                     | 1       | 1           |
-| 26   | `CREATE TABLE`                               | 1       | 1           |
-| 27   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 28   | `DROP FUNCTION`                              | 1       | 1           |
+| 22   | `derived table`                              | 1       | 2           |
+| 23   | `model: UndeclaredIndex`                     | 1       | 2           |
+| 24   | `ALTER TABLE IF EXISTS`                      | 1       | 1           |
+| 25   | `CREATE TABLE`                               | 1       | 1           |
+| 26   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
+| 27   | `DROP FUNCTION`                              | 1       | 1           |
+| 28   | `LATERAL`                                    | 1       | 1           |
 | 29   | `model: DuplicateTrigger`                    | 1       | 1           |
 | 30   | `model: IgnoredIfNotExists`                  | 1       | 1           |
 | 31   | `model: NameTooLong`                         | 1       | 1           |
@@ -94,8 +94,8 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 6       | 231         |
-| 2    | `INSERT`                                      | 5       | 22          |
+| 1    | `model: UndeclaredTable`                      | 6       | 233         |
+| 2    | `INSERT`                                      | 5       | 13          |
 | 3    | `DO`                                          | 4       | 115         |
 | 4    | `UPDATE`                                      | 4       | 65          |
 | 5    | `model: UndeclaredType`                       | 4       | 31          |
@@ -128,19 +128,19 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 32   | `CREATE DOMAIN`                               | 1       | 2           |
 | 33   | `CREATE INDEX`                                | 1       | 2           |
 | 34   | `EXCLUDE`                                     | 1       | 2           |
-| 35   | `model: UndeclaredIndex`                      | 1       | 2           |
-| 36   | `ALTER INDEX`                                 | 1       | 1           |
-| 37   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
-| 38   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 39   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 40   | `BEGIN`                                       | 1       | 1           |
-| 41   | `COMMIT`                                      | 1       | 1           |
-| 42   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 43   | `CREATE OPERATOR`                             | 1       | 1           |
-| 44   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 45   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 46   | `DROP FUNCTION`                               | 1       | 1           |
-| 47   | `FILTER`                                      | 1       | 1           |
+| 35   | `derived table`                               | 1       | 2           |
+| 36   | `model: UndeclaredIndex`                      | 1       | 2           |
+| 37   | `ALTER INDEX`                                 | 1       | 1           |
+| 38   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
+| 39   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 40   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 41   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 42   | `CREATE OPERATOR`                             | 1       | 1           |
+| 43   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 44   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 45   | `DROP FUNCTION`                               | 1       | 1           |
+| 46   | `FILTER`                                      | 1       | 1           |
+| 47   | `LATERAL`                                     | 1       | 1           |
 | 48   | `UNLOGGED`                                    | 1       | 1           |
 | 49   | `bit`                                         | 1       | 1           |
 | 50   | `model: DuplicateTrigger`                     | 1       | 1           |
@@ -175,10 +175,10 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 7        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 49       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
-| dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 83       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
+| dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 81       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 14       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 139      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
-| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 203      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
+| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 198      | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 63       | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 29       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
@@ -186,5 +186,5 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 28       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 1        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
-| umami               | ddl     | prisma      | MIT          | 15          | 216        | 32       | no       | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |
+| umami               | ddl     | prisma      | MIT          | 15          | 216        | 31       | no       | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |
 | vercel-ai-chatbot   | ddl     | drizzle     | Apache-2.0   | unspecified | 7          | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |

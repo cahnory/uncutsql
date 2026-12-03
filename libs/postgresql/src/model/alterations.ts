@@ -135,7 +135,7 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   return backed ? "the index of a constraint" : undefined;
 };
 
-const columnsOf =
+export const columnsOf =
   (state: Structure): ColumnsOf =>
   (schema, name) => {
     const seen = new Set<string>();

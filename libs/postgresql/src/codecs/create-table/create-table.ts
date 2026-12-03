@@ -21,10 +21,12 @@ import {
   rejectForms,
   take,
 } from "./clauses.ts";
+import type { Reader } from "./clauses.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
   CreateTable,
+  CreateTemporaryTable,
   TableConstraint,
   TableElement,
 } from "./types.ts";
@@ -47,8 +49,16 @@ const words = {
   collate: keyword("COLLATE"),
   create: keyword("CREATE"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  onCommitDrop: phrase("ON COMMIT DROP"),
   table: keyword("TABLE"),
+  temp: keyword("TEMP"),
+  temporary: keyword("TEMPORARY"),
 };
+
+/** Forms of a temporary table that no statement of a generated script needs. */
+const rejectedTemporaryHeads: readonly (readonly [Codec<void>, string])[] = [
+  [phrase("IF NOT EXISTS"), "CREATE TEMPORARY TABLE IF NOT EXISTS"],
+];
 
 /** Column options between the type and the constraints, outside the subset. */
 const rejectedColumnOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -147,17 +157,11 @@ const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
   [keyword("TABLESPACE"), "TABLESPACE"],
 ];
 
-/**
- * `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`, where an element is a table
- * constraint or a column definition and the list may be empty. The forms of ADR 0003
- * Decision 3's Out list are rejected with committed errors.
- */
-export const createTableRule = ({
+const tableElementRule = ({
   columnDefinition,
-  names,
   tableConstraint,
-}: CreateTableRules): Codec<CreateTable> => {
-  const element = make<TableElement>({
+}: CreateTableRules): Codec<TableElement> =>
+  make<TableElement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
@@ -171,6 +175,31 @@ export const createTableRule = ({
         ? columnDefinition.encode(value)
         : tableConstraint.encode(value),
   });
+
+/** `[schema.]name ( element [, …] )`, after `TABLE [IF NOT EXISTS]`. */
+const readDefinition = (names: PostgresNames, element: Codec<TableElement>, state: Reader) =>
+  Effect.gen(function* () {
+    const target = yield* decodeQualifiedName(names, state);
+    yield* rejectForms(state, rejectedHeads);
+    yield* need(state, openParen);
+    const elements: TableElement[] = [];
+    if ((yield* take(state, closeParen)) === undefined) {
+      do {
+        elements.push(yield* need(state, element));
+      } while ((yield* take(state, comma)) !== undefined);
+      yield* need(state, closeParen);
+    }
+    return { ...target, elements };
+  });
+
+/**
+ * `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`, where an element is a table
+ * constraint or a column definition and the list may be empty. The forms of ADR 0003
+ * Decision 3's Out list are rejected with committed errors.
+ */
+export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => {
+  const { names } = rules;
+  const element = tableElementRule(rules);
   return located(
     "CreateTable",
     make<CreateTable>({
@@ -185,16 +214,7 @@ export const createTableRule = ({
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          yield* rejectForms(state, rejectedHeads);
-          yield* need(state, openParen);
-          const elements: TableElement[] = [];
-          if ((yield* take(state, closeParen)) === undefined) {
-            do {
-              elements.push(yield* need(state, element));
-            } while ((yield* take(state, comma)) !== undefined);
-            yield* need(state, closeParen);
-          }
+          const { elements, name, schema } = yield* readDefinition(names, element, state);
           yield* rejectForms(state, rejectedOptions);
           return finish(state, {
             _tag: "CreateTable" as const,
@@ -221,6 +241,61 @@ export const createTableRule = ({
           }
           const body = elements.length === 0 ? "()" : `(\n${elements.join(",\n")}\n)`;
           return `CREATE TABLE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${target} ${body}`;
+        }),
+    }),
+  );
+};
+
+/**
+ * `CREATE TEMPORARY | TEMP TABLE [schema.]name ( element [, …] ) [ON COMMIT DROP]` (ADR 0036
+ * Decision 4). `createTable` writes the definition.
+ */
+export const temporaryTableRule = (
+  rules: CreateTableRules,
+  createTable: Codec<CreateTable>,
+): Codec<CreateTemporaryTable> => {
+  const { names } = rules;
+  const element = tableElementRule(rules);
+  return located(
+    "CreateTemporaryTable",
+    make<CreateTemporaryTable>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.create)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "CREATE TEMPORARY TABLE"));
+          }
+          const temp = (yield* take(state, words.temp)) !== undefined;
+          if (
+            (!temp && (yield* take(state, words.temporary)) === undefined) ||
+            (yield* take(state, words.table)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "CREATE TEMPORARY TABLE"));
+          }
+          yield* rejectForms(state, rejectedTemporaryHeads);
+          const { elements, name, schema } = yield* readDefinition(names, element, state);
+          const onCommitDrop = (yield* take(state, words.onCommitDrop)) !== undefined;
+          yield* rejectForms(state, rejectedOptions);
+          return finish(state, {
+            _tag: "CreateTemporaryTable" as const,
+            ...(temp ? { keyword: "TEMP" as const } : {}),
+            ...(onCommitDrop ? { onCommitDrop: true as const } : {}),
+            table: {
+              _tag: "CreateTable" as const,
+              elements,
+              ifNotExists: false,
+              name,
+              ...(schema === undefined ? {} : { schema }),
+            },
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (value.table.ifNotExists !== false) {
+            return yield* encodeError("CREATE TEMPORARY TABLE IF NOT EXISTS is not supported yet");
+          }
+          const definition = yield* createTable.encode(value.table);
+          return `CREATE ${value.keyword ?? "TEMPORARY"}${definition.slice("CREATE".length)}${value.onCommitDrop === true ? " ON COMMIT DROP" : ""}`;
         }),
     }),
   );

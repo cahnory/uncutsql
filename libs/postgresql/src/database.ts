@@ -41,7 +41,7 @@ import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
-import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { CreateTable, CreateTemporaryTable } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
   AlterTypeAddValue,
@@ -69,6 +69,7 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
+import type { Insert, LockTable } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
@@ -176,6 +177,15 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
+import {
+  endTransaction,
+  insertRefusals,
+  lockRefusal,
+  temporaryOf,
+  temporarySchema,
+  temporaryTarget,
+} from "./model/temporary-tables.ts";
+import type { Temporaries } from "./model/temporary-tables.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropType, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
@@ -441,6 +451,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "Begin":
+    case "Commit":
+      // Names no object.
+      return { name: "" };
+    case "CreateTemporaryTable":
+      return relationIdentity(statement.table.schema ?? temporarySchema, statement.table.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
     case "DropFunction":
@@ -1849,6 +1865,76 @@ export const toDatabaseSchema = (
         }
       }
     };
+    // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
+    const temporaries: Temporaries = new Map();
+    const createTemporaryTable = (statement: CreateTemporaryTable) => {
+      const definition = statement.table;
+      const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
+      const label = `${temporarySchema}.${definition.name}`;
+      if (identity.schema !== temporarySchema) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
+        );
+      }
+      const { table } = tableModel(
+        definition,
+        { name: definition.name, schema: temporarySchema },
+        (code, message, column) => report(identity, code, message, column),
+        {
+          calls: (position, place, node, column) => calls(identity, position, place, node, column),
+          resolveDefault: (model, column) => resolveDefault(identity, model, column),
+          scan: (place, node, column) => scan(identity, place, node, column),
+        },
+      );
+      if (foreignKeyReferences(table).length) {
+        report(
+          identity,
+          "UnsupportedTemporaryTable",
+          `Temporary table ${label}: a foreign key of a temporary table is not supported yet`,
+        );
+      }
+      const seen = new Set<string>();
+      for (const { name } of table.columns) {
+        if (seen.has(name)) {
+          report(identity, "DuplicateColumn", `Column ${name} of ${label} is declared twice`, name);
+        }
+        seen.add(name);
+      }
+      if (temporaries.has(definition.name)) {
+        report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
+        return;
+      }
+      temporaries.set(definition.name, { onCommitDrop: statement.onCommitDrop === true, table });
+    };
+    /** `DROP TABLE`, whose names read `pg_temp` first. */
+    const dropAnyTable = (statement: DropTable) => {
+      const temporary = statement.tables.filter(
+        (item) => temporaryOf(temporaries, item.schema, item.name) !== undefined,
+      );
+      const rest = statement.tables.filter((item) => !temporary.includes(item));
+      const reported = diagnostics.length;
+      if (rest.length) {
+        dropTable({ ...statement, tables: rest });
+      }
+      if (diagnostics.length === reported) {
+        temporary.forEach((item) => temporaries.delete(item.name));
+      }
+    };
+    const data = (statement: Insert | LockTable) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const verb = `${statement._tag === "Insert" ? "INSERT INTO" : "LOCK TABLE"} ${identity.schema}.${identity.name}`;
+      const refusals =
+        statement._tag === "Insert"
+          ? insertRefusals(structure, temporaries, statement)
+          : [lockRefusal(structure, temporaries, statement)];
+      for (const refusal of refusals) {
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+      }
+    };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
     const structure: TypeStructure = {
@@ -1868,6 +1954,12 @@ export const toDatabaseSchema = (
       triggers,
       views,
     };
+    /** Locates the diagnostics reported since `from` at the statement `position`. */
+    const locate = (from: number, position: number) => {
+      for (let at = from; at < diagnostics.length; at += 1) {
+        diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, position) };
+      }
+    };
     for (const [position, written] of statements.entries()) {
       const before = diagnostics.length;
       // Extension type names take the model form before the statement is read.
@@ -1886,7 +1978,29 @@ export const toDatabaseSchema = (
         enumTypes,
       );
       problems.forEach(reportEnum);
+      const onTemporary = temporaryTarget(temporaries, statement);
+      if (onTemporary !== undefined) {
+        report(
+          { name: onTemporary.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `${onTemporary.verb} on temporary table ${temporarySchema}.${onTemporary.name} is not supported yet`,
+        );
+        locate(before, position);
+        continue;
+      }
       switch (statement._tag) {
+        case "Begin":
+          break;
+        case "Commit":
+          endTransaction(temporaries);
+          break;
+        case "CreateTemporaryTable":
+          createTemporaryTable(statement);
+          break;
+        case "Insert":
+        case "LockTable":
+          data(statement);
+          break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {
@@ -1931,7 +2045,7 @@ export const toDatabaseSchema = (
           alterTable(statement, before);
           break;
         case "DropTable":
-          dropTable(statement);
+          dropAnyTable(statement);
           break;
         case "DropIndex":
         case "DropTrigger":
@@ -1978,9 +2092,7 @@ export const toDatabaseSchema = (
           origin.set(key, position);
         }
       }
-      for (let at = before; at < diagnostics.length; at += 1) {
-        diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, position) };
-      }
+      locate(before, position);
     }
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {

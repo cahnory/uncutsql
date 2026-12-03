@@ -1361,9 +1361,9 @@ is not published (absent from `publishConfig.exports`; `files` is `dist`).
 `tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over `schemas`, `equivalences` and `differences`. The pairs are
 `tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole scripts whose comments mean nothing.
-Each entry of `notReplayableYet` is the slice that adds the first statement the fixture fails on:
-every generated migration wraps its statements in `BEGIN`/`COMMIT` (S5-6), so every schema fixture
-waits for S5-6; the named foreign-key form waits for the normal form (S5-6).
+`notReplayableYet` is empty. `libs/postgresql-driver/tests/replay-static.native.test.ts` compares
+the static replay of each fixture's up file with the model read back after native apply, both
+canonical (`canonicalDatabaseSchema`) because the catalog deparses expressions in its own spelling.
 
 ## Static replay: tables and columns (ADR 0036, S5-1)
 
@@ -1403,9 +1403,7 @@ Known differences from PostgreSQL:
 identity sequence, so values it does not set stay, as in PostgreSQL. Beyond ADR 0036 Decision 3,
 the other refusals of PostgreSQL are applied: `DROP DEFAULT` on identity and generated columns,
 `ADD … AS IDENTITY` on a nullable, defaulted, generated or non-integer column, `DROP EXPRESSION`
-on a virtual column, and `TYPE` on a column that a generated column or a trigger uses. The up
-files still differ from their model by names PostgreSQL does not store and by implied `NOT NULL`
-until the normal form (S5-6).
+on a virtual column, and `TYPE` on a column that a generated column or a trigger uses.
 
 **Changed behavior** (supersedes ADR 0019 Decision 3 for defaults): generated migrations change a
 default with `SET DEFAULT` alone, so it now replaces an existing one, `serial` defaults included;
@@ -1491,6 +1489,32 @@ replaces the first.
 
 **Changed messages:** `COMMENT ON … IS NULL` is no longer rejected; the rejection of `IS ''` ends
 "write IS NULL to remove a comment".
+
+## Static replay: session, data and normal form (ADR 0036, S5-6)
+
+`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT … query`,
+`temporaryTableRule` (`codecs/create-table`) reads temporary tables, and `model/temporary-tables.ts`
+holds their lifetimes and the name checks of data statements.
+
+- Temporary tables are kept outside the structure. Unqualified names of `DROP TABLE`, `LOCK TABLE`
+  and `INSERT` search `pg_temp` first. `ALTER TABLE`, `CREATE INDEX`, `CREATE TRIGGER`,
+  `DROP TRIGGER` and `COMMENT ON` on one are `UnsupportedTemporaryTable`, as are their foreign keys.
+  Drops and renames of types, sequences and functions do not see their uses by temporary tables.
+- `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
+  though PostgreSQL drops them at once.
+- Data statements check relations and columns only. A column of a relation whose columns are not
+  all known is taken as declared. `INSERT` into a view is not supported yet.
+
+**H9, confirmed** (the list of fixtures not replayable yet is empty): `model/normal-form.ts` folds
+column and table forms of `CHECK`, `PRIMARY KEY`, `UNIQUE` and foreign keys into named table
+constraints (`physicalConstraints`, referenced columns resolved), sorted by name; drops `NULL`,
+`COLLATE "default"` and the names of defaults, identities and generations; and writes the implied
+`NOT NULL` of primary key and identity columns, with a name only when it is not the derived one.
+
+**Breaking changes:** `Statement` gains `Begin`, `Commit`, `CreateTemporaryTable`, `Insert` and
+`LockTable`; `PostgresqlStatementMembers` gains the `STATEMENT_*` members, and `TABLE` also writes
+`CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
+`UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
 ## Roadmap
 

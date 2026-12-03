@@ -22,7 +22,11 @@ import {
   postgresqlColumnConstraintMembers,
 } from "./codecs/create-table/column-constraints.ts";
 import type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
-import { columnDefinitionRule, createTableRule } from "./codecs/create-table/create-table.ts";
+import {
+  columnDefinitionRule,
+  createTableRule,
+  temporaryTableRule,
+} from "./codecs/create-table/create-table.ts";
 import {
   postgresqlTableConstraintMembers,
   tableConstraintRule,
@@ -32,6 +36,7 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CreateTable,
+  CreateTemporaryTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
 import { createTriggerRule } from "./codecs/create-trigger.ts";
@@ -87,6 +92,8 @@ import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
+import { beginRule, commitRule, insertRule, lockTableRule } from "./codecs/session-data.ts";
+import type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -101,6 +108,8 @@ export interface PostgresqlGrammar {
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
   readonly alterType: Codec<AlterType>;
+  /** `BEGIN`. */
+  readonly begin: Codec<Begin>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
@@ -109,6 +118,8 @@ export interface PostgresqlGrammar {
   readonly columnDefinition: Codec<ColumnDefinition>;
   /** `COMMENT ON target IS string`: the syntax of ADR 0029 Decision 1. */
   readonly commentOn: Codec<CommentOn>;
+  /** `COMMIT`. */
+  readonly commit: Codec<Commit>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createEnumType: Codec<CreateEnumType>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
@@ -129,6 +140,8 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
+  readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
@@ -168,8 +181,12 @@ export interface PostgresqlGrammar {
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  /** `INSERT INTO [schema.]name [(columns)] query`. */
+  readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
+  /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
+  readonly lockTable: Codec<LockTable>;
   readonly names: PostgresNames;
   /**
    * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
@@ -244,6 +261,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createTemporaryTable = temporaryTableRule(
+    { columnDefinition, names, tableConstraint },
+    createTable,
+  );
+  const begin = beginRule();
+  const commit = commitRule();
+  const insert = insertRule({ names, query });
+  const lockTable = lockTableRule(names);
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -290,7 +315,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterSequence,
       alterTable,
       alterType,
+      begin,
       commentOn,
+      commit,
       createEnumType,
       createExtension,
       createFunction,
@@ -298,6 +325,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSchema,
       createSequence,
       createTable,
+      createTemporaryTable,
       createTrigger,
       createView,
       declareExternalExtension,
@@ -313,6 +341,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropTrigger,
       dropType,
       dropView,
+      insert,
+      lockTable,
     }),
   );
   const statement = statementRule(statements);
@@ -321,10 +351,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterSequence,
     alterTable,
     alterType,
+    begin,
     columnConstraint,
     columnConstraints,
     columnDefinition,
     commentOn,
+    commit,
     createEnumType,
     createExtension,
     createFunction,
@@ -332,6 +364,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createSequence,
     createTable,
+    createTemporaryTable,
     createTrigger,
     createView,
     declareExternalExtension,
@@ -349,7 +382,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropType,
     dropView,
     expression,
+    insert,
     lexicon: freezeLexicon(lexicon),
+    lockTable,
     names,
     query,
     schema: schemaRule(statement),
@@ -379,6 +414,21 @@ export const query: Codec<Query> = grammar.query;
 
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
+
+/** `BEGIN` of the default grammar. */
+export const begin: Codec<Begin> = grammar.begin;
+
+/** `COMMIT` of the default grammar. */
+export const commit: Codec<Commit> = grammar.commit;
+
+/** `CREATE TEMPORARY TABLE` of the default grammar. */
+export const createTemporaryTable: Codec<CreateTemporaryTable> = grammar.createTemporaryTable;
+
+/** `INSERT INTO … query` of the default grammar. */
+export const insert: Codec<Insert> = grammar.insert;
+
+/** `LOCK TABLE` of the default grammar. */
+export const lockTable: Codec<LockTable> = grammar.lockTable;
 
 /** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;

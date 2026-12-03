@@ -102,6 +102,14 @@ To apply those migrations, also install
   uses the function, unless the dependent is an argument default of a function dropped with it.
   Function bodies are not read. Argument names and modes, `IF EXISTS`, `CASCADE`, and omitting the
   argument types or `RESTRICT` are not supported yet.
+- **Session and data statements**, as generated migrations write them, are accepted with no effect
+  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE` and
+  `INSERT INTO table [(columns)] SELECT …`. The tables and columns they name must exist at that
+  statement. `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` is accepted too: the table lasts
+  until its `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never
+  part of it. Other statements on a temporary table, its foreign keys, `INSERT` into a view,
+  `INSERT … VALUES`, other lock modes, and other session statements (`SAVEPOINT`, `ROLLBACK`,
+  `SET`, `BEGIN` or `COMMIT` with options) are not supported yet.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
@@ -232,7 +240,7 @@ Limits:
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
-temporary or unlogged tables,
+unlogged tables, other forms of temporary tables (see **Session and data statements** above),
 `EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters

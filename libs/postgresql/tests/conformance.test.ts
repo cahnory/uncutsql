@@ -235,6 +235,50 @@ const dropTable = {
     "CREATE TABLE t ()",
   ],
 };
+const begin = {
+  accepted: ["BEGIN", "begin"],
+  rejected: ["BEGIN WORK", "BEGIN ISOLATION LEVEL SERIALIZABLE", "COMMIT"],
+};
+const commit = {
+  accepted: ["COMMIT", "commit"],
+  rejected: ["COMMIT WORK", "COMMIT AND CHAIN", "BEGIN"],
+};
+const createTemporaryTable = {
+  accepted: [
+    "CREATE TEMPORARY TABLE t (a integer)",
+    `create temp table pg_temp."__g" (a integer check (a = 0)) on commit drop`,
+  ],
+  rejected: [
+    "CREATE TABLE t (a integer)",
+    "CREATE TEMPORARY TABLE IF NOT EXISTS t (a integer)",
+    "CREATE TEMPORARY TABLE t (a integer) ON COMMIT DELETE ROWS",
+    "CREATE TEMPORARY TABLE t AS SELECT 1",
+  ],
+};
+const insert = {
+  accepted: [
+    "INSERT INTO t SELECT 1",
+    `insert into pg_temp."g" (a, b) select 'x', 1 from s.t where c is not null limit 1`,
+  ],
+  rejected: [
+    "INSERT INTO t VALUES (1)",
+    "INSERT INTO t (a) VALUES (1)",
+    "INSERT INTO t DEFAULT VALUES",
+    "INSERT INTO t SELECT 1 RETURNING a",
+    "INSERT INTO t SELECT 1 ON CONFLICT DO NOTHING",
+  ],
+};
+const lockTable = {
+  accepted: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE", "lock table s.t in access exclusive mode"],
+  rejected: [
+    "LOCK t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t",
+    "LOCK TABLE ONLY t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t IN SHARE MODE",
+    "LOCK TABLE a, b IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t IN ACCESS EXCLUSIVE MODE NOWAIT",
+  ],
+};
 const commentOn = {
   accepted: [
     "COMMENT ON TABLE s.t IS 'x'",
@@ -322,6 +366,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   alterType,
+  begin,
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -414,6 +459,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
   commentOn,
+  commit,
   createEnumType,
   createExtension: {
     accepted: [
@@ -510,6 +556,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createTemporaryTable,
   createTrigger: {
     accepted: [
       "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()",
@@ -597,6 +644,8 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  insert,
+  lockTable,
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],
     rejected: ["select", "1a", `""`],
@@ -733,6 +782,10 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE SEQUENCE s", "CREATE SEQUENCE IF NOT EXISTS app.s AS smallint CYCLE"],
     rejected: ["CREATE TABLE t ()", "CREATE SEQUENCE"],
   },
+  "statements.STATEMENT_BEGIN.codec": begin,
+  "statements.STATEMENT_COMMIT.codec": commit,
+  "statements.STATEMENT_INSERT.codec": insert,
+  "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
@@ -822,31 +875,7 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
-const notReplayableYet: Readonly<Record<string, string>> = {
-  "equivalence/foreign-key-form": "S5-6",
-  "equivalence/transaction": "S5-6",
-  "tests/fixtures/schema/valid/alter-table-constraints.sql": "S5-6",
-  "tests/fixtures/schema/valid/alter-table-defaults.sql": "S5-6",
-  "tests/fixtures/schema/valid/column-constraints.sql": "S5-6",
-  "tests/fixtures/schema/valid/columns.sql": "S5-6",
-  "tests/fixtures/schema/valid/create-schema.sql": "S5-6",
-  "tests/fixtures/schema/valid/default-expressions.sql": "S5-6",
-  "tests/fixtures/schema/valid/empty-statements.sql": "S5-6",
-  "tests/fixtures/schema/valid/generated.sql": "S5-6",
-  "tests/fixtures/schema/valid/identity.sql": "S5-6",
-  "tests/fixtures/schema/valid/index-expressions.sql": "S5-6",
-  "tests/fixtures/schema/valid/index-include.sql": "S5-6",
-  "tests/fixtures/schema/valid/index-methods.sql": "S5-6",
-  "tests/fixtures/schema/valid/index-operator-classes.sql": "S5-6",
-  "tests/fixtures/schema/valid/indexes.sql": "S5-6",
-  "tests/fixtures/schema/valid/json-operators.sql": "S5-6",
-  "tests/fixtures/schema/valid/regex-operators.sql": "S5-6",
-  "tests/fixtures/schema/valid/table-constraints.sql": "S5-6",
-  "tests/fixtures/schema/valid/views-materialized.sql": "S5-6",
-  "tests/fixtures/schema/valid/views-parenthesized.sql": "S5-6",
-  "tests/fixtures/schema/valid/views-subqueries.sql": "S5-6",
-  "tests/fixtures/schema/valid/views.sql": "S5-6",
-};
+const notReplayableYet: Readonly<Record<string, string>> = {};
 
 replayConformance(
   "PostgreSQL",

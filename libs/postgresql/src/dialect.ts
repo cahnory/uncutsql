@@ -10,6 +10,7 @@ import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
+import { normalizeSchema } from "./model/normal-form.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
@@ -34,6 +35,7 @@ export const dialect: Dialect<
   format: schemaDocument.encode,
   lowerMigration,
   name: "postgresql",
+  normalizeSchema,
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   supportsDropGuards: true,

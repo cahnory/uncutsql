@@ -24,9 +24,11 @@ import type {
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
+  Begin,
   ColumnConstraint,
   ColumnDefinition,
   CommentOn,
+  Commit,
   CompoundSelect,
   CreateEnumType,
   CreateExtension,
@@ -35,6 +37,7 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTemporaryTable,
   CreateTrigger,
   CreateView,
   DeclareExternalExtension,
@@ -53,7 +56,9 @@ import type {
   Expression,
   ExpressionColumn,
   FromItem,
+  Insert,
   Join,
+  LockTable,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
@@ -127,6 +132,11 @@ assertType<
     | DropTrigger
     | DropType
     | DropView
+    | Begin
+    | Commit
+    | CreateTemporaryTable
+    | Insert
+    | LockTable
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

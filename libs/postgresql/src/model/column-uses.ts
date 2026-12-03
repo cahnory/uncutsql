@@ -159,6 +159,140 @@ const outputNames = (
 export const queryColumns = (query: unknown, columnsOf: ColumnsOf): readonly string[] | undefined =>
   outputNames(query as Record_, { ctes: new Map(), levels: [] }, columnsOf);
 
+/** A name of a query that nothing in scope declares. */
+export interface UnresolvedName {
+  readonly code: "UndeclaredColumn" | "UndeclaredTable";
+  readonly column?: string;
+  /** What is not declared, as messages write it. */
+  readonly name: string;
+}
+
+/** The columns every table has without declaring them. */
+const systemColumns: ReadonlySet<string> = new Set([
+  "cmax",
+  "cmin",
+  "ctid",
+  "tableoid",
+  "xmax",
+  "xmin",
+]);
+
+/**
+ * The relations and columns that a resolved query reads and that are not declared (ADR 0036
+ * Decision 3). A column of a relation whose columns are not all known is taken as declared.
+ */
+export const unresolvedNames = (
+  query: unknown,
+  relationExists: (schema: string, name: string) => boolean,
+  columnsOf: ColumnsOf,
+): readonly UnresolvedName[] => {
+  const found = new Map<string, UnresolvedName>();
+  const add = (item: UnresolvedName) => found.set(JSON.stringify([item.code, item.name]), item);
+
+  const columnReference = (reference: Record_, scope: Scope): void => {
+    const name = reference["column"] as string;
+    const qualifier = reference["table"] as string | undefined;
+    const schema = reference["schema"] as string | undefined;
+    const declares = (entry: Entry) =>
+      entry.columns === undefined || entry.columns.includes(name) || systemColumns.has(name);
+    const written = [schema, qualifier, name].filter((part) => part !== undefined).join(".");
+    for (const level of scope.levels) {
+      if (qualifier === undefined) {
+        // A bare name can also be a whole row.
+        if (level.some((entry) => declares(entry) || entry.name === name)) {
+          return;
+        }
+        continue;
+      }
+      const named = level.filter(
+        (entry) => entry.name === qualifier && (schema === undefined || entry.schema === schema),
+      );
+      if (named.length) {
+        if (!named.some(declares)) {
+          add({ code: "UndeclaredColumn", column: name, name: written });
+        }
+        return;
+      }
+    }
+    add({ code: "UndeclaredColumn", column: name, name: written });
+  };
+
+  const walk = (value: unknown, scope: Scope): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item) => walk(item, scope));
+      return;
+    }
+    if (!isRecord(value)) {
+      return;
+    }
+    switch (value["_tag"]) {
+      case "ColumnReference":
+        columnReference(value, scope);
+        return;
+      case "TableReference": {
+        const { schema, table } = value as { schema?: string; table: string };
+        if (schema !== undefined && !relationExists(schema, table)) {
+          add({ code: "UndeclaredTable", name: `${schema}.${table}` });
+        }
+        return;
+      }
+      case "SelectCore": {
+        const inner = coreScope(value, scope, columnsOf);
+        const labels = outputLabels(value);
+        for (const [key, item] of Object.entries(value)) {
+          // A bare name in GROUP BY can name an output column.
+          const grouped =
+            key === "groupBy"
+              ? (item as readonly Record_[]).filter((term) => !namesOutput(term, labels))
+              : item;
+          walk(grouped, inner);
+        }
+        return;
+      }
+      case "Query": {
+        const inner = withCtes(value, scope, columnsOf);
+        const body = value["body"] as Record_;
+        const core = body["_tag"] === "SelectCore" ? body : undefined;
+        const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
+        const labels = core === undefined ? undefined : outputLabels(core);
+        let before = scope;
+        for (const cte of (value["with"] ?? []) as readonly Record_[]) {
+          walk(cte, before);
+          before = withCtes({ with: [cte] }, before, columnsOf);
+        }
+        walk(body, inner);
+        // The order of a compound query only names its outputs.
+        for (const term of (core === undefined
+          ? []
+          : (value["orderBy"] ?? [])) as readonly Record_[]) {
+          if (!namesOutput(term["expression"] as Record_, labels!)) {
+            walk(term, order);
+          }
+        }
+        return;
+      }
+    }
+    Object.values(value).forEach((item) => walk(item, scope));
+  };
+
+  walk(query, { ctes: new Map(), levels: [] });
+  return [...found.values()];
+};
+
+/** The names the result columns of a SELECT core give their outputs. */
+const outputLabels = (core: Record_): ReadonlySet<string> =>
+  new Set(
+    (core["columns"] as readonly Record_[]).flatMap((item) => {
+      const name = (item["label"] as string | undefined) ?? namingColumn(item["expression"]);
+      return name === undefined ? [] : [name];
+    }),
+  );
+
+const namesOutput = (expression: Record_, labels: ReadonlySet<string>): boolean =>
+  expression["_tag"] === "ColumnReference" &&
+  expression["table"] === undefined &&
+  labels.has(expression["column"] as string);
+
 /**
  * `node` (a query, an expression or a list of them) with `change` applied. `entries` are the
  * relations an expression outside a query reads: its table, or `old` and `new` of a trigger.

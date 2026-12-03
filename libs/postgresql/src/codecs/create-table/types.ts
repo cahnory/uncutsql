@@ -143,6 +143,16 @@ export type TableConstraint =
 
 export type TableElement = ColumnDefinition | TableConstraint;
 
+/** `CREATE TEMPORARY TABLE [schema.]name ( element [, …] ) [ON COMMIT DROP]`. */
+export interface CreateTemporaryTable {
+  readonly _tag: "CreateTemporaryTable";
+  /** `TEMP`, written instead of `TEMPORARY`. */
+  readonly keyword?: "TEMP";
+  readonly onCommitDrop?: true;
+  /** The definition; `ifNotExists` is false. */
+  readonly table: CreateTable;
+}
+
 /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
 export interface CreateTable {
   readonly _tag: "CreateTable";

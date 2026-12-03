@@ -4,8 +4,10 @@ export {
   alterSequence,
   alterTable,
   alterType,
+  begin,
   columnDefinition,
   commentOn,
+  commit,
   createEnumType,
   createExtension,
   createFunction,
@@ -13,6 +15,7 @@ export {
   createSchema,
   createSequence,
   createTable,
+  createTemporaryTable,
   createTrigger,
   createView,
   declareExternalExtension,
@@ -26,6 +29,8 @@ export {
   dropType,
   expression,
   grammar,
+  insert,
+  lockTable,
   postgresqlGrammar,
   query,
   schema,
@@ -147,6 +152,7 @@ export type {
   DropView,
 } from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
+export type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
 export type {
   AlterExtensionUpdate,
   CreateExtension,
@@ -208,6 +214,7 @@ export type {
   ColumnDefinition,
   ConstraintName,
   CreateTable,
+  CreateTemporaryTable,
   DefaultColumnConstraint,
   Deferrability,
   ForeignKeyTableConstraint,

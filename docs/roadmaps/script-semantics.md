@@ -33,20 +33,20 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status         |
-| ------ | ------------------------------ | -------------------------------- | -------------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done        |
-| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done        |
-| SCR-03 | SCR-02                         | SQLite                           | ✅ Done        |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done        |
-| SCR-05 | SCR-02                         | PostgreSQL                       | 🚧 In progress |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending        |
-| SCR-07 | SCR-02                         | DuckDB                           | Pending        |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending        |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending        |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending        |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending        |
-| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending        |
+| ID     | Depends on                     | Deliverable                      | Status  |
+| ------ | ------------------------------ | -------------------------------- | ------- |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
+| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done |
+| SCR-03 | SCR-02                         | SQLite                           | ✅ Done |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done |
+| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending |
+| SCR-07 | SCR-02                         | DuckDB                           | Pending |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
 
 ```mermaid
 flowchart TD
@@ -69,8 +69,7 @@ flowchart TD
     S11 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4 done
-    class S5 active
+    class S1,S2,S3,S4,S5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -138,15 +137,16 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-05 — PostgreSQL
 
-- [ ] Parse, encode and format every statement form of the PostgreSQL inventory in `libs/postgresql`, extending the existing `ALTER TABLE` and `ALTER SEQUENCE` codecs.
-- [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including types, enums, sequences, functions and comments.
-- [ ] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
-- [ ] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
+- [x] Parse, encode and format every statement form of the PostgreSQL inventory in `libs/postgresql`, extending the existing `ALTER TABLE` and `ALTER SEQUENCE` codecs.
+- [x] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including types, enums, sequences, functions and comments.
+- [x] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
+- [x] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
   - S5-1 done (SCR-05-1, SCR-05-2): `DROP TABLE`, table, column and constraint renames and drops, `ADD COLUMN`, every `ALTER COLUMN` action of the inventory (`SET DEFAULT` now replaces a default), statement locations; H5 corrected ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
   - S5-2 done (SCR-05-3): `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and `DROP TRIGGER … ON` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-indexes-views-and-triggers-adr-0036-s5-2)).
   - S5-3 done (SCR-05-4): `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`; H8 confirmed except for function bodies ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-types-and-enums-adr-0036-s5-3)).
   - S5-4 done (SCR-05-5): `DROP SEQUENCE`, every `ALTER SEQUENCE` action of the inventory and `DROP FUNCTION` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-sequences-and-functions-adr-0036-s5-4)).
   - S5-5 done (SCR-05-6): `DROP SCHEMA`, `ALTER EXTENSION … UPDATE TO`, `DROP EXTENSION` and `COMMENT ON … IS NULL`; a later comment now replaces the earlier one ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-schemas-extensions-and-comments-adr-0036-s5-5)).
+  - S5-6 done (SCR-05-7): session, data and drop-guard statements, temporary tables, the normal form and the native comparison; the list of fixtures not replayable yet is empty and H9 is confirmed ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6)).
 
 **Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
 

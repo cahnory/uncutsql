@@ -527,6 +527,12 @@ const assignment = (
     switch (statement._tag) {
       case "CreateSchema":
       case "DropSchema":
+      // Session statements and temporary tables are never in an extracted schema.
+      case "Begin":
+      case "Commit":
+      case "CreateTemporaryTable":
+      case "Insert":
+      case "LockTable":
         return category("0-schemas");
       case "CreateExtension":
       case "AlterExtensionUpdate":

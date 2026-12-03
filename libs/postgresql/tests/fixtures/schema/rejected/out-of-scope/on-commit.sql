@@ -1,2 +1,2 @@
--- ON COMMIT needs a temporary table, itself out of scope: tests/create-table.test.ts checks it alone.
+-- Temporary tables only support ON COMMIT DROP.
 CREATE TEMPORARY TABLE t (a integer) ON COMMIT DELETE ROWS;
