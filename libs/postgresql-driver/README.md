@@ -70,7 +70,7 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
   types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
-  database. `compact` is not available for PostgreSQL yet.
+  database.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
   after `COMMIT` are the exception (see below). Earlier migrations of the
@@ -225,6 +225,35 @@ database, or use a replay database that installs your version.
 - A replay database on another PostgreSQL 18 minor version may report differences that are not
   schema changes.
 - Do not change the schema with other tools while adopting: such changes are not detected reliably.
+
+## Compact old migrations
+
+```sh
+npx uncutsql compact 2 --yes --replay-database "postgresql://app@db.example.com/scratch"
+```
+
+`compact <N>` replaces migrations 1 to N (or from an earlier baseline) with one baseline migration.
+Databases at or past N continue unchanged; new databases start from the baseline. Rollback stops
+there: N itself cannot be rolled back.
+
+**Replay database.** `--replay-database <url>` is required: an **empty** database on a PostgreSQL 18
+server, where your role has `CONNECT` and `CREATE` on the database and on its `public` schema.
+Everything replayed there is rolled back. It must provide the extensions your migrations use, and
+untrusted ones need a superuser. External objects your schema files declare are replaced by empty
+stand-ins.
+
+**The baseline** creates the schema as migration N left it. It holds no rows, keeps sequence
+positions, pins extension versions only where your migrations did, and builds every index without
+`CONCURRENTLY`, inside its transaction.
+
+**What fails it.** Nothing is written when:
+
+- a migration fails to replay;
+- the resulting schema holds objects a baseline cannot write (they are listed);
+- the migrations advanced a sequence with `nextval`;
+- the baseline, replayed in turn, differs from the migrations in schema, table rows, sequence
+  positions or materialized view population. For example, a row holding the current time, inserted
+  by a function that a materialized view calls, cannot be reproduced.
 
 ## Use as a library
 

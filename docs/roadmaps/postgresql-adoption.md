@@ -286,7 +286,8 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); a database created outside Uncut
 
 - [ ] Replace migrations 1 to N with a PostgreSQL baseline, as SQLite does. Databases already past N continue unchanged.
   - Planned in [ADR 0033](../adr/0033-postgresql-compact.md) ([PGA-13-1](../postgresql-adoption.md#pga-13-1--compact-adr)): the replayed tip is extracted and written as a first migration with sequence positions, then replayed again and compared, data included.
-  - Baseline rendering and data reads are done, not yet exported as `compact` ([PGA-13-2](../postgresql-adoption.md#pga-13-2--baseline-rendering)).
+  - Baseline rendering and data reads are done ([PGA-13-2](../postgresql-adoption.md#pga-13-2--baseline-rendering)).
+  - The driver exports `compact` with the restore check; closure through the CLI remains ([PGA-13-3](../postgresql-adoption.md#pga-13-3--compact-and-restore-check)).
 
 **Acceptance:** a database created from the baseline and a database created from the original migrations have identical introspection.
 

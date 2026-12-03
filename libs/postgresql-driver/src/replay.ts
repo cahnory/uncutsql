@@ -1,6 +1,6 @@
 // Replay of a migration prefix (ADR 0032 Decisions 1 and 2): the replay database, and one
 // transaction that runs the prefix, takes a snapshot per migration and is always rolled back.
-// `adopt` is built on it; `compact` is not implemented yet.
+// `adopt` and `compact` are built on it.
 import { Cause, Effect, Exit, Option } from "effect";
 
 import { migrationRun } from "@uncutsql/core";
@@ -242,6 +242,11 @@ export const checkPrefix = (
 
 const nothingWritten = "Nothing was written to the target database.";
 
+export interface ReplayRun {
+  /** Ends the message of a failure; by default, that nothing was written to the target. */
+  readonly nothingWritten?: string;
+}
+
 /** The SQLSTATEs of a missing relation, function or operator, type or other object, and schema. */
 const undefinedObject = new Set(["42P01", "42883", "42704", "3F000"]);
 
@@ -332,7 +337,7 @@ const orderedExtensions = (session: HistorySession, extensions: readonly Databas
  * ADR 0032 Decision 2: creates one stand-in for each declaration of `externals`, in dependency
  * order. Must run in the replay transaction, before the first migration.
  */
-const createStandIns = (session: HistorySession, externals: DatabaseExternals) =>
+const createStandIns = (session: HistorySession, externals: DatabaseExternals, outcome: string) =>
   Effect.gen(function* () {
     const { enums = [], extensions = [], functions = [], tables = [] } = externals;
     const schemas = new Set([
@@ -363,7 +368,7 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals) =
       yield* Effect.tryPromise({
         catch: (cause) =>
           new PostgresExecutionError({
-            message: `Replay cannot create the stand-in for external ${label}: ${describeServerError(cause).replace(/\.$/, "")}. ${nothingWritten}`,
+            message: `Replay cannot create the stand-in for external ${label}: ${describeServerError(cause).replace(/\.$/, "")}. ${outcome}`,
           }),
         try: () => session.query(sql),
       });
@@ -380,12 +385,14 @@ export const replay = <E = never, R = never>(
   prefix: readonly MigrationSource[],
   externals?: DatabaseExternals,
   use?: (snapshots: readonly ReplaySnapshot[]) => Effect.Effect<void, E, R>,
+  run: ReplayRun = {},
 ): Effect.Effect<readonly ReplaySnapshot[], E | PostgresExecutionError, R> =>
   Effect.gen(function* () {
     const checked = yield* checkPrefix(prefix);
+    const outcome = run.nothingWritten ?? nothingWritten;
     return yield* inTransaction(session, () =>
       Effect.gen(function* () {
-        yield* createStandIns(session, externals ?? {});
+        yield* createStandIns(session, externals ?? {}, outcome);
         const snapshots: ReplaySnapshot[] = [];
         let scope = scopeOf({ snapshot: emptySchema });
         for (const { migration, script } of checked) {
@@ -395,7 +402,7 @@ export const replay = <E = never, R = never>(
             const code = (cause as { code?: string }).code ?? "";
             const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
             return new PostgresExecutionError({
-              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${nothingWritten}`,
+              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${outcome}`,
               migrationId: id,
               statementCount: total,
               statementNumber: statement.number,
@@ -415,7 +422,7 @@ export const replay = <E = never, R = never>(
             Effect.mapError((error) =>
               error.statementNumber === undefined
                 ? new PostgresExecutionError({
-                    message: `Replay of migration ${id} failed: ${error.message.replace(/\.$/, "")}. ${nothingWritten}`,
+                    message: `Replay of migration ${id} failed: ${error.message.replace(/\.$/, "")}. ${outcome}`,
                     migrationId: id,
                   })
                 : error,

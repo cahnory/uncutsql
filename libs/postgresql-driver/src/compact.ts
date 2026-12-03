@@ -1,9 +1,12 @@
-// Baseline rendering and data reads for `compact` (ADR 0033 Decisions 1 and 2). Both run on the
-// caller's session; `compact` itself is not implemented yet.
+// Baseline rendering, data reads and the restore comparison of `compact` (ADR 0033 Decisions 1 to
+// 3). The reads run on the caller's session.
+import { isDeepStrictEqual } from "node:util";
+
 import { Effect } from "effect";
 
 import { diffDatabases, formatExtractOmissions, planDatabaseMigration } from "@uncutsql/core";
 import type {
+  DatabaseDiff,
   DatabaseSchema,
   ExtractedPart,
   ExtractOmission,
@@ -11,7 +14,9 @@ import type {
 } from "@uncutsql/core";
 import { dialect, encodeMigration, lowerMigration } from "@uncutsql/postgresql";
 
+import type { CatalogFingerprint } from "./catalog.ts";
 import type { PostgresSession } from "./connection.ts";
+import { describeDifferences } from "./differences.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { extractSchema } from "./extract.ts";
 import {
@@ -273,3 +278,116 @@ export const readData = (
       tables: byName(tables),
     };
   });
+
+/** What the restore check compares of one replayed tip (ADR 0033 Decision 3). */
+export interface ReplayedState {
+  readonly data: BaselineData;
+  readonly fingerprint: CatalogFingerprint;
+  readonly model: DatabaseSchema;
+}
+
+const changeIdentity = (change: DatabaseDiff["changes"][number]) =>
+  "table" in change
+    ? change.table
+    : "target" in change
+      ? change.target
+      : "view" in change
+        ? change.view.identity
+        : "trigger" in change
+          ? change.trigger.identity
+          : "namespace" in change
+            ? change.namespace.identity
+            : "sequence" in change
+              ? change.sequence.identity
+              : "function" in change
+                ? change.function.identity
+                : "enum" in change
+                  ? change.enum.identity
+                  : "extension" in change
+                    ? { name: change.extension.name }
+                    : "identity" in change.after
+                      ? change.after.identity
+                      : { name: change.after.name };
+
+/**
+ * The fingerprint's object lines, or else core's model diff; a difference neither can name is still
+ * listed.
+ */
+const schemaDifferences = (expected: ReplayedState, actual: ReplayedState) =>
+  Effect.gen(function* () {
+    const described = describeDifferences(expected.fingerprint, actual.fingerprint);
+    if (described.length) {
+      return described;
+    }
+    const { changes } = yield* diffDatabases(expected.model, actual.model).pipe(
+      Effect.mapError(
+        (error) =>
+          new PostgresExecutionError({
+            message: `Cannot compare the restored baseline: ${error.message}`,
+          }),
+      ),
+    );
+    if (changes.length) {
+      return changes.map((change) => `${change._tag} ${JSON.stringify(changeIdentity(change))}`);
+    }
+    const entries = (Object.keys(actual.fingerprint) as (keyof CatalogFingerprint)[])
+      .filter((key) => !isDeepStrictEqual(actual.fingerprint[key], expected.fingerprint[key]))
+      .map((key) => `changed catalog entry ${key}`);
+    return isDeepStrictEqual(actual.model, expected.model)
+      ? entries
+      : [...entries, "changed canonical model"];
+  });
+
+/** A line for each item of both lists that differs. An item on one side only differs in schema. */
+const changed = <A extends { readonly name: string }>(
+  expected: readonly A[],
+  actual: readonly A[],
+  line: (before: A, after: A) => string | undefined,
+): readonly string[] => {
+  const restored = new Map(actual.map((item) => [item.name, item]));
+  return expected.flatMap((before) => {
+    const after = restored.get(before.name);
+    return (after && line(before, after)) ?? [];
+  });
+};
+
+const rowCount = (rows: string) => `${rows} ${rows === "1" ? "row" : "rows"}`;
+
+const position = ({ isCalled, lastValue }: SequenceData, other: SequenceData) =>
+  isCalled && !other.isCalled ? `${lastValue} (called)` : lastValue;
+
+const population = (populated: boolean) => (populated ? "populated" : "not populated");
+
+const dataDifferences = (expected: BaselineData, actual: BaselineData): readonly string[] => [
+  ...changed(expected.tables, actual.tables, (before, after) => {
+    if (before.rows !== after.rows) {
+      return `changed rows of table ${before.name}: ${rowCount(after.rows)} instead of ${before.rows}`;
+    }
+    return before.digest === after.digest
+      ? undefined
+      : `changed rows of table ${before.name}: contents`;
+  }),
+  ...changed(expected.sequences, actual.sequences, (before, after) =>
+    before.lastValue === after.lastValue && before.isCalled === after.isCalled
+      ? undefined
+      : `changed position of sequence ${before.name}: ${position(after, before)} instead of ${position(before, after)}`,
+  ),
+  ...changed(expected.materializedViews, actual.materializedViews, (before, after) =>
+    before.populated === after.populated
+      ? undefined
+      : `changed population of materialized view ${before.name}: ${population(after.populated)} instead of ${population(before.populated)}`,
+  ),
+];
+
+/**
+ * ADR 0033 Decision 3: one line per difference of the restored baseline (`actual`) from the replayed
+ * prefix (`expected`); none when model, fingerprint and data are identical.
+ */
+export const restoreDifferences = (
+  expected: ReplayedState,
+  actual: ReplayedState,
+): Effect.Effect<readonly string[], PostgresExecutionError> =>
+  Effect.map(schemaDifferences(expected, actual), (lines) => [
+    ...lines,
+    ...dataDifferences(expected.data, actual.data),
+  ]);

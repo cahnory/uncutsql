@@ -7,8 +7,8 @@ Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr/0004-postgr
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 
-The entry point exports `executor` (`adopt`, `apply`, `checkpoint`, `extract`, `rollback`,
-`dialect: "postgresql"`), `applyMigrations`, `rollbackMigration`, `extract` and
+The entry point exports `executor` (`adopt`, `apply`, `checkpoint`, `compact`, `extract`,
+`rollback`, `dialect: "postgresql"`), `applyMigrations`, `rollbackMigration`, `extract` and
 `PostgresExecutionError`.
 
 ## Usage
@@ -32,10 +32,6 @@ uncutsql down postgresql://app@db.example.com/app
 
 The workflow, lock and messages are those of every other dialect. The first migration starts
 from an empty `public` schema; without history, a `public` schema holding objects is refused.
-
-## Unsupported operations
-
-`compact` is not implemented, so the CLI reports "Driver does not support compaction".
 
 ## Adopt (ADR 0032 Decisions 3, 5 and 6)
 
@@ -177,8 +173,7 @@ history table.
 
 ## Replay (ADR 0032 Decisions 1 and 2)
 
-`src/replay.ts` replays a migration prefix for `adopt`, and for `compact` once implemented (see
-Compact).
+`src/replay.ts` replays a migration prefix for `adopt` and `compact` (see Compact).
 
 **Replay database.** `withReplayDatabase(target, options, use)` runs `use` on:
 
@@ -196,7 +191,7 @@ Compact).
 
 Messages mask the password of the URL in use.
 
-**Replay.** `replay(session, prefix, externals, use?)` checks the prefix before any query
+**Replay.** `replay(session, prefix, externals, use?, run?)` checks the prefix before any query
 (`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
 `READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
 root baseline may be the first entry.
@@ -222,6 +217,8 @@ root baseline may be the first entry.
 - A failure reads "Replay of migration 3 failed at statement 5 of 8 (<excerpt>): <server error>.
   Nothing was written to the target database." For SQLSTATE 42P01, 42883, 42704 and 3F000, "If it
   is an external object, declare it in the schema files." follows the server error.
+  `run.nothingWritten` replaces the last sentence; `compact`, which has no target, passes "Nothing
+  was written."
 
 `src/execution.ts` holds what apply and replay share.
 
@@ -229,10 +226,28 @@ root baseline may be the first entry.
 is not verified: only 18.7 is tested. A supplied replay database of another minor version may
 therefore report differences that are not schema changes.
 
-## Compact (ADR 0033 Decisions 1 and 2)
+## Compact (ADR 0033)
 
-`src/compact.ts` reads and writes a baseline on a caller's session. `compact` itself is not
-implemented yet.
+`executor.compact(migrations, options?)` (`src/index.ts`) needs `options.replayDatabase`; there is
+no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
+compares baselines on the replay session.
+
+1. **First replay** of the prefix, with stand-ins for `options.externals`. After the last
+   migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
+   first because rendering changes `search_path`, on which row text depends.
+2. **Restore check**, on the same database after the rollback: a second replay of the root baseline
+   `[{ id: N, baselineCheckpoint: <migration N's sha256>, sha256, sql }]` through the same path,
+   also rolled back.
+3. `restoreDifferences` compares both tips. Any line fails with "Restored baseline differs from the
+   replayed prefix:" and the lines indented by two spaces; otherwise the text is returned.
+
+**Comparison.** Fingerprint differences are `describeDifferences` lines. Without any, core's model
+diff is listed as `<change> <identity>`, and a difference neither names still gives `changed
+catalog entry <entry>` or `changed canonical model`. Data lines follow, "actual instead of
+expected": `changed rows of table public.log: 2 rows instead of 1`, `…: contents`, `changed
+position of sequence public.counter: 100 instead of 1` (`(called)` marks a side with `is_called`
+when only that side has it), `changed population of materialized view public.mv: not populated
+instead of populated`. An object on one side only is a schema line, not a data line.
 
 **Reading.** `renderBaseline(session, scope, scripts)` takes the prefix as `checkPrefix` returns
 it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `extractSchema` over
@@ -265,7 +280,13 @@ the row count and the MD5 of the rows' text forms in `C` order; per sequence, `l
 `schema.table.column`, since its own name follows the table's history. History tables are left
 out. Row text depends on session settings, so compare reads made under the same ones.
 
-**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 and 2, and H1).
+**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2) and
+`tests/compact.test.ts` (the comparison).
+
+### Breaking changes
+
+- PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
+  compaction". It requires `--replay-database` and writes a baseline.
 
 ## Object differences (ADR 0032 Decision 4)
 

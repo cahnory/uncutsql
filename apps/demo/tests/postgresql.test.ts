@@ -107,7 +107,10 @@ test(
             ["adopt", url, "1"],
             /Database already has UncutSQL migration history \(__uncutsql_migrations\); run apply instead of adopt/,
           ],
-          [["compact", "2", "--yes"], /Driver does not support compaction/],
+          [
+            ["compact", "2", "--yes"],
+            /PostgreSQL compaction replays migrations in a database: pass --replay-database with an empty database on a PostgreSQL 18 server/,
+          ],
         ] as const) {
           const result = run(cwd, [...args]);
           assert.equal(result.status, 1, `${args[0]}: ${result.stderr}`);

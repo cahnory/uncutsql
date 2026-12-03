@@ -1651,10 +1651,19 @@ Slice records: [PGA-12-1](#pga-12-1--adopt-adr), [PGA-12-2](#pga-12-2--replay-op
 
 ## PGA-13-2 — Baseline rendering
 
-[ADR 0033](adr/0033-postgresql-compact.md) Decisions 1 and 2: `renderBaseline` and `readData` (`libs/postgresql-driver/src/compact.ts`, [notes](../libs/postgresql-driver/DEVELOPMENT.md#compact-adr-0033-decisions-1-and-2)) are not exported through `compact` yet.
+[ADR 0033](adr/0033-postgresql-compact.md) Decisions 1 and 2: `renderBaseline` and `readData` (`libs/postgresql-driver/src/compact.ts`, [notes](../libs/postgresql-driver/DEVELOPMENT.md#compact-adr-0033)), exported through `compact` by [PGA-13-3](#pga-13-3--compact-and-restore-check).
 
 - **Decision 7 tests 1 and 2 pass** (`tests/compact.native.test.ts`, PostgreSQL 18.7): applied to a new database, the baseline of a P5-style prefix, with a renamed identity table, two pinned extensions and a concurrent index, gives the same model, fingerprint and data. An omitted rule and an advanced sequence fail with their lines.
 - **H1 confirmed on that prefix:** inside the uncommitted replay transaction, `renderBaseline` returns the same text as on the committed database.
 - A hand-written table rename that keeps the old `NOT NULL` constraint name of an identity column is an extract omission, so such a prefix cannot be compacted. The test prefix renames the constraint.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-13-3 — Compact and restore check
+
+[ADR 0033](adr/0033-postgresql-compact.md) Decisions 3 to 5: the PostgreSQL driver exports `compact` ([notes](../libs/postgresql-driver/DEVELOPMENT.md#compact-adr-0033)).
+
+- **Decision 7 tests 3 to 5 pass** (`tests/compact.native.test.ts`, `tests/compact.test.ts`, PostgreSQL 18.7): databases built from the migrations and from the baseline continue at 3 and 4 and roll back 4 to row 3, a second compaction replays the first baseline, externals replay over stand-ins, and the row of a materialized view's side effect is reproduced. A row holding `clock_timestamp()` fails the check.
+- **H2 confirmed:** a prefix with a renamed table (its derived constraint names renamed, as generated migrations do), a renamed column, a dropped column, an enum value added before an existing one and a column type changed from `integer` to `bigint` restores without difference.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).

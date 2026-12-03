@@ -1,6 +1,6 @@
 // @uncutsql/postgresql-driver (ADR 0004): the migration executor. `apply` and `rollback` follow
-// the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031 and `adopt` ADR
-// 0032; `compact` is not exported. This entry point exposes no `pg` type.
+// the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031, `adopt` ADR 0032
+// and `compact` ADR 0033. This entry point exposes no `pg` type.
 import { Effect } from "effect";
 
 import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
@@ -14,6 +14,8 @@ import type {
 import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
+import { readData, renderBaseline, restoreDifferences } from "./compact.ts";
+import type { ReplayedState } from "./compact.ts";
 import { redactMessage, setUpSteps, setUpTransaction, withMigrationLock } from "./connection.ts";
 import { describeDifferences } from "./differences.ts";
 import { PostgresExecutionError } from "./error.ts";
@@ -809,6 +811,66 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
     );
   }).pipe(redacted(target));
 
+/**
+ * ADR 0033: replays `migrations` on the replay database, renders the baseline of the tip there and
+ * returns it only if replaying it as a root baseline gives the same model, fingerprint and data.
+ * Both replays are rolled back.
+ */
+const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]> = (
+  migrations,
+  options = {},
+) =>
+  Effect.gen(function* () {
+    const scripts = yield* checkPrefix(migrations);
+    return yield* withReplayDatabase(undefined, options, (session) => {
+      /** Replays `prefix` and reads its tip, and what `read` returns, before the rollback. */
+      const replayTip = <A>(
+        prefix: readonly MigrationSource[],
+        read: (scope: readonly string[]) => Effect.Effect<A, PostgresExecutionError>,
+      ) =>
+        Effect.gen(function* () {
+          let result: { readonly state: ReplayedState; readonly value: A } | undefined;
+          yield* replay(
+            session,
+            prefix,
+            options.externals,
+            (snapshots) =>
+              Effect.gen(function* () {
+                const { fingerprint, model } = snapshots.at(-1)!;
+                const scope = scopeOf({ snapshot: model });
+                // Before `read`: rendering changes `search_path`, on which row text depends.
+                const data = yield* readData(session, scope);
+                result = { state: { data, fingerprint, model }, value: yield* read(scope) };
+              }),
+            { nothingWritten: "Nothing was written." },
+          );
+          return result!;
+        });
+      return Effect.gen(function* () {
+        const original = yield* replayTip(migrations, (scope) =>
+          renderBaseline(session, scope, scripts),
+        );
+        const sql = original.value;
+        // `checkPrefix` refused an empty prefix.
+        const { id, sha256 } = migrations.at(-1)!;
+        const restored = yield* replayTip(
+          [{ baselineCheckpoint: sha256, id, sha256: digest(sql), sql }],
+          () => Effect.void,
+        );
+        const lines = yield* restoreDifferences(original.state, restored.state);
+        if (lines.length) {
+          return yield* fail(
+            [
+              "Restored baseline differs from the replayed prefix:",
+              ...lines.map((line) => `  ${line}`),
+            ].join("\n"),
+          );
+        }
+        return sql;
+      });
+    });
+  });
+
 export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
   runMigrations("up", ...args);
 
@@ -819,6 +881,7 @@ export const executor: MigrationExecutor<PostgresExecutionError> = {
   adopt,
   apply: applyMigrations,
   checkpoint,
+  compact,
   dialect: "postgresql",
   extract,
   rollback: rollbackMigration,
