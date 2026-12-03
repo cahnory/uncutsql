@@ -46,9 +46,10 @@ Terms used in this roadmap:
 | SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done        |
 | SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done        |
 | SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | ✅ Done        |
-| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending        |
+| SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | Pending        |
 | SCR-13 | SCR-09                                 | Externals at up and down            | 🟡 In progress |
 | SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done        |
+| SCR-15 | —                                      | Waiting for the migration lock      | Pending        |
 
 ```mermaid
 flowchart TD
@@ -73,6 +74,7 @@ flowchart TD
     S11 --> S12
     S9 --> S13[SCR-13 Externals at up and down]
     S13 --> S12
+    S15[SCR-15 Migration lock wait] --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S14 done
@@ -276,7 +278,7 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 
 **Acceptance:** `pnpm check` passes and the branch is ready for a pull request. Running Prepare release stays with the maintainer ([releasing](../releasing.md)).
 
-**Depends on:** SCR-08, SCR-11, SCR-13
+**Depends on:** SCR-08, SCR-11, SCR-13, SCR-15
 
 **Design:** [releasing](../releasing.md).
 
@@ -301,12 +303,30 @@ Externals are owned by another tool and change on its schedule, not with the cha
 
 **Design:** this milestone's decided list; [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md).
 
+### SCR-15 — Waiting for the migration lock
+
+A run that finds the migration lock held gives up after 5 s with "retry when it has finished". That bound was taken from the table-lock waits (`lock_timeout`, `lock_wait_timeout`), where it keeps a DDL statement from queuing application traffic behind it. The migration lock is only taken by uncutsql runs, so waiting on it blocks nothing but the waiting run. Today a second `apply` started during a long one fails instead of waiting and finding everything applied, and a run after an interruption does not wait for the interrupted statement to finish, as [ADR 0010](../adr/0010-mysql-migrations-and-driver.md) "The lock" says it does.
+
+- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) amending [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md), [ADR 0010](../adr/0010-mysql-migrations-and-driver.md), [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) and [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md) Decision 4. Decided, to be recorded:
+  - the wait for the migration lock is separate from the table-lock waits, which keep their 5 s bound and the target's configured value;
+  - a run waits for the migration lock until it is released (`GET_LOCK` with no timeout on MySQL and MariaDB; PostgreSQL keeps ADR 0030's `pg_try_advisory_lock` polling, without the `lock_timeout` deadline; DuckDB keeps retrying the file lock), and says once, on stderr, which database it is waiting for;
+  - Ctrl-C stops a waiting run with nothing applied.
+- [ ] Decide, in the same ADR: whether an optional bound on the wait is offered (CLI option or target parameter) and its message when reached; how a waiting run reports progress in the CLI and in the VS Code extension; and the implementation slices.
+- [ ] Implement it in `libs/postgresql-driver`, `libs/mysql-driver` (MySQL and MariaDB) and `libs/duckdb-driver` as the ADR decides, and document it in `libs/cli/README.md`.
+
+**Acceptance:** `pnpm check` passes. Native tests, for PostgreSQL, MySQL, MariaDB and DuckDB: two concurrent applies both succeed, the second finding every migration applied, even when the first holds the lock longer than 5 s; a run waits on a lock held by another session and proceeds once it is released; a table-lock wait still fails after its bound. The concurrent-apply tests of `libs/mysql-driver` and `libs/mariadb-driver` go back to requiring both runs to succeed.
+
+**Depends on:** —
+
+**Design:** this milestone's decided list; [ADR 0010](../adr/0010-mysql-migrations-and-driver.md) "The lock"; [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md) Decision 4.
+
 ## Planning rules
 
 - SCR-01 is the entry milestone. It is one task (inventory and ADR together); plan nothing else until the ADR is accepted.
 - SCR-03 to SCR-07 follow the slices of the SCR-01 ADR. They are independent of each other except SCR-04 after SCR-03; the preferred order is SQLite, D1 and libSQL, PostgreSQL, MySQL and MariaDB, DuckDB.
 - SCR-14 is one design task; SCR-09 is planned after it is accepted, along its slices: 1, 2, 3 in order, and 4 after 1.
 - SCR-10 may be planned as soon as SCR-01 is accepted. SCR-11 waits for SCR-09 and SCR-10.
+- SCR-15 is independent of the other milestones: its ADR task first, then the driver slices it decides.
 - A shared helper (for example in `libs/core`) is planned only when two dialect milestones have implemented the same structural operation, and it never interprets SQL text.
 
 ## Out of scope
