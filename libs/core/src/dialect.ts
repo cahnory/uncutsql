@@ -2,7 +2,7 @@ import type { Effect } from "effect";
 
 import type { DiffDiagnostic } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
-import type { DatabaseSchema } from "./model.ts";
+import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
 
 /** Dialect capabilities. The caller owns comparison and logical planning. */
@@ -45,6 +45,13 @@ export interface Dialect<
    */
   readonly supportsDropGuards?: boolean;
   /**
+   * When `true`, `toDatabaseSchema` honors `options.externals`: externals declared elsewhere count
+   * as declared before the first statement, one is hidden while the structure manages it, and
+   * none causes a diagnostic by existing (ADR 0036 amendment A2). When absent or `false`, the
+   * options are ignored.
+   */
+  readonly supportsExternals?: boolean;
+  /**
    * When `true`, a project may list the schemas it manages (ADR 0024 Decision 1). When absent or
    * `false`, the caller refuses such a list by name.
    */
@@ -52,5 +59,6 @@ export interface Dialect<
   readonly toDatabaseSchema: (
     ast: Ast,
     side?: DiffDiagnostic["side"],
+    options?: { readonly externals?: DatabaseExternals },
   ) => Effect.Effect<DatabaseSchema, E, R>;
 }

@@ -15,6 +15,7 @@ import type {
   DatabaseColumn,
   DatabaseEnum,
   DatabaseExtension,
+  DatabaseExternals,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -166,6 +167,7 @@ import {
 import { indexModel, methodViolations } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
   alterSequenceSyntax,
@@ -493,10 +495,13 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
  * Statements are read in order, as PostgreSQL executes them: an object must follow the
  * `CREATE SCHEMA` of its namespace, and `IF NOT EXISTS` on an existing object adds nothing.
  * It fails with a `SchemaDiffError` listing every diagnostic.
+ *
+ * `options.externals` seeds the document with externals declared elsewhere (`seedExternals`).
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
+  options: { readonly externals?: DatabaseExternals } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -1007,6 +1012,7 @@ export const toDatabaseSchema = (
         report(fn.identity, problem.code, problem.message);
       }
       externalFunctions.push(fn);
+      seed.shadowFunction(fn);
     };
     /** The sequences of the serial columns of a table, which must have free derived names. */
     const addSerialSequences = (identity: TableIdentity, serials: readonly SerialColumn[]) => {
@@ -1639,14 +1645,6 @@ export const toDatabaseSchema = (
     };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
     const triggers = new Map<string, DatabaseTrigger>();
-    // External tables resolve in any order (ADR 0024 Decision 3).
-    const declaredExternalTables = new Set(
-      statements.flatMap((statement) =>
-        statement._tag === "DeclareExternalTable"
-          ? [tableKey(relationIdentity(statement.schema, statement.name))]
-          : [],
-      ),
-    );
     const createTrigger = (statement: CreateTrigger) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -1669,7 +1667,8 @@ export const toDatabaseSchema = (
             (item._tag === "CreateTable" || item._tag === "CreateView") &&
             tableKey(relationIdentity(item.schema, item.name)) === key,
         );
-        if (declaredExternalTables.has(key)) {
+        // External tables resolve in any order (ADR 0024 Decision 3).
+        if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
           report(
             target,
             "ExternalTriggerTarget",
@@ -1732,7 +1731,9 @@ export const toDatabaseSchema = (
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
     const enums = new Map<string, DatabaseEnum>();
     const externalEnums: DatabaseEnum[] = [];
-    const enumTypes = enumScope(statements, enums);
+    const scope = enumScope(statements, enums);
+    const externalTypes = new Map(scope.external);
+    const enumTypes = { ...scope, external: externalTypes };
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
       report(identity, code, message, column);
     const createEnumType = (statement: CreateEnumType) => {
@@ -1937,15 +1938,30 @@ export const toDatabaseSchema = (
     };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
+    // Every external enum and table of the document, which resolve in any order.
+    const documentEnums = [...externalTypes.values()];
+    const documentTables = statements.flatMap((statement) =>
+      statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
+    );
+    const seed = seedExternals(
+      options.externals,
+      statements,
+      { extensions, namespaces },
+      {
+        enums: [externalEnums, documentEnums],
+        enumTypes: externalTypes,
+        extensions: externalExtensions,
+        functions: externalFunctions,
+        tables: [externalTables, documentTables],
+      },
+    );
     const structure: TypeStructure = {
       comments,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
       enums,
-      externalEnums: [...enumTypes.external.values()],
-      externalTables: statements.flatMap((statement) =>
-        statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
-      ),
+      externalEnums: documentEnums,
+      externalTables: documentTables,
       functions,
       indexes,
       relations,
@@ -1961,6 +1977,7 @@ export const toDatabaseSchema = (
       }
     };
     for (const [position, written] of statements.entries()) {
+      seed.sync();
       const before = diagnostics.length;
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
@@ -2060,6 +2077,7 @@ export const toDatabaseSchema = (
           break;
         case "DeclareExternalExtension":
           externalExtensions.push(declaredExtension(statement));
+          seed.shadowExtension(statement.name);
           break;
         case "CreateFunction":
           createFunction(statement);
@@ -2094,9 +2112,13 @@ export const toDatabaseSchema = (
       }
       locate(before, position);
     }
+    seed.sync();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
-      report(extensionIdentity(problem.extension), problem.code, problem.message);
+      // A seeded external causes no diagnostic by existing.
+      if (!seed.isSeeded(problem.extension)) {
+        report(extensionIdentity(problem.extension), problem.code, problem.message);
+      }
     }
     /**
      * Foreign key targets and view relations resolve against the whole document, in any order
@@ -2151,9 +2173,13 @@ export const toDatabaseSchema = (
     explainUnresolvedComments();
     resolveReferences();
     checkConstraintTriggers();
-    const external = new Set(externalTables.map((table) => tableKey(table.identity)));
+    const external = new Set(
+      externalTables
+        .filter((table) => !seed.isSeeded(table))
+        .map((table) => tableKey(table.identity)),
+    );
     enumCollisions(
-      [...enums.values(), ...externalEnums],
+      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
       (key) =>
         relations.has(key)
           ? "a table"

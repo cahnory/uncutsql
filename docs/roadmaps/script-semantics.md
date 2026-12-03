@@ -33,22 +33,22 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                             | Deliverable                         | Status  |
-| ------ | -------------------------------------- | ----------------------------------- | ------- |
-| SCR-01 | —                                      | Script semantics ADR                | ✅ Done |
-| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done |
-| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done |
-| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done |
-| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done |
-| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done |
-| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done |
-| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | Pending |
-| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done |
-| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | Pending |
-| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending |
-| SCR-13 | SCR-09                                 | Externals at up and down            | Pending |
-| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done |
+| ID     | Depends on                             | Deliverable                         | Status         |
+| ------ | -------------------------------------- | ----------------------------------- | -------------- |
+| SCR-01 | —                                      | Script semantics ADR                | ✅ Done        |
+| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done        |
+| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done        |
+| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done        |
+| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done        |
+| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done        |
+| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done        |
+| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done        |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | 🟡 In progress |
+| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done        |
+| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | Pending        |
+| SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending        |
+| SCR-13 | SCR-09                                 | Externals at up and down            | Pending        |
+| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done        |
 
 ```mermaid
 flowchart TD
@@ -76,6 +76,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5,S6,S7,S8,S10,S14 done
+    class S9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -225,7 +226,8 @@ Generated PostgreSQL migrations carry no `DECLARE EXTERNAL`, so a valid chain th
 
 The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay).
 
-- [ ] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
+- [x] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
+  - Done: `toDatabaseSchema` takes `options.externals` (PostgreSQL, [maintainer notes](../../libs/postgresql/DEVELOPMENT.md#seeded-externals)), and core exports `changedExternals`.
 - [ ] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
 - [ ] SCR-09-3: verify a chain from a compacted baseline.
 - [ ] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).

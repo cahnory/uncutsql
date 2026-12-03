@@ -39,6 +39,7 @@ export const dialect: Dialect<
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   supportsDropGuards: true,
+  supportsExternals: true,
   supportsManagedSchemas: true,
   toDatabaseSchema,
 };

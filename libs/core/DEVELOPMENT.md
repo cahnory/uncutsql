@@ -225,6 +225,12 @@ Static replay ([ADR 0036](../../docs/adr/0036-script-semantics.md) Decisions 3 a
 - `DiffDiagnostic.statement` and `.document` locate a failing statement (0-based; `document`
   indexes the parts given to `combineSchemas`, absent for one document). No dialect sets them yet,
   and `SchemaDiffError.message` does not include them.
+- `toDatabaseSchema(ast, side, { externals })` seeds the structure with externals declared
+  elsewhere when `Dialect.supportsExternals` is true; other dialects ignore the options
+  ([amendment A2](../../docs/adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay)).
+- `changedExternals(before, after)` lists the externals of `after` that are `new` or `changed`
+  (not `schemaValueEqual`), keyed by `tableKey` (enums, tables), `functionKey` or extension name.
+  Removals are not listed.
 
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model

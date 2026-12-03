@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { diffStructures, SchemaDiffError } from "../src/index.ts";
+import { changedExternals, diffStructures, SchemaDiffError } from "../src/index.ts";
 import type { DatabaseSchema, DatabaseTable } from "../src/index.ts";
 
 const table = (name: string, columns: readonly string[]): DatabaseTable => ({
@@ -55,4 +55,43 @@ test("diffStructures fails with the normal form's error and with diff diagnostic
   );
   assert.ok(Result.isFailure(duplicate));
   assert.ok(duplicate.failure instanceof SchemaDiffError);
+});
+
+test("changedExternals lists new and changed externals by key, not removed ones", () => {
+  const external = (name: string, columns: readonly string[]) => ({
+    ...table(name, columns),
+    identity: { name, schema: "auth" },
+  });
+  const fn = (type: string, returns: string) => ({
+    definition: { returns },
+    identity: { name: "f", schema: "auth" },
+    name: "f",
+    signature: [type],
+  });
+  const before = {
+    enums: [{ identity: { name: "role", schema: "auth" }, name: "role", values: ["a"] }],
+    extensions: [{ name: "citext", schema: "ext" }, { name: "gone" }],
+    functions: [fn("integer", "text")],
+    tables: [external("same", ["id"]), external("grown", ["id"]), external("removed", ["id"])],
+  };
+  const after = {
+    enums: [{ identity: { name: "role", schema: "auth" }, name: "role", values: ["a", "b"] }],
+    extensions: [{ name: "citext", schema: "ext" }, { name: "added" }],
+    // Another signature is another function.
+    functions: [fn("integer", "text"), fn("uuid", "text")],
+    tables: [external("grown", ["id", "email"]), external("same", ["id"])],
+  };
+  assert.deepEqual(
+    changedExternals(before, after).map((item) => [item.kind, item.change, item.external]),
+    [
+      ["enum", "changed", after.enums[0]],
+      ["extension", "new", after.extensions[1]],
+      ["function", "new", after.functions[1]],
+      ["table", "changed", after.tables[0]],
+    ],
+  );
+  assert.equal(changedExternals(before, after)[1]!.key, "added");
+  assert.deepEqual(changedExternals(before, structuredClone(before)), []);
+  assert.deepEqual(changedExternals(before, undefined), []);
+  assert.equal(changedExternals(undefined, before).length, 7);
 });

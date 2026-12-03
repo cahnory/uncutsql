@@ -67,6 +67,7 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
     "parse",
     "resolveSemanticSchema",
     "supportsDropGuards",
+    "supportsExternals",
     "supportsManagedSchemas",
     "toDatabaseSchema",
   ]);

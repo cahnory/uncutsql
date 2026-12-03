@@ -706,6 +706,21 @@ them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
 
+### Seeded externals
+
+`toDatabaseSchema(statements, side, { externals })` (`model/seeded-externals.ts`,
+[ADR 0036 amendment A2](../../docs/adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay))
+treats the seed as declared before the first statement, and the resulting `externals` include it.
+
+- Before each statement and at the end, an entry is hidden while its schema is managed; an
+  extension also while a managed extension has its name.
+- A document's `DECLARE EXTERNAL` replaces the seeded entry of the same key.
+- Seeded entries are restored as given after type and value renames. While visible they count as
+  dependents (`DROP TYPE`, `DROP EXTENSION`), like declared externals.
+- Missing extension requirements and type name collisions are not reported on seeded entries.
+- A missing referenced key is `MissingReferencedKey`, checked by `ALTER TABLE … ADD` only, as for
+  managed tables.
+
 ## Extract: definitions and parts
 
 `src/extract.ts` is the dialect side of `extract`

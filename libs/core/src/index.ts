@@ -2,7 +2,8 @@ export * from "./model.ts";
 export * from "./diff.ts";
 export * from "./migration.ts";
 export type { Dialect } from "./dialect.ts";
-export { diffStructures } from "./structure.ts";
+export { changedExternals, diffStructures } from "./structure.ts";
+export type { ExternalChange } from "./structure.ts";
 export { decodeDatabaseSchema, SchemaModelError } from "./decode.ts";
 export type {
   ExecutionResult,
