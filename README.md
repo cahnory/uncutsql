@@ -52,12 +52,12 @@ column, never ignored.
 |                                            | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS | DuckDB 2.0 |
 | ------------------------------------------ | -------------- | ------------- | ------------- | ---------- |
 | Tables, indexes, views                     | ✓              | ✓             | ✓             | ✓          |
-| Triggers                                   | ✓              | not yet       | not yet       | not yet    |
+| Triggers                                   | ✓              | ✓             | not yet       | not yet    |
 | Schemas / databases as namespaces          | `main`, `temp` | ✓             | ✓             | ✓          |
 | Check, format, diff                        | ✓              | ✓             | ✓             | ✓          |
 | Generate, apply and roll back migrations   | ✓              | ✓             | ✓             | ✓          |
 | Extract the schema of an existing database | ✓              | ✓             | not yet       | not yet    |
-| Adopt an existing database, compact        | ✓              | not yet       | not yet       | not yet    |
+| Adopt an existing database, compact        | ✓              | ✓             | not yet       | not yet    |
 | Kysely and Effect SQL code generation      | ✓              | ✓             | ✓             | ✓          |
 | VS Code language support                   | ✓              | ✓             | not yet       | not yet    |
 
