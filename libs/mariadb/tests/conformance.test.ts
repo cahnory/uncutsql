@@ -101,6 +101,28 @@ const mariadbCorpus: RuleCorpus = {
     accepted: ["ALTER DATABASE d CHARACTER SET = latin1 COLLATE = latin1_bin"],
     rejected: ["CREATE DATABASE d", "ALTER DATABASE d", "ALTER DATABASE d READ ONLY 0"],
   },
+  alterTable: {
+    accepted: ["ALTER TABLE d.t ADD COLUMN a INT FIRST, DROP COLUMN b"],
+    rejected: ["CREATE TABLE t (a INT)", "ALTER TABLE t", "ALTER TABLE t DROP COLUMN a,"],
+  },
+  alterTableAction: {
+    accepted: [
+      "ADD COLUMN a INT AFTER b",
+      "MODIFY COLUMN a BIGINT NOT NULL",
+      "CHANGE COLUMN a b INT FIRST",
+      "DROP COLUMN a",
+      "RENAME COLUMN a TO b",
+      "ALTER COLUMN a SET DEFAULT 1",
+      "ALTER COLUMN a DROP DEFAULT",
+      "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
+    ],
+    rejected: [
+      "DROP INDEX i",
+      "ADD a INT",
+      "RENAME COLUMN a b",
+      "ALTER COLUMN a SET DEFAULT NOW()",
+    ],
+  },
   castType: {
     accepted: ["SIGNED", "unsigned integer", "DECIMAL(8, 2)", "CHAR(3)", "DATETIME(6)", "FLOAT"],
     rejected: ["INT", "VARCHAR(3)", "DECIMAL(", "JSON", "REAL", "YEAR", "FLOAT(3)"],
@@ -368,6 +390,10 @@ const mariadbCorpus: RuleCorpus = {
     accepted: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
     rejected: ["ALTER TABLE t DROP COLUMN a"],
   },
+  "statements.ALTER_TABLE.codec": {
+    accepted: ["ALTER TABLE t DROP COLUMN a"],
+    rejected: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+  },
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d COMMENT 'x'"],
@@ -581,8 +607,6 @@ modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
 const notReplayableYet: Readonly<Record<string, string>> = {
   "../mysql/tests/fixtures/schema/valid/foreign-keys.sql": "S6-5",
   "../mysql/tests/fixtures/schema/valid/qualified-names.sql": "S6-5",
-  "equivalence/add-column": "S6-5",
-  "equivalence/change-column": "S6-5",
   "tests/fixtures/schema/valid/checks.sql": "S6-5",
   "tests/fixtures/schema/valid/generated.sql": "S6-5",
   "tests/fixtures/schema/valid/name-scope.sql": "S6-5",

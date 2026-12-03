@@ -185,8 +185,9 @@ No data or session statement is emitted.
 | `DROP {DATABASE \| SCHEMA} name` (no `IF EXISTS`)                                            | `codecs/database-changes.ts` (S6-1)                    |
 | `DROP TABLE a[, b …]`, `DROP VIEW a[, b …]` (no `IF EXISTS`, `CASCADE` or `RESTRICT`)        | `codecs/table-changes.ts` (S6-2)                       |
 | `RENAME TABLE a TO b[, c TO d …]`                                                            | `codecs/table-changes.ts` (S6-2)                       |
+| `ALTER TABLE t <column actions and DEFAULT CHARACTER SET>[, …]` (`COLUMN` required)          | `codecs/alter-table.ts` (S6-3)                         |
 
-Emitted but not accepted yet: every `ALTER TABLE` form.
+Emitted but not accepted yet: the `ALTER TABLE` actions on keys, indexes and constraints, drop guards included.
 
 ## MariaDB (derived from MySQL)
 

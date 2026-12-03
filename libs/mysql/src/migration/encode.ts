@@ -33,13 +33,6 @@ const tableName = (identity: TableIdentity) =>
     ? { name: identity.name }
     : { database: identity.schema, name: identity.name };
 
-/** `CHARACTER SET = x COLLATE = y`. */
-const charsetPair = (charset: string, collation: string) =>
-  Effect.gen(function* () {
-    const options = grammar.tableOptions;
-    return `${yield* options.CharacterSet.encode({ _tag: "CharacterSet", charset })} ${yield* options.Collate.encode({ _tag: "Collate", collation })}`;
-  });
-
 const fail = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /** The text of one `ALTER TABLE` action. */
@@ -59,36 +52,23 @@ const encodeAction = (
         return `DROP INDEX ${yield* name(action.name)}`;
       case "DropPrimaryKey":
         return "DROP PRIMARY KEY";
-      case "DropColumn":
-        return `DROP COLUMN ${yield* name(action.column)}`;
-      case "RenameColumn":
-        return `RENAME COLUMN ${yield* name(action.name)} TO ${yield* name(action.target)}`;
       case "RenameIndex":
         return `RENAME INDEX ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+      // The column actions and the default charset are those schema files read.
+      case "DropColumn":
       case "AddColumn":
       case "ModifyColumn":
-      case "ChangeColumn": {
-        const position =
-          action.position === undefined
-            ? ""
-            : "first" in action.position
-              ? " FIRST"
-              : ` AFTER ${yield* name(action.position.after)}`;
-        const verb =
-          action._tag === "ChangeColumn"
-            ? `CHANGE COLUMN ${yield* name(action.name)}`
-            : action._tag === "AddColumn"
-              ? "ADD COLUMN"
-              : "MODIFY COLUMN";
-        return `${verb} ${yield* grammar.columnDefinition.encode(action.column)}${position}`;
-      }
+      case "ChangeColumn":
+      case "DropDefault":
+      case "DefaultCharset":
+        return yield* grammar.alterTableAction.encode(action);
+      case "RenameColumn":
+        return yield* grammar.alterTableAction.encode({ ...action, _tag: "RenameColumn" });
       case "SetDefault":
         if (action.value._tag !== "Default") {
           return yield* fail(`SetDefault on column ${action.column} needs a DEFAULT attribute`);
         }
-        return `ALTER COLUMN ${yield* name(action.column)} SET ${yield* grammar.columnAttribute.encode(action.value)}`;
-      case "DropDefault":
-        return `ALTER COLUMN ${yield* name(action.column)} DROP DEFAULT`;
+        return yield* grammar.alterTableAction.encode({ ...action, value: action.value });
       case "AddPrimaryKey":
         return `ADD ${yield* grammar.tableElement.encode({ _tag: "PrimaryKey", keyParts: action.keyParts })}`;
       case "AddIndex":
@@ -99,8 +79,6 @@ const encodeAction = (
           return yield* fail(`${action._tag} needs a constraint name`);
         }
         return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
-      case "DefaultCharset":
-        return `DEFAULT ${yield* charsetPair(action.charset, action.collation)}`;
     }
   });
 

@@ -22,6 +22,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { TableName } from "./codecs/create-table/clauses.ts";
@@ -33,6 +34,7 @@ import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts
 import { statementLocation } from "./documents.ts";
 import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { alterColumns, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
@@ -50,6 +52,7 @@ type Side = DiffDiagnostic["side"];
 /** The codes of a collision with an existing object. */
 const collisions: ReadonlySet<string> = new Set([
   "CaseCollision",
+  "DuplicateColumn",
   "DuplicateConstraintName",
   "IgnoredIfNotExists",
   "RelationNameCollision",
@@ -57,6 +60,7 @@ const collisions: ReadonlySet<string> = new Set([
 
 /** The codes of a reference to a relation that does not exist. */
 const absences: ReadonlySet<string> = new Set([
+  "UndeclaredColumn",
   "UndeclaredTable",
   "UndeclaredView",
   "UnknownTable",
@@ -104,7 +108,8 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * Statements apply in source order, as MySQL executes them (ADR 0036 Decision 3): a qualifier
  * must name a database that an earlier `CREATE DATABASE` declares and no later `DROP DATABASE`
  * removed, and `IF NOT EXISTS` on an existing object adds nothing. `ALTER DATABASE` changes the
- * defaults that later tables inherit. `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or
+ * defaults that later tables inherit. The column actions of `ALTER TABLE` (`model/alterations.ts`),
+ * `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or
  * not at all; a rename carries into foreign keys, and view bodies, checked at `CREATE VIEW`, are
  * kept as written. Names that differ only by case, and references whose
  * spelling differs from the declaration only by case, are reported, since their meaning depends
@@ -120,7 +125,7 @@ const toSchema = (
     const diagnostics: DiffDiagnostic[] = [];
     // Databases that a refused DROP DATABASE keeps: what then collides with them is not reported.
     const kept = new Set<string>();
-    // The relations that a refused DROP or RENAME names: nothing more is reported on their
+    // The relations that a refused ALTER, DROP or RENAME names: nothing more is reported on their
     // existence (ADR 0036 Decision 3).
     const failed = new Set<string>();
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
@@ -505,9 +510,14 @@ const toSchema = (
     };
 
     /** Checks that a statement's target is a relation of `kind`, reporting why it is not. */
-    const existing = (identity: TableIdentity, kind: "table" | "view", verb: string): boolean => {
+    const existing = (
+      identity: TableIdentity,
+      kind: "table" | "view",
+      verb: string,
+      action = "",
+    ): boolean => {
       const label = relationLabel(identity);
-      const what = `${verb} ${label}`;
+      const what = `${verb} ${label}${action}`;
       const local = (code: string, message: string) => report(identity, code, message);
       if (
         identity.schema !== undefined &&
@@ -631,6 +641,67 @@ const toSchema = (
       }
     };
 
+    // The actions apply together or not at all; renamed columns carry into every foreign key.
+    const alterTable = (statement: AlterTable) => {
+      const identity = identityOf(statement.table);
+      const key = tableKey(identity);
+      const action = statement.actions[0];
+      const detail = action === undefined ? "" : ` ${describeAction(action)}`;
+      if (!existing(identity, "table", "ALTER TABLE", detail)) {
+        failed.add(key);
+        return;
+      }
+      const table = relations.get(key)!;
+      const altered = alterColumns(
+        table,
+        generated.get(key) ?? [],
+        statement.actions,
+        [...relations.values()],
+        (code, message, column) => report(identity, code, message, column),
+        rules,
+      );
+      if (altered === undefined) {
+        failed.add(key);
+        return;
+      }
+      // New column checks claim their names; dropped ones free theirs.
+      const nameScope = rules.constraintNameScope;
+      const scoped = (name: string) => JSON.stringify([nameScope.scope(identity), foldKey(name)]);
+      const previous = nameScope.names(table).map(scoped);
+      for (const name of previous) {
+        constraintNames.delete(name);
+      }
+      const claimed = new Set<string>();
+      for (const name of nameScope.names(altered.table)) {
+        if (constraintNames.has(scoped(name)) || claimed.has(scoped(name))) {
+          report(
+            identity,
+            "DuplicateConstraintName",
+            `ALTER TABLE ${relationLabel(identity)}${detail}: constraint name ${name} is already used in ${nameScope.within} by a CHECK or FOREIGN KEY`,
+          );
+          for (const item of previous) {
+            constraintNames.add(item);
+          }
+          failed.add(key);
+          return;
+        }
+        claimed.add(scoped(name));
+      }
+      for (const name of claimed) {
+        constraintNames.add(name);
+      }
+      relations.set(key, altered.table);
+      if (altered.renames.size) {
+        for (const [other, item] of relations) {
+          if (other !== key) {
+            relations.set(other, renameReferencedColumns(item, table, altered.renames));
+          }
+        }
+      }
+      generated.set(key, altered.live);
+      origin.set(key, position);
+    };
+
     /** Applies one pair of `RENAME TABLE`; `false`, after reporting why, when it cannot. */
     const renameOne = (from: TableIdentity, to: TableIdentity): boolean => {
       const verb = "RENAME TABLE";
@@ -742,6 +813,9 @@ const toSchema = (
       switch (statement._tag) {
         case "AlterDatabase":
           alterDatabase(statement);
+          break;
+        case "AlterTable":
+          alterTable(statement);
           break;
         case "CreateDatabase":
           createDatabase(statement);

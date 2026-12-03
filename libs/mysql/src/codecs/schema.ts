@@ -4,6 +4,7 @@ import { EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
+import type { AlterTable } from "./alter-table.ts";
 import type { CreateDatabase } from "./create-database.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
@@ -16,6 +17,7 @@ import { notSupportedYet } from "./unsupported.ts";
 /** A schema statement. */
 export type Statement =
   | AlterDatabase
+  | AlterTable
   | CreateDatabase
   | CreateIndex
   | CreateTable
@@ -42,6 +44,7 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 /** The MySQL statement kinds. */
 export interface MysqlStatementMembers {
   readonly ALTER_DATABASE: StatementMember<AlterDatabase>;
+  readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly DATABASE: StatementMember<CreateDatabase>;
   readonly DROP_DATABASE: StatementMember<DropDatabase>;
   readonly DROP_TABLE: StatementMember<DropTable>;
@@ -55,6 +58,7 @@ export interface MysqlStatementMembers {
 /** Builds the statement kinds of the subset. */
 export const mysqlStatementMembers = (codecs: {
   readonly alterDatabase: Codec<AlterDatabase>;
+  readonly alterTable: Codec<AlterTable>;
   readonly createDatabase: Codec<CreateDatabase>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
@@ -69,6 +73,13 @@ export const mysqlStatementMembers = (codecs: {
     keywords: ["database", "schema"],
     modifiers: [],
     tags: { AlterDatabase: true },
+    verb: "alter",
+  },
+  ALTER_TABLE: {
+    codec: codecs.alterTable,
+    keywords: ["table"],
+    modifiers: [],
+    tags: { AlterTable: true },
     verb: "alter",
   },
   DATABASE: {

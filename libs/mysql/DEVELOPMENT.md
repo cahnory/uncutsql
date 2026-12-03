@@ -509,6 +509,42 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 - Native checks: `libs/mysql-driver/tests/native.test.ts` (S6-2), including the replayed model of a
   swap-and-drop script against the live one. MariaDB is not probed (S6-5).
 
+## Static replay: columns (ADR 0036 S6-3)
+
+- `ALTER TABLE` column actions and `DEFAULT CHARACTER SET` (`codecs/alter-table.ts`, whose action
+  codec the migration writer uses) apply through `model/alterations.ts`. `COLUMN` is required;
+  every other action is `ALTER TABLE … <words> … is not supported yet`.
+- Codes: `UndeclaredTable`, `WrongObjectKind`, `UndeclaredColumn` (also a column targeted twice and
+  an expression or `AFTER` naming a missing column), `DuplicateColumn`, `DependentObject`,
+  `IncompatibleChange`, `DuplicateConstraintName`, `InvalidCharset`, and the column, AUTO_INCREMENT
+  and form-dependence codes of `CREATE TABLE`. After a refused `ALTER TABLE`, no existence or
+  duplicate diagnostic is reported on the table.
+- **H6 (column part) confirmed on MySQL 8.4.13.1, with these precisions:**
+  - targets are the columns before the statement, each once (1054, 1091). Renamed and redefined
+    columns keep their place, then added columns and `FIRST` / `AFTER` apply in statement order,
+    `AFTER` naming the new name. Names are free once all actions apply, so renames may swap.
+  - `DROP COLUMN` shrinks indexes and the primary key and drops those left empty. A `CHECK` reading
+    only that column goes; one reading other columns too refuses it (3959), even if they are all
+    dropped. A foreign key using it, on either side, refuses it (1828, 1829).
+  - A rename carries into indexes and foreign keys, but is refused like a drop when a `CHECK`
+    (3959), generated column (3108), default expression (3766) or functional key part (3837) that
+    the statement keeps reads the column. A change of case only is no rename.
+  - **Correction:** a key part follows the column name too. It goes to the first column, in the new
+    order, that was its column or that the statement adds under its name: `DROP COLUMN a, ADD
+    COLUMN a INT` keeps the keys on `a`. The replay does the same, and refuses it
+    (`IncompatibleChange`) when the added column is a `text`, `blob` or `json`, to which the server
+    gives a prefix.
+  - `MODIFY` and `CHANGE` keep column checks; a primary-key column stays `NOT NULL` and refuses
+    `NULL` (1171); `UNIQUE` adds another index (`a`, `a_2`); new string definitions take the default
+    charset the statement sets.
+- The server keeps the name of a generated foreign-key index when its column is renamed; the model
+  would derive another, so the replay reports `FormDependentIndexName`. Generated scripts declare
+  these indexes.
+- Open, from reading `migration/alter.ts` (no migration reproduces it yet): a migration that renames
+  `a` and adds a new `a` before it, with an unchanged key on the renamed column, writes no index
+  action, so the server would put the key on the new column.
+- Native checks: `tests/native.test.ts` (S6-3). MariaDB is not probed (S6-5).
+
 ## Migration script format
 
 An empty plan is `""`. Otherwise the script is:
@@ -543,6 +579,9 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-3: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `ALTER TABLE`
+  (`alterTable`, `alterTableAction`). Changed message: an `ALTER TABLE` the grammar does not read
+  names its action instead of `The ALTER TABLE statement`.
 - SCR-06-2: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `DROP TABLE`,
   `DROP VIEW` and `RENAME TABLE`, and a member's `verb` may be `rename`. `ModelProfile` gains the
   required `renameRule`.
@@ -598,5 +637,5 @@ Any other value, a malformed URL, a failed download or a server that cannot star
 `tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
 Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
-column actions wait for S6-3, keys, checks and the normal form for S6-4. MariaDB runs these pairs too.
+keys, checks and the normal form wait for S6-4. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.

@@ -1206,3 +1206,62 @@ native(
     });
   },
 );
+
+// ADR 0036 S6-3: the column actions of ALTER TABLE as static replay applies them.
+
+native("H6: what refuses or follows a dropped or renamed column (S6-3)", async () => {
+  const refusals: readonly (readonly [string, string, number])[] = [
+    ["a INT, b INT, CHECK (a > b)", "DROP COLUMN a, DROP COLUMN b, ADD COLUMN c INT", 3959],
+    ["a INT, b INT, CHECK (a > 0)", "RENAME COLUMN a TO z", 3959],
+    ["a INT, g INT AS (a)", "DROP COLUMN a", 3108],
+    ["a INT, g INT AS (a)", "RENAME COLUMN a TO z", 3108],
+    ["a INT, d INT DEFAULT (a)", "RENAME COLUMN a TO z", 3766],
+    ["a INT, b INT, KEY f ((a + 1))", "DROP COLUMN a", 3837],
+    ["a INT, b INT, KEY a (a), FOREIGN KEY (a) REFERENCES p (id)", "DROP COLUMN a", 1828],
+    ["a INT", "DROP COLUMN a", 1090],
+    ["a INT, b INT", "RENAME COLUMN a TO z, MODIFY COLUMN z TEXT", 1054],
+    ["a INT, b INT", "MODIFY COLUMN a INT, ALTER COLUMN a SET DEFAULT 1", 1054],
+    ["a INT, b INT", "DROP COLUMN a, ADD COLUMN y INT AFTER a", 1054],
+    ["a INT PRIMARY KEY", "MODIFY COLUMN a INT NULL", 1171],
+    ["a INT PRIMARY KEY", "ADD COLUMN b INT PRIMARY KEY", 1068],
+    ["a INT, g INT AS (a)", "MODIFY COLUMN g INT", 3106],
+  ];
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE p (id INT PRIMARY KEY)");
+    for (const [elements, actions, errno] of refusals) {
+      await client.query(`CREATE TABLE t (${elements})`);
+      await assert.rejects(client.query(`ALTER TABLE t ${actions}`), { errno }, actions);
+      await client.query("DROP TABLE t");
+    }
+  });
+});
+
+native("a replayed column script is the live structure (S6-3)", async () => {
+  const script = `
+    CREATE TABLE p (id INT NOT NULL PRIMARY KEY, up INT, KEY up (up),
+      CONSTRAINT own FOREIGN KEY (up) REFERENCES p (id));
+    CREATE TABLE c (p INT, KEY p (p), CONSTRAINT c_p FOREIGN KEY (p) REFERENCES p (id));
+    CREATE TABLE t (a INT, b INT, c INT, d INT, e TEXT CHARACTER SET latin1,
+      g INT AS (d + 1), PRIMARY KEY (a, c), UNIQUE KEY ab (a, b), KEY ka (a),
+      CONSTRAINT only_a CHECK (a > 0), CONSTRAINT only_c CHECK (c > 0))
+      CHARACTER SET utf8mb4;
+    ALTER TABLE p RENAME COLUMN id TO ident, CHANGE COLUMN up parent INT;
+    ALTER TABLE t DROP COLUMN a, ADD COLUMN a INT, CHANGE COLUMN d z INT AFTER c,
+      MODIFY COLUMN g INT AS (z + 2), ADD COLUMN y INT AFTER z, ADD COLUMN x INT UNIQUE FIRST;
+    ALTER TABLE t ADD COLUMN s TEXT, MODIFY COLUMN e TEXT AFTER b,
+      DEFAULT CHARACTER SET = ascii COLLATE = ascii_general_ci;
+    ALTER TABLE t RENAME COLUMN y TO x, RENAME COLUMN x TO y, ALTER COLUMN z SET DEFAULT (b + 1);
+    ALTER TABLE t MODIFY COLUMN b BIGINT, MODIFY COLUMN x INT UNIQUE, ALTER COLUMN c SET DEFAULT 3;
+    ALTER TABLE t RENAME COLUMN a TO w, ADD COLUMN a INT FIRST`;
+  const replayed = Effect.runSync(
+    Effect.flatMap(fromDatabaseSchema(modelOf(script)), (statements) =>
+      document(schema, trivia).encode(statements),
+    ),
+  );
+  const catalog = (sql: string) =>
+    server.withDatabase(async (client) => {
+      await client.query(sql);
+      return catalogSnapshot(client, []);
+    });
+  assert.deepEqual(await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${replayed}`), await catalog(script));
+});

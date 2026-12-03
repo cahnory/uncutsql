@@ -158,6 +158,8 @@ Decision 8) over MariaDB's schemas and over MySQL's `equivalences` and `differen
 ([notes](../mysql/DEVELOPMENT.md#static-replay-tables-and-views-adr-0036-s6-2)). Their rules
 (H2, H6, and a `DROP TABLE` list holding a parent and its child) are probed on MySQL only;
 S6-5 confirms them on MariaDB.
+The column actions of `ALTER TABLE` replay with MySQL's rules
+([notes](../mysql/DEVELOPMENT.md#static-replay-columns-adr-0036-s6-3)), also probed on MySQL only.
 
 ### Fixtures and corpus
 

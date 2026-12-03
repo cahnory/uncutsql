@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterTableActionRule, alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 import { createDatabaseRule } from "./codecs/create-database.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -35,6 +37,7 @@ import type {
   ColumnAttribute,
   ColumnDefinition,
   CreateTable,
+  DefaultAttribute,
   TableElement,
   TableOption,
 } from "./codecs/create-table/types.ts";
@@ -71,6 +74,10 @@ import type { MysqlTrivia } from "./lexer/trivia.ts";
 export interface MysqlGrammar {
   /** `ALTER {DATABASE | SCHEMA} name option […]`. */
   readonly alterDatabase: Codec<AlterDatabase>;
+  /** `ALTER TABLE [db.]name action [, …]`. */
+  readonly alterTable: Codec<AlterTable>;
+  /** One action of `ALTER TABLE`, which migration scripts share. */
+  readonly alterTableAction: Codec<AlterTableAction>;
   /** The cast types of `CAST(expr AS type)`. */
   readonly castType: Codec<CastType>;
   /** One column attribute, through the column attribute members. */
@@ -268,6 +275,15 @@ export const assembleMysqlGrammar = (
   const dropView = dropViewRule(tableChangeRules);
   const renameTable = renameTableRule(tableChangeRules);
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
+  const alterTableAction = alterTableActionRule({
+    characterSet: tableOptions.CharacterSet,
+    collate: tableOptions.Collate,
+    columnDefinition,
+    defaultAttribute: columnAttributes.Default as Codec<DefaultAttribute>,
+    names,
+    syntax,
+  });
+  const alterTable = alterTableRule({ action: alterTableAction, names, syntax });
   const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
@@ -275,6 +291,7 @@ export const assembleMysqlGrammar = (
   const statements = Object.freeze(
     mysqlStatementMembers({
       alterDatabase,
+      alterTable,
       createDatabase,
       createIndex,
       createTable,
@@ -288,6 +305,8 @@ export const assembleMysqlGrammar = (
   const statement = statementRule(statements, tokens.trivia);
   return Object.freeze({
     alterDatabase,
+    alterTable,
+    alterTableAction,
     castType,
     columnAttribute,
     columnAttributes,

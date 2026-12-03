@@ -2,6 +2,7 @@ import { Data } from "effect";
 
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { ColumnPosition } from "../codecs/alter-table.ts";
 import type { CreateDatabase } from "../codecs/create-database.ts";
 import type {
   CheckElement,
@@ -90,7 +91,7 @@ export type AlterAction =
   | { readonly _tag: "AddForeignKey"; readonly element: ForeignKeyElement }
   | { readonly _tag: "DefaultCharset"; readonly charset: string; readonly collation: string };
 
-export type ColumnPosition = { readonly first: true } | { readonly after: string };
+export type { ColumnPosition };
 
 /** The diagnostic codes of ADR 0010 Decision 1. */
 export type MigrationDiagnosticCode =

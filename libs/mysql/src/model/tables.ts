@@ -4,6 +4,7 @@ import { EncodeError } from "@uncutsql/codec";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseIndex,
   DatabaseTable,
   SchemaValue,
   TableIdentity,
@@ -46,6 +47,97 @@ export type Report = (code: string, message: string, column?: string) => void;
 const singleAttributes = new Set(["AutoIncrement", "Default", "Generated", "OnUpdate"]);
 
 /**
+ * The model of one column definition, without the keys its `PRIMARY KEY` and `UNIQUE` attributes
+ * declare, which the table holds. A string column without its own charset pair takes `pair`, its
+ * table's. `explicitNull` tells that `NULL` is written.
+ */
+export const columnModel = (
+  element: ColumnDefinition,
+  pair: CharsetPair | undefined,
+  report: Report,
+  rules: ModelRules,
+): { readonly column: DatabaseColumn; readonly explicitNull: boolean } => {
+  const key = foldKey(element.name);
+  const dataType = toDataType(element.type, rules.charsets);
+  if (Result.isFailure(dataType)) {
+    report("InvalidDataType", `Column ${element.name}: ${dataType.failure.message}`, key);
+  }
+  const seen = new Set<string>();
+  const items: Constraint[] = [];
+  for (const attribute of element.attributes as readonly ColumnAttribute[]) {
+    if (singleAttributes.has(attribute._tag) && seen.has(attribute._tag)) {
+      report(
+        "DuplicateAttribute",
+        `Column ${element.name} declares ${attribute._tag} more than once`,
+        key,
+      );
+    }
+    seen.add(attribute._tag);
+    const model = columnAttributeModel(attribute);
+    if (
+      model !== undefined &&
+      !(model.kind === "NotNull" && items.some((i) => i.kind === "NotNull"))
+    ) {
+      items.push(model);
+    }
+  }
+  if (seen.has("Null") && seen.has("NotNull")) {
+    report(
+      "ConflictingAttribute",
+      `Column ${element.name} is declared both NULL and NOT NULL`,
+      key,
+    );
+  }
+  return {
+    column: {
+      constraints: sortColumnConstraints(items),
+      dataType: Result.isSuccess(dataType)
+        ? inheritCharset(dataType.success, charsetTypes.has(element.type.name as TypeNameKey), pair)
+        : null,
+      key,
+      name: element.name,
+    },
+    explicitNull: seen.has("Null"),
+  };
+};
+
+/**
+ * Reports a table with more than one `AUTO_INCREMENT` column (`names`), or one that does not start
+ * a key of the primary key, the indexes or the foreign keys.
+ */
+export const checkAutoIncrement = (
+  names: readonly string[],
+  label: string,
+  primaryKey: Constraint | undefined,
+  indexes: readonly DatabaseIndex[],
+  constraints: readonly Constraint[],
+  report: Report,
+): void => {
+  if (names.length > 1) {
+    report("MultipleAutoIncrement", `${label} has more than one AUTO_INCREMENT column`);
+  }
+  const parts = primaryKey?.properties["parts"] as readonly SchemaValue[] | undefined;
+  const starts = new Set(
+    [
+      keyPartColumns(parts?.slice(0, 1) ?? []),
+      ...indexes.map((index) => keyPartColumns(index.terms.slice(0, 1))),
+      ...constraints
+        .filter((item) => item.kind === "ForeignKey")
+        .map((item) => (item.properties["columns"] as readonly string[]).slice(0, 1)),
+    ].flat(),
+  );
+  for (const name of names) {
+    if (!starts.has(foldKey(name))) {
+      report(
+        "AutoIncrementNotKey",
+        `AUTO_INCREMENT column ${name} must be the first column of a key`,
+        foldKey(name),
+      );
+    }
+  }
+};
+
+/**
  * The model of a `CREATE TABLE`, with the diagnostics of its columns, keys and charsets, and the
  * foreign keys' generated keys the server holds after it (`live`). The table's charset pair is
  * its own options' or else `inherited`, its database's; a string column without its own pair
@@ -78,23 +170,9 @@ export const tableModel = (
     }
     primaryKey = primaryKeyModel(parts);
   };
-  const columnModel = (element: ColumnDefinition) => {
-    const key = foldKey(element.name);
-    const dataType = toDataType(element.type, rules.charsets);
-    if (Result.isFailure(dataType)) {
-      report("InvalidDataType", `Column ${element.name}: ${dataType.failure.message}`, key);
-    }
-    const seen = new Set<string>();
-    const items: Constraint[] = [];
+  const addColumn = (element: ColumnDefinition) => {
+    const { column, explicitNull } = columnModel(element, pair, report, rules);
     for (const attribute of element.attributes as readonly ColumnAttribute[]) {
-      if (singleAttributes.has(attribute._tag) && seen.has(attribute._tag)) {
-        report(
-          "DuplicateAttribute",
-          `Column ${element.name} declares ${attribute._tag} more than once`,
-          key,
-        );
-      }
-      seen.add(attribute._tag);
       if (attribute._tag === "PrimaryKey") {
         setPrimaryKey([{ column: element.name }]);
       } else if (attribute._tag === "Unique") {
@@ -102,37 +180,16 @@ export const tableModel = (
       } else if (attribute._tag === "AutoIncrement") {
         autoIncrement.push(element.name);
       }
-      const model = columnAttributeModel(attribute);
-      if (
-        model !== undefined &&
-        !(model.kind === "NotNull" && items.some((i) => i.kind === "NotNull"))
-      ) {
-        items.push(model);
-      }
     }
-    if (seen.has("Null")) {
-      if (seen.has("NotNull")) {
-        report(
-          "ConflictingAttribute",
-          `Column ${element.name} is declared both NULL and NOT NULL`,
-          key,
-        );
-      }
-      nullable.add(key);
+    if (explicitNull) {
+      nullable.add(column.key);
     }
-    columns.push({
-      constraints: sortColumnConstraints(items),
-      dataType: Result.isSuccess(dataType)
-        ? inheritCharset(dataType.success, charsetTypes.has(element.type.name as TypeNameKey), pair)
-        : null,
-      key,
-      name: element.name,
-    });
+    columns.push(column);
   };
   for (const element of statement.elements as readonly TableElement[]) {
     switch (element._tag) {
       case "ColumnDefinition":
-        columnModel(element);
+        addColumn(element);
         break;
       case "PrimaryKey":
         if (element.using?.type === "HASH") {
@@ -232,30 +289,7 @@ export const tableModel = (
           ]),
         };
   });
-  // AUTO_INCREMENT: one per table, on a column that starts a key.
-  if (autoIncrement.length > 1) {
-    report("MultipleAutoIncrement", `${label} has more than one AUTO_INCREMENT column`);
-  }
-  const starts = new Set(
-    [
-      primaryColumns.length && primaryKey !== undefined
-        ? keyPartColumns((primaryKey.properties["parts"] as never as readonly never[]).slice(0, 1))
-        : [],
-      ...indexes.map((index) => keyPartColumns(index.terms.slice(0, 1))),
-      ...constraints
-        .filter((item) => item.kind === "ForeignKey")
-        .map((item) => (item.properties["columns"] as readonly string[]).slice(0, 1)),
-    ].flat(),
-  );
-  for (const name of autoIncrement) {
-    if (!starts.has(foldKey(name))) {
-      report(
-        "AutoIncrementNotKey",
-        `AUTO_INCREMENT column ${name} must be the first column of a key`,
-        foldKey(name),
-      );
-    }
-  }
+  checkAutoIncrement(autoIncrement, label, primaryKey, indexes, constraints, report);
   return {
     live,
     table: {

@@ -25,8 +25,8 @@ To apply those migrations, also install [@uncutsql/mariadb-driver](../mariadb-dr
 
 The grammar reads and writes the same schema statements as
 [@uncutsql/mysql](../mysql/README.md#what-you-can-write-in-a-schema), including `ALTER DATABASE`,
-`DROP DATABASE`, `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` (which keeps every constraint
-name, as MariaDB does), with MariaDB's reserved words and character sets. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
+`DROP DATABASE`, `DROP TABLE`, `DROP VIEW`, `RENAME TABLE` (which keeps every constraint
+name, as MariaDB does) and the column actions of `ALTER TABLE`, with MariaDB's reserved words and character sets. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
 names that only MySQL reserves, such as `database` or `stored`, can be bare.
 
 **Not supported yet** (rejected with a message naming the form):

@@ -6,6 +6,7 @@ import type { grammar, MysqlGrammarOverrides, MysqlTrivia } from "../src/index.t
 import { mysqlGrammar, rejectingMember } from "../src/index.ts";
 import type {
   AlterDatabase,
+  AlterTable,
   CastType,
   CheckAttribute,
   ColumnAttribute,
@@ -67,6 +68,7 @@ assertType<
   Equal<
     Statement,
     | AlterDatabase
+    | AlterTable
     | CreateDatabase
     | CreateIndex
     | CreateTable

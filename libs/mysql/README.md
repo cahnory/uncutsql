@@ -33,6 +33,25 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   follow, and constraint names starting with `<old>_chk_` or `<old>_ibfk_` take the new
   table's name, as MySQL does. A view is checked when it is created; a later drop or rename of
   what it reads leaves it as written, and MySQL then fails any query on it.
+- **`ALTER TABLE name action[, action …]`** with these column actions:
+  - `ADD COLUMN`, `MODIFY COLUMN` and `CHANGE COLUMN old` followed by a column definition, each with
+    an optional `FIRST` or `AFTER column`;
+  - `DROP COLUMN` and `RENAME COLUMN old TO new`;
+  - `ALTER COLUMN column SET DEFAULT` (a literal or an `(expression)`) or `DROP DEFAULT`;
+  - `DEFAULT CHARACTER SET = … [COLLATE = …]`.
+
+  The word `COLUMN` is required. A statement applies whole or not at all, as MySQL applies it:
+  actions name columns as they are before the statement, each column once, and `AFTER` names a
+  column as it is after it. Dropped columns leave their indexes (an index left empty goes) and
+  take the `CHECK`s that read only them. Renames carry into indexes and foreign keys; views keep
+  their queries. Refused: dropping a column that a foreign key uses, and dropping or renaming one
+  that a generated column, a default expression, a functional key part or another `CHECK` reads,
+  unless the statement redefines that column. An index on a dropped or renamed column moves to a
+  column that the same statement adds under that name, as in MySQL. A table that had no default
+  character set gains one only if the statement redefines its string columns that declare none.
+  Renaming the column of an unnamed foreign key whose index MySQL generated is refused: name the
+  constraint or declare the index.
+
 - **`CREATE TABLE`** with `ENGINE = InnoDB`, a table character set and collation, and:
   - column attributes `NOT NULL` / `NULL`, `DEFAULT` (a literal, `CURRENT_TIMESTAMP` or an
     `(expression)`), `ON UPDATE CURRENT_TIMESTAMP`, `AUTO_INCREMENT`, `CHECK`, `UNIQUE`,
@@ -60,8 +79,9 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 `binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`. As in MySQL,
 trailing spaces of `enum` and `set` members are deleted.
 
-**Not supported yet** (rejected with a message naming the form): other `ALTER`, `DROP` and
-`RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
+**Not supported yet** (rejected with a message naming the form): other `ALTER TABLE` actions
+(indexes, keys, constraints, table renames and options), `ADD`, `DROP` and the like without
+`COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
 renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
 `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events.
