@@ -41,7 +41,7 @@ const usesType = (value: unknown, key: string): boolean => {
 };
 
 /** Each object that can use a type, as messages write it, with the part that would name it. */
-function* typeUsers(state: TypeStructure): Generator<readonly [string, unknown]> {
+export function* typeUsers(state: TypeStructure): Generator<readonly [string, unknown]> {
   for (const [key, table] of state.relations) {
     const of = `table ${label(table.identity)}`;
     for (const column of table.columns) {

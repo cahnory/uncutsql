@@ -177,6 +177,18 @@ const dropType = {
   accepted: ["DROP TYPE t", `drop type s."T"`],
   rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
 };
+const dropSchema = {
+  accepted: ["DROP SCHEMA s", `drop schema "S"`],
+  rejected: ["DROP SCHEMA", "DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP TYPE s"],
+};
+const dropExtension = {
+  accepted: ["DROP EXTENSION citext", `drop extension "uuid-ossp"`],
+  rejected: ["DROP EXTENSION", "DROP EXTENSION IF EXISTS e", "DROP EXTENSION a, b", "DROP TYPE e"],
+};
+const alterExtension = {
+  accepted: ["ALTER EXTENSION citext UPDATE TO '1.8'", `alter extension "uuid-ossp" update to v2`],
+  rejected: ["ALTER EXTENSION e UPDATE", "ALTER EXTENSION e SET SCHEMA s", "ALTER TABLE e"],
+};
 const dropSequence = {
   accepted: ["DROP SEQUENCE s RESTRICT", `drop sequence a."S", t restrict`],
   rejected: [
@@ -224,8 +236,12 @@ const dropTable = {
   ],
 };
 const commentOn = {
-  accepted: ["COMMENT ON TABLE s.t IS 'x'", "comment on function f(in a int) is $$x$$"],
-  rejected: ["COMMENT ON TABLE t IS NULL", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+  accepted: [
+    "COMMENT ON TABLE s.t IS 'x'",
+    "COMMENT ON TABLE s.t IS NULL",
+    "comment on function f(in a int) is $$x$$",
+  ],
+  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
 };
 const createEnumType = {
   accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
@@ -237,6 +253,7 @@ const declareExternalType = {
 };
 
 const postgresqlCorpus: RuleCorpus = {
+  alterExtension,
   alterSequence: {
     accepted: [
       "ALTER SEQUENCE s OWNED BY t.c",
@@ -562,8 +579,10 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  dropExtension,
   dropFunction,
   dropIndex,
+  dropSchema,
   dropSequence,
   dropTable,
   dropTrigger,
@@ -650,11 +669,12 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
-      "DROP SCHEMA s",
+      "DROP ROLE s",
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
@@ -681,8 +701,10 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TRIGGER.codec": dropTrigger,

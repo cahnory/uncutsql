@@ -146,6 +146,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - S5-2 done (SCR-05-3): `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and `DROP TRIGGER … ON` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-indexes-views-and-triggers-adr-0036-s5-2)).
   - S5-3 done (SCR-05-4): `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`; H8 confirmed except for function bodies ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-types-and-enums-adr-0036-s5-3)).
   - S5-4 done (SCR-05-5): `DROP SEQUENCE`, every `ALTER SEQUENCE` action of the inventory and `DROP FUNCTION` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-sequences-and-functions-adr-0036-s5-4)).
+  - S5-5 done (SCR-05-6): `DROP SCHEMA`, `ALTER EXTENSION … UPDATE TO`, `DROP EXTENSION` and `COMMENT ON … IS NULL`; a later comment now replaces the earlier one ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-schemas-extensions-and-comments-adr-0036-s5-5)).
 
 **Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
 

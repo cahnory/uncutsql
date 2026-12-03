@@ -9,7 +9,7 @@ import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
-import type { CreateExtension } from "./create-extension.ts";
+import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
@@ -28,8 +28,10 @@ import type {
   DeclareExternalType,
 } from "./declare-external.ts";
 import type {
+  DropExtension,
   DropFunction,
   DropIndex,
+  DropSchema,
   DropSequence,
   DropTrigger,
   DropType,
@@ -61,6 +63,7 @@ class UnsupportedStatementError extends ParseError {
 
 /** A schema statement. */
 export type Statement =
+  | AlterExtensionUpdate
   | AlterSequence
   | AlterTable
   | AlterType
@@ -78,8 +81,10 @@ export type Statement =
   | DeclareExternalFunction
   | DeclareExternalTable
   | DeclareExternalType
+  | DropExtension
   | DropFunction
   | DropIndex
+  | DropSchema
   | DropSequence
   | DropTable
   | DropTrigger
@@ -98,6 +103,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
+  readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
@@ -114,10 +121,14 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
+  readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_SCHEMA`, the key of the statements read after `DROP SCHEMA`. */
+  readonly DROP_SCHEMA: StatementMember<DropSchema>;
   /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
   readonly DROP_SEQUENCE: StatementMember<DropSequence>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
@@ -140,6 +151,7 @@ export interface PostgresqlStatementMembers {
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterType: Codec<AlterType>;
@@ -157,14 +169,21 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
   readonly dropView: Codec<DropView>;
 }): PostgresqlStatementMembers => ({
+  ALTER_EXTENSION: {
+    codec: codecs.alterExtension,
+    modifiers: [],
+    tags: { AlterExtensionUpdate: true },
+  },
   ALTER_SEQUENCE: {
     codec: codecs.alterSequence,
     modifiers: [],
@@ -197,8 +216,10 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
   DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },

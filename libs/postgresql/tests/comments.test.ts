@@ -188,15 +188,11 @@ test("targets that cannot take a comment are reported at the target name", () =>
   }
 });
 
-test("a second comment on an object is a diagnostic", () => {
-  const [diagnostic, ...rest] = diagnosticsOf(
-    "CREATE TABLE t (a int); COMMENT ON COLUMN t.a IS 'x'; COMMENT ON COLUMN public.t.a IS 'x';",
+test("a later comment on an object replaces the earlier one", () => {
+  const model = modelOf(
+    "CREATE TABLE t (a int); COMMENT ON COLUMN t.a IS 'x'; COMMENT ON COLUMN public.t.a IS 'y';",
   );
-  assert.deepEqual(rest, []);
-  assert.deepEqual(
-    [diagnostic!.code, diagnostic!.table.name, diagnostic!.column],
-    ["DuplicateComment", "t", "a"],
-  );
+  assert.equal(model.tables[0]!.columns[0]!.comment, "y");
 });
 
 test("a comment before its object says that it is declared later", () => {
@@ -362,9 +358,9 @@ test("canonical output never writes a default comment", () => {
   assert.equal(written(withDefaults), written(plain));
 });
 
-test("a default comment still counts as the comment of its object", () => {
-  const [diagnostic] = diagnosticsOf(
+test("a comment replaces a default comment", () => {
+  const model = modelOf(
     "COMMENT ON SCHEMA public IS 'standard public schema'; COMMENT ON SCHEMA public IS 'x';",
   );
-  assert.equal(diagnostic!.code, "DuplicateComment");
+  assert.equal(model.namespaces![0]!.comment, "x");
 });

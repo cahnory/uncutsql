@@ -59,7 +59,15 @@ To apply those migrations, also install
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
   before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
   rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`, `CASCADE` and `RESTRICT` on
-  these statements, and other statements such as `DROP SCHEMA`, are not supported yet.
+  these statements, and other statements such as `DROP ROLE`, are not supported yet.
+- **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
+  **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
+  changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
+  The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
+  constraint, index, view, trigger or function, external ones included, uses a type, function,
+  access method or operator class of the extension; uses of its operators and inside function
+  bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
+  actions are not supported yet.
 - **`DROP INDEX [CONCURRENTLY] index`**, **`DROP [MATERIALIZED] VIEW view`** and
   **`DROP TRIGGER name ON table`**, one object per statement. They apply where they are written and
   fail at that statement when the object is not declared or is of another kind. A dropped view
@@ -394,7 +402,7 @@ CREATE TABLE tokens (
 
 ### Comments
 
-`COMMENT ON … IS 'text'` documents these objects:
+`COMMENT ON … IS 'text'` documents these objects, and `IS NULL` removes the comment:
 
 ```sql
 COMMENT ON SCHEMA app IS 'Application data';
@@ -413,11 +421,11 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
 - The text is a `'…'`, `E'…'` or dollar-quoted string, compared exactly. Formatting and canonical
   output write a standard string; a carriage return in it does not survive a line-ending
   conversion of the file.
-- Each object takes one comment. External objects, objects in schemas the files do not create and
-  objects an extension provides take none.
+- A later comment on an object replaces the earlier one. External objects, objects in schemas the
+  files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS NULL` and `IS ''` (remove the statement instead), `FUNCTION` without
+- Not supported yet: `IS ''` (write `IS NULL`), `FUNCTION` without
   parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
   `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
   `U&'…'` are rejected.

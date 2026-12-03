@@ -577,7 +577,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 ## Comments
 
-`codecs/comment.ts` reads `COMMENT ON target IS string`
+`codecs/comment.ts` reads `COMMENT ON target IS string | NULL`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
 `CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments, and
 migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
@@ -591,8 +591,9 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
   decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
   are rejected by the lexer.
-- Rejected by name ("… is not supported yet", at the offending token): `IS NULL` and `IS ''`
-  ("a schema file declares the end state; remove the COMMENT ON statement instead"), `FUNCTION`
+- `IS NULL` gives a `CommentOn` without `text`.
+- Rejected by name ("… is not supported yet", at the offending token): `IS ''` ("write IS NULL to
+  remove a comment"), `FUNCTION`
   without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
   `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
   `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
@@ -611,17 +612,17 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
   `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
   `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
-  "… is declared later" when a later statement declares the object; `DuplicateComment`;
+  "… is declared later" when a later statement declares the object;
   `ExternalObjectComment` (external object or unmanaged schema); `ExtensionObjectComment` (catalog
   type or function of a declared extension); `InvalidCommentTarget` (kind mismatch, `NOT NULL`
   constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
   primary key or unique index, identity sequence, built-in type).
+- Statements apply in order: a later text replaces the earlier one, and `IS NULL` removes it.
 - `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
 - Default comments: `standard public schema` on `public`, and the catalog `comment` on an
-  extension. `COMMENT ON` with that text folds to no comment (it still counts for
-  `DuplicateComment`), and `fromDatabaseSchema` drops it from a model that holds it
+  extension. `COMMENT ON` with that text folds to no comment, and `fromDatabaseSchema` drops it from a model that holds it
   (`withoutDefaultComments`).
 - `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
 - Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
@@ -1464,6 +1465,32 @@ union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"
 **Changed messages and codes:** `ALTER SEQUENCE` failures start with the statement; a missing owner
 table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
 are no longer rejected.
+
+## Static replay: schemas, extensions and comments (ADR 0036, S5-5)
+
+`codecs/drop-objects.ts` reads `DROP SCHEMA` and `DROP EXTENSION`, `codecs/create-extension.ts`
+`ALTER EXTENSION … UPDATE TO`; `model/namespace-changes.ts` and `model/extension-changes.ts` apply
+them.
+
+- `DROP SCHEMA`: externals declared so far count as contents, so a drop cannot turn an external of a
+  managed schema (`ExternalInManagedNamespace`) into a valid one. A schema that only externals name
+  is `UndeclaredNamespace`. `public` is `IncompatibleChange`: the model always holds it.
+- An `ALTER` or `DROP EXTENSION` of an external extension is `UndeclaredExtension`, as `DROP TYPE`
+  of an external type is `UndeclaredType`.
+- `DROP EXTENSION` dependents: requiring extensions, types (columns, casts, signatures), calls that
+  resolve to a catalog function and no declared one, index access methods, written operator classes
+  and default classes that only the extension provides. The catalog lists no operators and function
+  bodies are not read, so those uses are not seen.
+- `COMMENT ON` has the one precondition of ADR 0036, an existing target, because migrations write a
+  changed comment over the old one.
+
+**Breaking changes:** `CommentOn.text` is optional; `Statement` gains `AlterExtensionUpdate`,
+`DropExtension` and `DropSchema`, and `PostgresqlStatementMembers` gains `ALTER_EXTENSION`,
+`DROP_EXTENSION` and `DROP_SCHEMA`. The `DuplicateComment` code is gone: a second comment
+replaces the first.
+
+**Changed messages:** `COMMENT ON … IS NULL` is no longer rejected; the rejection of `IS ''` ends
+"write IS NULL to remove a comment".
 
 ## Roadmap
 

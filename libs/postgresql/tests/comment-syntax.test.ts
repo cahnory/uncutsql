@@ -127,9 +127,8 @@ test("the statement stays where it is", () => {
 
 test("named rejections are located at the offending token", () => {
   const removal = (form: string) =>
-    `${form} is not supported yet: a schema file declares the end state; remove the COMMENT ON statement instead`;
+    `${form} is not supported yet: write IS NULL to remove a comment`;
   const cases: [string, string, string][] = [
-    ["COMMENT ON TABLE t IS ", "NULL", removal("IS NULL")],
     ["COMMENT ON TABLE t IS ", "''", removal("IS ''")],
     ["COMMENT ON TABLE t IS ", "E''", removal("IS ''")],
     ["COMMENT ON TABLE t IS ", "$$$$", removal("IS ''")],

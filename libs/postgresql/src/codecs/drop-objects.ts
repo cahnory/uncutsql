@@ -1,11 +1,12 @@
 // The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Indexes,
-// views, triggers and types are dropped one at a time, without a drop behavior; sequences and
+// views, triggers, types, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
 // functions in lists that end with `RESTRICT`. `IF EXISTS` and `CASCADE` are committed errors.
 import { Effect } from "effect";
 
 import { located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
 import { functionType } from "./create-function.ts";
 import type { FunctionType } from "./create-function.ts";
 import {
@@ -81,10 +82,25 @@ export interface DropFunction {
   readonly functions: readonly DroppedFunction[];
 }
 
+/** `DROP SCHEMA name`. */
+export interface DropSchema {
+  readonly _tag: "DropSchema";
+  readonly name: string;
+}
+
+/** `DROP EXTENSION name`. */
+export interface DropExtension {
+  readonly _tag: "DropExtension";
+  readonly name: string;
+  /** The name was written in quotes that it does not need. */
+  readonly quoted?: true;
+}
+
 const words = {
   cascade: keyword("CASCADE"),
   concurrently: keyword("CONCURRENTLY"),
   drop: keyword("DROP"),
+  extension: keyword("EXTENSION"),
   function: keyword("FUNCTION"),
   ifExists: phrase("IF EXISTS"),
   in: keyword("IN"),
@@ -94,6 +110,7 @@ const words = {
   on: keyword("ON"),
   out: keyword("OUT"),
   restrict: keyword("RESTRICT"),
+  schema: keyword("SCHEMA"),
   sequence: keyword("SEQUENCE"),
   trigger: keyword("TRIGGER"),
   type: keyword("TYPE"),
@@ -385,3 +402,51 @@ export const dropFunctionRule = (
     }),
   );
 };
+
+/** Builds `DROP SCHEMA`. */
+export const dropSchemaRule = (names: PostgresNames): Codec<DropSchema> =>
+  located(
+    "DropSchema",
+    make<DropSchema>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.schema)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP SCHEMA"));
+          }
+          yield* rejectIfExists(state, "DROP SCHEMA");
+          const name = yield* need(state, names.columnId);
+          yield* rejectTail(state, "DROP SCHEMA");
+          return finish(state, { _tag: "DropSchema" as const, name });
+        }),
+      encode: (value) =>
+        Effect.map(names.columnId.encode(value.name), (name) => `DROP SCHEMA ${name}`),
+    }),
+  );
+
+/** Builds `DROP EXTENSION`. */
+export const dropExtensionRule = (names: PostgresNames): Codec<DropExtension> =>
+  located(
+    "DropExtension",
+    make<DropExtension>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.extension)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP EXTENSION"));
+          }
+          yield* rejectIfExists(state, "DROP EXTENSION");
+          const name = yield* readExtensionName(names, state);
+          yield* rejectTail(state, "DROP EXTENSION");
+          return finish(state, { _tag: "DropExtension" as const, ...name });
+        }),
+      encode: (value) =>
+        Effect.map(encodeExtensionName(names, value), (name) => `DROP EXTENSION ${name}`),
+    }),
+  );

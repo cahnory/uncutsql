@@ -36,6 +36,7 @@ import type {
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
+import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
@@ -56,8 +57,10 @@ import type {
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import type {
+  DropExtension,
   DropFunction,
   DropIndex,
+  DropSchema,
   DropSequence,
   DropTrigger,
   DropType,
@@ -128,6 +131,7 @@ import {
   shadowedTypeName,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
+import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
   extensionModel,
   extensionPositions,
@@ -135,6 +139,7 @@ import {
   extensionStatements,
   orderExtensions,
   requirementProblems,
+  writtenName,
 } from "./model/extensions/declarations.ts";
 import { indexExtensionProblems } from "./model/extensions/indexes.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
@@ -158,6 +163,7 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { indexModel, methodViolations } from "./model/indexes.ts";
+import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
   alteredSequenceModel,
@@ -444,9 +450,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         relationIdentity(statement.schema, statement.table).schema,
         statement.name,
       );
+    case "AlterExtensionUpdate":
     case "CreateExtension":
     case "CreateSchema":
     case "DeclareExternalExtension":
+    case "DropExtension":
+    case "DropSchema":
       return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
@@ -539,7 +548,7 @@ export const toDatabaseSchema = (
     const externalFunctions: DatabaseFunction[] = [];
     // Extension types and functions resolve against the extensions declared before their statement
     // (ADR 0026 Decision 3).
-    const declaredExtensions = extensionPositions(statements);
+    const declaredExtensions = new Map(extensionPositions(statements));
     const extensionScope: ExtensionScope = {
       declared: (name) => declaredExtensions.has(name),
       earlier: (name) =>
@@ -898,6 +907,40 @@ export const toDatabaseSchema = (
             ? `Schema ${statement.name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
             : `Schema ${statement.name} is created twice`,
         );
+      }
+    };
+    const dropSchema = (statement: DropSchema) => {
+      const { name } = statement;
+      const refusal = dropNamespace(
+        { ...structure, extensions, externalEnums, externalExtensions, namespaces },
+        name,
+      );
+      if (refusal !== undefined) {
+        refused({ name }, `DROP SCHEMA ${name}`, refusal);
+      }
+    };
+    /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
+    const changeExtension = (statement: AlterExtensionUpdate | DropExtension, position: number) => {
+      const { name } = statement;
+      const state = { ...structure, extensions, externalExtensions };
+      const verb = `${statement._tag === "DropExtension" ? "DROP" : "ALTER"} EXTENSION ${writtenName(name)}`;
+      const refusal =
+        statement._tag === "DropExtension"
+          ? dropExtension(state, name)
+          : updateExtension(state, name, statement.version.value);
+      if (refusal !== undefined) {
+        refused({ name }, verb, refusal);
+        return;
+      }
+      const createdLater = statements
+        .slice(position + 1)
+        .some(
+          (item) =>
+            (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
+            item.name === name,
+        );
+      if (statement._tag === "DropExtension" && !createdLater) {
+        declaredExtensions.delete(name);
       }
     };
     const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
@@ -1785,13 +1828,8 @@ export const toDatabaseSchema = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
-      } else if (comments.has(resolution.slot)) {
-        report(
-          identity,
-          "DuplicateComment",
-          `COMMENT ON ${statement.target.kind} ${resolution.label}: the object already has a comment; a schema file declares each comment once`,
-          column,
-        );
+      } else if (statement.text === undefined) {
+        comments.delete(resolution.slot);
       } else {
         comments.set(resolution.slot, statement.text);
       }
@@ -1862,6 +1900,13 @@ export const toDatabaseSchema = (
           break;
         case "DropSequence":
           dropSequence(statement);
+          break;
+        case "DropSchema":
+          dropSchema(statement);
+          break;
+        case "AlterExtensionUpdate":
+        case "DropExtension":
+          changeExtension(statement, position);
           break;
         case "AlterTypeAddValue":
           alterType(statement);

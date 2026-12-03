@@ -7,8 +7,8 @@ import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
-import { createExtensionRule } from "./codecs/create-extension.ts";
-import type { CreateExtension } from "./codecs/create-extension.ts";
+import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
+import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -53,16 +53,20 @@ import type {
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import {
+  dropExtensionRule,
   dropFunctionRule,
   dropIndexRule,
+  dropSchemaRule,
   dropSequenceRule,
   dropTriggerRule,
   dropTypeRule,
   dropViewRule,
 } from "./codecs/drop-objects.ts";
 import type {
+  DropExtension,
   DropFunction,
   DropIndex,
+  DropSchema,
   DropSequence,
   DropTrigger,
   DropType,
@@ -90,11 +94,12 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
+  /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
+  readonly alterExtension: Codec<AlterExtensionUpdate>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
-  /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
   readonly alterType: Codec<AlterType>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
@@ -143,10 +148,14 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DROP EXTENSION name`. */
+  readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  /** `DROP SCHEMA`. */
+  readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
   /** `DROP TABLE [schema.]name [, …]`. */
@@ -250,6 +259,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
   const dropType = dropTypeRule(names);
+  const dropSchema = dropSchemaRule(names);
+  const dropExtension = dropExtensionRule(names);
+  const alterExtension = alterExtensionRule(names);
   const dropSequence = dropSequenceRule(names);
   const dropFunction = dropFunctionRule(names, type);
   const dropView = dropViewRule(names);
@@ -274,6 +286,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
+      alterExtension,
       alterSequence,
       alterTable,
       alterType,
@@ -291,8 +304,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      dropExtension,
       dropFunction,
       dropIndex,
+      dropSchema,
       dropSequence,
       dropTable,
       dropTrigger,
@@ -302,6 +317,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterExtension,
     alterSequence,
     alterTable,
     alterType,
@@ -323,8 +339,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    dropExtension,
     dropFunction,
     dropIndex,
+    dropSchema,
     dropSequence,
     dropTable,
     dropTrigger,
@@ -385,6 +403,15 @@ export const dropSequence: Codec<DropSequence> = grammar.dropSequence;
 
 /** `DROP FUNCTION` of the default grammar. */
 export const dropFunction: Codec<DropFunction> = grammar.dropFunction;
+
+/** `DROP SCHEMA` of the default grammar. */
+export const dropSchema: Codec<DropSchema> = grammar.dropSchema;
+
+/** `DROP EXTENSION` of the default grammar. */
+export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
+
+/** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
+export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
 
 /** `DROP TYPE` of the default grammar. */
 export const dropType: Codec<DropType> = grammar.dropType;

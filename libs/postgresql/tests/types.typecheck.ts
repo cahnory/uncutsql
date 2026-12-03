@@ -18,6 +18,7 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterExtensionUpdate,
   AlterSequence,
   AlterTable,
   AlterTypeAddValue,
@@ -40,8 +41,10 @@ import type {
   DeclareExternalFunction,
   DeclareExternalTable,
   DeclareExternalType,
+  DropExtension,
   DropFunction,
   DropIndex,
+  DropSchema,
   DropSequence,
   DropTable,
   DropTrigger,
@@ -114,8 +117,11 @@ assertType<
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
+    | AlterExtensionUpdate
+    | DropExtension
     | DropFunction
     | DropIndex
+    | DropSchema
     | DropSequence
     | DropTable
     | DropTrigger

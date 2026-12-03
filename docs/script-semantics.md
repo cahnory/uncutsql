@@ -149,7 +149,9 @@ Added by S5-3: `DROP TYPE t` (`codecs/drop-objects.ts`) and `ALTER TYPE … RENA
 
 Added by S5-4: `DROP SEQUENCE a[, b …] RESTRICT` and `DROP FUNCTION f(<types>)[, …] RESTRICT` (`codecs/drop-objects.ts`), and `ALTER SEQUENCE … RENAME TO`, `OWNED BY NONE` and `[AS <type>] <options>` (`codecs/alter-sequence.ts`).
 
-Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`, `DROP SCHEMA`, `DROP EXTENSION`, `ALTER EXTENSION … UPDATE`, `COMMENT ON … IS NULL`.
+Added by S5-5: `DROP SCHEMA s` and `DROP EXTENSION e` (`codecs/drop-objects.ts`), `ALTER EXTENSION e UPDATE TO v` (`codecs/create-extension.ts`) and `COMMENT ON <target> IS NULL` (`codecs/comment.ts`).
+
+Emitted but not accepted: `BEGIN`, `COMMIT`, `LOCK TABLE`, the temporary drop-guard table and its `INSERT`.
 
 ## MySQL
 

@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterExtension,
   alterSequence,
   alterTable,
   alterType,
@@ -18,7 +19,9 @@ export {
   declareExternalFunction,
   declareExternalTable,
   declareExternalType,
+  dropExtension,
   dropFunction,
+  dropSchema,
   dropSequence,
   dropType,
   expression,
@@ -133,16 +136,22 @@ export type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type {
+  DropExtension,
   DropFunction,
   DropIndex,
   DroppedFunction,
+  DropSchema,
   DropSequence,
   DropTrigger,
   DropType,
   DropView,
 } from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
-export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
+export type {
+  AlterExtensionUpdate,
+  CreateExtension,
+  ExtensionVersion,
+} from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type {
   AlterType,

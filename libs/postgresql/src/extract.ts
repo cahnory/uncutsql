@@ -526,8 +526,11 @@ const assignment = (
   return (statement) => {
     switch (statement._tag) {
       case "CreateSchema":
+      case "DropSchema":
         return category("0-schemas");
       case "CreateExtension":
+      case "AlterExtensionUpdate":
+      case "DropExtension":
         return category("1-extensions");
       case "CreateEnumType":
       case "AlterTypeAddValue":
