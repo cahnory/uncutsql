@@ -1736,3 +1736,25 @@ Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql-ad
 The configuration is strict JSON, so the note that the `json` mapping assumes a driver returning JSON as text is in the demo README. No defect was found and no dependency was added.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-14-3 — Closure
+
+The [CLI guide](../libs/cli/README.md#start-from-an-existing-database) applies the [ADR 0034](adr/0034-postgresql-end-to-end-adoption.md) audit and adds a [PostgreSQL walkthrough](../libs/cli/README.md#walkthrough-adopt-a-postgresql-application) with `managedSchemas`, an external `auth.users` and code generation. As for earlier README-only CLI changes, no changeset is added.
+
+The demo test of [PGA-14-2](#pga-14-2--end-to-end-adoption-demo) passes (PostgreSQL 18.7). The corpus report, regenerated with `pnpm corpus:postgresql --native`, is unchanged and passes `--check`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-14 — End-to-end adoption (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: `pnpm check`, which CI runs, includes the native test that runs the CLI sequence and compact on Hoppscotch ([PGA-14-2](#pga-14-2--end-to-end-adoption-demo)); the [CLI guide](../libs/cli/README.md#walkthrough-adopt-a-postgresql-application) documents the workflow ([PGA-14-3](#pga-14-3--closure)).
+
+Open items:
+
+- H1: byte-identical outputs are confirmed on macOS only; other platforms are checked where CI runs the test. The committed outputs assume PostgreSQL 18.7 and `pg_trgm` 1.6: no milestone.
+- F1: neither generator accepts a structured JSON type, so the demo and the guide map `json` to `string`: no milestone.
+- Row-level security, policies and rules are extract omissions: PGA-15 decides.
+
+Slice records: [PGA-14-1](#pga-14-1--end-to-end-adoption-adr), [PGA-14-2](#pga-14-2--end-to-end-adoption-demo), [PGA-14-3](#pga-14-3--closure).

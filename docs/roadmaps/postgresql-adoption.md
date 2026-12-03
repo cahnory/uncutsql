@@ -21,23 +21,23 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 
 ## Milestones
 
-| ID     | Owner                          | Depends on     | Deliverable                                                     | Relative effort | Status         |
-| ------ | ------------------------------ | -------------- | --------------------------------------------------------------- | --------------- | -------------- |
-| PGA-01 | Workspace / PostgreSQL         | —              | Real-schema corpus, coverage harness and ranked gap report      | Medium          | ✅ Done        |
-| PGA-02 | Core / CLI / PostgreSQL        | PGA-01         | Managed scope and external objects                              | Medium–high     | ✅ Done        |
-| PGA-03 | PostgreSQL / core              | PGA-01         | Sequences and `serial` types                                    | Medium          | ✅ Done        |
-| PGA-04 | PostgreSQL / core / TypeScript | PGA-01         | Enums, with allowed values in the semantic contract             | High            | ✅ Done        |
-| PGA-05 | PostgreSQL / driver            | PGA-02         | Extensions and extension-provided types                         | Medium–high     | ✅ Done        |
-| PGA-06 | PostgreSQL / core              | PGA-01         | Functions                                                       | High            | ✅ Done        |
-| PGA-07 | PostgreSQL / core              | PGA-06         | Triggers                                                        | Medium          | ✅ Done        |
-| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | ✅ Done        |
-| PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | ✅ Done        |
-| PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | ✅ Done        |
-| PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | ✅ Done        |
-| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | ✅ Done        |
-| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | ✅ Done        |
-| PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | 🟡 In progress |
-| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending        |
+| ID     | Owner                          | Depends on     | Deliverable                                                     | Relative effort | Status  |
+| ------ | ------------------------------ | -------------- | --------------------------------------------------------------- | --------------- | ------- |
+| PGA-01 | Workspace / PostgreSQL         | —              | Real-schema corpus, coverage harness and ranked gap report      | Medium          | ✅ Done |
+| PGA-02 | Core / CLI / PostgreSQL        | PGA-01         | Managed scope and external objects                              | Medium–high     | ✅ Done |
+| PGA-03 | PostgreSQL / core              | PGA-01         | Sequences and `serial` types                                    | Medium          | ✅ Done |
+| PGA-04 | PostgreSQL / core / TypeScript | PGA-01         | Enums, with allowed values in the semantic contract             | High            | ✅ Done |
+| PGA-05 | PostgreSQL / driver            | PGA-02         | Extensions and extension-provided types                         | Medium–high     | ✅ Done |
+| PGA-06 | PostgreSQL / core              | PGA-01         | Functions                                                       | High            | ✅ Done |
+| PGA-07 | PostgreSQL / core              | PGA-06         | Triggers                                                        | Medium          | ✅ Done |
+| PGA-08 | PostgreSQL                     | PGA-01         | Expression, index and view coverage                             | High            | ✅ Done |
+| PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | ✅ Done |
+| PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | ✅ Done |
+| PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | ✅ Done |
+| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | ✅ Done |
+| PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | ✅ Done |
+| PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | ✅ Done |
+| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending |
 
 ```mermaid
 flowchart TD
@@ -59,8 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12,P13 done
-    class P14 active
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12,P13,P14 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -293,10 +292,13 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the baseline builds the same dat
 
 ### PGA-14 — End-to-end adoption of an existing database
 
+Closed: corpus acceptance stays 1 of 15 (6.7%); the CLI adopts and then changes Hoppscotch's database, with a Supabase-style external schema ([milestone record](../postgresql-adoption.md#pga-14--end-to-end-adoption-milestone)).
+
 - [x] Choose an open-source application from the corpus with a realistic database. Run extract, adopt, a schema change, generate, apply and codegen on it.
   - PGA-14-1: [ADR 0034](../adr/0034-postgresql-end-to-end-adoption.md) chooses Hoppscotch, whose whole CLI sequence passes on native PostgreSQL, and plans the demo (PGA-14-2) and the CLI guide (PGA-14-3) ([record](../postgresql-adoption.md#pga-14-1--end-to-end-adoption-adr)).
   - PGA-14-2: the demo runs the whole sequence, then compact, on Hoppscotch through the CLI on native PostgreSQL ([record](../postgresql-adoption.md#pga-14-2--end-to-end-adoption-demo)).
-- [ ] Add it to the demo and document the workflow in the CLI guide, including Supabase-style external schemas.
+- [x] Add it to the demo and document the workflow in the CLI guide, including Supabase-style external schemas.
+  - PGA-14-3: the demo (PGA-14-2) and a CLI guide walkthrough cover the workflow ([record](../postgresql-adoption.md#pga-14-3--closure)).
 
 **Acceptance:** the demo runs in CI against native PostgreSQL. The documentation covers each command without a SQLite-only note.
 
