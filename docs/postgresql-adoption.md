@@ -1758,3 +1758,29 @@ Open items:
 - Row-level security, policies and rules are extract omissions: PGA-15 decides.
 
 Slice records: [PGA-14-1](#pga-14-1--end-to-end-adoption-adr), [PGA-14-2](#pga-14-2--end-to-end-adoption-demo), [PGA-14-3](#pga-14-3--closure).
+
+## PGA-15-1 — Next coverage wave ADR
+
+The corpus report, regenerated with `pnpm corpus:postgresql --native` (PostgreSQL 18.7), is unchanged and passes `--check`. [ADR 0035](adr/0035-postgresql-next-coverage-wave.md) ranks its blocking forms; no native probe was run, and six hypotheses (H1–H6) are left to the milestones.
+
+- Migration-history statements (`ADD COLUMN`, `DROP …`, `DO`, row statements, …) stay out of schema files. Model diagnostics are traced to their root forms.
+- No form choice can raise the unchanged rate: every rejected `ddl` entry has migration statements, `DO`, `INSERT` or storage parameters, and every `pg_dump` entry has `SET`. Later milestones also record the extract columns.
+- Proposed wave, in order: built-in types `tsvector`, `regconfig`, `inet` and `bit` (3 schemas); table row types (3); partitioned tables (2); row-level security and policies (1); `OPERATOR(schema.op)` (1). No roadmap milestone is added.
+- Row-level security and policies become managed objects in that wave. Rules stay unmanaged and refused. Roles and ownership stay out of scope; grants are deferred.
+- Domains, range types, `EXCLUDE`, event triggers, aggregates, `CREATE OPERATOR`, `UNLOGGED`, polymorphic pseudo-types, `FILTER`, materialized-view indexes, `supabase_vault` and publications keep their rejections, with no milestone.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-15 — Next coverage wave (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%). Extract: ddl 6 round-trip and 3 with complete omissions; pg_dump 0 and 3.
+
+Acceptance: [ADR 0035](adr/0035-postgresql-next-coverage-wave.md) records the next forms, ranked from the regenerated [corpus report](postgresql-corpus-report.md) ([PGA-15-1](#pga-15-1--next-coverage-wave-adr)).
+
+Open items:
+
+- The five proposed milestones of ADR 0035 Decision 2 are not in the roadmap yet: a maintainer adds them.
+- Deferred forms (ADR 0035 Decision 5): domains and composite types, range types and `EXCLUDE`, event triggers, aggregates, `CREATE OPERATOR`, `UNLOGGED`, `anyarray` and `anyelement`, `FILTER`, materialized-view indexes, `supabase_vault`, publications, rules, grants, physical attributes and `::bpchar` without a length: no milestone.
+- Environment forms (`SET`, `set_config`, `OWNER TO`, grants) keep every `pg_dump` entry rejected unchanged: no milestone.
+
+Slice records: [PGA-15-1](#pga-15-1--next-coverage-wave-adr).

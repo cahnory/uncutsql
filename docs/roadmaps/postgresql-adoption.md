@@ -37,7 +37,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 | PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | ✅ Done |
 | PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | ✅ Done |
 | PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | ✅ Done |
-| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending |
+| PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -59,7 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12,P13,P14 done
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12,P13,P14,P15 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -304,7 +304,10 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); the CLI adopts and then changes 
 
 ### PGA-15 — Next coverage wave
 
-- [ ] Re-run the corpus report and choose the next forms. Likely candidates: domains and composite types, row-level security (`ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`), partitioned tables, `EXCLUDE` constraints, generated columns that use functions, and grants if the managed scope is extended to them.
+Closed: corpus acceptance stays 1 of 15 (6.7%); ADR 0035 chooses the next forms from the re-run report ([milestone record](../postgresql-adoption.md#pga-15--next-coverage-wave-milestone)).
+
+- [x] Re-run the corpus report and choose the next forms. Likely candidates: domains and composite types, row-level security (`ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`), partitioned tables, `EXCLUDE` constraints, generated columns that use functions, and grants if the managed scope is extended to them.
+  - PGA-15-1: [ADR 0035](../adr/0035-postgresql-next-coverage-wave.md) proposes built-in types, table row types, partitioned tables, row-level security with policies, and extension operators, and defers the rest ([record](../postgresql-adoption.md#pga-15-1--next-coverage-wave-adr)).
 
 **Acceptance:** an ADR records the choice, backed by the report.
 
@@ -319,7 +322,7 @@ After PGA-01, PGA-02, PGA-03, PGA-04, PGA-06, PGA-08 and PGA-09 can proceed inde
 - npm publication and release management.
 - `extract`, `adopt` and `compact` for MySQL. They follow this roadmap and reuse its contracts.
 - Analyzing or type-checking function and trigger bodies.
-- Roles, grants and ownership management, until PGA-15.
+- Roles, grants and ownership management ([ADR 0035](../adr/0035-postgresql-next-coverage-wave.md) Decision 4).
 - Data migrations and backfills beyond what an `ALTER` statement performs.
 - Importing from other migration tools' history tables.
 
@@ -343,6 +346,7 @@ This roadmap comes from a review of the repository after DIA-10, the [PostgreSQL
 - [ADR 0032 — PostgreSQL adopt: replay environment, prefix replay, comparison, object-level differences, history initialization and slices](../adr/0032-postgresql-adopt.md)
 - [ADR 0033 — PostgreSQL compact: replay reuse, baseline rendering, data, restore check, history and slices](../adr/0033-postgresql-compact.md)
 - [ADR 0034 — PostgreSQL end-to-end adoption demo: application, database setup, external schema, schema change, codegen, layout, CLI guide audit and slices](../adr/0034-postgresql-end-to-end-adoption.md)
+- [ADR 0035 — PostgreSQL next coverage wave from the re-run corpus report](../adr/0035-postgresql-next-coverage-wave.md)
 - [Multi-dialect roadmap](dialects.md)
 - [PostgreSQL ALTER TYPE](https://www.postgresql.org/docs/current/sql-altertype.html)
 - [PostgreSQL CREATE INDEX (concurrent builds)](https://www.postgresql.org/docs/current/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)
