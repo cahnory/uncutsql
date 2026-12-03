@@ -198,7 +198,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
 - [x] VS Code: say "has errors" for suspended checks and refused rename, since they also cover failed preconditions (wording only). Done.
 
-Done, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6).
+Limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6).
 
 **Acceptance:** `pnpm check` and `pnpm --filter uncutsql-vscode check:editor` pass. A schema file that adds a column with `ALTER TABLE` offers that column at the completion sites of [ADR 0025](../adr/0025-language-service-completion.md), as the ADR decides.
 
