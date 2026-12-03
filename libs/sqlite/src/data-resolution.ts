@@ -1,0 +1,476 @@
+import type { CreateView } from "./codecs/create-view.ts";
+// Name resolution of data statements (ADR 0036 Decision 3): every relation and column they name
+// must resolve in the structure at the statement. Rows, values and types are not checked. The
+// walks read shapes, so the expression forms of a derived grammar are covered.
+import type { DataStatement } from "./codecs/data-statements.ts";
+import type { Expression } from "./codecs/expression/types.ts";
+import type {
+  FromClause,
+  Query,
+  QueryCore,
+  ResultColumn,
+  TableSource,
+} from "./codecs/query/types.ts";
+import { foldIdentifier } from "./schema-identity.ts";
+
+/** A table, view or system relation, as a statement reads it. Names are folded. */
+export type Relation =
+  | {
+      readonly columns: readonly string[];
+      readonly kind: "table";
+      readonly rowid: boolean;
+      readonly schema?: string;
+    }
+  | { readonly kind: "view"; readonly schema: string; readonly view: CreateView };
+
+/** The structure at the statement. Names are folded. */
+export interface Catalog {
+  readonly hasIndex: (name: string, schema: string) => boolean;
+  /** The table, view or system relation that `name` denotes; unqualified, as SQLite searches. */
+  readonly relation: (name: string, schema: string | undefined) => Relation | undefined;
+}
+
+/** A name that did not resolve. */
+export interface ResolutionFailure {
+  readonly code: "UndeclaredColumn" | "UndeclaredIndex" | "UndeclaredTable";
+  readonly column?: string;
+  readonly message: string;
+  /** Absent for a column. */
+  readonly relation?: { readonly name: string; readonly schema?: string };
+}
+
+export interface Resolution {
+  readonly failures: readonly ResolutionFailure[];
+  /** Every declared or missing relation that the statement names, view bodies included. */
+  readonly relations: readonly { readonly name: string; readonly schema?: string }[];
+}
+
+/** The folded names of a relation's columns in order; `undefined` when they are not known. */
+type Columns = readonly string[] | undefined;
+
+interface Source {
+  readonly columns: Columns;
+  /** The name that qualifies its columns: the alias, otherwise the table's. */
+  readonly name?: string;
+  readonly rowid: boolean;
+  /** Absent for an aliased source, which only its alias qualifies. */
+  readonly schema?: string;
+}
+
+interface Scope {
+  readonly aliases: ReadonlySet<string>;
+  readonly parent: Scope | undefined;
+  readonly sources: readonly Source[];
+}
+
+interface Environment {
+  readonly ctes: ReadonlyMap<string, () => Columns>;
+  /** The schema that unqualified names resolve in: that of the enclosing non-temp view. */
+  readonly home: string | undefined;
+  /** Starts the messages. */
+  readonly verb: string;
+  /** The views being resolved. */
+  readonly views: ReadonlySet<CreateView>;
+}
+
+type Node = Readonly<Record<string, unknown>>;
+
+const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
+
+const rowidNames: ReadonlySet<string> = new Set(["rowid", "_rowid_", "oid"]);
+
+const written = (schema: string | undefined, name: string) =>
+  schema === undefined ? name : `${schema}.${name}`;
+
+const has = (source: Source, column: string) =>
+  source.columns === undefined ||
+  source.columns.includes(column) ||
+  (source.rowid && rowidNames.has(column));
+
+const concat = (lists: readonly Columns[]): Columns =>
+  lists.some((list) => list === undefined) ? undefined : lists.flatMap((list) => list!);
+
+/** The name that SQLite gives a result column that has an expression. */
+const columnName = (column: Extract<ResultColumn, { _tag: "ExpressionColumn" }>): string => {
+  if (column.alias !== undefined) {
+    return foldIdentifier(column.alias);
+  }
+  if (column.implicitBooleanSource !== undefined) {
+    return foldIdentifier(column.implicitBooleanSource);
+  }
+  let expression: unknown = column.expression;
+  while (isNode(expression)) {
+    if (expression["_tag"] === "ColumnReference") {
+      return foldIdentifier((expression["parts"] as readonly string[]).at(-1)!);
+    }
+    expression =
+      expression["_tag"] === "CollateExpression"
+        ? expression["operand"]
+        : expression["_tag"] === "FunctionCall"
+          ? (expression["arguments"] as readonly unknown[])[0]
+          : undefined;
+  }
+  return "";
+};
+
+const resolver = (catalog: Catalog) => {
+  const failures: ResolutionFailure[] = [];
+  const relations: { name: string; schema?: string }[] = [];
+
+  const fail = (failure: ResolutionFailure) => {
+    if (!failures.some((item) => item.message === failure.message)) {
+      failures.push(failure);
+    }
+  };
+
+  const noColumn = (env: Environment, parts: readonly string[]) =>
+    fail({
+      code: "UndeclaredColumn",
+      column: foldIdentifier(parts.at(-1)!),
+      message: `${env.verb}: column ${parts.join(".")} is not declared`,
+    });
+
+  const column = (parts: readonly string[], scope: Scope | undefined, env: Environment) => {
+    const folded = parts.map(foldIdentifier);
+    const name = folded.at(-1)!;
+    const table = folded.at(-2);
+    const schema = folded.length === 3 ? folded[0] : undefined;
+    for (let current = scope; current !== undefined; current = current.parent) {
+      if (table === undefined) {
+        if (current.sources.some((source) => has(source, name)) || current.aliases.has(name)) {
+          return;
+        }
+        continue;
+      }
+      const named = current.sources.filter(
+        (source) => source.name === table && (schema === undefined || source.schema === schema),
+      );
+      if (named.length) {
+        if (!named.some((source) => has(source, name))) {
+          noColumn(env, parts);
+        }
+        return;
+      }
+    }
+    if (table === undefined) {
+      noColumn(env, parts);
+    } else {
+      const qualifier = parts.slice(0, -1).join(".");
+      fail({
+        code: "UndeclaredTable",
+        message: `${env.verb}: table ${qualifier} is not named by the query`,
+        relation: { name: table, ...(schema === undefined ? {} : { schema }) },
+      });
+    }
+  };
+
+  /** The relation that a statement names, or `undefined` after reporting that none exists. */
+  const named = (
+    name: string,
+    schema: string | undefined,
+    env: Environment,
+  ): { readonly schema?: string; readonly source: Source } | undefined => {
+    const folded = foldIdentifier(name);
+    const scope = schema === undefined ? env.home : foldIdentifier(schema);
+    const requested = { name: folded, ...(scope === undefined ? {} : { schema: scope }) };
+    relations.push(requested);
+    const found = catalog.relation(folded, scope);
+    if (found === undefined) {
+      fail({
+        code: "UndeclaredTable",
+        message: `${env.verb}: table ${written(schema, name)} is not declared`,
+        relation: requested,
+      });
+      return undefined;
+    }
+    const own = found.schema === undefined ? {} : { schema: found.schema };
+    return {
+      ...own,
+      source:
+        found.kind === "table"
+          ? { columns: found.columns, name: folded, rowid: found.rowid, ...own }
+          : { columns: view(found.view, found.schema, env), name: folded, rowid: false, ...own },
+    };
+  };
+
+  /** Resolves a view's body, and returns its columns. */
+  const view = (statement: CreateView, schema: string, env: Environment): Columns => {
+    if (env.views.has(statement)) {
+      return undefined;
+    }
+    const columns = query(statement.query, undefined, {
+      ctes: new Map(),
+      home: schema === "temp" ? undefined : schema,
+      verb: `${env.verb}: view ${written(statement.schema, statement.name)}`,
+      views: new Set([...env.views, statement]),
+    });
+    return statement.columns?.map(foldIdentifier) ?? columns;
+  };
+
+  /** Walks expressions, resolving their columns, subqueries and `IN table` targets. */
+  const walk = (value: unknown, scope: Scope | undefined, env: Environment): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        walk(item, scope, env);
+      }
+      return;
+    }
+    if (!isNode(value)) {
+      return;
+    }
+    switch (value["_tag"]) {
+      case "ColumnReference": {
+        column(value["parts"] as readonly string[], scope, env);
+        return;
+      }
+      case "CompoundQuery":
+      case "SelectQuery":
+      case "ValuesQuery": {
+        query(value as unknown as Query, scope, env);
+        return;
+      }
+      case "InTableExpression": {
+        walk(value["operand"], scope, env);
+        const target = value["target"] as {
+          readonly arguments?: readonly unknown[];
+          readonly table: { readonly name: string; readonly schema?: string };
+        };
+        if (target.arguments !== undefined) {
+          walk(target.arguments, scope, env);
+        } else if (
+          target.table.schema !== undefined ||
+          !env.ctes.has(foldIdentifier(target.table.name))
+        ) {
+          named(target.table.name, target.table.schema, env);
+        }
+        return;
+      }
+      default: {
+        for (const item of Object.values(value)) {
+          walk(item, scope, env);
+        }
+      }
+    }
+  };
+
+  /** The sources of a FROM clause. Expressions that may read them are added to `deferred`. */
+  const from = (
+    clause: FromClause,
+    outer: Scope | undefined,
+    env: Environment,
+    deferred: unknown[],
+  ): readonly Source[] => {
+    if (!("_tag" in clause)) {
+      return clause.flatMap((item) => tableSource(item, outer, env, deferred));
+    }
+    const sources = [...tableSource(clause.head, outer, env, deferred)];
+    for (const { constraint, right } of clause.joins) {
+      const joined = tableSource(right, outer, env, deferred);
+      if (constraint?._tag === "On") {
+        deferred.push(constraint.expression);
+      } else if (constraint?._tag === "Using") {
+        for (const name of constraint.columns) {
+          const folded = foldIdentifier(name);
+          if (![sources, joined].every((side) => side.some((source) => has(source, folded)))) {
+            noColumn(env, [name]);
+          }
+        }
+      }
+      sources.push(...joined);
+    }
+    return sources;
+  };
+
+  const tableSource = (
+    item: TableSource,
+    outer: Scope | undefined,
+    env: Environment,
+    deferred: unknown[],
+  ): readonly Source[] => {
+    const alias = item.alias === undefined ? undefined : foldIdentifier(item.alias);
+    const own = alias === undefined ? {} : { name: alias };
+    if ("_tag" in item) {
+      if (item._tag === "SubquerySource") {
+        return [{ columns: query(item.query, outer, env), rowid: false, ...own }];
+      }
+      const inner = from(item.from, outer, env, deferred);
+      return alias === undefined
+        ? inner
+        : [{ columns: concat(inner.map((source) => source.columns)), rowid: false, ...own }];
+    }
+    const { name, schema } = item.table;
+    const folded = foldIdentifier(name);
+    if (item.arguments !== undefined) {
+      deferred.push(item.arguments);
+      // Other table-valued functions are not relations of the structure: their columns are
+      // not known.
+      const columns =
+        folded === "pragma_foreign_key_check" ? catalog.relation(folded, undefined) : undefined;
+      return [
+        {
+          columns: columns?.kind === "table" ? columns.columns : undefined,
+          name: alias ?? folded,
+          rowid: false,
+        },
+      ];
+    }
+    const cte = schema === undefined ? env.ctes.get(folded) : undefined;
+    if (cte !== undefined) {
+      return [{ columns: cte(), name: alias ?? folded, rowid: false }];
+    }
+    const found = named(name, schema, env);
+    if (item.indexHint?._tag === "IndexedBy" && found?.schema !== undefined) {
+      const index = foldIdentifier(item.indexHint.name);
+      if (!catalog.hasIndex(index, found.schema)) {
+        fail({
+          code: "UndeclaredIndex",
+          message: `${env.verb}: index ${item.indexHint.name} is not declared`,
+          relation: { name: index, schema: found.schema },
+        });
+      }
+    }
+    // A missing relation stays a source, so that its columns are not reported too.
+    const source = found?.source ?? { columns: undefined, name: folded, rowid: false };
+    return [
+      alias === undefined ? source : { columns: source.columns, name: alias, rowid: source.rowid },
+    ];
+  };
+
+  const core = (
+    value: QueryCore,
+    outer: Scope | undefined,
+    env: Environment,
+  ): { readonly columns: Columns; readonly scope: Scope } => {
+    if (value._tag === "ValuesQuery") {
+      walk(value.rows, outer, env);
+      return {
+        columns: value.rows[0]!.map((_item, index) => `column${index + 1}`),
+        scope: { aliases: new Set(), parent: outer, sources: [] },
+      };
+    }
+    const deferred: unknown[] = [];
+    const sources = value.from === undefined ? [] : from(value.from, outer, env, deferred);
+    const aliases = new Set(
+      value.columns.flatMap((item) =>
+        item._tag === "ExpressionColumn" && item.alias !== undefined
+          ? [foldIdentifier(item.alias)]
+          : [],
+      ),
+    );
+    const scope: Scope = { aliases, parent: outer, sources };
+    const unaliased: Scope = { aliases: new Set(), parent: outer, sources };
+    const columns = value.columns.map((item): Columns => {
+      if (item._tag === "StarColumn") {
+        return concat(sources.map((source) => source.columns));
+      }
+      if (item._tag === "TableStarColumn") {
+        const table = foldIdentifier(item.table);
+        const found = sources.filter((source) => source.name === table);
+        if (!found.length) {
+          fail({
+            code: "UndeclaredTable",
+            message: `${env.verb}: table ${item.table} is not named by the query`,
+            relation: { name: table },
+          });
+          return undefined;
+        }
+        return concat(found.map((source) => source.columns));
+      }
+      walk(item.expression, unaliased, env);
+      return [columnName(item)];
+    });
+    walk([deferred, value.where, value.groupBy, value.having, value.windows], scope, env);
+    return { columns: concat(columns), scope };
+  };
+
+  /** Resolves a query inside the scope `outer`, and returns its columns. */
+  const query = (value: Query, outer: Scope | undefined, env: Environment): Columns => {
+    let inner = env;
+    if (value.with !== undefined) {
+      const ctes = new Map(env.ctes);
+      inner = { ...env, ctes };
+      const resolved = value.with.expressions.map((expression) => {
+        let result: { readonly columns: Columns } | undefined;
+        let running = false;
+        const columns = (): Columns => {
+          // A recursive reference reads the declared columns, if any.
+          if (result === undefined && !running) {
+            running = true;
+            result = { columns: query(expression.query, outer, inner) };
+          }
+          return expression.columns?.map(foldIdentifier) ?? result?.columns;
+        };
+        ctes.set(foldIdentifier(expression.name), columns);
+        return columns;
+      });
+      for (const columns of resolved) {
+        columns();
+      }
+    }
+    const limit = "limit" in value ? value.limit : undefined;
+    walk(limit, outer, inner);
+    if (value._tag !== "CompoundQuery") {
+      const result = core(value, outer, inner);
+      walk("orderBy" in value ? value.orderBy : undefined, result.scope, inner);
+      return result.columns;
+    }
+    const head = core(value.head, outer, inner);
+    const rest = value.rest.map((item) => core(item.query, outer, inner));
+    const all = [head, ...rest];
+    // ORDER BY of a compound query names a column of any of its queries.
+    walk(
+      value.orderBy,
+      {
+        aliases: new Set(all.flatMap((item) => item.columns ?? [])),
+        parent: outer,
+        sources: all.flatMap((item) => item.scope.sources),
+      },
+      inner,
+    );
+    return head.columns;
+  };
+
+  const statement = (value: DataStatement<Expression>) => {
+    const verb =
+      value._tag === "Select"
+        ? "SELECT"
+        : `${value._tag === "Insert" ? "INSERT INTO" : "UPDATE"} ${written(value.schema, value.name)}`;
+    const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
+    if (value._tag === "Select") {
+      query(value.query, undefined, env);
+      return;
+    }
+    const target = named(value.name, value.schema, env)?.source;
+    const columns =
+      value._tag === "Insert"
+        ? (value.columns ?? [])
+        : value.assignments.map((item) => item.column);
+    for (const name of columns) {
+      if (target !== undefined && !has(target, foldIdentifier(name))) {
+        noColumn(env, [name]);
+      }
+    }
+    if (value._tag === "Insert") {
+      query(value.query, undefined, env);
+      return;
+    }
+    const source = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
+    walk(
+      [value.assignments.map((item) => item.value), value.where],
+      { aliases: new Set(), parent: undefined, sources: [source] },
+      env,
+    );
+  };
+
+  return { failures, relations, statement };
+};
+
+/** Resolves every name of a data statement. */
+export const resolveDataStatement = (
+  statement: DataStatement<Expression>,
+  catalog: Catalog,
+): Resolution => {
+  const { failures, relations, statement: resolve } = resolver(catalog);
+  resolve(statement);
+  return { failures, relations };
+};

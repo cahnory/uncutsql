@@ -42,6 +42,7 @@ import type {
   CreateTableStatement,
   CreateTrigger,
   CreateView,
+  DataStatement,
   DropStatement,
   IndexTerm,
   SessionStatement,
@@ -531,6 +532,7 @@ type _DefaultStatement = Assert<
     | CreateView
     | CreateTrigger
     | AlterTableStatement
+    | DataStatement
     | DropStatement
     | SessionStatement
   >
@@ -664,6 +666,7 @@ type _MiniSchemaStatements = Assert<
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
     | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>>
+    | DataStatement<MiniExpression>
     | DropStatement
     | SessionStatement
   >

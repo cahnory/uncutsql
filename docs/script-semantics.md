@@ -67,8 +67,11 @@ The rebuild writes, per table: the replacement `CREATE TABLE`, the row copy, the
 | `BEGIN [IMMEDIATE]`, `COMMIT`, `PRAGMA foreign_keys=ON \| OFF` (S3-1)           | `codecs/session-statements.ts`                                   |
 | `DROP TABLE \| INDEX \| VIEW \| TRIGGER [IF EXISTS] [schema.]name` (S3-2)       | `codecs/drop-statement.ts`                                       |
 | `ALTER TABLE [schema.]t RENAME TO n \| ADD [COLUMN] <column definition>` (S3-3) | `codecs/alter-table.ts`                                          |
+| `INSERT [OR ROLLBACK] INTO [schema.]t [(columns)] SELECT …` (S3-4)              | `codecs/data-statements.ts`                                      |
+| `UPDATE [schema.]t SET column = value, … [WHERE …]` (S3-4)                      | `codecs/data-statements.ts`                                      |
+| A query that starts with `SELECT` (S3-4)                                        | `codecs/data-statements.ts`                                      |
 
-Emitted but not accepted: every D form.
+Emitted but not accepted: none.
 
 ## D1 (derived from SQLite)
 

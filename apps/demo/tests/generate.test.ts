@@ -278,7 +278,7 @@ test("empty dialect output cannot advance the baseline for real changes", async 
 test("stale writer locks are preserved and generate validates usage and input before writing", () => {
   const directory = createDirectory();
   try {
-    assert.equal(run(directory, "SELECT 1", ["generate", "-", "out"]).status, 1);
+    assert.equal(run(directory, "DELETE FROM t", ["generate", "-", "out"]).status, 1);
     assert.equal(existsSync(join(directory, "out")), false);
     for (const args of [["generate"], ["generate", "-", "--bad"], ["generate", "-", "a", "b"]]) {
       assert.equal(run(directory, "", args).status, 2);

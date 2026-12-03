@@ -113,6 +113,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - S3-1 done (SCR-03-1): source order, statement locations and session statements ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
   - S3-2 done (SCR-03-2): the four `DROP` forms and end resolution of references to dropped objects; H1 confirmed ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-drops-adr-0036-s3-2)).
   - S3-3 done (SCR-03-3): `ALTER TABLE … RENAME TO` and `ADD COLUMN`; H4 confirmed except `x IN t` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s3-3)).
+  - S3-4 done (SCR-03-4): data statements and system relations; the SQLite, D1 and libSQL lists of fixtures not replayable yet are empty ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
 - [ ] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
 - [ ] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
 

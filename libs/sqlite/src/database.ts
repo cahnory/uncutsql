@@ -24,16 +24,20 @@ import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
+import { resolveDataStatement } from "./data-resolution.ts";
+import type { Catalog, Relation } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema, indexModel } from "./indexes.ts";
 import { codecsOf } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
+import { autoincrement } from "./rebuild.ts";
 import { foreignKeyParents, triggerReferences, viewReferences } from "./references.ts";
 import type { NameReference } from "./references.ts";
 import {
@@ -967,6 +971,95 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     return found.sort((a, b) => a.at - b.at);
   };
 
+  /** SQLite's own relations that data statements may name (ADR 0036 Decision 3). */
+  const systemRelation = (name: string, schema: string | undefined): Relation | undefined => {
+    const system = (columns: readonly string[], rowid: boolean, found = schema): Relation => ({
+      columns,
+      kind: "table",
+      rowid,
+      ...(found === undefined ? {} : { schema: found }),
+    });
+    switch (name) {
+      case "pragma_foreign_key_check": {
+        // `arg` and `schema` are the hidden columns that take its arguments.
+        return system(["table", "rowid", "parent", "fkid", "arg", "schema"], false);
+      }
+      case "sqlite_schema": {
+        // A schema exists when it is main or temp, or has held an object.
+        const known =
+          schema === undefined ||
+          schema === "main" ||
+          schema === "temp" ||
+          [...relationNames.keys(), ...dropped.keys()].some((item) => parts(item)[0] === schema);
+        return known
+          ? system(["type", "name", "tbl_name", "rootpage", "sql"], true, schema ?? "main")
+          : undefined;
+      }
+      case "sqlite_sequence": {
+        const counted = [...tables]
+          .filter(([, entry]) => autoincrement(entry.statement))
+          .map(([identity]) => key(parts(identity)[0], name));
+        const [found] = search(counted, name, schema);
+        return found === undefined ? undefined : system(["name", "seq"], true, found);
+      }
+      default: {
+        return undefined;
+      }
+    }
+  };
+
+  const catalog: Catalog = {
+    hasIndex: (name, schema) => relationNames.get(key(schema, name)) === "an index",
+    relation: (name, schema) => {
+      const [found] = search([...tables.keys(), ...views.keys()], name, schema);
+      if (found === undefined) {
+        return systemRelation(name, schema);
+      }
+      const identity = key(found, name);
+      const view = views.get(identity);
+      if (view) {
+        return { kind: "view", schema: found, view: view.statement };
+      }
+      const { model, statement } = tables.get(identity)!;
+      return {
+        columns: model.columns.map((column) => column.key),
+        kind: "table",
+        rowid: !(statement.options as readonly string[] | undefined)?.includes("WITHOUT ROWID"),
+        schema: found,
+      };
+    },
+  };
+
+  /** A data statement changes nothing: its names must resolve in the structure. */
+  const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
+    const { failures, relations: read } = resolveDataStatement(statement, catalog);
+    const affected = read.some((item) => isFailed({ kind: "relation", ...item }));
+    // A column is reported on the written table; for SELECT, on the first relation read.
+    const target: { readonly name: string; readonly schema?: string } =
+      statement._tag === "Select" ? (read[0] ?? { name: "" }) : statement;
+    const reported: DiffDiagnostic[] = [];
+    const missing: FailedName[] = [];
+    for (const { code, column, message, relation } of failures) {
+      const name: FailedName | undefined = relation && { kind: "relation", ...relation };
+      if (name === undefined ? affected : isFailed(name)) {
+        continue;
+      }
+      if (name) {
+        missing.push(name);
+      }
+      const { name: table, schema = "main" } = relation ?? target;
+      reported.push({
+        code,
+        message,
+        side,
+        table: { catalog: schema, name: table },
+        ...(column === undefined ? {} : { column }),
+      });
+    }
+    failed.push(...missing);
+    return reported;
+  };
+
   /** The diagnostics of a statement that cannot apply; `[]` when it applied or has no effect. */
   const apply = (
     statement: Statement,
@@ -1013,6 +1106,11 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
       case "DropTrigger":
       case "DropView": {
         return Effect.sync(() => drop(statement));
+      }
+      case "Insert":
+      case "Select":
+      case "Update": {
+        return Effect.sync(() => resolve(statement));
       }
       // Session and transaction statements have no structural effect.
       case "Begin":

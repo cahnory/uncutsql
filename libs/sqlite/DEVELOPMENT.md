@@ -227,6 +227,23 @@ Corrections to ADR 0036, observed natively:
 For S4-2: libSQL's vector index and reserved-name rules do not read `ALTER TABLE` yet. Tests:
 `tests/alter-table.test.ts`.
 
+### Static replay: data statements (ADR 0036, S3-4)
+
+- [x] `INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE … SET … [WHERE]` and a query that starts with
+      `SELECT` (`src/codecs/data-statements.ts`) are the members `INSERT`, `UPDATE` and `SELECT`.
+- [x] `src/data-resolution.ts` resolves their names against the structure at the statement and
+      changes nothing: sources, aliases, CTEs, correlated subqueries, result aliases, `USING`,
+      `IN table`, `INDEXED BY` and the bodies of the views read. `rowid` resolves on tables
+      without `WITHOUT ROWID`. `sqlite_schema` exists in `main`, `temp` and any schema that has
+      held an object; `sqlite_sequence` per schema, while it has an `AUTOINCREMENT` table.
+- [x] The SQLite, D1 and libSQL lists of fixtures not replayable yet are empty.
+- [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
+      trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and
+      `sqlite_sequence` goes with the last `AUTOINCREMENT` table.
+
+Tests: `tests/data-statements.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -766,6 +783,16 @@ service. No grammar or codec changes.
   has `alterTable` and takes `Column`, and the record has the member `ALTER` (`withoutCreate`).
 - **Migration:** narrow on `_tag`; a grammar with other column constraints passes its column
   definition type as `Column` when it annotates these types.
+
+### Data statements join `Statement` (SCR-03-4)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementMembers`,
+  `grammar.statements`; new `DataStatement`, `Insert`, `Update`, `Select`.
+- **Old:** `INSERT`, `UPDATE` and `SELECT` statements were parse errors.
+- **New:** `Statement` also holds `Insert`, `Update` and `Select`, `SqliteSchemaStatements` has
+  `insert`, `update` and `select`, and the record has the members `INSERT`, `UPDATE` and `SELECT`
+  (`withoutCreate`).
+- **Migration:** narrow on `_tag`: `Select` has no `name`.
 
 ## Roadmap
 

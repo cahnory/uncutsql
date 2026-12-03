@@ -51,7 +51,7 @@ test("empty schemas, empty statements and optional final terminators", () => {
 test("schema files require separators and reject unsupported trailing statements", () => {
   for (const source of [
     "CREATE TABLE a (x) CREATE TABLE b (x)",
-    "CREATE TABLE a (x); SELECT 1;",
+    "CREATE TABLE a (x); DELETE FROM a;",
     "CREATE INDEX idx ON a();",
     "CREATE TABLE a (x); garbage",
   ]) {
@@ -112,6 +112,9 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "PRAGMA",
     "DROP",
     "ALTER",
+    "INSERT",
+    "UPDATE",
+    "SELECT",
   ]);
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.

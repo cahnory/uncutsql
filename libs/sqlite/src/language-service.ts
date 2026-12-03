@@ -17,6 +17,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
 import { grammar } from "./grammar.ts";
@@ -27,7 +28,10 @@ import type { Statement } from "./schema.ts";
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
 
 const kinds: Record<
-  Exclude<Statement, AlterTableStatement | DropStatement | SessionStatement>["_tag"],
+  Exclude<
+    Statement,
+    AlterTableStatement | DataStatement | DropStatement | SessionStatement
+  >["_tag"],
   SchemaSymbolKind
 > = {
   CreateIndex: "index",
@@ -110,7 +114,7 @@ const analyze = (source: string): SchemaAnalysis => {
   const afterHeader = (node: SourceNode, header: SourceNode) =>
     identifiersIn({ ...node, children: node.children.filter((child) => child !== header) });
   for (const [index, statement] of parsed.success.value.entries()) {
-    // ALTER, DROP, session and transaction statements declare no symbol.
+    // ALTER, DROP, data, session and transaction statements declare no symbol.
     if (
       statement._tag === "AlterTableAddColumn" ||
       statement._tag === "AlterTableRename" ||
@@ -120,7 +124,10 @@ const analyze = (source: string): SchemaAnalysis => {
       statement._tag === "DropTable" ||
       statement._tag === "DropTrigger" ||
       statement._tag === "DropView" ||
-      statement._tag === "PragmaForeignKeys"
+      statement._tag === "Insert" ||
+      statement._tag === "PragmaForeignKeys" ||
+      statement._tag === "Select" ||
+      statement._tag === "Update"
     ) {
       continue;
     }

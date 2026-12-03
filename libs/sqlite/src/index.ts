@@ -154,6 +154,7 @@ export type {
   AlterTableRename,
   AlterTableStatement,
 } from "./codecs/alter-table.ts";
+export type { DataStatement, Insert, Select, Update } from "./codecs/data-statements.ts";
 export type {
   DropIndex,
   DropStatement,

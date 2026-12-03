@@ -25,6 +25,8 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { dataStatementRules } from "./codecs/data-statements.ts";
+import type { DataStatement, Insert, Select, Update } from "./codecs/data-statements.ts";
 import { dropStatementRule } from "./codecs/drop-statement.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
@@ -66,13 +68,15 @@ export type Statement<
   | CreateIndex<Self>
   | CreateView<Self>
   | CreateTrigger<Self>
+  | DataStatement<Self>
   | DropStatement
   | SessionStatement;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
  * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
- * TABLE over the column definition `Column`, and the DROP statements.
+ * TABLE over the column definition `Column`, the DROP statements and the data
+ * statements.
  */
 export interface SqliteSchemaStatements<
   Self extends ExpressionNode = Expression,
@@ -86,6 +90,9 @@ export interface SqliteSchemaStatements<
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
   readonly dropStatement: Codec<DropStatement>;
+  readonly insert: Codec<Insert<Self>>;
+  readonly select: Codec<Select<Self>>;
+  readonly update: Codec<Update<Self>>;
 }
 
 /**
@@ -127,6 +134,7 @@ export const sqliteSchemaStatements = <
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
   dropStatement: dropStatementRule(lexical),
+  ...dataStatementRules({ expression, lexical, query: queries.result }),
 });
 
 /** A schema statement: tagged. */
@@ -187,9 +195,12 @@ export type SqliteStatementMembers<
   readonly COMMIT: StatementMember<Commit>;
   readonly DROP: StatementMember<DropStatement>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
+  readonly INSERT: StatementMember<Insert<Self>>;
   readonly PRAGMA: StatementMember<PragmaForeignKeys>;
+  readonly SELECT: StatementMember<Select<Self>>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
+  readonly UPDATE: StatementMember<Update<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
 };
 
@@ -259,6 +270,12 @@ export const sqliteStatements = ({
     tags: { AlterTableAddColumn: true, AlterTableRename: true },
     withoutCreate: true,
   },
+
+  INSERT: { codec: statements.insert, modifiers: [], tags: { Insert: true }, withoutCreate: true },
+
+  UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
+
+  SELECT: { codec: statements.select, modifiers: [], tags: { Select: true }, withoutCreate: true },
 });
 
 /**
