@@ -30,7 +30,9 @@ their combined order):
   `UNIQUE`, `DEFAULT`, `CHECK`, `COLLATE`, `REFERENCES` / `FOREIGN KEY` with their actions and
   deferrability, generated columns (`GENERATED ALWAYS AS (…) VIRTUAL | STORED`), named
   constraints, `ON CONFLICT` clauses, and the `STRICT` and `WITHOUT ROWID` options.
-  `TEMP` tables and `IF NOT EXISTS` are accepted.
+  `TEMP` tables are accepted. `IF NOT EXISTS`, on tables, indexes, views and triggers, has no
+  effect when an equal object already exists (names compared as written); it is refused
+  (`IgnoredIfNotExists`) when the existing object differs or is of another kind.
 - **`CREATE INDEX`**, including `UNIQUE`, expression and partial (`WHERE`) indexes.
 - **`CREATE VIEW`**, with `SELECT` and `VALUES` queries: joins, subqueries, compound queries,
   window functions and `WITH` / recursive CTEs.

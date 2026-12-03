@@ -8,6 +8,7 @@ import {
   externalObjects,
   functionLabel,
   SchemaDiffError,
+  schemaValueEqual,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
@@ -17,6 +18,7 @@ import type {
   DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
+  SchemaValue,
 } from "@uncutsql/core";
 
 import { refusedAddColumn } from "./add-column.ts";
@@ -182,6 +184,9 @@ const temporaryDiagnostics = (
     : [];
 };
 
+const sameModel = <Model>(left: Model, right: Model) =>
+  schemaValueEqual(left as SchemaValue, right as SchemaValue);
+
 /** A name as a statement writes it. */
 const written = (schema: string | undefined, name: string) =>
   schema === undefined ? name : `${schema}.${name}`;
@@ -281,6 +286,32 @@ const structureBuilder = (
     table,
   });
 
+  /**
+   * CREATE … IF NOT EXISTS on a taken name: no effect over an equal object of the same kind,
+   * refused over a different one, which SQLite would silently keep (ADR 0036 Decision 3).
+   */
+  const ifNotExisting = (
+    equal: boolean,
+    verb: string,
+    target: string,
+    existing: ObjectKind,
+    own: FailedName,
+    table: DiffDiagnostic["table"],
+  ): readonly DiffDiagnostic[] =>
+    equal
+      ? []
+      : refuse(
+          [own],
+          [
+            {
+              code: "IgnoredIfNotExists",
+              message: `${verb} IF NOT EXISTS ${target}: differs from the existing ${existing.slice(existing.indexOf(" ") + 1)} and would be skipped`,
+              side,
+              table,
+            },
+          ],
+        );
+
   const declarations = (): readonly SqliteDeclaration[] => [
     ...Array.from(tables.values()).flatMap(({ indexes, model, statement }) => {
       const schema = model.identity.catalog!;
@@ -304,11 +335,22 @@ const structureBuilder = (
     const id = tableIdentity(statement);
     const identity = key(id.schema, id.name);
     const existing = tables.get(identity);
+    const kind = relationNames.get(identity);
+    const temporary = temporaryDiagnostics(statement, side);
+    if (statement.ifNotExists && kind !== undefined && !temporary.length) {
+      return ifNotExisting(
+        existing !== undefined && sameModel(existing.model, model),
+        "CREATE TABLE",
+        written(statement.schema, statement.name),
+        kind,
+        { kind: "relation", name: id.name, schema: id.schema },
+        model.identity,
+      );
+    }
     const diagnostics = [
       ...validateDatabase({ tables: existing ? [existing.model, model] : [model] }, side),
-      ...temporaryDiagnostics(statement, side),
+      ...temporary,
     ];
-    const kind = relationNames.get(identity);
     if (kind !== undefined && kind !== "a table") {
       diagnostics.push(
         taken("CREATE TABLE", written(statement.schema, statement.name), kind, model.identity),
@@ -327,11 +369,22 @@ const structureBuilder = (
     const id = tableIdentity(statement);
     const identity = key(id.schema, id.name);
     const existing = views.get(identity)?.model;
+    const kind = relationNames.get(identity);
+    const temporary = temporaryDiagnostics(statement, side);
+    if (statement.ifNotExists && kind !== undefined && !temporary.length) {
+      return ifNotExisting(
+        existing !== undefined && sameModel(existing, model),
+        "CREATE VIEW",
+        written(statement.schema, statement.name),
+        kind,
+        { kind: "relation", name: id.name, schema: id.schema },
+        model.identity,
+      );
+    }
     const diagnostics = [
       ...validateDatabase({ tables: [], views: existing ? [existing, model] : [model] }, side),
-      ...temporaryDiagnostics(statement, side),
+      ...temporary,
     ];
-    const kind = relationNames.get(identity);
     if (kind !== undefined && kind !== "a view") {
       diagnostics.push(
         taken("CREATE VIEW", written(statement.schema, statement.name), kind, model.identity),
@@ -409,10 +462,22 @@ const structureBuilder = (
     const catalog = entry.model.identity.catalog!;
     const table = { catalog, name: entry.model.name };
     const identity = key(catalog, name);
+    const kind = relationNames.get(identity);
+    if (index.ifNotExists && kind !== undefined) {
+      // An index of this name on another table is not among those of the target: it differs.
+      const existing = entry.indexes.find((item) => foldIdentifier(item.name) === name);
+      return ifNotExisting(
+        existing !== undefined && sameModel(indexModel(existing), indexModel(index)),
+        "CREATE INDEX",
+        target,
+        kind,
+        { kind: "relation", name, schema: catalog },
+        table,
+      );
+    }
     const diagnostics: DiffDiagnostic[] = [
       ...validateDatabase({ tables: [{ ...entry.model, indexes: [indexModel(index)] }] }, side),
     ];
-    const kind = relationNames.get(identity);
     if (kind === "a view") {
       diagnostics.push(taken("CREATE INDEX", target, kind, table));
     } else if (kind !== undefined) {
@@ -505,6 +570,16 @@ const structureBuilder = (
       const model = result.success;
       const identity = key(model.identity.catalog, model.identity.name);
       const existing = triggers.get(identity)?.model;
+      if (trigger.ifNotExists && existing !== undefined) {
+        return ifNotExisting(
+          sameModel(existing, model),
+          "CREATE TRIGGER",
+          written(trigger.schema, trigger.name),
+          "a trigger",
+          { kind: "trigger", name, schema: model.identity.catalog },
+          model.identity,
+        );
+      }
       const diagnostics = validateDatabase(
         { ...current, triggers: existing ? [existing, model] : [model] },
         side,

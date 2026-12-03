@@ -179,14 +179,18 @@ and generated-column dependencies remain SQLite's responsibility.
 - [x] A statement with another first word is a `ParseError` subclass ending with "is not
       supported yet" (`src/unsupported-statement.ts`). After `CREATE`, an unknown object kind
       keeps its "Expected …" message.
-- `IF NOT EXISTS` over an existing object still fails, also when both definitions are equal.
+- [x] `IF NOT EXISTS` over an equal object of the same kind and identity (an index on the same
+      table) has no effect, and the first declaration is kept. Over a different object, or another
+      kind in the same name space, it is `IgnoredIfNotExists`. Tables compare without their
+      indexes; names compare as written, as the model stores them.
 
 Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
 `IndexTableResolution`, kept for an ambiguous table); an index on a view is `WrongObjectKind`; a
 trigger on an undeclared target is `UndeclaredTable` or `UndeclaredView`, and another invalid
 trigger `InvalidTrigger` (both were `EncodeError`); a table, view or index name taken by another
 kind of object is `RelationNameCollision` (a table or view against a view was `EncodeError`;
-index against table keeps `DuplicateIndex`). Tests: `tests/script-replay.test.ts`.
+index against table keeps `DuplicateIndex`); a differing `CREATE … IF NOT EXISTS` is
+`IgnoredIfNotExists` instead of a duplicate or collision code. Tests: `tests/script-replay.test.ts`.
 
 ### Static replay: drops (ADR 0036, S3-2)
 

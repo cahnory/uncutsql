@@ -112,6 +112,78 @@ test("a name that is taken or of the wrong kind fails at the later statement", (
   }
 });
 
+const base = "CREATE TABLE t (a, b);";
+
+for (const { different, equal, first, kind, objects } of [
+  {
+    different: "CREATE TABLE IF NOT EXISTS u (b);",
+    equal: "CREATE TABLE IF NOT EXISTS main.u (a);",
+    first: "CREATE TABLE u (a);",
+    kind: "table",
+    objects: (sql: string) => model(sql).tables.filter((item) => item.name === "u"),
+  },
+  {
+    different: "CREATE VIEW IF NOT EXISTS v AS SELECT b FROM t;",
+    equal: "CREATE VIEW IF NOT EXISTS v AS SELECT a FROM t;",
+    first: "CREATE VIEW v AS SELECT a FROM t;",
+    kind: "view",
+    objects: (sql: string) => model(sql).views!,
+  },
+  {
+    different: "CREATE INDEX IF NOT EXISTS i ON t (b);",
+    equal: "CREATE INDEX IF NOT EXISTS i ON t (a);",
+    first: "CREATE INDEX i ON t (a);",
+    kind: "index",
+    objects: (sql: string) => model(sql).tables.flatMap((item) => item.indexes ?? []),
+  },
+  {
+    different: "CREATE TRIGGER IF NOT EXISTS g AFTER DELETE ON t BEGIN SELECT 1; END;",
+    equal: "CREATE TRIGGER IF NOT EXISTS g AFTER INSERT ON t BEGIN SELECT 1; END;",
+    first: "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;",
+    kind: "trigger",
+    objects: (sql: string) => model(sql).triggers!,
+  },
+]) {
+  test(`IF NOT EXISTS over an equal ${kind} has no effect`, () => {
+    assert.equal(objects(`${base} ${first} ${equal}`).length, 1);
+    assert.deepEqual(model(`${base} ${first} ${equal}`), model(`${base} ${first}`));
+  });
+
+  test(`IF NOT EXISTS over a different ${kind} is refused`, () => {
+    const diagnostics = diagnosticsOf(`${base} ${first} ${different}`);
+    assert.deepEqual(located(diagnostics), [
+      { code: "IgnoredIfNotExists", document: undefined, statement: 2 },
+    ]);
+    assert.match(diagnostics[0]!.message, new RegExp(`differs from the existing ${kind} `));
+    // The first object is kept: a later equal declaration still has no effect.
+    assert.equal(diagnosticsOf(`${base} ${first} ${different} ${equal}`).length, 1);
+  });
+}
+
+test("IF NOT EXISTS compares the table without the indexes added to it", () => {
+  const table = "CREATE TABLE IF NOT EXISTS t (a);";
+  assert.equal(model(`${table} CREATE INDEX i ON t (a); ${table}`).tables[0]!.indexes!.length, 1);
+});
+
+test("IF NOT EXISTS over another kind of object or another target is refused", () => {
+  const diagnostics = diagnosticsOf("CREATE VIEW x AS SELECT 1; CREATE TABLE IF NOT EXISTS x (a);");
+  assert.deepEqual(located(diagnostics), [
+    { code: "IgnoredIfNotExists", document: undefined, statement: 1 },
+  ]);
+  assert.equal(
+    diagnostics[0]!.message,
+    "CREATE TABLE IF NOT EXISTS x: differs from the existing view and would be skipped",
+  );
+  assert.deepEqual(
+    located(
+      diagnosticsOf(
+        `${base} CREATE TABLE u (a); CREATE INDEX i ON t (a); CREATE INDEX IF NOT EXISTS i ON u (a);`,
+      ),
+    ),
+    [{ code: "IgnoredIfNotExists", document: undefined, statement: 3 }],
+  );
+});
+
 const session = [
   "BEGIN",
   "BEGIN IMMEDIATE",

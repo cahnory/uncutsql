@@ -120,6 +120,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
 - [x] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
   - S3-5 done (SCR-03-5): static and native replay agree, rebuilds and drop guards included; H9 confirmed without a SQLite normal form ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-native-comparison-adr-0036-s3-5)).
+  - SCR-03-6 done: `IF NOT EXISTS` over an equal object has no effect, over a different one is `IgnoredIfNotExists` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
 
 **Acceptance:** `pnpm check` passes. The SQLite list of fixtures not replayable yet is empty, and the equivalence fixtures pass. On every conformance fixture, static replay equals the model the SQLite driver reads back after native replay.
 
