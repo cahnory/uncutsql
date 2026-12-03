@@ -234,6 +234,8 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
   - Done; a SQLite baseline with rows or `AUTOINCREMENT` tables only gets the "not supported yet" warning ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
 - [x] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).
   - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#confirmation-of-externals)).
+- [x] SCR-09-5: add the missing `@uncutsql/cli` changeset for `generate`'s externals confirmation.
+  - Done: `.changeset/generate-confirm-externals.md`.
 
 **Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: a valid chain, an edited non-tip migration, a lock snapshot that differs from the chain, a compacted baseline, and a migration with a statement not supported yet. They also cover the confirmation of externals.
 
