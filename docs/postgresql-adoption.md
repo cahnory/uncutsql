@@ -1648,3 +1648,13 @@ Open items:
 - Row-level security, policies and rules are refused: PGA-15 decides.
 
 Slice records: [PGA-12-1](#pga-12-1--adopt-adr), [PGA-12-2](#pga-12-2--replay-options-contract-and-cli), [PGA-12-3](#pga-12-3--object-level-differences), [PGA-12-4-a](#pga-12-4-a--replay-environment-and-replay), [PGA-12-4-b](#pga-12-4-b--stand-ins), [PGA-12-5](#pga-12-5--adopt), [PGA-12-6](#pga-12-6--closure).
+
+## PGA-13-2 — Baseline rendering
+
+[ADR 0033](adr/0033-postgresql-compact.md) Decisions 1 and 2: `renderBaseline` and `readData` (`libs/postgresql-driver/src/compact.ts`, [notes](../libs/postgresql-driver/DEVELOPMENT.md#compact-adr-0033-decisions-1-and-2)) are not exported through `compact` yet.
+
+- **Decision 7 tests 1 and 2 pass** (`tests/compact.native.test.ts`, PostgreSQL 18.7): applied to a new database, the baseline of a P5-style prefix, with a renamed identity table, two pinned extensions and a concurrent index, gives the same model, fingerprint and data. An omitted rule and an advanced sequence fail with their lines.
+- **H1 confirmed on that prefix:** inside the uncommitted replay transaction, `renderBaseline` returns the same text as on the committed database.
+- A hand-written table rename that keeps the old `NOT NULL` constraint name of an identity column is an extract omission, so such a prefix cannot be compacted. The test prefix renames the constraint.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -177,7 +177,8 @@ history table.
 
 ## Replay (ADR 0032 Decisions 1 and 2)
 
-`src/replay.ts` replays a migration prefix for `adopt`, and for `compact` once implemented.
+`src/replay.ts` replays a migration prefix for `adopt`, and for `compact` once implemented (see
+Compact).
 
 **Replay database.** `withReplayDatabase(target, options, use)` runs `use` on:
 
@@ -227,6 +228,44 @@ root baseline may be the first entry.
 **Limit (H1).** That two PostgreSQL 18 minor versions give the same fingerprint for the same DDL
 is not verified: only 18.7 is tested. A supplied replay database of another minor version may
 therefore report differences that are not schema changes.
+
+## Compact (ADR 0033 Decisions 1 and 2)
+
+`src/compact.ts` reads and writes a baseline on a caller's session. `compact` itself is not
+implemented yet.
+
+**Reading.** `renderBaseline(session, scope, scripts)` takes the prefix as `checkPrefix` returns
+it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `extractSchema` over
+`scope`, with its read-back check, and drops the notes.
+
+**Refusals.** It fails before writing any text with "Cannot compact migrations 1 to N: the
+replayed schema holds objects a baseline cannot write:" and one `formatExtractOmissions` line per
+omission and per advanced sequence: "unsupported sequence position <schema>.<name> (nextval was
+called by the migrations)" (`is_called`). There is no opt-in.
+
+**Writing.** The extracted parts are parsed, mapped with `toDatabaseSchema` (`partsModel`) and
+written as the first migration of that model (`firstMigration`). No row, external object or
+`CONCURRENTLY` is written.
+
+- **Extension pin rule.** Extract reads installed versions, so the version of each extension the
+  prefix did not pin is removed before planning. `pinnedExtensions` (`src/script.ts`) reads the
+  script bodies in order: the last `CREATE EXTENSION` of a name has `VERSION`, or an `ALTER
+  EXTENSION … UPDATE TO` follows it. `DROP EXTENSION` clears the pin.
+- **Position statements.** A managed sequence (standalone, serial-owned or identity) with
+  `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
+  or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
+  statements before `COMMIT`.
+- **Text.** `-- uncutsql-down unavailable: Compacted baseline.`, the script with the lowering's
+  warning comments, a final newline. No chain header. A tip without objects gives an empty
+  transaction.
+
+**Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
+the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
+`is_called`; per materialized view, `relispopulated`. An identity sequence is named
+`schema.table.column`, since its own name follows the table's history. History tables are left
+out. Row text depends on session settings, so compare reads made under the same ones.
+
+**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 and 2, and H1).
 
 ## Object differences (ADR 0032 Decision 4)
 
@@ -675,7 +714,8 @@ Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its 
 acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
 included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
 `tests/extract.native.test.ts`, `tests/references.native.test.ts` (ADR 0031) and
-`tests/replay.native.test.ts` and `tests/adopt.native.test.ts` (ADR 0032) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
+`tests/replay.native.test.ts` and `tests/adopt.native.test.ts` (ADR 0032) and
+`tests/compact.native.test.ts` (ADR 0033) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
 them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it

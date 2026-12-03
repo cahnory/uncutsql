@@ -339,6 +339,74 @@ const stepTarget = ({ sql, tokens }: Statement): StepTarget => {
   };
 };
 
+const nameAt = (tokens: readonly Token[], index: number): string | undefined => {
+  const token = tokens[index];
+  return token?.kind === "word" || token?.kind === "quoted" ? token.value : undefined;
+};
+
+/** Whether a `VERSION` clause follows the name of a `CREATE EXTENSION`, from `index`. */
+const hasVersion = (tokens: readonly Token[], index: number): boolean => {
+  for (let offset = index; offset < tokens.length; offset++) {
+    const keyword = wordAt(tokens, offset);
+    if (keyword === "version") {
+      return true;
+    }
+    // A schema may itself be named `version`.
+    if (keyword === "schema") {
+      offset++;
+    }
+  }
+  return false;
+};
+
+/**
+ * The extensions whose version the scripts, in order, leave pinned (ADR 0033 Decision 1): the
+ * last `CREATE EXTENSION` of the name has `VERSION`, or an `ALTER EXTENSION … UPDATE TO` follows
+ * it. `DROP EXTENSION` clears the pin.
+ */
+export const pinnedExtensions = (
+  scripts: readonly Script[],
+): Effect.Effect<ReadonlySet<string>, PostgresExecutionError> =>
+  Effect.try({
+    catch: scriptError,
+    try: () => {
+      const pinned = new Set<string>();
+      for (const { sql } of scripts.flatMap(({ body }) => body)) {
+        const { tokens } = split(sql)[0]!;
+        const verb = wordAt(tokens, 0);
+        if (wordAt(tokens, 1) !== "extension") {
+          continue;
+        }
+        const index = wordAt(tokens, 2) !== "if" ? 2 : verb === "create" ? 5 : 4;
+        const name = nameAt(tokens, index);
+        if (name === undefined) {
+          continue;
+        }
+        if (verb === "create") {
+          if (hasVersion(tokens, index + 1)) {
+            pinned.add(name);
+          } else {
+            pinned.delete(name);
+          }
+        } else if (verb === "alter") {
+          if (wordAt(tokens, index + 1) === "update" && wordAt(tokens, index + 2) === "to") {
+            pinned.add(name);
+          }
+        } else if (verb === "drop") {
+          // A comma-separated list of names.
+          for (let offset = index; nameAt(tokens, offset) !== undefined; offset += 2) {
+            pinned.delete(nameAt(tokens, offset)!);
+            const next = tokens[offset + 1];
+            if (next?.kind !== "symbol" || next.value !== ",") {
+              break;
+            }
+          }
+        }
+      }
+      return pinned;
+    },
+  });
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
