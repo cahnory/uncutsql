@@ -1442,6 +1442,29 @@ generated `LANGUAGE sql` function whose body uses the new label fails when appli
 `ALTER TYPE … RENAME TO` and `RENAME VALUE` are gone (supersedes ADR 0028 Decision 1 on this
 point); `SET SCHEMA` is now only "not supported yet".
 
+## Static replay: sequences and functions (ADR 0036, S5-4)
+
+`codecs/alter-sequence.ts` reads the three `ALTER SEQUENCE` shapes and `codecs/drop-objects.ts`
+`DROP SEQUENCE` and `DROP FUNCTION`; `model/alterations.ts` applies the drops and the rename.
+
+- Options (`alteredSequenceModel`): the values the model omits are made explicit before the change,
+  because PostgreSQL stores them. `AS` moves a bound equal to the old type's extreme.
+- An `ALTER SEQUENCE … OWNED BY` whose table or column is missing is `UndeclaredSequenceOwner`;
+  `SequenceOwnerSchema` and `SequenceOwnerNotTable` are as in `CREATE SEQUENCE`, which keeps
+  `UndeclaredTable` and `UndeclaredColumn`. A second owner stays `DuplicateSequenceOwner`:
+  generated scripts write `OWNED BY NONE` first.
+- `DROP FUNCTION` refuses every dependent of `functionDependents`, more than the trigger, default
+  and check that ADR 0036 names, as PostgreSQL does.
+
+**Breaking changes:** `AlterSequence` (the type of `alterSequence` and `grammar.alterSequence`) is a
+union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"`),
+`AlterSequenceRename` and `AlterSequenceOptions`; `Statement` also gains `DropSequence` and
+`DropFunction`, and `PostgresqlStatementMembers` gains `DROP_SEQUENCE` and `DROP_FUNCTION`.
+
+**Changed messages and codes:** `ALTER SEQUENCE` failures start with the statement; a missing owner
+table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
+are no longer rejected.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

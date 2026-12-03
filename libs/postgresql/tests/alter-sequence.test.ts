@@ -90,16 +90,12 @@ test("every other ALTER SEQUENCE action is rejected under the corpus key", () =>
   const cases: readonly (readonly [string, string])[] = [
     ["ALTER SEQUENCE s RESTART", "ALTER SEQUENCE … RESTART"],
     ["ALTER SEQUENCE s RESTART WITH 5", "ALTER SEQUENCE … RESTART"],
-    ["ALTER SEQUENCE s RENAME TO r", "ALTER SEQUENCE … RENAME TO"],
+    ["ALTER SEQUENCE s INCREMENT 2 RESTART", "ALTER SEQUENCE … RESTART"],
     ["ALTER SEQUENCE s SET SCHEMA a", "ALTER SEQUENCE … SET SCHEMA"],
     ["ALTER SEQUENCE s OWNER TO me", "ALTER SEQUENCE … OWNER TO"],
-    ["ALTER SEQUENCE s INCREMENT BY 2", "ALTER SEQUENCE … INCREMENT"],
-    ["ALTER SEQUENCE s MAXVALUE 9", "ALTER SEQUENCE … MAXVALUE"],
-    ["ALTER SEQUENCE s NO MINVALUE", "ALTER SEQUENCE … NO MINVALUE"],
-    ["ALTER SEQUENCE s CACHE 3", "ALTER SEQUENCE … CACHE"],
-    ["ALTER SEQUENCE s AS integer", "ALTER SEQUENCE … AS"],
     ["ALTER SEQUENCE IF EXISTS s OWNED BY t.c", "ALTER SEQUENCE IF EXISTS"],
-    ["ALTER SEQUENCE s OWNED BY NONE", "OWNED BY NONE"],
+    ["ALTER SEQUENCE s RENAME TO r CYCLE", "multiple ALTER SEQUENCE options"],
+    ["ALTER SEQUENCE s CYCLE OWNED BY t.c", "multiple ALTER SEQUENCE options"],
     ["ALTER SEQUENCE s OWNED BY t.c RESTART", "multiple ALTER SEQUENCE options"],
     ["ALTER SEQUENCE s OWNED BY t.c INCREMENT 2", "multiple ALTER SEQUENCE options"],
   ];
@@ -160,9 +156,11 @@ test("the pg_dump spelling of a serial column gives the serial model", () => {
 test("ALTER SEQUENCE reports each owner problem", () => {
   const table = "CREATE TABLE t (a integer, b integer);";
   assert.deepEqual(codes(`${table} ALTER SEQUENCE s OWNED BY t.a`), ["UndeclaredSequence"]);
-  assert.deepEqual(codes("CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.a"), ["UndeclaredTable"]);
+  assert.deepEqual(codes("CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.a"), [
+    "UndeclaredSequenceOwner",
+  ]);
   assert.deepEqual(codes(`${table} CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.z`), [
-    "UndeclaredColumn",
+    "UndeclaredSequenceOwner",
   ]);
   assert.deepEqual(
     codes(
@@ -182,7 +180,7 @@ test("ALTER SEQUENCE reports each owner problem", () => {
   );
   // The owner must be declared before the statement, as for CREATE SEQUENCE … OWNED BY.
   assert.deepEqual(codes(`CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.a; ${table}`), [
-    "UndeclaredTable",
+    "UndeclaredSequenceOwner",
   ]);
   // A table or a view named like the sequence is not a sequence.
   assert.deepEqual(codes(`${table} ALTER SEQUENCE t OWNED BY t.a`), ["NotASequence"]);

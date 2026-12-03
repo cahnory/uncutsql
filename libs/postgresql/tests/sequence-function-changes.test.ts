@@ -1,0 +1,257 @@
+// `DROP SEQUENCE`, the `ALTER SEQUENCE` actions and `DROP FUNCTION` (ADR 0036 slice S5-4): round
+// trips, application in source order and each precondition failure with its statement.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import { diffStructures } from "@uncutsql/core";
+import type { DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
+
+import { dialect } from "../src/index.ts";
+
+const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
+
+const model = (sql: string): DatabaseSchema => Effect.runSync(dialect.toDatabaseSchema(parse(sql)));
+
+const diagnosticsOf = (sql: string): readonly DiffDiagnostic[] => {
+  const result = Effect.runSync(Effect.result(dialect.toDatabaseSchema(parse(sql))));
+  assert.ok(Result.isFailure(result), `${sql} maps to a model`);
+  return (result.failure as { readonly diagnostics: readonly DiffDiagnostic[] }).diagnostics;
+};
+
+const equal = (script: string, declared: string) => {
+  const diff = Effect.runSync(diffStructures(dialect, model(declared), model(script)));
+  assert.deepEqual(diff.changes, [], script);
+};
+
+/** The last statement of `sql`, and only it, fails with `code`. */
+const fails = (sql: string, code: string, message: RegExp) => {
+  const found = diagnosticsOf(sql);
+  assert.deepEqual(
+    found.map((item) => [item.code, item.statement]),
+    [[code, parse(sql).length - 1]],
+    `${sql}: ${found.map((item) => item.message).join("; ")}`,
+  );
+  assert.match(found[0]!.message, message);
+};
+
+test("the sequence and function forms round-trip", () => {
+  const source = [
+    "DROP SEQUENCE s RESTRICT",
+    'DROP SEQUENCE a.s, "T" RESTRICT',
+    "ALTER SEQUENCE s RENAME TO r",
+    'ALTER SEQUENCE a.s RENAME TO "R"',
+    "ALTER SEQUENCE s OWNED BY NONE",
+    "ALTER SEQUENCE s OWNED BY a.t.c",
+    "ALTER SEQUENCE s AS SMALLINT",
+    "ALTER SEQUENCE s AS INTEGER START WITH 2 INCREMENT BY -1 MINVALUE -9 MAXVALUE 9 CACHE 2 CYCLE",
+    "ALTER SEQUENCE s NO MINVALUE NO MAXVALUE NO CYCLE",
+    "DROP FUNCTION f() RESTRICT",
+    "DROP FUNCTION a.f(INTEGER, CHARACTER VARYING), g(public.state[]) RESTRICT",
+  ]
+    .map((statement) => `${statement};`)
+    .join("\n");
+  const ast = parse(source);
+  const written = Effect.runSync(dialect.format(ast));
+  assert.equal(written, source);
+  assert.deepEqual(parse(written), ast);
+  assert.deepEqual(parse(JSON.parse(JSON.stringify(written)) as string), ast);
+});
+
+test("forms that are not read end with 'is not supported yet'", () => {
+  for (const source of [
+    "DROP SEQUENCE s",
+    "DROP SEQUENCE s CASCADE",
+    "DROP SEQUENCE IF EXISTS s RESTRICT",
+    "DROP FUNCTION f()",
+    "DROP FUNCTION f RESTRICT",
+    "DROP FUNCTION f(a integer) RESTRICT",
+    "DROP FUNCTION f(VARIADIC integer[]) RESTRICT",
+    "DROP FUNCTION f() CASCADE",
+    "DROP FUNCTION IF EXISTS f() RESTRICT",
+  ]) {
+    const result = Effect.runSync(Effect.result(dialect.parse(source)));
+    assert.ok(Result.isFailure(result), source);
+    assert.match(String(result.failure), /is not supported yet/, source);
+  }
+});
+
+const sequence = (sql: string) => model(sql).sequences![0]!.definition;
+
+test("ALTER SEQUENCE options change the stored values as PostgreSQL does", () => {
+  // A changed increment moves no stored bound or start.
+  equal(
+    "CREATE SEQUENCE s; ALTER SEQUENCE s INCREMENT BY -1",
+    "CREATE SEQUENCE s INCREMENT BY -1 MINVALUE 1 MAXVALUE 9223372036854775807 START 1",
+  );
+  // `AS` moves the bounds that are the old type's extremes.
+  equal("CREATE SEQUENCE s; ALTER SEQUENCE s AS smallint", "CREATE SEQUENCE s AS smallint");
+  equal(
+    "CREATE SEQUENCE s AS smallint INCREMENT -1; ALTER SEQUENCE s AS bigint",
+    "CREATE SEQUENCE s AS bigint INCREMENT -1",
+  );
+  equal(
+    "CREATE SEQUENCE s MAXVALUE 100; ALTER SEQUENCE s AS integer",
+    "CREATE SEQUENCE s AS integer MAXVALUE 100",
+  );
+  equal(
+    "CREATE SEQUENCE s MINVALUE 5 MAXVALUE 9 CYCLE CACHE 4; ALTER SEQUENCE s NO MAXVALUE NO CYCLE CACHE 1",
+    "CREATE SEQUENCE s MINVALUE 5",
+  );
+  assert.deepEqual(sequence("CREATE SEQUENCE s START 3; ALTER SEQUENCE s START 7"), {
+    dataType: "bigint",
+    start: "7",
+  });
+});
+
+test("RENAME TO carries into defaults, views and comments", () => {
+  equal(
+    `CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval('s'));
+     CREATE VIEW v AS SELECT last_value FROM s; COMMENT ON SEQUENCE s IS 'x';
+     ALTER SEQUENCE s RENAME TO r`,
+    `CREATE SEQUENCE r; CREATE TABLE t (a bigint DEFAULT nextval('r'));
+     CREATE VIEW v AS SELECT last_value FROM r; COMMENT ON SEQUENCE r IS 'x'`,
+  );
+});
+
+test("OWNED BY NONE detaches the owner, which a drop of its table then keeps", () => {
+  equal(
+    "CREATE TABLE t (a integer); CREATE SEQUENCE s OWNED BY t.a; ALTER SEQUENCE s OWNED BY NONE; DROP TABLE t",
+    "CREATE SEQUENCE s",
+  );
+  equal("CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY NONE", "CREATE SEQUENCE s");
+});
+
+test("DROP SEQUENCE and DROP FUNCTION remove comments and free the name", () => {
+  equal(
+    "CREATE SEQUENCE s; COMMENT ON SEQUENCE s IS 'x'; DROP SEQUENCE s RESTRICT; CREATE SEQUENCE s",
+    "CREATE SEQUENCE s",
+  );
+  const create = "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'x'";
+  equal(
+    `${create}; COMMENT ON FUNCTION f(integer) IS 'x'; DROP FUNCTION f(int4) RESTRICT; ${create}`,
+    create,
+  );
+  // A dependent that is dropped with the function does not hold it back.
+  equal(
+    `CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS '1';
+     CREATE FUNCTION g(a integer DEFAULT f()) RETURNS integer LANGUAGE sql AS '1';
+     DROP FUNCTION f(), g(integer) RESTRICT; CREATE TABLE t (a integer)`,
+    "CREATE TABLE t (a integer)",
+  );
+  equal(
+    `CREATE TYPE e AS ENUM (); CREATE FUNCTION f(e) RETURNS integer LANGUAGE sql AS '1';
+     DROP FUNCTION f(public.e) RESTRICT; DROP TYPE e`,
+    "",
+  );
+});
+
+test("each sequence precondition fails at its statement", () => {
+  const table = "CREATE TABLE t (a integer);";
+  for (const action of ["RENAME TO r", "OWNED BY NONE", "CYCLE"]) {
+    fails(
+      `ALTER SEQUENCE s ${action}`,
+      "UndeclaredSequence",
+      /^ALTER SEQUENCE public\.s.*: sequence public\.s is not declared/,
+    );
+    fails(`${table} ALTER SEQUENCE t ${action}`, "NotASequence", /public\.t is a table/);
+  }
+  fails(
+    "CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.a",
+    "UndeclaredSequenceOwner",
+    /^ALTER SEQUENCE public\.s OWNED BY t\.a: /,
+  );
+  fails(
+    `${table} CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.z`,
+    "UndeclaredSequenceOwner",
+    /does not declare column z/,
+  );
+  fails(
+    `CREATE SCHEMA o; CREATE TABLE o.t (a integer); CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY o.t.a`,
+    "SequenceOwnerSchema",
+    /another schema/,
+  );
+  fails(
+    "CREATE SEQUENCE s; CREATE SEQUENCE r; ALTER SEQUENCE s RENAME TO r",
+    "RelationNameCollision",
+    /^ALTER SEQUENCE public\.s RENAME TO r: the name is taken by a sequence/,
+  );
+  fails(
+    `CREATE SEQUENCE s; ALTER SEQUENCE s RENAME TO ${"r".repeat(64)}`,
+    "NameTooLong",
+    /longer than/,
+  );
+  for (const options of ["INCREMENT 0", "CACHE 0", "AS text", "MAXVALUE 0", "START 0"]) {
+    fails(
+      `CREATE SEQUENCE s; ALTER SEQUENCE s ${options}`,
+      "InvalidSequenceOptions",
+      /public\.s: /,
+    );
+  }
+  fails(
+    "CREATE SEQUENCE s MAXVALUE 100000; ALTER SEQUENCE s AS smallint",
+    "InvalidSequenceOptions",
+    /out of range/,
+  );
+  fails("DROP SEQUENCE s RESTRICT", "UndeclaredSequence", /^DROP SEQUENCE public\.s: /);
+  fails(`${table} DROP SEQUENCE t RESTRICT`, "WrongObjectKind", /public\.t is a table/);
+  fails(
+    "CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval('s')); DROP SEQUENCE s RESTRICT",
+    "DependentObject",
+    /the default of column a of table public\.t depends on sequence public\.s/,
+  );
+  fails(
+    "CREATE TABLE t (a serial); DROP SEQUENCE t_a_seq RESTRICT",
+    "DependentObject",
+    /depends on sequence/,
+  );
+});
+
+test("a drop of several sequences or functions applies all or none", () => {
+  for (const sql of [
+    "CREATE SEQUENCE s; DROP SEQUENCE s, z RESTRICT; ALTER SEQUENCE s CYCLE",
+    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS '1'; DROP FUNCTION f(), z() RESTRICT; COMMENT ON FUNCTION f() IS 'x'",
+  ]) {
+    assert.deepEqual(
+      diagnosticsOf(sql).map((item) => item.statement),
+      [1],
+      sql,
+    );
+  }
+});
+
+test("DROP FUNCTION is refused by a missing signature and by each dependent", () => {
+  const f = "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql IMMUTABLE AS '1';";
+  const drop = "DROP FUNCTION f(integer) RESTRICT";
+  fails(drop, "UndeclaredFunction", /^DROP FUNCTION public\.f\(.*is not declared/i);
+  fails(`${f} DROP FUNCTION f(text) RESTRICT`, "UndeclaredFunction", /is not declared/);
+  fails(`DROP FUNCTION f(missing) RESTRICT`, "UndeclaredType", /missing/);
+  fails(
+    `${f} CREATE TABLE t (a integer DEFAULT f(1)); ${drop}`,
+    "DependentObject",
+    /the default of column a of table public\.t depends on function/,
+  );
+  fails(
+    `${f} CREATE TABLE t (a integer CHECK (f(a) > 0)); ${drop}`,
+    "DependentObject",
+    /check constraint.*of table public\.t depends on function/,
+  );
+  fails(
+    `${f} CREATE TABLE t (a integer); ALTER TABLE t ADD CONSTRAINT c CHECK (f(a) > 0); ${drop}`,
+    "DependentObject",
+    /check constraint c of table public\.t/,
+  );
+  fails(
+    `CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS ''; CREATE TABLE t (a integer);
+     CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION g();
+     DROP FUNCTION g() RESTRICT`,
+    "DependentObject",
+    /trigger x on public\.t depends on function public\.g/,
+  );
+  fails(
+    `${f} CREATE TABLE t (a integer); CREATE INDEX i ON t (f(a)); ${drop}`,
+    "DependentObject",
+    /index i of table public\.t/,
+  );
+});

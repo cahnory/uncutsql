@@ -177,6 +177,30 @@ const dropType = {
   accepted: ["DROP TYPE t", `drop type s."T"`],
   rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
 };
+const dropSequence = {
+  accepted: ["DROP SEQUENCE s RESTRICT", `drop sequence a."S", t restrict`],
+  rejected: [
+    "DROP SEQUENCE s",
+    "DROP SEQUENCE s CASCADE",
+    "DROP SEQUENCE IF EXISTS s RESTRICT",
+    "DROP VIEW v",
+  ],
+};
+const dropFunction = {
+  accepted: [
+    "DROP FUNCTION f() RESTRICT",
+    "drop function s.f(int, character varying), g(public.e[]) restrict",
+  ],
+  rejected: [
+    "DROP FUNCTION f()",
+    "DROP FUNCTION f RESTRICT",
+    "DROP FUNCTION f(a int) RESTRICT",
+    "DROP FUNCTION f(IN int) RESTRICT",
+    "DROP FUNCTION IF EXISTS f() RESTRICT",
+    "DROP FUNCTION f() CASCADE",
+    "DROP VIEW v",
+  ],
+};
 const dropIndex = {
   accepted: ["DROP INDEX i", `drop index concurrently s."I"`],
   rejected: ["DROP INDEX", "DROP INDEX IF EXISTS i", "DROP INDEX i, j", "DROP VIEW v"],
@@ -218,11 +242,15 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER SEQUENCE s OWNED BY t.c",
       "alter sequence a.s owned by a.t.c",
       'ALTER SEQUENCE "S" OWNED BY "T"."C"',
+      "ALTER SEQUENCE s OWNED BY NONE",
+      'alter sequence a.s rename to "R"',
+      "ALTER SEQUENCE s AS smallint INCREMENT -2 NO MINVALUE MAXVALUE 5 start 1 CACHE 3 NO CYCLE",
     ],
     rejected: [
       "ALTER SEQUENCE s",
       "ALTER SEQUENCE s OWNED BY t",
-      "ALTER SEQUENCE s OWNED BY NONE",
+      "ALTER SEQUENCE s RENAME TO r CYCLE",
+      "ALTER SEQUENCE s CYCLE NO CYCLE",
       "ALTER SEQUENCE s RESTART",
       "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
       "ALTER SEQUENCE s OWNED BY t.c RESTART",
@@ -534,7 +562,9 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  dropFunction,
   dropIndex,
+  dropSequence,
   dropTable,
   dropTrigger,
   dropType,
@@ -651,7 +681,9 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,

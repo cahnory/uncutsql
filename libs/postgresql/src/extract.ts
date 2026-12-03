@@ -552,7 +552,15 @@ const assignment = (
       case "DropTable":
         return table(statement.tables[0]!.name, statement.tables[0]!.schema);
       case "AlterSequence":
-        return table(statement.owner.table, statement.owner.schema);
+        return statement.owner === "NONE"
+          ? category("4-sequences")
+          : table(statement.owner.table, statement.owner.schema);
+      case "AlterSequenceOptions":
+      case "AlterSequenceRename":
+      case "DropSequence":
+        return category("4-sequences");
+      case "DropFunction":
+        return category("5-functions");
       case "CreateView":
       case "DropView":
         return category("7-views");

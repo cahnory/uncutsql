@@ -27,7 +27,14 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
-import type { DropIndex, DropTrigger, DropType, DropView } from "./drop-objects.ts";
+import type {
+  DropFunction,
+  DropIndex,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
@@ -71,7 +78,9 @@ export type Statement =
   | DeclareExternalFunction
   | DeclareExternalTable
   | DeclareExternalType
+  | DropFunction
   | DropIndex
+  | DropSequence
   | DropTable
   | DropTrigger
   | DropType
@@ -105,8 +114,12 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
+  readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
+  readonly DROP_SEQUENCE: StatementMember<DropSequence>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
@@ -144,13 +157,19 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropSequence: Codec<DropSequence>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
   readonly dropView: Codec<DropView>;
 }): PostgresqlStatementMembers => ({
-  ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
+  ALTER_SEQUENCE: {
+    codec: codecs.alterSequence,
+    modifiers: [],
+    tags: { AlterSequence: true, AlterSequenceOptions: true, AlterSequenceRename: true },
+  },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
   ALTER_TYPE: {
     codec: codecs.alterType,
@@ -178,7 +197,9 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },

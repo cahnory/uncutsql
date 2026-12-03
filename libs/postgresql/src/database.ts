@@ -55,7 +55,14 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
-import type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
+import type {
+  DropFunction,
+  DropIndex,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -70,7 +77,9 @@ import {
   alterColumn,
   dropColumn,
   dropConstraint,
+  dropFunctions,
   dropIndex,
+  dropSequences,
   dropTables,
   dropTrigger,
   dropView,
@@ -79,6 +88,7 @@ import {
   relationKindOf,
   renameColumn,
   renameConstraint,
+  renameSequence,
   renameTable,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
@@ -150,6 +160,7 @@ import {
 import { indexModel, methodViolations } from "./model/indexes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
+  alteredSequenceModel,
   alterSequenceSyntax,
   nextvalDefault,
   ownedByOf,
@@ -424,6 +435,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "DropSequence":
+      return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "DropFunction":
+      return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "CreateIndex":
       return relationIdentity(
         relationIdentity(statement.schema, statement.table).schema,
@@ -591,35 +606,41 @@ export const toDatabaseSchema = (
         },
       };
     };
-    /** The owner a sequence is declared with, or `undefined` after reporting why it is not one. */
+    /**
+     * The owner a sequence is declared with, or `undefined` after reporting why it is not one.
+     * `alter` is the `ALTER SEQUENCE` that sets it, as messages write it.
+     */
     const sequenceOwner = (
       identity: TableIdentity,
       written: SequenceOwnerName,
+      alter?: string,
     ): DatabaseSequence["owner"] => {
       const target = relationIdentity(written.schema, written.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}.${written.column}`;
       const table = relations.get(key);
+      const subject = `${alter === undefined ? "Sequence" : `${alter}: sequence`} ${identity.schema}.${identity.name} is owned by ${label}`;
+      const undeclared = (code: string) => (alter === undefined ? code : "UndeclaredSequenceOwner");
       if (target.schema !== identity.schema) {
         report(
           identity,
           "SequenceOwnerSchema",
-          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
+          `${subject}, which is in another schema: PostgreSQL requires the same schema`,
         );
       } else if (table === undefined) {
         const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
         report(
           identity,
-          other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
+          other === undefined ? undeclared("UndeclaredTable") : "SequenceOwnerNotTable",
           other === undefined
-            ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
-            : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
+            ? `${subject}, whose table no earlier CREATE TABLE declares`
+            : `${subject}, but ${target.name} is ${other}, not a table`,
         );
       } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
         report(
           identity,
-          "UndeclaredColumn",
-          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
+          undeclared("UndeclaredColumn"),
+          `${subject}, but the table does not declare column ${written.column}`,
           written.column,
         );
       } else {
@@ -631,6 +652,16 @@ export const toDatabaseSchema = (
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
+      let verb = `ALTER SEQUENCE ${label}`;
+      if (statement._tag === "AlterSequenceRename") {
+        verb += ` RENAME TO ${statement.target}`;
+      } else if (statement._tag === "AlterSequence") {
+        const { owner } = statement;
+        verb +=
+          owner === "NONE"
+            ? " OWNED BY NONE"
+            : ` OWNED BY ${owner.schema === undefined ? "" : `${owner.schema}.`}${owner.table}.${owner.column}`;
+      }
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
           report(
@@ -642,23 +673,46 @@ export const toDatabaseSchema = (
       }
       const sequence = sequences.get(key);
       if (sequence === undefined) {
-        const other = relations.has(key)
-          ? "a table"
-          : views.has(key)
-            ? "a view"
-            : indexes.has(key)
-              ? "an index"
-              : undefined;
-        report(
+        const other = relationKindOf(structure, key);
+        refused(
           identity,
-          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          verb,
           other === undefined
-            ? `ALTER SEQUENCE ${label} targets a sequence that no earlier CREATE SEQUENCE declares`
-            : `ALTER SEQUENCE ${label} targets ${other}, not a sequence`,
+            ? {
+                code: "UndeclaredSequence",
+                missing: key,
+                reason: `sequence ${label} is not declared by an earlier statement`,
+              }
+            : { code: "NotASequence", reason: `${label} is ${other}, not a sequence` },
         );
         return;
       }
-      const owner = sequenceOwner(identity, statement.owner);
+      if (statement._tag === "AlterSequenceRename") {
+        const refusal = renameSequence(structure, key, statement.target);
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      if (statement._tag === "AlterSequenceOptions") {
+        const { definition, problems } = alteredSequenceModel(
+          sequence.definition as Parameters<typeof alteredSequenceModel>[0],
+          statement,
+        );
+        for (const problem of problems) {
+          report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+        }
+        if (!problems.length) {
+          sequences.set(key, { ...sequence, definition });
+        }
+        return;
+      }
+      if (statement.owner === "NONE") {
+        const { owner: _owner, ...unowned } = sequence;
+        sequences.set(key, unowned);
+        return;
+      }
+      const owner = sequenceOwner(identity, statement.owner, verb);
       if (owner === undefined) {
         return;
       }
@@ -666,12 +720,42 @@ export const toDatabaseSchema = (
         report(
           identity,
           "DuplicateSequenceOwner",
-          `ALTER SEQUENCE ${label} sets an owner, but the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
+          `${verb}: the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
           statement.owner.column,
         );
         return;
       }
       sequences.set(key, { ...sequence, owner });
+    };
+    const dropSequence = (statement: DropSequence) => {
+      const targets = statement.sequences.map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP SEQUENCE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const refusal = dropSequences(structure, targets);
+      if (refusal !== undefined) {
+        refused(targets[0]!, verb, refusal);
+      }
+    };
+    const dropFunction = (statement: DropFunction) => {
+      const targets = new Map<string, string>();
+      const identities = statement.functions.map((item) => {
+        const { function: wanted, problems } = functionModel({
+          _tag: "CreateFunction",
+          arguments: item.arguments.map(({ type }) => ({ type: type as TypeName })),
+          name: item.name,
+          options: [],
+          orReplace: false,
+          ...(item.schema === undefined ? {} : { schema: item.schema }),
+        });
+        for (const problem of problems) {
+          report(wanted.identity, problem.code, `DROP FUNCTION: ${problem.message}`);
+        }
+        targets.set(functionKey(wanted), functionLabel(wanted));
+        return wanted.identity;
+      });
+      const refusal = dropFunctions(structure, targets);
+      if (refusal !== undefined) {
+        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
+      }
     };
     const createFunction = (original: CreateFunction) => {
       const identity = relationIdentity(original.schema, original.name);
@@ -1771,6 +1855,14 @@ export const toDatabaseSchema = (
             commentOn(statement);
           }
           break;
+        case "DropFunction":
+          if (!extended.problems.length && !problems.length) {
+            dropFunction(statement);
+          }
+          break;
+        case "DropSequence":
+          dropSequence(statement);
+          break;
         case "AlterTypeAddValue":
           alterType(statement);
           break;
@@ -1786,6 +1878,8 @@ export const toDatabaseSchema = (
           declareExternalType(statement);
           break;
         case "AlterSequence":
+        case "AlterSequenceOptions":
+        case "AlterSequenceRename":
           alterSequence(statement);
           break;
         case "AlterTable":

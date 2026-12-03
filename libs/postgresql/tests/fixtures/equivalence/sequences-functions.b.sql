@@ -1,0 +1,3 @@
+CREATE TABLE t (id integer, n bigint);
+CREATE SEQUENCE counter AS bigint INCREMENT BY 2 MAXVALUE 1000 CYCLE OWNED BY t.n;
+ALTER TABLE t ALTER COLUMN n SET DEFAULT nextval('counter');

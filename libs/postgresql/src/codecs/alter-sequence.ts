@@ -1,41 +1,75 @@
+// `ALTER SEQUENCE` with one of `OWNED BY`, `RENAME TO` or `[AS type] option …` (ADR 0022
+// Decision 2, ADR 0036). `RESTART`, `IF EXISTS` and other actions are committed errors.
 import { Effect } from "effect";
 
 import { located, make, parseError } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { isKeyword, tokensAt } from "./alter-table.ts";
 import { decodeSequenceOwner, encodeSequenceOwner } from "./create-sequence.ts";
-import type { SequenceOwnerName } from "./create-sequence.ts";
+import type { SequenceAs, SequenceOwnerName } from "./create-sequence.ts";
 import {
   decodeQualifiedName,
+  decodeSequenceOption,
   encodeQualifiedName,
+  encodeSequenceOption,
   finish,
+  need,
   phrase,
   reader,
+  sequenceOptionGroup,
   take,
   unsupported,
 } from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import type { SequenceOption } from "./create-table/types.ts";
 import { encodeError, rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import type { TypeName } from "./type-name.ts";
 
-/**
- * `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column` (ADR 0022 Decision 2). It is the
- * only action of `ALTER SEQUENCE` the dialect accepts.
- */
-export interface AlterSequence {
-  readonly _tag: "AlterSequence";
+interface SequenceTarget {
   readonly name: string;
-  readonly owner: SequenceOwnerName;
   readonly schema?: string;
 }
 
+/** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`, or `OWNED BY NONE`. */
+export interface AlterSequenceOwner extends SequenceTarget {
+  readonly _tag: "AlterSequence";
+  readonly owner: SequenceOwnerName | "NONE";
+}
+
+/** `ALTER SEQUENCE [schema.]name RENAME TO target`. */
+export interface AlterSequenceRename extends SequenceTarget {
+  readonly _tag: "AlterSequenceRename";
+  readonly target: string;
+}
+
+/** `ALTER SEQUENCE [schema.]name [AS type] option …`. The options keep their written order. */
+export interface AlterSequenceOptions extends SequenceTarget {
+  readonly _tag: "AlterSequenceOptions";
+  /** At least one. */
+  readonly options: readonly (SequenceAs | SequenceOption)[];
+}
+
+export type AlterSequence = AlterSequenceOptions | AlterSequenceOwner | AlterSequenceRename;
+
 const words = {
   alter: keyword("ALTER"),
+  as: keyword("AS"),
   ifExists: phrase("IF EXISTS"),
   ownedBy: phrase("OWNED BY"),
+  renameTo: phrase("RENAME TO"),
   sequence: keyword("SEQUENCE"),
 };
+
+/** Options that a migration never writes. */
+const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
+  [phrase("SEQUENCE NAME"), "SEQUENCE NAME"],
+  [keyword("RESTART"), "ALTER SEQUENCE … RESTART"],
+  [keyword("LOGGED"), "LOGGED"],
+  [keyword("UNLOGGED"), "UNLOGGED"],
+];
 
 /** The action at the cursor as the corpus classifier's key names it, without operands. */
 const actionKey = (tokens: readonly string[]): string => {
@@ -43,18 +77,77 @@ const actionKey = (tokens: readonly string[]): string => {
   if (first === undefined) {
     return "ALTER SEQUENCE";
   }
-  const named =
-    first === "RENAME" || first === "OWNER"
-      ? [first, "TO"]
-      : first === "SET" || first === "NO"
-        ? [first, second]
-        : [first];
+  const named = first === "OWNER" ? [first, "TO"] : first === "SET" ? [first, second] : [first];
   return `ALTER SEQUENCE … ${named.filter((token) => token !== undefined && isKeyword(token)).join(" ")}`;
 };
 
-/** Builds `ALTER SEQUENCE … OWNED BY`; every other action is a committed error that names it. */
-export const alterSequenceRule = (names: PostgresNames): Codec<AlterSequence> =>
-  located(
+/** Builds `ALTER SEQUENCE`; every other action is a committed error that names it. */
+export const alterSequenceRule = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+): Codec<AlterSequence> => {
+  const decodeOption = (
+    state: Reader,
+  ): Effect.Effect<SequenceAs | SequenceOption | undefined, ParseError> =>
+    Effect.gen(function* () {
+      if ((yield* take(state, words.as)) !== undefined) {
+        return { _tag: "As" as const, type: yield* need(state, typeName) };
+      }
+      return yield* decodeSequenceOption(state, rejectedOptions);
+    });
+  const decodeOptions = (state: Reader) =>
+    Effect.gen(function* () {
+      const options: (SequenceAs | SequenceOption)[] = [];
+      const groups = new Set<string>();
+      while (true) {
+        const at = state.cursor;
+        const option = yield* decodeOption(state);
+        if (option === undefined) {
+          return options;
+        }
+        const group = option._tag === "As" ? "as" : sequenceOptionGroup(option);
+        if (groups.has(group)) {
+          return yield* rejectAt(at, "sequence options without conflicting or redundant options");
+        }
+        groups.add(group);
+        options.push(option);
+      }
+    });
+  /** Rejects a second action after the first. */
+  const rejectMore = (state: Reader) =>
+    Effect.gen(function* () {
+      const [next] = yield* tokensAt(state.cursor, 1);
+      if (next !== undefined && isKeyword(next)) {
+        return yield* rejectAt(state.cursor, unsupported("multiple ALTER SEQUENCE options"));
+      }
+    });
+  const encodeAction = (value: AlterSequence): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      if (value._tag === "AlterSequenceRename") {
+        return `RENAME TO ${yield* names.columnId.encode(value.target)}`;
+      }
+      if (value._tag === "AlterSequence") {
+        if (value.owner === "NONE") {
+          return "OWNED BY NONE";
+        }
+        if (typeof value.owner !== "object" || value.owner === null) {
+          return yield* encodeError("An ALTER SEQUENCE needs an OWNED BY owner");
+        }
+        return `OWNED BY ${yield* encodeSequenceOwner(names, value.owner)}`;
+      }
+      if (!Array.isArray(value.options) || value.options.length === 0) {
+        return yield* encodeError("An ALTER SEQUENCE needs at least one option");
+      }
+      const parts = yield* Effect.forEach(
+        value.options as readonly (SequenceAs | SequenceOption)[],
+        (option) =>
+          option._tag === "As"
+            ? Effect.map(typeName.encode(option.type), (type) => `AS ${type}`)
+            : encodeSequenceOption(option),
+      );
+      return parts.join(" ");
+    });
+  return located(
     "AlterSequence",
     make<AlterSequence>({
       decode: (cursor) =>
@@ -66,48 +159,44 @@ export const alterSequenceRule = (names: PostgresNames): Codec<AlterSequence> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "ALTER SEQUENCE"));
           }
-          const ifExists = state.cursor;
-          const hasIfExists = (yield* take(state, words.ifExists)) !== undefined;
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          const [first, second] = yield* tokensAt(state.cursor, 2);
-          if (first !== "OWNED" || second !== "BY") {
+          if ((yield* take(state, words.ifExists)) !== undefined) {
+            return yield* rejectAt(state.cursor, unsupported("ALTER SEQUENCE IF EXISTS"));
+          }
+          const target = yield* decodeQualifiedName(names, state);
+          if ((yield* take(state, words.renameTo)) !== undefined) {
+            const renamed = yield* need(state, names.columnId);
+            yield* rejectMore(state);
+            return finish(state, {
+              _tag: "AlterSequenceRename" as const,
+              ...target,
+              target: renamed,
+            });
+          }
+          if ((yield* take(state, words.ownedBy)) !== undefined) {
+            const owner = yield* decodeSequenceOwner(names, state);
+            yield* rejectMore(state);
+            return finish(state, { _tag: "AlterSequence" as const, ...target, owner });
+          }
+          const options = yield* decodeOptions(state);
+          if (options.length === 0) {
             return yield* rejectAt(
               state.cursor,
               unsupported(actionKey(yield* tokensAt(state.cursor, 2))),
             );
           }
-          if (hasIfExists) {
-            return yield* rejectAt(ifExists, unsupported("ALTER SEQUENCE IF EXISTS"));
-          }
-          yield* take(state, words.ownedBy);
-          const ownerAt = state.cursor;
-          const owner = yield* decodeSequenceOwner(names, state);
-          if (owner === "NONE") {
-            return yield* rejectAt(ownerAt, unsupported("OWNED BY NONE"));
-          }
-          const [next] = yield* tokensAt(state.cursor, 1);
-          if (next !== undefined && isKeyword(next)) {
-            return yield* rejectAt(state.cursor, unsupported("multiple ALTER SEQUENCE options"));
-          }
-          return finish(state, {
-            _tag: "AlterSequence" as const,
-            name,
-            owner,
-            ...(schema === undefined ? {} : { schema }),
-          });
+          yield* rejectMore(state);
+          return finish(state, { _tag: "AlterSequenceOptions" as const, ...target, options });
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          if (typeof value.owner !== "object" || value.owner === null) {
-            return yield* encodeError("An ALTER SEQUENCE needs an OWNED BY owner");
-          }
           const target = yield* encodeQualifiedName(
             names,
             value.schema === undefined
               ? { name: value.name }
               : { name: value.name, schema: value.schema },
           );
-          return `ALTER SEQUENCE ${target} OWNED BY ${yield* encodeSequenceOwner(names, value.owner)}`;
+          return `ALTER SEQUENCE ${target} ${yield* encodeAction(value)}`;
         }),
     }),
   );
+};

@@ -40,7 +40,9 @@ import type {
   DeclareExternalFunction,
   DeclareExternalTable,
   DeclareExternalType,
+  DropFunction,
   DropIndex,
+  DropSequence,
   DropTable,
   DropTrigger,
   DropType,
@@ -112,7 +114,9 @@ assertType<
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
+    | DropFunction
     | DropIndex
+    | DropSequence
     | DropTable
     | DropTrigger
     | DropType

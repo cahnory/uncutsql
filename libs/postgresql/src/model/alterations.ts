@@ -5,6 +5,7 @@ import type {
   Constraint,
   DatabaseColumn,
   DatabaseEnum,
+  DatabaseFunction,
   DatabaseIndex,
   DatabaseSequence,
   DatabaseTable,
@@ -31,7 +32,9 @@ import type { ColumnsOf, Entry, RelationChange } from "./column-uses.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { relationIdentity } from "./identity.ts";
+import { functionDependents } from "./function-calls.ts";
+import type { FunctionDependent } from "./function-calls.ts";
+import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
@@ -349,6 +352,154 @@ const notDroppable = (
         "WrongObjectKind",
         `${label(identity)} is ${holder}, not ${wanted === "index" ? "an" : "a"} ${wanted}`,
       );
+};
+
+/** `DROP SEQUENCE`: all or none, and no default or view may use a dropped sequence. */
+export const dropSequences = (
+  state: Structure,
+  identities: readonly TableIdentity[],
+): Refusal | undefined => {
+  for (const identity of identities) {
+    const key = tableKey(identity);
+    if (!state.sequences.has(key)) {
+      return notDroppable(state, identity, "sequence", "UndeclaredSequence");
+    }
+    const user = sequenceUser(state, key, () => false);
+    if (user !== undefined) {
+      return refusal("DependentObject", `${user} depends on sequence ${label(identity)}`);
+    }
+  }
+  const dropped = new Set(identities.map(tableKey));
+  dropped.forEach((key) => state.sequences.delete(key));
+  moveComments(state, (kind, owner, name) =>
+    kind === "sequence" && dropped.has(owner) ? undefined : slot(kind, owner, name),
+  );
+  return undefined;
+};
+
+/** `ALTER SEQUENCE … RENAME TO`, which `nextval` defaults, views and comments follow. */
+export const renameSequence = (
+  state: Structure,
+  key: string,
+  name: string,
+): Refusal | undefined => {
+  const sequence = state.sequences.get(key)!;
+  const identity = { ...sequence.identity, name };
+  if (nameTooLong(name)) {
+    return refusal(
+      "NameTooLong",
+      `name ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes`,
+    );
+  }
+  const holder = holderOfName(state, identity);
+  if (holder !== undefined) {
+    return refusal("RelationNameCollision", `the name is taken by ${holder}`);
+  }
+  const read = columnsOf(state);
+  const views = [...state.views].map(([viewKey, view]) => ({
+    result: rewriteRelation(view.query, { relation: key, table: name }, read),
+    view,
+    viewKey,
+  }));
+  const blocked = views.find(({ result }) => result.unsupported !== undefined);
+  if (blocked !== undefined) {
+    return refusal(
+      "IncompatibleChange",
+      `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
+    );
+  }
+  const next = tableKey(identity);
+  const renamed = (item: Constraint): Constraint => {
+    const expression = properties(item)["expression"] as
+      | { readonly _tag?: string; readonly sequence?: TableIdentity }
+      | undefined;
+    return expression?._tag === "NextValue" && tableKey(expression.sequence!) === key
+      ? ({
+          ...item,
+          properties: { ...item.properties, expression: { ...expression, sequence: identity } },
+        } as Constraint)
+      : item;
+  };
+  for (const [tableName, table] of state.relations) {
+    state.relations.set(tableName, mapConstraints(table, renamed));
+  }
+  for (const { result, view, viewKey } of views) {
+    if (result.node !== view.query) {
+      state.views.set(viewKey, { ...view, query: result.node });
+    }
+  }
+  state.sequences.delete(key);
+  state.sequences.set(next, { ...sequence, identity, name });
+  moveComments(state, (kind, owner, item) =>
+    slot(kind, kind === "sequence" && owner === key ? next : owner, item),
+  );
+  return undefined;
+};
+
+/** What depends on a function, as messages write it. */
+const dependentLabel = (dependent: FunctionDependent): string => {
+  const of = label(dependent.identity);
+  switch (dependent.kind) {
+    case "trigger":
+      return `trigger ${dependent.trigger} on ${of}`;
+    case "column default":
+      return `the default of column ${dependent.column} of table ${of}`;
+    case "generated column":
+      return `generated column ${dependent.column} of table ${of}`;
+    case "check constraint":
+      return `${dependent.constraint === undefined ? "a check constraint" : `check constraint ${dependent.constraint}`} of table ${of}`;
+    case "index":
+      return `index ${dependent.index} of table ${of}`;
+    case "function argument default":
+      return `an argument default of function ${of}`;
+    default:
+      return `${dependent.kind} ${of}`;
+  }
+};
+
+/**
+ * `DROP FUNCTION` of the functions `targets`, by key and label: all or none. Every dependent
+ * refuses it but an argument default of a function dropped with it.
+ */
+export const dropFunctions = (
+  state: Structure & { readonly functions: Map<string, DatabaseFunction> },
+  targets: ReadonlyMap<string, string>,
+): Refusal | undefined => {
+  for (const [key, written] of targets) {
+    if (!state.functions.has(key)) {
+      return refusal(
+        "UndeclaredFunction",
+        `function ${written} is not declared by an earlier statement`,
+        { missing: JSON.stringify(["function", key]) },
+      );
+    }
+  }
+  const dependents = functionDependents({
+    functions: [...state.functions.values()],
+    namespaces: [],
+    tables: [...state.relations].map(([key, table]) => ({
+      ...table,
+      indexes: state.tableIndexes.get(key) ?? [],
+    })),
+    triggers: [...state.triggers.values()],
+    views: [...state.views.values()],
+  });
+  for (const [key, written] of targets) {
+    const dependent = dependents
+      .get(key)
+      ?.find((item) => item.function === undefined || !targets.has(item.function));
+    if (dependent !== undefined) {
+      return refusal(
+        "DependentObject",
+        `${dependentLabel(dependent)} depends on function ${written}`,
+      );
+    }
+  }
+  targets.forEach((_, key) => state.functions.delete(key));
+  moveComments(state, (kind, owner, name) =>
+    kind === "function" && targets.has(owner) ? undefined : slot(kind, owner, name),
+  );
+  return undefined;
 };
 
 /** The foreign key that needs a unique index over `columns` once `index` of `table` is gone. */

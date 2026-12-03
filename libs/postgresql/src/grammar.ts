@@ -53,12 +53,21 @@ import type {
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import {
+  dropFunctionRule,
   dropIndexRule,
+  dropSequenceRule,
   dropTriggerRule,
   dropTypeRule,
   dropViewRule,
 } from "./codecs/drop-objects.ts";
-import type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
+import type {
+  DropFunction,
+  DropIndex,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
 import { dropTableRule } from "./codecs/drop-table.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -81,7 +90,7 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
-  /** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`. */
+  /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
@@ -134,8 +143,12 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
+  readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
+  readonly dropSequence: Codec<DropSequence>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
   /** `DROP TRIGGER name ON [schema.]relation`. */
@@ -237,6 +250,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
   const dropType = dropTypeRule(names);
+  const dropSequence = dropSequenceRule(names);
+  const dropFunction = dropFunctionRule(names, type);
   const dropView = dropViewRule(names);
   const alterTable = alterTableRule({
     columnDefinition,
@@ -248,7 +263,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
-  const alterSequence = alterSequenceRule(names);
+  const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
@@ -276,7 +291,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      dropFunction,
       dropIndex,
+      dropSequence,
       dropTable,
       dropTrigger,
       dropType,
@@ -306,7 +323,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    dropFunction,
     dropIndex,
+    dropSequence,
     dropTable,
     dropTrigger,
     dropType,
@@ -343,7 +362,7 @@ export const query: Codec<Query> = grammar.query;
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
 
-/** `ALTER SEQUENCE … OWNED BY` of the default grammar. */
+/** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
 /** `ALTER TABLE` of the default grammar. */
@@ -360,6 +379,12 @@ export const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
 
 /** `DROP [MATERIALIZED] VIEW` of the default grammar. */
 export const dropView: Codec<DropView> = grammar.dropView;
+
+/** `DROP SEQUENCE` of the default grammar. */
+export const dropSequence: Codec<DropSequence> = grammar.dropSequence;
+
+/** `DROP FUNCTION` of the default grammar. */
+export const dropFunction: Codec<DropFunction> = grammar.dropFunction;
 
 /** `DROP TYPE` of the default grammar. */
 export const dropType: Codec<DropType> = grammar.dropType;

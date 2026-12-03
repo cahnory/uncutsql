@@ -18,6 +18,8 @@ export {
   declareExternalFunction,
   declareExternalTable,
   declareExternalType,
+  dropFunction,
+  dropSequence,
   dropType,
   expression,
   grammar,
@@ -105,7 +107,12 @@ export type {
   ExtensionTypeModifier,
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
-export type { AlterSequence } from "./codecs/alter-sequence.ts";
+export type {
+  AlterSequence,
+  AlterSequenceOptions,
+  AlterSequenceOwner,
+  AlterSequenceRename,
+} from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,
   AlterTable,
@@ -125,7 +132,15 @@ export type {
   AlterTableSetIdentity,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
-export type { DropIndex, DropTrigger, DropType, DropView } from "./codecs/drop-objects.ts";
+export type {
+  DropFunction,
+  DropIndex,
+  DroppedFunction,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";

@@ -80,9 +80,20 @@ To apply those migrations, also install
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
   already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
-  error: an owner is never replaced. Every other `ALTER SEQUENCE` action (`RESTART`, `RENAME TO`,
-  `SET SCHEMA`, `OWNER TO`, any sequence option), `IF EXISTS`, several actions and `OWNED BY NONE`
-  are rejected with a message naming them.
+  error: an owner is never replaced; write `OWNED BY NONE` first.
+- **`ALTER SEQUENCE sequence`** with `OWNED BY NONE`, `RENAME TO name` or
+  `[AS type] option …` (the options of `CREATE SEQUENCE`), and
+  **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
+  sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
+  in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
+  view uses the sequence, and a list applies whole or not at all. `RESTART`, `SET SCHEMA`,
+  `OWNER TO`, `IF EXISTS`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
+  not supported yet.
+- **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
+  It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view
+  uses the function, unless the dependent is an argument default of a function dropped with it.
+  Function bodies are not read. Argument names and modes, `IF EXISTS`, `CASCADE`, and omitting the
+  argument types or `RESTRICT` are not supported yet.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
@@ -217,7 +228,7 @@ temporary or unlogged tables,
 `EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
-other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
+other than `search_path` in a function, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
 and the supported extensions (such as `rum`), user-defined operator classes and operator class
 parameters on indexes, and expression forms

@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSequence, SchemaValue } from "@uncutsql/core";
 
-import type { AlterSequence } from "../codecs/alter-sequence.ts";
+import type { AlterSequenceOptions, AlterSequenceOwner } from "../codecs/alter-sequence.ts";
 import type {
   CreateSequence,
   CreateSequenceOption,
@@ -194,6 +194,67 @@ export const sequenceModel = (statement: CreateSequence): SequenceModel => {
     },
     problems,
   };
+};
+
+/**
+ * The `definition` after `ALTER SEQUENCE … [AS type] option …`, with `CREATE SEQUENCE`'s checks.
+ * The model omits default values, so the old ones are made explicit first: PostgreSQL stores them,
+ * and a changed increment does not move them. `AS` moves a bound that is the old type's extreme to
+ * the new type's, and `NO MINVALUE`/`NO MAXVALUE` restore the default for the new type and
+ * increment.
+ */
+export const alteredSequenceModel = (
+  definition: Readonly<Properties>,
+  statement: AlterSequenceOptions,
+): SequenceModel => {
+  const as = statement.options.find((option) => option._tag === "As");
+  const changes = statement.options.filter((option): option is SequenceOption => option !== as);
+  const oldType = String(definition["dataType"]);
+  const newType = as === undefined ? oldType : as.type.name;
+  const given = sequenceProperties(changes);
+  const old = (key: string) => integerOf(definition[key]);
+  const [oldLow, oldHigh] = integerLimits[oldType]!;
+  // An `AS` type that is not an integer type is reported by `sequenceModel`.
+  const [low, high] = integerLimits[Object.hasOwn(integerLimits, newType) ? newType : oldType]!;
+  const oldIncrement = old("increment") ?? 1n;
+  const oldMin = old("minValue") ?? (oldIncrement > 0n ? 1n : oldLow);
+  const oldMax = old("maxValue") ?? (oldIncrement > 0n ? oldHigh : -1n);
+  const increment = integerOf(given["increment"]) ?? oldIncrement;
+  const has = (tag: SequenceOption["_tag"]) => changes.some((option) => option._tag === tag);
+  const min = has("NoMinValue")
+    ? increment > 0n
+      ? 1n
+      : low
+    : as !== undefined && oldMin === oldLow
+      ? low
+      : oldMin;
+  const max = has("NoMaxValue")
+    ? increment > 0n
+      ? high
+      : -1n
+    : as !== undefined && oldMax === oldHigh
+      ? high
+      : oldMax;
+  const cycle = changes.find((option) => option._tag === "Cycle");
+  const values: Readonly<Record<string, SchemaValue | undefined>> = {
+    Cache: given["cache"] ?? definition["cache"] ?? "1",
+    Increment: String(increment),
+    MaxValue: given["maxValue"] ?? String(max),
+    MinValue: given["minValue"] ?? String(min),
+    Start: given["start"] ?? definition["start"] ?? String(oldIncrement > 0n ? oldMin : oldMax),
+  };
+  const options: CreateSequenceOption[] = Object.entries(values).map(
+    ([tag, value]) => ({ _tag: tag, value: String(value) }) as SequenceOption,
+  );
+  if (cycle?.cycle ?? definition["cycle"] === true) {
+    options.push({ _tag: "Cycle", cycle: true });
+  }
+  return sequenceModel({
+    _tag: "CreateSequence",
+    ifNotExists: false,
+    name: statement.name,
+    options: [as ?? { _tag: "As", type: { name: oldType as "bigint" } }, ...options],
+  });
 };
 
 /** The `OWNED BY` target of a `CREATE SEQUENCE`, or `undefined` when absent or `NONE`. */
@@ -486,7 +547,10 @@ export const sequenceIdentity = (statement: CreateSequence) =>
  */
 export const alterSequenceSyntax = (
   sequence: DatabaseSequence,
-): Effect.Effect<AlterSequence | undefined, EncodeError> =>
+): Effect.Effect<
+  (AlterSequenceOwner & { readonly owner: SequenceOwnerName }) | undefined,
+  EncodeError
+> =>
   Effect.gen(function* () {
     if (sequence.owner === undefined) {
       return undefined;

@@ -513,7 +513,9 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       continue;
     }
     if (outer.kind === "AlterSequence") {
-      if (completing) {
+      // `OWNED BY NONE`, a rename and options reference no table.
+      const { owner: written } = parsed.success.value[position] as { readonly owner?: unknown };
+      if (completing || typeof written !== "object") {
         continue;
       }
       // The owner table and column are references, as a foreign key's. The statement declares and
