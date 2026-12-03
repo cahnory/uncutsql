@@ -1,5 +1,25 @@
 # @uncutsql/generator-kysely
 
+## 0.2.0
+
+### Minor Changes
+
+- 59160d5: Table and column comments of the schema are generated as documentation comments in the Kysely and Effect SQL outputs. Set the TypeScript mapper's `comments` option to `false` to leave them out. `@uncutsql/typescript` exports `addJsDocComment` for generator authors and now depends on `typescript` at runtime.
+
+### Patch Changes
+
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+  - @uncutsql/core@0.4.0
+  - @uncutsql/typescript@0.2.0
+
 ## 0.1.2
 
 ### Patch Changes

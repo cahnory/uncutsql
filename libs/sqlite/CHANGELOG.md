@@ -1,5 +1,21 @@
 # @uncutsql/sqlite
 
+## 0.3.1
+
+### Patch Changes
+
+- 59160d5: A schema model that holds comments is refused with `UnsupportedComment`, naming each commented object, instead of being written without them. Comments are not supported in this dialect yet.
+- 2b1a582: A schema model that holds extensions is refused with `UnsupportedExtension`, naming each extension, instead of being written without them. Extensions are not supported in this dialect yet.
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+  - @uncutsql/core@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

@@ -1,5 +1,26 @@
 # @uncutsql/cli
 
+## 0.4.0
+
+### Minor Changes
+
+- 9191bd6: **Breaking:** `extract` accepts `--allow-omissions`. When a driver cannot extract some objects, it lists them and exits with status 1 without writing, unless the flag is set. `managedSchemas` is passed to the driver, and the success message no longer suggests `adopt` for drivers that lack it. This release needs drivers that implement the new `extract` result of `@uncutsql/core`, so upgrade them together.
+- 520eed0: `adopt` and `compact` accept `--replay-database <url>` and pass it, with the external declarations of the lock, to the driver.
+- a6c0b55: **Breaking:** Migration decisions ask about renamed enum types and values. `MigrationDecision` is now a union of table and enum decisions, and older CLIs refuse a decision file that holds an enum decision.
+
+### Patch Changes
+
+- 59160d5: PostgreSQL comments are supported: the CLI names the commented object when `apply` finds a changed comment, and in the editor go to definition, find references and rename follow `COMMENT ON` targets.
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+  - @uncutsql/core@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

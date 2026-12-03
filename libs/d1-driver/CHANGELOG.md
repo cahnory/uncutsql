@@ -1,5 +1,27 @@
 # @uncutsql/d1-driver
 
+## 0.2.0
+
+### Minor Changes
+
+- 9191bd6: **Breaking:** `extract` returns `{ omitted: [], parts }` instead of the array of parts. The extracted SQL is unchanged. Upgrade the CLI with this package.
+
+### Patch Changes
+
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [59160d5]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+  - @uncutsql/core@0.4.0
+  - @uncutsql/sqlite@0.3.1
+  - @uncutsql/d1@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

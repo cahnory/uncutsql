@@ -1,5 +1,14 @@
 # uncutsql-vscode
 
+## 0.4.0
+
+### Minor Changes
+
+- 59160d5: PostgreSQL comments are supported: the CLI names the commented object when `apply` finds a changed comment, and in the editor go to definition, find references and rename follow `COMMENT ON` targets.
+- e7dd32d: PostgreSQL enum types are supported in the editor. They appear in the outline, go to definition and find references work on them, and they can be renamed. Unknown enum labels and unresolved type names are reported as diagnostics.
+- 2b1a582: PostgreSQL extensions are supported in the editor. They appear in the outline, and go to definition and find references work from their objects to the extension declaration.
+- 2b1a582: PostgreSQL triggers are supported in the editor. They appear in the outline, and navigation and rename work on them.
+
 ## 0.3.0
 
 ### Minor Changes

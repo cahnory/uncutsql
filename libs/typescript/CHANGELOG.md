@@ -1,5 +1,24 @@
 # @uncutsql/typescript
 
+## 0.2.0
+
+### Minor Changes
+
+- 5a4c78e: **Breaking:** The semantic `text` domain can list its allowed `values`. MySQL `enum` and DuckDB `ENUM` columns now generate string literal unions instead of `string`; set the TypeScript mapper's `types.allowedValues` to `"kind"` to keep the previous types. MySQL and MariaDB `enum` and `set` members lose their trailing spaces, as on the server.
+- 59160d5: Table and column comments of the schema are generated as documentation comments in the Kysely and Effect SQL outputs. Set the TypeScript mapper's `comments` option to `false` to leave them out. `@uncutsql/typescript` exports `addJsDocComment` for generator authors and now depends on `typescript` at runtime.
+
+### Patch Changes
+
+- Updated dependencies [5a4c78e]
+- Updated dependencies [59160d5]
+- Updated dependencies [e7dd32d]
+- Updated dependencies [2b1a582]
+- Updated dependencies [9191bd6]
+- Updated dependencies [520eed0]
+- Updated dependencies [2b1a582]
+- Updated dependencies [a6c0b55]
+  - @uncutsql/core@0.4.0
+
 ## 0.1.2
 
 ### Patch Changes
