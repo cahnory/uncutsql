@@ -23,7 +23,7 @@ import { nativeServer, pinnedVersionNum } from "@uncutsql/postgresql/native-test
 const server = nativeServer();
 const cli = fileURLToPath(import.meta.resolve("@uncutsql/cli/bin"));
 
-const project = () => {
+const project = (options: { readonly managedSchemas?: readonly string[] } = {}) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-postgresql-"));
   // Package specifiers resolve from the configuration's directory, which is outside the
   // workspace here, so the configuration names the workspace packages by URL.
@@ -32,6 +32,7 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/postgresql"),
       driver: import.meta.resolve("@uncutsql/postgresql-driver"),
+      ...options,
     }),
   );
   return cwd;
@@ -576,6 +577,95 @@ test(
           // The new database holds only what the schema declares as external.
           await fresh.query(external);
           assert.equal(ok(["apply", target.url(fresh.database!)]).stdout, "Applied 000001.sql.\n");
+        } finally {
+          rmSync(cwd, { recursive: true });
+        }
+      });
+    });
+  },
+);
+
+// ADR 0032 Decision 8, slice PGA-12-6: adopt a database created outside UncutSQL through the CLI.
+test(
+  "CLI adopts an extracted database, migrates it, and refuses a differing copy",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      await server.withDatabase(async (copy) => {
+        const url = target.url(client.database!);
+        const copyUrl = target.url(copy.database!);
+        const cwd = project({ managedSchemas: ["public"] });
+        const ok = (args: string[]) => {
+          const result = run(cwd, args);
+          assert.equal(result.status, 0, result.stderr);
+          return result.stdout;
+        };
+        const plain = `CREATE SCHEMA auth;
+          CREATE TABLE auth.users (id integer PRIMARY KEY, email text);
+          CREATE TYPE public.note_state AS ENUM ('draft', 'published');
+          CREATE TABLE public.projects (id integer PRIMARY KEY, name text NOT NULL);
+          CREATE TABLE public.notes (
+            id integer PRIMARY KEY,
+            project_id integer NOT NULL REFERENCES public.projects (id),
+            author_id integer REFERENCES auth.users (id),
+            state public.note_state NOT NULL DEFAULT 'draft',
+            body text
+          );
+          CREATE INDEX notes_project_idx ON public.notes (project_id);
+          CREATE VIEW public.note_bodies AS SELECT id, body FROM public.notes;
+          INSERT INTO public.projects VALUES (1, 'Notes');
+          INSERT INTO public.notes (id, project_id, body) VALUES (1, 1, 'Kept')`;
+        const history = async () =>
+          (
+            await client.query('SELECT id FROM public."__uncutsql_migrations" ORDER BY id')
+          ).rows.map((row) => row.id);
+        try {
+          await client.query(plain);
+          await copy.query(`${plain}; DROP INDEX public.notes_project_idx`);
+
+          assert.match(
+            ok(["extract", url, "schema"]),
+            /^Extracted schema to schema\.\nFor an untracked database, generate the first migration from this schema, then run adopt at migration 1\./,
+          );
+          assert.match(
+            readFileSync(join(cwd, "schema", "3-externals.uncut.sql"), "utf8"),
+            /DECLARE EXTERNAL TABLE auth\.users\b/,
+          );
+          ok(["generate", "schema"]);
+
+          const refused = run(cwd, ["adopt", copyUrl, "1"]);
+          assert.equal(refused.status, 1, refused.stdout);
+          assert.equal(refused.stdout, "");
+          assert.match(
+            refused.stderr,
+            /Database differs from migration 1:\n {2}missing index public\.notes_project_idx$/m,
+          );
+          assert.equal(
+            (await copy.query(`SELECT to_regclass('public."__uncutsql_migrations"') AS name`))
+              .rows[0].name,
+            null,
+          );
+
+          assert.equal(
+            ok(["adopt", url, "1"]),
+            "Initialized database history through migration 1.\n",
+          );
+          assert.deepEqual(await history(), [1]);
+          assert.equal(ok(["apply", url]), "Database is up to date.\n");
+
+          const notes = join(cwd, "schema", "6-tables", "public", "notes.uncut.sql");
+          const original = readFileSync(notes, "utf8");
+          const changed = original.replace("body TEXT,", "body TEXT,\n  title TEXT,");
+          assert.notEqual(changed, original);
+          writeFileSync(notes, changed);
+          ok(["generate", "schema"]);
+          assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+          assert.equal(ok(["apply", url]), "Database is up to date.\n");
+          assert.deepEqual(await history(), [1, 2]);
+          assert.deepEqual((await client.query("SELECT body, title FROM public.notes")).rows, [
+            { body: "Kept", title: null },
+          ]);
         } finally {
           rmSync(cwd, { recursive: true });
         }

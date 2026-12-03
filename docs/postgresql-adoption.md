@@ -1618,3 +1618,33 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - `libs/cli/README.md` still says PostgreSQL cannot adopt; PGA-12-6 updates it.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-6 — Closure
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`), on a database created by plain SQL with two tables holding rows, an index, a view, an enum and a foreign key to `auth.users`, with `managedSchemas` set to `public`:
+
+- `extract` prints the adopt success message and declares `auth.users` as external; migration 1 is generated from the files.
+- `adopt` of a copy without the index is refused with `Database differs from migration 1:` and `missing index public.notes_project_idx`, and creates no history table.
+- `adopt <url> 1` prints `Initialized database history through migration 1.`; `apply` reports nothing pending.
+- A column added to an extracted file gives migration 2, which applies and keeps the rows; `apply` then reports nothing pending.
+
+No defect was found. **H4 not tested, a documented limit:** no managed service was probed, so the [CLI README](../libs/cli/README.md#postgresql) names `--replay-database` as the remedy where the role lacks `CREATEDB`.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%), not re-measured.
+
+## PGA-12 — Adopt (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: through the CLI, a database created outside UncutSQL is adopted and a new migration is applied to it ([PGA-12-6](#pga-12-6--closure)).
+
+Open items:
+
+- `compact`: PGA-13.
+- H1: equal fingerprints across PostgreSQL 18 minor versions are unverified ([PGA-12-4-a](#pga-12-4-a--replay-environment-and-replay)): no milestone.
+- H3: extension operators over stand-ins were not tested ([PGA-12-4-b](#pga-12-4-b--stand-ins)): no milestone.
+- H4: whether managed services grant `CREATEDB` is unverified: no milestone.
+- Concurrent DDL by other tools during adopt is not detected, as during apply: no milestone.
+- Row-level security, policies and rules are refused: PGA-15 decides.
+
+Slice records: [PGA-12-1](#pga-12-1--adopt-adr), [PGA-12-2](#pga-12-2--replay-options-contract-and-cli), [PGA-12-3](#pga-12-3--object-level-differences), [PGA-12-4-a](#pga-12-4-a--replay-environment-and-replay), [PGA-12-4-b](#pga-12-4-b--stand-ins), [PGA-12-5](#pga-12-5--adopt), [PGA-12-6](#pga-12-6--closure).

@@ -34,7 +34,7 @@ This roadmap assumes the multi-dialect work ([multi-dialect roadmap](dialects.md
 | PGA-09 | PostgreSQL / codegen           | PGA-01         | Comments                                                        | Low–medium      | ✅ Done        |
 | PGA-10 | PostgreSQL / driver / CLI      | PGA-08         | Non-transactional steps: concurrent index creation              | Medium–high     | ✅ Done        |
 | PGA-11 | PostgreSQL / driver / CLI      | PGA-02, PGA-03 | `extract`                                                       | High            | ✅ Done        |
-| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | 🟡 In progress |
+| PGA-12 | PostgreSQL driver / CLI        | PGA-11         | `adopt`                                                         | Medium          | ✅ Done        |
 | PGA-13 | PostgreSQL driver / CLI        | PGA-11         | `compact`                                                       | Low–medium      | 🟡 In progress |
 | PGA-14 | Workspace / demo               | PGA-12, PGA-13 | End-to-end adoption of an existing database                     | Medium          | Pending        |
 | PGA-15 | Corpus-driven                  | PGA-14         | Next coverage wave (domains, row-level security, partitions, …) | Variable        | Pending        |
@@ -59,8 +59,8 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11 done
-    class P12,P13 active
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12 done
+    class P13 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -273,14 +273,12 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); CLI-extracted files rebuild a ne
 
 ### PGA-12 — `adopt`
 
-- [ ] Mark migrations 1 to N as applied to an existing PostgreSQL database by replaying them in memory and comparing the result with live introspection, as SQLite does.
-  - Planned in [ADR 0032](../adr/0032-postgresql-adopt.md) Decisions 1–3 and 5 ([PGA-12-1](../postgresql-adoption.md#pga-12-1--adopt-adr)): replay in one rolled-back transaction on a temporary or supplied database, then an exact comparison and history rows in one transaction.
-  - Contract and CLI done ([PGA-12-2](../postgresql-adoption.md#pga-12-2--replay-options-contract-and-cli)): `ReplayOptions` and `--replay-database`; the PostgreSQL driver does not adopt yet.
-  - Replay done without stand-ins ([PGA-12-4-a](../postgresql-adoption.md#pga-12-4-a--replay-environment-and-replay)): temporary or supplied replay database and per-migration snapshots, not exported yet.
-  - Stand-ins for external declarations done ([PGA-12-4-b](../postgresql-adoption.md#pga-12-4-b--stand-ins)): H3 confirmed on the tested forms.
-  - Driver `adopt` done ([PGA-12-5](../postgresql-adoption.md#pga-12-5--adopt)); the CLI acceptance (PGA-12-6) remains.
+Closed: corpus acceptance stays 1 of 15 (6.7%); through the CLI, a database created outside UncutSQL is adopted and then migrated ([PGA-12-6](../postgresql-adoption.md#pga-12-6--closure)); see the [milestone record](../postgresql-adoption.md#pga-12--adopt-milestone).
+
+- [x] Mark migrations 1 to N as applied to an existing PostgreSQL database by replaying them in memory and comparing the result with live introspection, as SQLite does.
+  - Done per [ADR 0032](../adr/0032-postgresql-adopt.md) ([PGA-12-5](../postgresql-adoption.md#pga-12-5--adopt), [PGA-12-6](../postgresql-adoption.md#pga-12-6--closure)): the replay runs in a rolled-back transaction on a temporary or supplied database rather than in memory.
 - [x] Explain differences in terms of objects, not raw catalog rows.
-  - Done ([PGA-12-3](../postgresql-adoption.md#pga-12-3--object-level-differences)): `apply` and `down` drift lists missing, unexpected or changed objects; `adopt` (PGA-12-5) will use the same lines.
+  - Done ([PGA-12-3](../postgresql-adoption.md#pga-12-3--object-level-differences)): `adopt`, and `apply` and `down` drift, list missing, unexpected or changed objects.
 
 **Acceptance:** native tests adopt a database created outside UncutSQL, then apply a new migration to it.
 
