@@ -1,7 +1,15 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel, SchemaDiffError, validateDatabase } from "@uncutsql/core";
+import {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+  SchemaDiffError,
+  validateDatabase,
+} from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -331,6 +339,48 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Function ${functionLabel(item)} cannot be written: SQLite has no stored functions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0028: enums are refused by name, never written without them.
+    const enums = enumObjects(database);
+    if (enums.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: enums
+            .map(
+              (item) =>
+                `UnsupportedEnum: ${item.label} cannot be written: the SQLite subset has no enum types yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0029: comments are refused by name, never written without them.
+    const comments = commentObjects([database]);
+    if (comments.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: comments
+            .map(
+              (item) =>
+                `UnsupportedComment: ${item.label}: comments are not supported in SQLite yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0026: extensions are refused by name, never written without them.
+    const extensions = extensionObjects(database);
+    if (extensions.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: extensions
+            .map(
+              (item) =>
+                `Extension ${item.name} cannot be written: the SQLite subset has no extensions yet`,
             )
             .join("; "),
         }),

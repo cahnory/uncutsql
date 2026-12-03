@@ -6,6 +6,8 @@ import { Effect } from "effect";
 
 import { scriptBody, splitScript } from "@uncutsql/postgresql-driver";
 
+import { parseScript, transactionalStep } from "../src/script.ts";
+
 const split = (sql: string) => Effect.runSync(splitScript(sql)).map(({ sql }) => sql);
 const body = (sql: string) => Effect.runSync(scriptBody(sql));
 const failure = (sql: string): string => {
@@ -110,7 +112,7 @@ test("the body is the statements between BEGIN and COMMIT, with trivia around th
   assert.deepEqual(body("BEGIN;\nCOMMIT"), []);
 });
 
-test("the envelope is exactly BEGIN first and COMMIT last", () => {
+test("the envelope is exactly BEGIN first and the first exact COMMIT", () => {
   for (const sql of [
     "",
     "CREATE SCHEMA app;",
@@ -124,7 +126,6 @@ test("the envelope is exactly BEGIN first and COMMIT last", () => {
   for (const sql of [
     "BEGIN;",
     "BEGIN; CREATE SCHEMA app;",
-    "BEGIN; COMMIT; CREATE SCHEMA app;",
     "BEGIN; COMMIT AND CHAIN;",
     "BEGIN; END;",
     "BEGIN; ROLLBACK;",
@@ -156,6 +157,20 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE OR REPLACE FUNCTION app.f(a integer) RETURNS integer LANGUAGE plpgsql AS $function$ BEGIN RETURN a; END $function$",
     "DROP FUNCTION app.f(integer), app.g() RESTRICT",
     "LOCK TABLE public.audit IN ACCESS EXCLUSIVE MODE",
+    // ADR 0028 Decision 4: enum types, a contract change of the script format.
+    "CREATE TYPE app.status AS ENUM ('a;b', 'c')",
+    "ALTER TYPE app.status RENAME TO state",
+    "ALTER TYPE app.state RENAME VALUE 'c' TO 'd'",
+    "ALTER TYPE app.state ADD VALUE 'e' BEFORE 'd'",
+    "DROP TYPE app.state",
+    // ADR 0027 Decision 4: triggers, a contract change of the script format.
+    "CREATE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE CONSTRAINT TRIGGER c AFTER INSERT ON app.account DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "DROP TRIGGER t ON app.account",
+    // ADR 0026 Decision 6: extensions, a contract change of the script format.
+    "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
+    "ALTER EXTENSION citext UPDATE TO '1.8'",
+    'DROP EXTENSION "uuid-ossp"',
     'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP',
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit contains data', 1 FROM public.audit LIMIT 1`,
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit.note contains data', 1 FROM public.audit WHERE note IS NOT NULL LIMIT 1`,
@@ -167,10 +182,36 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
   );
 });
 
+test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
+  const statements = [
+    "COLUMN app.t.a",
+    "CONSTRAINT t_pkey ON app.t",
+    "EXTENSION citext",
+    "FUNCTION app.f(integer)",
+    "INDEX app.i",
+    "MATERIALIZED VIEW app.m",
+    "SCHEMA app",
+    "SEQUENCE app.s",
+    "TABLE app.t",
+    "TRIGGER r ON app.t",
+    "TYPE app.e",
+    "VIEW app.v",
+  ].map((target) => `COMMENT ON ${target} IS 'a; ''b''\nc'`);
+  assert.equal(
+    body(wrap(statements.map((statement) => `${statement};`).join("\n"))).length,
+    statements.length,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
+    "COMMENT ON DATABASE other IS 'x'",
+    "COMMENT ON ROLE someone IS 'x'",
+    "COMMENT ON TABLESPACE s IS 'x'",
+    "COMMENT ON DOMAIN app.d IS 'x'",
+    "COMMENT ON MATERIALIZED TABLE app.t IS 'x'",
+    "COMMENT ON \"TABLE\" app.t IS 'x'",
     "BEGIN",
-    "COMMIT",
     "ROLLBACK",
     "START TRANSACTION",
     "SAVEPOINT a",
@@ -188,6 +229,8 @@ test("the allowlist refuses every other statement", () => {
     "CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
     "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
     "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "ALTER TRIGGER t ON app.account RENAME TO u",
     "DROP PROCEDURE p()",
     "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
     "CREATE TEMPORARY TABLE scratch (a int)",
@@ -245,6 +288,130 @@ test("reserved names are refused outside the exact guard forms", () => {
   assert.equal(
     body(wrap("CREATE VIEW app.v AS SELECT '__uncutsql_migrations' AS a; -- __uncutsql_x")).length,
     1,
+  );
+});
+
+const parsed = (sql: string) => Effect.runSync(parseScript(sql));
+
+test("a script without steps parses to its body alone", () => {
+  assert.deepEqual(parsed(wrap("CREATE SCHEMA app;")), {
+    body: [{ number: 2, sql: "CREATE SCHEMA app" }],
+    commit: 3,
+    steps: [],
+  });
+});
+
+test("the statements after the first COMMIT are the steps", () => {
+  const statements = [
+    "CREATE INDEX CONCURRENTLY i ON app.t (a)",
+    'create unique index concurrently "I;x" on only app.t using btree (a) where a > 0',
+    "CREATE INDEX CONCURRENTLY if ON app.t (a)",
+    "DROP INDEX CONCURRENTLY app.i",
+    'DROP INDEX CONCURRENTLY "App"."I x"',
+    "COMMENT ON INDEX app.i IS 'a; b'",
+  ];
+  const script = parsed(
+    `${wrap("CREATE SCHEMA app;")}\n-- step\n${statements.map((statement) => `${statement};`).join("\n")}`,
+  );
+  assert.deepEqual(script.body, [{ number: 2, sql: "CREATE SCHEMA app" }]);
+  assert.equal(script.commit, 3);
+  const i = { name: "i", schema: "app" };
+  const t = { name: "t", schema: "app" };
+  const targets = [
+    { index: i, kind: "create", table: t },
+    { index: { name: "I;x", schema: "app" }, kind: "create", table: t },
+    { index: { name: "if", schema: "app" }, kind: "create", table: t },
+    { index: i, kind: "drop" },
+    { index: { name: "I x", schema: "App" }, kind: "drop" },
+    { comment: "a; b", index: i, kind: "comment" },
+  ];
+  assert.deepEqual(
+    script.steps,
+    statements.map((sql, index) => ({
+      number: index + 4,
+      sql,
+      target: targets[index],
+    })),
+  );
+  // An empty body: only the CONCURRENTLY statements remain.
+  assert.equal(parsed("BEGIN; COMMIT; DROP INDEX CONCURRENTLY app.i").steps.length, 1);
+});
+
+test("a step in a transaction loses its CONCURRENTLY key word only", () => {
+  const inTransaction = (step: string) =>
+    transactionalStep(parsed(`BEGIN; COMMIT; ${step};`).steps[0]!);
+  assert.equal(
+    inTransaction("CREATE INDEX CONCURRENTLY concurrently ON t (a)"),
+    "CREATE INDEX  concurrently ON t (a)",
+  );
+  assert.equal(
+    inTransaction('create unique /* c */ index Concurrently "I" on app.t (a)'),
+    'create unique /* c */ index  "I" on app.t (a)',
+  );
+  assert.equal(inTransaction("DROP INDEX CONCURRENTLY app.i"), "DROP INDEX  app.i");
+  const comment = "COMMENT ON INDEX app.i IS 'CONCURRENTLY'";
+  assert.equal(inTransaction(comment), comment);
+});
+
+test("a step's target: unqualified names are in public, comments are decoded", () => {
+  const target = (step: string) => parsed(`BEGIN; COMMIT; ${step};`).steps[0]?.target;
+  assert.deepEqual(target("CREATE INDEX CONCURRENTLY i ON t (a)"), {
+    index: { name: "i", schema: "public" },
+    kind: "create",
+    table: { name: "t", schema: "public" },
+  });
+  const comment = (step: string) => {
+    const found = target(step);
+    return found?.kind === "comment" ? found.comment : "not a comment";
+  };
+  assert.equal(comment("COMMENT ON INDEX i IS 'it''s'"), "it's");
+  assert.equal(comment("COMMENT ON INDEX app.i IS NULL"), null);
+  assert.equal(comment("COMMENT ON INDEX app.i IS ''"), null);
+  // Other string forms are not decoded: the step runs again on resumption.
+  assert.equal(comment("COMMENT ON INDEX app.i IS E'a\\nb'"), undefined);
+  assert.equal(comment("COMMENT ON INDEX app.i IS $$a$$"), undefined);
+});
+
+test("every other statement is refused after COMMIT, by position", () => {
+  for (const statement of [
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a)",
+    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a)",
+    "CREATE INDEX CONCURRENTLY ON app.t (a)",
+    "CREATE INDEX i ON app.t (a)",
+    "CREATE UNIQUE INDEX i ON app.t (a)",
+    "DROP INDEX app.i",
+    "DROP INDEX CONCURRENTLY i",
+    "DROP INDEX CONCURRENTLY IF EXISTS app.i",
+    "DROP INDEX CONCURRENTLY app.i CASCADE",
+    "DROP INDEX CONCURRENTLY app.i RESTRICT",
+    "DROP INDEX CONCURRENTLY app.i, app.j",
+    "REINDEX INDEX CONCURRENTLY app.i",
+    "COMMENT ON TABLE app.t IS 'x'",
+    "CREATE TABLE app.u (a integer)",
+    "ALTER TABLE app.t ADD COLUMN b integer",
+    "BEGIN",
+    "COMMIT",
+    "SET lock_timeout = 0",
+  ]) {
+    assert.match(
+      failure(`${wrap("CREATE SCHEMA app;")}\nDROP INDEX CONCURRENTLY app.a;\n${statement};`),
+      /statement 5 is not allowed after COMMIT: /,
+      statement,
+    );
+  }
+});
+
+test("reserved names are refused in steps", () => {
+  for (const [statement, reason] of [
+    ["DROP INDEX CONCURRENTLY public.__uncutsql_progress", /reserved identifier/],
+    ["CREATE INDEX CONCURRENTLY i ON public.__uncutsql_progress (id)", /reserved identifier/],
+    ["COMMENT ON INDEX public.__uncutsql_migrations IS 'x'", /applied-history table/],
+  ] as const) {
+    assert.match(failure(`BEGIN; COMMIT; ${statement};`), reason, statement);
+  }
+  assert.match(
+    failure(wrap("DROP TABLE public.__uncutsql_progress;")),
+    /statement 2 uses the reserved identifier "__uncutsql_progress"/,
   );
 });
 

@@ -91,6 +91,25 @@ export const functionBodyValue: Codec<FunctionBody> = make<FunctionBody>({
   encode: functionBodyConstant.encode,
 });
 
+/**
+ * The string of `COMMENT ON … IS`: `'…'`, `E'…'`, `$$…$$` or `$tag$…$tag$`, decoded to its text
+ * and written as a standard string.
+ */
+export const commentString: Codec<string> = make<string>({
+  decode: (cursor) =>
+    Effect.flatMap(trivia.decode(cursor), ({ next }) => {
+      if (next.source[next.offset] !== "$") {
+        return stringValue.decode(next);
+      }
+      return Effect.flatMap(functionBodyValue.decode(next), (found) =>
+        found.value.text.includes("\0")
+          ? Effect.fail(parseError(next, "text without NUL", true))
+          : Effect.succeed(read(found.value.text, found.next, found.nodes)),
+      );
+    }),
+  encode: (value) => stringValue.encode(value),
+});
+
 /** An unsigned numeric constant kept as its source text. */
 export const numberValue: Codec<string> = lexeme(located("Number", numericConstant));
 

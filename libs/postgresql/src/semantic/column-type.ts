@@ -1,14 +1,15 @@
 import { Result } from "effect";
 
 import type {
+  DatabaseEnum,
   SemanticColumnType,
   SemanticDiagnostic,
   SemanticFact,
   SemanticValueDomain,
 } from "@uncutsql/core";
 
-import { fromDataType, toDataType } from "../model/data-type.ts";
-import type { DataType, DataTypeName } from "../model/data-type.ts";
+import { dataTypeLabel, fromDataType, isEnumDataType, toDataType } from "../model/data-type.ts";
+import type { BuiltinDataType, DataType, DataTypeName, EnumDataType } from "../model/data-type.ts";
 
 /** A diagnostic without its subject. The caller attaches the column subject. */
 export type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
@@ -18,7 +19,7 @@ export interface ColumnTypeResolution {
   readonly type: SemanticColumnType;
 }
 
-type DomainOf = (type: DataType) => SemanticValueDomain;
+type DomainOf = (type: BuiltinDataType) => SemanticValueDomain;
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
 const unknown = { status: "unknown" } as const;
@@ -84,7 +85,11 @@ export const columnTypeDomains = {
       ? { kind: "decimal" }
       : {
           kind: "decimal",
-          precision: { digits: modifiers[0] ?? 0, radix: 10, scale: modifiers[1] ?? 0 },
+          precision: {
+            digits: modifiers[0] ?? 0,
+            radix: 10,
+            scale: modifiers[1] ?? 0,
+          },
         },
   real: fixed(real),
   smallint: fixed(smallint),
@@ -96,12 +101,35 @@ export const columnTypeDomains = {
   uuid: fixed(text),
 } satisfies Record<DataTypeName, DomainOf>;
 
-/** `format_type`-style spelling of a model value, such as `integer[]` or `interval(3)`. */
-const formatDataType = (type: DataType): string =>
-  `${type.name}${type.modifiers === undefined ? "" : `(${type.modifiers.join(",")})`}${"[]".repeat(type.dimensions ?? 0)}`;
+/**
+ * `format_type`-style spelling of a model value, such as `integer[]` or `interval(3)`. An
+ * extension type is always qualified (`public.citext`), so the message names it unambiguously.
+ */
+const formatDataType = (type: DataType): string => dataTypeLabel(type, ",");
 
-const domainOf = (type: DataType): SemanticValueDomain =>
-  type.dimensions === undefined ? columnTypeDomains[type.name](type) : opaque;
+/** The labels of the referenced enum, in sort order; opaque when the model does not hold them. */
+const enumDomain = (type: EnumDataType, enums: readonly DatabaseEnum[]): SemanticValueDomain => {
+  const values: unknown = enums.find(
+    ({ identity }) => identity?.schema === type.schema && identity.name === type.name,
+  )?.values;
+  return Array.isArray(values) && values.every((value) => typeof value === "string")
+    ? { kind: "text", values: [...new Set<string>(values)] }
+    : opaque;
+};
+
+/**
+ * Arrays, of enums too (ADR 0028 Decision 6), and extension types (ADR 0026 Decision 4) are
+ * opaque.
+ */
+const domainOf = (type: DataType, enums: readonly DatabaseEnum[]): SemanticValueDomain => {
+  if (type.dimensions !== undefined) {
+    return opaque;
+  }
+  if (isEnumDataType(type)) {
+    return enumDomain(type, enums);
+  }
+  return type.schema === undefined ? columnTypeDomains[type.name](type) : opaque;
+};
 
 /** The canonical model value of a JSON-restored `dataType`, or the reason it is refused. */
 const canonicalDataType = (
@@ -121,9 +149,13 @@ const canonicalDataType = (
 /**
  * Resolves a PostgreSQL column's `dataType` (the model value, possibly JSON-restored) to its
  * semantic type. PostgreSQL types are strict, so a known domain is always enforced. Opaque
- * types and invalid values produce a diagnostic for the caller to attach to the column.
+ * types and invalid values produce a diagnostic for the caller to attach to the column. `enums`
+ * are the model's managed and external enums, which an enum reference does not repeat.
  */
-export const resolveColumnType = (dataType: unknown): ColumnTypeResolution => {
+export const resolveColumnType = (
+  dataType: unknown,
+  enums: readonly DatabaseEnum[] = [],
+): ColumnTypeResolution => {
   const model = canonicalDataType(dataType);
   if (Result.isFailure(model)) {
     return {
@@ -134,11 +166,15 @@ export const resolveColumnType = (dataType: unknown): ColumnTypeResolution => {
           severity: "error",
         },
       ],
-      type: { declared: unknown, enforcement: unknown, possibleValues: unknown },
+      type: {
+        declared: unknown,
+        enforcement: unknown,
+        possibleValues: unknown,
+      },
     };
   }
   const type = model.success;
-  const domain = domainOf(type);
+  const domain = domainOf(type, enums);
   return {
     diagnostics:
       domain.kind === "opaque"

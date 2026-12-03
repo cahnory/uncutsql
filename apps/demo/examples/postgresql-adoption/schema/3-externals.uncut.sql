@@ -1,0 +1,4 @@
+DECLARE EXTERNAL TABLE auth.users (
+  id UUID NOT NULL,
+  PRIMARY KEY (id)
+);

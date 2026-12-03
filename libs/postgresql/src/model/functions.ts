@@ -12,10 +12,11 @@ import type {
   FunctionType,
 } from "../codecs/create-function.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { fromDataType, toDataType } from "./data-type.ts";
+import { fromDataType, isEnumDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
 /*
@@ -41,6 +42,10 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const specialTypes: readonly string[] = ["record", "trigger", "void"];
+
+/** Whether `type` is `record`, `trigger` or `void`, and not an enum of such a name. */
+export const isSpecialType = (type: { readonly name: string }): boolean =>
+  specialTypes.includes(type.name) && !isUserTypeName(type) && !isEnumDataType(type);
 
 const costDefault = "100";
 const rowsDefault = "1000";
@@ -100,9 +105,12 @@ export const dollarTagFor = (body: string): string => {
   }
 };
 
-/** The type value of the model: the column `dataType` shape without modifiers. */
+/**
+ * The type value of the model: the column `dataType` shape without modifiers. An extension type
+ * keeps its schema (ADR 0026 Decision 3).
+ */
 const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties => {
-  if (specialTypes.includes(type.name)) {
+  if (isSpecialType(type)) {
     return { name: type.name };
   }
   const data = toDataType(type as TypeName);
@@ -112,7 +120,9 @@ const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties 
   }
   // PostgreSQL discards modifiers and array sizes: `varchar(10)[3][]` is `character varying[]`.
   return {
+    ...(isEnumDataType(data.success) ? { kind: data.success.kind } : {}),
     name: data.success.name,
+    ...(data.success.schema === undefined ? {} : { schema: data.success.schema }),
     ...(data.success.dimensions === undefined ? {} : { dimensions: 1 }),
   };
 };
@@ -224,7 +234,9 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
         break;
       }
       case "SetSearchPath":
-        definition["configuration"] = { search_path: option.values.map((item) => item.value) };
+        definition["configuration"] = {
+          search_path: option.values.map((item) => item.value),
+        };
         break;
       case "As": {
         const value = bodyValue(option.body);
@@ -243,7 +255,13 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
   // `body` is last, after the optional keys.
   return {
     function: {
-      definition: { arguments: arguments_, language, returns, ...definition, body },
+      definition: {
+        arguments: arguments_,
+        language,
+        returns,
+        ...definition,
+        body,
+      },
       identity,
       name: identity.name,
       signature,
@@ -275,7 +293,7 @@ export const typeSyntax = (value: unknown): FunctionType | undefined => {
   if (
     isRecord(value) &&
     typeof value["name"] === "string" &&
-    specialTypes.includes(value["name"])
+    isSpecialType(value as { readonly name: string })
   ) {
     return Object.keys(value).length === 1 ? ({ name: value["name"] } as FunctionType) : undefined;
   }
@@ -342,18 +360,23 @@ export const functionSyntax = (
         return yield* refuse(`Function ${label} has a malformed argument`);
       }
       const type = typeSyntax(raw["type"]);
-      if (type === undefined || specialTypes.includes(type.name)) {
+      if (type === undefined || isSpecialType(type)) {
         return yield* refuse(`Function ${label} has an argument with an unsupported type`);
       }
       args.push({
         ...(raw["default"] === undefined
           ? {}
           : {
-              default: { expression: raw["default"] as Expression, operator: "DEFAULT" as const },
+              default: {
+                expression: raw["default"] as Expression,
+                operator: "DEFAULT" as const,
+              },
             }),
         ...(raw["mode"] === undefined
           ? {}
-          : { mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const) }),
+          : {
+              mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const),
+            }),
         ...(raw["name"] === undefined ? {} : { name: raw["name"] as string }),
         type: type as TypeName,
       });
@@ -368,7 +391,7 @@ export const functionSyntax = (
           !isRecord(column) ||
           typeof column["name"] !== "string" ||
           type === undefined ||
-          specialTypes.includes(type.name)
+          isSpecialType(type)
         ) {
           return yield* refuse(`Function ${label} has a malformed result column`);
         }
@@ -393,14 +416,20 @@ export const functionSyntax = (
       if (volatility !== "immutable" && volatility !== "stable") {
         return yield* refuse(`Function ${label} has an unsupported volatility`);
       }
-      options.push({ _tag: "Volatility", value: volatility === "stable" ? "STABLE" : "IMMUTABLE" });
+      options.push({
+        _tag: "Volatility",
+        value: volatility === "stable" ? "STABLE" : "IMMUTABLE",
+      });
     }
     const parallel = definition["parallel"];
     if (parallel !== undefined) {
       if (parallel !== "safe" && parallel !== "restricted") {
         return yield* refuse(`Function ${label} has an unsupported parallel safety`);
       }
-      options.push({ _tag: "Parallel", value: parallel === "safe" ? "SAFE" : "RESTRICTED" });
+      options.push({
+        _tag: "Parallel",
+        value: parallel === "safe" ? "SAFE" : "RESTRICTED",
+      });
     }
     if (definition["strict"] !== undefined) {
       if (definition["strict"] !== true) {

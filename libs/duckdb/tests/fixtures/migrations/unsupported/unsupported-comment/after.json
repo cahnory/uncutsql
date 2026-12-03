@@ -1,0 +1,4 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": { "tables": [{ "comment": "Items" }] }
+}

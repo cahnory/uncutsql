@@ -1,5 +1,9 @@
 import type { IndexMethod } from "../codecs/create-index.ts";
+import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { extensionDefaultOperatorClass, extensionOperatorClass } from "./extensions/catalog.ts";
+import type { Provided } from "./extensions/catalog.ts";
+import type { ExtensionOperatorClass } from "./extensions/entry.ts";
 
 /**
  * One built-in operator class: its input type (`format_type(opcintype)`) and whether it is the
@@ -10,7 +14,8 @@ export type OperatorClass = readonly [input: string, isDefault: boolean];
 /**
  * The operator classes of the six built-in index access methods (ADR 0020 Decision 3), all in
  * `pg_catalog`, from `pg_opclass` on PostgreSQL 18.7. The native suite checks this table against
- * the server. Classes from extensions (`gin_trgm_ops`, `vector_cosine_ops`, …) wait for PGA-05.
+ * the server. Classes from extensions (`gin_trgm_ops`, `vector_cosine_ops`, …) are in the
+ * extension catalog.
  */
 export const operatorClasses: Readonly<
   Record<IndexMethod, Readonly<Record<string, OperatorClass>>>
@@ -206,9 +211,12 @@ export const operatorClasses: Readonly<
   },
 };
 
-/** Whether `name` is an operator class of `method`. */
-export const isOperatorClassOf = (method: IndexMethod, name: string): boolean =>
-  Object.hasOwn(operatorClasses[method], name);
+const classesOf = (method: string): Readonly<Record<string, OperatorClass>> =>
+  Object.hasOwn(operatorClasses, method) ? operatorClasses[method as IndexMethod] : {};
+
+/** Whether `name` is a built-in operator class of `method`. */
+export const isOperatorClassOf = (method: string, name: string): boolean =>
+  Object.hasOwn(classesOf(method), name);
 
 /** The names of every built-in operator class, whatever its method. */
 export const operatorClassNames: ReadonlySet<string> = new Set(
@@ -231,34 +239,75 @@ export const ambiguousDefaults: Readonly<Record<IndexMethod, readonly string[]>>
 };
 
 /**
- * The class PostgreSQL picks for a column of `type` without a written class, or `undefined` when
- * the method has none for it. An array uses the `anyarray` class, and `character varying` the
+ * Extension default classes that PostgreSQL also accepts, and then writes, on another type that is
+ * binary coercible to their input. As `ambiguousDefaults`, a written one is kept on an expression
+ * term. The native suite checks this list.
+ */
+export const ambiguousExtensionDefaults: Readonly<Record<string, readonly string[]>> = {
+  gin: ["bpchar_ops", "oid_ops", "text_ops", "varchar_ops"],
+  gist: ["gist_bpchar_ops", "gist_oid_ops"],
+};
+
+/** The types that use a `text` extension default when their method has none of their own. */
+const textCoercible: ReadonlySet<string> = new Set(["character varying", "citext"]);
+
+/**
+ * The built-in class PostgreSQL picks for a column of `type` without a written class, or
+ * `undefined` when the method has no built-in one for it. An array uses the `anyarray` class, and `character varying` the
  * `text` one, to which it is binary coercible.
  */
-export const defaultOperatorClass = (method: IndexMethod, type: DataType): string | undefined => {
+export const defaultOperatorClass = (method: string, type: DataType): string | undefined => {
   const input =
     type.dimensions !== undefined
       ? "anyarray"
-      : type.name === "character varying"
-        ? "text"
-        : type.name;
-  return Object.entries(operatorClasses[method]).find(
+      : isEnumDataType(type)
+        ? "anyenum"
+        : type.name === "character varying"
+          ? "text"
+          : type.name;
+  return Object.entries(classesOf(method)).find(
     ([, [found, isDefault]]) => isDefault && found === input,
   )?.[0];
 };
 
 /**
+ * The extension class PostgreSQL picks for a column of `type` when the method has no built-in
+ * default for it and the providing extension is installed. `character varying` and `citext` fall
+ * back to `text`, to which they are binary coercible. An array only has the built-in `anyarray`
+ * classes.
+ */
+export const extensionColumnDefault = (
+  method: string,
+  type: DataType,
+): Provided<ExtensionOperatorClass> | undefined =>
+  type.dimensions !== undefined || defaultOperatorClass(method, type) !== undefined
+    ? undefined
+    : isEnumDataType(type)
+      ? extensionDefaultOperatorClass(method, "anyenum")
+      : (extensionDefaultOperatorClass(method, type.name) ??
+        (textCoercible.has(type.name) ? extensionDefaultOperatorClass(method, "text") : undefined));
+
+/**
  * Whether a written class is the one PostgreSQL would pick anyway, so `pg_get_indexdef` omits it
- * (ADR 0020 Decision 3): for a column term, the default for the column's type; for an expression
- * term (`type` undefined), a default class outside `ambiguousDefaults`.
+ * (ADR 0020 Decision 3, ADR 0026 Decision 3): for a column term, the default for the column's
+ * type; for an expression term (`type` undefined), a default class that is not ambiguous.
  */
 export const isDefaultOperatorClass = (
-  method: IndexMethod,
+  method: string,
   name: string,
   type: DataType | undefined,
-): boolean =>
-  type === undefined
-    ? isOperatorClassOf(method, name) &&
-      operatorClasses[method][name]![1] &&
-      !ambiguousDefaults[method].includes(name)
-    : defaultOperatorClass(method, type) === name;
+): boolean => {
+  if (type !== undefined) {
+    return (
+      (defaultOperatorClass(method, type) ?? extensionColumnDefault(method, type)?.value.name) ===
+      name
+    );
+  }
+  if (isOperatorClassOf(method, name)) {
+    return classesOf(method)[name]![1] && !ambiguousDefaults[method as IndexMethod].includes(name);
+  }
+  return (
+    extensionOperatorClass(method, name)?.value.default === true &&
+    !(ambiguousExtensionDefaults[method]?.includes(name) ?? false)
+  );
+};

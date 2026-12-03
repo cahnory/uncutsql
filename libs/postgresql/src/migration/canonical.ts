@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -11,16 +11,21 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
 
 import { collateKind } from "../model/constraints.ts";
+import { renameEnums } from "../model/enum-renames.ts";
+import type { EnumRenameMaps } from "../model/enum-renames.ts";
+import { createEnumStatements, orderEnums } from "../model/enums.ts";
+import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { includeOption } from "../model/indexes.ts";
+import { concurrentlyOption, includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -30,6 +35,7 @@ import {
   sequenceSyntax,
 } from "../model/sequences.ts";
 import { tableStatements } from "../model/tables.ts";
+import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
@@ -145,9 +151,15 @@ const physicalSet = (
     };
   };
   const set: Constraint[] = [];
+  const withComment = (item: Constraint, at: number) => {
+    if (set.length > at) {
+      set[at] = { ...set[at]!, ...commentOf(item) };
+    }
+  };
   for (const column of table.columns ?? []) {
     for (const item of column.constraints ?? []) {
       const properties = item.properties;
+      const at = set.length;
       switch (item.kind) {
         case "Check":
           set.push({
@@ -189,11 +201,13 @@ const physicalSet = (
           );
           break;
       }
+      withComment(item, at);
     }
   }
   for (const item of table.constraints ?? []) {
     const properties = item.properties;
     const columns = stringList(properties["columns"]);
+    const at = set.length;
     switch (item.kind) {
       case "Check":
         set.push({
@@ -236,6 +250,7 @@ const physicalSet = (
         );
         break;
     }
+    withComment(item, at);
   }
   return set.toSorted((left, right) => byCodePoint(constraintName(left), constraintName(right)));
 };
@@ -243,8 +258,8 @@ const physicalSet = (
 // ---------------------------------------------------------------------------
 // Comparison modulo renames.
 
-/** The table and column renames of a migration, keyed by the before table. */
-export interface Renames {
+/** The renames of a migration, keyed by the before objects. */
+export interface Renames extends EnumRenameMaps {
   /** `tableKey` of the before identity (with its schema) → before column name → after name. */
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
@@ -352,7 +367,7 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
       );
     }
   }
-  return { kind: item.kind, properties };
+  return { ...item, properties };
 };
 
 const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Renames) => ({
@@ -385,15 +400,64 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
 });
 
 /**
+ * A trigger with its target, its `UPDATE OF` columns and the `OLD.` and `NEW.` columns of its
+ * condition renamed with its target table. The trigger keeps its name.
+ */
+const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrigger => {
+  const key = resolvedTableKey(trigger.target);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  const name = renames.tables?.get(key) ?? trigger.target.name;
+  const visit = (node: SchemaValue): SchemaValue => {
+    if (Array.isArray(node)) {
+      return node.map(visit);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    const record = node as { readonly [key: string]: SchemaValue };
+    if (
+      record["_tag"] === "ColumnReference" &&
+      (record["table"] === "old" || record["table"] === "new") &&
+      typeof record["column"] === "string"
+    ) {
+      return { ...record, column: columns.get(record["column"]) ?? record["column"] };
+    }
+    return Object.fromEntries(Object.entries(record).map(([field, item]) => [field, visit(item)]));
+  };
+  const definition = trigger.definition as Properties;
+  return {
+    ...trigger,
+    definition: {
+      ...definition,
+      ...(definition["columns"] === undefined
+        ? {}
+        : { columns: renameColumns(definition["columns"], columns) }),
+      ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
+    },
+    target: { ...trigger.target, name },
+  };
+};
+
+/**
  * A model with the renames of a migration applied to its tables: table names, column names,
  * constraint and index columns, referenced tables and columns, and the column references of
  * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
- * table and column renames. View queries are left unchanged.
+ * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
+ * references. Table and column renames leave view queries unchanged. Enum type and value renames
+ * apply everywhere, view queries and function signatures included.
  */
-export const applyRenames = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
+export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
+  const model = renameEnums(database, renames);
+  return renameRelations(model, renames);
+};
+
+const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
+  ...(model.triggers === undefined
+    ? {}
+    : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {
@@ -451,14 +515,21 @@ const withoutName = (item: Constraint): SchemaValue => {
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
   schemaValueEqual(withoutName(left), withoutName(right));
 
+/** The options of an index that are live state: all but the `CONCURRENTLY` opt-in (ADR 0030). */
+const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {
+  const { [concurrentlyOption]: _optIn, ...options } = index.options ?? {};
+  return options;
+};
+
 /**
  * Whether two indexes have the same definition, whatever their names. Options take part, an
- * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename.
+ * absent map being `{}` (ADR 0020 Decision 5), so a change of access method is not a rename. The
+ * `CONCURRENTLY` opt-in does not take part.
  */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { options: left.options ?? {}, terms: left.terms, unique: left.unique, where: left.where },
-    { options: right.options ?? {}, terms: right.terms, unique: right.unique, where: right.where },
+    { options: liveOptions(left), terms: left.terms, unique: left.unique, where: left.where },
+    { options: liveOptions(right), terms: right.terms, unique: right.unique, where: right.where },
   );
 
 // ---------------------------------------------------------------------------
@@ -522,6 +593,9 @@ export const identitySequence = (
     : { cache, cycle: properties["cycle"] === true, increment, maxValue, minValue, start };
 };
 
+const commentOf = ({ comment }: { readonly comment?: string }) =>
+  comment === undefined ? {} : { comment };
+
 const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
   const constraints = column.constraints ?? [];
   const find = (kind: string) => constraints.find((item) => item.kind === kind);
@@ -548,7 +622,13 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
       ? []
       : [{ kind: "Generated", properties: pick(generated.properties, ["storage"]) }]),
   ];
-  return { constraints: canonical, dataType: column.dataType, key: column.name, name: column.name };
+  return {
+    ...commentOf(column),
+    constraints: canonical,
+    dataType: column.dataType,
+    key: column.name,
+    name: column.name,
+  };
 };
 
 /**
@@ -575,18 +655,17 @@ const canonicalTerm = (term: SchemaValue): SchemaValue => {
       : undefined;
   return {
     ...(column === undefined ? { expression: null } : { column }),
-    ...pick(record, ["order", "nulls", "collation", "opclass"]),
+    ...pick(record, ["order", "nulls", "collation", "opclass", "opclassSchema"]),
   };
 };
 
 const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
+  ...commentOf(index),
   key: index.name,
   name: index.name,
   // The access method and INCLUDE columns; an empty map stays absent, as introspection omits
   // btree and an index without INCLUDE.
-  ...(index.options === undefined || Object.keys(index.options).length === 0
-    ? {}
-    : { options: index.options }),
+  ...(Object.keys(liveOptions(index)).length === 0 ? {} : { options: liveOptions(index) }),
   terms: index.terms.map(canonicalTerm),
   unique: index.unique,
   where: index.where === null ? null : true,
@@ -603,10 +682,11 @@ const canonicalTable = (
     .map(canonicalIndex)
     .toSorted((left, right) => byCodePoint(left.name, right.name));
   return {
+    ...commentOf(table),
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
     constraints: physicalSet(table, tables, diagnostics).map((item) =>
       item.kind === "Check"
-        ? { kind: "Check", properties: { name: item.properties["name"]! } }
+        ? { ...commentOf(item), kind: "Check", properties: { name: item.properties["name"]! } }
         : item,
     ),
     identity,
@@ -618,6 +698,10 @@ const canonicalTable = (
 
 // The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
 const canonicalView = (view: DatabaseView): DatabaseView => ({
+  ...commentOf(view),
+  ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
+    ? {}
+    : { columnComments: view.columnComments }),
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
   ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
@@ -645,6 +729,26 @@ const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
     : fn;
 };
 
+/**
+ * A trigger with its `WHEN` condition reduced to its presence (`when: true`): the catalog deparses
+ * it in its own spelling (ADR 0027 Decision 5).
+ */
+const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
+  const definition = trigger.definition as Properties;
+  const target = { name: trigger.target.name, schema: trigger.target.schema! };
+  return {
+    ...commentOf(trigger),
+    definition: {
+      ...definition,
+      ...(definition["when"] === undefined ? {} : { when: true }),
+    },
+    identity: { name: trigger.name, schema: target.schema },
+    name: trigger.name,
+    scope: "target",
+    target,
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -652,6 +756,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
  * - namespaces as declared, sorted by name;
+ * - enums sorted by key, with their labels exactly, in order (ADR 0028);
  * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
@@ -662,13 +767,17 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the
- *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept;
+ *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept, without
+ *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
  *   `postgresql:materialized` option of a materialized view kept;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body
  *   kept exactly (ADR 0023 Decision 6);
- * - no externals: they resolve implicit referenced columns, then are dropped (ADR 0024
- *   Decision 3).
+ * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
+ * - managed extensions in the order of `fromDatabaseSchema`, as given;
+ * - comments as they are, on whatever of the above carries them (ADR 0029);
+ * - no externals, extensions included: external tables resolve implicit referenced columns, then
+ *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
  *
  * The model is checked with the conversions of `fromDatabaseSchema` first, so values the subset
  * cannot write fail with `EncodeError`; an unresolvable foreign key fails with
@@ -680,11 +789,6 @@ export const canonicalDatabaseSchema = (
   Effect.gen(function* () {
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
-    }
-    if (model.triggers?.length) {
-      return yield* refuse(
-        "Database model contains triggers, which the PostgreSQL model does not support",
-      );
     }
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
@@ -702,6 +806,15 @@ export const canonicalDatabaseSchema = (
       );
     }
     yield* Effect.forEach(model.namespaces, namespaceStatement);
+    // Checks the shape of every enum before it is read.
+    yield* createEnumStatements(model, declared);
+    const enums = orderEnums(model.enums ?? []).map((item) => ({
+      identity: { name: item.name, schema: item.identity.schema! },
+      name: item.name,
+      values: [...item.values],
+      ...commentOf(item),
+    }));
+    yield* extensionStatements(model);
     yield* externalStatements(model);
     yield* Effect.forEach(model.tables, (table) => tableStatements(table, declared));
     yield* Effect.forEach(model.views ?? [], (view) => viewSyntax(view, declared));
@@ -724,6 +837,7 @@ export const canonicalDatabaseSchema = (
         yield* sequenceSyntax(sequence, declared);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
+          ...commentOf(sequence),
           definition: sequence.definition,
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
@@ -745,11 +859,20 @@ export const canonicalDatabaseSchema = (
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
+    // Checks the shape of every trigger before it is read.
+    yield* triggerStatements(model);
+    const triggers = (model.triggers ?? [])
+      .map(canonicalTrigger)
+      .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
+    const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
+      ...(extensions.length ? { extensions } : {}),
+      ...(enums.length ? { enums } : {}),
       ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
+      ...(triggers.length ? { triggers } : {}),
     };
   });

@@ -6,11 +6,13 @@ export interface SourceSpan {
 
 export type SchemaSymbolKind =
   | "column"
+  | "extension"
   | "function"
   | "index"
   | "namespace"
   | "table"
   | "trigger"
+  | "type"
   | "view";
 
 export interface SchemaSymbol {
@@ -52,12 +54,14 @@ export interface SchemaReference extends SourceSpan {
 /** Where an unresolved identifier token was found. */
 export type SchemaNameContext =
   | "check"
+  | "comment"
   | "default"
   | "generated"
   | "index"
   | "query"
   | "table"
   | "trigger"
+  | "type"
   | "view";
 
 /** An identifier token the service does not resolve. `nameKey` is built like `SchemaDeclaration.nameKey`. */

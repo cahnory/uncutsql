@@ -222,6 +222,25 @@ test("values the subset cannot write fail with EncodeError", () => {
   }
 });
 
+test("triggers are kept sorted by key, with WHEN reduced to its presence", () => {
+  const triggers = canonicalOf(
+    `CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+     CREATE TABLE t (a integer);
+     CREATE TRIGGER z BEFORE UPDATE OF a ON t FOR EACH ROW WHEN (new.a > 0) EXECUTE FUNCTION f();
+     CREATE TRIGGER b AFTER INSERT ON t EXECUTE FUNCTION f();`,
+  ).triggers!;
+  assert.deepEqual(
+    triggers.map((trigger) => {
+      const definition = trigger.definition as Readonly<Record<string, unknown>>;
+      return [trigger.name, trigger.scope, definition["columns"], definition["when"]];
+    }),
+    [
+      ["b", "target", undefined, undefined],
+      ["z", "target", ["a"], true],
+    ],
+  );
+});
+
 test("lossy canonical models are refused by fromDatabaseSchema", () => {
   for (const sql of [
     "CREATE TABLE t (a integer CHECK (a > 0))",

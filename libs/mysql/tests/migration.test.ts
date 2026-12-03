@@ -81,6 +81,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "ReservedName",
   "RetainedForeignKey",
   "UnresolvedCharset",
+  "UnsupportedExtension",
   "UnsupportedExternal",
   "UnsupportedFunction",
   "UnsupportedGeneratedChange",
@@ -141,6 +142,14 @@ test("drop guards are the first statements, numbered per script", () => {
   // The guards vanish with the drops: no cleanup statement.
   assert.equal(statements.filter((line) => line.includes("__uncutsql_guard_")).length, 2);
   assert.ok(statements.includes("ALTER TABLE person DROP COLUMN note, DROP COLUMN x"), text);
+});
+
+test("fromDatabaseSchema refuses extensions by name", () => {
+  const model = caseModel(new URL("unsupported-extension/", unsupported), "after");
+  assert.throws(
+    () => Effect.runSync(fromDatabaseSchema(model)),
+    /Extension hstore cannot be written: the MySQL subset has no extensions yet; Extension citext cannot be written/,
+  );
 });
 
 test("fromDatabaseSchema refuses externals by name", () => {

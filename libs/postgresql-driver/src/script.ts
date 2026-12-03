@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
 import { describeCause, PostgresExecutionError } from "./error.ts";
+import type { ObjectName, StepTarget } from "./progress.ts";
 
 type Token =
   /** An unquoted key word or identifier, folded to lower case. */
@@ -171,16 +172,38 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
   return undefined;
 };
 
+/** The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` is the other one. */
+const commentKinds: ReadonlySet<string> = new Set([
+  "column",
+  "constraint",
+  "extension",
+  "function",
+  "index",
+  "schema",
+  "sequence",
+  "table",
+  "trigger",
+  "type",
+  "view",
+]);
+
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
   switch (first) {
     case "create":
       return (
+        // ADR 0026 Decision 6: extensions are created, updated and dropped.
+        second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
+        // ADR 0028 Decision 4: enum types are created, altered and dropped.
+        second === "type" ||
         second === "view" ||
+        // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
+        second === "trigger" ||
+        (second === "constraint" && third === "trigger") ||
         // ADR 0023 Decision 6: functions, with or without OR REPLACE.
         second === "function" ||
         (second === "or" && third === "replace" && fourth === "function") ||
@@ -190,22 +213,199 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "drop":
       return (
+        second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
+        second === "type" ||
         second === "view" ||
         second === "function" ||
+        second === "trigger" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
     case "alter":
-      return second === "table" || second === "sequence";
+      return (
+        second === "extension" || second === "table" || second === "sequence" || second === "type"
+      );
     case "lock":
       return second === "table";
+    case "comment":
+      // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
+      return (
+        second === "on" &&
+        (commentKinds.has(third ?? "") || (third === "materialized" && fourth === "view"))
+      );
     default:
       return false;
   }
 };
+
+const isIdentifier = (token: Token | undefined) =>
+  token?.kind === "word" || token?.kind === "quoted";
+
+/**
+ * Whether the statement may follow `COMMIT` (ADR 0030 Decision 4): exactly `CREATE [UNIQUE] INDEX
+ * CONCURRENTLY name ON …`, `DROP INDEX CONCURRENTLY schema.name` or `COMMENT ON INDEX …`.
+ */
+const allowedStep = (tokens: readonly Token[]): boolean => {
+  const [first, second, third] = [0, 1, 2].map((index) => wordAt(tokens, index));
+  if (first === "comment") {
+    return second === "on" && third === "index";
+  }
+  if (first === "drop") {
+    const dot = tokens[4];
+    return (
+      second === "index" &&
+      third === "concurrently" &&
+      tokens.length === 6 &&
+      isIdentifier(tokens[3]) &&
+      dot?.kind === "symbol" &&
+      dot.value === "." &&
+      isIdentifier(tokens[5])
+    );
+  }
+  const index = second === "unique" ? 2 : 1;
+  return (
+    first === "create" &&
+    wordAt(tokens, index) === "index" &&
+    wordAt(tokens, index + 1) === "concurrently" &&
+    isIdentifier(tokens[index + 2]) &&
+    // Refuses IF NOT EXISTS and an unnamed index.
+    wordAt(tokens, index + 3) === "on"
+  );
+};
+
+/**
+ * A step as it runs inside a transaction (ADR 0032 Decision 2): without its `CONCURRENTLY` key
+ * word, at the position {@link allowedStep} checks. `COMMENT ON INDEX` is unchanged.
+ */
+export const transactionalStep = ({ sql }: ScriptStatement): string => {
+  const { tokens } = split(sql)[0]!;
+  if (wordAt(tokens, 0) === "comment") {
+    return sql;
+  }
+  const concurrently = tokens[wordAt(tokens, 1) === "unique" ? 3 : 2]!;
+  return sql.slice(0, concurrently.start) + sql.slice(concurrently.end);
+};
+
+/** The name at `index`, qualified or in `public` (the steps' `search_path`), and the next index. */
+const qualifiedAt = (tokens: readonly Token[], index: number): [ObjectName, number] => {
+  const first = tokens[index] as { readonly value: string };
+  const dot = tokens[index + 1];
+  if (dot?.kind === "symbol" && dot.value === "." && isIdentifier(tokens[index + 2])) {
+    return [
+      {
+        name: (tokens[index + 2] as { readonly value: string }).value,
+        schema: first.value,
+      },
+      index + 3,
+    ];
+  }
+  return [{ name: first.value, schema: "public" }, index + 1];
+};
+
+/** The text of a standard string constant, or undefined for another form. */
+const standardString = (text: string): string | undefined =>
+  text.startsWith("'") ? text.slice(1, -1).replaceAll("''", "'") : undefined;
+
+/** The index a step checked by {@link allowedStep} names (ADR 0030 Decision 5). */
+const stepTarget = ({ sql, tokens }: Statement): StepTarget => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  if (first === "drop") {
+    return { index: qualifiedAt(tokens, 3)[0], kind: "drop" };
+  }
+  if (first === "comment") {
+    const [index, next] = qualifiedAt(tokens, 3);
+    const value = tokens[next + 1];
+    const text =
+      value?.kind === "string"
+        ? standardString(sql.slice(value.start - tokens[0]!.start, value.end - tokens[0]!.start))
+        : wordAt(tokens, next + 1) === "null"
+          ? null
+          : undefined;
+    // An empty comment removes the comment.
+    return { comment: text === "" ? null : text, index, kind: "comment" };
+  }
+  const name = tokens[second === "unique" ? 4 : 3] as {
+    readonly value: string;
+  };
+  const on = second === "unique" ? 5 : 4;
+  const [table] = qualifiedAt(tokens, wordAt(tokens, on + 1) === "only" ? on + 2 : on + 1);
+  return {
+    index: { name: name.value, schema: table.schema },
+    kind: "create",
+    table,
+  };
+};
+
+const nameAt = (tokens: readonly Token[], index: number): string | undefined => {
+  const token = tokens[index];
+  return token?.kind === "word" || token?.kind === "quoted" ? token.value : undefined;
+};
+
+/** Whether a `VERSION` clause follows the name of a `CREATE EXTENSION`, from `index`. */
+const hasVersion = (tokens: readonly Token[], index: number): boolean => {
+  for (let offset = index; offset < tokens.length; offset++) {
+    const keyword = wordAt(tokens, offset);
+    if (keyword === "version") {
+      return true;
+    }
+    // A schema may itself be named `version`.
+    if (keyword === "schema") {
+      offset++;
+    }
+  }
+  return false;
+};
+
+/**
+ * The extensions whose version the scripts, in order, leave pinned (ADR 0033 Decision 1): the
+ * last `CREATE EXTENSION` of the name has `VERSION`, or an `ALTER EXTENSION … UPDATE TO` follows
+ * it. `DROP EXTENSION` clears the pin.
+ */
+export const pinnedExtensions = (
+  scripts: readonly Script[],
+): Effect.Effect<ReadonlySet<string>, PostgresExecutionError> =>
+  Effect.try({
+    catch: scriptError,
+    try: () => {
+      const pinned = new Set<string>();
+      for (const { sql } of scripts.flatMap(({ body }) => body)) {
+        const { tokens } = split(sql)[0]!;
+        const verb = wordAt(tokens, 0);
+        if (wordAt(tokens, 1) !== "extension") {
+          continue;
+        }
+        const index = wordAt(tokens, 2) !== "if" ? 2 : verb === "create" ? 5 : 4;
+        const name = nameAt(tokens, index);
+        if (name === undefined) {
+          continue;
+        }
+        if (verb === "create") {
+          if (hasVersion(tokens, index + 1)) {
+            pinned.add(name);
+          } else {
+            pinned.delete(name);
+          }
+        } else if (verb === "alter") {
+          if (wordAt(tokens, index + 1) === "update" && wordAt(tokens, index + 2) === "to") {
+            pinned.add(name);
+          }
+        } else if (verb === "drop") {
+          // A comma-separated list of names.
+          for (let offset = index; nameAt(tokens, offset) !== undefined; offset += 2) {
+            pinned.delete(nameAt(tokens, offset)!);
+            const next = tokens[offset + 1];
+            if (next?.kind !== "symbol" || next.value !== ",") {
+              break;
+            }
+          }
+        }
+      }
+      return pinned;
+    },
+  });
 
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
@@ -213,9 +413,9 @@ export const excerpt = (sql: string): string => {
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
-const checkStatement = (statement: Statement): void => {
+/** Refuses the history table and the reserved names, except the table of a drop guard at `guard`. */
+const checkNames = (statement: Statement, guard?: number): void => {
   const { tokens } = statement;
-  const guard = guardIndex(tokens);
   tokens.forEach((token, index) => {
     if (token.kind !== "word" && token.kind !== "quoted") {
       return;
@@ -232,6 +432,12 @@ const checkStatement = (statement: Statement): void => {
       );
     }
   });
+};
+
+const checkStatement = (statement: Statement): void => {
+  const { tokens } = statement;
+  const guard = guardIndex(tokens);
+  checkNames(statement, guard);
   if (guard === undefined && !allowed(tokens)) {
     throw new ScriptError(
       `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
@@ -242,17 +448,53 @@ const checkStatement = (statement: Statement): void => {
 const isExactly = (statement: Statement | undefined, keyword: string) =>
   statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
 
-const body = (source: string): readonly ScriptStatement[] => {
+const checkStep = (statement: Statement): void => {
+  checkNames(statement);
+  if (!allowedStep(statement.tokens)) {
+    throw new ScriptError(
+      `statement ${statement.number} is not allowed after COMMIT: ${excerpt(statement.sql)}`,
+    );
+  }
+};
+
+/** A statement after `COMMIT`, with the index it names. */
+export interface ScriptStep extends ScriptStatement {
+  readonly target: StepTarget;
+}
+
+/** A checked migration script. */
+export interface Script {
+  /** The statements between the `BEGIN` and `COMMIT` envelope, run in the driver's transaction. */
+  readonly body: readonly ScriptStatement[];
+  /** The number of the `COMMIT` statement that ends the envelope. */
+  readonly commit: number;
+  /** The statements after `COMMIT`, each run alone outside any transaction (ADR 0030). */
+  readonly steps: readonly ScriptStep[];
+}
+
+const numbered = ({ number, sql }: Statement): ScriptStatement => ({ number, sql });
+
+const checked = (source: string): Script => {
   const statements = split(source);
   if (!isExactly(statements[0], "begin")) {
     throw new ScriptError("the script must start with exactly BEGIN");
   }
-  if (statements.length < 2 || !isExactly(statements.at(-1), "commit")) {
+  const commit = statements.findIndex((statement) => isExactly(statement, "commit"));
+  if (commit < 0) {
     throw new ScriptError("the script must end with exactly COMMIT");
   }
-  const inner = statements.slice(1, -1);
-  inner.forEach(checkStatement);
-  return inner.map(({ number, sql }) => ({ number, sql }));
+  const body = statements.slice(1, commit);
+  body.forEach(checkStatement);
+  const steps = statements.slice(commit + 1);
+  steps.forEach(checkStep);
+  return {
+    body: body.map(numbered),
+    commit: commit + 1,
+    steps: steps.map((step) => ({
+      ...numbered(step),
+      target: stepTarget(step),
+    })),
+  };
 };
 
 const scriptError = (cause: unknown) =>
@@ -272,11 +514,15 @@ export const splitScript = (
   });
 
 /**
- * Checks a migration script before anything executes (Decision 3, steps 1 to 4) and returns its
- * body: the statements between the `BEGIN` and `COMMIT` envelope, which is recognized and never
- * executed because the driver owns the transaction.
+ * Checks a migration script before anything executes (Decision 3, steps 1 to 4, and ADR 0030
+ * Decision 4). The envelope, `BEGIN` and the first `COMMIT`, is recognized and never executed
+ * because the driver owns the transaction.
  */
+export const parseScript = (source: string): Effect.Effect<Script, PostgresExecutionError> =>
+  Effect.try({ catch: scriptError, try: () => checked(source) });
+
+/** The body of a script checked by {@link parseScript}. */
 export const scriptBody = (
   source: string,
 ): Effect.Effect<readonly ScriptStatement[], PostgresExecutionError> =>
-  Effect.try({ catch: scriptError, try: () => body(source) });
+  Effect.map(parseScript(source), ({ body }) => body);

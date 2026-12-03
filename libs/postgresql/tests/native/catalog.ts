@@ -35,6 +35,15 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Enum types with their labels in sort order.
+  enums: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      ARRAY(SELECT e.enumlabel::text FROM pg_enum e
+        WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS labels
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `
@@ -99,6 +108,15 @@ const queries = {
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Every trigger but those of constraints, as PostgreSQL deparses it.
+  triggers: `
+    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name,
+      pg_get_triggerdef(t.oid) AS definition
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

@@ -312,7 +312,6 @@ test("regclass is accepted only as the cast of a string literal", () => {
     "CREATE TABLE t (a bigint DEFAULT 1::regclass)",
     "CREATE TABLE t (a bigint DEFAULT regclass 's')",
     "CREATE TABLE t (a bigint DEFAULT 's'::regclass[])",
-    "CREATE TABLE t (a bigint DEFAULT 's'::public.regclass)",
     "CREATE TABLE t (a bigint CHECK (x::regclass IS NULL))",
   ]) {
     assert.match(parseError(sql), /regclass|type name|Expected|supported/, sql);

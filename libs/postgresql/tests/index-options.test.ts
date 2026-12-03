@@ -54,7 +54,11 @@ test("USING btree and no USING give the same model, without options", () => {
 
 test("a non-default method is the postgresql:method option and is written back", () => {
   for (const method of ["hash", "gin", "gist", "spgist", "brin"]) {
-    const indexed = model(`${table}; CREATE INDEX t_x ON t USING ${method} (x)`);
+    // btree_gin and btree_gist provide the default classes of integer for gin and gist.
+    const indexed = model(
+      `CREATE EXTENSION btree_gin; CREATE EXTENSION btree_gist; ${table};
+      CREATE INDEX t_x ON t USING ${method} (x)`,
+    );
     assert.deepEqual(indexed.tables[0]!.indexes![0]!.options, { "postgresql:method": method });
     assert.match(
       written(indexed),
@@ -69,7 +73,7 @@ test("a non-default method is the postgresql:method option and is written back",
 
 test("fromDatabaseSchema refuses a foreign option or a malformed method, naming the index", () => {
   assert.match(refused(fromDatabaseSchema(foreign)), expected);
-  for (const method of ["btree", "hnsw", "GIN", 1]) {
+  for (const method of ["btree", "rum", "GIN", 1]) {
     assert.match(
       refused(fromDatabaseSchema(withOptions(plain, { "postgresql:method": method }))),
       /^Index t_x of public.t has postgresql:method .*, which is not a non-default built-in access method/,
@@ -91,10 +95,10 @@ test("planned migrations refuse a foreign option and recreate an index whose met
   const script = (before: DatabaseSchema, after: DatabaseSchema) =>
     Effect.runSync(Effect.flatMap(lower(before, after), dialect.encodeMigration)).trim();
   assert.equal(script(plain, withOptions(plain, {})), script(plain, plain));
-  const gin = withOptions(plain, { "postgresql:method": "gin" });
+  const hash = withOptions(plain, { "postgresql:method": "hash" });
   assert.match(
-    script(plain, gin),
-    /DROP INDEX public\.t_x;\nCREATE INDEX t_x ON public\.t USING gin \(x\);/,
+    script(plain, hash),
+    /DROP INDEX public\.t_x;\nCREATE INDEX t_x ON public\.t USING hash \(x\);/,
   );
 });
 
@@ -105,7 +109,8 @@ test("combinations the access method forbids are model diagnostics", () => {
     );
     return Result.isFailure(result) ? [result.failure.message] : [];
   };
-  const base = "CREATE TABLE t (a integer, b integer)";
+  const base =
+    "CREATE EXTENSION btree_gin; CREATE EXTENSION btree_gist; CREATE TABLE t (a integer, b integer)";
   for (const [index, what] of [
     [
       "CREATE UNIQUE INDEX i ON t USING hash (a)",
@@ -234,7 +239,9 @@ test("INCLUDE is the postgresql:include option, in written order, kept by every 
     Effect.runSync(canonicalDatabaseSchema(indexed)).tables[0]!.indexes![0]!.options,
     { "postgresql:include": ["C", "b"] },
   );
-  const both = model(`${sql.split(";")[0]}; CREATE INDEX i ON t USING gist (a) INCLUDE (b)`);
+  const both = model(
+    `CREATE EXTENSION btree_gist; ${sql.split(";")[0]}; CREATE INDEX i ON t USING gist (a) INCLUDE (b)`,
+  );
   assert.deepEqual(both.tables[0]!.indexes![0]!.options, {
     "postgresql:include": ["b"],
     "postgresql:method": "gist",

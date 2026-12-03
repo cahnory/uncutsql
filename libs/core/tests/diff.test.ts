@@ -6,10 +6,21 @@ import { Effect, Result } from "effect";
 import {
   decodeDatabaseSchema,
   diffDatabases,
+  diffTriggers,
   planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
   SchemaDiffError,
+  tableKey,
+  triggerKey,
+  validateDatabase,
 } from "../src/index.ts";
-import type { DatabaseColumn, DatabaseSchema, DatabaseTable } from "../src/index.ts";
+import type {
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseTrigger,
+} from "../src/index.ts";
 
 const column = (key: string, dataType = "integer"): DatabaseColumn => ({
   constraints: [],
@@ -208,15 +219,17 @@ test("trigger snapshots compare target identity and ordered actions", () => {
     name: "audit",
     target: { name: "users" },
   };
-  const schema = { tables: [], triggers: [trigger] };
+  const tables = ["users", "posts"].map((name) => ({ ...table(name), identity: { name } }));
+  const empty = { tables };
+  const schema = { tables, triggers: [trigger] };
   assert.deepEqual(
     Effect.runSync(decodeDatabaseSchema(JSON.parse(JSON.stringify(schema)))),
     schema,
   );
-  assert.deepEqual(planDatabaseMigration(diff(database(), schema)).procedures, [
+  assert.deepEqual(planDatabaseMigration(diff(empty, schema)).procedures, [
     { _tag: "CreateTrigger", trigger },
   ]);
-  assert.deepEqual(planDatabaseMigration(diff(schema, database())).procedures, [
+  assert.deepEqual(planDatabaseMigration(diff(schema, empty)).procedures, [
     { _tag: "DropTrigger", trigger },
   ]);
   for (const after of [
@@ -224,19 +237,111 @@ test("trigger snapshots compare target identity and ordered actions", () => {
     { ...trigger, definition: { actions: ["second", "first"] } },
   ]) {
     assert.deepEqual(
-      planDatabaseMigration(diff(schema, { tables: [], triggers: [after] })).procedures,
+      planDatabaseMigration(diff(schema, { tables, triggers: [after] })).procedures,
       [{ _tag: "ReplaceTrigger", after, before: trigger }],
     );
   }
   assert.deepEqual(diff(schema, schema).changes, []);
   assert.throws(
-    () => diff(database(), { ...schema, triggers: [trigger, trigger] }),
-    /Duplicate trigger/,
+    () => diff(empty, { tables, triggers: [trigger, trigger] }),
+    /Duplicate trigger \[null,null,"audit"\]/,
   );
   assert.throws(
     () =>
       Effect.runSync(decodeDatabaseSchema({ ...schema, triggers: [{ ...trigger, target: {} }] })),
     /target.name/,
+  );
+});
+
+const scoped = (target: DatabaseTable, definition = "d"): DatabaseTrigger => ({
+  definition,
+  identity: { name: "touch", schema: "public" },
+  name: "touch",
+  scope: "target",
+  target: target.identity,
+});
+const codes = (model: DatabaseSchema) => validateDatabase(model, "after").map((item) => item.code);
+
+test("target-scoped trigger names are unique per target", () => {
+  const users = table("users");
+  const posts = table("posts");
+  const tables = [users, posts];
+  assert.notEqual(triggerKey(scoped(users)), triggerKey(scoped(posts)));
+  assert.deepEqual(codes({ tables, triggers: [scoped(users), scoped(posts)] }), []);
+  assert.deepEqual(codes({ tables, triggers: [scoped(users), scoped(users, "e")] }), [
+    "DuplicateTrigger",
+  ]);
+  assert.deepEqual(
+    diff({ tables, triggers: [scoped(users)] }, { tables, triggers: [scoped(posts)] }).changes.map(
+      (item) => item._tag,
+    ),
+    ["TriggerRemoved", "TriggerAdded"],
+  );
+});
+
+test("a trigger target must be a managed table or view", () => {
+  const users = table("users");
+  const view = { identity: { name: "v" }, name: "v", query: "q" };
+  const onView = { ...scoped(users), target: view.identity };
+  assert.deepEqual(codes({ tables: [], triggers: [onView], views: [view] }), []);
+  assert.deepEqual(codes({ tables: [], triggers: [scoped(users)] }), ["UnknownTriggerTarget"]);
+  const external = { ...users, identity: { name: "users", schema: "auth" } };
+  const audit = { ...scoped(external), identity: { name: "audit", schema: "auth" }, name: "audit" };
+  const diagnostics = validateDatabase(
+    { externals: { tables: [external] }, tables: [], triggers: [audit] },
+    "after",
+  );
+  assert.deepEqual(
+    diagnostics.map((item) => [item.code, item.message]),
+    [
+      [
+        "ExternalTriggerTarget",
+        "Trigger audit on auth.users cannot be created: auth.users is external, and a trigger on it would alter an object outside the managed scope",
+      ],
+    ],
+  );
+});
+
+test("triggers follow a table rename decided in the migration", () => {
+  const users = table("users");
+  const members = table("members");
+  const make = (target: DatabaseTable, definition: string, isScoped: boolean): DatabaseSchema => {
+    const { scope, ...unscoped } = scoped(target, definition);
+    return { tables: [target], triggers: [isScoped ? { ...unscoped, scope: scope! } : unscoped] };
+  };
+  for (const isScoped of [true, false]) {
+    const resolve = (definition: string) => {
+      const before = make(users, "d", isScoped);
+      const after = make(members, definition, isScoped);
+      const pending = Effect.runSync(prepareMigrationDecisions(before, after));
+      const decisions = pending.decisions.map((item) => ({
+        ...item,
+        resolution: { action: "rename", target: "members" },
+      }));
+      return Effect.runSync(
+        resolveMigrationDecisions(before, after, { ...pending, decisions }),
+      ).diff.changes.map((item) => item._tag);
+    };
+    assert.deepEqual(resolve("d"), ["TableRenamed"]);
+    assert.deepEqual(resolve("e"), ["TableRenamed", "TriggerChanged"]);
+  }
+});
+
+test("a trigger following a rename displaces one of a dropped view that had the new name", () => {
+  const users = table("users");
+  const members = table("members");
+  const view = { identity: members.identity, name: "members", query: "q" };
+  const renames = {
+    columns: new Map(),
+    tables: new Map([[tableKey(users.identity), members.identity]]),
+  };
+  assert.deepEqual(
+    diffTriggers(
+      { tables: [users], triggers: [scoped(members), scoped(users)], views: [view] },
+      { tables: [members], triggers: [scoped(members)] },
+      renames,
+    ),
+    [{ _tag: "TriggerRemoved", trigger: scoped(members) }],
   );
 });
 

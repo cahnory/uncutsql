@@ -15,10 +15,24 @@ import type {
   SchemaReference,
   SchemaSymbol,
   SchemaSymbolKind,
+  SourceSpan,
 } from "@uncutsql/core";
 
+import type { CommentOn } from "./codecs/comment.ts";
+import { isIndexMethod } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import { punctuation } from "./codecs/lexical.ts";
+import { isUserTypeName } from "./codecs/type-name.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
+import { builtinFunctionNames } from "./model/builtin-functions.ts";
+import {
+  accessMethodExtension,
+  extensionFunctions,
+  extensionType,
+} from "./model/extensions/catalog.ts";
+import { writtenClassExtension } from "./model/extensions/indexes.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { trivia } from "./tokens.ts";
@@ -29,28 +43,36 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateEnumType: "type",
+  CreateExtension: "extension",
   CreateFunction: "function",
   CreateIndex: "index",
   CreateSchema: "namespace",
   CreateTable: "table",
   CreateView: "view",
+  DeclareExternalExtension: "extension",
   DeclareExternalFunction: "function",
   DeclareExternalTable: "table",
+  DeclareExternalType: "type",
 };
 
 /** The `detail` of an external declaration: core has no symbol kind for one. */
 const externalDetails: Readonly<Record<string, string>> = {
+  DeclareExternalExtension: "external extension",
   DeclareExternalFunction: "external function",
   DeclareExternalTable: "external table",
+  DeclareExternalType: "external enum",
 };
 
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateEnumType",
   "CreateFunction",
   "CreateTable",
   "CreateView",
   "DeclareExternalFunction",
   "DeclareExternalTable",
+  "DeclareExternalType",
 ]);
 
 /** Keys hold semantic names (folded when bare, verbatim when quoted), so core compares them exactly. */
@@ -71,6 +93,14 @@ function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
  * name (`pg_` is reserved), so it never equals a table or column key.
  */
 const functionKeyOf = (schema: string, name: string) => keyOf("pg_proc", schema, name);
+
+/** The key of an extension; like `pg_proc`, `pg_extension` cannot be a schema name. */
+const extensionKeyOf = (name: string) => keyOf("pg_extension", name);
+
+/** The key of a type the schema declares; like `pg_proc`, `pg_type` cannot be a schema name. */
+const typeKeyOf = (schema: string, name: string) => keyOf("pg_type", schema, name);
+
+const dot = punctuation(".");
 
 const span = ({ end, start }: { end: number; start: number }) => ({ end, start });
 
@@ -202,6 +232,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
   };
   /** The function calls under `node`, resolved once every declaration is known. */
   const calls: {
+    /** A `COMMENT ON FUNCTION` target, which is unresolved when the document declares no function. */
+    readonly comment?: true;
     readonly name: SourceNode;
     readonly schema: string | undefined;
     readonly span: SourceNode;
@@ -216,7 +248,219 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       });
     }
   };
+  /** A use of an object of `extension`, whether or not the document declares it. */
+  const addExtensionUse = (extension: string, use: SourceNode, name: SourceNode = use) => {
+    analysis.references.push({
+      end: use.end,
+      key: extensionKeyOf(extension),
+      ...(name === use ? {} : { selection: span(name) }),
+      start: use.start,
+    });
+  };
+  const readName = (cursor: { readonly offset: number; readonly source: string }) =>
+    Effect.runSync(grammar.names.columnLabel.decode(cursor));
+  /** The uses of user type names, resolved once every declaration is known. */
+  const typeUses: {
+    readonly context: "comment" | "type";
+    readonly name: SourceNode;
+    readonly schema: string | undefined;
+    readonly span: SourceSpan;
+  }[] = [];
+  /**
+   * The extension and user types under `node`. A `TypeName` node has no children, so its name is
+   * re-read. `context` is that of an unresolved user type.
+   */
+  const addTypes = (node: SourceNode, context: "comment" | "type") => {
+    for (const type of descendants(node, "TypeName")) {
+      // The node may start in the trivia before the name, and extends over modifiers and arrays.
+      const first = readName({ offset: type.start, source });
+      const separator = Effect.runSync(Effect.result(dot.decode(first.next)));
+      const qualifiedName = separator._tag === "Success";
+      const last = qualifiedName ? readName(separator.success.next) : first;
+      const name = last.nodes[0]!;
+      const use = { ...name, start: first.nodes[0]!.start };
+      const provided = extensionType(last.value);
+      if (provided !== undefined) {
+        addExtensionUse(provided.extension.name, use, use.start === name.start ? use : name);
+        continue;
+      }
+      // `regclass` and serial spellings are not type names of the codec, so they fail here.
+      const read = Effect.runSync(
+        Effect.result(grammar.typeName.decode({ offset: type.start, source })),
+      );
+      if (read._tag === "Success" && isUserTypeName(read.success.value)) {
+        typeUses.push({
+          context,
+          name,
+          schema: qualifiedName ? first.value : undefined,
+          span: use,
+        });
+      }
+    }
+  };
+  /** The extension access method and operator classes of an index; returns their nodes. */
+  const addIndexUses = (node: SourceNode, statement: CreateIndex): readonly SourceNode[] => {
+    const used: SourceNode[] = [];
+    const method = statement.method ?? "btree";
+    const provider = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
+    if (provider !== undefined) {
+      // The index name and the method are the first two direct identifiers.
+      const written = identifiers(node)[1]!;
+      addExtensionUse(provider, written);
+      used.push(written);
+    }
+    // The first `QualifiedName` is the target; the others are the written classes, in term order.
+    const classes = node.children.filter((child) => child.kind === "QualifiedName").slice(1);
+    for (const [order, opclass] of statement.terms
+      .flatMap((term) => term.opclass ?? [])
+      .entries()) {
+      const extension = writtenClassExtension(method, opclass);
+      if (extension !== undefined) {
+        const written = classes[order]!;
+        addExtensionUse(extension, written, qualified(written).name);
+        used.push(written);
+      }
+    }
+    return used;
+  };
+  /** A `CREATE TRIGGER`: its declaration and symbol, and the names it uses (ADR 0027 Decision 6). */
+  const addTrigger = (outer: SourceNode, statement: CreateTrigger) => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    // The relation comes first and the executed function last; `WHEN` lies between them.
+    const written = node.children.filter((child) => child.kind === "QualifiedName");
+    const target = written[0]!;
+    const executed = written.at(-1)!;
+    // The direct identifiers before `ON` are the trigger name and the `UPDATE OF` columns; those
+    // after it name transition tables or are arguments.
+    const direct = identifiers(node);
+    const [nameNode, ...updated] = direct.filter((child) => child.start < target.start);
+    const relation = qualified(target);
+    const table = [relation.schema ?? defaultNamespace, nameOf(relation.name)];
+    const trigger = nameOf(nameNode!);
+    analysis.symbols.push({
+      children: [],
+      detail: `on ${table.join(".")}`,
+      kind: "trigger",
+      name: trigger,
+      range: span(outer),
+      selection: span(nameNode!),
+    });
+    analysis.declarations.push({
+      key: keyOf("pg_trigger", ...table, trigger),
+      kind: "trigger",
+      nameKey: trigger,
+      scope: keyOf(...table),
+      selection: span(nameNode!),
+      text: textOf(trigger),
+    });
+    analysis.references.push({
+      ...span(target),
+      key: keyOf(...table),
+      selection: span(relation.name),
+    });
+    const addColumnUse = (column: SourceNode) => {
+      analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+    };
+    updated.forEach(addColumnUse);
+    const resolved = new Set<SourceNode>([nameNode!, ...updated, target, executed]);
+    for (const reference of descendants(node, "ColumnReference")) {
+      const [qualifier, column, ...others] = identifiers(reference);
+      if (column !== undefined && others.length === 0 && /^(?:old|new)$/.test(nameOf(qualifier!))) {
+        addColumnUse(column);
+        resolved.add(reference);
+      }
+    }
+    // A transition table name declares a name that only the function body reads. An identifier
+    // argument may name a column, as those of `tsvector_update_trigger` do.
+    const afterTarget = direct.filter((child) => child.start > target.start);
+    for (const transition of afterTarget.slice(0, statement.referencing?.length ?? 0)) {
+      resolved.add(transition);
+    }
+    report("trigger", identifiersIn(node, resolved));
+    addCalls(node);
+    const { name, schema } = qualified(executed);
+    calls.push({ name, schema, span: executed });
+  };
+  /** The keys of the views the document creates. */
+  const views = new Set<string>();
+  /** The `COMMENT ON COLUMN` columns, sorted into references and occurrences once views are known. */
+  const commentColumns: { readonly column: SourceNode; readonly relation: string[] }[] = [];
+  /**
+   * The names of a `COMMENT ON` target (ADR 0029 Decision 1). Index, constraint, sequence and
+   * schema names have no declaration and are not reported.
+   */
+  const addComment = (outer: SourceNode, { target }: CommentOn) => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    const written = node.children.find((child) => child.kind === "QualifiedName");
+    /** References the relation of `target`; returns its key parts. */
+    const addRelation = (use: SourceSpan, relationName: SourceNode, schema: string | undefined) => {
+      const relation = [schema ?? defaultNamespace, nameOf(relationName)];
+      analysis.references.push({
+        ...span(use),
+        key: keyOf(...relation),
+        selection: span(relationName),
+      });
+      return relation;
+    };
+    switch (target.kind) {
+      case "TABLE":
+      case "VIEW":
+      case "MATERIALIZED VIEW": {
+        const { name, schema } = qualified(written!);
+        addRelation(written!, name, schema);
+        break;
+      }
+      case "COLUMN": {
+        // `[schema.]relation.column`: direct identifiers, without a `QualifiedName`.
+        const parts = identifiers(node);
+        const column = parts.at(-1)!;
+        const table = parts.at(-2)!;
+        const schema = parts.at(-3);
+        const relation = addRelation(
+          { end: table.end, start: (schema ?? table).start },
+          table,
+          schema === undefined ? undefined : nameOf(schema),
+        );
+        commentColumns.push({ column, relation });
+        break;
+      }
+      case "CONSTRAINT":
+      case "TRIGGER": {
+        const { name, schema } = qualified(written!);
+        const relation = addRelation(written!, name, schema);
+        if (target.kind === "TRIGGER") {
+          const trigger = identifiers(node)[0]!;
+          analysis.references.push({
+            ...span(trigger),
+            key: keyOf("pg_trigger", ...relation, nameOf(trigger)),
+          });
+        }
+        break;
+      }
+      case "TYPE": {
+        const { name, schema } = qualified(written!);
+        typeUses.push({ context: "comment", name, schema, span: written! });
+        break;
+      }
+      case "FUNCTION": {
+        const { name, schema } = qualified(written!);
+        calls.push({ comment: true, name, schema, span: written! });
+        break;
+      }
+      case "EXTENSION":
+        addExtensionUse(target.name, identifiers(node)[0]!);
+        break;
+    }
+  };
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
+    addTypes(outer, outer.kind === "CommentOn" ? "comment" : "type");
+    if (outer.kind === "CommentOn") {
+      // The statement declares and outlines nothing. Completion in its targets is not offered.
+      if (!completing) {
+        addComment(outer, parsed.success.value[position] as CommentOn);
+      }
+      continue;
+    }
     if (outer.kind === "AlterTable") {
       // An out-of-line action declares and outlines nothing. Its foreign key still references, and
       // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
@@ -274,6 +518,21 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
       continue;
     }
+    if (outer.kind === "AlterTypeAddValue") {
+      // The statement declares and outlines nothing; its labels are data.
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const target = node.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, schema } = qualified(target);
+      typeUses.push({ context: "type", name, schema, span: target });
+      continue;
+    }
+    if (outer.kind === "CreateTrigger") {
+      // Completion inside trigger statements is not offered, so none of their names is a site.
+      if (!completing) {
+        addTrigger(outer, parsed.success.value[position] as CreateTrigger);
+      }
+      continue;
+    }
     const kind = kinds[outer.kind];
     if (kind === undefined) {
       continue;
@@ -284,11 +543,19 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     const nameNode = qualifiedDeclarations.has(outer.kind)
       ? qualified(target!).name
       : identifiers(node)[0]!;
-    const written = target === undefined ? undefined : qualified(target).schema;
     const external = externalDetails[outer.kind];
+    // An extension's schema is a clause, and `DECLARE EXTERNAL EXTENSION` always writes it.
+    const written =
+      outer.kind === "CreateExtension"
+        ? (parsed.success.value[position] as { readonly schema?: string }).schema
+        : target === undefined
+          ? undefined
+          : qualified(target).schema;
     const detail =
       external === undefined
-        ? written
+        ? kind === "type"
+          ? "enum"
+          : written
         : written === undefined
           ? external
           : `${external} in ${written}`;
@@ -301,6 +568,27 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       ...(detail === undefined ? {} : { detail }),
     };
     analysis.symbols.push(symbol);
+    if (kind === "extension") {
+      // No `nameKey` (the server fixes the name) and no completion `kind`.
+      analysis.declarations.push({
+        key: extensionKeyOf(symbol.name),
+        selection: symbol.selection,
+      });
+      continue;
+    }
+    if (kind === "type") {
+      // Labels are data: they declare nothing.
+      const namespace = written ?? defaultNamespace;
+      analysis.declarations.push({
+        key: typeKeyOf(namespace, symbol.name),
+        kind: "type",
+        nameKey: symbol.name,
+        scope: keyOf(namespace),
+        selection: symbol.selection,
+        text: textOf(symbol.name),
+      });
+      continue;
+    }
     addCalls(node);
     if (outer.kind === "CreateFunction" || outer.kind === "DeclareExternalFunction") {
       // Overloads share one key, so a call has every overload as its definition.
@@ -312,6 +600,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       });
     }
     if (outer.kind === "CreateView") {
+      views.add(keyOf(written ?? defaultNamespace, symbol.name));
       // FROM tables are references; their names stay unresolved too, so rename still refuses them.
       if (!completing) {
         addRelations(node, parsed.success.value[position]);
@@ -334,7 +623,8 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.occurrences.push({ ...span(target!), key: keyOf(...table), selection: span(name) });
       // Everything but the index name, the target and the bare column terms: expressions and WHERE.
       const bare = [...descendants(node, "IndexColumn")];
-      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare])));
+      const used = addIndexUses(node, parsed.success.value[position] as CreateIndex);
+      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare, ...used])));
       for (const term of bare) {
         const column = identifiers(term)[0]!;
         analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
@@ -424,16 +714,45 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     }
     addReferences(node);
   }
-  // A call refers to a declared function only; a built-in name has no declaration to go to.
+  // A view column has no declaration, so it is only a rename site. A relation that no view of the
+  // document names is read as a table, which another document may declare.
+  for (const { column, relation } of commentColumns) {
+    const uses = views.has(keyOf(...relation)) ? analysis.occurrences : analysis.references;
+    uses.push({ ...span(column), key: keyOf(...relation, nameOf(column)) });
+  }
+  // A call refers to a function the document declares, else to the extension that provides its
+  // name. A built-in name never reaches an extension unless qualified (ADR 0026 Decision 3).
   const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
   for (const call of calls) {
-    const key = functionKeyOf(call.schema ?? defaultNamespace, nameOf(call.name));
+    const called = nameOf(call.name);
+    const key = functionKeyOf(call.schema ?? defaultNamespace, called);
     if (declared.has(key)) {
       analysis.references.push({
         ...span(call.span),
         key,
         selection: span(call.name),
       });
+    } else if (call.comment) {
+      report("comment", [call.name]);
+    } else if (
+      call.schema !== "pg_catalog" &&
+      !(call.schema === undefined && builtinFunctionNames.has(called))
+    ) {
+      const providers = extensionFunctions(called).map(({ extension }) => extension.name);
+      const provider =
+        providers.find((extension) => declared.has(extensionKeyOf(extension))) ?? providers[0];
+      if (provider !== undefined) {
+        addExtensionUse(provider, call.span, call.name);
+      }
+    }
+  }
+  // Completion in type positions is not offered, so no type name is a site.
+  for (const use of completing ? [] : typeUses) {
+    const key = typeKeyOf(use.schema ?? defaultNamespace, nameOf(use.name));
+    if (declared.has(key)) {
+      analysis.references.push({ ...span(use.span), key, selection: span(use.name) });
+    } else {
+      report(use.context, [use.name]);
     }
   }
   return trimmed(analysis);

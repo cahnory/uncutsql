@@ -56,6 +56,7 @@ test("the entry point exports the executor, the error and the slice 5 and 6 piec
     "catalogFingerprint",
     "checkServerVersion",
     "executor",
+    "extract",
     "inspectDatabase",
     "parseTarget",
     "redactMessage",

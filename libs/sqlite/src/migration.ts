@@ -1,7 +1,13 @@
 import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel } from "@uncutsql/core";
+import {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+} from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -62,6 +68,9 @@ export interface MigrationDiagnostic {
     | "UnsupportedNamespace"
     | "UnsupportedSequence"
     | "UnsupportedFunction"
+    | "UnsupportedComment"
+    | "UnsupportedEnum"
+    | "UnsupportedExtension"
     | "UnsupportedExternal";
   readonly column?: string;
   readonly message: string;
@@ -429,6 +438,35 @@ const lowerMigrationOf = (
         ];
       }),
     );
+    // ADR 0028: external enums never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...enumObjects(previous, next).map((item) => ({
+        code: "UnsupportedEnum" as const,
+        message: `${item.label} cannot be written: the SQLite subset has no enum types yet; remove the enum`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    // ADR 0029: comments are refused by name, in the models and in `SetComment` procedures.
+    sequenceDiagnostics.push(
+      ...commentObjects(
+        [previous, next],
+        procedures.procedures.flatMap((procedure) =>
+          procedure._tag === "SetComment" ? [procedure.target] : [],
+        ),
+      ).map((item) => ({
+        code: "UnsupportedComment" as const,
+        message: `${item.label}: comments are not supported in SQLite yet; remove the comment`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    // ADR 0026: external extensions never produce procedures, so the models are checked.
+    sequenceDiagnostics.push(
+      ...extensionObjects(previous, next).map((item) => ({
+        code: "UnsupportedExtension" as const,
+        message: `Extension ${item.name} cannot be written: the SQLite subset has no extensions yet; remove the extension`,
+        table: { name: item.name, schema: item.schema ?? "main" },
+      })),
+    );
     // ADR 0024: externals never produce procedures, so the models are checked.
     sequenceDiagnostics.push(
       ...externalObjects(previous, next).map((item) => ({
@@ -705,10 +743,17 @@ const lowerMigrationOf = (
         continue;
       }
       if (
+        procedure._tag === "SetComment" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
+        "enum" in procedure ||
+        procedure._tag === "RenameEnum" ||
+        procedure._tag === "AlterEnum" ||
         "function" in procedure ||
-        procedure._tag === "ReplaceFunction"
+        procedure._tag === "ReplaceFunction" ||
+        "extension" in procedure ||
+        procedure._tag === "UpdateExtension" ||
+        procedure._tag === "MoveExtension"
       ) {
         continue;
       }

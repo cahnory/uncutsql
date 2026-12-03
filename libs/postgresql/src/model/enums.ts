@@ -1,0 +1,382 @@
+// Enum types of ADR 0028: their declarations, `ADD VALUE` folding, the resolution of user type
+// names, and the statements that write them back.
+import { Effect, Result } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
+import type {
+  DatabaseEnum,
+  DatabaseExtension,
+  DatabaseSchema,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
+import type { DeclareExternalType } from "../codecs/declare-external.ts";
+import type { Statement } from "../codecs/schema.ts";
+import { isCatalogTypeName, isUserTypeName } from "../codecs/type-name.ts";
+import type { UserTypeName } from "../codecs/type-name.ts";
+import { fromDataType, toDataType } from "./data-type.ts";
+import { extensionType } from "./extensions/catalog.ts";
+import {
+  defaultNamespace,
+  maxNameBytes,
+  nameTooLong,
+  predefinedNamespaces,
+  relationIdentity,
+} from "./identity.ts";
+
+/** A problem of an enum declaration or reference; `code` is the diagnostic code. */
+export interface EnumProblem {
+  readonly code: string;
+  readonly column?: string;
+  readonly identity: TableIdentity;
+  readonly message: string;
+}
+
+type Record_ = Readonly<Record<string, unknown>>;
+
+const isRecord = (value: unknown): value is Record_ =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+
+const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
+
+/** The `NameTooLong` and `InvalidEnumValue` problems of a declaration's names and labels. */
+const spellingProblems = (
+  identity: TableIdentity,
+  names: readonly (string | undefined)[],
+  labels: readonly string[],
+): readonly EnumProblem[] => [
+  ...names.flatMap((name) =>
+    name !== undefined && nameTooLong(name)
+      ? [
+          {
+            code: "NameTooLong",
+            identity,
+            message: `Name ${JSON.stringify(name)} in type ${label(identity)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          },
+        ]
+      : [],
+  ),
+  ...labels.flatMap((value) =>
+    nameTooLong(value)
+      ? [
+          {
+            code: "InvalidEnumValue",
+            identity,
+            message: `Label ${JSON.stringify(value)} of type ${label(identity)} is longer than ${maxNameBytes} bytes, which PostgreSQL does not accept`,
+          },
+        ]
+      : [],
+  ),
+];
+
+/** The model of `CREATE TYPE … AS ENUM` or `DECLARE EXTERNAL TYPE`. */
+export const enumModel = (
+  statement: CreateEnumType | DeclareExternalType,
+): { readonly enum: DatabaseEnum; readonly problems: readonly EnumProblem[] } => {
+  const identity = relationIdentity(statement.schema, statement.name);
+  return {
+    enum: { identity, name: identity.name, values: [...statement.labels] },
+    problems: spellingProblems(identity, [statement.schema, statement.name], statement.labels),
+  };
+};
+
+/** The enums a statement can name, and what the diagnostics of an unknown name need. */
+export interface EnumScope {
+  /** The identities of every enum of the document, managed and external. */
+  readonly all: readonly TableIdentity[];
+  /** The enums declared before the statement, by table key. */
+  readonly declared: ReadonlyMap<string, DatabaseEnum>;
+  /** The external enums of the whole document, by table key. */
+  readonly external: ReadonlyMap<string, DatabaseEnum>;
+  /** The keys of every `CREATE TYPE` of the document. */
+  readonly managed: ReadonlySet<string>;
+  /** The schemas the document creates, with the predefined ones. */
+  readonly namespaces: ReadonlySet<string>;
+}
+
+/** The enum scope of a document; `declared` is filled as the statements are read. */
+export const enumScope = (
+  statements: readonly Statement[],
+  declared: ReadonlyMap<string, DatabaseEnum>,
+): EnumScope => {
+  const external = new Map<string, DatabaseEnum>();
+  const managed = new Set<string>();
+  const all: TableIdentity[] = [];
+  const namespaces = new Set<string>(predefinedNamespaces);
+  for (const statement of statements) {
+    if (statement._tag === "CreateSchema") {
+      namespaces.add(statement.name);
+    } else if (statement._tag === "CreateEnumType") {
+      const identity = relationIdentity(statement.schema, statement.name);
+      managed.add(tableKey(identity));
+      all.push(identity);
+    } else if (statement._tag === "DeclareExternalType") {
+      const item = enumModel(statement).enum;
+      external.set(tableKey(item.identity), item);
+      all.push(item.identity);
+    }
+  }
+  return { all, declared, external, managed, namespaces };
+};
+
+/** Why no enum of that identity can be named here, after `subject`. */
+const undeclared = (identity: TableIdentity, subject: string, scope: EnumScope): string => {
+  if (scope.managed.has(tableKey(identity))) {
+    return `${subject} is declared later; declare a type before the statements that use it`;
+  }
+  const folded = label(identity).toLowerCase();
+  const similar = scope.all.find(
+    (other) => tableKey(other) !== tableKey(identity) && label(other).toLowerCase() === folded,
+  );
+  const missing = `${subject} is not declared: no earlier CREATE TYPE or DECLARE EXTERNAL TYPE declares it`;
+  if (similar !== undefined) {
+    return `${missing}; ${label(similar)} differs only in case: unquoted names fold to lower case, and quoted names keep theirs`;
+  }
+  return scope.namespaces.has(identity.schema!) ? missing : `${missing}; ${externalHint}`;
+};
+
+/**
+ * The statement with every user type name qualified by the schema it resolves to, and an
+ * `UndeclaredType` problem for each name that resolves to no enum.
+ */
+export const resolveUserTypes = <T>(
+  statement: T,
+  identity: TableIdentity,
+  scope: EnumScope,
+): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
+  const found = new Map<string, EnumProblem>();
+  const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
+    const target = relationIdentity(type.schema, type.name);
+    const key = tableKey(target);
+    if (!scope.declared.has(key) && !scope.external.has(key)) {
+      const message = undeclared(target, `Type ${label(target)}`, scope);
+      found.set(JSON.stringify([message, column ?? null]), {
+        code: "UndeclaredType",
+        identity,
+        message,
+        ...(column === undefined ? {} : { column }),
+      });
+    }
+    return { ...type, schema: target.schema! };
+  };
+  const walk = (value: unknown, column: string | undefined): unknown => {
+    if (Array.isArray(value)) {
+      return value.map((item) => walk(item, column));
+    }
+    if (!isRecord(value)) {
+      return value;
+    }
+    if (isUserTypeName(value)) {
+      return check(value, column);
+    }
+    const { _tag: tag, name } = value;
+    const owner =
+      (tag === "ColumnDefinition" || tag === "Column") && typeof name === "string" ? name : column;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, walk(item, owner)]));
+  };
+  const resolved = walk(statement, undefined) as T;
+  return { problems: [...found.values()], statement: resolved };
+};
+
+/**
+ * `ALTER TYPE … ADD VALUE` folded into the declared type, with the label where PostgreSQL puts it:
+ * at the end, or before or after the named one. `enum` is absent when the statement adds nothing.
+ */
+export const addEnumValue = (
+  statement: AlterTypeAddValue,
+  scope: EnumScope,
+): { readonly enum?: DatabaseEnum; readonly problems: readonly EnumProblem[] } => {
+  const identity = relationIdentity(statement.schema, statement.name);
+  const key = tableKey(identity);
+  const target = scope.declared.get(key);
+  const subject = `ALTER TYPE ${label(identity)}`;
+  const problem = (code: string, message: string) => ({ problems: [{ code, identity, message }] });
+  if (target === undefined) {
+    return problem(
+      "UndeclaredType",
+      !scope.managed.has(key) && scope.external.has(key)
+        ? `${subject} targets an external type, which another tool owns; add the label to its DECLARE EXTERNAL TYPE`
+        : undeclared(identity, `${subject}: type ${label(identity)}`, scope),
+    );
+  }
+  const spelling = spellingProblems(
+    identity,
+    [statement.schema, statement.name],
+    [statement.label],
+  );
+  if (target.values.includes(statement.label)) {
+    return problem(
+      "DuplicateEnumValue",
+      `${subject} adds label ${JSON.stringify(statement.label)}, which the type already has`,
+    );
+  }
+  let at = target.values.length;
+  const { position } = statement;
+  if (position !== undefined) {
+    const neighbor = target.values.indexOf(position.label);
+    if (neighbor < 0) {
+      return problem(
+        "UnknownEnumValue",
+        `${subject} adds a label ${position.kind} ${JSON.stringify(position.label)}, which is not a label of the type`,
+      );
+    }
+    at = position.kind === "BEFORE" ? neighbor : neighbor + 1;
+  }
+  return {
+    enum: { ...target, values: target.values.toSpliced(at, 0, statement.label) },
+    problems: spelling,
+  };
+};
+
+/**
+ * `DuplicateType` for each enum named like a relation with a row type, or like a type that an
+ * extension of its schema provides.
+ */
+export const enumCollisions = (
+  enums: readonly DatabaseEnum[],
+  relation: (key: string) => string | undefined,
+  extensions: readonly DatabaseExtension[],
+): readonly EnumProblem[] =>
+  enums.flatMap(({ identity }) => {
+    const other = relation(tableKey(identity));
+    const provided = extensionType(identity.name);
+    const extension =
+      provided === undefined
+        ? undefined
+        : extensions.find(
+            (item) =>
+              item.name === provided.extension.name &&
+              (item.schema ?? defaultNamespace) === identity.schema,
+          );
+    return [
+      ...(other === undefined
+        ? []
+        : [`has the name of ${other}, whose row type PostgreSQL gives that name`]),
+      ...(extension === undefined
+        ? []
+        : [`has the name of a type that extension ${extension.name} provides in its schema`]),
+    ].map((reason) => ({
+      code: "DuplicateType",
+      identity,
+      message: `Type ${label(identity)} ${reason}`,
+    }));
+  });
+
+/** `ShadowedTypeName` for an unqualified `CREATE TYPE` named like a `pg_catalog` type. */
+export const shadowedTypeName = (statement: CreateEnumType): EnumProblem | undefined =>
+  statement.schema === undefined && isCatalogTypeName(statement.name)
+    ? {
+        code: "ShadowedTypeName",
+        identity: relationIdentity(statement.schema, statement.name),
+        message: `Type ${statement.name} has the name of a pg_catalog type, which an unqualified ${statement.name} still means; rename the type, or qualify its name here and wherever it is used`,
+      }
+    : undefined;
+
+/** `value` with every user type name left in an expression replaced by its model value. */
+export const modelUserTypes = <T>(value: T): T => {
+  if (Array.isArray(value)) {
+    return value.map(modelUserTypes) as T;
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  if (isUserTypeName(value)) {
+    return Result.getOrThrow(toDataType(value)) as T;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, modelUserTypes(item)]),
+  ) as T;
+};
+
+/**
+ * The inverse of `modelUserTypes` on written statements: each enum value in a `type` field becomes
+ * a type name. A malformed value is left, for the reparse of the output to refuse.
+ */
+export const enumTypeSyntax = <T>(value: T): T => {
+  if (Array.isArray(value)) {
+    return value.map(enumTypeSyntax) as T;
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => {
+      if (key === "type" && isRecord(item) && item["kind"] === "enum") {
+        const type = fromDataType(item);
+        return [key, Result.isSuccess(type) ? type.success : item];
+      }
+      return [key, enumTypeSyntax(item)];
+    }),
+  ) as T;
+};
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+const declaration = (
+  item: DatabaseEnum,
+): Effect.Effect<{ labels: string[]; name: string; schema: string }, EncodeError> => {
+  const identity: unknown = isRecord(item) ? item.identity : undefined;
+  if (
+    !isRecord(identity) ||
+    identity["catalog"] !== undefined ||
+    typeof identity["schema"] !== "string" ||
+    typeof item.name !== "string" ||
+    identity["name"] !== item.name
+  ) {
+    return refuse(
+      "Database model contains an enum identity unsupported by PostgreSQL: no catalog, a schema and a name equal to the enum name",
+    );
+  }
+  if (!Array.isArray(item.values) || !item.values.every((value) => typeof value === "string")) {
+    return refuse(`Enum ${identity["schema"]}.${item.name} has malformed values`);
+  }
+  return Effect.succeed({ labels: [...item.values], name: item.name, schema: identity["schema"] });
+};
+
+/** Enums in canonical order, by key. */
+export const orderEnums = (enums: readonly DatabaseEnum[]): readonly DatabaseEnum[] =>
+  enums.toSorted((left, right) => {
+    const a = tableKey(left.identity);
+    const b = tableKey(right.identity);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+
+/** The `CREATE TYPE` statements of a model, including a JSON-restored one, ordered by key. */
+export const createEnumStatements = (
+  model: DatabaseSchema,
+  declared: ReadonlySet<string>,
+): Effect.Effect<readonly CreateEnumType[], EncodeError> =>
+  Effect.gen(function* () {
+    const enums: unknown = model.enums ?? [];
+    if (!Array.isArray(enums) || !enums.every(isRecord)) {
+      return yield* refuse("Database model contains malformed enums");
+    }
+    const items = yield* Effect.forEach(model.enums ?? [], declaration);
+    for (const item of items) {
+      if (!declared.has(item.schema)) {
+        return yield* refuse(
+          `Enum ${item.schema}.${item.name} is in an undeclared namespace ${item.schema}`,
+        );
+      }
+    }
+    return (yield* Effect.forEach(orderEnums(model.enums ?? []), declaration)).map((item) => ({
+      _tag: "CreateEnumType" as const,
+      ...item,
+    }));
+  });
+
+/** The `DECLARE EXTERNAL TYPE` statements of external enums, ordered by key. */
+export const externalEnumStatements = (
+  enums: readonly DatabaseEnum[],
+): Effect.Effect<readonly DeclareExternalType[], EncodeError> =>
+  Effect.gen(function* () {
+    yield* Effect.forEach(enums, declaration);
+    return (yield* Effect.forEach(orderEnums(enums), declaration)).map((item) => ({
+      _tag: "DeclareExternalType" as const,
+      ...item,
+    }));
+  });

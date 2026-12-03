@@ -31,8 +31,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       (`int4` → `integer`), so formatting is canonical and round trips are stable; only
       `float(p)` stays in the AST and the model maps it to `real` or `double precision`. The
       model value is `{ name, modifiers?, dimensions? }` with `format_type` names, and keeps only
-      the dimension count. `serial` (outside a column type, item 9c), user-defined, quoted and qualified names, interval fields and
-      the other out-of-scope built-ins are rejected.
+      the dimension count. `serial` (outside a column type, item 9c), interval fields and
+      the other out-of-scope built-ins are rejected. User type names are item 20.
 - [x] 5. Expressions: the forms of ADR 0003 Decision 4 (literals and typed literals, column
       references, function calls with `*` and `DISTINCT`, `COALESCE`/`NULLIF`/`GREATEST`/`LEAST`,
       SQL value functions, casts, unary and binary operators, `IS`, `BETWEEN`, `IN`,
@@ -75,16 +75,23 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       defaults are omitted and referenced tables carry their schema. `fromDatabaseSchema` writes
       `CREATE SCHEMA` only for non-predefined namespaces, qualifies every name, refuses unsupported
       values with `EncodeError` and checks that its output maps back to the input model.
-- [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table (term, …)
-    [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
+- [x] 9. CREATE INDEX: `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON
+    [schema.]table (term, …) [WHERE predicate]`, where a term is a column, a function call or a parenthesized expression
       with optional `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The name is required and
-      unqualified. `CONCURRENTLY`, `ONLY`,
+      unqualified. `ONLY`,
       `NULLS [NOT] DISTINCT`, `WITH (…)`, `TABLESPACE` and unnamed indexes are committed parse
       errors naming the form. In the model each index joins `indexes` of its table, in the table's
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
       `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+      `CONCURRENTLY` (PGA-10-2, ADR 0030 Decisions 1 and 2) is the index option
+      `postgresql:concurrently`, whose only value is `true`; an absent key means no opt-in.
+      `fromDatabaseSchema` writes it back. It is a migration option, not live state:
+      `canonicalDatabaseSchema` removes it and `sameIndexDefinition` ignores it. Lowering is under
+      [Concurrent index steps](#concurrent-index-steps). Native fixtures:
+      `valid-concurrent/`, kept out of `valid/` because that corpus is migrated; the native checks
+      run each concurrent statement as a query of its own.
 - [x] 9b. CREATE SEQUENCE and nextval defaults (PGA-03-5-a, ADR 0022 Decisions 2 and 4):
       `codecs/create-sequence.ts` keeps the written options, their order and `IF NOT EXISTS` (the
       identity option codec of `clauses.ts` plus `AS` and `OWNED BY`). `regclass` is a cast target
@@ -291,7 +298,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       with the raw text (`functionBodyValue`, the only place a dollar quote is lexed: tags are case-sensitive, the
       first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
       stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
-      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types, row and user types,
+      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types (row and user type names are item 20),
       `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
       `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
       `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
@@ -381,8 +388,310 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       Decisions 2 and 6): see [Language service](#language-service). A foreign key to an external
       table resolves against its declared keys; externals are not in `relations`. A call to an
       external function is schema-qualified, so a default that calls one is not usable.
+- [x] 18. Trigger syntax (PGA-07-3, ADR 0027 Decision 1): `createTrigger` reads
+      `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name {BEFORE | AFTER | INSTEAD OF} event [OR event …]
+    ON [schema.]relation [deferral] [REFERENCING item [item]] [FOR [EACH] {ROW | STATEMENT}]
+    [WHEN (condition)] EXECUTE {FUNCTION | PROCEDURE} [schema.]f ([argument, …])` into `CreateTrigger`.
+      Events are `INSERT`, `UPDATE [OF column, …]`, `DELETE` and `TRUNCATE`; items are
+      `{OLD | NEW} TABLE [AS] name`; deferral (constraint triggers only) is `[NOT] DEFERRABLE` then
+      `INITIALLY {IMMEDIATE | DEFERRED}`, each optional. An argument is a string, an unsigned integer or
+      decimal, or a name or key word (bare ones fold; `quoted` keeps the quoting). `WHEN` is a full
+      expression without subqueries. The AST keeps the written form, so formatting is a fixed point.
+      Parse errors with PostgreSQL's reason (`InvalidTrigger: …`): repeated events or `UPDATE OF`
+      columns, `OLD ROW`/`NEW ROW`, a transition table named twice, a constraint trigger that is not
+      `AFTER` and `FOR [EACH] ROW`, has `REFERENCING` or `OR REPLACE`, deferral on a plain trigger,
+      and negative arguments. Rejected by name ("… is/are not supported yet"): `DROP TRIGGER`,
+      `ALTER TRIGGER … RENAME TO | [NO] DEPENDS ON EXTENSION`,
+      `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER`, `CONSTRAINT TRIGGER … FROM`,
+      whole-row `OLD`, `NEW`, `OLD.*` and `NEW.*` in `WHEN` (the expression grammar has no whole-row
+      reference), `INITIALLY` written before `[NOT] DEFERRABLE`, and exponent arguments.
+      `CREATE EVENT TRIGGER` keeps its rejection. Tests: `tests/create-trigger.test.ts`,
+      `rejected/out-of-scope/trigger-*.sql`.
+- [x] 19. Trigger model and references (PGA-07-4, ADR 0027 Decisions 2 and 3): see
+      [Triggers](#triggers).
+- [x] 20. Enum syntax (PGA-04-3, ADR 0028 Decision 1): `codecs/create-type.ts` reads
+      `CREATE TYPE [schema.]name AS ENUM ([label, …])` (`createEnumType`) and
+      `ALTER TYPE [schema.]name ADD VALUE label [{BEFORE | AFTER} label]` (`alterType`);
+      `declareExternalType` reads `DECLARE EXTERNAL TYPE schema.name AS ENUM (…)`. Labels are string
+      constants of at most 63 bytes, distinct within a list; formatting writes standard strings.
+      After the built-in spellings and the extension catalog's types, `typeName` reads any other
+      `[schema.]name`, quoted or not, as `UserTypeName` (`userDefined: true`), with array
+      dimensions and without modifiers; it does not resolve the name. An unquoted unqualified name
+      is a `type_function_name`. `codecs/builtin-type-names.ts` lists the `pg_catalog` types (a
+      native test asserts it): the unsupported ones, quoted or not, and any `pg_catalog.` name are
+      "type X is not supported yet", and a quoted spelling of a supported, serial or extension type
+      is rejected too. In an argument list, `character varying`, `bit varying` and
+      `time`/`timestamp without …` are one type, not a name and a type. A typed literal
+      (`type 'text'`) has no user type form. Rejected by name: `DROP TYPE`, `ALTER TYPE …` `RENAME
+      VALUE`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE
+      IF NOT EXISTS`; composite, range, base and shell types; `%TYPE`, `%ROWTYPE` and three-part
+      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
+      `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
+- [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
+- [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
+- [x] 23. Enum object migrations (PGA-04-6-a, ADR 0028 Decision 4): see [Enums](#enums).
+- [x] 24. Carried enum renames and `NewEnumValueUsed` (PGA-04-6-b): see [Enums](#enums).
+- [x] 25. Retyping to, from and between enums (PGA-04-7): see [Enums](#enums). Tests:
+      `tests/enum-retype.test.ts`, `tests/native/migrations.ts`.
+- [x] 26. Enum semantic resolution (PGA-04-10, ADR 0028 Decision 6): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
+
+## Enums
+
+`model/enums.ts` (ADR 0028 Decisions 1 and 3).
+
+- **Model.** `CREATE TYPE` gives `enums`, `DECLARE EXTERNAL TYPE` `externals.enums`, with labels in
+  sort order. `ADD VALUE` folds into the enum declared earlier; the formatter keeps the statement.
+- **References.** A column, argument, result, external column or cast that names an enum holds
+  `EnumDataType` (`{ kind: "enum", schema, name, dimensions? }`; function types collapse dimensions
+  to 1). Casts keep their type-name AST while statements are read and are converted in the final
+  model; `fromDatabaseSchema` converts them back (`enumTypeSyntax`) before encoding. Code that
+  compares type names must check `kind`: an enum may be named `trigger`, `serial` or `regclass`
+  when qualified.
+- **Resolution.** Enums declared earlier in document order, then external enums, which resolve in
+  any order. Unqualified means `public`. Catalog extension names never read as user types.
+- **Diagnostics**, on the type (or the object that names it, with its column): `UndeclaredType`
+  (declared later; differs only in case; unmanaged schema; `ALTER TYPE` of an external type),
+  `DuplicateType` (second `CREATE TYPE`; a table, view, materialized view or external table of that
+  key; a type of an extension declared in that schema), `ShadowedTypeName`, `DuplicateEnumValue`,
+  `InvalidEnumValue`, `UnknownEnumValue`, `NameTooLong`, `UndeclaredNamespace`, and core's `ExternalInManagedNamespace` and
+  `DuplicateEnum` (managed and external). The array type `_name` never collides (native probe).
+- **Canonical output.** `CREATE TYPE schema.name AS ENUM (…)` by key after the extensions, then
+  `DECLARE EXTERNAL TYPE` before the other externals; references are qualified.
+- **Canonical model.** `canonicalDatabaseSchema` keeps `enums` sorted by key, with labels compared
+  exactly and in order.
+- **Migrations** (ADR 0028 Decision 4). Phase 2d, after 2c (drop triggers) and before 3:
+  `RENAME TO`, then `RENAME VALUE`, then `CREATE TYPE`, then `ADD VALUE`, each by enum key. Added
+  labels are written in after order, `BEFORE` the next after-order label that exists by then, or
+  without a position. Phase 9c, after 9b and before 10: `DROP TYPE` of removed enums. A removed
+  label (or a `drop` answer) is `UnsupportedEnumValueRemoval`; kept labels in another order are
+  `UnsupportedEnumValueOrder`, so the down plan of an added label is unavailable. External enums
+  produce no procedure. Lowering converts the enum values of casts in its operations to type names
+  (`enumTypeSyntax`).
+- **Carried renames.** `applyRenames` first applies `renameEnums` (`model/enum-renames.ts`): enum
+  declarations, every `EnumDataType` and the literals `mapEnumLiterals` finds. Lowering reads that
+  renamed before model everywhere, since phase 2d precedes whatever names a type.
+  `carriedProcedures` (`migration/enum-changes.ts`) then replaces core's function and `ReplaceView`
+  procedures with a comparison against it, which pairs functions whose `functionKey`s are equal
+  modulo renames: unchanged, replaced in place, or recreated when `CREATE OR REPLACE` cannot make
+  the other changes (dropped under the new type name). Tables and triggers are already compared
+  with the renamed model. Core only asks to rename a name that disappears, so no object that core
+  finds unchanged differs after the renames. A bare literal as a function argument default is not
+  a Decision 3 position: renaming its label replaces the function.
+- **New values.** `newValueDiagnostics` runs on the finished operations: for each `AddValue` label
+  it reports `NewEnumValueUsed` for the literals (`mapEnumLiterals` on the after model, CHECK
+  constraints under their physical names) in objects that an operation writes: defaults,
+  generation expressions, CHECK constraints, indexes, views, trigger `WHEN` and function argument
+  defaults. Function bodies are not read.
+- **Retyping** (`enumRetype`, `migration/casts.ts`), with an unchanged dimension count. Enum or
+  `text`/`character varying`/`character` to an enum: `AlterColumnType` with `using`
+  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning for labels, rewrite and lock.
+  Enum to text-like: no `USING`; a length limit gets the narrowing warning. Both directions drop
+  the default in phase 6a and set it in phase 9, drop in phases 4 and 6 and recreate in 11 and 12
+  the CHECK constraints that read the column and the indexes whose predicate or expression terms
+  read it (PostgreSQL rebuilds plain column terms), and join `retyped` for views, triggers and
+  foreign keys. Every other pair with an enum, and a generated column, is `UnsupportedTypeChange`.
+  A `using` retype to an enum with an `AddValue` is `NewEnumValueUsed`, one per added label.
+- **Semantic resolution** (ADR 0028 Decision 6). `resolveColumnType` takes the managed and
+  external enums (`modelEnums`) and resolves a reference to an enforced `text` domain with the
+  labels in sort order, without repeats. An enum the model does not hold is opaque. Enum arrays
+  stay opaque like every array, so `status[]` has no values until arrays become lists (ADR 0015
+  follow-up). A string literal default, or a cast of one to the column's enum, is usable
+  (`UnknownEnumValue` guarantees the label); a boolean one is not, even on an enum named
+  `boolean`. The comparison with a MySQL `enum` is in `apps/demo/tests/enum-domains.test.ts`,
+  since dialect packages cannot depend on each other.
+- **Not planned:** a table or view that takes the name of an enum the same migration drops, or an enum
+  that takes the name of a relation it drops, fails at apply.
+- **Literals** (`model/enum-literals.ts`). `mapEnumLiterals(model, visit)` calls `visit(label,
+  enum, owner)` (`owner.source` is the model object) for every string literal, or array literal element, that resolves to an enum in the
+  positions of ADR 0028 Decision 3, and writes back the label it returns; unchanged objects keep
+  their identity. `UnknownEnumValue` is built on it, on the final model, so labels added by
+  `ADD VALUE` anywhere count. Carried renames and `NewEnumValueUsed` are built on it too.
+  External objects
+  are not read. In view queries a column is typed through aliases, joins, outer queries, CTEs and
+  other views; a compound query, an unlabelled expression column other than a column reference and
+  a `*` over a `USING` join leave a relation's columns unknown, so that nothing is reported through
+  it.
+- **`enum_ops`** is the built-in default of `btree` and `hash` for enums, so the model omits it.
+  `methodViolations` refuses it on a column term of another type; expression terms are not typed.
+  With `gin`, it is `btree_gin`'s class, and without that extension the message says it "does not
+  exist for access method gin without extension btree_gin" (as for every built-in class name that
+  an extension provides for another method).
+- **Tests.** `tests/enums.test.ts`, `tests/enum-literals.test.ts`, `tests/enum-migrations.test.ts`,
+  `tests/enum-carried.test.ts`, `tests/semantic-enums.test.ts`, `tests/fixtures/schema/valid-enums/` (in the native migration corpus), and the native checks in
+  `native.test.ts` and `native/migrations.ts`.
+
+## Triggers
+
+`model/triggers.ts` (ADR 0027 Decisions 2 and 3).
+
+- Model: `identity: { schema: target.schema, name }`, `scope: "target"` and `target`. `definition`
+  keys, omitting PostgreSQL's defaults:
+  - `timing`: `before`, `after` or `instead of`;
+  - `events`: a subset of `insert`, `delete`, `update`, `truncate`, in that order;
+  - `columns`: the `UPDATE OF` columns, as written;
+  - `level`: `row`; omitted for `statement`;
+  - `when`: the expression, with `OLD.c` and `NEW.c` as column references qualified `old` or `new`
+    and calls qualified as everywhere;
+  - `oldTable`, `newTable`: the transition table names;
+  - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
+  - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`.
+- Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
+  `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
+  a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
+  `OLD.c`/`NEW.c`), `DuplicateTrigger` (an identical `OR REPLACE` is accepted),
+  `DuplicateConstraintName` (a constraint trigger named like a declared or derived constraint),
+  `NameTooLong`, `UnsupportedSequenceFunction` and the function diagnostics below. `UPDATE OF`
+  columns of a view are checked only when every output name is stated (a label, a column reference
+  or the view's column list); otherwise PostgreSQL alone checks them.
+- Executed function (`resolveTriggerFunction`): only a function without input parameters is a
+  candidate, as in PostgreSQL. Candidates are earlier declared and external functions, extension
+  functions (no catalog entry returns `trigger`) and the built-in `builtinTriggerFunctions`.
+  `internalTriggerFunctions` and any non-`trigger` result are `InvalidTriggerFunction`; also
+  `UndeclaredFunction` and `AmbiguousFunctionCall`. `native.test.ts` asserts both lists and
+  `builtinAggregateNames` against `pg_proc`.
+- `WHEN` calls use the position `trigger condition`: any volatility; `TriggerFunctionCall`,
+  `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
+- `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
+  function and the `WHEN` calls.
+- `fromDatabaseSchema` writes triggers last, ordered by target (tables, then views, in model order)
+  and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
+  `pg_catalog.f` when `public` declares or declares externally an `f`.
+- `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
+- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`.
+- Migrations (ADR 0027 Decision 4). Phase 2c, after 2b and before 3, drops: removed triggers;
+  changed ones unless equal modulo the table and column renames; kept ones that name in `UPDATE OF`
+  or `WHEN` a column phase 9 retypes or phase 9 or 6a drops; kept ones whose executed or `WHEN`
+  function phase 7c or 9b drops; kept ones on a view phase 3 drops; and those of tables phase 7
+  drops. Phase 12a, after 12 and before 12b, creates the added and changed triggers and the dropped
+  ones the after model keeps, by target in model order, then name. Down migrations use the same
+  rules on the reversed models. Functions replaced in place and table rewrites keep other triggers,
+  and `FunctionDependentsRebuilt` never names a trigger.
+- Lowering gives `UnsupportedTrigger` only for a JSON-restored trigger with an unknown definition
+  key, a wrongly shaped value or an identity without `scope: "target"`.
+- Tests: `tests/triggers.test.ts`, `tests/trigger-migrations.test.ts`,
+  `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
+  `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes and the
+  driver's native file applies and introspects.
+
+## Comments
+
+`codecs/comment.ts` reads `COMMENT ON target IS string`
+([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
+`CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments, and
+migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
+[language service](#language-service).
+
+- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
+  `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
+  `TRIGGER name ON [schema.]relation` and `FUNCTION [schema.]name ([[IN | INOUT | VARIADIC]
+  [argname] argtype [, …]])`. Argument types are read as in `CREATE FUNCTION` and written in
+  canonical spelling.
+- Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
+  decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
+  are rejected by the lexer.
+- Rejected by name ("… is not supported yet", at the offending token): `IS NULL` and `IS ''`
+  ("a schema file declares the end state; remove the COMMENT ON statement instead"), `FUNCTION`
+  without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
+  `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
+  `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
+- Tests: `tests/comment-syntax.test.ts`.
+
+### Model
+
+`model/comments.ts` resolves targets, folds texts and writes them back.
+
+- `toDatabaseSchema` resolves each statement against the objects declared before it, and applies
+  the texts after the last statement, so comments take no part in the comparison of repeated
+  declarations (`IF NOT EXISTS`, `OR REPLACE`). View column comments go to `columnComments`; a view
+  whose output names the declaration does not state accepts any column.
+- Constraints resolve by `namedConstraints` (`migration/names.ts`): written or derived names.
+  Function signatures go through `functionModel`, without argument names and modes.
+- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
+  `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
+  `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
+  "… is declared later" when a later statement declares the object; `DuplicateComment`;
+  `ExternalObjectComment` (external object or unmanaged schema); `ExtensionObjectComment` (catalog
+  type or function of a declared extension); `InvalidCommentTarget` (kind mismatch, `NOT NULL`
+  constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
+  primary key or unique index, identity sequence, built-in type).
+- `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
+  a serial sequence's follows its table's comments. A comment on a constraint that has no
+  commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
+- Default comments: `standard public schema` on `public`, and the catalog `comment` on an
+  extension. `COMMENT ON` with that text folds to no comment (it still counts for
+  `DuplicateComment`), and `fromDatabaseSchema` drops it from a model that holds it
+  (`withoutDefaultComments`).
+- `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
+- Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
+  canonical output of `tests/fixtures/comment-cases.ts`.
+
+### Semantic resolution
+
+`semantic/schema.ts` and `semantic/columns.ts` copy comments into the semantic contract
+unchanged, with no dialect tag ([ADR 0029, Decision 5](../../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)).
+
+- Tables, views and materialized views: `comment` on their relation identity. A column's comment
+  goes to its `SemanticColumn.comment`. Uncommented objects have no `comment` key.
+- View column comments (`columnComments`) are not passed through: a view resolves as `unsupported`
+  with no columns, so no `SemanticColumn` exists to carry them, and generators omit such views.
+  They wait for resolved view columns ([ADR 0029, Decision 5](../../docs/adr/0029-postgresql-comments.md#decision-5--semantic-contract-and-code-generation)).
+- Tests: `tests/semantic-schema.test.ts`, `tests/semantic-columns.test.ts`.
+
+### Comment migrations
+
+Phase 12c (ADR 0029 Decision 3; `migration/comments.ts`), after 12b and before `DROP SCHEMA`,
+writes at most one `COMMENT ON` per object: namespaces, extensions, enums, sequences, functions,
+then each table (itself, columns, constraints, indexes), each view (itself, columns) and triggers.
+
+- Created objects with a comment get `IS '…'`: those of create procedures, added columns and
+  indexes, and added or changed constraints.
+- So do the objects the plan drops and creates: constraints of phases 5, 6 and 11 (including
+  temporarily dropped foreign keys and rebuilt CHECKs), indexes of phases 4 and 12, views of the
+  phase 3 closure with their columns, recreated functions, triggers of phases 2c and 12a, and
+  sequences. They never get `IS NULL`.
+- Paths that keep an object (`ALTER COLUMN … TYPE`, `CREATE OR REPLACE FUNCTION`, renames,
+  `ALTER TYPE`) write only changes. `applyRenames` must therefore keep constraint comments.
+- `SetComment` writes the after text, or `IS NULL`; `public` and extensions get their default text
+  (`defaultComment`), also when the after model no longer lists `public`.
+- Constraint comments are compared again between the constraints that lowering keeps, and
+  function comments between the enum-renamed before model and the after model, because core pairs
+  neither across the renames.
+- A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
+- Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
+
+## Concurrent index steps
+
+ADR 0030 Decisions 1 and 3 (`migration/concurrent.ts`). `MigrationPlan.operations` is the
+transaction; `steps` holds the statements after `COMMIT`: `DropIndex` with `concurrently`, in
+phase 4 order, then each `CreateIndex` with `definition.concurrently`, in phase 12 order, followed
+by its phase 12c `CommentOn`. The key of the before model (renamed) governs a drop, the key of the
+after model a creation. Only indexes of surviving tables can become steps: those of created tables
+are built in phase 12 without a warning, and those of dropped tables go with them.
+
+An opted-in step stays in the transaction, with a `ConcurrentIndexFallback` warning
+(`index s.t.i is built in the migration transaction: <reason>`, for drops too), when:
+
+- a creation is a unique index that alone resolves the referenced columns of a foreign key that
+  phase 11 adds (no non-deferrable primary key, unique constraint or kept unique index does). It is
+  then created before the foreign keys of phase 11, not in phase 12;
+- a drop's index uses a column the migration drops or retypes, reads a column retyped to or from an
+  enum, calls a dropped or recreated function, uses an access method or operator class of a dropped
+  extension, could be picked by an added foreign key on its columns (PostgreSQL takes the oldest
+  matching unique index), or has the name of a relation the transaction creates.
+
+`UniquenessNotEnforced` is written for a unique index dropped and built concurrently and unique on
+both sides; its text differs when the drop stayed in the transaction.
+
+A kept index that only gains or loses the key sets `optInChanged`: without any statement, the
+script is a comment line, `BEGIN;` and `COMMIT;`. `NewEnumValueUsed` reads the transaction only.
+
+Known gap, with or without the key: a new unique index that a new foreign key needs is created in
+phase 12, after the foreign key, unless it is an opted-in index of a surviving table.
+
+Tests: `tests/concurrent-migrations.test.ts`.
 
 ## External declarations
 
@@ -396,6 +705,220 @@ argument modes (including `IN`), type modifiers on function types and `record` r
 them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
+
+## Extract: definitions and parts
+
+`src/extract.ts` is the dialect side of `extract`
+([ADR 0031, Decisions 5 and 6](../../docs/adr/0031-postgresql-extract.md)).
+
+### `restoreDefinitions(model, definitions)`
+
+Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical model, and returns
+`{ model, refusals }`. It never fails.
+
+| `definitions` | Text                                       | Entry names                 | Codec                               | Refusal `kind`                                    |
+| ------------- | ------------------------------------------ | --------------------------- | ----------------------------------- | ------------------------------------------------- |
+| `columns`     | `pg_get_expr(adbin, adrelid)`              | `schema`, `table`, `column` | `DEFAULT` or `GENERATED` constraint | `column default`, `generated column expression`   |
+| `checks`      | `pg_get_constraintdef`                     | `schema`, `table`, `name`   | `tableConstraint`                   | `check constraint`                                |
+| `indexes`     | `pg_get_indexdef`                          | `schema`, `name`            | `createIndex`                       | `index definition`                                |
+| `views`       | `pg_get_viewdef`                           | `schema`, `name`            | `query`, without the final `;`      | `view definition`, `materialized view definition` |
+| `functions`   | `pg_get_expr(proargdefaults, 0)`           | `key` (`functionKey`)       | a list of `DEFAULT` expressions     | `function argument default`                       |
+| `triggers`    | `pg_get_triggerdef`, read only with `WHEN` | `schema`, `table`, `name`   | `createTrigger`                     | `trigger definition`                              |
+
+- Values take the form `toDatabaseSchema` gives them: a whole `nextval` default is `NextValue`,
+  extension types of `public` lose the schema, user types are model values, view tables are
+  qualified. Calls are not resolved, since `pg_catalog` leaves only built-ins unqualified.
+- A refusal is an `ExtractOmission` of core (`unsupported`, `kind`, qualified `name`, `detail`)
+  plus the entry's optional `unit`. It covers a text the codec rejects, a sequence function
+  outside a whole default, a `nextval` without a literal name and a missing text.
+- A refused object is left out of the returned model: the table for a default, generated
+  expression or `CHECK`. Its dependents stay, so the caller omits them before `schemaParts`.
+  Texts of objects the model does not hold are ignored, so the call can be repeated on a reduced
+  model.
+
+### `schemaParts(model)`
+
+Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
+part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
+load order, table parts in code-point order of `path`. Constraints are inline, foreign keys
+included, so the files are declarations and PostgreSQL may not run them in file order. The model
+holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
+
+Tests: `tests/extract.test.ts`, and `tests/native/extract.ts` (registered by
+`tests/native.test.ts`), which round-trips every valid fixture. Records:
+[PGA-11-4](../../docs/postgresql-adoption.md#pga-11-4--definitions-and-parts).
+
+## Extension catalog
+
+`src/model/extensions/` holds the closed catalog of
+[ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
+`contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
+(the assembled catalog and its lookups, exported from the package). Lookups search the whole
+catalog, so a caller checks that the owning extension is declared. The declarations use names and
+`requires`, and [extension types](#extension-types) use the types.
+
+Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
+
+- Codecs: `codecs/create-extension.ts` and `declareExternalExtensionRule` in
+  `codecs/declare-external.ts`, dispatched under `EXTENSION` and `DECLARE_EXTENSION`. The AST has
+  `quoted` on a name or version written in quotes that canonical text leaves out, and
+  `versionFirst` when `VERSION` precedes `SCHEMA`.
+- `toDatabaseSchema` reports at identity `{ name, schema }`: `UnknownExtension`,
+  `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
+  requires another, so only tests reach it), `UndeclaredNamespace`, `NameTooLong` and
+  `IgnoredIfNotExists` for a differing repeat; core reports duplicates and
+  `ExternalInManagedNamespace`.
+- `extensionPositions` gives each extension's first declaring statement, for the use-before-
+  declaration checks of the slices that resolve extension objects.
+- `canonicalDatabaseSchema` keeps managed extensions and drops external ones.
+- Fixtures with extensions are left out of the native migration oracle. Language service support:
+  see [Language service](#language-service).
+
+Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
+
+- 2b, right after `CREATE SCHEMA`: `CREATE EXTENSION` and `ALTER EXTENSION … UPDATE TO` in one
+  list, ordered by requirements, then name (`orderExtensions`).
+- 12b, after every other drop and before `DROP SCHEMA`: `DROP EXTENSION`, in the reverse order. No
+  data decision, since no catalog extension has configuration tables.
+- No per-object dependency is tracked. A wrong order fails at the server and rolls back.
+- `UpdateExtension` has no down migration (`planDownMigration` in core). `MoveExtension` is
+  `UnsupportedExtensionChange`. External extensions produce no procedures. A managed extension
+  that becomes external is a removal in core's diff, so it is dropped.
+- Tests: `tests/extension-migrations.test.ts`. No catalog entry requires another, so the
+  requirement order is tested with a replaced catalog lookup.
+
+- Types exclude the array types (`arrays` records them). They include index storage types
+  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
+  operators, casts and operator families are not listed.
+- Functions include aggregates (`aggregate`), and leave out those with an `internal` argument or
+  result and type input/output functions.
+- No catalog extension has configuration tables (`pg_extension.extconfig` is NULL), which
+  ADR 0026 Decision 5 relies on. The native suite checks it.
+- **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
+  dimension bounds (16,000 for `vector` and `halfvec`, 1,000,000,000 for `sparsevec`), documented
+  functions (no cast or operator support functions), `hnsw`, `ivfflat`, operator classes and
+  `trusted = false`. Its `comment` is that of pgvector's control file.
+
+Generation: on PostgreSQL 18.7, run `CREATE EXTENSION <name>` in a fresh database, then these
+queries with `$1 = <name>`. `<member of C>` stands for
+`EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = 'C'::regclass AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`.
+
+```sql
+-- default comment, requires, trusted (default version) and configuration tables
+SELECT a.comment, v.requires::text[], v.trusted, e.extconfig FROM pg_extension e
+JOIN pg_available_extensions a ON a.name = e.extname
+JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+WHERE e.extname = $1;
+-- types; `modified` is false for every contrib type
+SELECT typname, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified FROM pg_type x
+WHERE <member of pg_type> AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid);
+-- functions
+SELECT proname, ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes)
+    WITH ORDINALITY AS u(t, i) ORDER BY i) AS arguments,
+  pg_get_function_result(oid), provolatile, pronargdefaults, provariadic <> 0, prokind
+FROM pg_proc x WHERE <member of pg_proc>
+  AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
+  AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
+    (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout));
+-- operator classes
+SELECT am.amname, x.opcname, format_type(x.opcintype, NULL), x.opcdefault FROM pg_opclass x
+JOIN pg_am am ON am.oid = x.opcmethod WHERE <member of pg_opclass>;
+-- index access methods
+SELECT amname FROM pg_am x WHERE <member of pg_am>;
+```
+
+`tests/native.test.ts` runs the same queries and compares each entry. A contrib extension missing
+from `pg_available_extensions` fails the run, as a packaging regression. The `vector` check is
+skipped with "extension vector is not available on this server" unless
+`UNCUTSQL_POSTGRES_URL` points to a server with pgvector. It then requires equal types, methods,
+operator classes, requirements and trust, checks the dimension bounds and that every listed
+function exists, and reports unlisted functions as diagnostics.
+
+### Extension types
+
+ADR 0026 Decision 3 (types) and Decision 4, from PGA-05-5:
+
+- Codec (`codecs/type-name.ts`): a catalog type name, unqualified or after `schema.` (any
+  identifier, quoted included), gives an `ExtensionTypeName` `{ name, schema?, modifiers?,
+  dimensions? }`, with `schema` as written. The catalog's modifier rule is a committed parse error
+  ("citext without type modifiers", "vector with one positive integer modifier"). Encoding writes
+  the name in lower case after its qualifier. Every other qualified or quoted name keeps its
+  rejection. Since the codec is shared, extension types are accepted in columns, casts, typed
+  literals, function arguments and results, external declarations and `AS` of a sequence (the
+  sequence model refuses them).
+- Model (`model/data-type.ts`): `ExtensionDataType` has `schema`, the qualifier or `public`.
+  `toDataType` checks the dimension bounds with pgvector's messages ("dimensions for type vector
+  cannot exceed 16000"). `fromDataType` drops the `public` qualifier, as `format_type` does under
+  the migrations' `search_path`. A function type keeps `schema` and drops modifiers.
+- Resolution (`model/extensions/types.ts`): `toDatabaseSchema` runs `resolveExtensionTypes` on
+  each statement before reading it. Every `type` field of the ASTs is a type name. A failure is
+  `UndeclaredType`, on the statement's object, with the column for table columns and their
+  constraints. The extension must be declared by an earlier statement (otherwise "… which is
+  declared later"). An unqualified type needs its extension in `public`, and a qualifier must be
+  the extension's schema. The pass also drops the `public` qualifier from every type name in the
+  AST, so casts in expressions such as `'x'::public.citext` and `'x'::citext` give one model.
+- Migrations (`migration/casts.ts`): the cast table has no extension casts. `castable` accepts
+  only the same schema and name (a modifier change), and `lossless` is false when the modifier
+  changes. Every other change involving an extension type is `UnsupportedTypeChange` with its own
+  message. `tests/extension-types.test.ts` checks `castable`, `lossless` and the
+  `ALTER COLUMN TYPE` text directly.
+- Semantics (`semantic/column-type.ts`): extension types and their arrays are `opaque`, with
+  `postgresql.type.opaque` naming the qualified type (`public.citext`). The contract is unchanged.
+- Not yet: driver introspection maps built-in `format_type` names only.
+- Tests: `tests/type-name.test.ts` (codec, modifiers, `fromDataType`) and
+  `tests/extension-types.test.ts` (positions, resolution, written form, canonical form, cast
+  rules, semantics). Native fixtures: `valid-external/extension-types.sql` (public `citext`,
+  `hstore`, `citext[]`, casts and a function) and `extension-types-external.sql` (external
+  `citext` in `extensions`, with a setup). The native `pg_proc` check leaves out extension
+  members. `public.vector(20)` is tested without a server.
+
+### Extension functions
+
+ADR 0026 Decision 3 (functions), from PGA-05-6:
+
+- Resolution (`model/function-calls.ts`, `model/extensions/functions.ts`): a call's candidates are
+  the declared or external functions of its schema and the catalog overloads of the extensions
+  declared earlier in that schema, filtered by arity (`defaults`, and `variadic` without an upper
+  bound). Volatility, `SETOF`/`TABLE` results and `trigger` results drive the position checks of
+  ADR 0023 Decision 5. A resolved call is qualified in the model, so `uuid_generate_v4()` and
+  `public.uuid_generate_v4()` are one value.
+- An unqualified built-in name never reaches an extension, and extensions do not count for
+  `AmbiguousFunctionCall`. `public.gen_random_uuid()` written qualified is pgcrypto's function.
+- An unresolved call that names a catalog function ends its `UndeclaredFunction` message with the
+  extension to declare, "declared later", or the schema to write.
+- `functionDependents` has no entry for extension functions: they are not model functions.
+- Usable defaults (`semantic/columns.ts`): `nonNullExtensionDefaultFunctions` is a closed list of
+  zero-argument functions that never return NULL. `usableExtensionCalls(model)` gives the
+  qualified calls that a declared extension makes usable, leaving out names the model also
+  declares as functions. ADR 0026 Decision 4 names `uuid_generate_v4()`; the rest of the list
+  follows ADR 0005's closed-list rule.
+- Tests: `tests/extension-functions.test.ts`. Native fixtures:
+  `valid-external/extension-functions.sql` (the `feedbin` form, `uuid-ossp` and `pgcrypto`) and
+  `extension-functions-external.sql` (external `uuid-ossp` in `extensions`, with a setup).
+
+### Extension index methods and operator classes
+
+ADR 0026 Decision 3 (index access methods, operator classes), from PGA-05-7:
+
+- Codec (`codecs/create-index.ts`): accepts the built-in and catalog access methods, so
+  `CreateIndex.method` is a `string`. A catalog class name parses with any one schema qualifier, a
+  built-in one only unqualified or in `pg_catalog`.
+- Resolution (`model/extensions/indexes.ts`): an unqualified or `pg_catalog` built-in class of the
+  method wins. Otherwise the catalog class of (method, name) needs its extension declared earlier,
+  in the written schema (`public` when unqualified). `UndeclaredIndexMethod` suppresses the class
+  checks of that index. A built-in class of another method stays `UnsupportedIndexMethodOption`.
+- Model term: `opclass`, plus `opclassSchema` only for a class of an extension outside `public`.
+  `canonicalTerm` keeps both.
+- Defaults (`model/operator-classes.ts`): `extensionColumnDefault` applies when the method has no
+  built-in default for the column type; `character varying` and `citext` fall back to the `text`
+  class. A column term relying on it without the extension is `UndeclaredOperatorClass`. A written
+  default is dropped, except on an expression term when listed in `ambiguousExtensionDefaults`. The
+  native suite checks both rules for `btree`, `gin`, `gist` and `hash` with `btree_gin`,
+  `btree_gist`, `citext` and `hstore`.
+- `methodViolations` does not check the capabilities of `hnsw` and `ivfflat`: no server with
+  pgvector has verified them.
+- Tests: `tests/extension-indexes.test.ts`. Native fixtures:
+  `valid-external/extension-indexes.sql` and `extension-indexes-external.sql` (with a setup).
 
 ## Language service
 
@@ -424,6 +947,68 @@ is synchronous and total:
   in the document is a reference with that key, `selection` on the name. `pg_proc` cannot be a
   schema name, so the key never equals a table key. Built-in calls have no declaration and no
   reference. `FunctionName` nodes are skipped by `unresolvedNames`;
+- extensions ([ADR 0026](../../docs/adr/0026-postgresql-extensions.md) Decision 8): `CREATE
+  EXTENSION` and `DECLARE EXTERNAL EXTENSION` declare `["pg_extension", name]` without `nameKey`
+  (not renamable) or completion `kind`, and are outlined as `extension`; `detail` is the written
+  `SCHEMA` of a managed one and `external extension` for an external one. References to the key:
+  - catalog type names in any `TypeName` node (its name is re-read from the source, the node has
+    no children);
+  - calls to catalog function names that no function of the document declares, except unqualified
+    built-in names and `pg_catalog` calls. Among several providers, one the document declares wins;
+  - a catalog access method after `USING`, and written catalog operator classes
+    (`writtenClassExtension`; they leave `unresolvedNames`). A default class that is not written
+    has no reference.
+
+  A reference is emitted whether or not the extension is declared, and does not check the schema
+  or arity: one document cannot tell. `analyze` adds no diagnostic for it, since a diagnostic means
+  a parse failure and suspends project checks. An unresolved use has no definition (VS Code warns
+  "Unresolved reference"), and `toDatabaseSchema` reports its `Undeclared…` diagnostic. Limit: a
+  user function that shares a catalog name and is declared in another document is read as the
+  extension's. Tests: `tests/extension-language-service.test.ts`;
+
+- triggers ([ADR 0027](../../docs/adr/0027-postgresql-triggers.md) Decision 6):
+  - `CREATE TRIGGER` declares `["pg_trigger", schema, relation, name]` with kind `trigger`,
+    `nameKey` and `scope` the relation key, so it is renamable and only the declaration changes.
+    Columns share that scope, so a rename to a name that a trigger or column of the relation has
+    is refused, although PostgreSQL would allow a trigger named like a column;
+  - it is outlined as a top-level `trigger` with `detail` `on schema.relation`, in document order,
+    so after the relations in canonical files;
+  - references: the `ON` relation (table key, `selection` on the name), the `UPDATE OF` columns and
+    `OLD.c`/`NEW.c` (column keys; the qualifier is nothing), and the executed function and `WHEN`
+    calls, resolved as other calls. A view target or view column has no declaration to go to;
+  - `unresolvedNames`, context `trigger`: other column references in `WHEN` (every part) and bare
+    or quoted word arguments, which may name columns (`tsvector_update_trigger`). String arguments
+    and transition table names are not reported;
+  - completion mode skips the whole statement, and no completion context expects a trigger.
+    Tests: `tests/language-service-triggers.test.ts`;
+- enum types ([ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 3):
+  - `CREATE TYPE` and `DECLARE EXTERNAL TYPE` declare `["pg_type", schema, name]` with kind
+    `type`, `nameKey` and `scope` the namespace key, which tables share, so a rename to the name of
+    a type or table of the schema is refused;
+  - each is outlined as a top-level `type` without children, in document order (before the
+    relations in canonical files), with `detail` `enum`, or `external enum in <schema>`;
+  - references, `selection` on the name: every user type name in a `TypeName` node (column,
+    external column, cast and array cast, argument and result types) and the `ALTER TYPE` target,
+    when the document declares the type, in any order (`toDatabaseSchema` checks the order);
+  - otherwise the name is in `unresolvedNames`, context `type`, so rename refuses it. Limit: this
+    includes a type declared in another document, which therefore has no definition there and
+    cannot be renamed;
+  - labels are neither declarations nor references. Completion mode drops type names, and core
+    never offers a `type` declaration as a candidate. Tests: `tests/language-service-types.test.ts`;
+- comments ([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 1). `COMMENT ON`
+  declares and outlines nothing:
+  - references: the relation of `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN`, `CONSTRAINT … ON`
+    and `TRIGGER … ON` (table key, `selection` on the name; views have no declaration), the
+    `COLUMN` column, the `TRIGGER` name, the `EXTENSION`, and a `TYPE` target, signature type or
+    `FUNCTION` name (every overload) that the document declares;
+  - `occurrences`: the column of a view or materialized view that the document creates. A column of
+    any other relation is read as a table column, since another document may declare the table;
+  - `unresolvedNames`, context `comment`: a `TYPE` target, signature type or `FUNCTION` name that
+    the document does not declare, including extension and built-in functions;
+  - not reported: index, constraint, sequence and schema names;
+  - functions (no `nameKey`) and view columns (no declaration) cannot be renamed, although their
+    comment targets are among the key's rename sites;
+  - completion mode skips the statement. Tests: `tests/language-service-comments.test.ts`;
 - the Outline does not list `ALTER TABLE`; the `REFERENCES` target and columns of an out-of-line
   foreign key are references like inline ones, and its other names are rename sites (below);
 - foreign-key navigation: each table declares the key `[namespace, table]` and each column
@@ -456,7 +1041,8 @@ is synchronous and total:
     context comes from the AST `_tag`, matched to its `ColumnConstraint`/`TableConstraint` node
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
-    reported. Triggers, `CREATE TABLE AS` and `TEMP` are outside the subset.
+    reported there. The `trigger`, `type` and `comment` contexts are described under triggers, enum
+    types and comments (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
@@ -482,8 +1068,16 @@ is synchronous and total:
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-first and exactly `COMMIT;` last, with one `;`-terminated statement per operation between them.
-Nothing else appears outside the envelope, and an empty plan encodes to `""`.
+and exactly `COMMIT;`, with one `;`-terminated statement per operation between them. An empty plan
+encodes to `""`.
+
+Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
+statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name
+ON …` (never `IF NOT EXISTS`) and `COMMENT ON INDEX`. The line before `BEGIN;` is then
+`-- Statements after COMMIT run one at a time outside the transaction: a failed apply resumes at the
+failed one.`; the transaction may be empty. A plan that only changes the opt-in is
+`-- Only the CONCURRENTLY opt-in of an index changes: no statement to run.`, `BEGIN;`, `COMMIT;`.
+`@uncutsql/postgresql-driver` refuses scripts with steps until PGA-10-4 and PGA-10-5.
 
 The driver accepts these body statements, matched on their leading keywords:
 
@@ -492,7 +1086,28 @@ The driver accepts these body statements, matched on their leading keywords:
   `CREATE OR REPLACE FUNCTION`;
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
   `DROP INDEX`, `DROP FUNCTION`;
-- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`.
+- `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
+- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
+- `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`;
+- `COMMENT ON` followed by `COLUMN`, `CONSTRAINT`, `EXTENSION`, `FUNCTION`, `INDEX`,
+  `MATERIALIZED VIEW`, `SCHEMA`, `SEQUENCE`, `TABLE`, `TRIGGER`, `TYPE` or `VIEW`.
+
+Lowering writes `COMMENT ON kind target IS '…'` or `… IS NULL`, never `IS ''`, with the target
+forms of canonical output. The text is a standard string, so it may span lines. The driver
+refuses every other `COMMENT ON` kind, `DATABASE` and `ROLE` included.
+
+Lowering writes `CREATE TYPE s.n AS ENUM (…)`, `DROP TYPE s.n`, `ALTER TYPE s.n RENAME TO m`,
+`ALTER TYPE s.n RENAME VALUE 'a' TO 'b'` and `ALTER TYPE s.n ADD VALUE 'x' [BEFORE 'y']`, never
+with `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. The driver accepts `ALTER TYPE` as a whole, as
+`ALTER TABLE`: a hand-written `ALTER TYPE … OWNER TO` shows as drift or a later refusal.
+
+Lowering writes `CREATE [CONSTRAINT] TRIGGER` in the canonical form of `fromDatabaseSchema` and
+`DROP TRIGGER name ON schema.relation`, never with `OR REPLACE`, `IF EXISTS` or `CASCADE`. The
+driver refuses `CREATE OR REPLACE TRIGGER` and `ALTER TRIGGER`.
+
+Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
+TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver accepts
+these three forms.
 
 Lowering writes `CREATE [OR REPLACE] FUNCTION s.f(args) RETURNS … LANGUAGE …` with every
 attribute and `AS $tag$body$tag$` (the tag of `dollarTagFor`), `DROP FUNCTION s.f(types), …
@@ -508,7 +1123,7 @@ changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `STA
 `CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
 `nextval('name'::regclass)`, schema-qualified outside `public`.
 
-`CONCURRENTLY` is refused, and no statement may name `__uncutsql_migrations` or another
+`CONCURRENTLY` is refused in the body, and no statement may name `__uncutsql_migrations` or another
 `__uncutsql_` identifier, except in the drop-guard forms below.
 
 Drop guards use three exact forms, all on `"__uncutsql_drop_guard"`:
@@ -525,6 +1140,106 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-11-4 (ADR 0031 Decision 6): `BinaryOperator` gains `~~`, `~~*`, `!~~` and `!~~*`, which
+  were refused as "operator ~~ is not supported".
+- PGA-10-3 (ADR 0030 Decision 3): the script format gains steps after `COMMIT`, which an older
+  driver refuses. `MigrationPlan` gains `steps` and `optInChanged`, `DropIndex` gains
+  `concurrently`, `MigrationWarning` gains `ConcurrentIndexFallback` and `UniquenessNotEnforced`,
+  and `MigrationDiagnosticCode` loses `UnsupportedConcurrentIndex`.
+- PGA-10-2 (ADR 0030 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedConcurrentIndex`.
+  Changed message: `CREATE INDEX CONCURRENTLY` parses instead of "CONCURRENTLY is not supported",
+  and `lowerMigration` refuses it ("concurrent index builds are not supported yet").
+- PGA-09-6-a (ADR 0029 Decision 3): the script format gains `COMMENT ON`, which a driver of this
+  format must accept. `MigrationOperation` gains `CommentOn`, and `MigrationDiagnosticCode` loses
+  `UnsupportedComment`: commented models lower. Changed message: `FunctionRecreated` ends
+  "privileges and ownership set outside uncutsql are lost".
+- PGA-09-4-b (ADR 0029 Decision 1): `ExtensionEntry` gains the required `comment`.
+  `toDatabaseSchema` leaves out a comment equal to the default of `public` or of an extension, and
+  `fromDatabaseSchema` does not write one.
+- PGA-09-4-a (ADR 0029 Decision 1): `toDatabaseSchema` accepts `COMMENT ON` instead of reporting
+  `UnsupportedComment`, with the new codes `DuplicateComment`, `ExternalObjectComment`,
+  `ExtensionObjectComment`, `InvalidCommentTarget`, `UndeclaredCommentTarget` and
+  `UndeclaredExtension`. `fromDatabaseSchema` and `canonicalDatabaseSchema` accept commented
+  models; `physicalConstraints` returns constraint comments.
+- PGA-09-3 (ADR 0029 Decision 1): `Statement` gains `CommentOn` and
+  `PostgresqlStatementMembers` gains `COMMENT_ON`, so an exhaustive switch on statements must
+  handle it. Changed message: `COMMENT ON` parses, and `toDatabaseSchema` refuses it as
+  `UnsupportedComment` instead of the parser rejecting the statement.
+- PGA-04-10 (ADR 0028 Decision 6): enum columns resolve to a `text` domain with `values` instead
+  of `opaque`, without the `postgresql.type.opaque` warning, so code generation types them as
+  literal unions unless a column override applies.
+- PGA-04-7 (ADR 0028 Decision 4): `AlterColumnType` gains `using`, written as `USING …`.
+  Changed message: `UnsupportedTypeChange` for a pair with an enum no longer says "not supported
+  yet for enum types"; it names the conversions an enum allows.
+- PGA-04-6-b (ADR 0028 Decision 4): `MigrationDiagnosticCode` gains `NewEnumValueUsed`, which
+  refuses plans that lowered before and failed at apply.
+- PGA-04-6-a (ADR 0028 Decision 4): the script format gains `CREATE TYPE`, `ALTER TYPE` and
+  `DROP TYPE`, which older drivers refuse. `MigrationOperation` gains `CreateType`, `DropType`,
+  `RenameType`, `RenameValue` and `AddValue`. `MigrationDiagnosticCode` drops `UnsupportedEnum`
+  and gains `UnsupportedEnumValueRemoval` and `UnsupportedEnumValueOrder`.
+  `canonicalDatabaseSchema` accepts enums and returns them.
+- PGA-04-4-b (ADR 0028 Decision 3): `toDatabaseSchema` reports `UnknownEnumValue` for unknown
+  labels in defaults, casts and comparisons, and refuses `enum_ops` on a non-enum column of a
+  `btree` or `hash` index. Changed message: a built-in operator class name that an undeclared
+  extension provides for the method is "does not exist for access method … without extension …"
+  instead of "is provided by extension …".
+- PGA-04-4-a (ADR 0028 Decision 3): `DataType` gains `EnumDataType`, so an exhaustive switch on
+  data types must handle `kind: "enum"`. `toDatabaseSchema` models enums instead of reporting
+  `UnsupportedEnum`, and `fromDatabaseSchema` writes them. An unknown user type, table row types
+  included, is `UndeclaredType`.
+- PGA-04-3 (ADR 0028 Decision 1): `Statement` gains `CreateEnumType`, `AlterTypeAddValue` and
+  `DeclareExternalType`, `PostgresqlStatementMembers` gains `TYPE`, `ALTER_TYPE` and
+  `DECLARE_TYPE`, and `TypeName` gains `UserTypeName` (`userDefined: true`; `isBuiltinTypeName` is
+  false for it). Unknown, quoted and qualified type names parse and fail in `toDatabaseSchema`
+  (`UnsupportedEnum`) instead of in the parser. Changed messages: "built-in type name (X is not
+  supported)" is "built-in type name (type X is not supported yet)"; "user-defined types", "quoted
+  type names", "schema-qualified names" and "row and user types" rejections are gone; the
+  expected-statement lists add `TYPE`; `DROP TYPE` is rejected by name.
+- PGA-07-6 (ADR 0027 Decision 4): scripts may contain `CREATE [CONSTRAINT] TRIGGER` and
+  `DROP TRIGGER`, which older drivers refuse. `MigrationOperation` gains `CreateTrigger` and
+  `DropTrigger`. `canonicalDatabaseSchema` returns `triggers` instead of refusing them. Changed
+  message: `UnsupportedTrigger` states what is wrong with the JSON-restored trigger.
+- PGA-07-4 (ADR 0027 Decisions 2 and 3): `CREATE TRIGGER` is modelled, so `UnsupportedTrigger` no
+  longer comes from `toDatabaseSchema`; `fromDatabaseSchema` writes triggers. `FunctionDependentKind`
+  gains `trigger`, `FunctionDependent` gains `trigger`, and `CallPosition` gains
+  `trigger condition`. Changed messages: `canonicalDatabaseSchema` refuses triggers as "which
+  PostgreSQL migrations do not support yet", and the lowering `UnsupportedTrigger` reads "trigger
+  migrations are not supported yet".
+- PGA-07-3 (ADR 0027 Decision 1): `Statement` gains `CreateTrigger` and
+  `PostgresqlStatementMembers` gains `TRIGGER`. Changed messages: the expected-statement list adds
+  `TRIGGER`; `DROP TRIGGER` and `ALTER TRIGGER` are rejected by name; `ALTER TABLE … ENABLE | DISABLE
+  … TRIGGER` reads "is not supported yet"; a `CREATE TRIGGER` fails in `toDatabaseSchema`
+  (`UnsupportedTrigger`) instead of in the parser.
+- PGA-05-8 (ADR 0026 Decision 5): scripts may contain the three extension statements above.
+  `MigrationOperation` gains `CreateExtension`, `UpdateExtension` and `DropExtension`.
+  `MigrationDiagnosticCode` replaces `UnsupportedExtension` with `UnsupportedExtensionChange`
+  ("Extension X moves from schema A to B: moving an extension is not supported yet").
+- PGA-05-7 (ADR 0026 Decision 3): `CreateIndex.method` is a `string` and
+  `OperatorClassName.schema` any schema. `isOperatorClassOf` and `defaultOperatorClass` take any
+  method name. A column term relying on an undeclared extension's default class (`USING gist (id)`
+  on `integer`) is now `UndeclaredOperatorClass`. Catalog class names that parsed as unsupported
+  now fail in the model, and the refusal of an unknown `postgresql:method` adds "or an extension
+  one".
+- PGA-05-6 (ADR 0026 Decision 3): changed `UndeclaredFunction` messages. A name in the extension
+  catalog adds "; … is provided by extension …" (or "declared later", or the schema to write), and
+  "declared overloads" includes extension overloads.
+- PGA-05-5 (ADR 0026 Decisions 3 and 4): `TypeName` is `BuiltinTypeName | ExtensionTypeName`
+  and `DataType` is `BuiltinDataType | ExtensionDataType`. Their `name` is a plain string unless
+  narrowed (`isBuiltinTypeName`, `schema === undefined`). Catalog type names parse where
+  "user-defined types are not supported" was reported, and `schema.<catalog type>` parses where
+  "schema-qualified names are not supported" was. Lowering's `UnsupportedTypeChange` has a second
+  message for extension types: "Column c of s.t: changing A to B is not supported, because the
+  casts of extension types are not known yet; …".
+- PGA-05-4 (ADR 0026): `Statement` gains `CreateExtension` and `DeclareExternalExtension`, and
+  `PostgresqlStatementMembers` gains `EXTENSION` and `DECLARE_EXTENSION`; exhaustive switches and
+  hand-built member records must add them. The list of expected statements in parse errors names
+  `EXTENSION`. `fromDatabaseSchema` writes extensions instead of refusing them, and
+  `canonicalDatabaseSchema` keeps managed ones. The `UnsupportedExtension` lowering message is now
+  "Extension X cannot be migrated: PostgreSQL migrations do not support extensions yet; remove the
+  extension".
+- PGA-05-2 (ADR 0026 Decision 2): `MigrationDiagnosticCode` gains `UnsupportedExtension`. Until
+  PGA-05-4, a JSON-restored model with `extensions` or `externals.extensions` is refused by name in
+  `fromDatabaseSchema` and in lowering of either model.
 - PGA-02-5-b (ADR 0024 Decision 3): foreign key targets and view `FROM` relations that resolve to
   no declared or external object give `UndeclaredTable`; listed referenced columns that the
   target lacks give `UndeclaredColumn`. Both were accepted. This also applies to JSON-restored
@@ -614,7 +1329,9 @@ against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0
   database, and every `rejected/invalid/*.sql` and `rejected/out-of-scope/external-*.sql`
   (UncutSQL-only syntax) is rejected by PostgreSQL;
 - every valid fixture and its formatted form give equal catalog snapshots
-  (`tests/native/catalog.ts`).
+  (`tests/native/catalog.ts`);
+- every valid fixture round-trips through `restoreDefinitions` and `schemaParts`
+  (`tests/native/extract.ts`), and the parts rebuild the same catalog snapshot.
 
 `tests/fixtures/schema/valid-external/` holds valid fixtures that declare externals. The native
 checks treat them as valid fixtures: they run an optional `<fixture>.setup.sql`, which creates

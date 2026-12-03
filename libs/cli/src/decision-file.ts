@@ -130,12 +130,19 @@ export const writeDecisions = (
               writer.published = true;
             }
           });
-          const renameHint = document.decisions.some(
-            (item) => item.column === undefined && item.candidates.length,
+          const hint = (parent: string, nested: string) =>
+            ` After choosing ${parent} rename, run --merge-decisions with the same path to review its ${nested}.`;
+          const tableHint = document.decisions.some(
+            (item) => !("enum" in item) && item.column === undefined && item.candidates.length,
           )
-            ? " After choosing a table rename, run --merge-decisions with the same path to review its columns."
+            ? hint("a table", "columns")
             : "";
-          return `Wrote ${path}. Review pending resolutions.${renameHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
+          const enumHint = document.decisions.some(
+            (item) => "enum" in item && item.value === undefined,
+          )
+            ? hint("an enum", "values")
+            : "";
+          return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
         }),
       ),
     ({ handle, published }) =>

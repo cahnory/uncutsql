@@ -1,0 +1,11 @@
+CREATE TABLE public."InfraToken" (
+  id TEXT NOT NULL,
+  "creatorUid" TEXT NOT NULL,
+  label TEXT NOT NULL,
+  token TEXT NOT NULL,
+  "expiresOn" TIMESTAMP(3) WITH TIME ZONE,
+  "createdOn" TIMESTAMP(3) WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedOn" TIMESTAMP(3) WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "InfraToken_pkey" PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX "InfraToken_token_key" ON public."InfraToken" (token);

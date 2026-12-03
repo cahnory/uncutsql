@@ -28,6 +28,12 @@ const fields = Schema.Array(
   }),
 );
 
+const allowedValues = Schema.Array(Schema.String).check(
+  Schema.makeFilter((value) => new Set(value).size === value.length, {
+    expected: "unique text values",
+  }),
+);
+
 const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["decimal", "integer", "real"]),
@@ -42,17 +48,9 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
     ),
   }),
   Schema.Struct({
-    kind: Schema.Literals([
-      "binary",
-      "boolean",
-      "date",
-      "json",
-      "opaque",
-      "text",
-      "time",
-      "timestamp",
-    ]),
+    kind: Schema.Literals(["binary", "boolean", "date", "json", "opaque", "time", "timestamp"]),
   }),
+  Schema.Struct({ kind: Schema.Literal("text"), values: Schema.optionalKey(allowedValues) }),
   Schema.Struct({
     element,
     kind: Schema.Literal("list"),
@@ -62,11 +60,13 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),
 ]);
 
+const comment = Schema.optionalKey(Schema.NonEmptyString);
 const writePolicy = {
   allowed: fact(Schema.Boolean),
   explicitNull: fact(Schema.Literals(["accepted", "generates-value", "rejected"])),
 };
 const column = Schema.Struct({
+  comment,
   computed: fact(
     Schema.NullOr(Schema.Struct({ storage: fact(Schema.Literals(["stored", "virtual"])) })),
   ),
@@ -104,6 +104,7 @@ const foreignKey = Schema.Struct({
   ]),
 });
 const relation = {
+  comment,
   identity: relationIdentitySchema,
   kind: Schema.Literals(["table", "view"]),
   name: Schema.String,

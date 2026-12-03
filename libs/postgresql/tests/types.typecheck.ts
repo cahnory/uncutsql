@@ -20,17 +20,24 @@ import type {
   AllColumns,
   AlterSequence,
   AlterTable,
+  AlterTypeAddValue,
   ColumnConstraint,
   ColumnDefinition,
+  CommentOn,
   CompoundSelect,
+  CreateEnumType,
+  CreateExtension,
   CreateFunction,
   CreateIndex,
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTrigger,
   CreateView,
+  DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
   Expression,
   ExpressionColumn,
   FromItem,
@@ -81,14 +88,21 @@ assertType<
     Statement,
     | AlterSequence
     | AlterTable
+    | AlterTypeAddValue
+    | CommentOn
+    | CreateEnumType
+    | CreateExtension
     | CreateFunction
     | CreateIndex
     | CreateSchema
     | CreateSequence
     | CreateTable
+    | CreateTrigger
     | CreateView
+    | DeclareExternalExtension
     | DeclareExternalFunction
     | DeclareExternalTable
+    | DeclareExternalType
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

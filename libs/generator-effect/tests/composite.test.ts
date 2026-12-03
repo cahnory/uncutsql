@@ -71,6 +71,19 @@ test("renders Schema.Array and Schema.Struct with computed string keys", () => {
   }
 });
 
+test("prints allowed values as a union of literal schemas", () => {
+  const plans = {
+    kind: "union",
+    members: [
+      { kind: "literal", value: "free" },
+      { kind: "literal", value: "pro" },
+    ],
+  } as const;
+  const content = Effect.runSync(generate(schemaWith(["plan", plans]))).artifacts[0]!.content;
+  const expected = 'Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])';
+  assert.ok(content.includes(expected), content);
+});
+
 test("an external atom inside a composite fails as an opaque type", () => {
   const token = {
     kind: "external",

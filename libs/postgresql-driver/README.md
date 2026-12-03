@@ -1,7 +1,8 @@
 # @uncutsql/postgresql-driver
 
 The PostgreSQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
-**PostgreSQL 18** server, using [pg](https://node-postgres.com).
+**PostgreSQL 18** server, and extracts and adopts existing databases, using
+[pg](https://node-postgres.com).
 
 ## Setup
 
@@ -30,26 +31,99 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Managed schemas only.** The driver reads `public` and the schemas your migrations create.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
   reported as drift. In a managed schema, an object UncutSQL does not support (such as an
-  operator, a text search configuration or extended statistics) is refused by name, as are
-  columns of extension types and indexes using extension operator classes.
+  operator, a text search configuration or extended statistics) is refused by name.
+- **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
+  renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
+  reported. Columns and function signatures may use them, and external enums of other schemas.
+  A live database with an enum owned by an extension in a managed schema is refused, with the type
+  named. Domains, composite and range types are still refused.
+- **Comments.** Comments on the objects of managed schemas are read and checked for drift: one
+  added, changed or removed outside UncutSQL is reported, including one set before your driver
+  read comments. Declare it with `COMMENT ON` in your schema files or remove it. The default
+  comments of `public` and of extensions count as no comment. A live database is refused, with the
+  object named, for a comment on a `NOT NULL` constraint, a constraint trigger's constraint, the
+  index of a primary key or unique constraint, or an identity column's sequence. Comments on
+  extension-owned objects, unmanaged schemas and external objects are ignored.
+- **Extensions.** Columns, function arguments and results and indexes may use the types, index
+  methods and operator classes of the
+  [supported extensions](../postgresql/README.md#extensions), wherever they are installed; those
+  of other extensions are refused by name. `pgvector` support is not yet tested against a server.
+  Migrations create, update and drop the extensions declared with `CREATE EXTENSION`. A version
+  changed outside UncutSQL is reported as drift; without a pinned `VERSION`, any installed
+  version matches your schema files. An extension installed by hand in a managed schema such as
+  `public` makes `apply` fail: drop it, or move it to a schema UncutSQL does not manage and
+  declare it with `DECLARE EXTERNAL EXTENSION`.
+- **Extensions are checked first.** Before running a script, `apply` fails with "Extensions are
+  not available on the server: …", listing every problem, when an extension of your schema files
+  is not on the server (or not at the pinned `VERSION`), is installed in another schema, has no
+  update path to the pinned version, or must be created by a role that may not: an untrusted
+  extension needs a superuser, a trusted one needs `CREATE` on the database. Extensions that only
+  intermediate migrations create are not checked. The check also runs when nothing is pending, but
+  not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external table or function is missing or incompatible: columns need the declared types (modifiers
-  included), `NOT NULL` and keys; functions need the declared argument types, result and any
-  declared volatility. Extra columns and keys are accepted. The check also runs when nothing is
-  pending, but not on `down`. Privileges are not checked.
-- **Start from an empty `public` schema.** Objects in other schemas or owned by extensions do not
-  count. A `public` schema that already has tables but no UncutSQL history is refused: `adopt`,
-  `extract` and `compact` are not available for PostgreSQL yet.
+  external type, table, function or extension is missing or incompatible: enums need exactly the
+  declared labels, in order (a label added by the type's owner fails until you declare it); columns
+  need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
+  argument types, result and any declared volatility; extensions need the declared schema and any
+  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
+  Privileges on external objects are not checked.
+- **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
+  installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
+  types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
+  database.
 - **One transaction per migration.** If a statement fails, the error names the statement and
-  includes PostgreSQL's details, and that migration is rolled back. Earlier migrations of the
+  includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
+  after `COMMIT` are the exception (see below). Earlier migrations of the
   same run stay applied.
 - **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
   with an aggregate, a procedure, a window function or a function outside the supported subset is
   refused, and the error names it.
+- **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
+  `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
+  is not touched. A live database is refused, with the trigger named, when a trigger is disabled
+  (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS`, is a constraint trigger with
+  `FROM`, is cloned on a partition, or calls a function owned by an extension (such as
+  `moddatetime`).
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
-  advisory lock.
+  advisory lock, for your `lock_timeout` or five seconds, then fail: retry when the other run has
+  finished.
+- **Invalid indexes are refused.** An index of a managed schema left invalid by a failed or
+  interrupted `CREATE`, `DROP` or `REINDEX INDEX CONCURRENTLY`, or still being built, makes `apply`
+  and `down` fail with its name. Drop it with `DROP INDEX CONCURRENTLY`, or rebuild it with
+  `REINDEX INDEX CONCURRENTLY`.
+- **Concurrent indexes.** A migration that builds or drops an index declared `CONCURRENTLY` runs
+  its transaction, then each `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or index
+  comment after `COMMIT` on its own. Other sessions keep writing the table meanwhile. These
+  statements wait for transactions that use the table, and for older snapshots anywhere in the
+  database, with no time limit unless you set one: add `options=-c lock_timeout=…` to the target to
+  bound them (the five-second default does not apply to them).
+- **A failed statement after `COMMIT` leaves the migration partly applied.** The error names the
+  statement and what is committed, for example "Migration 3 stopped at statement 7 of 8 (…):
+  canceling statement due to lock timeout. Its transaction (statements 1–5) and statement 6 are
+  committed. The invalid index public.orders_created_idx was dropped. Run apply again to resume at
+  statement 7." The invalid index a failed build leaves is dropped at once when possible, otherwise
+  by the next `apply`. Fix the cause (a long transaction, duplicate rows for a unique index) and
+  run `apply` again: it resumes at the failed statement. A partly applied migration cannot be
+  abandoned or rolled back: `down` refuses it until `apply` completes it, and `apply` refuses a
+  partly applied `down` until `down` completes it. Restoring a backup is the other way out.
+- **Do not create the index of an interrupted statement by hand.** A valid index of the same name
+  on the same table is taken as that statement's result. A different definition is reported only
+  when `apply` verifies your schema files after its last migration.
 - **Drift detection.** Before running anything, the driver checks that the live schema still
-  matches the last applied migration, and reports any difference instead of overwriting it.
+  matches the last applied migration, and reports any difference instead of overwriting it. A
+  difference your schema files do not capture, such as a changed default or view query, is listed
+  object by object:
+
+  ```
+  Database catalog differs from the last applied migration:
+    changed trigger public.orders.audit: definition
+    changed column public.orders.status: default 'new'::text instead of 'open'::text
+    changed view public.active: definition
+  ```
+
+  `instead of` follows the live value and precedes the expected one; long or multiline values are
+  not printed.
+
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
   instead of blocking your application. Function bodies are not checked when a migration creates
@@ -57,9 +131,131 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   first call.
 - **PostgreSQL 18 only.** Other server versions are refused.
 
-Applied migrations are recorded in `public.__uncutsql_migrations`. Leave it in place.
+Applied migrations are recorded in `public.__uncutsql_migrations`, and a partly applied one in
+`public.__uncutsql_progress` (created by the first migration with statements after `COMMIT`).
+Leave both in place.
+
+## Extract an existing database
+
+```sh
+PGPASSWORD=… npx uncutsql extract "postgresql://app@db.example.com/app" schema/
+```
+
+`extract` writes schema files from a live database, reading it in one read-only transaction. The
+[CLI README](../cli/README.md#start-from-an-existing-database) describes the command and the file
+layout. To keep using the source database, generate the first migration from the files, then
+[adopt](#adopt-an-existing-database) the database at migration 1.
+
+- **Scope.** The `managedSchemas` of your configuration, or `public` alone. A listed schema that
+  the database lacks is an error. The other schemas are named after the success message ("Not
+  extracted (not in managedSchemas): auth, storage").
+- **Extracted.** Schemas, extensions, enum types, `sql` and `plpgsql` functions, sequences,
+  tables with their columns, constraints and indexes, views, materialized views, triggers and
+  comments, as far as the [dialect](../postgresql/README.md) supports them.
+- **External objects.** Objects of other schemas that yours depend on are written as
+  `DECLARE EXTERNAL` statements: referenced tables with the columns and keys used, functions, enum
+  types and extensions. `apply` then requires them in the target database. External views,
+  sequences, domains and composite types, and external functions with argument defaults, `OUT`,
+  `INOUT` or `VARIADIC` arguments or unsupported types, cannot be declared yet.
+- **Ignored.** Roles, grants and ownership, the objects that extensions own, and rows.
+- **Reported.** An object that cannot be written is listed as `unsupported` (for example a
+  partitioned table, a domain, or an expression the dialect does not accept yet), and so is every
+  object that depends on it (`dependent`). A table is written whole or not at all. Storage
+  parameters, column statistics targets and storage, replica identity, tablespaces and clustering
+  are listed, and their object is written without them. Row-level security, policies and rules are
+  `unmanaged`: the table is written, but `apply` refuses a database that has them. Nothing is
+  written unless you pass `--allow-omissions`.
+- **Limits.**
+  - Function bodies are copied as they are. What only a body uses is neither declared nor
+    reported.
+  - Names of `NOT NULL` constraints are not kept. A name that is not the default one, for example
+    after a column rename, is listed as `unsupported not-null constraint name`, and the table is
+    written with the default name.
+  - A check or default comparing a `char(n)` column with a literal is not supported yet.
+  - Concurrent indexes are written without `CONCURRENTLY`.
+  - Do not change the schema while extracting. PostgreSQL reads definitions from its latest
+    catalog, so a concurrent change can make extraction fail ("Extracted schema does not read back
+    as the database: …") or appear in some definitions: run `extract` again.
+
+## Adopt an existing database
+
+```sh
+PGPASSWORD=… npx uncutsql adopt "postgresql://app@db.example.com/app" 2
+```
+
+`adopt <database> <N>` records migrations 1 to N (or from the baseline) as applied to a database
+that has no UncutSQL history, without running them on it. It replays them in a separate database,
+compares your database with the result and, only when they match, writes the history. `apply` then
+continues at N+1, and `down` can roll back N. Any failure leaves your database unchanged.
+
+**Replay database.** By default the driver creates a temporary database on the same server
+(`__uncutsql_replay_…`), with your database's encoding and locale, and drops it afterwards. This
+needs `CREATEDB` or superuser. Otherwise pass `--replay-database <url>` with an **empty** database
+on a PostgreSQL 18 server, where your role has `CONNECT` and `CREATE` on the database and on its
+`public` schema. Everything replayed there is rolled back. In both cases the replay server must
+provide the extensions your migrations use, and untrusted ones need a superuser. The replay creates
+empty stand-ins for the external objects your schema files declare.
+
+**Compared.** The managed schemas (`public` and those the migrations create) must match migration N
+exactly, including definitions such as defaults, view queries and index expressions, comments and
+extension versions. When N is the last migration, they must also match your schema files. Declared
+external objects are checked as `apply` checks them. Differences are listed object by object:
+
+```
+Database differs from migration 2:
+  missing index public.orders_ref_idx
+  changed column public.orders.status: default 'new'::text instead of 'open'::text
+```
+
+**Ignored.** Other schemas, objects that extensions own, roles, grants, ownership, rows and
+physical settings such as `fillfactor`, statistics targets, tablespaces or clustering.
+
+**Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
+objects, invalid indexes, row-level security, policies and rules in the managed schemas are all
+listed in one message: drop them or move them out, then run `adopt` again.
+
+**Extension versions** must match even when your schema files do not pin them. For "changed
+extension citext: version 1.4 instead of 1.8", run `ALTER EXTENSION citext UPDATE` on your
+database, or use a replay database that installs your version.
+
+**Limits.**
+
+- An external object that only an older migration uses must still be declared.
+- Data statements you added to migrations run against empty tables during the replay.
+- A replay database on another PostgreSQL 18 minor version may report differences that are not
+  schema changes.
+- Do not change the schema with other tools while adopting: such changes are not detected reliably.
+
+## Compact old migrations
+
+```sh
+npx uncutsql compact 2 --yes --replay-database "postgresql://app@db.example.com/scratch"
+```
+
+`compact <N>` replaces migrations 1 to N (or from an earlier baseline) with one baseline migration.
+Databases at or past N continue unchanged; new databases start from the baseline. Rollback stops
+there: N itself cannot be rolled back.
+
+**Replay database.** `--replay-database <url>` is required: an **empty** database on a PostgreSQL 18
+server, where your role has `CONNECT` and `CREATE` on the database and on its `public` schema.
+Everything replayed there is rolled back. It must provide the extensions your migrations use, and
+untrusted ones need a superuser. External objects your schema files declare are replaced by empty
+stand-ins.
+
+**The baseline** creates the schema as migration N left it. It holds no rows, keeps sequence
+positions, pins extension versions only where your migrations did, and builds every index without
+`CONCURRENTLY`, inside its transaction.
+
+**What fails it.** Nothing is written when:
+
+- a migration fails to replay;
+- the resulting schema holds objects a baseline cannot write (they are listed);
+- the migrations advanced a sequence with `nextval`;
+- the baseline, replayed in turn, differs from the migrations in schema, table rows, sequence
+  positions or materialized view population. For example, a row holding the current time, inserted
+  by a function that a materialized view calls, cannot be reproduced.
 
 ## Use as a library
 
 The package exports `executor`, the object the CLI loads, along with `applyMigrations`,
-`rollbackMigration` and `PostgresExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).
+`rollbackMigration`, `extract` and `PostgresExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).

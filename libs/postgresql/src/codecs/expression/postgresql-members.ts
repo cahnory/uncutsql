@@ -15,7 +15,7 @@ import {
 } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
-import { castTarget, regclassName } from "../type-name.ts";
+import { castTarget, isRegclass, isUserTypeName } from "../type-name.ts";
 import type { TypeName } from "../type-name.ts";
 import {
   absurd,
@@ -668,7 +668,8 @@ export const postgresqlExpressionMembers = (
     decode: (cursor) =>
       Effect.gen(function* () {
         const type = yield* Effect.result(typeName.decode(cursor));
-        if (Result.isFailure(type)) {
+        // A user type has no `type 'text'` form (ADR 0028 Decision 1); casts are the spelling.
+        if (Result.isFailure(type) || isUserTypeName(type.success.value)) {
           return yield* Effect.fail(parseError(cursor, "expression"));
         }
         const text = yield* attempt(stringValue, type.success.next);
@@ -692,6 +693,9 @@ export const postgresqlExpressionMembers = (
       Effect.gen(function* () {
         if (value.type?.dimensions !== undefined) {
           return yield* encodeError("A typed literal cannot have an array type");
+        }
+        if (value.type !== undefined && isUserTypeName(value.type)) {
+          return yield* encodeError("A typed literal cannot have a user type");
         }
         return `${yield* typeName.encode(value.type)} ${yield* stringValue.encode(value.value)}`;
       }),
@@ -882,7 +886,7 @@ export const postgresqlExpressionMembers = (
       read: (start, left, operator) =>
         Effect.gen(function* () {
           const type = yield* expect(castType, operator.next);
-          if (type.value.name === regclassName && left.value._tag !== "StringLiteral") {
+          if (isRegclass(type.value) && left.value._tag !== "StringLiteral") {
             return yield* rejectAt(operator.next, regclassOnly);
           }
           return built(
@@ -901,7 +905,7 @@ export const postgresqlExpressionMembers = (
         const operand = yield* expect(expression, open.next);
         const as = yield* expect(words.as, operand.next);
         const type = yield* expect(castType, as.next);
-        if (type.value.name === regclassName && operand.value._tag !== "StringLiteral") {
+        if (isRegclass(type.value) && operand.value._tag !== "StringLiteral") {
           return yield* rejectAt(as.next, regclassOnly);
         }
         const close = yield* expect(closeParen, type.next);

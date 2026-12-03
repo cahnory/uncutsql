@@ -35,7 +35,23 @@ The logical procedures express requested changes. Each dialect chooses physical
 operations, dependency order, rebuild strategy and SQL rendering. Cross-dialect
 semantic equivalence is not inferred: adapters must agree on normalized values
 before comparison. Views carry a query, and triggers carry a target identity and a
-dialect-normalized definition. Changes to either trigger field produce a ReplaceTrigger procedure.
+dialect-normalized definition. A changed definition produces a ReplaceTrigger procedure.
+
+### Triggers
+
+- `DatabaseTrigger.scope` says where the name is unique. Absent: in its namespace (SQLite).
+  `"target"`: on its target (PostgreSQL). Decoding accepts no other value. Models, snapshots and
+  locks without it decode unchanged (`formatVersion: 2`); a CLI older than this field rejects a lock
+  that holds it.
+- `triggerKey(trigger)` is `[tableKey(target), identity.name]` as JSON with `scope: "target"`, and
+  `tableKey(identity)` otherwise.
+- `validateDatabase`: `DuplicateTrigger` (same `triggerKey`), `UnknownTriggerTarget` (the target is
+  neither a table nor a view of the model), `ExternalTriggerTarget` (the target is an external
+  table) and `UndeclaredNamespace` (the trigger and its target).
+- Diff: triggers are paired by `triggerKey` and follow the table renames of the migration, so
+  `resolveMigrationDecisions` recomputes them with `diffTriggers`. `TriggerChanged` means the
+  definition differs or, without `scope`, the target does. With `scope: "target"`, another target is
+  a removal and an addition. Triggers have no renames and no decisions.
 
 ### Sequences
 
@@ -103,6 +119,92 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 
+### Extensions
+
+`DatabaseSchema.extensions` and `DatabaseExternals.extensions`
+([ADR 0026](../../docs/adr/0026-postgresql-extensions.md) Decision 2) hold
+`DatabaseExtension { name, schema?, version? }`. Absent and `[]` are the same value; writers omit
+the field when it would be empty, `decodeDatabaseSchema` rejects unknown fields and the CLI lock
+keeps `formatVersion: 2`.
+
+- `validateDatabase`: `DuplicateExtension` (two managed extensions of one name, or a name both
+  managed and external), `DuplicateExternal` (two external extensions of one name),
+  `UndeclaredNamespace` (a managed extension's `schema` is not in the declared `namespaces`) and
+  `ExternalInManagedNamespace`.
+- `diffDatabases` compares by name: `ExtensionAdded`, `ExtensionRemoved`,
+  `ExtensionSchemaChanged` and `ExtensionVersionChanged` (only when the new model pins a version
+  that differs; unpinning is no change). External extensions are ignored.
+- Procedures: `CreateExtension`, `DropExtension`, `UpdateExtension` and `MoveExtension`.
+  `planDownMigration` swaps create with drop and reverses a move; it refuses `UpdateExtension`
+  ("extension citext cannot be downgraded from 1.8 to 1.6").
+- `extensionObjects(...models)` lists managed and external extensions once by name.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-05-4, PostgreSQL refuse both
+  fields in `fromDatabaseSchema` and in lowering of either model (`UnsupportedExtension`).
+- Breaking for exhaustive consumers: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the
+  variants above.
+- Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
+  contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
+
+### Enums
+
+`DatabaseSchema.enums` and `DatabaseExternals.enums`
+([ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2) hold
+`DatabaseEnum { identity, name, values }`; `values` are the labels in sort order, unique, compared
+exactly, possibly empty. The key is `tableKey(identity)`. Absent and `[]` are the same value;
+writers omit the field when it would be empty. Core never reads column types.
+
+- Decoding: `values` is an array of distinct strings and unknown fields are refused. Models,
+  snapshots and locks without enums decode unchanged (`formatVersion: 2`).
+- `validateDatabase`: `DuplicateEnum` (two managed enums of one key, or a key both managed and
+  external), `DuplicateExternal` (two external enums), `DuplicateEnumValue`, `UndeclaredNamespace`
+  (managed) and `ExternalInManagedNamespace`.
+- Diff: `diffEnums(before, after, renames?)` pairs by key: `EnumAdded`, `EnumRemoved`,
+  `EnumChanged` (labels differ, in order) and, only from `renames.enums`, `EnumRenamed`, which also
+  covers label changes. Both carry the value renames of `renames.values` (keyed by the enum's key
+  before) as `{ before, after }` pairs. Removals and order are not judged. External enums are
+  ignored. `diffDatabases` calls it without renames; `resolveMigrationDecisions` supplies them.
+- Procedures: `CreateEnum`, `DropEnum`, `RenameEnum` and `AlterEnum`. `planDownMigration` swaps
+  create with drop, and `before` with `after` in renames, alterations and each value pair.
+- `enumObjects(...models)` lists managed and external enums once by key, with a label.
+- SQLite (also D1 and libSQL), MySQL, MariaDB, DuckDB and, until PGA-04-4 (`fromDatabaseSchema`)
+  and PGA-04-6 (the rest), PostgreSQL refuse both fields in `fromDatabaseSchema`,
+  `canonicalDatabaseSchema` (SQLite has none) and lowering of either model (`UnsupportedEnum`).
+- Language service: `SchemaSymbolKind` and `SchemaNameContext` have `type`.
+- Breaking: a CLI older than this change rejects a lock that holds enums. For exhaustive consumers,
+  `DatabaseDiff["changes"]`, `MigrationProcedure`, `SchemaSymbolKind` and `SchemaNameContext` gain
+  the variants above.
+
+### Comments
+
+`DatabaseTable`, `DatabaseColumn`, `DatabaseView`, `DatabaseIndex`, `Constraint`,
+`DatabaseSequence`, `DatabaseFunction`, `DatabaseEnum`, `DatabaseNamespace`, `DatabaseTrigger` and
+`DatabaseExtension` have an optional `comment`
+([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 2): non-empty text, compared
+exactly. `DatabaseView.columnComments` holds view column comments by output column name; core does
+not check the names against the view. Writers omit both fields when empty.
+
+- Decoding refuses an empty comment. Models, snapshots and locks without comments decode unchanged
+  (`formatVersion: 2`).
+- `validateDatabase`: `ExternalComment` for a comment on an external object.
+- Diff: every other comparison ignores comments (`constraintsEqual` compares constraints that way).
+  `diffComments(before, after, changes?)` pairs the managed objects of both models, following the
+  table, column, sequence and enum renames in `changes`, and emits
+  `CommentChanged { target, before?, after? }`. `CommentTarget` names the object in the after model.
+  `diffDatabases` calls it without renames and `resolveMigrationDecisions` after the decisions.
+  Added and removed objects have no comment change; functions have no renames.
+- A constraint is paired, and targeted, by its kind and properties without the comment. A
+  constraint whose properties change (a renamed column in a table constraint) is not paired, so a
+  dialect that keeps it must compare its comments itself. Equal column constraints of two columns
+  have equal targets.
+- Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
+  the target as before the table, column, sequence and enum renames.
+- Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.
+- `commentObjects(databases, targets?)` lists commented objects, externals included, and `targets`,
+  once each by label. SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse them
+  (`UnsupportedComment`).
+- Breaking: a CLI older than this change rejects a lock that holds comments. For exhaustive
+  consumers, `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above.
+
 ```sh
 pnpm --filter @uncutsql/core check
 pnpm --filter @uncutsql/core build
@@ -140,6 +242,35 @@ Executors share the dialect-neutral checks of a migration run:
   `undefined` when the run is complete.
 
 Error messages and everything that touches the database stay in the executor.
+
+### Replay
+
+Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
+
+- `adopt(target, prefix, verifySchema, desired?, options?)` and `compact(migrations, options?)` take
+  an optional `ReplayOptions`.
+- `externals` are the external declarations of the generation lock, to create as stand-ins before
+  replay. `replayDatabase` is a database to replay in instead of the driver's default; nothing is
+  kept in it. It can carry credentials.
+- Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
+  the options.
+
+### Extract
+
+Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.
+
+- `extract(target, options?)` returns an `ExtractResult`. `options.managedSchemas` is set only when
+  configured and the dialect supports managed schemas.
+- The executor always returns everything it found: `parts` without the omitted objects, and
+  `omitted`. The caller decides whether to write; a driver never reads an option about omissions.
+- `parts` are in load order: concatenated in that order, and sorted by path, they give the same
+  order. `path` holds directory segments and the file stem; absent means `[name]`.
+- `notes` are informational lines for after success.
+- `formatExtractOmissions` returns one line per omission, `<category> <kind> <name>` with
+  ` (<detail>)`, or ` (depends on <detail>)` for `dependent`, ordered by category (`unsupported`,
+  `unmanaged`, `dependent`), then name in code-point order.
+- Breaking: `extract` used to return the array of `{ name, sql }` parts. Code that implements or
+  calls it must use `ExtractResult`.
 
 ## Semantic schema resolution
 
@@ -213,6 +344,20 @@ table and retains reviewed answers for the same source and target. Then
 answers and snapshots and returns a resolved diff and sanitized decision record.
 Missing, stale, duplicate or conflicting answers fail with MigrationDecisionError;
 its `pending` field carries the review document. Additions alone need no answers.
+
+`MigrationDecision` is `TableMigrationDecision` (`table`, `column?`) or `EnumMigrationDecision`
+(`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
+identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` is refused.
+
+- A removed enum is asked about only when its namespace has added enums, which are the candidates.
+- A removed label of a kept or renamed enum is asked about only when that enum has added labels.
+  Questions on a renamed enum are nested, like column questions on a renamed table.
+- Resolution recomputes enum changes with `diffEnums` and the accepted renames (`EnumRenamed`,
+  `values`). A `drop` answer, or a removal without a question, stays a removal.
+- The format keeps `version: 1`, and documents without enum decisions are unchanged.
+- Breaking: a CLI older than this change refuses a decision file with an enum decision. TypeScript
+  consumers of `MigrationDecision` must narrow the union (`"enum" in decision`) before reading
+  `table` or `column`.
 
 Table renames become RenameTable procedures. Column renames become ColumnRenamed alterations, including separate dataType/constraints
 change fields. The desired schema remains authoritative: rename decisions do not

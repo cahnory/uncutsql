@@ -5,12 +5,17 @@ export type { Dialect } from "./dialect.ts";
 export { decodeDatabaseSchema, SchemaModelError } from "./decode.ts";
 export type {
   ExecutionResult,
+  ExtractedPart,
+  ExtractOmission,
+  ExtractOptions,
+  ExtractResult,
   MigrationCheckpoint,
   MigrationExecutor,
   MigrationRun,
   MigrationSource,
+  ReplayOptions,
 } from "./executor.ts";
-export { continuesRun, migrationRun, nextMigration } from "./executor.ts";
+export { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "./executor.ts";
 
 export * from "./decisions.ts";
 export * from "./language-service.ts";

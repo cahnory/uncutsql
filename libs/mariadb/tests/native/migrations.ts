@@ -34,10 +34,11 @@ export const modelOf = (sql: string): DatabaseSchema =>
 /** Resolutions keyed by `[database.]table[.column]`. */
 export type Resolutions = { readonly [key: string]: MigrationDecision["resolution"] };
 
-const decisionKey = (decision: MigrationDecision): string =>
-  [decision.table.schema, decision.table.name, decision.column]
-    .filter((part) => part !== undefined)
-    .join(".");
+const decisionKey = (decision: MigrationDecision): string => {
+  const [{ name, schema }, part] =
+    "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
+  return [schema, name, part].filter((item) => item !== undefined).join(".");
+};
 
 /** The up migration between two models: the plain diff, or the diff under `resolutions`. */
 export const upMigration = (

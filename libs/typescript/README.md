@@ -75,15 +75,17 @@ is optional on update. Reading, inserting and updating can each have their own t
 }
 ```
 
-| Option          | Meaning                                                                                                                                                                                                                                                           |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime`       | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                                                                                                                                               |
-| `mode`          | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                                                                                                                                        |
-| `types.integer` | `"number"` or `"bigint"`, overriding `runtime`.                                                                                                                                                                                                                   |
-| `types.binary`  | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                                                                                                                                               |
-| `types.byKind`  | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map` (see below). An entry for a nested kind replaces the whole nested value. |
-| `branding`      | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                  |
-| `columns`       | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                              |
+| Option                | Meaning                                                                                                                                                                                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`             | `"javascript"` (default): integers are `number`. `"bigint"`: integers are `bigint`.                                                                                                                                                                               |
+| `mode`                | `"conventional"` (default): trust declared types. `"conservative"`: allow every type the column can store.                                                                                                                                                        |
+| `types.integer`       | `"number"` or `"bigint"`, overriding `runtime`.                                                                                                                                                                                                                   |
+| `types.binary`        | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                                                                                                                                               |
+| `types.allowedValues` | `"literals"` (default): a text column with a closed set of values, such as a MySQL or DuckDB enum, is a union of string literals. `"kind"`: ignore the set and use the `text` representation.                                                                     |
+| `types.byKind`        | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map` (see below). An entry for a nested kind replaces the whole nested value. |
+| `branding`            | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                  |
+| `columns`             | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                              |
+| `comments`            | `true` (default): table and column comments of the semantic schema become [documentation comments](../../docs/codegen.md#documentation-comments). `false`: drop them.                                                                                             |
 
 **Representations** are `"number"`, `"bigint"`, `"string"`, `"boolean"`, `"Date"`,
 `"Uint8Array"`, a literal (`{ "kind": "literal", "value": "draft" }`), an external type
@@ -96,6 +98,11 @@ union of at least two of those (`{ "kind": "union", "members": ["string", "numbe
 
 **Precedence**, from lowest to highest: built-in defaults, `runtime`, profile-wide `types`,
 then `columns` entries.
+
+**Allowed values.** A column override comes first, then the literal union, then
+`types.byKind.text` and the default `string`. The union keeps the declared order, also inside
+nested values. A set with no values maps to `null` where NULL is allowed, and is otherwise a
+`typescript-empty-domain` error.
 
 **Nested values.** Without a `byKind` entry or column override, nested kinds map structurally:
 
@@ -150,6 +157,6 @@ brand stable across renames, give the column an explicit key:
 
 ## Programmatic use
 
-`mapper` (the plugin), `decodeTypeScriptMapperOptions`, `createTypeScriptBrandIdentity` and the
-application schema types are exported for generator authors. See
+`mapper` (the plugin), `decodeTypeScriptMapperOptions`, `createTypeScriptBrandIdentity`,
+`addJsDocComment` and the application schema types are exported for generator authors. See
 [DEVELOPMENT.md](DEVELOPMENT.md).

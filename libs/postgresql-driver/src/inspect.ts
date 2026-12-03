@@ -3,35 +3,49 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Effect } from "effect";
 
-import { functionKey } from "@uncutsql/core";
+import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import { isOperatorClassOf } from "@uncutsql/postgresql";
+import {
+  accessMethodExtension,
+  extensionOperatorClass,
+  extensionType,
+  isOperatorClassOf,
+} from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 
-/** The history table of ADR 0004, excluded from introspection with its constraints and index. */
+/**
+ * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
+ * introspection with their constraints and indexes.
+ */
 export const historySchema = "public";
 export const historyTable = "__uncutsql_migrations";
+export const progressTable = "__uncutsql_progress";
+
+/** The SQL list of the driver's reserved tables, in `historySchema`. */
+export const driverTables = `('${historyTable}', '${progressTable}')`;
 
 /** An escape string literal, whatever `standard_conforming_strings` is. */
 export const literal = (value: string): string =>
   `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
 /** User namespaces: not `pg_*` (system, toast and temporary schemas) nor `information_schema`. */
-const userNamespace = (alias: string): string =>
+export const userNamespace = (alias: string): string =>
   `${alias}.nspname NOT LIKE 'pg\\_%' AND ${alias}.nspname <> 'information_schema' AND ${alias}.oid <> pg_my_temp_schema()`;
 
 /** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */
@@ -58,9 +72,9 @@ export const notExtensionRelation = (relation: string): string =>
     `(${relation}.relkind <> 'c' OR ${notExtensionOwned("pg_type", `${relation}.reltype`)})`,
   ].join(" AND ");
 
-/** Not the history table, for a relation `relation` in namespace `namespace`. */
+/** Neither the history nor the progress table, for a relation `relation` in `namespace`. */
 export const notHistory = (namespace: string, relation: string): string =>
-  `NOT (${namespace}.nspname = '${historySchema}' AND ${relation}.relname = '${historyTable}')`;
+  `NOT (${namespace}.nspname = '${historySchema}' AND ${relation}.relname IN ${driverTables})`;
 
 /** Whether the sequence `relation` is owned by an identity column (an internal dependency). */
 export const identityOwned = (relation: string): string => `EXISTS (
@@ -70,10 +84,38 @@ export const identityOwned = (relation: string): string => `EXISTS (
     AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'i' AND owner.attidentity <> '')`;
 
 /**
+ * The `pg_description` text of the row `oid` of the catalog `catalog`, or of its column
+ * `subobject`, or NULL (ADR 0029 Decision 4).
+ */
+export const description = (catalog: string, oid: string, subobject = "0"): string =>
+  `(SELECT note.description FROM pg_description note
+  WHERE note.classoid = '${catalog}'::regclass AND note.objoid = ${oid}
+    AND note.objsubid = ${subobject})`;
+
+/**
+ * The comment of the `pg_namespace` row `namespace`: NULL for a member of an extension and for
+ * the default comment of `public`.
+ */
+export const namespaceComment = (namespace: string): string => `CASE
+  WHEN NOT ${notExtensionOwned("pg_namespace", `${namespace}.oid`)} THEN NULL
+  WHEN ${namespace}.nspname = 'public'
+    THEN NULLIF(${description("pg_namespace", `${namespace}.oid`)}, 'standard public schema')
+  ELSE ${description("pg_namespace", `${namespace}.oid`)} END`;
+
+/**
+ * The comment of the `pg_extension` row `extension`: NULL for the default one of its installed
+ * version.
+ */
+export const extensionComment = (extension: string): string => `NULLIF(
+  ${description("pg_extension", `${extension}.oid`)},
+  (SELECT available.comment FROM pg_available_extension_versions available
+    WHERE available.name = ${extension}.extname AND available.version = ${extension}.extversion))`;
+
+/**
  * The catalogs of namespaced objects the model does not cover (ADR 0024 Decision 4): kind,
  * catalog, namespace column and name column.
  */
-const unmodeledCatalogs = [
+export const unmodeledCatalogs = [
   ["operator", "pg_operator", "oprnamespace", "oprname"],
   ["operator class", "pg_opclass", "opcnamespace", "opcname"],
   ["operator family", "pg_opfamily", "opfnamespace", "opfname"],
@@ -85,10 +127,64 @@ const unmodeledCatalogs = [
   ["extended statistics", "pg_statistic_ext", "stxnamespace", "stxname"],
 ] as const;
 
+/**
+ * The extension that owns the row `oid` of the catalog `catalog`, as a scalar subquery selecting
+ * `value` from the `pg_extension` row `ex`.
+ */
+const owningExtension = (catalog: string, oid: string, value: string): string => `(SELECT ${value}
+  FROM pg_depend dep JOIN pg_extension ex ON ex.oid = dep.refobjid
+  WHERE dep.classid = '${catalog}'::regclass AND dep.objid = ${oid}
+    AND dep.refclassid = 'pg_extension'::regclass AND dep.deptype = 'e')`;
+
+/**
+ * The extension type behind the type `oid`, or NULL: the type itself, or the element of an array
+ * type, when an extension owns it. Names come from `pg_type`, so they do not depend on
+ * `search_path`.
+ */
+export const extensionTypeOf = (oid: string): string => `(SELECT json_build_object(
+    'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid,
+    'extension', ${owningExtension("pg_type", "base.oid", "ex.extname")})
+  FROM pg_type declared
+  LEFT JOIN pg_type element ON element.typarray = declared.oid
+  JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
+  JOIN pg_namespace tn ON tn.oid = base.typnamespace
+  WHERE declared.oid = ${oid}
+    AND ${owningExtension("pg_type", "base.oid", "ex.oid")} IS NOT NULL)`;
+
+/**
+ * The enum behind the type `oid`, or NULL: the type itself, or the element (`typelem`) of an array
+ * type, when it is an enum (ADR 0028 Decision 5). Names come from `pg_type`, so they do not depend
+ * on `search_path`.
+ */
+export const enumTypeOf = (oid: string): string => `(SELECT json_build_object(
+    'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid)
+  FROM pg_type declared
+  LEFT JOIN pg_type element ON element.oid = declared.typelem AND element.typarray = declared.oid
+  JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
+  JOIN pg_namespace tn ON tn.oid = base.typnamespace
+  WHERE declared.oid = ${oid} AND base.typtype = 'e')`;
+
+/**
+ * The address of the unit (ADR 0031 Decision 3) that the row `oid` of the catalog `catalog`
+ * belongs to, as `<catalog>:<oid>`.
+ */
+export const unitAddress = (catalog: string, oid: string): string => `'${catalog}:' || ${oid}`;
+
+/** The table of the `pg_class` row `relation` when it is the index of one of its constraints. */
+export const constraintIndexTable = (
+  relation: string,
+): string => `(SELECT x.indrelid FROM pg_index x
+  JOIN pg_constraint k ON k.conindid = x.indexrelid AND k.conrelid = x.indrelid
+    AND k.contype IN ('p', 'u', 'x')
+  WHERE x.indexrelid = ${relation}.oid LIMIT 1)`;
+
 const queries = (scope: readonly string[]) => ({
   columns: `
-    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
+    SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
+      n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
+      ${extensionTypeOf("a.atttypid")} AS "extensionType",
+      ${enumTypeOf("a.atttypid")} AS "enumType",
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
@@ -106,7 +202,8 @@ const queries = (scope: readonly string[]) => ({
           AND pg_get_expr(d.adbin, d.adrelid)
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
-      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle
+      s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      ${description("pg_class", "c.oid", "a.attnum")} AS comment
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -124,7 +221,8 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
   constraints: `
-    SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
+    SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
+      n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       con.condeferrable AS deferrable, con.condeferred AS deferred,
       con.convalidated AS validated, con.conenforced AS enforced, con.conperiod AS period,
       con.connoinherit AS "noInherit", con.confmatchtype AS match,
@@ -137,41 +235,77 @@ const queries = (scope: readonly string[]) => ({
       ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, i)
         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
         ORDER BY k.i) AS "referencedColumns",
-      COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct"
+      COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct",
+      ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
     LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
-    WHERE con.contype <> 'n' AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+    -- 'n': NOT NULL is read from the column. 't': the row belongs to its constraint trigger.
+    WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0028 Decision 5. `enumsortorder` is fractional after `BEFORE` and `AFTER`; the outer join
+  // keeps empty enums.
+  enums: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      ${owningExtension("pg_type", "t.oid", "ex.extname")} AS extension,
+      COALESCE(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+        FILTER (WHERE e.oid IS NOT NULL), ARRAY[]::text[]) AS labels,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
+    GROUP BY n.nspname, t.typname, t.oid
+    ORDER BY n.nspname, t.typname`,
+  // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
+  extensions: `
+    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version,
+      ${extensionComment("e")} AS comment
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE ${managedNamespace("n", scope)}
+    ORDER BY e.extname`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
   // argument is IN.
   functions: `
-    SELECT n.nspname AS schema, p.proname AS name, p.prokind::text AS kind, l.lanname AS language,
+    SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
+      n.nspname AS schema, p.proname AS name, p.prokind::text AS kind, l.lanname AS language,
       p.provolatile::text AS volatility, p.proisstrict AS strict, p.prosecdef AS "securityDefiner",
       p.proleakproof AS leakproof, p.proparallel::text AS parallel, p.procost::text AS cost,
       p.prorows::text AS rows, p.proretset AS "returnsSet",
       format_type(p.prorettype, NULL) AS result,
+      ${extensionTypeOf("p.prorettype")} AS "resultExtensionType",
+      ${enumTypeOf("p.prorettype")} AS "resultEnumType",
+      (SELECT json_agg(${enumTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i))
+        AS "allEnumTypes",
       ARRAY(SELECT format_type(u.type, NULL)
         FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i)
         ORDER BY u.i) AS "allTypes",
+      (SELECT json_agg(${extensionTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i))
+        AS "allExtensionTypes",
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
       p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
-      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform
+      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform,
+      ${description("pg_proc", "p.oid")} AS comment
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
     ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
-    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
+    SELECT ${unitAddress("pg_class", "i.oid")} AS unit,
+      n.nspname AS schema, t.relname AS "table", i.relname AS name,
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
+      ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       pg_get_indexdef(x.indexrelid) AS definition,
       format('CREATE %sINDEX %I ON %I.%I USING %I (',
         CASE WHEN x.indisunique THEN 'UNIQUE ' ELSE '' END,
@@ -186,6 +320,13 @@ const queries = (scope: readonly string[]) => ({
           'opclass', oc.opcname,
           'opclassSql', quote_ident(oc.opcname),
           'opclassSchema', ocn.nspname,
+          'opclassSchemaSql', quote_ident(ocn.nspname),
+          'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
+          'opclassExtensionSchema', ${owningExtension(
+            "pg_opclass",
+            "oc.oid",
+            "(SELECT en.nspname FROM pg_namespace en WHERE en.oid = ex.extnamespace)",
+          )},
           'text', pg_get_indexdef(x.indexrelid, k.i, false)) ORDER BY k.i)
         FROM generate_series(1, x.indnkeyatts) k(i)
         LEFT JOIN pg_attribute a ON x.indkey[k.i - 1] <> 0 AND a.attrelid = x.indrelid
@@ -197,7 +338,8 @@ const queries = (scope: readonly string[]) => ({
           ORDER BY k.i)
         FROM generate_series(x.indnkeyatts + 1, x.indnatts) k(i)
         JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k.i - 1])
-        AS include
+        AS include,
+      ${description("pg_class", "i.oid")} AS comment
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -208,8 +350,21 @@ const queries = (scope: readonly string[]) => ({
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
+  // ADR 0030 Decision 6: partitioned indexes are left to the partition refusal.
+  invalidIndexes: `
+    SELECT ${unitAddress("pg_class", `COALESCE(${constraintIndexTable("i")}, i.oid)`)} AS unit,
+      n.nspname AS schema, i.relname AS name
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE i.relkind = 'i' AND NOT (x.indisvalid AND x.indisready AND x.indislive)
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
+    ORDER BY n.nspname, i.relname`,
   namespaces: `
-    SELECT n.nspname AS name FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
+    SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
+    FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
     ORDER BY n.nspname`,
   policies: `
     SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
@@ -219,12 +374,16 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
   relations: `
-    SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
+    SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
+      ${constraintIndexTable("c")} IS NOT NULL AS "constraintIndex",
+      c.relrowsecurity AS "rlsEnabled", c.relforcerowsecurity AS "rlsForced",
+      n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
       EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid OR h.inhparent = c.oid)
         AS inherits,
-      c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence"
+      c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
+      ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
@@ -241,11 +400,12 @@ const queries = (scope: readonly string[]) => ({
   // Sequences without an identity dependency, with the owner of their `deptype 'a'` dependency.
   // `last_value` and `is_called` are data state and are never read.
   sequences: `
-    SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
+    SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
+      n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
-      o."column" AS "ownerColumn"
+      o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -262,23 +422,42 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
+  // ADR 0027 Decision 5. `tgargs` holds each argument followed by a NUL, so it is read as hex.
   triggers: `
-    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name
+    SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit,
+      n.nspname AS schema, c.relname AS "table", t.tgname AS name, c.relkind AS "tableKind",
+      t.tgtype::integer AS type,
+      ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::smallint[]) WITH ORDINALITY k(attnum, i)
+        JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k.attnum
+        ORDER BY k.i) AS columns,
+      encode(t.tgargs, 'hex') AS arguments,
+      t.tgoldtable AS "oldTable", t.tgnewtable AS "newTable", t.tgqual IS NOT NULL AS "hasWhen",
+      t.tgconstraint <> 0 AS "isConstraint", t.tgdeferrable AS deferrable,
+      t.tginitdeferred AS deferred, t.tgenabled AS enabled, t.tgparentid <> 0 AS "onPartition",
+      t.tgconstrrelid <> 0 AS "hasFrom", fn.nspname AS "functionSchema",
+      f.proname AS "functionName",
+      ${owningExtension("pg_proc", "f.oid", "ex.extname")} AS "functionExtension",
+      ${description("pg_trigger", "t.oid")} AS comment
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    JOIN pg_proc f ON f.oid = t.tgfoid
+    JOIN pg_namespace fn ON fn.oid = f.pronamespace
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
-  // Composite types are relations (kind `c`); array types are reported through their element.
+  // Composite types are relations (kind `c`), enums are modeled and array types are reported
+  // through their element.
   types: `
-    SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind
+    SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind,
+      ${unitAddress("pg_type", "t.oid")} AS unit
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype <> 'c' AND ${managedNamespace("n", scope)}
+    WHERE t.typtype NOT IN ('c', 'e') AND ${managedNamespace("n", scope)}
       AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
     UNION ALL
-    SELECT n.nspname, co.collname, 'collation'
+    SELECT n.nspname, co.collname, 'collation', ${unitAddress("pg_collation", "co.oid")}
     FROM pg_collation co
     JOIN pg_namespace n ON n.oid = co.collnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
@@ -286,14 +465,143 @@ const queries = (scope: readonly string[]) => ({
   unmodeled: `${unmodeledCatalogs
     .map(
       ([kind, catalog, namespace, name], rank) => `
-    SELECT ${rank} AS rank, '${kind}' AS kind, n.nspname AS schema, o.${name} AS name
+    SELECT ${rank} AS rank, '${kind}' AS kind, n.nspname AS schema, o.${name} AS name,
+      ${unitAddress(catalog, "o.oid")} AS unit
     FROM ${catalog} o
     JOIN pg_namespace n ON n.oid = o.${namespace}
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned(catalog, "o.oid")}`,
     )
     .join("\n    UNION ALL")}
     ORDER BY 1, 3, 4`,
+  // ADR 0029 Decision 4: comments on managed objects that the model cannot hold them for: those
+  // of NOT NULL constraints and constraint triggers, of the indexes of primary key and unique
+  // constraints and of identity sequences.
+  unrepresentedComments: `
+    SELECT 0 AS rank, con.contype::text AS reason, n.nspname AS schema, c.relname AS "table",
+      con.conname AS name
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE con.contype IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")} AND ${description("pg_constraint", "con.oid")} IS NOT NULL
+    UNION ALL
+    SELECT 1, 'index', n.nspname, k.conname, i.relname
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    JOIN pg_constraint k ON k.conindid = x.indexrelid AND k.conrelid = x.indrelid
+      AND k.contype IN ('p', 'u')
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
+      AND ${notExtensionRelation("t")} AND ${description("pg_class", "i.oid")} IS NOT NULL
+    UNION ALL
+    SELECT 2, 'sequence', n.nspname, NULL, c.relname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND ${identityOwned("c")}
+      AND ${notExtensionRelation("c")} AND ${description("pg_class", "c.oid")} IS NOT NULL
+    ORDER BY 1, 3, 4, 5`,
+  // The commented columns of views and materialized views; those of tables are read with them.
+  viewColumnComments: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
+      ${description("pg_class", "c.oid", "a.attnum")} AS comment
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('v', 'm')
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+      AND ${description("pg_class", "c.oid", "a.attnum")} IS NOT NULL
+    ORDER BY n.nspname, c.relname, a.attnum`,
 });
+
+/**
+ * The attributes the model lacks (ADR 0031 Decision 3), one row per attribute and relation or
+ * column. Only `inspectForExtract` reads them.
+ */
+const attributeQuery = (scope: readonly string[]): string => {
+  const relations = (kinds: string, relation = "c") =>
+    `${relation}.relkind IN (${kinds}) AND ${managedNamespace("n", scope)}
+      AND ${notHistory("n", relation)} AND ${notExtensionRelation(relation)}`;
+  const from = `FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`;
+  const columns = `${from}
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped`;
+  const indexes = `${from} LEFT JOIN pg_index x ON x.indexrelid = c.oid
+    LEFT JOIN pg_class t ON t.oid = x.indrelid`;
+  const notHistoryIndex = `(t.oid IS NULL OR ${notHistory("n", "t")})`;
+  return `
+    SELECT 'storage parameter ' || split_part(o.entry, '=', 1) AS kind, n.nspname AS schema,
+      c.relname AS name, NULL AS "column"
+    ${indexes} CROSS JOIN LATERAL (
+      SELECT unnest(c.reloptions) AS entry
+      UNION ALL
+      SELECT 'toast.' || unnest(toast.reloptions) FROM pg_class toast
+      WHERE toast.oid = c.reltoastrelid) o
+    WHERE ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    UNION ALL
+    SELECT 'column statistics target', n.nspname, c.relname, a.attname
+    ${columns} LEFT JOIN pg_index x ON x.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = x.indrelid
+    WHERE a.attstattarget >= 0 AND ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    UNION ALL
+    SELECT 'column storage', n.nspname, c.relname, a.attname
+    ${columns} JOIN pg_type ty ON ty.oid = a.atttypid
+    WHERE a.attstorage <> ty.typstorage AND ${relations("'r', 'm', 'p'")}
+    UNION ALL
+    SELECT 'replica identity', n.nspname, c.relname, NULL
+    ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
+    UNION ALL
+    SELECT 'tablespace ' || space.spcname, n.nspname, c.relname, NULL
+    ${indexes} JOIN pg_tablespace space ON space.oid = c.reltablespace
+    WHERE ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    UNION ALL
+    SELECT 'clustered index', n.nspname, c.relname, NULL
+    ${indexes} WHERE x.indisclustered AND ${relations("'i', 'I'")} AND ${notHistoryIndex}
+    ORDER BY 2, 3, 4, 1`;
+};
+
+/** The `NOT NULL` constraints of managed tables. Only `inspectForExtract` reads them. */
+const notNullQuery = (scope: readonly string[]): string => `
+  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name
+  FROM pg_constraint con
+  JOIN pg_class c ON c.oid = con.conrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1]
+  WHERE con.contype = 'n' AND c.relkind = 'r' AND ${managedNamespace("n", scope)}
+    AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
+  ORDER BY 1, 2, 3`;
+
+/** The longest prefix of `name` of at most `bytes` UTF-8 bytes that ends at a character. */
+const clipBytes = (name: string, bytes: number): string => {
+  let clipped = "";
+  let length = 0;
+  for (const character of name) {
+    length += Buffer.byteLength(character);
+    if (length > bytes) {
+      break;
+    }
+    clipped += character;
+  }
+  return clipped;
+};
+
+/**
+ * The name PostgreSQL gives the `NOT NULL` constraint of `column` unless it is taken:
+ * `makeObjectName(table, column, "not_null")`, which shortens the longer name until the whole
+ * fits an identifier of 63 bytes.
+ */
+export const defaultNotNullName = (table: string, column: string): string => {
+  const label = "not_null";
+  const available = 63 - label.length - 2;
+  let tableBytes = Buffer.byteLength(table);
+  let columnBytes = Buffer.byteLength(column);
+  while (tableBytes + columnBytes > available) {
+    if (tableBytes > columnBytes) {
+      tableBytes -= 1;
+    } else {
+      columnBytes -= 1;
+    }
+  }
+  return `${clipBytes(table, tableBytes)}_${clipBytes(column, columnBytes)}_${label}`;
+};
 
 type Row = Readonly<Record<string, unknown>>;
 type Rows = { readonly [K in keyof ReturnType<typeof queries>]: readonly Row[] };
@@ -311,6 +619,18 @@ export const catalogQuery = (
       }),
     try: async () => (await session.query(sql)).rows,
   });
+
+/** The invalid indexes of the managed namespaces `scope` (ADR 0030 Decision 5, step 2). */
+export const readInvalidIndexes = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<readonly IndexName[], PostgresExecutionError> =>
+  Effect.map(catalogQuery(session, "invalidIndexes", queries(scope).invalidIndexes), (rows) =>
+    rows.map((row) => ({
+      name: String(row["name"]),
+      schema: String(row["schema"]),
+    })),
+  );
 
 /** The names of every user namespace, managed or not. */
 export const listUserNamespaces = (
@@ -337,21 +657,86 @@ const readRows = (
     return rows as Rows;
   });
 
-/** Unsupported live object: "Unsupported live schema object <kind> <schema.name>". */
-class Unsupported {
+/** A part of a live database that the model cannot hold. */
+export interface Refusal {
+  readonly category: "unmanaged" | "unsupported";
+  /** For example "partitioned table", "policy", "column type ltree". */
   readonly kind: string;
+  /** Qualified catalog name: schema.object, then the sub-object. */
   readonly name: string;
-  constructor(kind: string, name: string) {
+  /** What the message says after the name, or the flags of row-level security. */
+  readonly suffix?: string;
+  /** The address of the unit that is dropped; absent when no modeled object is. */
+  readonly unit?: string;
+}
+
+/** A {@link Refusal} as thrown, with the message of `inspectDatabase`. */
+class RefusalError {
+  readonly kind: string;
+  readonly message: string;
+  readonly name: string;
+  readonly suffix: string | undefined;
+  constructor(kind: string, name: string, suffix: string | undefined, message: string) {
     this.kind = kind;
     this.name = name;
+    this.suffix = suffix;
+    this.message = message;
   }
 }
 
-const unsupported = (kind: string, ...names: readonly unknown[]): never => {
-  throw new Unsupported(kind, names.map(String).join("."));
+/** Unsupported live object: "Unsupported live schema object <kind> <schema.name>[ <suffix>]". */
+const refused = (kind: string, suffix: string | undefined, ...names: readonly unknown[]): never => {
+  const name = names.map(String).join(".");
+  throw new RefusalError(
+    kind,
+    name,
+    suffix,
+    `Unsupported live schema object ${kind} ${name}${suffix === undefined ? "" : ` ${suffix}`}`,
+  );
 };
 
+const unsupported = (kind: string, ...names: readonly unknown[]): never =>
+  refused(kind, undefined, ...names);
+
 const text = (value: unknown): string => String(value);
+
+const commentOf = (row: Row): { readonly comment?: string } =>
+  typeof row["comment"] === "string" ? { comment: row["comment"] } : {};
+
+/** `model` with the comment of its row. */
+const withComment =
+  <A extends object>(model: (row: Row) => A) =>
+  (row: Row): A & { readonly comment?: string } => ({ ...model(row), ...commentOf(row) });
+
+/** Refuses a row of `unrepresentedComments`: "comment on <kind> <name> cannot be represented: …". */
+const refuseComment = (row: Row): never => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const reason = text(row["reason"]);
+  const [object, target, why] =
+    reason === "index"
+      ? [
+          "index",
+          `${schema}.${name}`,
+          `it is the index of constraint ${text(row["table"])}; remove the comment, or comment on the constraint`,
+        ]
+      : reason === "sequence"
+        ? ["sequence", `${schema}.${name}`, "it is the sequence of an identity column; remove it"]
+        : [
+            "constraint",
+            `${schema}.${text(row["table"])}.${name}`,
+            reason === "n"
+              ? "it is a NOT NULL constraint; remove the comment"
+              : "it belongs to a constraint trigger; remove the comment, or comment on the trigger",
+          ];
+  const suffix = `cannot be represented: ${why}`;
+  throw new RefusalError(
+    `comment on ${object}`,
+    target,
+    suffix,
+    `comment on ${object} ${target} ${suffix}`,
+  );
+};
 
 const byCodePoint = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -406,6 +791,58 @@ export const parseFormatType = (formatted: string, dimensions: number): DataType
     name: name as DataTypeName,
     ...(modifiers.length ? { modifiers } : {}),
     ...(count > 0 ? { dimensions: count } : {}),
+  };
+};
+
+/** The extension type behind a live type, as `extensionTypeOf` reads it. */
+interface ExtensionTypeRow {
+  readonly array: boolean;
+  readonly extension: string;
+  readonly name: string;
+  readonly schema: string;
+}
+
+/** The enum behind a live type, as `enumTypeOf` reads it. */
+export interface EnumTypeRow {
+  readonly array: boolean;
+  readonly name: string;
+  readonly schema: string;
+}
+
+const formattedModifiers = /\((\d+(?:,\d+)*)\)(?:\[\])?$/;
+
+/**
+ * The canonical data type of a live type. An enum is a reference by its `pg_type` namespace and
+ * name, without parsing `format_type`, which quotes and qualifies (ADR 0028 Decision 5). A type of
+ * a catalog extension comes from `pg_type` with the modifiers `format_type` writes (ADR 0026
+ * Decision 6), any other from `parseFormatType`. A type of an extension outside the catalog stays
+ * outside the type list.
+ */
+export const liveType = (
+  formatted: string,
+  dimensions: number,
+  found: unknown,
+  enumeration: unknown,
+): DataType | undefined => {
+  const referenced = (enumeration ?? undefined) as EnumTypeRow | undefined;
+  if (referenced !== undefined) {
+    return {
+      kind: "enum",
+      name: referenced.name,
+      schema: referenced.schema,
+      ...(referenced.array ? { dimensions: Math.max(dimensions, 1) } : {}),
+    };
+  }
+  const type = (found ?? undefined) as ExtensionTypeRow | undefined;
+  if (type === undefined || extensionType(type.name)?.extension.name !== type.extension) {
+    return parseFormatType(formatted, dimensions);
+  }
+  const modifiers = formattedModifiers.exec(formatted)?.[1]?.split(",").map(Number);
+  return {
+    name: type.name,
+    schema: type.schema,
+    ...(modifiers === undefined ? {} : { modifiers }),
+    ...(type.array ? { dimensions: Math.max(dimensions, 1) } : {}),
   };
 };
 
@@ -485,7 +922,12 @@ const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
 
 const columnModel = (row: Row): DatabaseColumn => {
   const name = text(row["name"]);
-  const type = parseFormatType(text(row["type"]), Number(row["dimensions"]));
+  const type = liveType(
+    text(row["type"]),
+    Number(row["dimensions"]),
+    row["extensionType"],
+    row["enumType"],
+  );
   if (type === undefined) {
     unsupported(`column type ${text(row["type"])}`, row["schema"], row["table"], name);
   }
@@ -602,17 +1044,18 @@ interface TermRow {
   readonly collationSql: string | null;
   readonly column: string | null;
   readonly opclass: string;
+  /** The extension that owns the operator class, and the namespace of that extension. */
+  readonly opclassExtension: string | null;
+  readonly opclassExtensionSchema: string | null;
   readonly opclassSchema: string;
+  readonly opclassSchemaSql: string;
   /** The operator class name as `pg_get_indexdef` writes it when it is visible (`quote_ident`). */
   readonly opclassSql: string;
   readonly option: number;
   readonly text: string;
 }
 
-/**
- * The built-in index access methods the dialect models (ADR 0020 Decision 2). An index of another
- * method (one from an extension) is refused by name.
- */
+/** The built-in index access methods the dialect models (ADR 0020 Decision 2). */
 const indexMethods: ReadonlySet<unknown> = new Set([
   "brin",
   "btree",
@@ -621,6 +1064,24 @@ const indexMethods: ReadonlySet<unknown> = new Set([
   "hash",
   "spgist",
 ]);
+
+/**
+ * Whether the method is built in, or one a catalog extension provides and owns. Any other method
+ * is refused by name.
+ */
+const isModelMethod = (method: string, extension: unknown): boolean =>
+  indexMethods.has(method) ||
+  (extension !== null && accessMethodExtension(method)?.name === extension);
+
+/**
+ * Whether the class of a term is a built-in one, or one a catalog extension owns in its own
+ * namespace (ADR 0026 Decision 6).
+ */
+const isModelClass = (method: string, term: TermRow): boolean =>
+  term.opclassExtension === null
+    ? term.opclassSchema === "pg_catalog" && isOperatorClassOf(method as IndexMethod, term.opclass)
+    : term.opclassSchema === term.opclassExtensionSchema &&
+      extensionOperatorClass(method, term.opclass)?.extension.name === term.opclassExtension;
 
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
@@ -636,10 +1097,10 @@ const indexModel = (row: Row): DatabaseIndex => {
   const refuse = () => unsupported("index", row["schema"], name);
   const definition = text(row["definition"]);
   const header = text(row["header"]);
-  const method = row["method"];
+  const method = text(row["method"]);
   const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
   if (
-    !indexMethods.has(method) ||
+    !isModelMethod(method, row["methodExtension"]) ||
     Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
     row["nullsNotDistinct"] === true ||
     !definition.startsWith(header)
@@ -664,15 +1125,18 @@ const indexModel = (row: Row): DatabaseIndex => {
     }
     const explicit =
       term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
-    // The definition writes the operator class only when it is not the default for the term.
-    // A class outside the built-in pg_catalog ones (from an extension or a user) is refused.
-    const opclass = take(` ${term.opclassSql}`) ? term.opclass : undefined;
-    if (
-      term.opclassSchema !== "pg_catalog" ||
-      !isOperatorClassOf(method as IndexMethod, term.opclass)
-    ) {
+    // The definition writes the operator class only when it is not the default for the term,
+    // qualified when its schema is not on `search_path`. A user class is refused.
+    const written =
+      take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
+    if (!isModelClass(method, term)) {
       refuse();
     }
+    // As in a parsed model, only an extension schema other than `public` is stored.
+    const opclassSchema =
+      term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
+        ? undefined
+        : term.opclassSchema;
     const descending = (term.option & 1) !== 0;
     const nullsFirst = (term.option & 2) !== 0;
     const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
@@ -688,7 +1152,8 @@ const indexModel = (row: Row): DatabaseIndex => {
       ...(descending ? { order: "DESC" } : {}),
       ...(nulls === undefined ? {} : { nulls }),
       ...(explicit === undefined ? {} : { collation: explicit }),
-      ...(opclass === undefined ? {} : { opclass }),
+      ...(written ? { opclass: term.opclass } : {}),
+      ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
     };
   });
   const predicate = row["predicate"];
@@ -701,7 +1166,7 @@ const indexModel = (row: Row): DatabaseIndex => {
   }
   const options = {
     ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
-    ...(method === "btree" ? {} : { "postgresql:method": text(method) }),
+    ...(method === "btree" ? {} : { "postgresql:method": method }),
   };
   return {
     key: name,
@@ -727,7 +1192,7 @@ const relationKinds: Readonly<Record<string, string>> = {
 // ---------------------------------------------------------------------------
 // Functions (ADR 0023 Decision 7).
 
-const functionKinds: Readonly<Record<string, string>> = {
+export const functionKinds: Readonly<Record<string, string>> = {
   a: "aggregate",
   p: "procedure",
   w: "window function",
@@ -797,7 +1262,7 @@ const functionModel = (row: Row): DatabaseFunction => {
   const schema = text(row["schema"]);
   const name = text(row["name"]);
   const label = `${schema}.${name}`;
-  const refuse = (suffix: string) => unsupported("function", `${label} ${suffix}`);
+  const refuse = (suffix: string) => refused("function", suffix, label);
   const kind = functionKinds[text(row["kind"])];
   if (kind !== undefined) {
     unsupported(kind, label);
@@ -833,13 +1298,22 @@ const functionModel = (row: Row): DatabaseFunction => {
     refuse(`with polymorphic type ${polymorphic}`);
   }
   // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
-  const typeValue = (formatted: string, role: "argument" | "result"): SchemaValue => {
-    const type = parseFormatType(formatted, 0);
+  const typeValue = (
+    formatted: string,
+    role: "argument" | "result",
+    found: unknown,
+    enumeration: unknown,
+  ): SchemaValue => {
+    const type = liveType(formatted, 0, found, enumeration);
     if (type === undefined) {
       refuse(`with ${role} type ${formatted}`);
     }
     return type as unknown as SchemaValue;
   };
+  const allExtensionTypes = (row["allExtensionTypes"] ?? []) as readonly unknown[];
+  const allEnumTypes = (row["allEnumTypes"] ?? []) as readonly unknown[];
+  const resultExtensionType = row["resultExtensionType"];
+  const resultEnumType = row["resultEnumType"];
   const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
   const inputs = modes.filter(isInput).length;
   const firstDefault = inputs - Number(row["defaultCount"]);
@@ -851,10 +1325,13 @@ const functionModel = (row: Row): DatabaseFunction => {
     const mode = modes[at];
     const argumentName = names[at] ?? "";
     if (mode === "t") {
-      columns.push({ name: argumentName, type: typeValue(formatted, "result") });
+      columns.push({
+        name: argumentName,
+        type: typeValue(formatted, "result", allExtensionTypes[at], allEnumTypes[at]),
+      });
       return;
     }
-    const type = typeValue(formatted, "argument");
+    const type = typeValue(formatted, "argument", allExtensionTypes[at], allEnumTypes[at]);
     const defaulted = isInput(mode) && input >= firstDefault;
     if (isInput(mode)) {
       input += 1;
@@ -879,7 +1356,7 @@ const functionModel = (row: Row): DatabaseFunction => {
         type:
           specialResults.has(result) && (result !== "record" || outputs > 1)
             ? { name: result }
-            : typeValue(result, "result"),
+            : typeValue(result, "result", resultExtensionType, resultEnumType),
         ...(setOf ? { setOf: true } : {}),
       };
   let configuration: SchemaValue | undefined;
@@ -922,67 +1399,264 @@ const functionModel = (row: Row): DatabaseFunction => {
   };
 };
 
-/** Refuses the first unsupported live object, and returns the models of the functions. */
-const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
-  for (const row of rows.relations) {
-    const kind = text(row["kind"]);
-    if (kind === "S" && row["identitySequence"] === true) {
-      continue;
+// ---------------------------------------------------------------------------
+// Refusing or collecting.
+
+/** A modeled object that can be omitted, with the words that name it. */
+export interface ModelUnit {
+  readonly kind: string;
+  readonly name: string;
+  /** The object in the model. */
+  readonly object: object;
+}
+
+/** The refusals and units of `inspectForExtract`, filled while the model is built. */
+interface Collection {
+  readonly omitted: Set<string>;
+  readonly refusals: Refusal[];
+  readonly units: Map<string, ModelUnit>;
+}
+
+/**
+ * Runs `build` for the unit of `row`, or for no unit. Without a collection, a refusal propagates.
+ * With one, it is recorded, the unit is dropped and later checks of that unit are skipped.
+ */
+const attempt = <A>(
+  collection: Collection | undefined,
+  row: Row | undefined,
+  build: () => A,
+  category: Refusal["category"] = "unsupported",
+): A | undefined => {
+  if (collection === undefined) {
+    return build();
+  }
+  const unit = row === undefined ? undefined : text(row["unit"]);
+  if (unit !== undefined && collection.omitted.has(unit)) {
+    return undefined;
+  }
+  try {
+    return build();
+  } catch (cause) {
+    if (!(cause instanceof RefusalError)) {
+      throw cause;
     }
-    if (!["r", "v", "m", "i", "S"].includes(kind)) {
-      unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
+    collection.refusals.push({
+      category,
+      kind: cause.kind,
+      name: cause.name,
+      ...(cause.suffix === undefined ? {} : { suffix: cause.suffix }),
+      ...(unit === undefined ? {} : { unit }),
+    });
+    if (unit !== undefined) {
+      collection.omitted.add(unit);
     }
-    if (row["persistence"] !== "p") {
-      const noun = kind === "S" ? "sequence" : "table";
-      unsupported(
-        row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
-        row["schema"],
-        row["name"],
-      );
-    }
-    if (row["partition"] === true) {
-      unsupported("partition", row["schema"], row["name"]);
-    }
-    if (row["inherits"] === true) {
-      unsupported("inheritance", row["schema"], row["name"]);
+    return undefined;
+  }
+};
+
+const isOmitted = (collection: Collection | undefined, row: Row): boolean =>
+  collection?.omitted.has(text(row["unit"])) === true;
+
+/** Records the unit of `row` and returns `object`, its model. */
+const unitOf = <A extends object>(
+  collection: Collection | undefined,
+  row: Row,
+  kind: string,
+  object: A,
+  ...names: readonly unknown[]
+): A => {
+  collection?.units.set(text(row["unit"]), { kind, name: names.map(String).join("."), object });
+  return object;
+};
+
+const rowSecurity = (rows: readonly Row[], collection: Collection | undefined): void => {
+  for (const row of rows.filter((row) => row["rowSecurity"] === true)) {
+    const flags = [
+      row["rlsEnabled"] === true ? "enabled" : undefined,
+      row["rlsForced"] === true ? "forced" : undefined,
+    ].filter((flag) => flag !== undefined);
+    if (collection === undefined) {
+      unsupported("row-level security", row["schema"], row["name"]);
+    } else {
+      collection.refusals.push({
+        category: "unmanaged",
+        kind: "row-level security",
+        name: `${text(row["schema"])}.${text(row["name"])}`,
+        suffix: flags.join(", "),
+      });
     }
   }
+};
+
+/** Refuses the unsupported live objects, and returns the models of the functions. */
+const refuseUnsupported = (rows: Rows, collection: Collection | undefined): DatabaseFunction[] => {
+  for (const row of rows.relations) {
+    const kind = text(row["kind"]);
+    // Collecting, the index of a constraint is part of its table, which is checked itself.
+    if (
+      (kind === "S" && row["identitySequence"] === true) ||
+      (collection !== undefined && row["constraintIndex"] === true)
+    ) {
+      continue;
+    }
+    attempt(collection, row, () => {
+      if (!["r", "v", "m", "i", "S"].includes(kind)) {
+        unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
+      }
+      if (row["persistence"] !== "p") {
+        const noun = kind === "S" ? "sequence" : "table";
+        unsupported(
+          row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
+          row["schema"],
+          row["name"],
+        );
+      }
+      if (row["partition"] === true) {
+        unsupported("partition", row["schema"], row["name"]);
+      }
+      if (row["inherits"] === true) {
+        unsupported("inheritance", row["schema"], row["name"]);
+      }
+    });
+  }
+  for (const row of rows.triggers) {
+    attempt(collection, row, () => checkTrigger(row));
+  }
   for (const [kind, list] of [
-    ["trigger", rows.triggers],
     ["rule", rows.rules],
     ["policy", rows.policies],
   ] as const) {
-    const [row] = list;
-    if (row !== undefined) {
-      unsupported(kind, row["schema"], row["table"], row["name"]);
+    for (const row of list) {
+      attempt(
+        collection,
+        undefined,
+        () => unsupported(kind, row["schema"], row["table"], row["name"]),
+        "unmanaged",
+      );
     }
   }
   // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
-  const viewIndex = rows.indexes.find((row) => row["tableKind"] === "m");
-  if (viewIndex !== undefined) {
-    unsupported(
-      "index on materialized view",
-      viewIndex["schema"],
-      viewIndex["table"],
-      viewIndex["name"],
+  for (const row of rows.indexes.filter((row) => row["tableKind"] === "m")) {
+    attempt(collection, row, () =>
+      unsupported("index on materialized view", row["schema"], row["table"], row["name"]),
     );
   }
-  const secured = rows.relations.find((row) => row["rowSecurity"] === true);
-  if (secured !== undefined) {
-    unsupported("row-level security", secured["schema"], secured["name"]);
-  }
+  rowSecurity(rows.relations, collection);
   // Before types, so that a function using a user type is the object named.
-  const functions = rows.functions.map(functionModel);
-  const [type] = rows.types;
-  if (type !== undefined) {
-    const kind = text(type["kind"]);
-    unsupported(
-      kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
-      type["schema"],
-      type["name"],
+  const functions = rows.functions.flatMap((row) => {
+    const model = attempt(collection, row, () => withComment(functionModel)(row));
+    return model === undefined
+      ? []
+      : [unitOf(collection, row, "function", model, row["schema"], row["name"])];
+  });
+  for (const row of rows.enums.filter((row) => row["extension"] !== null)) {
+    attempt(collection, row, () =>
+      refused(
+        "type",
+        `is owned by extension ${text(row["extension"])}`,
+        row["schema"],
+        row["name"],
+      ),
+    );
+  }
+  for (const row of rows.types) {
+    const kind = text(row["kind"]);
+    attempt(collection, row, () =>
+      unsupported(
+        kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
+        row["schema"],
+        row["name"],
+      ),
     );
   }
   return functions;
+};
+
+// ---------------------------------------------------------------------------
+// Triggers (ADR 0027 Decision 5).
+
+const firingStates: Readonly<Record<string, string>> = {
+  A: "always-enabled trigger",
+  D: "disabled trigger",
+  R: "replica trigger",
+};
+
+const checkTrigger = (row: Row): void => {
+  const label = [row["schema"], row["table"], row["name"]] as const;
+  const state = firingStates[text(row["enabled"])];
+  if (state !== undefined) {
+    unsupported(state, ...label);
+  }
+  if (row["hasFrom"] === true) {
+    unsupported("constraint trigger with FROM", ...label);
+  }
+  if (row["onPartition"] === true) {
+    unsupported("trigger on partition", ...label);
+  }
+  if (row["tableKind"] !== "r" && row["tableKind"] !== "v") {
+    unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label);
+  }
+  if (row["functionExtension"] !== null) {
+    refused(
+      "trigger",
+      `calls function ${text(row["functionSchema"])}.${text(row["functionName"])} owned by extension ${text(row["functionExtension"])}`,
+      ...label,
+    );
+  }
+};
+
+/** The bits of `pg_trigger.tgtype`. */
+const triggerType = {
+  before: 2,
+  delete: 8,
+  insert: 4,
+  insteadOf: 64,
+  row: 1,
+  truncate: 32,
+  update: 16,
+} as const;
+
+/** The model of a live trigger in the shape of `canonicalDatabaseSchema`. */
+const triggerModel = (row: Row): DatabaseTrigger => {
+  const schema = text(row["schema"]);
+  const name = text(row["name"]);
+  const type = Number(row["type"]);
+  const has = (bit: number) => (type & bit) !== 0;
+  const columns = strings(row["columns"]);
+  // Every argument ends with a NUL.
+  const args = Buffer.from(text(row["arguments"]), "hex").toString("utf8").split("\0").slice(0, -1);
+  return {
+    definition: {
+      events: (["insert", "delete", "update", "truncate"] as const).filter((event) =>
+        has(triggerType[event]),
+      ),
+      timing: has(triggerType.insteadOf)
+        ? "instead of"
+        : has(triggerType.before)
+          ? "before"
+          : "after",
+      ...(columns.length ? { columns } : {}),
+      ...(has(triggerType.row) ? { level: "row" } : {}),
+      // Presence only: the catalog deparses the condition in its own spelling.
+      ...(row["hasWhen"] === true ? { when: true } : {}),
+      ...(row["oldTable"] === null ? {} : { oldTable: text(row["oldTable"]) }),
+      ...(row["newTable"] === null ? {} : { newTable: text(row["newTable"]) }),
+      function: { name: text(row["functionName"]), schema: text(row["functionSchema"]) },
+      ...(args.length ? { arguments: args } : {}),
+      ...(row["isConstraint"] === true
+        ? {
+            constraint: {
+              ...(row["deferrable"] === true ? { deferrable: true } : {}),
+              ...(row["deferred"] === true ? { initiallyDeferred: true } : {}),
+            },
+          }
+        : {}),
+    },
+    identity: { name, schema },
+    name,
+    scope: "target",
+    target: { name: text(row["table"]), schema },
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -991,11 +1665,15 @@ const refuseUnsupported = (rows: Rows): DatabaseFunction[] => {
 const tableKey = (row: Row, name = "table"): string =>
   JSON.stringify([text(row["schema"]), text(row[name])]);
 
-const groupBy = <A>(rows: readonly Row[], map: (row: Row) => A): Map<string, A[]> => {
+/** The results of `map` by table, without the dropped rows, for which it returns `undefined`. */
+const groupBy = <A>(rows: readonly Row[], map: (row: Row) => A | undefined): Map<string, A[]> => {
   const groups = new Map<string, A[]>();
   for (const row of rows) {
     const key = tableKey(row);
-    groups.set(key, [...(groups.get(key) ?? []), map(row)]);
+    const item = map(row);
+    if (item !== undefined) {
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
   }
   return groups;
 };
@@ -1022,10 +1700,11 @@ const sequenceModel = (row: Row): DatabaseSequence => {
   }
   const dataType = type!;
   if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
-    unsupported(
+    refused(
       "sequence",
+      `owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
       schema,
-      `${name} owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
+      name,
     );
   }
   return {
@@ -1043,36 +1722,91 @@ const sequenceModel = (row: Row): DatabaseSequence => {
   };
 };
 
-const buildModel = (rows: Rows): DatabaseSchema => {
-  const functions = refuseUnsupported(rows).toSorted((left, right) =>
+/** An index named by its schema and name. */
+export interface IndexName {
+  readonly name: string;
+  readonly schema: string;
+}
+
+export interface InspectOptions {
+  /** Invalid indexes that are not refused: the targets of an unfinished step (ADR 0030). */
+  readonly exemptInvalidIndexes?: readonly IndexName[];
+}
+
+/** Refuses the invalid indexes that are not exempt (ADR 0030 Decision 6). */
+const refuseInvalidIndexes = (
+  rows: readonly Row[],
+  exempt: readonly IndexName[],
+  collection: Collection | undefined,
+): void => {
+  for (const row of rows) {
+    if (exempt.some(({ name, schema }) => row["schema"] === schema && row["name"] === name)) {
+      continue;
+    }
+    attempt(collection, row, () => {
+      const name = `${text(row["schema"])}.${text(row["name"])}`;
+      const suffix =
+        "is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
+      throw new RefusalError("index", name, suffix, `index ${name} ${suffix}`);
+    });
+  }
+};
+
+const buildModel = (
+  rows: Rows,
+  options: InspectOptions,
+  collection?: Collection,
+): DatabaseSchema => {
+  refuseInvalidIndexes(rows.invalidIndexes, options.exemptInvalidIndexes ?? [], collection);
+  const functions = refuseUnsupported(rows, collection).toSorted((left, right) =>
     byCodePoint(functionKey(left), functionKey(right)),
   );
-  const sequences = rows.sequences.map(sequenceModel);
+  const sequences = rows.sequences.flatMap((row) => {
+    const model = attempt(collection, row, () => withComment(sequenceModel)(row));
+    return model === undefined
+      ? []
+      : [unitOf(collection, row, "sequence", model, row["schema"], row["name"])];
+  });
+  // Of every sequence: a default reading a dropped one makes its table a dependent.
   const sequenceKeys = new Set(
-    sequences.map((sequence) => sequenceKey(sequence.identity.schema, sequence.name)),
+    rows.sequences.map((row) => sequenceKey(row["schema"], row["name"])),
   );
-  rows.columns.forEach((row) => checkDefault(row, sequenceKeys));
-  const columns = groupBy(rows.columns, columnModel);
-  const constraints = groupBy(rows.constraints, constraintModel);
-  const indexes = groupBy(rows.indexes, indexModel);
+  for (const row of rows.columns) {
+    attempt(collection, row, () => checkDefault(row, sequenceKeys));
+  }
+  const columns = groupBy(rows.columns, (row) =>
+    attempt(collection, row, () => withComment(columnModel)(row)),
+  );
+  const constraints = groupBy(rows.constraints, (row) =>
+    attempt(collection, row, () => withComment(constraintModel)(row)),
+  );
+  const indexes = groupBy(rows.indexes, (row) => {
+    const model = attempt(collection, row, () => withComment(indexModel)(row));
+    return model === undefined
+      ? undefined
+      : unitOf(collection, row, "index", model, row["schema"], row["name"]);
+  });
   // After the model, so that an index using a user operator class is the object named.
-  const [other] = rows.unmodeled;
-  if (other !== undefined) {
-    unsupported(text(other["kind"]), other["schema"], other["name"]);
+  for (const row of rows.unmodeled) {
+    attempt(collection, row, () => unsupported(text(row["kind"]), row["schema"], row["name"]));
+  }
+  for (const row of rows.unrepresentedComments) {
+    attempt(collection, undefined, () => refuseComment(row));
   }
   const byIdentity = (left: Row, right: Row) =>
     byCodePoint(text(left["schema"]), text(right["schema"])) ||
     byCodePoint(text(left["name"]), text(right["name"]));
   const relations = rows.relations.toSorted(byIdentity);
   const tables = relations
-    .filter((row) => row["kind"] === "r")
+    .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
     .map((row): DatabaseTable => {
       const key = tableKey(row, "name");
       const name = text(row["name"]);
       const tableIndexes = (indexes.get(key) ?? []).toSorted((left, right) =>
         byCodePoint(left.name, right.name),
       );
-      return {
+      const table: DatabaseTable = {
+        ...commentOf(row),
         columns: columns.get(key) ?? [],
         constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
           byCodePoint(text(left.properties["name"]), text(right.properties["name"])),
@@ -1082,56 +1816,160 @@ const buildModel = (rows: Rows): DatabaseSchema => {
         name,
         options: {},
       };
+      return unitOf(collection, row, "table", table, row["schema"], name);
     });
+  const viewColumnComments = groupBy(rows.viewColumnComments, (row) => [
+    text(row["name"]),
+    text(row["comment"]),
+  ]);
   const views = relations
-    .filter((row) => row["kind"] === "v" || row["kind"] === "m")
-    .map((row): DatabaseView => ({
-      identity: { name: text(row["name"]), schema: text(row["schema"]) },
-      name: text(row["name"]),
-      ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
-      query: null,
-    }));
+    .filter((row) => (row["kind"] === "v" || row["kind"] === "m") && !isOmitted(collection, row))
+    .map((row): DatabaseView => {
+      const columnComments = viewColumnComments.get(tableKey(row, "name"));
+      const view: DatabaseView = {
+        ...commentOf(row),
+        ...(columnComments === undefined
+          ? {}
+          : { columnComments: Object.fromEntries(columnComments) }),
+        identity: { name: text(row["name"]), schema: text(row["schema"]) },
+        name: text(row["name"]),
+        ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
+        query: null,
+      };
+      const kind = row["kind"] === "m" ? "materialized view" : "view";
+      return unitOf(collection, row, kind, view, row["schema"], row["name"]);
+    });
   const namespaces = rows.namespaces
-    .map((row) => text(row["name"]))
-    .toSorted(byCodePoint)
-    .map(namespaceModel);
+    .toSorted((left, right) => byCodePoint(text(left["name"]), text(right["name"])))
+    .map(withComment((row) => namespaceModel(text(row["name"]))));
   sequences.sort(
     (left, right) =>
       byCodePoint(left.identity.schema!, right.identity.schema!) ||
       byCodePoint(left.name, right.name),
   );
+  const triggers = rows.triggers
+    .filter((row) => !isOmitted(collection, row))
+    .map((row) => {
+      const model = withComment(triggerModel)(row);
+      return unitOf(collection, row, "trigger", model, row["schema"], row["table"], row["name"]);
+    })
+    .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
+  const extensions = rows.extensions
+    .map((row) => ({
+      ...commentOf(row),
+      name: text(row["name"]),
+      schema: text(row["schema"]),
+      version: text(row["version"]),
+    }))
+    .toSorted((left, right) => byCodePoint(left.name, right.name));
+  const enums = rows.enums
+    .filter((row) => !isOmitted(collection, row))
+    .toSorted((left, right) => byCodePoint(tableKey(left, "name"), tableKey(right, "name")))
+    .map((row) => {
+      const model: DatabaseEnum = {
+        ...commentOf(row),
+        identity: { name: text(row["name"]), schema: text(row["schema"]) },
+        name: text(row["name"]),
+        values: strings(row["labels"]),
+      };
+      return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
+    });
   return {
+    ...(extensions.length ? { extensions } : {}),
+    ...(enums.length ? { enums } : {}),
     ...(functions.length ? { functions } : {}),
     namespaces,
     ...(sequences.length ? { sequences } : {}),
     tables,
     ...(views.length ? { views } : {}),
+    ...(triggers.length ? { triggers } : {}),
   };
 };
 
 /**
  * The canonical model of the managed namespaces `scope` of the database `session` is connected
  * to, in the shape of `canonicalDatabaseSchema` (ADR 0004 Decision 8): those of the namespaces
- * that exist, `sql` and `plpgsql` functions, sequences, ordinary tables with their columns,
- * physical constraints and indexes, and views, without the history table, the session's temporary
- * schema and the objects extensions own. Other objects of those namespaces fail with
- * "Unsupported live schema object <kind> <schema.name>"; ownership, grants and comments are
- * ignored.
+ * that exist, their extensions with their versions, enum types, `sql` and `plpgsql` functions,
+ * sequences, ordinary tables with their columns, physical constraints and indexes, views and
+ * triggers, without the history table, the session's temporary schema and the objects extensions
+ * own (an extension-owned enum is refused), with the comments of those objects (ADR 0029 Decision 4;
+ * default comments read as none, and a comment the model cannot hold is refused). Columns and functions may use enums of any namespace,
+ * and with indexes the types, access methods and operator classes of catalog extensions,
+ * installed in any namespace. Other objects of the managed namespaces fail with
+ * "Unsupported live schema object <kind> <schema.name>"; ownership and grants are ignored. An
+ * invalid index is refused by name unless `options` exempts it.
  */
 export const inspectDatabase = (
   session: PostgresSession,
   scope: readonly string[],
+  options: InspectOptions = {},
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
+  Effect.flatMap(readRows(session, scope), (rows) => building(() => buildModel(rows, options)));
+
+const building = <A>(build: () => A): Effect.Effect<A, PostgresExecutionError> =>
+  Effect.try({
+    catch: (cause) =>
+      new PostgresExecutionError({
+        message:
+          cause instanceof RefusalError
+            ? cause.message
+            : `Cannot read the database catalog: ${describeCause(cause)}`,
+      }),
+    try: build,
+  });
+
+/**
+ * Every refusal `inspectDatabase` would throw for `scope`, none of the invalid indexes exempted
+ * (ADR 0032 Decision 3).
+ */
+export const inspectRefusals = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<readonly Refusal[], PostgresExecutionError> =>
   Effect.flatMap(readRows(session, scope), (rows) =>
-    Effect.try({
-      catch: (cause) =>
-        cause instanceof Unsupported
-          ? new PostgresExecutionError({
-              message: `Unsupported live schema object ${cause.kind} ${cause.name}`,
-            })
-          : new PostgresExecutionError({
-              message: `Cannot read the database catalog: ${describeCause(cause)}`,
-            }),
-      try: () => buildModel(rows),
+    building(() => {
+      const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+      buildModel(rows, {}, collection);
+      return collection.refusals;
     }),
   );
+
+export interface ExtractInspection {
+  /** The canonical model without the refused units; their dependents are still in it. */
+  readonly model: DatabaseSchema;
+  readonly refusals: readonly Refusal[];
+  /** The units of `model` that can be omitted, by address. */
+  readonly units: ReadonlyMap<string, ModelUnit>;
+}
+
+/**
+ * `inspectDatabase` for `extract` (ADR 0031 Decisions 3 and 4): the same queries and checks, which
+ * record each refusal and drop its unit instead of failing, then the attributes the model lacks.
+ * `omitDependents` completes the result.
+ */
+export const inspectForExtract = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<ExtractInspection, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const rows = yield* readRows(session, scope);
+    const attributes = yield* catalogQuery(session, "attributes", attributeQuery(scope));
+    const notNulls = yield* catalogQuery(session, "notNullConstraints", notNullQuery(scope));
+    return yield* building(() => {
+      const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+      const model = buildModel(rows, {}, collection);
+      for (const row of attributes) {
+        const names = [row["schema"], row["name"], row["column"]].filter((name) => name !== null);
+        attempt(collection, undefined, () => unsupported(text(row["kind"]), ...names));
+      }
+      for (const row of notNulls) {
+        const name = text(row["name"]);
+        if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
+          attempt(collection, undefined, () =>
+            refused("not-null constraint name", name, row["schema"], row["table"], row["column"]),
+          );
+        }
+      }
+      return { model, refusals: collection.refusals, units: collection.units };
+    });
+  });

@@ -4,7 +4,7 @@
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Effect } from "effect";
@@ -29,6 +29,7 @@ import {
   canonicalDatabaseSchema,
   dialect,
   encodeMigration,
+  extensionCatalog,
   fromDatabaseSchema,
   lowerMigration,
 } from "@uncutsql/postgresql";
@@ -42,10 +43,12 @@ import {
   setUpTransaction,
   verifyServerVersion,
 } from "../src/connection.ts";
+import { describeDifferences } from "../src/differences.ts";
 import { PostgresExecutionError } from "../src/error.ts";
 import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
+import { parseScript } from "../src/script.ts";
 
 const server = nativeServer();
 
@@ -182,6 +185,10 @@ native("an empty database has the canonical model of an empty schema", async () 
 // Unsupported live objects.
 
 const table = "CREATE TABLE t (a integer);";
+const triggerFunction =
+  "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';";
+const triggered = `${table} ${triggerFunction}
+  CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();`;
 const unsupportedCases: readonly (readonly [string, string])[] = [
   [
     "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
@@ -212,10 +219,18 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
   ["CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)", "inheritance public.c"],
+  [`${triggered} ALTER TABLE t DISABLE TRIGGER x`, "disabled trigger public.t.x"],
+  [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
+  [`${triggered} ALTER TABLE t ENABLE ALWAYS TRIGGER x`, "always-enabled trigger public.t.x"],
   [
-    `${table} CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW
-      EXECUTE FUNCTION suppress_redundant_updates_trigger()`,
-    "trigger public.t.tr",
+    `${table} CREATE TABLE r (a integer); ${triggerFunction}
+      CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f()`,
+    "constraint trigger with FROM public.t.x",
+  ],
+  [
+    // A function of any extension; `plpgsql` is on every server.
+    `${triggered} ALTER EXTENSION plpgsql ADD FUNCTION f()`,
+    "trigger public.t.x calls function public.f owned by extension plpgsql",
   ],
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
@@ -267,10 +282,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "function public.f with result type t",
   ],
   [
-    "CREATE TYPE mood AS ENUM ('ok'); CREATE FUNCTION f(a mood) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-    "function public.f with argument type mood",
-  ],
-  [
     "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
     "function public.f with result type inet",
   ],
@@ -290,7 +301,19 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
     "function public.f with an argument default reading a sequence",
   ],
-  ["CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok')", "type app.mood"],
+  [
+    // Any extension; no catalog extension provides an enum, and `plpgsql` is on every server.
+    "CREATE TYPE mood AS ENUM ('ok'); ALTER EXTENSION plpgsql ADD TYPE mood",
+    "type public.mood is owned by extension plpgsql",
+  ],
+  // A range type is named through its constructor functions, which are read first.
+  ["CREATE TYPE span AS RANGE (subtype = integer)", "function public.span in language internal"],
+  ["CREATE TYPE shell", "type public.shell"],
+  ["CREATE TYPE mood AS ENUM ('ok'); CREATE DOMAIN good AS mood", "domain public.good"],
+  [
+    "CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok'); CREATE DOMAIN app.good AS app.mood",
+    "domain app.good",
+  ],
   ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
   ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
@@ -364,14 +387,169 @@ for (const [text, object] of unsupportedCases) {
   });
 }
 
-native("introspection ignores grants and comments", async () => {
+native("introspection ignores grants", async () => {
   const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
   const { model } = await live(`${text};
-    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC;
-    COMMENT ON SCHEMA app IS 'app'; COMMENT ON TABLE app.t IS 'note';
-    COMMENT ON COLUMN app.t.a IS 'key'; COMMENT ON CONSTRAINT t_pkey ON app.t IS 'pk'`);
+    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`);
   assert.deepEqual(model, declared(text));
 });
+
+// ---------------------------------------------------------------------------
+// Comments (ADR 0029 Decision 4).
+
+/** `model` without extension versions, which declared models do not pin. */
+const unversioned = (model: DatabaseSchema): DatabaseSchema =>
+  model.extensions === undefined
+    ? model
+    : { ...model, extensions: model.extensions.map(({ version: _, ...rest }) => rest) };
+
+/** A comment on every target kind (ADR 0029 Decision 1). */
+const commented = `
+CREATE SCHEMA app;
+CREATE EXTENSION citext;
+CREATE TYPE app.mood AS ENUM ('ok');
+CREATE SEQUENCE app.counter;
+CREATE FUNCTION app.f(x integer, y public.citext) RETURNS integer LANGUAGE sql AS 'select 1';
+CREATE FUNCTION app.f(x integer) RETURNS integer LANGUAGE sql AS 'select 1';
+CREATE FUNCTION app.touch() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+CREATE TABLE app.t (
+  id serial,
+  a integer CHECK (a > 0),
+  b integer,
+  PRIMARY KEY (id),
+  UNIQUE (a),
+  FOREIGN KEY (b) REFERENCES app.t (id)
+);
+CREATE INDEX t_b ON app.t (b);
+CREATE VIEW app.v AS SELECT t.a, t.b AS other FROM app.t;
+CREATE MATERIALIZED VIEW app.m AS SELECT t.a FROM app.t;
+CREATE TRIGGER touched BEFORE UPDATE ON app.t FOR EACH ROW EXECUTE FUNCTION app.touch();
+COMMENT ON SCHEMA public IS 'the public schema';
+COMMENT ON SCHEMA app IS 'schema';
+COMMENT ON EXTENSION citext IS 'extension';
+COMMENT ON TYPE app.mood IS 'type';
+COMMENT ON SEQUENCE app.counter IS 'sequence';
+COMMENT ON SEQUENCE app.t_id_seq IS 'serial';
+COMMENT ON FUNCTION app.f(integer, public.citext) IS 'function';
+COMMENT ON TABLE app.t IS 'table';
+COMMENT ON COLUMN app.t.a IS 'column';
+COMMENT ON CONSTRAINT t_pkey ON app.t IS 'primary key';
+COMMENT ON CONSTRAINT t_a_check ON app.t IS 'check';
+COMMENT ON CONSTRAINT t_a_key ON app.t IS 'unique';
+COMMENT ON CONSTRAINT t_b_fkey ON app.t IS 'foreign key';
+COMMENT ON INDEX app.t_b IS 'index';
+COMMENT ON VIEW app.v IS 'view';
+COMMENT ON COLUMN app.v.other IS 'view column';
+COMMENT ON MATERIALIZED VIEW app.m IS 'materialized view';
+COMMENT ON COLUMN app.m.a IS 'materialized column';
+COMMENT ON TRIGGER touched ON app.t IS 'trigger';
+`;
+
+/** Quoted names, and texts with quotes, backslashes, dollars and line breaks. */
+const quotedComments = `
+CREATE SCHEMA "My App";
+CREATE TABLE "My App"."order" ("Group" integer CONSTRAINT "A Check" CHECK ("Group" > 0), b text);
+CREATE INDEX "An Index" ON "My App"."order" ("Group");
+COMMENT ON SCHEMA "My App" IS 'it''s a "schema"';
+COMMENT ON TABLE "My App"."order" IS 'first
+  second */ -- end
+';
+COMMENT ON COLUMN "My App"."order"."Group" IS E'windows\\r\\nline\\ttab \\\\n';
+COMMENT ON COLUMN "My App"."order".b IS ' ';
+COMMENT ON CONSTRAINT "A Check" ON "My App"."order" IS $note$$$ nested $$$note$;
+COMMENT ON INDEX "My App"."An Index" IS 'é 漢 🎉';
+`;
+
+/** The comments PostgreSQL already gives: the model holds none. */
+const defaultComments = `
+CREATE EXTENSION citext;
+COMMENT ON SCHEMA public IS 'standard public schema';
+COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';
+`;
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: the live model of ${name} equals the declared model`, async () => {
+    const { fingerprint, model } = await live(text);
+    assert.deepEqual(unversioned(model), declared(text));
+    assert.deepEqual(JSON.parse(JSON.stringify(fingerprint)), fingerprint);
+    if (name === "defaultComments") {
+      assert.deepEqual(fingerprint.comments, []);
+    }
+  });
+}
+
+native("comments: the fingerprint has one row per comment, by names", async () => {
+  const { fingerprint } = await live(`CREATE SCHEMA app;
+    CREATE FUNCTION app.f(x integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    CREATE TABLE app.t (a integer CONSTRAINT k CHECK (a > 0));
+    COMMENT ON FUNCTION app.f(integer) IS 'function';
+    COMMENT ON COLUMN app.t.a IS 'column';
+    COMMENT ON CONSTRAINT k ON app.t IS 'constraint'`);
+  assert.deepEqual(fingerprint.comments, [
+    { comment: "column", kind: "column", name: "t", schema: "app", sub: "a" },
+    { comment: "constraint", kind: "constraint", name: "t", schema: "app", sub: "k" },
+    { comment: "function", kind: "function", name: "f", schema: "app", sub: "x integer" },
+  ]);
+});
+
+native("comments: missing default comments read as none", async () => {
+  const text = "CREATE EXTENSION citext";
+  const { fingerprint, model } = await live(`${text};
+    COMMENT ON EXTENSION citext IS NULL; COMMENT ON SCHEMA public IS NULL`);
+  assert.deepEqual(unversioned(model), declared(text));
+  assert.deepEqual(fingerprint.comments, []);
+});
+
+native("comments: those of extension-owned and unmanaged objects are not read", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE EXTENSION citext;
+      COMMENT ON TYPE public.citext IS 'member type';
+      COMMENT ON FUNCTION public.citext_cmp(public.citext, public.citext) IS 'member function';
+      CREATE TABLE owned (a integer);
+      ALTER EXTENSION citext ADD TABLE owned;
+      COMMENT ON TABLE owned IS 'member table';
+      COMMENT ON COLUMN owned.a IS 'member column';
+      CREATE SCHEMA auth;
+      CREATE TABLE auth.users (id integer PRIMARY KEY);
+      COMMENT ON SCHEMA auth IS 'external schema';
+      COMMENT ON TABLE auth.users IS 'external table';
+      COMMENT ON COLUMN auth.users.id IS 'external column';
+      COMMENT ON INDEX auth.users_pkey IS 'external index'`);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(unversioned(model), declared("CREATE EXTENSION citext"));
+    assert.deepEqual(fingerprint.comments, []);
+  });
+});
+
+const unrepresentableComments: readonly (readonly [string, string])[] = [
+  [
+    "CREATE TABLE t (a integer NOT NULL); COMMENT ON CONSTRAINT t_a_not_null ON t IS 'x'",
+    "comment on constraint public.t.t_a_not_null cannot be represented: it is a NOT NULL constraint; remove the comment",
+  ],
+  [
+    "CREATE TABLE t (a integer PRIMARY KEY); COMMENT ON INDEX t_pkey IS 'x'",
+    "comment on index public.t_pkey cannot be represented: it is the index of constraint t_pkey; remove the comment, or comment on the constraint",
+  ],
+  [
+    "CREATE TABLE t (a integer UNIQUE); COMMENT ON INDEX t_a_key IS 'x'",
+    "comment on index public.t_a_key cannot be represented: it is the index of constraint t_a_key; remove the comment, or comment on the constraint",
+  ],
+  [
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); COMMENT ON SEQUENCE t_a_seq IS 'x'",
+    "comment on sequence public.t_a_seq cannot be represented: it is the sequence of an identity column; remove it",
+  ],
+  [
+    `${triggerFunction} ${table} CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t
+      FOR EACH ROW EXECUTE FUNCTION f(); COMMENT ON CONSTRAINT x ON t IS 'x'`,
+    "comment on constraint public.t.x cannot be represented: it belongs to a constraint trigger; remove the comment, or comment on the trigger",
+  ],
+];
+
+for (const [text, message] of unrepresentableComments) {
+  native(`introspection refuses a ${message.split(":")[0]}`, async () => {
+    assert.equal(await failure(text), message);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Exclusions: the history table, its constraints and index, and the session's temporary schema.
@@ -728,7 +906,7 @@ const extensions = [
 ] as const;
 
 /** A native check that is skipped when the server lacks one of the `required` extensions. */
-const withExtensions = (
+const withAvailableExtensions = (
   name: string,
   required: readonly string[],
   body: (client: pg.Client) => Promise<void>,
@@ -742,23 +920,51 @@ const withExtensions = (
         context.skip(`not available on this server: ${missing.join(", ")}`);
         return;
       }
-      for (const extension of required) {
-        await client.query(`CREATE EXTENSION "${extension}"`);
-      }
       await body(client);
     });
   });
 };
 
-withExtensions("extensions in public introspect as an empty public", extensions, async (client) => {
-  const { fingerprint, model } = await read(client, ["public"]);
-  assert.deepEqual(model, declared(""));
-  assert.deepEqual(fingerprint, emptyFingerprint);
-  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
-  const target = await urlOf(client);
-  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
-  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
-});
+/** The same check, on a database with the `required` extensions installed in `public`. */
+const withExtensions = (
+  name: string,
+  required: readonly string[],
+  body: (client: pg.Client) => Promise<void>,
+): void => {
+  withAvailableExtensions(name, required, async (client) => {
+    for (const extension of required) {
+      await client.query(`CREATE EXTENSION "${extension}"`);
+    }
+    await body(client);
+  });
+};
+
+/** The installed version of each extension, by name. */
+const installedVersions = async (client: pg.Client): Promise<ReadonlyMap<string, string>> => {
+  const { rows } = await client.query("SELECT extname, extversion FROM pg_extension");
+  return new Map(rows.map((row) => [row.extname as string, row.extversion as string]));
+};
+
+withExtensions(
+  "extensions in public are introspected, their objects are not",
+  extensions,
+  async (client) => {
+    const versions = await installedVersions(client);
+    const { fingerprint, model } = await read(client, ["public"]);
+    assert.deepEqual(model, {
+      ...declared(""),
+      extensions: [...extensions]
+        .toSorted()
+        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    });
+    assert.deepEqual(fingerprint, {
+      ...emptyFingerprint,
+      extensions: [...extensions]
+        .toSorted()
+        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    });
+  },
+);
 
 withExtensions(
   "relations and composite types added to an extension go with their attached rows",
@@ -775,21 +981,216 @@ withExtensions(
       ALTER EXTENSION citext ADD TABLE owned;
       ALTER EXTENSION citext ADD TYPE pair`);
     const { fingerprint, model } = await read(client, ["public"]);
-    assert.deepEqual(model, declared(""));
-    assert.deepEqual(fingerprint, emptyFingerprint);
+    assert.deepEqual(model.tables, []);
+    assert.deepEqual(model.sequences, undefined);
+    assert.deepEqual(
+      model.extensions?.map((extension) => extension.name),
+      ["citext"],
+    );
+    assert.deepEqual(fingerprint, {
+      ...emptyFingerprint,
+      extensions: [
+        {
+          name: "citext",
+          schema: "public",
+          version: (await installedVersions(client)).get("citext")!,
+        },
+      ],
+    });
   },
 );
 
-for (const [extension, text, object] of [
-  ["citext", "CREATE TABLE t (a citext)", "column type citext public.t.a"],
+// ---------------------------------------------------------------------------
+// Extension types, access methods and operator classes (ADR 0026 Decision 6).
+
+/** A model without the live versions of its extensions, which the test schemas do not pin. */
+const unpinned = (model: DatabaseSchema): DatabaseSchema => ({
+  ...model,
+  ...(model.extensions === undefined
+    ? {}
+    : { extensions: model.extensions.map(({ name, schema }) => ({ name, schema: schema! })) }),
+});
+
+/** The model of the statements `fromDatabaseSchema` writes for `model`, as formatted text. */
+const rewritten = (model: DatabaseSchema) =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const text = yield* dialect.format(yield* fromDatabaseSchema(model));
+      return yield* canonicalDatabaseSchema(
+        yield* dialect.toDatabaseSchema(yield* dialect.parse(text)),
+      );
+    }),
+  );
+
+/**
+ * Invariant 7 for a schema with defaults or indexes, whose expressions a live model does not
+ * hold: the declared model with the live extensions, versions included, written and read back.
+ */
+const rewrittenWithLiveExtensions = (text: string, model: DatabaseSchema) => {
+  const source = modelOf(text);
+  return rewritten({
+    ...source,
+    ...(model.extensions === undefined ? {} : { extensions: model.extensions }),
+  });
+};
+
+const publicExtensions = ["btree_gist", "citext", "hstore", "pg_trgm", "uuid-ossp"] as const;
+
+const typedSchema = `CREATE TABLE users (
+    id integer PRIMARY KEY,
+    login citext NOT NULL,
+    aliases citext[],
+    attributes hstore,
+    history hstore[]
+  );
+  CREATE FUNCTION login_of(value citext, others citext[]) RETURNS citext
+    LANGUAGE sql IMMUTABLE AS 'SELECT value';
+  CREATE FUNCTION pairs(OUT key citext, OUT value hstore) RETURNS record
+    LANGUAGE sql AS 'SELECT NULL::citext, NULL::hstore';
+  CREATE FUNCTION listing() RETURNS TABLE (login citext) LANGUAGE sql AS 'SELECT NULL::citext'`;
+
+const indexedSchema = `CREATE TABLE posts (
+    id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    title text NOT NULL,
+    login citext,
+    rank integer
+  );
+  CREATE INDEX posts_login ON posts (login);
+  CREATE INDEX posts_rank ON posts USING gist (rank gist_int4_ops);
+  CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops);
+  CREATE INDEX posts_title_gist ON posts USING gist (title public.gist_trgm_ops)`;
+
+const publicDeclarations = publicExtensions.map((name) => `CREATE EXTENSION "${name}";`).join("");
+
+withExtensions(
+  "citext and hstore columns and signatures are introspected and written back",
+  publicExtensions,
+  async (client) => {
+    await client.query(typedSchema);
+    const versions = await installedVersions(client);
+    const { model } = await read(client, ["public"]);
+    assert.deepEqual(
+      model.extensions,
+      publicExtensions.map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+    );
+    assert.deepEqual(unpinned(model), declared(`${publicDeclarations}${typedSchema}`));
+    assert.deepEqual(rewritten(model), model);
+  },
+);
+
+withExtensions(
+  "uuid_generate_v4 defaults, pg_trgm indexes and the btree_gist default class are introspected",
+  publicExtensions,
+  async (client) => {
+    await client.query(indexedSchema);
+    const { model } = await read(client, ["public"]);
+    const text = `${publicDeclarations}${indexedSchema}`;
+    assert.deepEqual(unpinned(model), declared(text));
+    const classes = Object.fromEntries(
+      (model.tables[0]!.indexes ?? []).map((index) => [
+        index.name,
+        (index.terms as readonly Record<string, unknown>[]).map((term) => term["opclass"]),
+      ]),
+    );
+    assert.deepEqual(classes, {
+      posts_login: [undefined],
+      posts_rank: [undefined],
+      posts_title: ["gin_trgm_ops"],
+      posts_title_gist: ["gist_trgm_ops"],
+    });
+    assert.deepEqual(rewrittenWithLiveExtensions(text, model), model);
+  },
+);
+
+native("an external extension in an unmanaged schema types managed objects", async () => {
+  const setup = `CREATE SCHEMA extensions;
+    CREATE EXTENSION citext SCHEMA extensions;
+    CREATE EXTENSION pg_trgm SCHEMA extensions`;
+  const managed = `CREATE TABLE users (
+      id integer PRIMARY KEY,
+      login extensions.citext NOT NULL,
+      aliases extensions.citext[]
+    );
+    CREATE FUNCTION login_of(value extensions.citext) RETURNS extensions.citext
+      LANGUAGE sql IMMUTABLE AS 'SELECT value'`;
+  const index = "CREATE INDEX users_login ON users USING gin (login extensions.gin_trgm_ops)";
+  const externals = {
+    extensions: [
+      { name: "citext", schema: "extensions" },
+      { name: "pg_trgm", schema: "extensions" },
+    ],
+  };
+  const declarations = `DECLARE EXTERNAL EXTENSION citext SCHEMA extensions;
+    DECLARE EXTERNAL EXTENSION pg_trgm SCHEMA extensions;`;
+  await server.withDatabase(async (client) => {
+    await client.query(`${setup}; ${managed}`);
+    const typed = (await read(client, ["public"])).model;
+    assert.equal(typed.extensions, undefined);
+    assert.deepEqual(typed, declared(`${declarations}${managed}`));
+    assert.deepEqual(rewritten({ ...typed, externals }), typed);
+    // Live spelling under the migrations' search_path.
+    await client.query("SET search_path = public");
+    const { rows } = await client.query(`SELECT format_type(atttypid, atttypmod) AS type
+      FROM pg_attribute WHERE attrelid = 'users'::regclass AND attnum > 1 ORDER BY attnum`);
+    assert.deepEqual(
+      rows.map((row) => row.type),
+      ["extensions.citext", "extensions.citext[]"],
+    );
+    await client.query(index);
+    const text = `${declarations}${managed}; ${index}`;
+    const { model } = await read(client, ["public"]);
+    assert.deepEqual(model, declared(text));
+    assert.deepEqual(rewritten(modelOf(text)), model);
+    // Neither names nor classes depend on the search_path of the session.
+    await client.query("SET search_path = public, extensions");
+    assert.deepEqual(await Effect.runPromise(inspectDatabase(client, ["public"])), model);
+  });
+  // The generated migration of the same schema applies and verifies.
+  await server.withDatabase(async (client) => {
+    await client.query(setup);
+    const { files, models } = migrationFiles([`${declarations}${managed}; ${index}`]);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+test("vector(n) columns and hnsw indexes are introspected", { skip: server.skip }, async (t) => {
+  await server.withDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      "SELECT FROM pg_available_extensions WHERE name = 'vector'",
+    );
+    if (!rowCount) {
+      t.skip("extension vector is not available on this server");
+      return;
+    }
+    const text = `CREATE TABLE items (id integer PRIMARY KEY, embedding vector(3), history vector(3)[]);
+      CREATE INDEX items_embedding ON items USING hnsw (embedding vector_cosine_ops)`;
+    await client.query(`CREATE EXTENSION vector; ${text}`);
+    const { rows } = await client.query(`SELECT format_type(atttypid, atttypmod) AS type
+      FROM pg_attribute WHERE attrelid = 'items'::regclass AND attnum > 1 ORDER BY attnum`);
+    assert.deepEqual(
+      rows.map((row) => row.type),
+      ["vector(3)", "vector(3)[]"],
+    );
+    const { model } = await read(client, ["public"]);
+    const source = `CREATE EXTENSION vector; ${text}`;
+    assert.deepEqual(unpinned(model), declared(source));
+    assert.deepEqual(rewrittenWithLiveExtensions(source, model), model);
+  });
+});
+
+for (const [name, text, object] of [
+  ["a type", "CREATE TABLE t (a ltree)", "column type ltree public.t.a"],
   [
-    "pg_trgm",
-    "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
+    "an operator class",
+    "CREATE TABLE t (a integer[]); CREATE INDEX i ON t USING gist (a gist__int_ops)",
     "index public.i",
   ],
 ] as const) {
+  const extension = name === "a type" ? "ltree" : "intarray";
   withExtensions(
-    `a managed object using extension ${extension} is refused`,
+    `${name} of an extension outside the catalog is refused`,
     [extension],
     async (client) => {
       await client.query(text);
@@ -978,6 +1379,10 @@ const applyFailure = (
 
 const checkpointOf = (target: string) => Effect.runPromise(executor.checkpoint(target));
 
+/** The fingerprint drift of apply against the history tip, with its object lines. */
+const catalogDrift = (...lines: readonly string[]) =>
+  `Database catalog differs from the last applied migration:${lines.map((line) => `\n  ${line}`).join("")}`;
+
 const historyRows = async (client: pg.Client) =>
   (
     await client.query(
@@ -1007,11 +1412,14 @@ test("apply refuses reserved desired names and invalid files before connecting",
   assert.equal(invalid.message, "Invalid migration IDs, SQL or checksums");
 });
 
-test("the executor has apply, checkpoint, rollback and the dialect only", () => {
+test("the executor has adopt, apply, checkpoint, compact, extract, rollback and the dialect only", () => {
   assert.deepEqual(Object.keys(executor).toSorted(), [
+    "adopt",
     "apply",
     "checkpoint",
+    "compact",
     "dialect",
+    "extract",
     "rollback",
   ]);
   assert.equal(executor.dialect, "postgresql");
@@ -1113,7 +1521,12 @@ native("a failing statement rolls back its migration; earlier ones stay committe
     assert.deepEqual(error.appliedIds, [2]);
     assert.equal(await tableExists(client, "u"), true);
     assert.equal(await tableExists(client, "w"), false);
-    assert.deepEqual(await checkpointOf(target), { id: 2, sha256: files[1]!.sha256 });
+    // ADR 0030 Decision 8, test 1: migrations without steps never create the progress table.
+    assert.equal(await tableExists(client, '"__uncutsql_progress"'), false);
+    assert.deepEqual(await checkpointOf(target), {
+      id: 2,
+      sha256: files[1]!.sha256,
+    });
   });
 });
 
@@ -1155,14 +1568,12 @@ native(
       await client.query("ALTER TABLE t DROP COLUMN extra");
       await client.query("ALTER TABLE t ALTER COLUMN a SET DEFAULT 2");
       const expression = await applyFailure(target, files, models[2]!);
-      assert.equal(
-        expression.message,
-        "Database catalog differs from the last applied migration: columns",
-      );
+      const drift = catalogDrift("changed column public.t.a: default 2 instead of 1");
+      assert.equal(expression.message, drift);
       await client.query(`UPDATE public."__uncutsql_migrations" SET server_version_num = 170004`);
-      assert.match(
+      assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
-        /: columns\. The server changed from server_version_num 170004 to 180007: a server upgrade/,
+        `${drift}\nThe server changed from server_version_num 170004 to 180007: a server upgrade can change deparsed catalog text without a schema change`,
       );
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
     });
@@ -1187,7 +1598,7 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
       SET catalog_json = (catalog_json::jsonb - 'functions')::text`);
     assert.equal(
       (await applyFailure(target, files, models[2]!)).message,
-      "Database catalog differs from the last applied migration: functions",
+      catalogDrift("unexpected function public.f()"),
     );
   });
   await server.withDatabase(async (client) => {
@@ -1199,6 +1610,589 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
   });
 });
 
+// ---------------------------------------------------------------------------
+// Triggers (ADR 0027 Decision 5).
+
+const triggerFixtures = new URL("../../postgresql/tests/fixtures/schema/", import.meta.url);
+const triggerFiles = globSync("valid-triggers/*.sql", { cwd: triggerFixtures })
+  .filter((file) => !file.endsWith(".setup.sql"))
+  .toSorted();
+
+test("the trigger fixtures are found", () => {
+  assert.ok(triggerFiles.length >= 2, String(triggerFiles.length));
+});
+
+for (const file of triggerFiles) {
+  native(`${file}: generated, applied and introspected triggers equal the model`, async () => {
+    const text = readFileSync(new URL(file, triggerFixtures), "utf8");
+    // The objects another tool owns, such as an external trigger function.
+    const setup = new URL(file.replace(/\.sql$/, ".setup.sql"), triggerFixtures);
+    const { files, models } = migrationFiles([text]);
+    const expected = declared(text);
+    const scope = expected.namespaces!.map((namespace) => namespace.name);
+    await server.withDatabase(async (client) => {
+      if (existsSync(setup)) {
+        await client.query(readFileSync(setup, "utf8"));
+      }
+      const unmanagedScope = (await userNamespaces(client)).filter((name) => !scope.includes(name));
+      const before = await read(client, unmanagedScope);
+      const target = await urlOf(client);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [1],
+        lastAppliedId: 1,
+      });
+      assert.deepEqual((await read(client, scope)).model, expected);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [],
+        lastAppliedId: 1,
+      });
+      assert.deepEqual(await read(client, unmanagedScope), before);
+      await Effect.runPromise(
+        rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+      );
+      assert.deepEqual(await read(client, unmanagedScope), before);
+    });
+  });
+}
+
+const triggeredSchema = `CREATE TABLE t (a integer); ${triggerFunction}
+  CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW WHEN (old.a > 0) EXECUTE FUNCTION f('one');`;
+const replaced = (name: string, when: string, argument: string) =>
+  `CREATE OR REPLACE TRIGGER ${name} BEFORE UPDATE ON t FOR EACH ROW WHEN (${when})
+    EXECUTE FUNCTION f('${argument}')`;
+
+native("triggers: added, changed, disabled and dropped triggers are drift", async () => {
+  const { files, models } = migrationFiles([triggeredSchema]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    const structural = "Database schema differs (applied): 1";
+    const changed = catalogDrift("changed trigger public.t.x: definition");
+    const failures = async () => [
+      (await applyFailure(target, files, models[1]!)).message,
+      await fingerprintFailure(target, files, models[1]!),
+    ];
+    const restore = replaced("x", "old.a > 0", "one");
+
+    await client.query(replaced("y", "old.a > 0", "one"));
+    assert.deepEqual(await failures(), [structural, catalogDrift("unexpected trigger public.t.y")]);
+    await client.query("DROP TRIGGER y ON t");
+
+    // The canonical model holds the condition as presence only.
+    await client.query(replaced("x", "old.a > 1", "one"));
+    assert.deepEqual(await failures(), [changed, changed]);
+
+    await client.query(replaced("x", "old.a > 0", "two"));
+    assert.deepEqual(await failures(), [structural, changed]);
+    await client.query(restore);
+
+    await client.query("ALTER TABLE t DISABLE TRIGGER x");
+    const disabled = "Unsupported live schema object disabled trigger public.t.x";
+    assert.deepEqual(await failures(), [disabled, disabled]);
+    await client.query("BEGIN");
+    const fingerprint = await Effect.runPromise(catalogFingerprint(client, ["public"]));
+    await client.query("COMMIT");
+    assert.equal(fingerprint.triggers[0]?.["enabled"], "D");
+    await client.query("ALTER TABLE t ENABLE TRIGGER x");
+
+    await client.query("DROP TRIGGER x ON t");
+    assert.deepEqual(await failures(), [structural, catalogDrift("missing trigger public.t.x")]);
+    await client.query(restore);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+native("triggers: a history row without the entry reports no drift", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["triggers"]);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+withAvailableExtensions(
+  "introspection refuses a trigger calling a moddatetime function",
+  ["moddatetime"],
+  async (client) => {
+    await client.query(`CREATE EXTENSION moddatetime; CREATE TABLE t (a timestamp);
+      CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION moddatetime(a)`);
+    const error = await Effect.runPromise(Effect.flip(await inspected(client)));
+    assert.equal(
+      error.message,
+      "Unsupported live schema object trigger public.t.x calls function public.moddatetime owned by extension moddatetime",
+    );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Extension execution and drift (ADR 0026 Decision 6).
+
+/** Rewrites every history row as one written before the fingerprint had `entries`. */
+const removeFingerprintEntries = async (client: pg.Client, entries: readonly string[]) => {
+  // Rewritten in JavaScript: a jsonb round trip would reorder the keys of every row.
+  const { rows } = await client.query<{ catalog_json: string; id: number }>(
+    `SELECT id, catalog_json FROM public."__uncutsql_migrations"`,
+  );
+  for (const row of rows) {
+    const older = Object.entries(JSON.parse(row.catalog_json) as object).filter(
+      ([key]) => !entries.includes(key),
+    );
+    await client.query(
+      `UPDATE public."__uncutsql_migrations" SET catalog_json = $1 WHERE id = $2`,
+      [JSON.stringify(Object.fromEntries(older)), row.id],
+    );
+  }
+};
+
+/** A verifier that accepts every model, so that only the fingerprint can report drift. */
+const anyModel = () => Effect.void;
+
+const fingerprintFailure = async (
+  target: string,
+  files: readonly MigrationSource[],
+  desired: DatabaseSchema,
+) =>
+  (await Effect.runPromise(Effect.flip(applyMigrations(target, files, desired, anyModel)))).message;
+
+// ---------------------------------------------------------------------------
+// Comment drift (ADR 0029 Decision 4).
+
+const commentedSteps = [
+  `CREATE EXTENSION citext; CREATE TABLE t (a integer, b integer);
+    COMMENT ON TABLE t IS 'table'; COMMENT ON COLUMN t.a IS 'column'`,
+];
+
+native("comments: one added, changed or removed by hand is drift", async () => {
+  await server.withDatabase(async (client) => {
+    const { files, models } = migrationFiles(commentedSteps);
+    const desired = models[1]!;
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, desired), { appliedIds: [1], lastAppliedId: 1 });
+    for (const [change, undo, line] of [
+      ["COLUMN t.b IS 'by hand'", "COLUMN t.b IS NULL", "unexpected comment on column public.t.b"],
+      [
+        "TABLE t IS 'changed'",
+        "TABLE t IS 'table'",
+        "changed comment on table public.t: text changed instead of table",
+      ],
+      ["COLUMN t.a IS NULL", "COLUMN t.a IS 'column'", "missing comment on column public.t.a"],
+      [
+        "SCHEMA public IS 'mine'",
+        "SCHEMA public IS 'standard public schema'",
+        "unexpected comment on schema public",
+      ],
+      [
+        "EXTENSION citext IS 'mine'",
+        "EXTENSION citext IS NULL",
+        "unexpected comment on extension citext",
+      ],
+    ]) {
+      await client.query(`COMMENT ON ${change}`);
+      assert.equal(await fingerprintFailure(target, files, desired), catalogDrift(line!), change);
+      assert.match(
+        (await applyFailure(target, files, desired)).message,
+        /^Database schema differs \(applied\)/,
+        change,
+      );
+      await client.query(`COMMENT ON ${undo}`);
+      assert.deepEqual(await apply(target, files, desired), { appliedIds: [], lastAppliedId: 1 });
+    }
+  });
+});
+
+native("comments: a history row without the entry reports a comment set by hand", async () => {
+  await server.withDatabase(async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    const desired = models[1]!;
+    const target = await urlOf(client);
+    await apply(target, files, desired);
+    await removeFingerprintEntries(client, ["comments"]);
+    assert.deepEqual(await apply(target, files, desired), { appliedIds: [], lastAppliedId: 1 });
+    await client.query("COMMENT ON TABLE t IS 'by hand'");
+    assert.equal(
+      await fingerprintFailure(target, files, desired),
+      catalogDrift("unexpected comment on table public.t"),
+    );
+  });
+});
+
+/**
+ * The PGA-05 roadmap acceptance (ADR 0026 Decision 9): generates the migration of `schema`,
+ * applies it, applies again with nothing pending, runs `use` and rolls back to the empty schema.
+ */
+const extensionsAcceptance = async (
+  client: pg.Client,
+  schema: string,
+  extensions: readonly string[],
+  use: (sql: string) => Promise<void>,
+) => {
+  const { files, models } = migrationFiles([schema]);
+  const target = await urlOf(client);
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  const created = await installedVersions(client);
+  assert.deepEqual(
+    extensions.filter((name) => !created.has(name)),
+    [],
+  );
+  // Nothing pending: drift verification and the extension availability check both pass.
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  await use(files[0]!.sql);
+  // The down migration refuses to drop a table that holds data.
+  await client.query("DELETE FROM public.items");
+  assert.deepEqual(
+    await Effect.runPromise(
+      rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+    ),
+    { appliedIds: [], lastAppliedId: 0, rolledBackId: 1 },
+  );
+  const left = await installedVersions(client);
+  assert.deepEqual(
+    extensions.filter((name) => left.has(name)),
+    [],
+  );
+  assert.equal(await tableExists(client, "public.items"), false);
+};
+
+withAvailableExtensions(
+  "extensions acceptance: citext column and pg_trgm GIN index are generated, applied and torn down",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const schema = `CREATE EXTENSION citext;
+      CREATE EXTENSION pg_trgm;
+      CREATE TABLE items (id integer PRIMARY KEY, login citext, title text);
+      CREATE INDEX items_title ON items USING gin (title gin_trgm_ops)`;
+    await extensionsAcceptance(client, schema, ["citext", "pg_trgm"], async (sql) => {
+      assert.match(sql, /gin_trgm_ops/);
+      await client.query("INSERT INTO items VALUES (1, 'Alice', 'extensions')");
+      const { rows } = await client.query(
+        "SELECT id FROM items WHERE login = 'ALICE' AND title LIKE '%tens%'",
+      );
+      assert.deepEqual(rows, [{ id: 1 }]);
+    });
+  },
+);
+
+test(
+  "extensions acceptance: vector column and hnsw index are generated, applied and torn down",
+  { skip: server.skip },
+  async (t) => {
+    await server.withDatabase(async (client) => {
+      const { rowCount } = await client.query(
+        "SELECT FROM pg_available_extensions WHERE name = 'vector'",
+      );
+      if (!rowCount) {
+        t.skip("extension vector is not available on this server");
+        return;
+      }
+      const schema = `CREATE EXTENSION vector;
+        CREATE TABLE items (id integer PRIMARY KEY, embedding vector(3));
+        CREATE INDEX items_embedding ON items USING hnsw (embedding vector_cosine_ops)`;
+      await extensionsAcceptance(client, schema, ["vector"], async (sql) => {
+        assert.match(sql, /vector_cosine_ops/);
+        await client.query("INSERT INTO items VALUES (1, '[1,0,0]'), (2, '[0,1,0]')");
+        const { rows } = await client.query(
+          "SELECT id FROM items ORDER BY embedding <=> '[0.9,0.1,0]' LIMIT 1",
+        );
+        assert.deepEqual(rows, [{ id: 1 }]);
+      });
+    });
+  },
+);
+
+withAvailableExtensions(
+  "extensions: migrations create, update from a pinned version and drop",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const base = (version: string) => `CREATE EXTENSION citext VERSION '${version}';
+      CREATE TABLE posts (id integer PRIMARY KEY, login citext, title text)`;
+    const trigrams = `CREATE EXTENSION pg_trgm;
+      CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops)`;
+    const { files, models } = migrationFiles([
+      `${base("1.6")}; ${trigrams}`,
+      `${base("1.8")}; ${trigrams}`,
+      base("1.8"),
+    ]);
+    assert.match(files[1]!.sql, /ALTER EXTENSION citext UPDATE TO '1\.8'/);
+    assert.match(files[2]!.sql, /DROP EXTENSION pg_trgm;/);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    assert.equal((await installedVersions(client)).get("citext"), "1.6");
+    const trigramVersion = (await installedVersions(client)).get("pg_trgm")!;
+    assert.deepEqual(await apply(target, files, models[3]!), {
+      appliedIds: [2, 3],
+      lastAppliedId: 3,
+    });
+    const versions = await installedVersions(client);
+    assert.equal(versions.get("citext"), "1.8");
+    assert.equal(versions.has("pg_trgm"), false);
+    const tip = (await historyRows(client)).at(-1)!;
+    assert.deepEqual(JSON.parse(tip.catalog_json).extensions, [
+      { name: "citext", schema: "public", version: "1.8" },
+    ]);
+    // The down script recreates the unpinned extension at the server's default version.
+    await Effect.runPromise(
+      rollbackMigration(target, [files[2]!], models[2]!, verify, await checkpointOf(target)),
+    );
+    assert.equal((await installedVersions(client)).get("pg_trgm"), trigramVersion);
+    const downgrade = await Effect.runPromise(
+      Effect.flip(
+        rollbackMigration(target, [files[1]!], models[1]!, verify, await checkpointOf(target)),
+      ),
+    );
+    assert.match(downgrade.message, /citext cannot be downgraded from 1\.8 to 1\.6/);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: an unpinned one verifies at the server version, then accepts a pin",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext"]);
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+    const version = (await installedVersions(client)).get("citext")!;
+    const [row] = await historyRows(client);
+    assert.equal(JSON.parse(row.database_json).extensions[0].version, version);
+    // Pinning the installed version runs an update that changes nothing.
+    const pinned = migrationFiles([
+      "CREATE EXTENSION citext",
+      `CREATE EXTENSION citext VERSION '${version}'`,
+    ]);
+    assert.deepEqual(await apply(target, pinned.files, pinned.models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a later failing statement leaves no extension",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION citext; CREATE TABLE t (a integer CONSTRAINT positive CHECK (a > 0))",
+    ]);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("INSERT INTO t VALUES (-1)");
+    assert.match((await applyFailure(target, files, models[2]!)).message, /violated by some row/);
+    assert.equal((await installedVersions(client)).has("citext"), false);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a drop fails on dependents instead of cascading",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext", ""]);
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    // In an unmanaged schema, so that the dependent is not drift.
+    await client.query("CREATE SCHEMA other; CREATE TABLE other.t (a public.citext)");
+    assert.match(
+      (await applyFailure(target, files, models[2]!)).message,
+      /^Execute migration 2, .*DROP EXTENSION citext.*other objects depend on it/,
+    );
+    assert.equal((await installedVersions(client)).has("citext"), true);
+    assert.equal(await tableExists(client, "other.t"), true);
+  },
+);
+
+withAvailableExtensions(
+  "extensions: an update outside UncutSQL is drift",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext VERSION '1.6'"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await client.query("ALTER EXTENSION citext UPDATE TO '1.8'");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("changed extension citext: version 1.8 instead of 1.6"),
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a row without the entry reports a hand-installed extension once",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["extensions"]);
+    // Without an extension, the missing entry is empty, not drift.
+    assert.deepEqual(
+      await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel)),
+      { appliedIds: [], lastAppliedId: 1 },
+    );
+    await client.query("CREATE EXTENSION citext");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      "Database schema differs (applied): 1",
+    );
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension citext"),
+    );
+    await client.query("DROP EXTENSION citext");
+    await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
+  },
+);
+
+withExtensions(
+  "extensions: a database without history whose public holds one is nonempty",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+    assert.match(
+      (await applyFailure(await urlOf(client), files, models[1]!)).message,
+      /^Refusing to apply to a nonempty database without migration history/,
+    );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Apply-time availability check of managed extensions (ADR 0026 Decision 7).
+
+const unavailable = "Extensions are not available on the server: ";
+
+/** A first apply of `schema` fails with `problems` and commits nothing. */
+const assertUnavailable = async (
+  client: pg.Client,
+  target: string,
+  schema: string,
+  problems: string,
+) => {
+  const { files, models } = migrationFiles([`${schema}; CREATE TABLE t (a integer)`]);
+  const error = await applyFailure(target, files, models[1]!);
+  assert.equal(error.message, `${unavailable}${problems}`);
+  assert.deepEqual(error.appliedIds, []);
+  assert.equal(await tableExists(client, "t"), false);
+  assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+};
+
+test("extensions: apply refuses one the server does not have", { skip: server.skip }, async (t) => {
+  await server.withDatabase(async (client) => {
+    const found = await client.query("SELECT FROM pg_available_extensions WHERE name = 'vector'");
+    if (found.rows.length) {
+      t.skip("extension vector is available on this server");
+      return;
+    }
+    await assertUnavailable(
+      client,
+      await urlOf(client),
+      "CREATE EXTENSION vector",
+      "vector is not available (pg_available_extensions has no vector)",
+    );
+  });
+});
+
+withAvailableExtensions(
+  "extensions: apply reports every unavailable version and foreign schema in name order",
+  ["citext", "pg_trgm"],
+  async (client) => {
+    const { rows } = await client.query<{ version: string }>(
+      "SELECT version FROM pg_available_extension_versions WHERE name = 'citext'",
+    );
+    const versions = rows
+      .map((row) => row.version)
+      .toSorted((left, right) => left.localeCompare(right, "en", { numeric: true }));
+    await client.query("CREATE SCHEMA other; CREATE EXTENSION pg_trgm SCHEMA other");
+    await assertUnavailable(
+      client,
+      await urlOf(client),
+      "CREATE EXTENSION pg_trgm; CREATE EXTENSION citext VERSION '9.9'",
+      `citext version 9.9 is not available (available: ${versions.join(", ")}); pg_trgm is installed in schema other, declared public`,
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a missing update path is refused with nothing pending, and not by down",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      "CREATE EXTENSION citext",
+      "CREATE EXTENSION citext; CREATE TABLE t (a integer)",
+    ]);
+    const target = await urlOf(client);
+    await apply(target, files, models[2]!);
+    assert.equal((await installedVersions(client)).get("citext"), "1.8");
+    const older = modelOf("CREATE EXTENSION citext VERSION '1.4'; CREATE TABLE t (a integer)");
+    assert.equal(
+      (await applyFailure(target, files, older)).message,
+      `${unavailable}citext cannot be updated from 1.8 to 1.4 (no update path)`,
+    );
+    assert.deepEqual(
+      await Effect.runPromise(
+        rollbackMigration(target, [files[1]!], older, verify, await checkpointOf(target)),
+      ),
+      { appliedIds: [], lastAppliedId: 1, rolledBackId: 2 },
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: with an update path the check passes and the pinned version is compared",
+  ["citext"],
+  async (client) => {
+    const { files, models } = migrationFiles(["CREATE EXTENSION citext VERSION '1.6'"]);
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    assert.equal(
+      (await applyFailure(target, files, modelOf("CREATE EXTENSION citext VERSION '1.8'"))).message,
+      "Database schema differs (desired): 1",
+    );
+  },
+);
+
+withAvailableExtensions(
+  "extensions: a role without CREATE or superuser is refused before any script",
+  ["citext", "pg_stat_statements"],
+  async (client) => {
+    // Roles belong to the cluster, not to the test database.
+    const role = `uncutsql_app_${process.pid}`;
+    await client.query(`CREATE ROLE ${role} LOGIN PASSWORD 'unused'`);
+    try {
+      // For the history table, which is created before the check.
+      await client.query(`GRANT CREATE ON SCHEMA public TO ${role}`);
+      const url = new URL(await urlOf(client));
+      if (url.searchParams.has("user")) {
+        url.searchParams.set("user", role);
+      } else {
+        url.username = role;
+        url.password = "unused";
+      }
+      await assertUnavailable(
+        client,
+        url.href,
+        "CREATE EXTENSION citext",
+        `citext needs CREATE on database ${client.database}: role ${role} does not have it`,
+      );
+      await client.query(
+        `GRANT CREATE ON DATABASE ${client.escapeIdentifier(client.database!)} TO ${role}`,
+      );
+      await assertUnavailable(
+        client,
+        url.href,
+        "CREATE EXTENSION citext; CREATE EXTENSION pg_stat_statements",
+        `pg_stat_statements needs a superuser: it is not trusted and role ${role} is not a superuser`,
+      );
+    } finally {
+      await client.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    }
+  },
+);
+
 native(
   "a history row written by 0.1.x, without sequences and functions, reports drift",
   async () => {
@@ -1207,25 +2201,11 @@ native(
     await server.withDatabase(async (client) => {
       const target = await urlOf(client);
       await apply(target, files.slice(0, 1), models[1]!);
-      // Rewritten in JavaScript: a jsonb round trip would reorder the keys of every row.
-      const { rows } = await client.query<{ catalog_json: string; id: number }>(
-        `SELECT id, catalog_json FROM public."__uncutsql_migrations"`,
-      );
-      for (const row of rows) {
-        const {
-          functions: _functions,
-          sequences: _sequences,
-          ...older
-        } = JSON.parse(row.catalog_json) as Record<string, unknown>;
-        await client.query(
-          `UPDATE public."__uncutsql_migrations" SET catalog_json = $1 WHERE id = $2`,
-          [JSON.stringify(older), row.id],
-        );
-      }
+      await removeFingerprintEntries(client, ["extensions", "functions", "sequences"]);
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
-        "Database catalog differs from the last applied migration: functions, sequences",
+        catalogDrift("unrecorded catalog entry functions", "unrecorded catalog entry sequences"),
       );
     });
   },
@@ -1260,7 +2240,7 @@ native(
         CREATE MATERIALIZED VIEW m AS SELECT b AS a FROM t; CREATE VIEW v AS SELECT a FROM m`);
       assert.equal(
         (await applyFailure(target, files, models[1]!)).message,
-        "Database catalog differs from the last applied migration: views",
+        catalogDrift("changed materialized view public.m: definition"),
       );
       // A plain view in place of the materialized one is structural drift.
       await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
@@ -1408,7 +2388,7 @@ native("an untracked nonempty database is refused", async () => {
       const target = await urlOf(client);
       assert.equal(
         (await applyFailure(target, files, models[1]!)).message,
-        "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for PostgreSQL yet)",
+        "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database.",
       );
       assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
     });
@@ -1486,6 +2466,499 @@ native("drop guards abort on data with the DETAIL reason, and drop empty tables"
     await client.query("DELETE FROM audit");
     assert.deepEqual(await apply(target, files, models[2]!), { appliedIds: [2], lastAppliedId: 2 });
     assert.equal(await tableExists(client, "audit"), false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Migration lock, invalid indexes and steps (ADR 0030 Decisions 4 and 6).
+
+const withLockTimeout = (target: string, timeout: string) =>
+  `${target}${target.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c lock_timeout=${timeout}`)}`;
+
+/** Another connection to the database of `target` for the duration of `use`. */
+const withSession = async (target: string, use: (client: pg.Client) => Promise<void>) => {
+  const client = await Effect.runPromise(openClient(Effect.runSync(parseTarget(target))));
+  try {
+    await use(client);
+  } finally {
+    await client.end();
+  }
+};
+
+const lockHeld =
+  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished";
+
+native("a run fails on its deadline while another session holds the migration lock", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await client.query("SELECT pg_advisory_lock(8461810105991786860)");
+    // Without a lock_timeout, the deadline is 5 s.
+    const started = Date.now();
+    assert.equal((await applyFailure(target, files, models[1]!)).message, lockHeld);
+    assert.ok(Date.now() - started >= 5000);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+    // A run waiting for the lock proceeds once it is released.
+    const waiting = apply(withLockTimeout(target, "20s"), files, models[1]!);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await client.query("SELECT pg_advisory_unlock(8461810105991786860)");
+    assert.deepEqual(await waiting, { appliedIds: [1], lastAppliedId: 1 });
+    // An older driver takes the transaction lock on the same key.
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(8461810105991786860)");
+      const error = await applyFailure(withLockTimeout(target, "300ms"), files, models[1]!);
+      assert.equal(error.message, lockHeld);
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  });
+});
+
+native("an invalid index in the managed scope is refused by name", async () => {
+  const schema = "CREATE TABLE orders (created_at integer)";
+  const { files, models } = migrationFiles([schema]);
+  const refusal =
+    "index public.orders_created_idx is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await withSession(target, async (writer) => {
+      await writer.query("BEGIN");
+      await writer.query("INSERT INTO orders VALUES (1)");
+      await client.query("SET lock_timeout = '300ms'");
+      await assert.rejects(
+        client.query("CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at)"),
+        /lock timeout/,
+      );
+      await writer.query("ROLLBACK");
+    });
+    assert.equal((await applyFailure(target, files, models[1]!)).message, refusal);
+    const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+    assert.equal(error.message, refusal);
+    // The exemption that resumption needs.
+    const model = await Effect.runPromise(
+      inspectDatabase(client, ["public"], {
+        exemptInvalidIndexes: [{ name: "orders_created_idx", schema: "public" }],
+      }),
+    );
+    assert.equal(model.tables[0]?.indexes?.[0]?.name, "orders_created_idx");
+    await client.query("DROP INDEX CONCURRENTLY orders_created_idx");
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+// ADR 0030 Decision 8, tests 2 to 12: each starts from a table with rows.
+
+const ordersTable = "CREATE TABLE orders (id integer PRIMARY KEY, ref integer, created_at integer)";
+const ordersIndexed = `${ordersTable}; CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at)`;
+const ordersRows = "INSERT INTO orders SELECT g, g, g FROM generate_series(1, 100) g";
+const createdStep = "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)";
+const progressTableName = '"__uncutsql_progress"';
+
+const stepsOf = (sql: string) => Effect.runSync(parseScript(sql)).steps.map(({ sql }) => sql);
+
+const progressRows = async (client: pg.Client) =>
+  (
+    await client.query(
+      `SELECT id, direction, steps_total, steps_done, last_error FROM public."__uncutsql_progress"`,
+    )
+  ).rows;
+
+/** `indisvalid` of an index, or undefined without one. */
+const indexValid = async (client: pg.Client, name: string) =>
+  (
+    await client.query(
+      `SELECT x.indisvalid AS valid FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+      WHERE i.relname = $1`,
+      [name],
+    )
+  ).rows[0]?.valid as boolean | undefined;
+
+const indexOid = async (client: pg.Client, name: string) =>
+  (await client.query("SELECT to_regclass($1)::oid AS oid", [name])).rows[0]?.oid as unknown;
+
+/** The pid of the backend running a statement that starts with `prefix` while it waits on a lock. */
+const waitingBackend = async (client: pg.Client, prefix: string): Promise<number> => {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const { rows } = await client.query(
+      `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'active'
+        AND wait_event_type = 'Lock' AND query LIKE $1`,
+      [`${prefix}%`],
+    );
+    if (rows[0] !== undefined) {
+      return rows[0].pid as number;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`No backend waits on ${prefix}`);
+};
+
+/** Runs `use` while another session holds an open transaction that ran `statement`. */
+const whileHeld = async <A>(
+  target: string,
+  statement: string,
+  use: () => Promise<A>,
+): Promise<A> => {
+  let result: A | undefined;
+  await withSession(target, async (holder) => {
+    await holder.query("BEGIN");
+    await holder.query(statement);
+    try {
+      result = await use();
+    } finally {
+      await holder.query("COMMIT");
+    }
+  });
+  return result!;
+};
+
+const heldWrite = "INSERT INTO orders SELECT max(id) + 1, max(id) + 1, 0 FROM orders";
+const heldRead = "SELECT count(*) FROM orders";
+
+/** Migration 1 (`orders`) applied and filled, for the files of `schemas`. */
+const withOrders = (
+  schemas: readonly string[],
+  use: (
+    client: pg.Client,
+    target: string,
+    migrations: ReturnType<typeof migrationFiles>,
+  ) => Promise<void>,
+) => {
+  const migrations = migrationFiles(schemas);
+  return server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, migrations.files.slice(0, 1), migrations.models[1]!);
+    await client.query(ordersRows);
+    await use(client, target, migrations);
+  });
+};
+
+const timedOut = (statement: number, cleanup: string) =>
+  `Migration 2 stopped at statement ${statement} of ${statement} (${createdStep}): canceling statement due to lock timeout. Its transaction (statements 1–${statement - 1}) is committed.${cleanup} Run apply again to resume at statement ${statement}.`;
+
+const remains = " The invalid index public.orders_created_idx remains; the next apply drops it.";
+
+native("concurrent build: applies while another session writes the table", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    assert.deepEqual(stepsOf(files[1]!.sql), [createdStep]);
+    // Wrapped, so that the holder commits before the build is awaited.
+    const { applying } = await whileHeld(target, heldWrite, async () => {
+      const pending = apply(target, files, models[2]!);
+      await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+      // The build does not block writers.
+      await withSession(target, async (writer) => {
+        await writer.query("INSERT INTO orders VALUES (1002, 1002, 1002)");
+      });
+      return { applying: pending };
+    });
+    assert.deepEqual(await applying, { appliedIds: [2], lastAppliedId: 2 });
+    assert.equal(await indexValid(client, "orders_created_idx"), true);
+    assert.equal((await historyRows(client)).length, 2);
+    assert.equal(await tableExists(client, progressTableName), true);
+    assert.deepEqual(await progressRows(client), []);
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [],
+      lastAppliedId: 2,
+    });
+  });
+});
+
+native(
+  "concurrent build: a lock timeout leaves an invalid index that the next apply drops",
+  async () => {
+    await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+      const error = await whileHeld(target, heldWrite, () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+      );
+      // The cleanup waits for the same transaction and times out too.
+      assert.equal(error.message, timedOut(3, remains));
+      assert.equal(error.migrationId, 2);
+      assert.equal(error.statementNumber, 3);
+      assert.equal(error.statementCount, 3);
+      assert.deepEqual(await checkpointOf(target), {
+        id: 1,
+        sha256: files[0]!.sha256,
+      });
+      assert.deepEqual(await progressRows(client), [
+        {
+          direction: "up",
+          id: 2,
+          last_error: timedOut(3, remains),
+          steps_done: 0,
+          steps_total: 1,
+        },
+      ]);
+      assert.equal(await indexValid(client, "orders_created_idx"), false);
+      // Another invalid index is refused by name, with a progress row too.
+      await whileHeld(target, heldWrite, async () => {
+        await client.query("SET lock_timeout = '300ms'");
+        await assert.rejects(
+          client.query("CREATE INDEX CONCURRENTLY orders_ref_idx ON orders (ref)"),
+          /lock timeout/,
+        );
+        await client.query("RESET lock_timeout");
+      });
+      assert.equal(
+        (await applyFailure(target, files, models[2]!)).message,
+        "index public.orders_ref_idx is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY",
+      );
+      await client.query("DROP INDEX CONCURRENTLY orders_ref_idx");
+      assert.deepEqual(await apply(target, files, models[2]!), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.equal(await indexValid(client, "orders_created_idx"), true);
+      assert.deepEqual(await progressRows(client), []);
+      assert.equal((await historyRows(client)).length, 2);
+    });
+  },
+);
+
+native("concurrent build: a cancelled build resumes on the next apply", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    const error = await whileHeld(target, heldWrite, async () => {
+      const failing = applyFailure(withLockTimeout(target, "2s"), files, models[2]!);
+      const pid = await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+      await client.query("SELECT pg_cancel_backend($1)", [pid]);
+      return failing;
+    });
+    assert.equal(
+      error.message,
+      `Migration 2 stopped at statement 3 of 3 (${createdStep}): canceling statement due to user request. Its transaction (statements 1–2) is committed.${remains} Run apply again to resume at statement 3.`,
+    );
+    assert.deepEqual(await checkpointOf(target), {
+      id: 1,
+      sha256: files[0]!.sha256,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), false);
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), true);
+  });
+});
+
+native(
+  "concurrent build: a lost progress update is recorded without running the step",
+  async () => {
+    const tables = "CREATE TABLE a (x integer); CREATE TABLE b (x integer)";
+    const indexed = `${tables}; CREATE INDEX CONCURRENTLY a_x ON a (x); CREATE INDEX CONCURRENTLY b_x ON b (x)`;
+    const { files, models } = migrationFiles([tables, indexed]);
+    assert.deepEqual(stepsOf(files[1]!.sql), [
+      "CREATE INDEX CONCURRENTLY a_x ON public.a (x)",
+      "CREATE INDEX CONCURRENTLY b_x ON public.b (x)",
+    ]);
+    await server.withDatabase(async (client) => {
+      const target = await urlOf(client);
+      await apply(target, files.slice(0, 1), models[1]!);
+      await client.query("INSERT INTO a SELECT generate_series(1, 100); INSERT INTO b VALUES (1)");
+      const error = await whileHeld(target, "INSERT INTO b VALUES (2)", () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+      );
+      assert.match(
+        error.message,
+        /^Migration 2 stopped at statement 4 of 4 \(CREATE INDEX CONCURRENTLY b_x/,
+      );
+      assert.match(
+        error.message,
+        /Its transaction \(statements 1–2\) and statement 3 are committed/,
+      );
+      assert.deepEqual(
+        (await progressRows(client)).map((row) => row.steps_done),
+        [1],
+      );
+      // The step is run by hand; only its progress update is missing.
+      await client.query("DROP INDEX CONCURRENTLY b_x");
+      await client.query("CREATE INDEX CONCURRENTLY b_x ON public.b (x)");
+      const built = await indexOid(client, "b_x");
+      assert.deepEqual(await apply(target, files, models[2]!), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.equal(await indexOid(client, "b_x"), built);
+      assert.deepEqual(await progressRows(client), []);
+    });
+  },
+);
+
+native("concurrent build: a failed unique build drops its invalid index at once", async () => {
+  const unique = `${ordersTable}; CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON orders (ref)`;
+  await withOrders([ordersTable, unique], async (client, target, { files, models }) => {
+    await client.query("UPDATE orders SET ref = 0 WHERE id <= 2");
+    const error = await applyFailure(target, files, models[2]!);
+    assert.equal(
+      error.message,
+      'Migration 2 stopped at statement 3 of 3 (CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON public.orders (ref)): could not create unique index "orders_ref_key". DETAIL: Key (ref)=(0) is duplicated. Its transaction (statements 1–2) is committed. The invalid index public.orders_ref_key was dropped. Run apply again to resume at statement 3.',
+    );
+    assert.equal(await indexValid(client, "orders_ref_key"), undefined);
+    await client.query("DELETE FROM orders WHERE id = 1");
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_ref_key"), true);
+  });
+});
+
+native("concurrent drop: an interrupted drop completes from the invalid state", async () => {
+  await withOrders(
+    [ordersTable, ordersIndexed, ordersTable],
+    async (client, target, { files, models }) => {
+      await apply(target, files.slice(0, 2), models[2]!);
+      assert.deepEqual(stepsOf(files[2]!.sql), [
+        "DROP INDEX CONCURRENTLY public.orders_created_idx",
+      ]);
+      const error = await whileHeld(target, heldRead, () =>
+        applyFailure(withLockTimeout(target, "1s"), files, models[3]!),
+      );
+      assert.equal(
+        error.message,
+        "Migration 3 stopped at statement 3 of 3 (DROP INDEX CONCURRENTLY public.orders_created_idx): canceling statement due to lock timeout. Its transaction (statements 1–2) is committed. Run apply again to resume at statement 3.",
+      );
+      assert.equal(await indexValid(client, "orders_created_idx"), false);
+      assert.deepEqual(await apply(target, files, models[3]!), {
+        appliedIds: [3],
+        lastAppliedId: 3,
+      });
+      assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    },
+  );
+});
+
+native("concurrent steps: rollback, and partial runs refused in the other direction", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    const down = files[1]!.down;
+    assert.ok(down !== undefined && "sql" in down);
+    assert.deepEqual(stepsOf(down.sql), ["DROP INDEX CONCURRENTLY public.orders_created_idx"]);
+    const tip = { id: 2, sha256: files[1]!.sha256 };
+    const previous = { id: 1, sha256: files[0]!.sha256 };
+    const rollback = (url: string, start: MigrationCheckpoint, file: MigrationSource) =>
+      rollbackMigration(url, [file], models[1]!, verify, start);
+    await apply(target, files, models[2]!);
+    // A partly applied down: its drop times out behind a reader.
+    const stopped = await whileHeld(target, heldRead, () =>
+      Effect.runPromise(Effect.flip(rollback(withLockTimeout(target, "1s"), tip, files[1]!))),
+    );
+    assert.equal(
+      stopped.message,
+      "The rollback of migration 2 stopped at statement 3 of 3 (DROP INDEX CONCURRENTLY public.orders_created_idx): canceling statement due to lock timeout. Its transaction (statements 1–2) is committed. Run down again to resume at statement 3.",
+    );
+    assert.deepEqual(await checkpointOf(target), tip);
+    assert.equal(
+      (await applyFailure(target, files, models[2]!)).message,
+      "The rollback of migration 2 stopped at statement 3 of 3; run down again to complete it",
+    );
+    assert.deepEqual(await Effect.runPromise(rollback(target, tip, files[1]!)), {
+      appliedIds: [],
+      lastAppliedId: 1,
+      rolledBackId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    assert.deepEqual(await progressRows(client), []);
+    // A partly applied up. Down gets only the last applied file, so it counts steps.
+    await whileHeld(target, heldWrite, () =>
+      applyFailure(withLockTimeout(target, "1s"), files, models[2]!),
+    );
+    assert.equal(
+      (await Effect.runPromise(Effect.flip(rollback(target, previous, files[0]!)))).message,
+      "Migration 2 is partly applied (its transaction and 0 of 1 statements after COMMIT); run apply to complete it before rolling back",
+    );
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    // Down drops the index concurrently.
+    assert.deepEqual(await Effect.runPromise(rollback(target, tip, files[1]!)), {
+      appliedIds: [],
+      lastAppliedId: 1,
+      rolledBackId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_created_idx"), undefined);
+    assert.deepEqual(await checkpointOf(target), previous);
+  });
+});
+
+native(
+  "concurrent build: a second apply fails on its lock deadline, the build completes",
+  async () => {
+    await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+      const { applying } = await whileHeld(target, heldWrite, async () => {
+        const pending = apply(target, files, models[2]!);
+        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+        const started = Date.now();
+        const error = await applyFailure(withLockTimeout(target, "500ms"), files, models[2]!);
+        assert.equal(error.message, lockHeld);
+        assert.ok(Date.now() - started >= 500);
+        // Still waiting: the failed run did not cancel the build.
+        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+        return { applying: pending };
+      });
+      assert.deepEqual(await applying, { appliedIds: [2], lastAppliedId: 2 });
+      assert.equal(await indexValid(client, "orders_created_idx"), true);
+    });
+  },
+);
+
+native("concurrent opt-in: fallbacks in the transaction and a toggle-only migration", async () => {
+  const plain = `${ordersTable}; CREATE INDEX orders_created_idx ON orders (created_at)`;
+  const withRefs = `${ordersIndexed};
+    CREATE UNIQUE INDEX CONCURRENTLY orders_ref_key ON orders (ref);
+    CREATE TABLE refs (ref integer REFERENCES orders (ref))`;
+  const withAudit = `${withRefs};
+    CREATE TABLE audit (a integer); CREATE INDEX CONCURRENTLY audit_a_idx ON audit (a)`;
+  await withOrders(
+    [plain, ordersIndexed, withRefs, withAudit],
+    async (client, target, { files, models }) => {
+      // Only the opt-in changes: an empty envelope.
+      assert.match(files[1]!.sql, /\nBEGIN;\nCOMMIT;\n?$/);
+      assert.deepEqual(stepsOf(files[1]!.sql), []);
+      // A foreign key that needs the unique index: built in the transaction, with a warning.
+      assert.match(
+        files[2]!.sql,
+        /-- WARNING: index public\.orders\.orders_ref_key is built in the migration transaction: a foreign key added by the migration to public\.refs resolves its referenced columns only through this unique index; add the foreign key in a later migration/,
+      );
+      assert.deepEqual(stepsOf(files[2]!.sql), []);
+      // A table created by the migration: built in the transaction, without a warning.
+      assert.deepEqual(stepsOf(files[3]!.sql), []);
+      assert.doesNotMatch(files[3]!.sql, /WARNING/);
+      assert.deepEqual(await apply(target, files, models[4]!), {
+        appliedIds: [2, 3, 4],
+        lastAppliedId: 4,
+      });
+      assert.equal((await historyRows(client)).length, 4);
+      assert.equal(await tableExists(client, progressTableName), false);
+    },
+  );
+});
+
+native("concurrent build: a partial index on a label added by the same migration", async () => {
+  const typed =
+    "CREATE TYPE status AS ENUM ('new', 'paid'); CREATE TABLE orders (id integer PRIMARY KEY, status status)";
+  const labelled = `CREATE TYPE status AS ENUM ('new', 'paid', 'shipped');
+    CREATE TABLE orders (id integer PRIMARY KEY, status status);
+    CREATE INDEX CONCURRENTLY orders_shipped_idx ON orders (id) WHERE status = 'shipped'`;
+  // Up files only: the down plan would remove the label, which PostgreSQL cannot do.
+  const models = ["", typed, labelled].map(modelOf);
+  const files = [1, 2].map((id): MigrationSource => {
+    const sql = encode(upMigration(models[id - 1]!, models[id]!), models[id - 1]!, models[id]!);
+    return { id, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql };
+  });
+  assert.match(
+    files[1]!.sql,
+    /ADD VALUE 'shipped'[^]*COMMIT;\nCREATE INDEX CONCURRENTLY orders_shipped_idx/,
+  );
+  assert.equal(stepsOf(files[1]!.sql).length, 1);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    await client.query("INSERT INTO orders SELECT g, 'new' FROM generate_series(1, 100) g");
+    assert.deepEqual(await apply(target, files, models[2]!), {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    });
+    assert.equal(await indexValid(client, "orders_shipped_idx"), true);
   });
 });
 
@@ -1571,6 +3044,40 @@ for (const [name, setup, message] of refusals) {
   native(`apply refuses ${name} among the externals`, refusedExternals(setup, message));
 }
 
+withAvailableExtensions(
+  "apply refuses missing, misplaced and other versions of external extensions",
+  ["citext", "pgcrypto", "uuid-ossp"],
+  async (client) => {
+    const { files, models } = migrationFiles([
+      `DECLARE EXTERNAL EXTENSION "uuid-ossp" SCHEMA extensions;
+       DECLARE EXTERNAL EXTENSION pgcrypto SCHEMA extensions;
+       DECLARE EXTERNAL EXTENSION citext SCHEMA extensions VERSION '1.8';
+       CREATE TABLE t (a integer)`,
+    ]);
+    await client.query(`CREATE SCHEMA extensions;
+      CREATE EXTENSION citext SCHEMA extensions VERSION '1.6';
+      CREATE SCHEMA other; CREATE EXTENSION "uuid-ossp" SCHEMA other`);
+    const target = await urlOf(client);
+    const error = await applyFailure(target, files, models[1]!);
+    assert.equal(
+      error.message,
+      `${mismatch}extension citext is version 1.6, declared 1.8; extension pgcrypto is missing; extension uuid-ossp is in schema other, declared extensions`,
+    );
+    assert.equal(await tableExists(client, "t"), false);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+    await client.query(`ALTER EXTENSION citext UPDATE TO '1.8';
+      ALTER EXTENSION "uuid-ossp" SET SCHEMA extensions;
+      CREATE EXTENSION pgcrypto SCHEMA extensions`);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+    // Checked with nothing pending too.
+    await client.query("DROP EXTENSION pgcrypto");
+    assert.equal(
+      (await applyFailure(target, files, models[1]!)).message,
+      `${mismatch}extension pgcrypto is missing`,
+    );
+  },
+);
+
 native("externals accept extra live objects and a unique index as a key", async () => {
   const { files, models } = migrationFiles([referencing]);
   await server.withDatabase(async (client) => {
@@ -1601,6 +3108,247 @@ native("externals accept a partitioned table, arrays, modifiers and arguments", 
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Enum types (ADR 0028 Decision 5).
+
+const enumFixtures = new URL(
+  "../../postgresql/tests/fixtures/schema/valid-enums/",
+  import.meta.url,
+);
+const enumFixture = (file: string): string => readFileSync(new URL(file, enumFixtures), "utf8");
+
+/** Applies one generated migration, again with nothing pending, reads and rolls back. */
+const enumRoundTrip = async (client: pg.Client, text: string, managed?: readonly string[]) => {
+  const { files, models } = migrationFiles([text]);
+  const target = await urlOf(client);
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  const state = await read(client, managed);
+  assert.deepEqual(state.model, declared(text));
+  assert.deepEqual(
+    await Effect.runPromise(
+      rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
+    ),
+    { appliedIds: [], lastAppliedId: 0, rolledBackId: 1 },
+  );
+  return state;
+};
+
+native("enums: the fixture is introspected as declared", async () => {
+  const text = enumFixture("enums.sql");
+  assert.deepEqual((await live(text)).model, declared(text));
+});
+
+native("enums: quoted, empty, ordered, array and signature enums migrate through", async () => {
+  await server.withDatabase(async (client) => {
+    const { fingerprint } = await enumRoundTrip(client, enumFixture("enums.sql"));
+    assert.deepEqual(
+      fingerprint.enums.filter((row) => row["schema"] === "app"),
+      [
+        { labels: "[]", name: "empty", schema: "app" },
+        { labels: '["xs", "s", "m", "l", "xl", "xxl"]', name: "size", schema: "app" },
+      ],
+    );
+  });
+});
+
+native("enums: managed references to external enums migrate through", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(enumFixture("external-enums.setup.sql"));
+    const { fingerprint } = await enumRoundTrip(client, enumFixture("external-enums.sql"), [
+      "public",
+    ]);
+    assert.deepEqual(fingerprint.enums, [{ labels: '["ok"]', name: "mood", schema: "public" }]);
+  });
+});
+
+native("enums: equal label orders give equal states", async () => {
+  const added = await live(`CREATE TYPE s AS ENUM ('b', 'd');
+    ALTER TYPE s ADD VALUE 'a' BEFORE 'b'; ALTER TYPE s ADD VALUE 'c' AFTER 'b'`);
+  assert.deepEqual(added, await live("CREATE TYPE s AS ENUM ('a', 'b', 'c', 'd')"));
+});
+
+native("enums: a later migration adds a value before another one", async () => {
+  const first = "CREATE TYPE status AS ENUM ('closed'); CREATE TABLE t (s status DEFAULT 'closed')";
+  const { files, models } = migrationFiles([first]);
+  const next = modelOf(first.replace("('closed')", "('open', 'closed')"));
+  const sql = encode(upMigration(models[1]!, next), models[1]!, next);
+  // PostgreSQL cannot remove a value, so the file has no down SQL.
+  const added: MigrationSource = {
+    down: { reason: "enum values cannot be removed" },
+    id: 2,
+    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
+    sql,
+  };
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    assert.deepEqual(await apply(target, [...files, added], next), {
+      appliedIds: [1, 2],
+      lastAppliedId: 2,
+    });
+    assert.deepEqual(await apply(target, [...files, added], next), {
+      appliedIds: [],
+      lastAppliedId: 2,
+    });
+    assert.deepEqual((await read(client)).model.enums?.[0]?.values, ["open", "closed"]);
+  });
+});
+
+native("enums: hand-made label and type changes are drift", async () => {
+  const lonely = "CREATE TYPE lonely AS ENUM ('a', 'b')";
+  const { files, models } = migrationFiles([
+    `${lonely}; CREATE TYPE status AS ENUM ('open'); CREATE TABLE t (s status)`,
+  ]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    const drifted = async (change: string, restore: string, ...lines: string[]) => {
+      await client.query(change);
+      assert.match(
+        (await applyFailure(target, files, models[1]!)).message,
+        /^Database schema differs \(applied\): \d+$/,
+        change,
+      );
+      assert.equal(
+        await fingerprintFailure(target, files, models[1]!),
+        catalogDrift(...lines),
+        change,
+      );
+      await client.query(restore);
+      assert.deepEqual(await apply(target, files, models[1]!), {
+        appliedIds: [],
+        lastAppliedId: 1,
+      });
+    };
+    const recreate = `DROP TYPE lonely; ${lonely}`;
+    const labels = (live: string) =>
+      `changed type public.lonely: labels ${live} instead of ["a", "b"]`;
+    await drifted("ALTER TYPE lonely ADD VALUE 'c'", recreate, labels('["a", "b", "c"]'));
+    await drifted(
+      "ALTER TYPE lonely RENAME VALUE 'a' TO 'z'",
+      "ALTER TYPE lonely RENAME VALUE 'z' TO 'a'",
+      labels('["z", "b"]'),
+    );
+    await drifted(
+      "DROP TYPE lonely; CREATE TYPE lonely AS ENUM ('b', 'a')",
+      recreate,
+      labels('["b", "a"]'),
+    );
+    await drifted(
+      "CREATE TYPE extra AS ENUM ()",
+      "DROP TYPE extra",
+      "unexpected type public.extra",
+    );
+    await drifted("DROP TYPE lonely", lonely, "missing type public.lonely");
+    await drifted(
+      "ALTER TYPE status RENAME TO state",
+      "ALTER TYPE state RENAME TO status",
+      "unexpected type public.state",
+      "missing type public.status",
+      "changed column public.t.s: type public.state instead of public.status",
+    );
+  });
+});
+
+native("enums: a history row without the entry reports no drift", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files, models[1]!);
+    await removeFingerprintEntries(client, ["enums"]);
+    assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
+  });
+});
+
+native("enums: a database holding only an enum is nonempty", async () => {
+  const { files, models } = migrationFiles(["CREATE TABLE t (a integer)"]);
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TYPE s AS ENUM ()");
+    const error = await applyFailure(await urlOf(client), files, models[1]!);
+    assert.match(error.message, /^Refusing to apply to a nonempty database/);
+  });
+});
+
+const externalEnum = `DECLARE EXTERNAL TYPE auth."Level" AS ENUM ('aal1', 'aal2');
+  DECLARE EXTERNAL TABLE auth.sessions (level auth."Level", past auth."Level"[]);
+  DECLARE EXTERNAL FUNCTION auth.next(auth."Level"[]) RETURNS SETOF auth."Level";
+  CREATE TABLE t (level auth."Level")`;
+const externalEnumSetup = (type: string) => `CREATE SCHEMA auth; ${type};
+  CREATE TABLE auth.sessions (level auth."Level", past auth."Level"[]);
+  CREATE FUNCTION auth.next(auth."Level"[]) RETURNS SETOF auth."Level" LANGUAGE sql
+    AS 'SELECT unnest($1)'`;
+const levels = `CREATE TYPE auth."Level" AS ENUM ('aal1', 'aal2')`;
+
+native("enums: apply accepts matching external enums", async () => {
+  const { files, models } = migrationFiles([externalEnum]);
+  await server.withDatabase(async (client) => {
+    await client.query(externalEnumSetup(levels));
+    assert.deepEqual(await apply(await urlOf(client), files, models[1]!), {
+      appliedIds: [1],
+      lastAppliedId: 1,
+    });
+  });
+});
+
+const enumRefusals: readonly (readonly [string, string, string])[] = [
+  [
+    "a missing enum",
+    "CREATE SCHEMA auth",
+    "type auth.Level is missing; table auth.sessions is missing; function auth.next(enum auth.Level[]) is missing",
+  ],
+  [
+    "a type that is not an enum",
+    externalEnumSetup(`CREATE DOMAIN auth."Level" AS text`),
+    'type auth.Level is not an enum; table auth.sessions column level is auth."Level", declared enum auth.Level; table auth.sessions column past is auth."Level"[], declared enum auth.Level[]; function auth.next(enum auth.Level[]) returns SETOF auth."Level", declared SETOF enum auth.Level',
+  ],
+  [
+    "an extra label",
+    externalEnumSetup(`CREATE TYPE auth."Level" AS ENUM ('aal1', 'aal2', 'aal3')`),
+    "type auth.Level has labels ('aal1', 'aal2', 'aal3'), declared ('aal1', 'aal2')",
+  ],
+  [
+    "reordered labels",
+    externalEnumSetup(`CREATE TYPE auth."Level" AS ENUM ('aal2', 'aal1')`),
+    "type auth.Level has labels ('aal2', 'aal1'), declared ('aal1', 'aal2')",
+  ],
+];
+
+for (const [name, setup, message] of enumRefusals) {
+  native(`enums: apply refuses ${name} among the externals`, async () => {
+    const { files, models } = migrationFiles([externalEnum]);
+    await server.withDatabase(async (client) => {
+      await client.query(setup);
+      const error = await applyFailure(await urlOf(client), files, models[1]!);
+      assert.equal(error.message, `${mismatch}${message}`);
+      assert.equal(await tableExists(client, "t"), false);
+    });
+  });
+}
+
+test(
+  "enums: no catalog extension available on the server provides one",
+  { skip: server.skip },
+  async (context) => {
+    await server.withDatabase(async (client) => {
+      const { rows } = await client.query("SELECT name FROM pg_available_extensions");
+      const available = new Set(rows.map((row) => row.name as string));
+      const installed = extensionCatalog.filter(({ name }) => available.has(name));
+      assert.ok(installed.length > 0);
+      for (const { name } of installed) {
+        await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+      }
+      const enums = await client.query(`SELECT t.typname FROM pg_type t
+        JOIN pg_depend d ON d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e'
+        WHERE t.typtype = 'e'`);
+      assert.deepEqual(enums.rows, []);
+      const missing = extensionCatalog.filter(({ name }) => !available.has(name));
+      context.diagnostic(
+        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}`,
+      );
+    });
+  },
+);
 
 native(
   "externals are checked with nothing pending and between migrations, not by down",
@@ -1638,3 +3386,89 @@ native(
     });
   },
 );
+
+// ---------------------------------------------------------------------------
+// H2 (ADR 0032 Decision 4): every difference of the canonical model shows in the fingerprint.
+
+const migrationCases = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
+const caseScript = (file: string): string => readFileSync(new URL(file, migrationCases), "utf8");
+
+const enumPair = "CREATE TYPE e AS ENUM (); CREATE TABLE t (a e)";
+const triggerPair = `CREATE TABLE t (a integer); ${triggerFunction}`;
+
+/** Fixture pairs by name: the dialect's migration cases, and pairs for the kinds they lack. */
+const differingPairs: readonly (readonly [string, string, string])[] = [
+  ...globSync("*/after.sql", { cwd: migrationCases })
+    .map((file) => file.slice(0, -"/after.sql".length))
+    .toSorted()
+    .map(
+      (name) => [name, caseScript(`${name}/before.sql`), caseScript(`${name}/after.sql`)] as const,
+    ),
+  ["comments", commented.replaceAll(/^COMMENT ON .*$/gm, ""), commented],
+  ["enum labels", enumPair, enumPair.replace("()", "('x')")],
+  [
+    "trigger",
+    triggerPair,
+    `${triggerPair}; CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()`,
+  ],
+  ["extension", "", "CREATE EXTENSION citext"],
+];
+
+interface ModelObject {
+  readonly identity?: unknown;
+  readonly indexes?: readonly { readonly name: string }[];
+  readonly name: string;
+  readonly signature?: unknown;
+}
+
+const modelKinds = [
+  "enums",
+  "extensions",
+  "functions",
+  "namespaces",
+  "sequences",
+  "tables",
+  "triggers",
+  "views",
+] as const;
+
+/** The objects that differ between two models, each with the names its lines may use. */
+const differingObjects = (left: DatabaseSchema, right: DatabaseSchema) =>
+  modelKinds.flatMap((kind) => {
+    const keyed = (model: DatabaseSchema) =>
+      new Map(
+        ((model[kind] ?? []) as readonly ModelObject[]).map((item) => [
+          JSON.stringify([item.identity, item.name, item.signature]),
+          item,
+        ]),
+      );
+    const [before, after] = [keyed(left), keyed(right)];
+    return [...new Set([...before.keys(), ...after.keys()])].flatMap((key) => {
+      const found = [before.get(key), after.get(key)];
+      if (JSON.stringify(found[0]) === JSON.stringify(found[1])) {
+        return [];
+      }
+      const names = found.flatMap((item) =>
+        item ? [item.name, ...(item.indexes ?? []).map((index) => index.name)] : [],
+      );
+      return [{ kind, names }];
+    });
+  });
+
+for (const [name, before, after] of differingPairs) {
+  native(`H2: ${name}: every differing model object shows in the fingerprint`, async () => {
+    const [recorded, actual] = [await live(before), await live(after)];
+    const lines = describeDifferences(recorded.fingerprint, actual.fingerprint);
+    const objects = differingObjects(recorded.model, actual.model);
+    // Every pair changes the catalog, even where the model does not (`operator-changes`).
+    assert.ok(lines.length > 0);
+    for (const { kind, names } of objects) {
+      assert.ok(
+        names.some((object) =>
+          lines.some((line) => new RegExp(`[. ]${object}(?![A-Za-z0-9_])`).test(line)),
+        ),
+        `${kind} ${names.join(", ")} in ${lines.join("; ")}`,
+      );
+    }
+  });
+}

@@ -10,23 +10,51 @@ import { Effect } from "effect";
 import pg from "pg";
 
 import { document } from "@uncutsql/codec";
+import type { DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
+import {
+  supportedBuiltinTypes,
+  unsupportedBuiltinTypes,
+} from "../src/codecs/builtin-type-names.ts";
 import { indexMethods } from "../src/codecs/create-index.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
-import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
-import type { DataType, IndexMethod } from "../src/index.ts";
+import {
+  createTrigger,
+  extensionByName,
+  extensionCatalog,
+  fromDatabaseSchema,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
+import type {
+  DataType,
+  DataTypeName,
+  ExtensionEntry,
+  ExtensionVolatility,
+  IndexMethod,
+} from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
-import { tableConstraintNames } from "../src/migration/names.ts";
-import { builtinFunctionNames } from "../src/model/builtin-functions.ts";
+import { namedConstraints, tableConstraintNames } from "../src/migration/names.ts";
+import {
+  builtinAggregateNames,
+  builtinFunctionNames,
+  builtinTriggerFunctions,
+  internalTriggerFunctions,
+} from "../src/model/builtin-functions.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
 import {
   ambiguousDefaults,
+  ambiguousExtensionDefaults,
   defaultOperatorClass,
+  extensionColumnDefault,
   operatorClasses,
 } from "../src/model/operator-classes.ts";
 import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
+import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
+import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
+import { extractTests } from "./native/extract.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
   externalCluster,
@@ -37,6 +65,8 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { modelOf, script, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const server = nativeServer();
 
@@ -63,6 +93,18 @@ const stripDeclarations = (text: string): string =>
 /** What creates a fixture's catalog in an empty database: its setup, then `text`. */
 const runnable = (file: string, text = source(file)): string =>
   `${setupOf(file)}\n${stripDeclarations(text)}`;
+
+/**
+ * Runs a document as one query, except that each `CREATE INDEX CONCURRENTLY` is a query of its
+ * own: a multi-statement query is a transaction block (ADR 0030, probe P1).
+ */
+const execute = async (client: pg.Client, text: string): Promise<void> => {
+  for (const part of text.split(/^(CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b[^;]*;?)/im)) {
+    if (part.trim() !== "") {
+      await client.query(part);
+    }
+  }
+};
 
 const schemaDocument = document(schema, trivia);
 const format = (text: string): string =>
@@ -149,7 +191,10 @@ test("configuration: UNCUTSQL_POSTGRES=off skips with a visible reason", () => {
     reason: offReason,
   });
   assert.equal(
-    resolveServerConfig({ UNCUTSQL_POSTGRES: "off", UNCUTSQL_POSTGRES_URL: "postgres://h/d" }).kind,
+    resolveServerConfig({
+      UNCUTSQL_POSTGRES: "off",
+      UNCUTSQL_POSTGRES_URL: "postgres://h/d",
+    }).kind,
     "off",
   );
   assert.match(offReason, /UNCUTSQL_POSTGRES=off/);
@@ -162,7 +207,10 @@ test("configuration: UNCUTSQL_POSTGRES=off skips with a visible reason", () => {
 
 test("configuration: UNCUTSQL_POSTGRES_URL selects an external server", () => {
   const url = "postgres://user:secret@db.example:5433/admin?sslmode=disable";
-  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES_URL: url }), { kind: "external", url });
+  assert.deepEqual(resolveServerConfig({ UNCUTSQL_POSTGRES_URL: url }), {
+    kind: "external",
+    url,
+  });
   assert.throws(
     () => resolveServerConfig({ UNCUTSQL_POSTGRES_URL: "mysql://h/d" }),
     /postgres:\/\/ or postgresql:\/\//,
@@ -199,7 +247,7 @@ test("configuration: a missing server fails with the underlying error and the re
 
 // `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
 // cannot run without a setup.
-const valid = [...filesOf("valid"), ...filesOf("valid-external")];
+const valid = [...filesOf("valid"), ...filesOf("valid-external"), ...filesOf("valid-concurrent")];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -215,7 +263,7 @@ const uncutsqlOnly = outOfScope.filter((file) =>
 for (const file of [...valid, ...outOfScope.filter((item) => !uncutsqlOnly.includes(item))]) {
   native(`PostgreSQL accepts ${file}`, async () => {
     await server.withDatabase(async (client) => {
-      await client.query(runnable(file));
+      await execute(client, runnable(file));
     });
   });
 }
@@ -233,7 +281,7 @@ for (const file of [...invalid, ...uncutsqlOnly]) {
 
 const snapshot = (text: string) =>
   server.withDatabase(async (client) => {
-    await client.query(text);
+    await execute(client, text);
     return catalogSnapshot(client);
   });
 
@@ -407,8 +455,11 @@ native("a function's search_path is stored as the model normalizes it", async ()
         )
       ).rows[0]!.names;
     });
-    const written = (model.functions![0]!.definition["configuration"] as { search_path: string[] })
-      .search_path;
+    const written = (
+      model.functions![0]!.definition["configuration"] as {
+        search_path: string[];
+      }
+    ).search_path;
     // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
     const quoted = written.map((name) =>
       /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
@@ -424,7 +475,7 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
     const model = convertModel(source(file));
     assert.ok(model.functions!.length > 0);
     const rows = await server.withDatabase(async (client) => {
-      await client.query(source(file));
+      await client.query(runnable(file));
       return (
         await client.query<{
           body: string;
@@ -437,13 +488,21 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
             format_type(p.prorettype, NULL) AS result,
             ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS u(t, o) ORDER BY o) AS types
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`,
+          WHERE p.prokind = 'f' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+            AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+              AND d.objid = p.oid AND d.deptype = 'e')`,
         )
       ).rows;
     });
+    // `format_type` qualifies an extension type outside `public` (ADR 0026 Decision 3).
     const typeText = (type: unknown) => {
-      const { dimensions, name } = type as { dimensions?: number; name: string };
-      return dimensions === undefined ? name : `${name}[]`;
+      const { dimensions, name, schema } = type as {
+        dimensions?: number;
+        name: string;
+        schema?: string;
+      };
+      const base = schema === undefined || schema === "public" ? name : `${schema}.${name}`;
+      return dimensions === undefined ? base : `${base}[]`;
     };
     const declared = model.functions!.map((fn) => {
       const returns = fn.definition["returns"] as {
@@ -591,9 +650,14 @@ const contypes = {
 
 const constraintRows = (text: string) =>
   server.withDatabase(async (client) => {
-    await client.query(text);
+    await execute(client, text);
     return (
-      await client.query<{ name: string; schema: string; table: string; type: string }>(
+      await client.query<{
+        name: string;
+        schema: string;
+        table: string;
+        type: string;
+      }>(
         `SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type
         FROM pg_constraint con
         JOIN pg_class c ON c.oid = con.conrelid
@@ -672,7 +736,12 @@ native("the built-in operator classes match pg_opclass (ADR 0020 Decision 3)", a
   const rows = await server.withDatabase(
     async (client) =>
       (
-        await client.query<{ default: boolean; input: string; method: IndexMethod; name: string }>(
+        await client.query<{
+          default: boolean;
+          input: string;
+          method: IndexMethod;
+          name: string;
+        }>(
           `SELECT am.amname AS method, c.opcname AS name, format_type(c.opcintype, NULL) AS input,
             c.opcdefault AS "default"
           FROM pg_opclass c JOIN pg_am am ON am.oid = c.opcmethod
@@ -700,8 +769,8 @@ native(
     ];
     const typeOf = (sql: string): DataType =>
       sql.endsWith("[]")
-        ? { dimensions: 1, name: sql.slice(0, -2) as DataType["name"] }
-        : { name: sql as DataType["name"] };
+        ? { dimensions: 1, name: sql.slice(0, -2) as DataTypeName }
+        : { name: sql as DataTypeName };
     await server.withDatabase(async (client) => {
       const definition = async (sql: string): Promise<string | undefined> => {
         await client.query("BEGIN");
@@ -756,6 +825,80 @@ native(
   },
 );
 
+native("PostgreSQL picks and omits the extension default operator classes (ADR 0026)", async () => {
+  const names = ["btree_gin", "btree_gist", "citext", "hstore"];
+  const types = [
+    ...typeNames.filter((name) => name !== "float"),
+    "integer[]",
+    "text[]",
+    "citext",
+    "hstore",
+  ];
+  const typeOf = (sql: string): DataType =>
+    sql.endsWith("[]")
+      ? { dimensions: 1, name: sql.slice(0, -2) as DataTypeName }
+      : sql === "citext" || sql === "hstore"
+        ? { name: sql, schema: "public" }
+        : { name: sql as DataTypeName };
+  await server.withDatabase(async (client) => {
+    for (const name of names) {
+      await client.query(`CREATE EXTENSION ${name}`);
+    }
+    const definition = async (sql: string): Promise<string | undefined> => {
+      await client.query("BEGIN");
+      try {
+        await client.query(sql);
+        return (await client.query<{ d: string }>("SELECT pg_get_indexdef('i'::regclass) AS d"))
+          .rows[0]!.d;
+      } catch {
+        return undefined;
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    };
+    const ambiguous: Record<string, string[]> = {};
+    // The built-in methods that an extension provides default classes for.
+    for (const method of ["btree", "gin", "gist", "hash"]) {
+      const classes = names
+        .flatMap((name) => extensionByName(name)!.operatorClasses)
+        .filter((item) => item.method === method);
+      const found = new Set<string>();
+      for (const type of types) {
+        const table = `CREATE TABLE t (c ${type}); `;
+        const picked = await definition(`${table} CREATE INDEX i ON t USING ${method} (c)`);
+        const expected =
+          defaultOperatorClass(method, typeOf(type)) ??
+          extensionColumnDefault(method, typeOf(type))?.value.name;
+        assert.equal(picked !== undefined, expected !== undefined, `${method} ${type}`);
+        for (const item of classes) {
+          const sql = `${table} CREATE INDEX i ON t USING ${method} (c ${item.name})`;
+          const written = await definition(sql);
+          if (written === undefined) {
+            continue;
+          }
+          // pg_get_indexdef omits exactly the class the column rule drops.
+          assert.equal(!written.includes(` ${item.name})`), item.name === expected, sql);
+          const onExpression = await definition(
+            `${table} CREATE INDEX i ON t USING ${method} ((c::${type}) ${item.name})`,
+          );
+          assert.equal(
+            onExpression?.includes(` ${item.name})`),
+            written.includes(` ${item.name})`),
+            sql,
+          );
+          if (item.default && written.includes(` ${item.name})`)) {
+            found.add(item.name);
+          }
+        }
+      }
+      if (found.size > 0) {
+        ambiguous[method] = [...found].toSorted();
+      }
+    }
+    assert.deepEqual(ambiguous, ambiguousExtensionDefaults);
+  });
+});
+
 native("PostgreSQL rejects what the index method capability diagnostics report", async () => {
   await server.withDatabase(async (client) => {
     await client.query("CREATE TABLE t (a integer, b integer, j jsonb)");
@@ -799,7 +942,11 @@ native(
     const rows = await server.withDatabase(
       async (client) =>
         (
-          await client.query<{ context: string; source: string; target: string }>(
+          await client.query<{
+            context: string;
+            source: string;
+            target: string;
+          }>(
             `SELECT format_type(castsource, NULL) AS source, format_type(casttarget, NULL) AS target,
             castcontext AS context
           FROM pg_cast
@@ -836,6 +983,565 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   assert.deepEqual([...builtinFunctionNames].toSorted(), native);
 });
 
+// ADR 0028 Decision 1: `builtin-type-names.ts` equals the types of `pg_catalog`.
+native("builtin-type-names.ts equals the type names of pg_catalog", async () => {
+  const rows = await server.withDatabase(
+    async (client) =>
+      (
+        await client.query<{ array: boolean; typname: string }>(
+          `SELECT t.typname, EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
+             FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace`,
+        )
+      ).rows,
+  );
+  const names = rows.filter((row) => !row.array).map((row) => row.typname);
+  assert.deepEqual(
+    [...supportedBuiltinTypes, ...unsupportedBuiltinTypes].toSorted(),
+    names.toSorted(),
+  );
+  // The codec reads every array type as `_` and a listed name.
+  const listed = new Set(names);
+  for (const { typname } of rows.filter((row) => row.array)) {
+    assert.ok(typname.startsWith("_") && listed.has(typname.slice(1)), typname);
+  }
+});
+
+// ADR 0027 Decision 3: the built-in trigger functions and aggregates equal those of pg_catalog.
+native("the built-in trigger functions and aggregates equal those of pg_proc", async () => {
+  await server.withDatabase(async (client) => {
+    const names = async (condition: string) =>
+      (
+        await client.query<{ proname: string }>(
+          `SELECT DISTINCT proname FROM pg_proc
+            WHERE pronamespace = 'pg_catalog'::regnamespace AND ${condition}`,
+        )
+      ).rows
+        .map((row) => row.proname)
+        .toSorted();
+    assert.deepEqual(
+      await names("prorettype = 'trigger'::regtype AND pronargs = 0"),
+      [...builtinTriggerFunctions, ...internalTriggerFunctions].toSorted(),
+    );
+    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames].toSorted());
+  });
+});
+
+// ADR 0027 Decisions 1 and 2: the canonical statement of a trigger is PostgreSQL's own.
+const triggerDefinitions = (text: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(text);
+    await client.query("SET search_path = pg_catalog");
+    const { rows } = await client.query<{
+      definition: string;
+      name: string;
+      schema: string;
+      table: string;
+    }>(
+      `SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
+          pg_get_triggerdef(t.oid) AS definition
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE NOT t.tgisinternal`,
+    );
+    return byTriggerKey(
+      rows.map((row) => ({
+        definition: row.definition,
+        key: JSON.stringify([row.schema, row.table, row.name]),
+      })),
+    );
+  });
+
+const byTriggerKey = <A extends { readonly key: string }>(items: readonly A[]): readonly A[] =>
+  items.toSorted((left, right) => (left.key < right.key ? -1 : 1));
+
+/** One trigger statement as the codec writes it, which drops redundant parentheses. */
+const formatTrigger = (text: string): string => {
+  const rule = document(createTrigger, trivia);
+  return Effect.runSync(rule.encode(Effect.runSync(rule.decode(text))));
+};
+
+for (const file of filesOf("valid-triggers")) {
+  native(`${file}: pg_get_triggerdef equals the canonical trigger statements`, async () => {
+    const statements = Effect.runSync(fromDatabaseSchema(convertModel(source(file))));
+    const canonical = byTriggerKey(
+      statements.flatMap((item) =>
+        item._tag === "CreateTrigger"
+          ? [
+              {
+                definition: Effect.runSync(createTrigger.encode(item)),
+                key: JSON.stringify([item.schema, item.table, item.name]),
+              },
+            ]
+          : [],
+      ),
+    );
+    const live = await triggerDefinitions(runnable(file));
+    assert.deepEqual(
+      live.map(({ definition, key }) => ({
+        // PostgreSQL parenthesizes every operator of a condition; nothing else differs.
+        definition: definition.includes(" WHEN (") ? formatTrigger(definition) : definition,
+        key,
+      })),
+      canonical,
+    );
+    assert.deepEqual(await triggerDefinitions(runnable(file, fromModel(source(file)))), live);
+  });
+}
+
+for (const { postgresAccepts, sql } of rejectedTriggers) {
+  const verdict = postgresAccepts ? "creates" : "rejects";
+  native(`PostgreSQL ${verdict} the trigger case: ${sql}`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(triggerSetup);
+      await (postgresAccepts
+        ? client.query(sql)
+        : assert.rejects(client.query(sql), pg.DatabaseError));
+    });
+  });
+}
+
+// ADR 0026 Decision 3: the extension catalog equals the members of each extension.
+
+/** A catalog object as text, whatever the order of its keys. */
+const canonical = (item: unknown): string =>
+  JSON.stringify(item, (_, value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).toSorted(([left], [right]) => (left < right ? -1 : 1)),
+        )
+      : value,
+  );
+
+/** An entry with its lists in one order, to compare as values. */
+const sortedEntry = (entry: ExtensionEntry): ExtensionEntry => {
+  const sorted = <A>(items: readonly A[]): readonly A[] =>
+    items.toSorted((left, right) => (canonical(left) < canonical(right) ? -1 : 1));
+  return {
+    ...entry,
+    accessMethods: sorted(entry.accessMethods),
+    functions: sorted(entry.functions),
+    operatorClasses: sorted(entry.operatorClasses),
+    requires: sorted(entry.requires),
+    types: sorted(entry.types),
+  };
+};
+
+/**
+ * Creates `name` in the database of `client` and reads its catalog entry from the server, with the
+ * generation query of DEVELOPMENT.md. A type with `typmodin` gets the modifier rule of `known`.
+ */
+const liveExtension = async (
+  client: pg.Client,
+  name: string,
+  known: ExtensionEntry,
+): Promise<ExtensionEntry> => {
+  await client.query(`CREATE EXTENSION ${client.escapeIdentifier(name)}`);
+  const rows = async <R extends pg.QueryResultRow>(sql: string): Promise<R[]> =>
+    (await client.query<R>(sql, [name])).rows;
+  const member = (catalog: string) => `EXISTS (SELECT FROM pg_depend d
+    JOIN pg_extension e ON e.oid = d.refobjid
+    WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = '${catalog}'::regclass
+      AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`;
+  const [extension] = await rows<{
+    comment: string;
+    config: unknown;
+    requires: string[] | null;
+    trusted: boolean;
+  }>(
+    `SELECT a.comment, v.requires::text[] AS requires, v.trusted, e.extconfig AS config
+    FROM pg_extension e
+    JOIN pg_available_extensions a ON a.name = e.extname
+    JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+    WHERE e.extname = $1`,
+  );
+  // ADR 0026 Decision 5 relies on this: no catalog extension has configuration tables.
+  assert.equal(extension!.config, null, `${name}: extconfig`);
+  const types = await rows<{
+    arrays: boolean;
+    modified: boolean;
+    name: string;
+  }>(
+    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified
+    FROM pg_type x WHERE ${member("pg_type")}
+      AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid)`,
+  );
+  const functions = await rows<{
+    arguments: string[];
+    defaults: number;
+    kind: string;
+    name: string;
+    result: string;
+    variadic: boolean;
+    volatility: ExtensionVolatility;
+  }>(
+    `SELECT proname AS name,
+      ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes) WITH ORDINALITY AS u(t, i)
+        ORDER BY i) AS arguments,
+      pg_get_function_result(oid) AS result,
+      CASE provolatile WHEN 'i' THEN 'immutable' WHEN 's' THEN 'stable' ELSE 'volatile' END
+        AS volatility,
+      pronargdefaults AS defaults, provariadic <> 0 AS variadic, prokind AS kind
+    FROM pg_proc x WHERE ${member("pg_proc")}
+      AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
+      AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
+        (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout))`,
+  );
+  const operatorClasses = await rows<{
+    default: boolean;
+    input: string;
+    method: string;
+    name: string;
+  }>(
+    `SELECT am.amname AS method, x.opcname AS name, format_type(x.opcintype, NULL) AS input,
+      x.opcdefault AS "default"
+    FROM pg_opclass x JOIN pg_am am ON am.oid = x.opcmethod WHERE ${member("pg_opclass")}`,
+  );
+  const methods = await rows<{ amname: string }>(
+    `SELECT amname FROM pg_am x WHERE ${member("pg_am")}`,
+  );
+  return {
+    accessMethods: methods.map((row) => row.amname),
+    comment: extension!.comment,
+    functions: functions.map((fn) => {
+      assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
+      return {
+        arguments: fn.arguments,
+        name: fn.name,
+        result: fn.result,
+        volatility: fn.volatility,
+        ...(fn.defaults > 0 ? { defaults: fn.defaults } : {}),
+        ...(fn.variadic ? { variadic: true as const } : {}),
+        ...(fn.kind === "a" ? { aggregate: true as const } : {}),
+      };
+    }),
+    name,
+    operatorClasses,
+    requires: extension!.requires ?? [],
+    trusted: extension!.trusted,
+    types: types.map((type) => ({
+      arrays: type.arrays,
+      modifier: type.modified
+        ? (known.types.find((found) => found.name === type.name)?.modifier ?? "none")
+        : "none",
+      name: type.name,
+    })),
+  };
+};
+
+const availableExtension = async (client: pg.Client, name: string): Promise<boolean> =>
+  (await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [name])).rowCount ===
+  1;
+
+for (const entry of extensionCatalog.filter(({ name }) => name !== "vector")) {
+  native(`the extension catalog entry of ${entry.name} matches the server`, async () => {
+    await server.withDatabase(async (client) => {
+      // A missing contrib extension is a packaging regression, never a skip.
+      assert.ok(
+        await availableExtension(client, entry.name),
+        `contrib extension ${entry.name} is not in pg_available_extensions`,
+      );
+      assert.deepEqual(
+        sortedEntry(await liveExtension(client, entry.name, entry)),
+        sortedEntry(entry),
+      );
+    });
+  });
+}
+
+native("the extension catalog entry of vector matches the server", async (t) => {
+  await server.withDatabase(async (client) => {
+    if (!(await availableExtension(client, "vector"))) {
+      t.skip("extension vector is not available on this server");
+      return;
+    }
+    const entry = extensionByName("vector")!;
+    const live = await liveExtension(client, "vector", entry);
+    // The hand-written entry lists the documented functions: each one must exist as written. The
+    // others are reported, to complete the entry.
+    const signatures = (found: ExtensionEntry) =>
+      new Set(sortedEntry(found).functions.map(canonical));
+    const written = signatures(entry);
+    const served = signatures(live);
+    assert.deepEqual(
+      [...written].filter((fn) => !served.has(fn)),
+      [],
+    );
+    for (const fn of [...served].filter((fn) => !written.has(fn))) {
+      t.diagnostic(`vector function not in the catalog: ${fn}`);
+    }
+    assert.deepEqual(
+      sortedEntry({ ...live, functions: [] }),
+      sortedEntry({ ...entry, functions: [] }),
+    );
+    for (const type of entry.types) {
+      assert.ok(type.modifier !== "none", type.name);
+      const { max, min } = type.modifier;
+      await client.query(`SELECT NULL::${type.name}(${min}), NULL::${type.name}(${max})`);
+      for (const outside of [min - 1, max + 1]) {
+        await assert.rejects(client.query(`SELECT NULL::${type.name}(${outside})`));
+      }
+    }
+  });
+});
+
+// ADR 0029 Decision 1: canonical output gives PostgreSQL the comments of the model.
+
+/**
+ * Compares `pg_description` with the model, object by object: each has the comment of the model,
+ * or none, except the default comments of `public` and of extensions.
+ */
+const assertDescriptions = async (client: pg.Client, model: DatabaseSchema): Promise<void> => {
+  const describes = async (
+    comment: string | undefined,
+    sql: string,
+    ...values: readonly unknown[]
+  ) => {
+    const { rows } = await client.query<{ comment: string | null }>(sql, [...values]);
+    assert.deepEqual(
+      rows.map((row) => row.comment),
+      [comment ?? null],
+      values.join(" "),
+    );
+  };
+  const quote = (name: string) => client.escapeIdentifier(name);
+  const relation = ({ identity, name }: { identity: TableIdentity; name: string }) =>
+    `${quote(identity.schema!)}.${quote(name)}`;
+  const describesRelation = (comment: string | undefined, name: string) =>
+    describes(comment, "SELECT obj_description($1::regclass, 'pg_class') AS comment", name);
+  const describesColumn = (comment: string | undefined, name: string, column: string) =>
+    describes(
+      comment,
+      `SELECT col_description(attrelid, attnum) AS comment FROM pg_attribute
+      WHERE attrelid = $1::regclass AND attname = $2`,
+      name,
+      column,
+    );
+  for (const { comment, name } of model.namespaces!) {
+    await describes(
+      comment ?? (name === "public" ? "standard public schema" : undefined),
+      "SELECT obj_description($1::regnamespace, 'pg_namespace') AS comment",
+      quote(name),
+    );
+  }
+  for (const { comment, name } of model.extensions ?? []) {
+    await describes(
+      comment ?? extensionByName(name)!.comment,
+      "SELECT obj_description(oid, 'pg_extension') AS comment FROM pg_extension WHERE extname = $1",
+      name,
+    );
+  }
+  for (const item of model.enums ?? []) {
+    await describes(
+      item.comment,
+      "SELECT obj_description($1::regtype, 'pg_type') AS comment",
+      relation(item),
+    );
+  }
+  for (const item of model.sequences ?? []) {
+    await describesRelation(item.comment, relation(item));
+  }
+  for (const item of model.functions ?? []) {
+    await describes(
+      item.comment,
+      `SELECT obj_description(oid, 'pg_proc') AS comment FROM pg_proc
+      WHERE pronamespace = $1::regnamespace AND proname = $2 AND pronargs = $3`,
+      quote(item.identity.schema!),
+      item.name,
+      item.signature.length,
+    );
+  }
+  for (const table of model.tables) {
+    const name = relation(table);
+    await describesRelation(table.comment, name);
+    for (const column of table.columns) {
+      await describesColumn(column.comment, name, column.name);
+    }
+    for (const constraint of namedConstraints(table)) {
+      if (constraint.kind !== "NotNull") {
+        await describes(
+          constraint.constraint?.comment,
+          `SELECT obj_description(oid, 'pg_constraint') AS comment FROM pg_constraint
+          WHERE conrelid = $1::regclass AND conname = $2`,
+          name,
+          constraint.name,
+        );
+      }
+    }
+    for (const index of table.indexes ?? []) {
+      await describesRelation(
+        index.comment,
+        relation({ identity: table.identity, name: index.name }),
+      );
+    }
+  }
+  for (const view of model.views ?? []) {
+    const name = relation(view);
+    await describesRelation(view.comment, name);
+    const columns = await client.query<{ name: string }>(
+      "SELECT attname AS name FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0",
+      [name],
+    );
+    const names = columns.rows.map((row) => row.name);
+    for (const column of Object.keys(view.columnComments ?? {})) {
+      assert.ok(names.includes(column), `${name}.${column}`);
+    }
+    for (const column of names) {
+      await describesColumn(view.columnComments?.[column], name, column);
+    }
+  }
+  for (const trigger of model.triggers ?? []) {
+    await describes(
+      trigger.comment,
+      `SELECT obj_description(oid, 'pg_trigger') AS comment FROM pg_trigger
+      WHERE tgrelid = $1::regclass AND tgname = $2`,
+      relation({ identity: trigger.target, name: trigger.target.name }),
+      trigger.name,
+    );
+  }
+};
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: the canonical output of ${name} gives the model's pg_description`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(text));
+      await assertDescriptions(client, convertModel(text));
+    });
+  });
+}
+
+// ADR 0029 Decision 3: migrations give PostgreSQL the comments of the after model.
+
+const commentMigration = (beforeSql: string, afterSql: string): string => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  return Effect.runSync(script(upMigration(before, after), before, after));
+};
+
+/** The statements of a script without its envelope. */
+const body = (sql: string) => sql.split("\n").filter((line) => !/^(BEGIN|COMMIT|--)/.test(line));
+
+for (const [name, text] of Object.entries({ commented, defaultComments, quotedComments })) {
+  native(`comments: migrating from an empty database to ${name} gives its comments`, async () => {
+    await server.withDatabase(async (client) => {
+      await client.query(
+        commentMigration("", text).replace(
+          /^BEGIN;$/m,
+          "BEGIN;\nSET LOCAL check_function_bodies = off;",
+        ),
+      );
+      await assertDescriptions(client, convertModel(text));
+    });
+  });
+}
+
+const commentedTable = (comments: string) =>
+  `CREATE EXTENSION citext; CREATE TABLE t (a integer); ${comments}`;
+
+for (const [title, beforeComments, afterComments, statement] of [
+  [
+    "a changed comment is one statement",
+    "COMMENT ON COLUMN t.a IS 'old';",
+    "COMMENT ON COLUMN t.a IS 'new';",
+    "COMMENT ON COLUMN public.t.a IS 'new';",
+  ],
+  [
+    "a removed comment is IS NULL",
+    "COMMENT ON TABLE t IS 'old';",
+    "",
+    "COMMENT ON TABLE public.t IS NULL;",
+  ],
+  [
+    "removing an extension's comment restores its default",
+    "COMMENT ON EXTENSION citext IS 'mine';",
+    "",
+    "COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';",
+  ],
+  [
+    "removing the comment of public restores its default",
+    "COMMENT ON SCHEMA public IS 'mine';",
+    "",
+    "COMMENT ON SCHEMA public IS 'standard public schema';",
+  ],
+] as const) {
+  native(`comments: ${title}`, async () => {
+    const beforeSql = commentedTable(beforeComments);
+    const afterSql = commentedTable(afterComments);
+    const sql = commentMigration(beforeSql, afterSql);
+    assert.deepEqual(body(sql), [statement]);
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(beforeSql));
+      await client.query(sql);
+      await assertDescriptions(client, convertModel(afterSql));
+    });
+  });
+}
+
+// ADR 0029 Decision 3, item 2: recreated objects get their comments back, kept ones keep them.
+const rebuilt = (type: string, value: number, timing: string) => `
+CREATE TABLE t (a ${type}, b integer, CONSTRAINT k CHECK (b > ${value}));
+CREATE INDEX i ON t (b) WHERE b > ${value};
+CREATE VIEW v AS SELECT t.a FROM t;
+CREATE FUNCTION f(x integer) RETURNS ${type} LANGUAGE sql AS 'select 1';
+CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+CREATE TRIGGER r ${timing} UPDATE ON t FOR EACH ROW EXECUTE FUNCTION g();
+COMMENT ON COLUMN t.a IS 'a';
+COMMENT ON CONSTRAINT k ON t IS 'k';
+COMMENT ON INDEX i IS 'i';
+COMMENT ON VIEW v IS 'v';
+COMMENT ON COLUMN v.a IS 'v a';
+COMMENT ON FUNCTION f(integer) IS 'f';
+COMMENT ON TRIGGER r ON t IS 'r';`;
+
+for (const [title, beforeSql, afterSql, statements] of [
+  [
+    "a retyped column keeps its comment without a statement",
+    "CREATE TABLE t (a integer UNIQUE); COMMENT ON COLUMN t.a IS 'a'; COMMENT ON CONSTRAINT t_a_key ON t IS 'key';",
+    "CREATE TABLE t (a bigint UNIQUE); COMMENT ON COLUMN t.a IS 'a'; COMMENT ON CONSTRAINT t_a_key ON t IS 'key';",
+    [],
+  ],
+  [
+    "a rebuilt view, function, trigger, constraint and index get their comments back",
+    rebuilt("integer", 0, "BEFORE"),
+    rebuilt("bigint", 1, "AFTER"),
+    [
+      "COMMENT ON FUNCTION public.f(INTEGER) IS 'f';",
+      "COMMENT ON CONSTRAINT k ON public.t IS 'k';",
+      "COMMENT ON INDEX public.i IS 'i';",
+      "COMMENT ON VIEW public.v IS 'v';",
+      "COMMENT ON COLUMN public.v.a IS 'v a';",
+      "COMMENT ON TRIGGER r ON public.t IS 'r';",
+    ],
+  ],
+] as const) {
+  native(`comments: ${title}`, async () => {
+    const sql = commentMigration(beforeSql, afterSql);
+    assert.deepEqual(
+      body(sql).filter((line) => line.startsWith("COMMENT ON")),
+      statements,
+    );
+    await server.withDatabase(async (client) => {
+      await client.query(fromModel(beforeSql));
+      await client.query(sql);
+      await assertDescriptions(client, convertModel(afterSql));
+    });
+  });
+}
+
+native("comments: a failing migration rolls the comment back (P6)", async () => {
+  const beforeSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'old';";
+  const afterSql = "CREATE TABLE t (a integer); COMMENT ON TABLE t IS 'new';";
+  const sql = commentMigration(beforeSql, afterSql);
+  await server.withDatabase(async (client) => {
+    await client.query(fromModel(beforeSql));
+    await assert.rejects(
+      client.query(sql.replace(/^COMMIT;$/m, "SELECT 1 / 0;\nCOMMIT;")),
+      /division by zero/,
+    );
+    await client.query("ROLLBACK");
+    await assertDescriptions(client, convertModel(beforeSql));
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 7. Column facts (ADR 0005, Decision 2): write policies of identity and generated columns,
 // usable defaults, insert-time narrowing and CREATE TABLE-time literal coercion.
@@ -849,8 +1555,14 @@ const columnFacts = (text: string) =>
 
 native("an ALWAYS identity rejects an explicit insert and an update", async () => {
   const text = "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY, v text)";
-  assert.deepEqual(columnFacts(text)[0]?.insert.allowed, { status: "known", value: false });
-  assert.deepEqual(columnFacts(text)[0]?.update.allowed, { status: "known", value: false });
+  assert.deepEqual(columnFacts(text)[0]?.insert.allowed, {
+    status: "known",
+    value: false,
+  });
+  assert.deepEqual(columnFacts(text)[0]?.update.allowed, {
+    status: "known",
+    value: false,
+  });
   await server.withDatabase(async (client) => {
     await client.query(text);
     await client.query("INSERT INTO t (v) VALUES ('a')");
@@ -989,13 +1701,308 @@ for (const declaration of [
 // ---------------------------------------------------------------------------
 // 8. Lowering oracle (ADR 0004 Decision 7, items 1 and 2): corpus and pair-case migrations.
 
+// Migrations of schemas with extensions run natively from PGA-05-10.
 migrationTests(
   native,
   server,
-  valid.map((file) => ({
-    file,
-    runnable: runnable(file),
-    setup: setupOf(file),
-    text: source(file),
-  })),
+  [...valid, ...filesOf("valid-triggers"), ...filesOf("valid-enums")]
+    // Migrations refuse the CONCURRENTLY opt-in (ADR 0030).
+    .filter((file) => !file.startsWith("valid-concurrent/"))
+    .filter((file) => !/\bEXTENSION\b/.test(source(file)))
+    .map((file) => ({
+      file,
+      runnable: runnable(file),
+      setup: setupOf(file),
+      text: source(file),
+    })),
 );
+
+// The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
+extractTests(
+  native,
+  server,
+  [
+    ...[...valid, ...filesOf("valid-triggers"), ...filesOf("valid-enums")].map((file) => ({
+      name: file,
+      runnable: runnable(file),
+      setup: setupOf(file),
+      text: source(file),
+    })),
+    ...Object.entries({ commented, quotedComments }).map(([name, text]) => ({
+      name,
+      runnable: text,
+      setup: "",
+      text,
+    })),
+  ],
+  execute,
+);
+
+// ---------------------------------------------------------------------------
+// 9. Trigger migrations (ADR 0027 Decision 4).
+
+const counting =
+  "CREATE FUNCTION count_hit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.hits := OLD.hits + 1; RETURN NEW; END';";
+const hitsTable = (type: string) =>
+  `CREATE TABLE t (id integer, a ${type}, b ${type}, hits integer NOT NULL DEFAULT 0);`;
+const counter = (name: string, head: string, call = "count_hit()") =>
+  `CREATE TRIGGER ${name} ${head} EXECUTE FUNCTION ${call};`;
+const logged = `CREATE TABLE log (a integer);
+  CREATE FUNCTION record() RETURNS trigger LANGUAGE plpgsql
+    AS 'BEGIN INSERT INTO log VALUES (NEW.a); RETURN NEW; END';`;
+
+const upScript = (before: string, after: string, resolutions?: Resolutions): string => {
+  const from = modelOf(before);
+  const to = modelOf(after);
+  return Effect.runSync(script(upMigration(from, to, resolutions), from, to)).replace(
+    /^BEGIN;$/m,
+    "BEGIN;\nSET LOCAL check_function_bodies = off;",
+  );
+};
+const snapshotAfter = (sql: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(sql);
+    return catalogSnapshot(client);
+  });
+
+interface TriggerPair {
+  readonly after: string;
+  readonly before: string;
+  /** Run after the migration: statements, then a query and its expected rows. */
+  readonly check: readonly [string, string, readonly object[]];
+  readonly resolutions?: Resolutions;
+  readonly seed?: string;
+}
+
+const triggerPair = (name: string, pair: TriggerPair) => {
+  native(`trigger migration: ${name}`, async () => {
+    const sql = upScript(pair.before, pair.after, pair.resolutions);
+    const fresh = await snapshotAfter(pair.after);
+    await server.withDatabase(async (client) => {
+      await client.query(pair.before);
+      await client.query(pair.seed ?? "SELECT 1");
+      await client.query(sql);
+      assert.deepEqual(await catalogSnapshot(client), fresh);
+      const [statements, query, rows] = pair.check;
+      await client.query(statements);
+      assert.deepEqual(
+        (await client.query(query)).rows.map((row: object) => ({ ...row })),
+        rows,
+      );
+    });
+  });
+};
+
+const updateHits: TriggerPair["check"] = [
+  "UPDATE t SET a = 2, b = 2",
+  "SELECT hits FROM t",
+  [{ hits: 1 }],
+];
+const oneRow = "INSERT INTO t (id, a, b) VALUES (1, 1, 1)";
+
+{
+  const triggers = `${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}
+    ${counter("when_b", "BEFORE UPDATE ON t FOR EACH ROW WHEN (new.b < 0)")}`;
+  triggerPair("retypes columns named by UPDATE OF and WHEN", {
+    after: `${counting} ${hitsTable("bigint")} ${triggers}`,
+    before: `${counting} ${hitsTable("integer")} ${triggers}`,
+    check: updateHits,
+    seed: oneRow,
+  });
+}
+
+{
+  const positive = (argument: string) =>
+    `CREATE FUNCTION positive(${argument} integer) RETURNS boolean LANGUAGE sql AS 'SELECT $1 > 0';`;
+  const trigger = (call: string) =>
+    counter("x", "BEFORE UPDATE ON t FOR EACH ROW WHEN (positive(new.a))", call);
+  triggerPair("recreates a WHEN function and replaces the trigger function by another", {
+    after: `${counting.replace("count_hit", "bump")} ${positive("value")} ${hitsTable("integer")} ${trigger("bump()")}`,
+    before: `${counting} ${positive("a")} ${hitsTable("integer")} ${trigger("count_hit()")}`,
+    check: updateHits,
+    resolutions: { "public.count_hit": { action: "drop" } },
+    seed: oneRow,
+  });
+}
+
+{
+  const view = (column: string) =>
+    `${logged} ${hitsTable("integer")} CREATE VIEW v AS SELECT ${column} AS a FROM t;
+      ${counter("insert_v", "INSTEAD OF INSERT ON v FOR EACH ROW", "record()")}`;
+  triggerPair("rebuilds a view with an INSTEAD OF trigger", {
+    after: view("b"),
+    before: view("a"),
+    check: ["INSERT INTO v VALUES (7)", "SELECT a FROM log", [{ a: 7 }]],
+  });
+}
+
+triggerPair("drops a table with its triggers", {
+  after: `${counting} CREATE TABLE kept (a integer);`,
+  before: `${counting} CREATE TABLE kept (a integer); ${hitsTable("integer")}
+    ${counter("x", "BEFORE UPDATE ON t FOR EACH ROW")}`,
+  check: ["SELECT 1", "SELECT count(*)::integer AS count FROM pg_trigger", [{ count: 0 }]],
+  resolutions: { "public.t": { action: "drop" } },
+});
+
+{
+  const constraint = (deferral: string) =>
+    `${logged} CREATE TABLE t (a integer);
+      CREATE CONSTRAINT TRIGGER c AFTER INSERT ON t ${deferral} FOR EACH ROW EXECUTE FUNCTION record();`;
+  triggerPair("replaces a changed constraint trigger", {
+    after: constraint("INITIALLY DEFERRED"),
+    before: constraint("DEFERRABLE"),
+    check: ["INSERT INTO t VALUES (3)", "SELECT a FROM log", [{ a: 3 }]],
+  });
+}
+
+{
+  const schemaWith = (type: string) =>
+    `${counting} CREATE TABLE t (reference ${type}, a integer, b integer, hits integer NOT NULL DEFAULT 0);
+      ${counter("updated", "BEFORE UPDATE ON t FOR EACH ROW")}`;
+  test("a rewrite leaves a trigger that does not name the column in place", () => {
+    assert.doesNotMatch(upScript(schemaWith("bigint"), schemaWith("numeric(20,0)")), /TRIGGER/);
+  });
+  triggerPair("keeps an unrelated trigger firing through a table rewrite", {
+    after: schemaWith("numeric(20,0)"),
+    before: schemaWith("bigint"),
+    check: updateHits,
+    seed: "INSERT INTO t (reference, a, b) VALUES (1, 1, 1)",
+  });
+}
+
+native("a failed trigger migration rolls the dropped triggers back", async () => {
+  const schemaWith = (type: string) =>
+    `${counting} ${hitsTable(type)} ${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}`;
+  const sql = upScript(schemaWith("integer"), schemaWith("smallint"));
+  await server.withDatabase(async (client) => {
+    await client.query(schemaWith("integer"));
+    await client.query("INSERT INTO t (id, a, b) VALUES (1, 100000, 1)");
+    const original = await catalogSnapshot(client);
+    await assert.rejects(client.query(sql), /out of range/);
+    await client.query("ROLLBACK");
+    assert.deepEqual(await catalogSnapshot(client), original);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 10. Enums (ADR 0028 Decisions 1 and 3).
+
+/** Every enum with its labels in sort order, and the type of every column and signature. */
+const enumCatalog = async (client: pg.Client) => {
+  await client.query("SET search_path = pg_catalog");
+  const rows = async (query: string) =>
+    (await client.query(query)).rows.map((row: object) => ({ ...row }));
+  return {
+    columns: await rows(`SELECT c.oid::regclass::text AS relation, a.attname,
+        format_type(a.atttypid, a.atttypmod) AS type
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      ORDER BY 1, a.attnum`),
+    enums: await rows(`SELECT format_type(t.oid, NULL) AS type,
+        coalesce(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+          FILTER (WHERE e.oid IS NOT NULL), '{}') AS labels
+      FROM pg_type t LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+      WHERE t.typtype = 'e' GROUP BY t.oid ORDER BY 1`),
+    functions: await rows(`SELECT p.oid::regproc::text AS name,
+        pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
+        ARRAY(SELECT format_type(u.type, NULL)
+          FROM unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY
+            AS u(type, at) ORDER BY u.at) AS types
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2`),
+  };
+};
+
+for (const file of filesOf("valid-enums")) {
+  native(`canonical enum output matches PostgreSQL: ${file}`, async () => {
+    const canonical = Effect.runSync(
+      Effect.flatMap(fromDatabaseSchema(convertModel(source(file))), (statements) =>
+        schemaDocument.encode(statements),
+      ),
+    );
+    const catalogOf = (text: string) =>
+      server.withDatabase(async (client) => {
+        await client.query(runnable(file, text));
+        return enumCatalog(client);
+      });
+    const written = await catalogOf(source(file));
+    assert.ok(written.enums.length >= 3 && written.columns.length > 0);
+    assert.deepEqual(await catalogOf(canonical), written);
+    const model = convertModel(source(file));
+    for (const item of [...(model.enums ?? []), ...(model.externals?.enums ?? [])]) {
+      await server.withDatabase(async (client) => {
+        await client.query(runnable(file, canonical));
+        const { rows } = await client.query<{ labels: string[] }>(
+          `SELECT coalesce(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+              FILTER (WHERE e.oid IS NOT NULL), '{}') AS labels
+            FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+              LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+            WHERE n.nspname = $1 AND t.typname = $2 GROUP BY t.oid`,
+          [item.identity.schema, item.name],
+        );
+        assert.deepEqual(rows[0]?.labels, item.values, `${item.identity.schema}.${item.name}`);
+      });
+    }
+  });
+}
+
+// ADR 0028 Decision 3: PostgreSQL refuses when the object is created what the model refuses.
+native("PostgreSQL refuses unknown enum literals and enum_ops on other types", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(`CREATE TYPE s AS ENUM ('a', 'b');
+      CREATE TABLE t (id integer, e s, x text);
+      CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`);
+    const unknown = /invalid input value for enum s: "z"/;
+    for (const [statement, error] of [
+      ["ALTER TABLE t ALTER e SET DEFAULT 'z'", unknown],
+      ["CREATE TABLE v (e s[] DEFAULT '{a,z}')", unknown],
+      ["SELECT ' [0:1] = { a , z } '::s[]", unknown],
+      ["SELECT ARRAY['a', 'z']::s[]", unknown],
+      ["ALTER TABLE t ADD CHECK (e <> 'z')", unknown],
+      ["ALTER TABLE t ADD CHECK (e IN ('a', 'z'))", unknown],
+      ["ALTER TABLE t ADD CHECK (e = ANY (ARRAY['z'::s]))", unknown],
+      ["CREATE INDEX ON t (id) WHERE e >= 'z'", unknown],
+      ["CREATE VIEW v AS WITH c AS (SELECT e AS k FROM t) SELECT k FROM c WHERE k = 'z'", unknown],
+      [
+        "CREATE TRIGGER g BEFORE UPDATE ON t FOR EACH ROW WHEN (new.e = 'z') EXECUTE FUNCTION f()",
+        unknown,
+      ],
+      // An uncast ARRAY is text[], which PostgreSQL refuses even with known labels.
+      ["ALTER TABLE t ADD CHECK (e = ANY (ARRAY['a']))", /operator does not exist: s = text/],
+      ["CREATE INDEX ON t (x enum_ops)", /does not accept data type text/],
+      ["CREATE INDEX ON t USING hash (x enum_ops)", /does not accept data type text/],
+      ["CREATE INDEX ON t USING gin (e enum_ops)", /does not exist for access method "gin"/],
+    ] as const) {
+      await assert.rejects(client.query(statement), error, statement);
+    }
+    await client.query(`CREATE INDEX ON t (e enum_ops);
+      CREATE INDEX ON t USING hash (e enum_ops);
+      SELECT '{a,"b",NULL}'::s[]`);
+  });
+});
+
+// ADR 0028 Decision 3 hypothesis: the automatic array type `_name` moves out of the way.
+native("an enum, table or domain named like an array type does not collide", async () => {
+  for (const second of [
+    "CREATE TYPE _s AS ENUM ('b')",
+    "CREATE TABLE _s (a integer)",
+    "CREATE VIEW _s AS SELECT 1 AS a",
+  ]) {
+    for (const statements of [
+      ["CREATE TYPE s AS ENUM ('a')", second],
+      [second, "CREATE TYPE s AS ENUM ('a')"],
+    ]) {
+      await server.withDatabase(async (client) => {
+        for (const statement of statements) {
+          await client.query(statement);
+        }
+        const { rows } = await client.query<{ array: string }>(
+          "SELECT t.typname AS array FROM pg_type s JOIN pg_type t ON t.oid = s.typarray WHERE s.typname = 's'",
+        );
+        assert.ok(rows[0] !== undefined && rows[0].array !== "_s", statements.join("; "));
+      });
+    }
+  }
+});

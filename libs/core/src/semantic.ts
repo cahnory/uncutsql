@@ -27,7 +27,7 @@ export interface SemanticStructField extends SemanticElement {
 
 /**
  * Dialect-neutral, non-null database values. Numeric bounds are inclusive and exact decimal strings.
- * Nested domains are equal when they are structurally equal, field order included.
+ * Domains are equal when they are structurally equal, field and value order included.
  */
 export type SemanticValueDomain =
   | {
@@ -42,15 +42,15 @@ export type SemanticValueDomain =
       };
     }
   | {
-      readonly kind:
-        | "binary"
-        | "boolean"
-        | "date"
-        | "json"
-        | "opaque"
-        | "text"
-        | "time"
-        | "timestamp";
+      readonly kind: "binary" | "boolean" | "date" | "json" | "opaque" | "time" | "timestamp";
+    }
+  | {
+      readonly kind: "text";
+      /**
+       * The only non-null values the type allows, in the type's order: unique, compared exactly,
+       * possibly empty. Absent: any text.
+       */
+      readonly values?: readonly string[];
     }
   | {
       /** An ordered sequence. */
@@ -93,6 +93,8 @@ export interface SemanticInsertPolicy extends SemanticWritePolicy {
 }
 
 export interface SemanticColumn {
+  /** The column's comment: non-empty, as the database stores it. */
+  readonly comment?: string;
   /** A known null means there is no computed expression. */
   readonly computed: SemanticFact<{
     readonly storage: SemanticFact<"stored" | "virtual">;
@@ -138,6 +140,8 @@ export interface SemanticForeignKey {
 }
 
 interface SemanticRelationIdentity {
+  /** The relation's comment: non-empty, as the database stores it. */
+  readonly comment?: string;
   readonly identity: TableIdentity;
   readonly kind: "table" | "view";
   /** Original SQL relation name. */

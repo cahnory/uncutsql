@@ -45,7 +45,8 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 
 **Types.** Integers (`tinyint` to `bigint`, optionally `UNSIGNED`), `boolean`, `decimal`,
 `float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,
-`binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`.
+`binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`. As in MySQL,
+trailing spaces of `enum` and `set` members are deleted.
 
 **Not supported yet** (rejected with a message naming the form): the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
@@ -91,12 +92,16 @@ column needs your [explicit decision](../cli/README.md#review-removals-and-renam
   MySQL. UncutSQL does not detect this; the server rejects the migration.
 - A table or column with no character set declared at its level or above uses the defaults of
   the database you connect to.
+- MySQL reports an `enum` or `set` member containing a character outside the Basic Multilingual
+  Plane, such as an emoji, with `?` in its catalog, so comparison with a live database does not
+  see the real label.
 
 ## Code generation
 
 `uncutsql codegen` works with this dialect. Match the mapper profile to what `mysql2`
 returns: `TINYINT(1)` as a number, `DECIMAL` as a string, and `BIGINT` as an imprecise number
-unless `supportBigNumbers` is set. The [code generation guide](../../docs/codegen.md#mysql) has
+unless `supportBigNumbers` is set. `enum` columns generate
+[literal unions](../../docs/codegen.md#enum-columns). The [code generation guide](../../docs/codegen.md#mysql) has
 the settings to copy.
 
 Editor support in VS Code is not available for MySQL yet.

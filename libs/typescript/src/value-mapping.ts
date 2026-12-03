@@ -97,25 +97,52 @@ const identifier = /^[A-Za-z_$][\w$]*$/;
 const fieldPath = (path: string, name: string): string =>
   `${path}.${identifier.test(name) ? name : JSON.stringify(name)}`;
 
-/** Maps a non-null domain; records `kind at path` (or the bare kind at the top level) when unsupported. */
+interface DomainMapping {
+  readonly allowedValues: ResolvedTypeScriptProfile["allowedValues"];
+  /** Paths of nested values that have no non-null member and cannot be NULL. */
+  readonly empty: string[];
+  readonly kindValue: (kind: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
+  /** `kind at path`, or the bare kind at the top level. */
+  readonly unsupported: string[];
+}
+
+/** Maps a non-null domain; records why in `mapping` when it returns `undefined`. */
 const mapDomain = (
   domain: SemanticValueDomain,
   path: string,
-  kindValue: (kind: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined,
-  unsupported: string[],
+  mapping: DomainMapping,
 ): readonly NonNullAtom[] | undefined => {
-  const configured = kindValue(domain.kind);
+  // Allowed values are more precise than any kind policy, so they come first.
+  if (
+    domain.kind === "text" &&
+    domain.values !== undefined &&
+    mapping.allowedValues === "literals"
+  ) {
+    return domain.values.map((value) => ({ kind: "literal", value }));
+  }
+  const configured = mapping.kindValue(domain.kind);
   if (configured !== undefined) {
     return nonNullMembers(configured);
   }
+  const nonEmpty = (
+    members: readonly (NonNullAtom | typeof nullValue)[] | undefined,
+    memberPath: string,
+  ): TypeScriptValueType | undefined => {
+    if (members?.length === 0) {
+      mapping.empty.push(memberPath);
+      return undefined;
+    }
+    return members === undefined ? undefined : valueOf(members);
+  };
   const mapElement = (
     { domain: nested, nullable }: SemanticElement,
     elementPath: string,
   ): TypeScriptValueType | undefined => {
-    const members = mapDomain(nested, elementPath, kindValue, unsupported);
-    return members === undefined
-      ? undefined
-      : valueOf(nullable ? [...members, nullValue] : members);
+    const members = mapDomain(nested, elementPath, mapping);
+    return nonEmpty(
+      members === undefined || !nullable ? members : [...members, nullValue],
+      elementPath,
+    );
   };
   switch (domain.kind) {
     case "list": {
@@ -134,13 +161,13 @@ const mapDomain = (
           ];
     }
     case "map": {
-      const key = mapDomain(domain.key, `${path}{key}`, kindValue, unsupported);
+      const key = nonEmpty(mapDomain(domain.key, `${path}{key}`, mapping), `${path}{key}`);
       const value = mapElement(domain.value, `${path}{value}`);
       if (key === undefined || value === undefined) {
         return undefined;
       }
       const properties = [
-        { name: "key", value: valueOf(key) },
+        { name: "key", value: key },
         { name: "value", value },
       ];
       return [{ element: { kind: "object", properties }, kind: "array" }];
@@ -148,7 +175,7 @@ const mapDomain = (
     default: {
       const value = defaultValue(domain.kind);
       if (value === undefined) {
-        unsupported.push(path === "" ? domain.kind : `${domain.kind} at ${path}`);
+        mapping.unsupported.push(path === "" ? domain.kind : `${domain.kind} at ${path}`);
         return undefined;
       }
       return [value];
@@ -172,28 +199,37 @@ const mapNonNullMembers = (
   }
 
   const members: NonNullAtom[] = [];
-  const unsupported: string[] = [];
-  // The column override is ruled out, so this reaches the per-operation kind policy.
-  const kindValue = (kind: SemanticValueDomain["kind"]) =>
-    profile.valueType(column.identity, operation, kind);
+  const mapping: DomainMapping = {
+    allowedValues: profile.allowedValues,
+    empty: [],
+    // The column override is ruled out, so this reaches the per-operation kind policy.
+    kindValue: (kind) => profile.valueType(column.identity, operation, kind),
+    unsupported: [],
+  };
   const kinds = [...new Set(domains.map(({ kind }) => kind))].sort();
   for (const kind of kinds) {
     for (const domain of domains.filter((candidate) => candidate.kind === kind)) {
-      const mapped = mapDomain(domain, "", kindValue, unsupported);
+      const mapped = mapDomain(domain, "", mapping);
       if (mapped !== undefined) {
         pushDistinct(members, mapped);
       }
     }
   }
-  const distinct = [...new Set(unsupported)];
-  if (distinct.length > 0) {
+  const unsupported = [...new Set(mapping.unsupported)];
+  if (unsupported.length > 0) {
     report(
       "typescript-unsupported-domain",
-      `No TypeScript representation for the ${operation} domains ${distinct.join(", ")}. Configure a semantic-kind or qualified column type override for this operation.`,
+      `No TypeScript representation for the ${operation} domains ${unsupported.join(", ")}. Configure a semantic-kind or qualified column type override for this operation.`,
     );
-    return undefined;
   }
-  return members;
+  const empty = [...new Set(mapping.empty)];
+  if (empty.length > 0) {
+    report(
+      "typescript-empty-domain",
+      `The ${operation} operation has no representable values at ${empty.join(", ")}. Check the resolved value and NULL facts.`,
+    );
+  }
+  return unsupported.length > 0 || empty.length > 0 ? undefined : members;
 };
 
 const mapValue = (
@@ -217,6 +253,10 @@ const mapValue = (
   }
   return second === undefined ? first : { kind: "union", members: [first, second, ...rest] };
 };
+
+/** The comment property of a mapped table or column, absent when there is nothing to carry. */
+const documentation = (comment: string | undefined, profile: ResolvedTypeScriptProfile) =>
+  comment === undefined || !profile.comments ? {} : { comment };
 
 const mapColumn = (
   column: SemanticColumn,
@@ -266,7 +306,14 @@ const mapColumn = (
   if (select === undefined || insert === undefined || update === undefined) {
     return undefined;
   }
-  return { identity, insert, propertyName: column.name, select, update };
+  return {
+    ...documentation(column.comment, profile),
+    identity,
+    insert,
+    propertyName: column.name,
+    select,
+    update,
+  };
 };
 
 const mapRelation = (
@@ -279,7 +326,14 @@ const mapRelation = (
     const columns = relation.columns.flatMap(
       (column) => mapColumn(column, name, profile, diagnostics) ?? [],
     );
-    return { columns, identity, kind, propertyName: name, status: "mapped" };
+    return {
+      columns,
+      ...documentation(relation.comment, profile),
+      identity,
+      kind,
+      propertyName: name,
+      status: "mapped",
+    };
   }
 
   const relationStatus = status === "resolved" ? "unsupported" : status;

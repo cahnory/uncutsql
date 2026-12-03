@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { document } from "@uncutsql/codec";
 import {
   diffDatabases,
+  mergeMigrationDecisions,
   planDatabaseMigration,
   planDownMigration,
   prepareMigrationDecisions,
@@ -77,12 +78,11 @@ export const caseResolutions = (directory: URL): Resolutions | undefined => {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Resolutions) : undefined;
 };
 
-const decisionKey = (decision: MigrationDecision): string =>
-  [
-    decision.table.schema,
-    decision.table.name,
-    ...(decision.column === undefined ? [] : [decision.column]),
-  ].join(".");
+const decisionKey = (decision: MigrationDecision): string => {
+  const [{ name, schema }, part] =
+    "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
+  return [schema, name, ...(part === undefined ? [] : [part])].join(".");
+};
 
 /**
  * The up migration between two models, as the CLI plans it: removals need resolutions, and
@@ -99,14 +99,19 @@ export const upMigration = (
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
       const pending = yield* prepareMigrationDecisions(before, after);
-      const supplied = {
-        ...pending,
-        decisions: pending.decisions.map((decision) => ({
+      const answer = (file: typeof pending) => ({
+        ...file,
+        decisions: file.decisions.map((decision) => ({
           ...decision,
           resolution: resolutions[decisionKey(decision)] ?? decision.resolution,
         })),
-      };
-      const { diff } = yield* resolveMigrationDecisions(before, after, supplied);
+      });
+      // The value questions of a renamed enum appear once its rename is answered, as with
+      // `--merge-decisions`.
+      const asked = pending.decisions.some((decision) => "enum" in decision)
+        ? yield* mergeMigrationDecisions(pending, answer(pending))
+        : pending;
+      const { diff } = yield* resolveMigrationDecisions(before, after, answer(asked));
       return planDatabaseMigration(diff);
     }),
   );

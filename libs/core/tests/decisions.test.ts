@@ -9,7 +9,11 @@ import {
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "../src/index.ts";
-import type { DatabaseSchema } from "../src/index.ts";
+import type { DatabaseSchema, MigrationDecision } from "../src/index.ts";
+const onTable = (decision: MigrationDecision) => {
+  assert.ok(!("enum" in decision));
+  return decision;
+};
 const model = (names: string[], type = "TEXT"): DatabaseSchema => ({
   tables: [
     {
@@ -117,7 +121,7 @@ test("table drops require consent but additions need no decisions", () => {
     0,
   );
   const doc = Effect.runSync(prepareMigrationDecisions(before, empty));
-  assert.equal(doc.decisions[0]!.column, undefined);
+  assert.equal(onTable(doc.decisions[0]!).column, undefined);
   assert.ok(
     Result.isFailure(Effect.runSync(Effect.result(resolveMigrationDecisions(before, empty)))),
   );
@@ -151,7 +155,9 @@ test("mixed rename/drop decisions retain other additions and accompanying constr
       decisions: doc.decisions.map((item) => ({
         ...item,
         resolution:
-          item.column === "old_a" ? { action: "rename", target: "new_a" } : { action: "drop" },
+          onTable(item).column === "old_a"
+            ? { action: "rename", target: "new_a" }
+            : { action: "drop" },
       })),
     }),
   );
@@ -184,7 +190,7 @@ test("changing a table pairing discards only its dependent column answers", () =
     ...fresh,
     decisions: fresh.decisions.map((item) => ({
       ...item,
-      resolution: item.table.name === "old" ? pair("first") : { action: "drop" as const },
+      resolution: onTable(item).table.name === "old" ? pair("first") : { action: "drop" as const },
     })),
   };
   const merge = (document: unknown) => Effect.runSync(mergeMigrationDecisions(fresh, document));
@@ -193,14 +199,16 @@ test("changing a table pairing discards only its dependent column answers", () =
   const complete = merge({
     ...expanded,
     decisions: expanded.decisions.map((item) =>
-      item.column ? { ...item, resolution: pair("label") } : item,
+      onTable(item).column ? { ...item, resolution: pair("label") } : item,
     ),
   });
   assert.deepEqual(merge(complete), complete);
   const changed = merge({
     ...complete,
     decisions: complete.decisions.map((item) =>
-      item.table.name === "old" && !item.column ? { ...item, resolution: pair("second") } : item,
+      onTable(item).table.name === "old" && !onTable(item).column
+        ? { ...item, resolution: pair("second") }
+        : item,
     ),
   });
   assert.equal(changed.decisions[2]!.resolution.action, "pending");

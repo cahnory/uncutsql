@@ -59,8 +59,11 @@ export const resolveProcedures = (
       }
       // Refused by `lowerMigration` before procedures are resolved.
       if (
+        procedure._tag === "SetComment" ||
         "sequence" in procedure ||
+        "enum" in procedure ||
         "function" in procedure ||
+        "extension" in procedure ||
         ("after" in procedure && !("changes" in procedure))
       ) {
         continue;

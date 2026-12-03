@@ -287,6 +287,9 @@ importers:
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql
+      '@uncutsql/postgresql-driver':
+        specifier: workspace:*
+        version: link:../../libs/postgresql-driver
       effect:
         specifier: 4.1.4
         version: 4.1.4
@@ -769,6 +772,9 @@ importers:
       effect:
         specifier: 4.1.4
         version: 4.1.4
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
     devDependencies:
       tsdown:
         specifier: ^0.23.2

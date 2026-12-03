@@ -4,6 +4,8 @@
     "apps/demo/examples/codegen-duckdb/generated/**",
     "apps/demo/examples/codegen-mysql/generated/**",
     "apps/demo/examples/codegen-postgresql/generated/**",
+    "apps/demo/examples/postgresql-adoption/generated/**",
+    "apps/demo/examples/postgresql-adoption/migrations/**",
     "pnpm-lock.yaml"
   ],
   "sortImports": {

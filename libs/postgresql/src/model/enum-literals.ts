@@ -1,0 +1,645 @@
+// The string literals of a model that PostgreSQL reads as enum labels (ADR 0028 Decision 3). The
+// positions are column defaults, casts to an enum or its array, and the operands compared with a
+// column of enum type in CHECK constraints, indexes, view queries and trigger WHEN conditions.
+// Every other position is not typed, and function bodies are text.
+import { tableKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseSchema,
+  DatabaseView,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import { isEnumDataType } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
+
+/** The enum a literal resolves to. */
+export interface EnumName {
+  readonly name: string;
+  readonly schema: string;
+}
+
+/** The object, and its column when there is one, that holds a literal. */
+export interface EnumLiteralOwner {
+  readonly column?: string;
+  readonly identity: TableIdentity;
+  /** The place as messages write it: `the default of column a of table public.t`. */
+  readonly place: string;
+  /** The model object: a constraint of a table or column, an index, view, trigger or function. */
+  readonly source: unknown;
+}
+
+/** Called for each literal that resolves to an enum; returns the label to write there. */
+export type VisitEnumLiteral = (label: string, type: EnumName, owner: EnumLiteralOwner) => string;
+
+type Record_ = Readonly<Record<string, unknown>>;
+
+const isRecord = (value: unknown): value is Record_ =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `value` with `map` applied to each item or property, and the same object if none changed. */
+const mapChildren = (value: unknown, map: (item: unknown, key?: string) => unknown): unknown => {
+  if (Array.isArray(value)) {
+    const items = value.map((item) => map(item));
+    return items.some((item, at) => item !== value[at]) ? items : value;
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const entries = Object.entries(value).map(([key, item]) => [key, map(item, key)] as const);
+  return entries.some(([key, item]) => item !== value[key]) ? Object.fromEntries(entries) : value;
+};
+
+const arraySpace = /[ \t\n\r\v\f]/;
+
+interface ArrayItem {
+  readonly end: number;
+  readonly label: string;
+  readonly quoted: boolean;
+  readonly start: number;
+}
+
+/**
+ * The elements of an array literal such as `{a,"b c",NULL}`, with their places in the text, as
+ * `array_in` reads them. `NULL` elements are left out. `undefined` for a malformed literal.
+ */
+const arrayItems = (text: string): readonly ArrayItem[] | undefined => {
+  let at = 0;
+  const skip = () => {
+    while (arraySpace.test(text[at] ?? "")) {
+      at += 1;
+    }
+  };
+  skip();
+  if (text[at] === "[") {
+    // Explicit bounds: `[0:1]={a,b}`.
+    const equals = text.indexOf("=", at);
+    if (equals < 0) {
+      return undefined;
+    }
+    at = equals + 1;
+    skip();
+  }
+  const items: ArrayItem[] = [];
+  const element = (): boolean => {
+    skip();
+    if (text[at] === "{") {
+      return braced();
+    }
+    const start = at;
+    if (text[at] === '"') {
+      let label = "";
+      for (at += 1; at < text.length && text[at] !== '"'; at += 1) {
+        at += text[at] === "\\" ? 1 : 0;
+        label += text[at] ?? "";
+      }
+      if (text[at] !== '"') {
+        return false;
+      }
+      at += 1;
+      items.push({ end: at, label, quoted: true, start });
+      return true;
+    }
+    let label = "";
+    let kept = 0;
+    let end = at;
+    let escaped = false;
+    for (; at < text.length && !',{}"'.includes(text[at]!); at += 1) {
+      const escape = text[at] === "\\";
+      at += escape ? 1 : 0;
+      const character = text[at] ?? "";
+      label += character;
+      if (escape || !arraySpace.test(character)) {
+        escaped ||= escape;
+        kept = label.length;
+        end = at + 1;
+      }
+    }
+    if (kept === 0) {
+      return false;
+    }
+    label = label.slice(0, kept);
+    if (escaped || label.toUpperCase() !== "NULL") {
+      items.push({ end, label, quoted: false, start });
+    }
+    return true;
+  };
+  const braced = (): boolean => {
+    at += 1;
+    skip();
+    if (text[at] === "}") {
+      at += 1;
+      return true;
+    }
+    for (;;) {
+      if (!element()) {
+        return false;
+      }
+      skip();
+      const next = text[at];
+      at += 1;
+      if (next === "}") {
+        return true;
+      }
+      if (next !== ",") {
+        return false;
+      }
+    }
+  };
+  if (text[at] !== "{" || !braced()) {
+    return undefined;
+  }
+  skip();
+  return at === text.length ? items : undefined;
+};
+
+const writtenElement = ({ quoted }: ArrayItem, label: string): string =>
+  !quoted && /^[^ \t\n\r\v\f{}",\\]+$/.test(label) && label.toUpperCase() !== "NULL"
+    ? label
+    : `"${label.replace(/["\\]/g, "\\$&")}"`;
+
+/** The array literal with `map` applied to each label; a malformed one is left as written. */
+const mapArrayLiteral = (text: string, map: (label: string) => string): string =>
+  (arrayItems(text) ?? []).toReversed().reduce((result, item) => {
+    const label = map(item.label);
+    return label === item.label
+      ? result
+      : result.slice(0, item.start) + writtenElement(item, label) + result.slice(item.end);
+  }, text);
+
+/** The columns of a relation in order, each with its enum when it has a scalar enum type. */
+type Columns = readonly (readonly [name: string, type: EnumName | undefined])[];
+
+/** A relation that an expression reads columns from. `columns` is absent when not all are known. */
+interface Entry {
+  readonly columns: Columns | undefined;
+  readonly name: string;
+  /** The schema a qualified reference can name; absent for an alias, a CTE, `old` and `new`. */
+  readonly schema?: string;
+}
+
+interface Environment {
+  readonly ctes: ReadonlyMap<string, Columns | undefined>;
+  /** The relations in scope, innermost first; absent where comparisons are not typed. */
+  readonly levels?: readonly (readonly Entry[])[];
+  /** The columns of a table or view of the model, by schema and name. */
+  readonly relation: (schema: string, name: string) => Columns | undefined;
+}
+
+const scalarEnum = (type: unknown): EnumName | undefined =>
+  isRecord(type) && isEnumDataType(type) && type.dimensions === undefined
+    ? { name: type.name, schema: type.schema }
+    : undefined;
+
+const tableColumns = (
+  columns: readonly { readonly dataType: unknown; readonly name: string }[],
+): Columns => columns.map((column) => [column.name, scalarEnum(column.dataType)]);
+
+/** The enum of the column that `expression` names, when it names a column of enum type. */
+const columnEnum = (expression: unknown, environment: Environment): EnumName | undefined => {
+  if (!isRecord(expression) || expression["_tag"] !== "ColumnReference") {
+    return undefined;
+  }
+  const { column, schema, table } = expression;
+  for (const level of environment.levels ?? []) {
+    const entries =
+      table === undefined
+        ? level
+        : level.filter(
+            (entry) => entry.name === table && (schema === undefined || entry.schema === schema),
+          );
+    if (entries.length === 0) {
+      continue;
+    }
+    // An unknown column list could hold the name, which would then hide the outer levels.
+    if (entries.some((entry) => entry.columns === undefined)) {
+      return undefined;
+    }
+    const found = entries.flatMap((entry) => entry.columns!.filter(([name]) => name === column));
+    if (found.length === 0) {
+      if (table === undefined) {
+        continue;
+      }
+      return undefined;
+    }
+    // Several columns of one name are the merged column of a `USING` join, or ambiguous.
+    const [first] = found;
+    return found.every(
+      ([, type]) =>
+        type !== undefined && type.name === first![1]?.name && type.schema === first![1]?.schema,
+    )
+      ? first![1]
+      : undefined;
+  }
+  return undefined;
+};
+
+const fromEntries = (item: unknown, environment: Environment): readonly Entry[] => {
+  if (!isRecord(item)) {
+    return [];
+  }
+  if (item["_tag"] === "Join") {
+    return [...fromEntries(item["left"], environment), ...fromEntries(item["right"], environment)];
+  }
+  const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  return [
+    {
+      columns:
+        schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table),
+      name: alias ?? table,
+      ...(alias === undefined && schema !== undefined ? { schema } : {}),
+    },
+  ];
+};
+
+const renamed = (columns: Columns | undefined, names: unknown): Columns | undefined =>
+  columns?.map(([name, type], at) => [(names as string[] | undefined)?.[at] ?? name, type]);
+
+/** The environment of a query's body: its CTEs, each of which reads the ones before it. */
+const withCtes = (query: Record_, environment: Environment): Environment =>
+  ((query["with"] ?? []) as readonly Record_[]).reduce<Environment>(
+    (inner, cte) => ({
+      ...inner,
+      ctes: new Map([
+        ...inner.ctes,
+        [
+          cte["name"] as string,
+          renamed(outputColumns(cte["query"] as Record_, inner), cte["columns"]),
+        ],
+      ]),
+    }),
+    environment,
+  );
+
+const coreEnvironment = (core: Record_, environment: Environment): Environment => ({
+  ...environment,
+  levels: [fromEntries(core["from"], environment), ...(environment.levels ?? [])],
+});
+
+const hasUsing = (item: unknown): boolean =>
+  isRecord(item) &&
+  item["_tag"] === "Join" &&
+  (item["using"] !== undefined || hasUsing(item["left"]) || hasUsing(item["right"]));
+
+/**
+ * The output columns of a query, or `undefined` when they are not all known: a compound query, a
+ * `*` over an unknown relation or a `USING` join, or an unlabelled expression other than a column.
+ */
+const outputColumns = (query: Record_, environment: Environment): Columns | undefined => {
+  const core = query["body"] as Record_;
+  if (core["_tag"] !== "SelectCore") {
+    return undefined;
+  }
+  const inner = coreEnvironment(core, withCtes(query, environment));
+  const columns: (readonly [string, EnumName | undefined])[] = [];
+  for (const item of core["columns"] as readonly Record_[]) {
+    if (item["_tag"] === "AllColumns") {
+      const entries = inner.levels![0]!.filter(
+        (entry) => item["table"] === undefined || entry.name === item["table"],
+      );
+      if (
+        entries.length === 0 ||
+        entries.some((entry) => entry.columns === undefined) ||
+        (item["table"] === undefined && hasUsing(core["from"]))
+      ) {
+        return undefined;
+      }
+      columns.push(...entries.flatMap((entry) => entry.columns!));
+      continue;
+    }
+    const expression = item["expression"] as Record_;
+    const isColumn = expression["_tag"] === "ColumnReference";
+    const name = item["label"] ?? (isColumn ? expression["column"] : undefined);
+    if (typeof name !== "string") {
+      return undefined;
+    }
+    columns.push([
+      name,
+      expression["_tag"] === "CastExpression"
+        ? scalarEnum(expression["type"])
+        : columnEnum(expression, inner),
+    ]);
+  }
+  return columns;
+};
+
+const comparisons: ReadonlySet<unknown> = new Set(["<", "<=", "<>", "=", ">", ">="]);
+
+/** The walk of one object's expressions. */
+const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
+  /** `node`, which PostgreSQL reads as a value of `type`, or of its array when `array`. */
+  const typed = (
+    node: unknown,
+    type: EnumName,
+    array: boolean,
+    environment: Environment,
+  ): unknown => {
+    if (isRecord(node) && node["_tag"] === "StringLiteral") {
+      const text = node["value"] as string;
+      const map = (label: string) => visit(label, type, owner);
+      const result = array ? mapArrayLiteral(text, map) : map(text);
+      return result === text ? node : { ...node, value: result };
+    }
+    if (array && isRecord(node) && node["_tag"] === "ArrayExpression") {
+      // The elements of a nested `ARRAY[…]` are arrays; a string element is one label.
+      return mapChildren(node, (elements, key) =>
+        key === "elements"
+          ? mapChildren(elements, (element) =>
+              typed(
+                element,
+                type,
+                isRecord(element) && element["_tag"] === "ArrayExpression",
+                environment,
+              ),
+            )
+          : elements,
+      );
+    }
+    return walk(node, environment);
+  };
+  const walk = (node: unknown, environment: Environment): unknown => {
+    const plain = (item: unknown) => walk(item, environment);
+    if (!isRecord(node)) {
+      return mapChildren(node, plain);
+    }
+    switch (node["_tag"]) {
+      case "CastExpression": {
+        const type = node["type"] as DataType;
+        if (isEnumDataType(type)) {
+          return mapChildren(node, (item, key) =>
+            key === "expression"
+              ? typed(item, type, type.dimensions !== undefined, environment)
+              : item,
+          );
+        }
+        break;
+      }
+      case "BinaryExpression": {
+        if (comparisons.has(node["operator"])) {
+          const left = columnEnum(node["left"], environment);
+          const right = columnEnum(node["right"], environment);
+          return mapChildren(node, (item, key) => {
+            const type = key === "left" ? right : key === "right" ? left : undefined;
+            return type === undefined ? plain(item) : typed(item, type, false, environment);
+          });
+        }
+        break;
+      }
+      case "InExpression": {
+        const type = columnEnum(node["expression"], environment);
+        if (type !== undefined) {
+          return mapChildren(node, (item, key) =>
+            key === "list"
+              ? mapChildren(item, (element) => typed(element, type, false, environment))
+              : plain(item),
+          );
+        }
+        break;
+      }
+      case "QuantifiedComparison": {
+        const type = columnEnum(node["expression"], environment);
+        const array = node["array"] as Record_;
+        if (
+          type !== undefined &&
+          node["operator"] === "=" &&
+          node["quantifier"] !== "ALL" &&
+          array["_tag"] === "ArrayExpression"
+        ) {
+          return mapChildren(node, (item, key) =>
+            key === "array" ? typed(item, type, true, environment) : plain(item),
+          );
+        }
+        break;
+      }
+      case "Query": {
+        const inner = withCtes(node, environment);
+        const body = node["body"] as Record_;
+        // `ORDER BY` of a SELECT reads its FROM; that of a compound reads only output names.
+        const order =
+          body["_tag"] === "SelectCore"
+            ? coreEnvironment(body, inner)
+            : { ctes: inner.ctes, relation: inner.relation };
+        return mapChildren(node, (item, key) => {
+          if (key === "with") {
+            let before = environment;
+            return mapChildren(item, (cte) => {
+              const result = walk(cte, before);
+              before = withCtes({ with: [cte] }, before);
+              return result;
+            });
+          }
+          return walk(item, key === "orderBy" ? order : inner);
+        });
+      }
+      case "SelectCore": {
+        const inner = coreEnvironment(node, environment);
+        return mapChildren(node, (item) => walk(item, inner));
+      }
+    }
+    return mapChildren(node, plain);
+  };
+  return { typed, walk };
+};
+
+/**
+ * The model with `visit` applied to every string literal that PostgreSQL reads as a label of an
+ * enum, and each element of an array literal of an enum array. An object whose literals `visit`
+ * returns unchanged is the same object. External objects are not read.
+ */
+export const mapEnumLiterals = (
+  database: DatabaseSchema,
+  visit: VisitEnumLiteral,
+): DatabaseSchema => {
+  const tables = new Map(
+    [...(database.externals?.tables ?? []), ...database.tables].map((table) => [
+      tableKey(table.identity),
+      table,
+    ]),
+  );
+  const views = new Map<string, DatabaseView>(
+    (database.views ?? []).map((view) => [tableKey(view.identity), view]),
+  );
+  const outputs = new Map<string, Columns | undefined>();
+  const relation = (schema: string, name: string): Columns | undefined => {
+    const key = tableKey({ name, schema });
+    const table = tables.get(key);
+    if (table !== undefined) {
+      return tableColumns(table.columns ?? []);
+    }
+    const view = views.get(key);
+    if (view === undefined || outputs.has(key)) {
+      return outputs.get(key);
+    }
+    // Set first, so that views that read each other end as unknown.
+    outputs.set(key, undefined);
+    const columns = renamed(
+      outputColumns(view.query as unknown as Record_, { ctes: new Map(), relation }),
+      view.columns,
+    );
+    outputs.set(key, columns);
+    return columns;
+  };
+  const untyped: Environment = { ctes: new Map(), relation };
+  const over = (...entries: Entry[]): Environment => ({ ...untyped, levels: [entries] });
+  const walked = <T>(node: T, owner: EnumLiteralOwner, environment: Environment): T =>
+    walker(visit, owner).walk(node, environment) as T;
+
+  const mappedTables = database.tables.map((table) => {
+    const { identity } = table;
+    const label = `table ${identity.schema}.${identity.name}`;
+    const environment = over({
+      columns: tableColumns(table.columns ?? []),
+      name: identity.name,
+      schema: identity.schema!,
+    });
+    const constraint = (
+      item: Constraint,
+      column?: { readonly dataType: unknown; readonly name: string },
+    ): Constraint => {
+      const of = column === undefined ? label : `column ${column.name} of ${label}`;
+      const place =
+        item.kind === "Default"
+          ? `the default of ${of}`
+          : item.kind === "Check"
+            ? `a CHECK constraint of ${of}`
+            : `an expression of ${of}`;
+      const owner = {
+        identity,
+        place,
+        source: item,
+        ...(column === undefined ? {} : { column: column.name }),
+      };
+      const type = column?.dataType;
+      return mapChildren(item, (properties, key) =>
+        key === "properties"
+          ? mapChildren(properties, (expression, name) => {
+              if (name !== "expression") {
+                return expression;
+              }
+              if (item.kind === "Default" && isRecord(type) && isEnumDataType(type)) {
+                return walker(visit, owner).typed(
+                  expression,
+                  type,
+                  type.dimensions !== undefined,
+                  untyped,
+                );
+              }
+              return walked(expression, owner, item.kind === "Check" ? environment : untyped);
+            })
+          : properties,
+      ) as Constraint;
+    };
+    return mapChildren(table, (item, key) => {
+      if (key === "columns") {
+        return mapChildren(item, (value) => {
+          const column = value as NonNullable<typeof table.columns>[number];
+          return mapChildren(column, (constraints, name) =>
+            name === "constraints"
+              ? mapChildren(constraints, (one) => constraint(one as Constraint, column))
+              : constraints,
+          );
+        });
+      }
+      if (key === "constraints") {
+        return mapChildren(item, (one) => constraint(one as Constraint));
+      }
+      if (key === "indexes") {
+        return mapChildren(item, (index) => {
+          const { name } = index as { readonly name: string };
+          const owner = {
+            identity: { name, schema: identity.schema! },
+            place: `index ${identity.schema}.${name}`,
+            source: index,
+          };
+          return mapChildren(index, (part, field) =>
+            field === "terms" || field === "where" ? walked(part, owner, environment) : part,
+          );
+        });
+      }
+      return item;
+    }) as typeof table;
+  });
+
+  return mapChildren(database, (item, key) => {
+    switch (key) {
+      case "tables":
+        return mapChildren(item, (table) => mappedTables[database.tables.indexOf(table as never)]);
+      case "views":
+        return mapChildren(item, (value) => {
+          const view = value as DatabaseView;
+          const owner = {
+            identity: view.identity,
+            place: `view ${view.identity.schema}.${view.name}`,
+            source: view,
+          };
+          return mapChildren(view, (query, field) =>
+            field === "query" ? walked(query as SchemaValue, owner, untyped) : query,
+          );
+        });
+      case "triggers":
+        return mapChildren(item, (value) => {
+          const trigger = value as NonNullable<DatabaseSchema["triggers"]>[number];
+          const { name, schema } = trigger.target;
+          const table = tables.get(tableKey(trigger.target));
+          const columns = table === undefined ? undefined : tableColumns(table.columns ?? []);
+          const environment = over({ columns, name: "old" }, { columns, name: "new" });
+          const owner = {
+            identity: trigger.target,
+            place: `the WHEN condition of trigger ${trigger.name} on ${schema}.${name}`,
+            source: trigger,
+          };
+          return mapChildren(trigger, (definition, field) =>
+            field === "definition"
+              ? mapChildren(definition, (when, part) =>
+                  part === "when" ? walked(when, owner, environment) : when,
+                )
+              : definition,
+          );
+        });
+      case "functions":
+        return mapChildren(item, (value) => {
+          const fn = value as NonNullable<DatabaseSchema["functions"]>[number];
+          const owner = {
+            identity: fn.identity,
+            place: `function ${fn.identity.schema}.${fn.name}`,
+            source: fn,
+          };
+          return mapChildren(fn, (definition, field) =>
+            field === "definition" ? walked(definition, owner, untyped) : definition,
+          );
+        });
+      default:
+        return item;
+    }
+  }) as DatabaseSchema;
+};
+
+/** An `UnknownEnumValue` problem for each literal of a model that is not a label of its enum. */
+export const unknownEnumValues = (
+  database: DatabaseSchema,
+): readonly {
+  readonly column?: string;
+  readonly identity: TableIdentity;
+  readonly message: string;
+}[] => {
+  const labels = new Map(
+    [...(database.enums ?? []), ...(database.externals?.enums ?? [])].map((item) => [
+      tableKey(item.identity),
+      new Set(item.values),
+    ]),
+  );
+  const found: { column?: string; identity: TableIdentity; message: string }[] = [];
+  mapEnumLiterals(database, (label, type, { column, identity, place }) => {
+    // An undeclared type is reported where it is named.
+    if (labels.get(tableKey(type))?.has(label) === false) {
+      found.push({
+        identity,
+        message: `Invalid input value for enum ${type.schema}.${type.name} in ${place}: ${JSON.stringify(label)} is not a label of the type`,
+        ...(column === undefined ? {} : { column }),
+      });
+    }
+    return label;
+  });
+  return found;
+};

@@ -44,11 +44,20 @@ import { postgresLexicon, trivia } from "../src/tokens.ts";
 // Fixtures and the snapshot taken before any other grammar exists in this process.
 
 const fixtures = new URL("./fixtures/schema/", import.meta.url);
-const directories = ["valid", "rejected/invalid", "rejected/out-of-scope"] as const;
+// `valid-triggers` stays out of `valid`, which holds only what migrations and the driver support.
+const directories = [
+  "valid",
+  "valid-triggers",
+  "valid-enums",
+  "valid-concurrent",
+  "rejected/invalid",
+  "rejected/out-of-scope",
+] as const;
 
 /** The `.sql` files of a fixture directory, as paths relative to `fixtures/schema/`. */
 const filesOf = (directory: string): readonly string[] =>
   globSync("*.sql", { cwd: new URL(`${directory}/`, fixtures) })
+    .filter((file) => !file.endsWith(".setup.sql"))
     .map((file) => `${directory}/${file}`)
     .toSorted();
 
@@ -94,7 +103,13 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // ---------------------------------------------------------------------------
 // The corpus: inputs for every rule of the grammar.
 
-const valid = filesOf("valid");
+// `valid-concurrent` stays out of `valid` too: migrations refuse the `CONCURRENTLY` opt-in.
+const valid = [
+  ...filesOf("valid"),
+  ...filesOf("valid-triggers"),
+  ...filesOf("valid-enums"),
+  ...filesOf("valid-concurrent"),
+];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
 // Fixtures the grammar parses and the model rejects (toDatabaseSchema), confirmed by PostgreSQL.
@@ -130,6 +145,9 @@ const parsesButInvalid = new Set([
   "rejected/invalid/function-undeclared.sql",
   "rejected/invalid/function-virtual-user.sql",
   "rejected/invalid/function-wrong-arity.sql",
+  "rejected/invalid/index-qualified-operator-class.sql",
+  "rejected/invalid/index-unknown-method.sql",
+  "rejected/invalid/index-unknown-operator-class.sql",
   "rejected/out-of-scope/function-ambiguous-builtin.sql",
   "rejected/out-of-scope/function-trigger-check.sql",
   "rejected/invalid/nextval-undeclared.sql",
@@ -144,6 +162,23 @@ const parsesButInvalid = new Set([
 ]);
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
+
+const alterType = {
+  accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
+  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
+};
+const commentOn = {
+  accepted: ["COMMENT ON TABLE s.t IS 'x'", "comment on function f(in a int) is $$x$$"],
+  rejected: ["COMMENT ON TABLE t IS NULL", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+};
+const createEnumType = {
+  accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
+  rejected: ["CREATE TYPE t", "CREATE TYPE t AS ENUM ('a', 'a')", "CREATE TABLE t ()"],
+};
+const declareExternalType = {
+  accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
+  rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
+};
 
 const postgresqlCorpus: RuleCorpus = {
   alterSequence: {
@@ -186,6 +221,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterType,
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -277,6 +313,15 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
+  commentOn,
+  createEnumType,
+  createExtension: {
+    accepted: [
+      "CREATE EXTENSION citext",
+      'create extension if not exists "uuid-ossp" with version "1.1" schema s',
+    ],
+    rejected: ["CREATE EXTENSION citext CASCADE", "CREATE EXTENSION s.citext", "CREATE TABLE t ()"],
+  },
   createFunction: {
     accepted: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
@@ -302,17 +347,19 @@ const postgresqlCorpus: RuleCorpus = {
       "create index i on s.t using GIN (a) where a is not null",
       "CREATE INDEX i ON t (a text_pattern_ops, b pg_catalog.uuid_ops DESC)",
       "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
+      "CREATE INDEX i ON t USING hnsw (a public.vector_cosine_ops)",
+      "CREATE INDEX i ON t USING gin (a gin_trgm_ops, b extensions.gin_trgm_ops)",
       "CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (b, c) WHERE a > 0",
+      "CREATE INDEX CONCURRENTLY i ON t (a)",
     ],
     rejected: [
       "CREATE INDEX ON t (a)",
       "CREATE INDEX s.i ON t (a)",
-      "CREATE INDEX CONCURRENTLY i ON t (a)",
-      "CREATE INDEX i ON t USING hnsw (a)",
+      "CREATE INDEX i ON t USING rum (a)",
       "CREATE INDEX i ON t USING (a)",
       "CREATE INDEX i ON t (a + 1)",
-      "CREATE INDEX i ON t USING gin (a gin_trgm_ops)",
-      "CREATE INDEX i ON t (a public.text_ops)",
+      "CREATE INDEX i ON t USING gin (a my_ops)",
+      "CREATE INDEX i ON t (a public.text_pattern_ops)",
       "CREATE INDEX i ON t (a text_ops(siglen = 8))",
       "CREATE INDEX i ON t (a) INCLUDE (lower(b))",
       "CREATE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
@@ -363,6 +410,17 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createTrigger: {
+    accepted: [
+      "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()",
+      "create or replace trigger t after update of b, a or delete on s.a when (OLD.a <> NEW.a) execute procedure s.f('x', 1, null)",
+    ],
+    rejected: [
+      "CREATE TRIGGER t BEFORE INSERT ON a",
+      "CREATE TRIGGER t BEFORE INSERT OR INSERT ON a EXECUTE FUNCTION f()",
+      "CREATE TABLE t ()",
+    ],
+  },
   createView: {
     accepted: [
       "CREATE VIEW v AS SELECT 1",
@@ -384,6 +442,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
       "CREATE TABLE t ()",
     ],
+  },
+  declareExternalExtension: {
+    accepted: [
+      "DECLARE EXTERNAL EXTENSION citext SCHEMA extensions",
+      "declare external extension \"uuid-ossp\" with schema s version '1.1'",
+    ],
+    rejected: ["DECLARE EXTERNAL EXTENSION citext", "CREATE EXTENSION citext"],
   },
   declareExternalFunction: {
     accepted: [
@@ -409,6 +474,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalType,
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
@@ -510,6 +576,12 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
   },
+  "statements.ALTER_TYPE.codec": alterType,
+  "statements.COMMENT_ON.codec": commentOn,
+  "statements.DECLARE_EXTENSION.codec": {
+    accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
+    rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
+  },
   "statements.DECLARE_FUNCTION.codec": {
     accepted: ["DECLARE EXTERNAL FUNCTION s.f(int) RETURNS int"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
@@ -517,6 +589,11 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DECLARE_TABLE.codec": {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
+  },
+  "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.EXTENSION.codec": {
+    accepted: ["CREATE EXTENSION citext"],
+    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
   },
   "statements.FUNCTION.codec": {
     accepted: [
@@ -541,6 +618,11 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
   },
+  "statements.TRIGGER.codec": {
+    accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
+    rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
+  },
+  "statements.TYPE.codec": createEnumType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
@@ -584,7 +666,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   typeName: {
     accepted: ["integer", "varchar(10)", "timestamp with time zone[]"],
-    rejected: ["serial", "public.integer", "money"],
+    rejected: ["serial", "pg_catalog.integer", "money"],
   },
 };
 
@@ -625,7 +707,12 @@ test("the schema corpus is every valid fixture without a sequence or serial colu
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),
     valid
-      .filter((file) => !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)))
+      .filter(
+        (file) =>
+          !file.startsWith("valid-triggers/") &&
+          !file.startsWith("valid-concurrent/") &&
+          !/CREATE SEQUENCE|serial|CREATE (OR REPLACE )?FUNCTION/i.test(source(file)),
+      )
       .map((file) => `tests/fixtures/schema/${file}`),
   );
 });

@@ -17,7 +17,7 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
     ["display_name"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
     ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
     ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId), Schema.optionalKey(AccountsId)),
-    ["plan"]: sqlField(Schema.String, Schema.optionalKey(Schema.String), Schema.optionalKey(Schema.String)),
+    ["plan"]: sqlField(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]))),
     ["public_id"]: sqlField(Schema.String, Schema.optionalKey(Schema.String), Schema.optionalKey(Schema.String)),
     ["updated_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date))
 }) {

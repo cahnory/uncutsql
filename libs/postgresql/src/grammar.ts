@@ -5,6 +5,10 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { commentOnRule } from "./codecs/comment.ts";
+import type { CommentOn } from "./codecs/comment.ts";
+import { createExtensionRule } from "./codecs/create-extension.ts";
+import type { CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -30,13 +34,24 @@ import type {
   CreateTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
+import { createTriggerRule } from "./codecs/create-trigger.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
+  declareExternalExtensionRule,
   declareExternalFunctionRule,
   declareExternalTableRule,
+  declareExternalTypeRule,
 } from "./codecs/declare-external.ts";
-import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
+import type {
+  DeclareExternalExtension,
+  DeclareExternalFunction,
+  DeclareExternalTable,
+  DeclareExternalType,
+} from "./codecs/declare-external.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -61,12 +76,20 @@ export interface PostgresqlGrammar {
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
   readonly alterTable: Codec<AlterTable>;
+  /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
+  readonly alterType: Codec<AlterTypeAddValue>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
   readonly columnConstraints: PostgresqlColumnConstraintMembers;
   /** `name type [COLLATE collation] [constraint …]`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** `COMMENT ON target IS string`: the syntax of ADR 0029 Decision 1. */
+  readonly commentOn: Codec<CommentOn>;
+  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly createEnumType: Codec<CreateEnumType>;
+  /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
+  readonly createExtension: Codec<CreateExtension>;
   /**
    * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
    * of ADR 0023 Decision 3, with the body kept raw.
@@ -83,12 +106,18 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
+  readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
+  readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
+  /** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly declareExternalType: Codec<DeclareExternalType>;
   /**
    * The restricted expression (`b_expr`) that column `DEFAULT` reads: `AND`, `OR`, `NOT`, `IS`,
    * `IN`, `BETWEEN`, `LIKE` and `COLLATE` need parentheses, so `1 NOT NULL` stops before
@@ -180,6 +209,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     predicate: withoutSubqueries(expression, "index predicates"),
   });
+  const createTrigger = createTriggerRule({
+    names,
+    whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
+  });
   const createView = createViewRule({ names, query });
   const alterTable = alterTableRule({
     names,
@@ -187,37 +220,57 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
   });
   const alterSequence = alterSequenceRule(names);
+  const createExtension = createExtensionRule(names);
+  const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
+  const declareExternalType = declareExternalTypeRule(names);
+  const createEnumType = createEnumTypeRule(names);
+  const alterType = alterTypeRule(names);
+  const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterSequence,
       alterTable,
+      alterType,
+      commentOn,
+      createEnumType,
+      createExtension,
       createFunction,
       createIndex,
       createSchema,
       createSequence,
       createTable,
+      createTrigger,
       createView,
+      declareExternalExtension,
       declareExternalFunction,
       declareExternalTable,
+      declareExternalType,
     }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
     alterSequence,
     alterTable,
+    alterType,
     columnConstraint,
     columnConstraints,
     columnDefinition,
+    commentOn,
+    createEnumType,
+    createExtension,
     createFunction,
     createIndex,
     createSchema,
     createSequence,
     createTable,
+    createTrigger,
     createView,
+    declareExternalExtension,
     declareExternalFunction,
     declareExternalTable,
+    declareExternalType,
     defaultExpression,
     expression,
     lexicon: freezeLexicon(lexicon),
@@ -257,6 +310,25 @@ export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 /** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
+/** `ALTER TYPE … ADD VALUE` of the default grammar. */
+export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;
+
+/** `COMMENT ON` of the default grammar. */
+export const commentOn: Codec<CommentOn> = grammar.commentOn;
+
+/** `CREATE TYPE … AS ENUM` of the default grammar. */
+export const createEnumType: Codec<CreateEnumType> = grammar.createEnumType;
+
+/** `DECLARE EXTERNAL TYPE` of the default grammar. */
+export const declareExternalType: Codec<DeclareExternalType> = grammar.declareExternalType;
+
+/** `CREATE EXTENSION` of the default grammar. */
+export const createExtension: Codec<CreateExtension> = grammar.createExtension;
+
+/** `DECLARE EXTERNAL EXTENSION` of the default grammar. */
+export const declareExternalExtension: Codec<DeclareExternalExtension> =
+  grammar.declareExternalExtension;
+
 /** `CREATE FUNCTION` of the default grammar. */
 export const createFunction: Codec<CreateFunction> = grammar.createFunction;
 
@@ -271,6 +343,9 @@ export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+
+/** `CREATE TRIGGER` of the default grammar. */
+export const createTrigger: Codec<CreateTrigger> = grammar.createTrigger;
 
 /** `CREATE VIEW` of the default grammar. */
 export const createView: Codec<CreateView> = grammar.createView;

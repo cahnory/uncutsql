@@ -47,6 +47,7 @@ test("MySQL codegen demo generates offline, matches checked-in outputs and compi
   assert.match(database, /"customer_id": AccountsId;/);
   assert.match(database, /"reviewer_id": Generated<AccountsId \| null>/);
   assert.match(database, /"total": string;/);
+  assert.match(database, /"plan": Generated<"free" \| "pro">/);
   assert.match(database, /\[\\"column\\",null,null,null,\\"accounts\\",\\"id\\"\]/);
   assert.doesNotMatch(database, /order_totals/i);
   assert.equal(run("--check").status, 0);

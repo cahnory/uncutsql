@@ -16,19 +16,28 @@ export const chooseResolution = async (
   ui: Conversation,
 ) => {
   const choices: Option<MigrationDecision["resolution"]>[] = [];
-  if (supportsDropGuards) {
+  // Enums hold no rows, so there is nothing to guard.
+  const guarded = supportsDropGuards && !("enum" in item);
+  if ("enum" in item) {
     choices.push({
-      label:
-        item.column === undefined
-          ? "Drop only if the table is empty"
-          : "Drop only if every value is NULL",
-      value: { action: "drop_if_empty" },
+      label: style("red", item.value === undefined ? "Drop the type" : "Remove the value"),
+      value: { action: "drop" },
+    });
+  } else {
+    if (guarded) {
+      choices.push({
+        label:
+          item.column === undefined
+            ? "Drop only if the table is empty"
+            : "Drop only if every value is NULL",
+        value: { action: "drop_if_empty" },
+      });
+    }
+    choices.push({
+      label: style("red", "Drop and discard any data"),
+      value: { action: "drop" },
     });
   }
-  choices.push({
-    label: style("red", "Drop and discard any data"),
-    value: { action: "drop" },
-  });
   for (const target of candidates) {
     choices.push({
       label: `Rename to ${JSON.stringify(target)}`,
@@ -40,7 +49,7 @@ export const chooseResolution = async (
     const cancel = { action: "cancel" } as const;
     const selected = ui.answer(
       await select<MigrationDecision["resolution"] | typeof cancel>({
-        initialValue: supportsDropGuards ? choices[0]!.value : cancel,
+        initialValue: guarded ? choices[0]!.value : cancel,
         message: item.question,
         options: [...choices, { label: "Cancel generation", value: cancel }],
         output: ui.output,
@@ -66,6 +75,18 @@ export const chooseResolution = async (
   }
 };
 
+// Two sources of one kind and scope cannot take the same name.
+const claimKey = (item: MigrationDecision, name: string) => {
+  if ("enum" in item) {
+    return item.value === undefined
+      ? JSON.stringify(["enum", tableKey({ ...item.enum, name })])
+      : JSON.stringify(["value", tableKey(item.enum), name]);
+  }
+  return item.column === undefined
+    ? JSON.stringify(["table", tableKey({ ...item.table, name })])
+    : JSON.stringify(["column", tableKey(item.table), name]);
+};
+
 export const promptDecisions = (fresh: MigrationDecisions, supportsDropGuards: boolean) =>
   !fresh.decisions.length
     ? Effect.succeed(fresh)
@@ -80,16 +101,14 @@ export const promptDecisions = (fresh: MigrationDecisions, supportsDropGuards: b
                 decisions.push(item);
                 continue;
               }
-              const targetKey = (name: string) =>
-                item.column === undefined
-                  ? JSON.stringify([tableKey({ ...item.table, name })])
-                  : JSON.stringify([tableKey(item.table), name]);
-              const candidates = item.candidates.filter((name) => !claimed.has(targetKey(name)));
+              const candidates = item.candidates.filter(
+                (name) => !claimed.has(claimKey(item, name)),
+              );
               const resolution = yield* promptIO(() =>
                 chooseResolution(item, candidates, supportsDropGuards, ui),
               );
               if (resolution.action === "rename") {
-                claimed.add(targetKey(resolution.target));
+                claimed.add(claimKey(item, resolution.target));
               }
               decisions.push({ ...item, resolution });
             }

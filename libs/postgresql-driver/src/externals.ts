@@ -3,18 +3,68 @@
 import { Effect } from "effect";
 
 import { functionKey, tableKey } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
+import type {
+  DatabaseEnum,
+  DatabaseExtension,
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+} from "@uncutsql/core";
 import type { DataType } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
-import { catalogQuery, literal, parseFormatType } from "./inspect.ts";
+import { byName, installedExtension } from "./extensions.ts";
+import { catalogQuery, enumTypeOf, extensionTypeOf, literal, liveType } from "./inspect.ts";
 
-/** A model data type as `format_type` writes it, with one `[]` per dimension. */
-const formatType = ({ dimensions = 0, modifiers, name }: DataType): string => {
+const isEnum = (type: DataType) => "kind" in type && type.kind === "enum";
+
+/** A name part of a message, quoted only when it would make `schema.name` ambiguous. */
+const part = (name: string): string => (/[."]/.test(name) ? quoted(name) : name);
+
+const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
+const qualifierOf = ({ schema }: { readonly schema?: string }): string | undefined =>
+  schema === "public" ? undefined : schema;
+
+/**
+ * A model data type as `format_type` writes it under `search_path = public`, with one `[]` per
+ * dimension. An extension type is qualified outside `public`. An enum is written as
+ * `enum schema.name`, which no other type's text equals.
+ */
+const formatType = (type: DataType): string => {
+  const { dimensions = 0, modifiers, name } = type;
+  const qualifier = qualifierOf(type);
+  const arrays = "[]".repeat(dimensions);
+  if (isEnum(type)) {
+    return `enum ${part(type.schema!)}.${part(name)}${arrays}`;
+  }
   const [, base = name, zone = ""] = /^(.*?)( with(?:out)? time zone)?$/.exec(name) ?? [];
   const suffix = modifiers === undefined ? "" : `(${modifiers.join(",")})`;
-  return `${base}${suffix}${zone}${"[]".repeat(dimensions)}`;
+  const prefix = qualifier === undefined ? "" : `${part(qualifier)}.`;
+  return `${prefix}${base}${suffix}${zone}${arrays}`;
+};
+
+/** A declared type as `to_regprocedure` and DDL read it under `search_path = public`. */
+export const signatureType = (type: DataType): string => {
+  if (isEnum(type)) {
+    return `${quoted(type.schema!)}.${quoted(type.name)}${"[]".repeat(type.dimensions ?? 0)}`;
+  }
+  const { schema, ...unqualified } = type;
+  return schema === undefined
+    ? formatType(type)
+    : `${quoted(schema)}.${formatType(unqualified as DataType)}`;
+};
+
+/** A live type in the text of {@link formatType}, or as `format_type` wrote it. */
+const liveText = (
+  formatted: string,
+  dimensions: number,
+  extension: unknown,
+  enumeration: unknown,
+): string => {
+  const type = liveType(formatted, dimensions, extension, enumeration);
+  return type === undefined ? formatted : formatType(type);
 };
 
 const sameColumns = (left: readonly string[], right: readonly string[]): boolean =>
@@ -22,6 +72,8 @@ const sameColumns = (left: readonly string[], right: readonly string[]): boolean
 
 interface LiveColumn {
   readonly dimensions: number;
+  readonly enumType: unknown;
+  readonly extensionType: unknown;
   readonly name: string;
   readonly notNull: boolean;
   readonly type: string;
@@ -39,7 +91,8 @@ const tableQuery = (schema: string, name: string): string => `
   SELECT c.relkind::text AS kind,
     (SELECT json_agg(json_build_object('name', a.attname,
         'type', format_type(a.atttypid, a.atttypmod), 'dimensions', a.attndims,
-        'notNull', a.attnotnull))
+        'notNull', a.attnotnull, 'enumType', ${enumTypeOf("a.atttypid")},
+        'extensionType', ${extensionTypeOf("a.atttypid")}))
       FROM pg_attribute a
       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns,
     (SELECT json_agg(json_build_object('primary', x.indisprimary,
@@ -73,8 +126,7 @@ const checkTable = (session: PostgresSession, table: DatabaseTable) =>
         mismatches.push(`${subject} is missing`);
         continue;
       }
-      const parsed = parseFormatType(live.type, live.dimensions);
-      const actual = parsed === undefined ? live.type : formatType(parsed);
+      const actual = liveText(live.type, live.dimensions, live.extensionType, live.enumType);
       const expected = formatType(column.dataType as unknown as DataType);
       if (actual !== expected) {
         mismatches.push(`${subject} is ${actual}, declared ${expected}`);
@@ -101,16 +153,18 @@ const checkTable = (session: PostgresSession, table: DatabaseTable) =>
 const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
   Effect.gen(function* () {
     const schema = fn.identity.schema!;
-    const types = (fn.signature as unknown as readonly DataType[]).map(formatType);
-    const label = `function ${schema}.${fn.name}(${types.join(", ")})`;
+    const signature = fn.signature as unknown as readonly DataType[];
+    const label = `function ${schema}.${fn.name}(${signature.map(formatType).join(", ")})`;
     const [row] = yield* catalogQuery(
       session,
       "external function",
       `SELECT p.prokind::text AS kind, p.provolatile::text AS volatility,
-        p.proretset AS "returnsSet", pg_get_function_result(p.oid) AS result
+        p.proretset AS "returnsSet", pg_get_function_result(p.oid) AS result,
+        ${enumTypeOf("p.prorettype")} AS "resultEnum",
+        ${extensionTypeOf("p.prorettype")} AS "resultExtension"
       FROM pg_proc p
       WHERE p.oid = to_regprocedure(format('%I.%I(%s)', ${literal(schema)}, ${literal(fn.name)},
-        ${literal(types.join(", "))}))::oid`,
+        ${literal(signature.map(signatureType).join(", "))}))::oid`,
     );
     if (row === undefined) {
       return [`${label} is missing`];
@@ -125,8 +179,12 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
     };
     const setOf = returns.setOf === true;
     const expected = `${setOf ? "SETOF " : ""}${formatType(returns.type)}`;
-    if (row["result"] !== expected || row["returnsSet"] !== setOf) {
-      mismatches.push(`${label} returns ${String(row["result"])}, declared ${expected}`);
+    const result =
+      row["resultEnum"] === null && row["resultExtension"] === null
+        ? String(row["result"])
+        : `${row["returnsSet"] === true ? "SETOF " : ""}${liveText(String(row["result"]).replace(/^SETOF /, ""), 0, row["resultExtension"], row["resultEnum"])}`;
+    if (result !== expected || row["returnsSet"] !== setOf) {
+      mismatches.push(`${label} returns ${result}, declared ${expected}`);
     }
     // Without a declared volatility, the live one is not compared.
     const volatility = fn.definition["volatility"];
@@ -138,14 +196,62 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
     return mismatches;
   });
 
+const checkExtension = (session: PostgresSession, { name, schema, version }: DatabaseExtension) =>
+  Effect.map(installedExtension(session, name), (installed) => {
+    const label = `extension ${name}`;
+    if (installed === undefined) {
+      return [`${label} is missing`];
+    }
+    const mismatches: string[] = [];
+    if (installed.schema !== schema) {
+      mismatches.push(`${label} is in schema ${installed.schema}, declared ${schema}`);
+    }
+    // Without a pinned version, the live one is not compared.
+    if (version !== undefined && installed.version !== version) {
+      mismatches.push(`${label} is version ${installed.version}, declared ${version}`);
+    }
+    return mismatches;
+  });
+
+const labelList = (labels: readonly string[]): string =>
+  `(${labels.map((label) => `'${label.replaceAll("'", "''")}'`).join(", ")})`;
+
+/** Generated code and literal checks rely on the exact labels, in sort order (ADR 0028). */
+const checkEnum = (session: PostgresSession, { identity, name, values }: DatabaseEnum) =>
+  Effect.map(
+    catalogQuery(
+      session,
+      "external type",
+      `SELECT t.typtype::text AS kind, ARRAY(SELECT e.enumlabel::text FROM pg_enum e
+        WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS labels
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE n.nspname = ${literal(identity.schema!)} AND t.typname = ${literal(name)}`,
+    ),
+    ([row]) => {
+      const label = `type ${identity.schema}.${name}`;
+      if (row === undefined) {
+        return [`${label} is missing`];
+      }
+      if (row["kind"] !== "e") {
+        return [`${label} is not an enum`];
+      }
+      const labels = row["labels"] as readonly string[];
+      return JSON.stringify(labels) === JSON.stringify(values)
+        ? []
+        : [`${label} has labels ${labelList(labels)}, declared ${labelList(values)}`];
+    },
+  );
+
 const byKey =
   <T>(key: (item: T) => string) =>
   (left: T, right: T): number =>
     key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
 
 /**
- * Fails with every mismatch between the externals of `model` and the live catalog, tables before
- * functions, each in key order. Must run in a transaction set up by `setUpTransaction`.
+ * Fails with every mismatch between the externals of `model` and the live catalog: enums (ADR 0028
+ * Decision 5), then tables, then functions, then extensions (ADR 0026 Decision 7), each in key or
+ * name order. Must run in a transaction set up by `setUpTransaction`.
  */
 export const checkExternals = (
   session: PostgresSession,
@@ -156,9 +262,14 @@ export const checkExternals = (
       byKey((table) => tableKey(table.identity)),
     );
     const functions = (model.externals?.functions ?? []).toSorted(byKey(functionKey));
+    const enums = (model.externals?.enums ?? []).toSorted(byKey((item) => tableKey(item.identity)));
     const mismatches = [
+      ...(yield* Effect.forEach(enums, (item) => checkEnum(session, item))),
       ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
       ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
+      ...(yield* Effect.forEach(byName(model.externals?.extensions), (extension) =>
+        checkExtension(session, extension),
+      )),
     ].flat();
     if (mismatches.length) {
       return yield* Effect.fail(

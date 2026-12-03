@@ -13,7 +13,7 @@ export interface AccountsTable {
     "display_name": GeneratedAlways<string | null>;
     "email": string;
     "id": AccountsId;
-    "plan": Generated<string>;
+    "plan": Generated<"free" | "pro">;
     "public_id": Generated<string>;
     "tags": Generated<readonly (string | null)[]>;
 }

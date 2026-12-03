@@ -1,23 +1,49 @@
 import { Data, Effect } from "effect";
 
 import { decodeDatabaseSchema } from "./decode.ts";
-import { compareTable, diffDatabases, diffSequences, sequenceRenames } from "./diff.ts";
-import type { DatabaseDiff, DropGuard, TableAlteration, TableChange } from "./diff.ts";
+import {
+  compareTable,
+  constraintsEqual,
+  diffComments,
+  diffDatabases,
+  diffEnums,
+  diffSequences,
+  diffTriggers,
+  sequenceRenames,
+} from "./diff.ts";
+import type {
+  DatabaseDiff,
+  DropGuard,
+  EnumChange,
+  EnumRenames,
+  TableAlteration,
+  TableChange,
+} from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
 import type { DatabaseSchema, SchemaValue, TableIdentity } from "./model.ts";
 
-export interface MigrationDecision {
-  /** Added table names or column keys, not guesses: no candidate is selected automatically. */
+interface DecisionQuestion {
+  /** Added names, column keys or enum labels, not guesses: none is selected automatically. */
   readonly candidates: readonly string[];
-  readonly column?: string;
   readonly id: string;
   readonly question: string;
   readonly resolution:
     | { readonly action: "pending" }
     | { readonly action: "drop_if_empty" | "drop" }
     | { readonly action: "rename"; readonly target: string };
+}
+/** A removed table, or a removed column when `column` is set. */
+export interface TableMigrationDecision extends DecisionQuestion {
+  readonly column?: string;
   readonly table: TableIdentity;
 }
+/** A removed enum, or a removed label when `value` is set. `drop_if_empty` does not apply. */
+export interface EnumMigrationDecision extends DecisionQuestion {
+  /** The enum's identity before the migration. */
+  readonly enum: TableIdentity;
+  readonly value?: string;
+}
+export type MigrationDecision = TableMigrationDecision | EnumMigrationDecision;
 export interface MigrationDecisions {
   readonly after: DatabaseSchema;
   readonly before: DatabaseSchema;
@@ -39,8 +65,66 @@ const columnId = (change: Extract<TableChange, { before: unknown }>, column: str
   change._tag === "TableRenamed"
     ? renamedColumnId(change.before.identity, change.after.identity, column)
     : idFor(change.table, column);
+const enumId = (identity: TableIdentity) => JSON.stringify(["enum", tableKey(identity)]);
+// A kept enum has the same source and target.
+const valueId = (source: TableIdentity, target: TableIdentity, value: string) =>
+  JSON.stringify(["enum", tableKey(source), tableKey(target), value]);
+const enumLabel = (identity: TableIdentity) =>
+  [identity.catalog, identity.schema, identity.name].filter((part) => part !== undefined).join(".");
+const quoted = (value: string) => `'${JSON.stringify(value).slice(1, -1)}'`;
+const missingFrom = (values: readonly string[], other: readonly string[]) => {
+  const present = new Set(other);
+  return values.filter((value) => !present.has(value));
+};
+const enumQuestions = (change: EnumChange, diff: DatabaseDiff): EnumMigrationDecision[] => {
+  if ("enum" in change) {
+    if (change._tag === "EnumAdded") {
+      return [];
+    }
+    const identity = change.enum.identity;
+    const candidates = diff.changes.flatMap((item) =>
+      item._tag === "EnumAdded" &&
+      item.enum.identity.catalog === identity.catalog &&
+      item.enum.identity.schema === identity.schema
+        ? [item.enum.identity.name]
+        : [],
+    );
+    // A type holds no data: without a rename to choose there is nothing to ask.
+    return candidates.length
+      ? [
+          {
+            candidates,
+            enum: identity,
+            id: enumId(identity),
+            question: `Drop type ${enumLabel(identity)}, or rename it to an added type?`,
+            resolution: { action: "pending" },
+          },
+        ]
+      : [];
+  }
+  const { after, before } = change;
+  const candidates = missingFrom(after.values, before.values);
+  return candidates.length
+    ? missingFrom(before.values, after.values).map((value) => ({
+        candidates,
+        enum: before.identity,
+        id: valueId(before.identity, after.identity, value),
+        question: `Rename value ${quoted(value)} of ${enumLabel(before.identity)} to an added value?`,
+        resolution: { action: "pending" },
+        value,
+      }))
+    : [];
+};
 const questions = (diff: DatabaseDiff): readonly MigrationDecision[] =>
   diff.changes.flatMap<MigrationDecision>((change) => {
+    if (
+      change._tag === "EnumAdded" ||
+      change._tag === "EnumRemoved" ||
+      change._tag === "EnumRenamed" ||
+      change._tag === "EnumChanged"
+    ) {
+      return enumQuestions(change, diff);
+    }
     if (change._tag === "TableRemoved") {
       const candidates = diff.changes.flatMap((item) =>
         item._tag === "TableAdded" &&
@@ -106,7 +190,17 @@ const readAnswers = (
       if (!question || answers.has(input.id)) {
         return yield* fail(`Unknown or duplicate decision: ${input.id}`);
       }
-      if (!equal(input.table, question.table) || input.column !== question.column) {
+      const sameSubject =
+        "enum" in question
+          ? input.table === undefined &&
+            input.column === undefined &&
+            equal(input.enum, question.enum) &&
+            input.value === question.value
+          : input.enum === undefined &&
+            input.value === undefined &&
+            equal(input.table, question.table) &&
+            input.column === question.column;
+      if (!sameSubject) {
         return yield* fail(`Decision identity changed: ${input.id}`);
       }
       const resolution = input.resolution;
@@ -123,7 +217,8 @@ const readAnswers = (
         return yield* fail(`Unresolved decision: ${question.question}`);
       }
       if (
-        (resolution.action === "drop" || resolution.action === "drop_if_empty") &&
+        (resolution.action === "drop" ||
+          (resolution.action === "drop_if_empty" && !("enum" in question))) &&
         Object.keys(resolution).length === 1
       ) {
         answers.set(input.id, { ...question, resolution: { action: resolution.action } });
@@ -133,14 +228,16 @@ const readAnswers = (
         typeof resolution.target === "string" &&
         question.candidates.includes(resolution.target)
       ) {
-        const target =
-          question.column === undefined
-            ? idFor({ ...question.table, name: resolution.target })
-            : idFor(question.table, resolution.target);
+        const [kind, target] =
+          "enum" in question
+            ? question.value === undefined
+              ? ["enums", enumId({ ...question.enum, name: resolution.target })]
+              : ["values", valueId(question.enum, question.enum, resolution.target)]
+            : question.column === undefined
+              ? ["tables", idFor({ ...question.table, name: resolution.target })]
+              : ["columns", idFor(question.table, resolution.target)];
         if (targets.has(target)) {
-          return yield* fail(
-            `Multiple source ${question.column === undefined ? "tables" : "columns"} map to ${resolution.target}.`,
-          );
+          return yield* fail(`Multiple source ${kind} map to ${resolution.target}.`);
         }
         targets.add(target);
         answers.set(input.id, {
@@ -159,43 +256,76 @@ const readAnswers = (
     return answers;
   });
 
-// Pair tables first. Only then can their removed columns become review questions.
+// Pair tables and enums first. Only then can their removed columns and labels become questions.
 const expandRenames = (diff: DatabaseDiff, answers: ReadonlyMap<string, MigrationDecision>) => {
-  const additions = new Map(
+  const tables = new Map(
     diff.changes
       .filter((item) => item._tag === "TableAdded")
       .map((item) => [tableKey(item.table), item]),
   );
-  const renames: TableChange[] = [];
+  const enums = new Map(
+    diff.changes.flatMap((item) =>
+      "enum" in item && item._tag === "EnumAdded"
+        ? [[tableKey(item.enum.identity), item] as const]
+        : [],
+    ),
+  );
+  const renames: (TableChange | EnumChange)[] = [];
+  const consumed = new Set<DatabaseDiff["changes"][number]>();
   for (const source of diff.changes) {
-    if (source._tag !== "TableRemoved") {
-      continue;
+    if (source._tag === "TableRemoved") {
+      const choice = answers.get(idFor(source.table))?.resolution;
+      if (choice?.action !== "rename") {
+        continue;
+      }
+      const target = tables.get(tableKey({ ...source.table, name: choice.target }))!;
+      consumed.add(source).add(target);
+      renames.push({
+        _tag: "TableRenamed",
+        after: target.definition,
+        before: source.definition,
+        changes: compareTable(source.definition, target.definition),
+        table: source.table,
+      });
+    } else if (source._tag === "EnumRemoved") {
+      const identity = source.enum.identity;
+      const choice = answers.get(enumId(identity))?.resolution;
+      if (choice?.action !== "rename") {
+        continue;
+      }
+      const target = enums.get(tableKey({ ...identity, name: choice.target }))!;
+      consumed.add(source).add(target);
+      renames.push({ _tag: "EnumRenamed", after: target.enum, before: source.enum, values: [] });
     }
-    const choice = answers.get(idFor(source.table))?.resolution;
-    if (choice?.action !== "rename") {
-      continue;
-    }
-    const key = tableKey({ ...source.table, name: choice.target });
-    const target = additions.get(key)!;
-    additions.delete(key);
-    renames.push({
-      _tag: "TableRenamed",
-      after: target.definition,
-      before: source.definition,
-      changes: compareTable(source.definition, target.definition),
-      table: source.table,
-    });
   }
-  const changes = diff.changes.filter((item) => {
-    if (item._tag === "TableAdded") {
-      return additions.has(tableKey(item.table));
-    }
-    return (
-      item._tag !== "TableRemoved" || answers.get(idFor(item.table))?.resolution.action !== "rename"
-    );
-  });
+  const changes = diff.changes.filter((item) => !consumed.has(item));
   return { diff: { changes: [...changes, ...renames] }, nested: questions({ changes: renames }) };
 };
+
+// Whether a nested question was issued for another pairing that the same root question offers.
+const issuedForPairing = (pending: MigrationDecisions, input: Record<string, unknown>) =>
+  pending.decisions.some((parent) => {
+    if ("enum" in parent) {
+      const value = input.value;
+      return (
+        parent.value === undefined &&
+        typeof value === "string" &&
+        equal(parent.enum, input.enum) &&
+        parent.candidates.some(
+          (name) => input.id === valueId(parent.enum, { ...parent.enum, name }, value),
+        )
+      );
+    }
+    const column = input.column;
+    return (
+      parent.column === undefined &&
+      typeof column === "string" &&
+      equal(parent.table, input.table) &&
+      parent.candidates.some(
+        (name) => input.id === renamedColumnId(parent.table, { ...parent.table, name }, column),
+      )
+    );
+  });
 
 const reviewAnswers = (
   pending: MigrationDecisions,
@@ -212,33 +342,24 @@ const reviewAnswers = (
     const expanded = expandRenames(diff, rootAnswers);
     const review = { ...pending, decisions: [...rootAnswers.values(), ...expanded.nested] };
     const expected = new Set(review.decisions.map((item) => item.id));
-    const current = inputs.filter((input) => {
-      if (
+    // Drop questions issued for an earlier pairing when a reviewer edits the parent.
+    const current = inputs.filter(
+      (input) =>
         !merging ||
         !record(input) ||
-        typeof input.column !== "string" ||
         typeof input.id !== "string" ||
-        expected.has(input.id)
-      ) {
-        return true;
-      }
-      // Drop questions issued for an earlier pairing when a reviewer edits the parent.
-      const column = input.column;
-      return !pending.decisions.some(
-        (parent) =>
-          parent.column === undefined &&
-          equal(parent.table, input.table) &&
-          parent.candidates.some(
-            (name) => input.id === renamedColumnId(parent.table, { ...parent.table, name }, column),
-          ),
-      );
-    });
+        expected.has(input.id) ||
+        !issuedForPairing(pending, input),
+    );
     const ids = new Set(current.flatMap((input) => (record(input) ? [input.id] : [])));
     const missing = expanded.nested.filter((item) => !ids.has(item.id));
     if (!merging && missing.length) {
+      const required = missing.some((item) => "enum" in item)
+        ? "Enum rename requires value decisions"
+        : "Table rename requires column decisions";
       return yield* Effect.fail(
         new MigrationDecisionError({
-          message: "Table rename requires column decisions. Run --merge-decisions to review them.",
+          message: `${required}. Run --merge-decisions to review them.`,
           pending: review,
         }),
       );
@@ -246,6 +367,35 @@ const reviewAnswers = (
     const answers = yield* readAnswers(review, [...current, ...missing], merging);
     return { answers, diff: expanded.diff };
   });
+
+/** The enum and value renames that the reviewer accepted. */
+const enumRenames = (
+  diff: DatabaseDiff,
+  answers: ReadonlyMap<string, MigrationDecision>,
+): EnumRenames => {
+  const enums = new Map<string, TableIdentity>();
+  const values = new Map<string, ReadonlyMap<string, string>>();
+  for (const change of diff.changes) {
+    if (change._tag !== "EnumRenamed" && change._tag !== "EnumChanged") {
+      continue;
+    }
+    const { after, before } = change;
+    const key = tableKey(before.identity);
+    if (change._tag === "EnumRenamed") {
+      enums.set(key, after.identity);
+    }
+    values.set(
+      key,
+      new Map(
+        before.values.flatMap((value) => {
+          const choice = answers.get(valueId(before.identity, after.identity, value))?.resolution;
+          return choice?.action === "rename" ? [[value, choice.target] as const] : [];
+        }),
+      ),
+    );
+  }
+  return { enums, values };
+};
 
 /** Refresh the questions and snapshots, carrying forward applicable reviewed choices. */
 export const mergeMigrationDecisions = (fresh: MigrationDecisions, previous: unknown) =>
@@ -338,7 +488,7 @@ export const resolveMigrationDecisions = (
         if (!equal(item.column.dataType, afterColumn.dataType)) {
           fields.push("dataType");
         }
-        if (!equal(item.column.constraints, afterColumn.constraints)) {
+        if (!constraintsEqual(item.column.constraints, afterColumn.constraints)) {
           fields.push("constraints");
         }
         changes.push({ _tag: "ColumnRenamed", after: afterColumn, before: item.column, fields });
@@ -358,13 +508,19 @@ export const resolveMigrationDecisions = (
         ],
       };
     });
-    // Sequence changes depend on the table and column renames the reviewer just decided.
-    const withSequences = [
-      ...changes.filter((change) => !change._tag.startsWith("Sequence")),
-      ...diffSequences(before, after, sequenceRenames(changes)),
+    // Enum, trigger, sequence and comment changes depend on the renames the reviewer just decided.
+    const renames = sequenceRenames(changes);
+    const kept = changes.filter((change) => !/^(Comment|Enum|Sequence|Trigger)/.test(change._tag));
+    const leading = (change: (typeof kept)[number]) => /^(Namespace|Extension)/.test(change._tag);
+    const withRenames = [
+      ...kept.filter(leading),
+      ...diffEnums(before, after, enumRenames(reviewed.diff, answers)),
+      ...kept.filter((change) => !leading(change)),
+      ...diffTriggers(before, after, renames),
+      ...diffSequences(before, after, renames),
     ];
     const resolved: DatabaseDiff = {
-      changes: withSequences,
+      changes: [...withRenames, ...diffComments(before, after, withRenames)],
       ...(dropGuards.length ? { dropGuards } : {}),
     };
     return { decisions: { ...pending, decisions: [...answers.values()] }, diff: resolved };

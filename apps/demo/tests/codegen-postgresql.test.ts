@@ -8,6 +8,25 @@ import { fileURLToPath } from "node:url";
 
 const example = fileURLToPath(new URL("../examples/codegen-postgresql", import.meta.url));
 
+// ADR 0028 Decision 7. Each dialect's own demo test checks that its outputs are current.
+test("the PostgreSQL, MySQL and DuckDB demos type accounts.plan identically", () => {
+  const planLines = (file: string) =>
+    ["codegen-postgresql", "codegen-mysql", "codegen-duckdb"].map((demo) =>
+      readFileSync(new URL(`../examples/${demo}/generated/${file}`, import.meta.url), "utf8")
+        .split("\n")
+        .filter((line) => /^\s*(\["plan"\]|"plan"):/.test(line))
+        .map((line) => line.trim().replace(/,$/, "")),
+    );
+  const [postgresql, mysql, duckdb] = planLines("database.ts");
+  assert.deepEqual(postgresql, ['"plan": Generated<"free" | "pro">;']);
+  assert.deepEqual(mysql, postgresql);
+  assert.deepEqual(duckdb, postgresql);
+  const [model, ...twins] = planLines("models.ts");
+  assert.equal(model?.length, 1);
+  assert.match(model[0]!, /Schema\.Literal\("free"\), Schema\.Literal\("pro"\)/);
+  assert.deepEqual(twins, [model, model]);
+});
+
 test("a foreign key to an external table changes no generated PostgreSQL code", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-postgresql-external-demo-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
@@ -79,6 +98,9 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   // ADR 0022 Decision 7: serial and nextval columns are omittable and writable on insert.
   assert.match(database, /"id": Generated<TicketsId>/);
   assert.match(database, /"reference": Generated<number>/);
+  assert.match(database, /"plan": Generated<"free" \| "pro">/);
+  // ADR 0027 Decision 7: omittable because of its default, not because of the trigger.
+  assert.match(database, /"updated_at": Generated<Date>/);
   const models = readFileSync(join(cwd, "generated/models.ts"), "utf8");
   assert.match(models, /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\)/);
   assert.match(

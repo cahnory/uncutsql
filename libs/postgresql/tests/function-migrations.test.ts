@@ -228,7 +228,7 @@ test("a result change drops and creates the function around every dependent (P9)
   );
   assert.equal(
     plan.warnings[1]!.message,
-    "Function public.k(integer) is dropped and created: privileges, ownership and comments set outside uncutsql are lost",
+    "Function public.k(integer) is dropped and created: privileges and ownership set outside uncutsql are lost",
   );
   assert.match(plan.warnings[2]!.message, /^Function public\.k\(integer\) is dropped and created/);
 });

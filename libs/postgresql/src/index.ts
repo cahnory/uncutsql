@@ -2,15 +2,22 @@ export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
   alterSequence,
   alterTable,
+  alterType,
   columnDefinition,
+  commentOn,
+  createEnumType,
+  createExtension,
   createFunction,
   createIndex,
   createSchema,
   createSequence,
   createTable,
+  createTrigger,
   createView,
+  declareExternalExtension,
   declareExternalFunction,
   declareExternalTable,
+  declareExternalType,
   expression,
   grammar,
   postgresqlGrammar,
@@ -38,6 +45,14 @@ export type {
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export { dialect } from "./dialect.ts";
+export { restoreDefinitions, schemaParts } from "./extract.ts";
+export type {
+  DefinitionRefusal,
+  DeparsedDefinition,
+  ExtractDefinitions,
+  RestoredDefinitions,
+  SchemaPart,
+} from "./extract.ts";
 export { languageService } from "./language-service.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { canonicalDatabaseSchema } from "./migration/canonical.ts";
@@ -51,9 +66,16 @@ export type {
   MigrationDiagnosticCode,
   MigrationOperation,
   MigrationPlan,
+  MigrationStep,
   MigrationWarning,
 } from "./migration/plan.ts";
-export type { DataType, DataTypeName } from "./model/data-type.ts";
+export type {
+  BuiltinDataType,
+  DataType,
+  DataTypeName,
+  EnumDataType,
+  ExtensionDataType,
+} from "./model/data-type.ts";
 export { functionDependents } from "./model/function-calls.ts";
 export type { FunctionDependent, FunctionDependentKind } from "./model/function-calls.ts";
 export type {
@@ -64,6 +86,24 @@ export type {
 } from "./codecs/create-index.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
+export {
+  accessMethodExtension,
+  extensionByName,
+  extensionCatalog,
+  extensionDefaultOperatorClass,
+  extensionFunctions,
+  extensionOperatorClass,
+  extensionType,
+} from "./model/extensions/catalog.ts";
+export type { Provided } from "./model/extensions/catalog.ts";
+export type {
+  ExtensionEntry,
+  ExtensionFunction,
+  ExtensionOperatorClass,
+  ExtensionType,
+  ExtensionTypeModifier,
+  ExtensionVolatility,
+} from "./model/extensions/entry.ts";
 export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
   AlterTable,
@@ -71,6 +111,9 @@ export type {
   AlterTableSetDefault,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
+export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 export type {
   CreateFunction,
   FunctionArgument,
@@ -90,10 +133,20 @@ export type {
   SequenceOwnedBy,
   SequenceOwnerName,
 } from "./codecs/create-sequence.ts";
+export type {
+  CreateTrigger,
+  TriggerArgument,
+  TriggerEvent,
+  TriggerLevel,
+  TriggerTiming,
+  TriggerTransition,
+} from "./codecs/create-trigger.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
+  DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
+  DeclareExternalType,
   ExternalColumn,
   ExternalFunctionArgument,
   ExternalKey,
@@ -165,10 +218,14 @@ export type {
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
+export { isBuiltinTypeName, isUserTypeName } from "./codecs/type-name.ts";
 export type {
   ArrayDimension,
+  BuiltinTypeName,
+  ExtensionTypeName,
   SerialSpelling,
   SerialTypeName,
   TypeName,
   TypeNameKey,
+  UserTypeName,
 } from "./codecs/type-name.ts";

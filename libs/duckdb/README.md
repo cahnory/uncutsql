@@ -195,7 +195,8 @@ canonical upper-case spelling, which is the spelling DuckDB reports in
 - Struct field and union tag names keep their spelling. They are written in double quotes when
   they are DuckDB keywords or not plain ASCII words, as DuckDB does. Two names that differ only by
   case are an error, as in DuckDB.
-- `ENUM` values are kept in order and must be distinct.
+- `ENUM` values are kept in order and must be distinct. Code generation types them as
+  [literal unions](../../docs/codegen.md#enum-columns).
 
 **Rejected**, each with a message naming the form:
 

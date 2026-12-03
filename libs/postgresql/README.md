@@ -21,6 +21,10 @@ To apply those migrations, also install
 ## What you can write in a schema
 
 - **`CREATE SCHEMA name`.** `public` always exists and must not be declared.
+- **`CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`** and
+  **`DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`**. See
+  [Extensions](#extensions): their types and functions are usable, and migrations create, update
+  and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
@@ -43,7 +47,8 @@ To apply those migrations, also install
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
-  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`. A changed method
+  `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
+  with a declared `vector` extension (see [Extensions](#extensions)). A changed method
   recreates the index. `UNIQUE`, several columns or an ordering that the method does not support
   (for example `UNIQUE` with `hash`) are reported before any migration runs. A term can name a
   built-in operator class after its `COLLATE`, optionally qualified by `pg_catalog`, such as
@@ -53,6 +58,8 @@ To apply those migrations, also install
   adds plain columns to the index, in the order written; the index stays unique on its terms only.
   Renaming an included column keeps the index, other changes to the list recreate it, and
   `INCLUDE` with `hash`, `gin` or `brin` is reported.
+  `CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON …` builds and drops the index without
+  blocking writes (see [Concurrent indexes](#concurrent-indexes)).
 - **`CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`** with `AS smallint | integer | bigint`,
   `INCREMENT [BY]`, `MINVALUE` / `NO MINVALUE`, `MAXVALUE` / `NO MAXVALUE`, `START [WITH]`, `CACHE`,
   `[NO] CYCLE` and `OWNED BY [schema.]table.column | NONE`, in any order, each at most once. The
@@ -113,28 +120,74 @@ text: it is compared exactly, whitespace and comments included, and UncutSQL nev
 does not know which tables or functions a body uses. Each function is declared once, with a
 signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
 first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
-built-in types below, `void` and `trigger` (`plpgsql` only); PostgreSQL ignores modifiers
-there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
+built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
+PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
 live database against a schema with functions does not yet.
+
+**Triggers.** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER` on declared tables and views, with
+`BEFORE`, `AFTER` or `INSTEAD OF`, `INSERT`, `UPDATE [OF …]`, `DELETE` and `TRUNCATE`, transition
+tables, `FOR EACH ROW` or `STATEMENT`, `WHEN` on `OLD.column` and `NEW.column`, deferral of
+constraint triggers, and `EXECUTE FUNCTION` of an earlier declared or external function returning
+`trigger`, or of `suppress_redundant_updates_trigger`, `tsvector_update_trigger` or
+`tsvector_update_trigger_column`. Combinations PostgreSQL refuses are errors (`InvalidTrigger`).
+A trigger name is unique per table or view. Limits:
+
+- a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
+  catalog fingerprint, not by comparing it with the schema files;
+- there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
+  supported in schema files;
+- function bodies are opaque: the tables a trigger function reads or writes are not tracked;
+- whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
+- code generation ignores triggers: a required column that a trigger fills is still required on
+  insert unless it declares a default.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
-usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them.
+usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them. The types of a
+declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
+[Extensions](#extensions).
 
-**Not supported yet** (rejected with a message naming the form): enums, domains and other user-defined types,
-triggers, indexes on materialized views, partitioned, inherited,
+**Enums.** `CREATE TYPE … AS ENUM`, `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` after it, and
+`DECLARE EXTERNAL TYPE schema.name AS ENUM (…)` for an enum that another tool owns. Columns, casts,
+function signatures and external columns can use them and their arrays; a type must be declared
+before the statements that use it (external ones in any order). Migrations are described under
+[Enum migrations](#enum-migrations). Errors: `UndeclaredType`, `DuplicateType` (also an enum
+named like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName`
+(an unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a
+label over 63 bytes) and `UnknownEnumValue`.
+
+`UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
+or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,
+`'{a,b}'::status[]`, `ARRAY['a']::status[]`); and compared with a column of the enum by `=`, `<>`,
+`<`, `<=`, `>`, `>=`, `IN (…)` or `= ANY (ARRAY[…])` in a `CHECK` constraint, an index, a view query
+or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` with `btree` or `hash`.
+
+Limits:
+
+- `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
+- Code generation types enum columns as the union of their labels. Enum arrays have no semantic
+  domain yet: they are opaque and need a column override.
+- Literals in other positions are not checked, nor are function bodies.
+- Comparing two different enums, or an enum with `text`, is not reported: the migration fails in
+  PostgreSQL. This includes `column = ANY (ARRAY['a'])`, which needs casts
+  (`ARRAY['a'::status]`) even with known labels.
+
+**Not supported yet** (rejected with a message naming the form): domains, composite, range and table
+row types and other user-defined types,
+event triggers, indexes on materialized views, partitioned, inherited,
 temporary or unlogged tables,
-`EXCLUDE` constraints, `CONCURRENTLY`, function languages other than `sql` and `plpgsql`,
-`VARIADIC` and polymorphic arguments, row and user types in functions, `CREATE PROCEDURE`,
+`EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
+`VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
-index storage parameters `WITH (…)`, access methods and operator classes from
-extensions (such as `hnsw` or `gin_trgm_ops`), user-defined operator classes and operator class
+index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
+and the supported extensions (such as `rum`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
-operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?` and regular
-expression (`~`, `~*`, `!~`, `!~*`) ones, which expressions accept.
+operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
+expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
+ones, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
@@ -166,6 +219,170 @@ that a view reads (`DECLARE EXTERNAL TABLE pg_catalog.pg_class (…)`). Declarat
 matter, and column references inside view queries are not checked. If a migration lock written by
 an earlier version holds such a reference, the next `generate` fails with the same error, even
 after the files declare the target.
+
+An index on a column whose default operator class comes from an extension, such as
+`USING gist (id)` on an `integer` column without `btree_gist`, was accepted and is now an error
+(`UndeclaredOperatorClass`): declare the extension. `enum_ops` on a `btree` or `hash` index of a
+column that is not an enum was accepted and is now an error.
+
+### Extensions
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+CREATE EXTENSION "uuid-ossp";
+DECLARE EXTERNAL EXTENSION citext WITH SCHEMA extensions;
+```
+
+Schema files can declare extensions, and formatting keeps them as written. A declared extension
+makes its types, functions, index access methods and operator classes usable (see below).
+
+Migrations handle extensions declared with `CREATE EXTENSION`, and never touch external ones:
+
+- A new extension is created with `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, after new
+  schemas and before everything else. A removed one is dropped with `DROP EXTENSION name`, after
+  all other drops. Neither uses `IF NOT EXISTS` or `CASCADE`, so the migration fails if the server
+  disagrees. A down migration recreates an unpinned extension at the server's default version.
+- A changed or newly pinned `VERSION` runs `ALTER EXTENSION name UPDATE TO 'v'`. It has no down
+  migration. Removing a pin changes nothing.
+- Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
+
+- Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
+  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
+  name is `UnknownExtension`. Remove `CREATE EXTENSION plpgsql`, which every database has
+  (`BuiltinExtension`).
+- `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
+  or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use
+  `DECLARE EXTERNAL EXTENSION`, whose schema is required and must not be `public` or a schema the
+  files create (`ExternalInManagedNamespace`).
+- Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
+- `CASCADE` and `FROM old_version` are not supported yet: declare each required extension with its
+  own `CREATE EXTENSION`.
+
+**Extension indexes.** Indexes can use the access methods `hnsw` and `ivfflat` of `vector` and the
+operator classes of the supported extensions.
+
+```sql
+CREATE EXTENSION pg_trgm;
+CREATE EXTENSION btree_gist;
+CREATE EXTENSION vector;
+CREATE TABLE posts (id integer, title text, embedding vector(1536));
+CREATE INDEX posts_title ON posts USING gin (title gin_trgm_ops);
+CREATE INDEX posts_id ON posts USING gist (id);
+CREATE INDEX posts_embedding ON posts USING hnsw (embedding vector_cosine_ops);
+```
+
+- The extension must be declared before the index. Otherwise you get `UndeclaredIndexMethod`
+  ("USING hnsw requires extension vector; declare it with CREATE EXTENSION vector") or
+  `UndeclaredOperatorClass`.
+- An unqualified class needs its extension in `public`. Otherwise qualify it with the extension's
+  schema (`extensions.gin_trgm_ops`). A class must belong to the index's access method.
+- The default class of a declared extension applies without being written, as `btree_gist` does for
+  `integer` under `gist`. Writing it on a column gives the same index.
+- Class parameters (`gist_trgm_ops(siglen = 32)`) are not supported yet.
+- `UNIQUE`, several columns, ordering and `INCLUDE` are not checked for `hnsw` and `ivfflat`: the
+  server reports them when it runs the statement. The `vector` entries have not been checked
+  against a server with pgvector.
+
+**Extension types.** The types of the supported extensions can be used anywhere a type goes:
+columns, arrays (`citext[]`), casts (`'x'::citext`), function arguments and results, and external
+declarations.
+
+```sql
+CREATE EXTENSION citext;
+CREATE EXTENSION vector;
+DECLARE EXTERNAL EXTENSION hstore SCHEMA extensions;
+CREATE TABLE documents (
+  email citext NOT NULL,
+  tags public.citext[],
+  attributes extensions.hstore,
+  embedding vector(1536)
+);
+```
+
+- The extension must be declared before the statement that uses its type, by `CREATE EXTENSION`
+  or `DECLARE EXTERNAL EXTENSION`. Otherwise you get `UndeclaredType`, for example "Type citext is
+  provided by extension citext, which no CREATE EXTENSION or DECLARE EXTERNAL EXTENSION declares".
+- An unqualified type needs its extension in `public`. Otherwise qualify it with the extension's
+  schema: "Type citext: extension citext is in schema extensions; write extensions.citext".
+  `public.citext` and `citext` are the same type. Generated files write the qualifier only
+  outside `public`, as `pg_dump` does.
+- Modifiers follow the extension. `citext` and `hstore` take none ("citext without type
+  modifiers"). `vector`, `halfvec` and `sparsevec` take an optional dimension count ("vector with
+  one positive integer modifier"), up to 16,000 for `vector` and `halfvec`. `vector(1536)` and
+  `vector(768)` are different types.
+- Code generation sees these columns as opaque, with the warning `postgresql.type.opaque` naming
+  the type (`public.citext`). Map them with a per-column override in the mapper profile.
+- A dimension change of one type (`vector(1536)` to `vector(768)`) is a column type change, with a
+  `TypeConversion` warning. A change between an extension type and another type, such as `text` to
+  `citext`, is not supported yet (`UnsupportedTypeChange`): add a new column and copy the data
+  yourself.
+- `tsvector`, other quoted or qualified type names, and the types of other extensions stay
+  rejected.
+
+**Extension functions.** Defaults, `CHECK` constraints, generated columns, indexes, views and
+argument defaults can call the functions of the supported extensions.
+
+```sql
+CREATE EXTENSION "uuid-ossp";
+DECLARE EXTERNAL EXTENSION pgcrypto SCHEMA extensions;
+CREATE TABLE tokens (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  salt text NOT NULL DEFAULT extensions.gen_salt('bf')
+);
+```
+
+- The extension must be declared before the statement that calls it. An unqualified call needs
+  its extension in `public`. Otherwise qualify the call with the extension's schema.
+- A call that resolves to nothing is `UndeclaredFunction`, which names the extension to declare:
+  "uuid_generate_v4 is provided by extension uuid-ossp; declare it with CREATE EXTENSION
+  "uuid-ossp"". Arity is checked; argument types are not.
+- The rules for [declared functions](#what-you-can-write-in-a-schema) apply: for example, an index expression
+  cannot call `uuid_generate_v4()`, which is not `IMMUTABLE` (`FunctionNotImmutable`).
+- A built-in name stays built-in when an extension overloads it, such as `gen_random_uuid()` with
+  `pgcrypto` or `replace` with `citext`; it is not ambiguous.
+- For code generation, a `NOT NULL` column whose default is `uuid_generate_v1()`,
+  `uuid_generate_v1mc()`, `uuid_generate_v4()`, a `uuid-ossp` constant such as `uuid_nil()`, or
+  `gen_random_uuid()` can be omitted on insert. Other extension calls leave omission conditional.
+
+### Comments
+
+`COMMENT ON … IS 'text'` documents these objects:
+
+```sql
+COMMENT ON SCHEMA app IS 'Application data';
+COMMENT ON TABLE app.users IS 'People who can sign in';
+COMMENT ON COLUMN app.users.email IS E'Unique.\nStored in lower case.';
+COMMENT ON CONSTRAINT users_pkey ON app.users IS $$The primary key$$;
+COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
+```
+
+- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN` (of tables and views),
+  `SEQUENCE`, `INDEX`, `CONSTRAINT … ON` (primary key, unique, foreign key and check),
+  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION` (with its argument types) and `EXTENSION`.
+- Write the statement after the object it names. Constraints and indexes are named by their
+  written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary
+  key or unique constraint takes no comment of its own: comment on the constraint.
+- The text is a `'…'`, `E'…'` or dollar-quoted string, compared exactly. Formatting and canonical
+  output write a standard string; a carriage return in it does not survive a line-ending
+  conversion of the file.
+- Each object takes one comment. External objects, objects in schemas the files do not create and
+  objects an extension provides take none.
+- `standard public schema` on `public`, and an extension's own comment on that extension, are
+  what the database already has: they are accepted and count as no comment.
+- Not supported yet: `IS NULL` and `IS ''` (remove the statement instead), `FUNCTION` without
+  parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
+  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
+  `U&'…'` are rejected.
+
+Migrations write comments near the end of the script, once every object has its final shape:
+
+- a created object gets its comment;
+- a changed comment on an object that stays is one `COMMENT ON … IS '…'` statement, and a removed
+  one is `COMMENT ON … IS NULL`. Removing your comment from `public` or from an extension gives it
+  its default text back;
+- an object the migration drops and creates again (for example a rebuilt view, a recreated function
+  or trigger, or a changed index) gets its comment again;
+- down migrations restore the previous comments.
 
 ### Objects that another tool owns
 
@@ -235,7 +452,7 @@ ones it leaves out. Any other change drops and creates the function, together wi
 indexes, `CHECK` constraints, defaults and generated columns that call it, and the functions whose
 argument defaults call it. The script's `-- WARNING:` lines say:
 
-- that a dropped and created function loses the privileges, ownership and comments set outside
+- that a dropped and created function loses the privileges and ownership set outside
   UncutSQL (`FunctionRecreated`);
 - which indexes, `CHECK` constraints and stored generated columns are rebuilt (`FunctionDependentsRebuilt`).
   PostgreSQL does not rebuild them when a body changes, so any change except `COST`, `ROWS` or
@@ -246,12 +463,22 @@ argument defaults call it. The script's `-- WARNING:` lines say:
 Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
 read a table the same migration creates later. A body error appears at the function's first call.
 
-Scripts that create or drop materialized views, sequences or functions need
+Triggers are never altered in place: a changed one is dropped early in the script and created at
+its end. A trigger that is only carried through a table or column rename stays. An unchanged one is
+also dropped and created when the migration changes the type of, or drops, a column its
+`UPDATE OF` or `WHEN` names, drops or recreates a function it executes or calls, or recreates its
+view. A recreated trigger loses comments and an enabled or disabled state set outside UncutSQL.
+The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
+place leaves other triggers as they are.
+
+Scripts that create or drop materialized views, sequences, functions, triggers or enum types need
 `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
 `CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
-`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION` and `DROP FUNCTION` statements.
+`DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
+`DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE` statements.
 
-Each migration runs in one transaction, so a failure leaves the database unchanged.
+Each migration runs in one transaction, so a failure leaves the database unchanged. The only
+exception is [concurrent indexes](#concurrent-indexes).
 
 Some changes are refused with an explanation and a way forward, before any SQL is written:
 
@@ -263,16 +490,98 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
 | Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
+| Remove or reorder enum labels                                      | Declare the values under a new type name.                          |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
 
+### Concurrent indexes
+
+Write `CONCURRENTLY` on an index of a large table. When a migration creates or drops it and the
+table exists both before and after, the script runs `CREATE INDEX CONCURRENTLY` (followed by the
+index's comment) or `DROP INDEX CONCURRENTLY` after `COMMIT`, drops first. Adding or removing the
+keyword alone generates a migration with an empty transaction.
+
+> `@uncutsql/postgresql-driver` does not apply scripts with statements after `COMMIT` yet: it
+> refuses them.
+
+- An index of a table that the migration creates is built in the transaction: the table is empty.
+- A changed index is dropped, then built: the table has neither in between. For a unique index,
+  the script warns that uniqueness is not enforced during that interval.
+- A step that the transaction depends on stays in it, with the line
+  `-- WARNING: index <schema>.<table>.<name> is built in the migration transaction: <reason>`
+  (also for a drop):
+  - a new unique index is the only key for a foreign key that the migration adds: add the foreign
+    key in a later migration to build the index concurrently;
+  - a dropped or changed index uses a column that the migration drops or retypes, a function it
+    drops or recreates, or an extension it drops;
+  - a foreign key added by the migration could depend on the unique index being dropped;
+  - the migration creates another table, view, index or constraint with the index's name.
+
+### Enum migrations
+
+Enum types are created, dropped and renamed, and their labels renamed and added, in place. A
+rename is your answer to the migration's rename question. PostgreSQL carries it into everything
+that uses the type or label, so columns, defaults, constraints, indexes, views, triggers and
+function signatures that differ only by the rename are left alone. Function bodies are text:
+update the names in them yourself, which replaces the function. Added labels take their declared
+positions. An enum is dropped after the columns and functions that use it. External enums are
+never changed.
+
+**A new label needs two migrations.** PostgreSQL does not let a transaction use a label that it
+adds, so a migration that adds one and writes it in a default, `CHECK` constraint, index, view,
+trigger `WHEN` condition, function argument default or generation expression is refused
+(`NewEnumValueUsed`). This also applies to an existing object that the migration has to create
+again. An index [built concurrently](#concurrent-indexes), after `COMMIT`, is the exception. Add
+the label in one migration, then use it in the next. A use inside a `LANGUAGE sql`
+function body is not detected: such a migration fails when applied and changes nothing, and the
+same two steps solve it. Existing labels, renamed labels and the labels of a new type can be used
+at once.
+
+PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
+`UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
+so that the migration creates it, converts the columns through text (rows holding a removed value
+make it fail) and drops the old type; a later migration can rename the new type back. For the same
+reason, a migration that adds a label has no down migration.
+
+**Changing a column to or from an enum.** A column, or an array column with the same number of
+dimensions, can change from one enum to another, from `text`, `varchar` or `char` to an enum, and
+from an enum to one of those. The migration drops and restores what PostgreSQL cannot convert:
+the default, the `CHECK` constraints, index predicates and index expressions that read the column,
+and the views and triggers that depend on it. Restored `CHECK` constraints check every row again.
+
+- **To an enum:** the migration fails, and changes nothing, if a row holds a value that is not a
+  label of the enum. PostgreSQL rewrites the table and its indexes under an `ACCESS EXCLUSIVE`
+  lock, which blocks reads and writes until the migration commits. The script carries a
+  `TypeConversion` warning. An enum that gains a label in the same migration is refused
+  (`NewEnumValueUsed`).
+- **From an enum:** plan for the same lock and rewrite. A length limit (`varchar(n)`, `char(n)`)
+  gets a `TypeConversion` warning, since a label may be longer.
+
+Other changes involving an enum, and changing a generated column to an enum or from one, are
+refused (`UnsupportedTypeChange`). As for any type change, there is no down migration.
+
 ## Editor support
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
-configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions
-and external declarations, and go to definition from `REFERENCES`, from the tables a view reads
-and from function calls in the file that declares the function. A table that a view reads cannot be
+configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions,
+triggers, extensions and external declarations, and go to definition from `REFERENCES`, from the
+tables a view reads, from the table and columns a trigger names and from function calls in the file
+that declares the function. Extension types, functions, index methods and operator classes go to
+the extension's declaration, and find references lists them; without a declaration they are
+reported as unresolved references. Renaming a table or column updates the triggers that name it,
+and a trigger can be renamed, but not to the name of a column of its table. Extensions, tables that
+a view reads, and names used as a trigger's word arguments cannot be renamed.
+
+Enum types are in the Outline, and a type name used as a column, cast, argument or result type, or
+in `ALTER TYPE`, goes to its declaration and is renamed with it. This works within one file: a type
+declared in another file has no definition from its uses and cannot be renamed. Labels are not
+names: renaming one is a text edit.
+
+In `COMMENT ON`, tables, views, table columns, types, functions, triggers and extensions go to
+their declarations, and renaming a table, column, type or trigger updates the target. Index,
+constraint, sequence and schema names there are neither followed nor renamed. A name that a
+`COMMENT ON TYPE` or `FUNCTION` target uses without a declaration in the same file cannot be
 renamed.
 
 ## Code generation

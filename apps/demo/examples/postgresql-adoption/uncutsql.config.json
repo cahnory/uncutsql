@@ -1,0 +1,36 @@
+{
+  "$schema": "../../node_modules/@uncutsql/cli/schemas/config.schema.json",
+  "dialect": "@uncutsql/postgresql",
+  "driver": "@uncutsql/postgresql-driver",
+  "schema": "./schema",
+  "migrations": "./migrations",
+  "managedSchemas": ["public"],
+  "mappers": {
+    "application": {
+      "plugin": "@uncutsql/typescript",
+      "options": {
+        "types": {
+          "byKind": {
+            "boolean": { "value": "boolean" },
+            "date": { "value": "Date" },
+            "decimal": { "value": "string" },
+            "json": { "value": "string" },
+            "timestamp": { "value": "Date" }
+          }
+        }
+      }
+    }
+  },
+  "generators": {
+    "effect": {
+      "plugin": "@uncutsql/generator-effect",
+      "mapper": "application",
+      "output": "./generated"
+    },
+    "db": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "application",
+      "output": "./generated"
+    }
+  }
+}

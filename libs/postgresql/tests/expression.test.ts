@@ -290,7 +290,19 @@ test("JSON operators -> and ->> bind at the other-operator level", () => {
 });
 
 test("regular expression and JSON containment operators bind at the other-operator level", () => {
-  for (const operator of ["~", "~*", "!~", "!~*", "@>", "?", "#>"] as const) {
+  for (const operator of [
+    "~",
+    "~*",
+    "!~",
+    "!~*",
+    "~~",
+    "~~*",
+    "!~~",
+    "!~~*",
+    "@>",
+    "?",
+    "#>",
+  ] as const) {
     roundTrip(`a ${operator} 'x'`);
     roundTrip(`a${operator}'x'`, `a ${operator} 'x'`);
     assert.deepEqual(

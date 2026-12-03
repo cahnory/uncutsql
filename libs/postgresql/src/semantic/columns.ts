@@ -2,6 +2,8 @@ import { Result } from "effect";
 
 import type {
   Constraint,
+  DatabaseEnum,
+  DatabaseSchema,
   DatabaseTable,
   SemanticColumn,
   SemanticDiagnostic,
@@ -12,6 +14,9 @@ import type {
 
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { extensionByName } from "../model/extensions/catalog.ts";
+import { callName } from "../model/function-calls.ts";
+import { defaultNamespace } from "../model/identity.ts";
 import { resolveColumnType } from "./column-type.ts";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
@@ -29,6 +34,52 @@ export const nonNullDefaultFunctions: readonly string[] = Object.freeze([
   "transaction_timestamp",
   "gen_random_uuid",
 ]);
+
+/**
+ * The zero-argument extension functions whose call never returns NULL (ADR 0026 Decision 4), the
+ * `uuid-ossp` generators and constants and pgcrypto's `gen_random_uuid`. Closed, like the list
+ * above.
+ */
+export const nonNullExtensionDefaultFunctions: readonly string[] = Object.freeze([
+  "gen_random_uuid",
+  "uuid_generate_v1",
+  "uuid_generate_v1mc",
+  "uuid_generate_v4",
+  "uuid_nil",
+  "uuid_ns_dns",
+  "uuid_ns_oid",
+  "uuid_ns_url",
+  "uuid_ns_x500",
+]);
+
+const records = (value: unknown): readonly Readonly<Record<string, unknown>>[] =>
+  Array.isArray(value) ? (value as unknown[]).filter(isRecord) : [];
+
+/** The managed and external enums of a model, which `resolveColumnType` reads labels from. */
+export const modelEnums = (model: DatabaseSchema): readonly DatabaseEnum[] =>
+  [...records(model.enums), ...records(model.externals?.enums)] as unknown as DatabaseEnum[];
+
+/**
+ * The qualified calls that are usable defaults because a declared extension, managed or external,
+ * provides the function, by `callName(schema, name)`. A name that the model also declares as a
+ * function of that schema is left out.
+ */
+export const usableExtensionCalls = (model: DatabaseSchema): ReadonlySet<string> => {
+  const declared = new Set(
+    [...records(model.functions), ...records(model.externals?.functions)].map((fn) =>
+      callName(String(isRecord(fn["identity"]) && fn["identity"]["schema"]), String(fn["name"])),
+    ),
+  );
+  const calls = [...records(model.extensions), ...records(model.externals?.extensions)].flatMap(
+    (extension) =>
+      (extensionByName(String(extension["name"]))?.functions ?? [])
+        .filter(
+          (fn) => fn.arguments.length === 0 && nonNullExtensionDefaultFunctions.includes(fn.name),
+        )
+        .map((fn) => callName(String(extension["schema"] ?? defaultNamespace), fn.name)),
+  );
+  return new Set(calls.filter((call) => !declared.has(call)));
+};
 
 /** The SQL value functions that are usable defaults. The user and schema ones are not listed. */
 const nonNullValueFunctions: readonly string[] = [
@@ -62,7 +113,9 @@ const modelType = (value: unknown, ast: boolean): DataType | undefined => {
 };
 
 const sameType = (left: DataType, right: DataType): boolean =>
+  left.kind === right.kind &&
   left.name === right.name &&
+  left.schema === right.schema &&
   (left.dimensions ?? 0) === (right.dimensions ?? 0) &&
   JSON.stringify(left.modifiers ?? []) === JSON.stringify(right.modifiers ?? []);
 
@@ -78,7 +131,10 @@ const decimal = (text: unknown): { digits: bigint; scale: number } | undefined =
     return undefined;
   }
   const fraction = match[2] ?? "";
-  return { digits: BigInt(`${match[1]}${fraction}`), scale: fraction.length - exponent };
+  return {
+    digits: BigInt(`${match[1]}${fraction}`),
+    scale: fraction.length - exponent,
+  };
 };
 
 const power = (exponent: number): bigint => 10n ** BigInt(exponent);
@@ -136,6 +192,7 @@ const isUsable = (
   expression: Node,
   column: DataType | undefined,
   domain: SemanticValueDomain | undefined,
+  extensionCalls: ReadonlySet<string>,
 ): boolean => {
   // PostgreSQL converts a literal with the type's input function when it accepts CREATE TABLE,
   // but it applies type modifiers (lengths, precisions) at insert time. An explicit conversion to
@@ -147,6 +204,10 @@ const isUsable = (
     switch (value._tag) {
       case "BooleanLiteral":
         // A bare boolean is assigned through a cast that may fail at insert, except to boolean.
+        // No boolean converts to an enum, whatever the enum is named.
+        if (column?.kind === "enum") {
+          return false;
+        }
         return cast ? explicitFits : column?.name === "boolean";
       case "StringLiteral":
         if (cast || !modified) {
@@ -202,23 +263,28 @@ const isUsable = (
       return nonNullValueFunctions.includes(expression["name"] as string);
     case "FunctionCall":
       return (
-        expression["schema"] === undefined &&
         expression["distinct"] === undefined &&
         Array.isArray(expression["arguments"]) &&
         expression["arguments"].length === 0 &&
-        nonNullDefaultFunctions.includes(expression["name"] as string)
+        (typeof expression["schema"] === "string"
+          ? extensionCalls.has(callName(expression["schema"], expression["name"] as string))
+          : nonNullDefaultFunctions.includes(expression["name"] as string))
       );
     default:
       return false;
   }
 };
 
-type DefaultResolution = { readonly kind: SemanticColumn["default"]; readonly usable: boolean };
+type DefaultResolution = {
+  readonly kind: SemanticColumn["default"];
+  readonly usable: boolean;
+};
 
 const resolveDefault = (
   constraint: Constraint | undefined,
   column: DataType | undefined,
   domain: SemanticValueDomain | undefined,
+  extensionCalls: ReadonlySet<string>,
 ): DefaultResolution => {
   if (constraint === undefined) {
     return { kind: known("none"), usable: false };
@@ -233,7 +299,10 @@ const resolveDefault = (
   ) {
     return { kind: known("null"), usable: false };
   }
-  return { kind: known("expression"), usable: isUsable(expression, column, domain) };
+  return {
+    kind: known("expression"),
+    usable: isUsable(expression, column, domain, extensionCalls),
+  };
 };
 
 const resolveComputed = (constraint: Constraint | undefined): SemanticColumn["computed"] => {
@@ -250,11 +319,19 @@ const resolveComputed = (constraint: Constraint | undefined): SemanticColumn["co
 type WritePolicies = Pick<SemanticColumn, "insert" | "update">;
 
 const rejectedWrites: WritePolicies = {
-  insert: { allowed: known(false), explicitNull: known("rejected"), omission: known("allowed") },
+  insert: {
+    allowed: known(false),
+    explicitNull: known("rejected"),
+    omission: known("allowed"),
+  },
   update: { allowed: known(false), explicitNull: known("rejected") },
 };
 const byDefaultIdentityWrites: WritePolicies = {
-  insert: { allowed: known(true), explicitNull: known("rejected"), omission: known("allowed") },
+  insert: {
+    allowed: known(true),
+    explicitNull: known("rejected"),
+    omission: known("allowed"),
+  },
   update: { allowed: known(true), explicitNull: known("rejected") },
 };
 const unknownWrites: WritePolicies = {
@@ -293,11 +370,14 @@ export interface TableColumnsResolution {
 
 /**
  * The column facts of a structural table (ADR 0005, Decision 2). The primary key comes from the
- * resolved keys and from the column and table `PrimaryKey` constraints.
+ * resolved keys and from the column and table `PrimaryKey` constraints. `extensionCalls` is
+ * `usableExtensionCalls` and `enums` is `modelEnums` of the table's model.
  */
 export const resolveTableColumns = (
   table: DatabaseTable,
   keys: readonly SemanticKey[],
+  extensionCalls: ReadonlySet<string> = new Set(),
+  enums: readonly DatabaseEnum[] = [],
 ): TableColumnsResolution => {
   const primary = new Set<string>(keys.find(({ kind }) => kind === "primary")?.columns ?? []);
   for (const item of table.constraints ?? []) {
@@ -320,7 +400,7 @@ export const resolveTableColumns = (
       identity: { key: column.key, table: table.identity },
       kind: "column",
     } as const;
-    const resolution = resolveColumnType(column.dataType);
+    const resolution = resolveColumnType(column.dataType, enums);
     for (const diagnostic of resolution.diagnostics) {
       diagnostics.push({ ...diagnostic, subjects: [subject] });
     }
@@ -345,6 +425,7 @@ export const resolveTableColumns = (
     ].flatMap(([kind, item]) => (item === undefined ? [] : [kind as string]));
 
     const base = {
+      ...(column.comment === undefined ? {} : { comment: column.comment }),
       identity: subject.identity,
       name: column.name,
       readNullable: known(!notNull),
@@ -391,7 +472,7 @@ export const resolveTableColumns = (
       };
     }
 
-    const defaultValue = resolveDefault(defaultConstraint, dataType, domain);
+    const defaultValue = resolveDefault(defaultConstraint, dataType, domain, extensionCalls);
     return {
       ...base,
       ...ordinaryWrites(notNull, defaultValue),

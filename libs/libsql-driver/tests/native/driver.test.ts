@@ -267,12 +267,13 @@ CREATE INDEX vi ON v (libsql_vector_idx(e, 'metric=cosine'));`;
       ),
       ["libsql_vector_meta_shadow", "vi_shadow", "vi_shadow_idx"],
     );
-    const extracted = await run(executor.extract!(path));
+    const { omitted, parts } = await run(executor.extract!(path));
+    assert.deepEqual(omitted, []);
     assert.deepEqual(
-      extracted.map((group) => group.name),
+      parts.map((part) => part.name),
       ["v"],
     );
-    assert.match(extracted[0]!.sql, /libsql_vector_idx/);
+    assert.match(parts[0]!.sql, /libsql_vector_idx/);
     // A second apply verifies the live schema against the history without reporting drift.
     assert.deepEqual(await run(executor.apply(path, migrations, desired, verify)), {
       appliedIds: [],

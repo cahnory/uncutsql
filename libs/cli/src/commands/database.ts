@@ -1,6 +1,8 @@
 import { Console, Effect, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { formatExtractOmissions } from "@uncutsql/core";
+
 import { adoptGenerated, applyGenerated } from "../apply.ts";
 import { compactGenerated } from "../compact.ts";
 import { resolveConfig, UsageError } from "../config.ts";
@@ -9,7 +11,7 @@ import { baselineFilename, migrationFilename } from "../lock.ts";
 import { loadDriver } from "../plugins.ts";
 import { confirmCompaction } from "../prompts/compact.ts";
 import { reportCommand } from "../prompts/conversation.ts";
-import { InputError } from "../schema-input.ts";
+import { InputError, loadConfiguredDialect } from "../schema-input.ts";
 import { outputDirectory, root } from "./shared.ts";
 
 const databaseTarget = Argument.String("database-target").pipe(
@@ -25,6 +27,13 @@ const migrationNumber = Argument.String("N").pipe(
   ),
   Argument.map(Number),
   Argument.withSchema(Schema.Int),
+);
+
+const replayDatabase = Flag.String("replay-database").pipe(
+  Flag.withDescription(
+    "Replay migrations in this empty database, for drivers that replay in a database.",
+  ),
+  Flag.withDefault(undefined),
 );
 
 const migrationContext = (outputDirectory: string | undefined) =>
@@ -75,11 +84,11 @@ export const down = Command.make("down", executionInputs, execute("down")).pipe(
 
 export const adopt = Command.make(
   "adopt",
-  { databaseTarget, migrationNumber, outputDirectory },
-  ({ databaseTarget, migrationNumber, outputDirectory }) =>
+  { databaseTarget, migrationNumber, outputDirectory, replayDatabase },
+  ({ databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
     Effect.gen(function* () {
       const { directory, driver } = yield* migrationContext(outputDirectory);
-      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber);
+      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber, replayDatabase);
       yield* Console.log(`Initialized database history through migration ${migrationNumber}.`);
     }),
 ).pipe(
@@ -94,13 +103,14 @@ export const compact = Command.make(
   {
     migrationNumber,
     outputDirectory,
+    replayDatabase,
     yes: Flag.Boolean("yes").pipe(
       Flag.withoutNegation,
       Flag.withDescription("Confirm deletion of the superseded migration files."),
       Flag.withDefault(false),
     ),
   },
-  ({ migrationNumber, outputDirectory, yes }) =>
+  ({ migrationNumber, outputDirectory, replayDatabase, yes }) =>
     Effect.gen(function* () {
       const { directory, driver } = yield* migrationContext(outputDirectory);
       yield* reportCommand(
@@ -111,6 +121,7 @@ export const compact = Command.make(
             directory,
             migrationNumber,
             yes ? () => Effect.succeed(true) : confirmCompaction,
+            replayDatabase,
           ),
           (done) =>
             done ? `Compacted migrations 1 through ${migrationNumber}.` : "Compaction cancelled.",
@@ -122,40 +133,76 @@ export const compact = Command.make(
   Command.withExamples([{ command: "uncutsql compact 3" }]),
 );
 
+const extractedMessage = (path: string, parts: number, adoptable: boolean) => {
+  if (!parts) {
+    return `Extracted empty schema to ${path}.`;
+  }
+  return adoptable
+    ? `Extracted schema to ${path}.\nFor an untracked database, generate the first migration from this schema, then run adopt at migration 1. If migrations already exist, use adopt with the matching migration number.`
+    : `Extracted schema to ${path}. This driver cannot adopt an existing database yet: generate migrations from this schema and apply them to a new database; applying them to this database is not supported.`;
+};
+
 export const extract = Command.make(
   "extract",
   {
+    allowOmissions: Flag.Boolean("allow-omissions").pipe(
+      Flag.withoutNegation,
+      Flag.withDescription("Write the schema without the objects that cannot be extracted."),
+      Flag.withDefault(false),
+    ),
     databaseTarget,
     destination: Argument.String("schema-path").pipe(
       Argument.withDescription("Write the schema to a file, directory, or stdout (-)."),
       Argument.withDefault(undefined),
     ),
   },
-  ({ databaseTarget, destination }) =>
+  ({ allowOmissions, databaseTarget, destination }) =>
     Effect.gen(function* () {
       const config = yield* resolveConfig(yield* root, process.cwd());
       const path = destination ?? config.schema ?? "-";
       if (path !== "-" && path.startsWith("-")) {
         return yield* new UsageError({ message: "Expected a schema destination or - for stdout." });
       }
+      const { managedSchemas } = config.config;
+      if (managedSchemas !== undefined) {
+        yield* loadConfiguredDialect(config);
+      }
       const driver = yield* loadDriver(config.driver);
       if (!driver.extract) {
         return yield* new InputError({ message: "Driver does not support schema extraction." });
       }
-      const parts = yield* driver.extract(databaseTarget);
-      if (path === "-") {
-        process.stdout.write(parts.map((part) => part.sql).join("\n"));
-        return;
-      }
-      yield* Effect.tryPromise({
-        catch: (cause) => new InputError({ message: String(cause) }),
-        try: () => writeExtractedSchema(databaseTarget, path, parts),
-      });
-      yield* Console.log(
-        parts.length
-          ? `Extracted schema to ${path}.\nFor an untracked database, generate the first migration from this schema, then run adopt at migration 1. If migrations already exist, use adopt with the matching migration number.`
-          : `Extracted empty schema to ${path}.`,
+      const {
+        notes = [],
+        omitted,
+        parts,
+      } = yield* driver.extract(
+        databaseTarget,
+        managedSchemas === undefined ? {} : { managedSchemas },
       );
+      const lines = formatExtractOmissions(omitted).join("\n");
+      if (omitted.length && !allowOmissions) {
+        return yield* new InputError({
+          message: `Cannot extract ${omitted.length} objects:\n${lines}\nRun again with --allow-omissions to write the schema without them.`,
+        });
+      }
+      if (path !== "-") {
+        yield* Effect.tryPromise({
+          catch: (cause) => new InputError({ message: String(cause) }),
+          try: () => writeExtractedSchema(databaseTarget, path, parts),
+        });
+      } else {
+        process.stdout.write(parts.map((part) => part.sql).join("\n"));
+      }
+      if (omitted.length) {
+        yield* Console.error(`Omitted ${omitted.length} objects:\n${lines}`);
+      }
+      if (path !== "-") {
+        yield* Console.log(extractedMessage(path, parts.length, driver.adopt !== undefined));
+      }
+      // Stdout holds only SQL when it is the destination.
+      for (const note of notes) {
+        yield* path === "-" ? Console.error(note) : Console.log(note);
+      }
     }),
 ).pipe(
   Command.withDescription("Export the database schema to a file, directory, or stdout."),

@@ -78,6 +78,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     if (owner.startsWith("generator-") && source.startsWith("src" + sep)) {
       const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
       const contractExports = new Set([
+        "addJsDocComment",
         "decodeTypeScriptApplicationSchema",
         "makeTypeScriptFileGenerator",
         "typeScriptApplicationContract",

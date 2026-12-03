@@ -121,11 +121,24 @@ test("decimals have the precision, the scale and the bounds ∓(10^(p−s) − 1
   }
 });
 
-test("enum is text", () => {
-  assert.deepEqual(resolveColumnType(model("ENUM('a', 'b')")), {
-    diagnostics: [],
-    type: strict(text),
-  });
+test("enum is text with its values in order, also inside a list", () => {
+  const values: SemanticValueDomain = { kind: "text", values: ["pro", "free", "Free "] };
+  const cases: readonly (readonly [string, SemanticValueDomain])[] = [
+    ["ENUM('pro', 'free', 'Free ')", values],
+    ["ENUM('pro', 'free', 'Free ')[]", { element: element(values), kind: "list" }],
+    [
+      "STRUCT(p ENUM('pro', 'free', 'Free ')[2])",
+      {
+        fields: [{ name: "p", ...element({ element: element(values), kind: "list", length: 2 }) }],
+        kind: "struct",
+      },
+    ],
+  ];
+  for (const [source, domain] of cases) {
+    for (const value of [model(source), restored(model(source))]) {
+      assert.deepEqual(resolveColumnType(value), { diagnostics: [], type: strict(domain) }, source);
+    }
+  }
 });
 
 test("nested types recurse to depth three with nullable elements", () => {
@@ -152,7 +165,11 @@ test("nested types recurse to depth three with nullable elements", () => {
       {
         key: { fields: [{ name: "a", ...element(int32) }], kind: "struct" },
         kind: "map",
-        value: element({ element: element(text), kind: "list", length: 2 }),
+        value: element({
+          element: element({ kind: "text", values: ["x"] }),
+          kind: "list",
+          length: 2,
+        }),
       },
     ],
     [

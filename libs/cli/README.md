@@ -27,6 +27,8 @@ Node.js 24.11 or later is required.
 ```sh
 # SQLite
 npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
+# PostgreSQL
+npm install --save-dev @uncutsql/cli @uncutsql/postgresql @uncutsql/postgresql-driver
 ```
 
 For PostgreSQL use `@uncutsql/postgresql` and `@uncutsql/postgresql-driver`; for MySQL,
@@ -136,24 +138,28 @@ standard input.
 All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migrations`, and
 `--help`.
 
-| Command                                      | What it does                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------- |
-| `uncutsql init`                              | Create or complete the project configuration.                                   |
-| `uncutsql check [schema]`                    | Validate the schema syntax. Nothing is executed.                                |
-| `uncutsql format [schema]`                   | Print the schema as canonical SQL on stdout. Files are never modified.          |
-| `uncutsql diff [schema]`                     | Show what changed since the last generated migration, as JSON. Read-only.       |
-| `uncutsql` (no command)                      | Same as `uncutsql diff`.                                                        |
-| `uncutsql diff <before> <after>`             | Compare two schemas.                                                            |
-| `uncutsql migration <before> <after>`        | Print the migration SQL between two schemas, without writing anything.          |
-| `uncutsql decisions <before> <after>`        | Print the removal and rename questions between two schemas, as JSON.            |
-| `uncutsql generate [schema] [migrations]`    | Write the next numbered migration and update the lock.                          |
-| `uncutsql verify [migrations]`               | Check the whole migration chain and the lock, without a database.               |
-| `uncutsql apply <database> [migrations]`     | Apply pending migrations. `up` is an alias.                                     |
-| `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                                  |
-| `uncutsql extract <database> [destination]`  | Write the schema of an existing database. SQLite only.                          |
-| `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database. SQLite only. |
-| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline. SQLite only.                  |
-| `uncutsql codegen [generator]`               | Run the configured code generators.                                             |
+| Command                                      | What it does                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------- |
+| `uncutsql init`                              | Create or complete the project configuration.                             |
+| `uncutsql check [schema]`                    | Validate the schema syntax. Nothing is executed.                          |
+| `uncutsql format [schema]`                   | Print the schema as canonical SQL on stdout. Files are never modified.    |
+| `uncutsql diff [schema]`                     | Show what changed since the last generated migration, as JSON. Read-only. |
+| `uncutsql` (no command)                      | Same as `uncutsql diff`.                                                  |
+| `uncutsql diff <before> <after>`             | Compare two schemas.                                                      |
+| `uncutsql migration <before> <after>`        | Print the migration SQL between two schemas, without writing anything.    |
+| `uncutsql decisions <before> <after>`        | Print the removal and rename questions between two schemas, as JSON.      |
+| `uncutsql generate [schema] [migrations]`    | Write the next numbered migration and update the lock.                    |
+| `uncutsql verify [migrations]`               | Check the whole migration chain and the lock, without a database.         |
+| `uncutsql apply <database> [migrations]`     | Apply pending migrations. `up` is an alias.                               |
+| `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                            |
+| `uncutsql extract <database> [destination]`  | Write the schema of an existing database.                                 |
+| `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database.        |
+| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline.                         |
+| `uncutsql codegen [generator]`               | Run the configured code generators.                                       |
+
+`adopt` and `compact` accept `--replay-database <url>`: an empty database to replay the migrations
+in, for drivers that replay in a database. Drivers that replay in memory ignore it. It has no
+configuration key, because the URL can carry credentials.
 
 `format` drops comments and normalizes quoting and spacing, so use it to see how UncutSQL reads
 a schema rather than to rewrite your files.
@@ -192,8 +198,18 @@ answer:
 | `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
 | `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
 
+Enum types have questions too, although no dialect yet reads them into a migration:
+
+- a removed type, when its namespace has added types: drop it, or rename it to one of them;
+- a removed value, when the same type has added values: remove it, or rename it to one of them. A
+  dialect may refuse a removal.
+
+Their answers are `drop` or `rename`; `drop_if_empty` does not apply. Breaking: an older CLI
+refuses a decision file that holds an enum question.
+
 **Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
-keys and Enter). Choosing a table rename can lead to questions about its columns.
+keys and Enter). Choosing a table or enum rename can lead to questions about its columns or
+values.
 
 **With a decision file.** Better when someone else reviews the change:
 
@@ -203,9 +219,9 @@ uncutsql generate --write-decisions    # write the questions to uncutsql.decisio
 uncutsql generate                      # reads the answers and writes the migration
 ```
 
-After answering a table rename, run `uncutsql generate --merge-decisions`: it keeps your
-answers and adds the questions about the renamed table's columns. Run it again whenever you
-change the schema during the review. `--rewrite-decisions` starts over with every question
+After answering a table or enum rename, run `uncutsql generate --merge-decisions`: it keeps your
+answers and adds the questions about the renamed table's columns or the renamed type's values.
+Run it again whenever you change the schema during the review. `--rewrite-decisions` starts over with every question
 pending. All three flags accept a file path, and `--decisions <file>` reads answers from a
 specific file.
 
@@ -217,6 +233,7 @@ the last migration is refused rather than applied.
 
 ```sh
 uncutsql down app.sqlite
+uncutsql down postgresql://app@db.example.com/app
 ```
 
 `down` undoes the most recently applied migration using the down script stored in its file.
@@ -230,35 +247,206 @@ Run it again to go back further.
 
 ## Start from an existing database
 
-With SQLite, you can bring a database that already exists under UncutSQL:
+You can bring a database that already exists under UncutSQL.
 
 ```sh
+# SQLite
 uncutsql extract app.sqlite schema/        # one *.uncut.sql file per table and view
 uncutsql generate schema/ migrations       # migration 1 recreates that schema
 uncutsql adopt app.sqlite 1 migrations     # record migration 1 as already applied
+
+# PostgreSQL
+uncutsql extract postgresql://app@db.example.com/app schema/
+uncutsql generate schema/ migrations
+uncutsql adopt postgresql://app@db.example.com/app 1 migrations
 ```
 
 `extract` groups each table with its indexes and triggers. Use a file name such as
 `schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
 
-If you already have migrations and the database corresponds to migration N, run
-`uncutsql adopt app.sqlite N`. Adoption replays migrations 1 to N in memory and compares the
-result with the live schema. It records them only if they match, and changes nothing
-otherwise. It checks structure only: make sure any data changes in those migrations are
-already reflected in the database.
+If a driver cannot extract some objects, `extract` writes nothing, lists them and exits with
+status 1:
 
-PostgreSQL and MySQL drivers do not support `extract`, `adopt` or `compact` yet: they start
-from an empty database.
+```text
+Cannot extract 2 objects:
+unsupported partitioned table public.events
+dependent table public.event_tags (depends on partitioned table public.events)
+Run again with --allow-omissions to write the schema without them.
+```
+
+Each line is `<category> <kind> <name>`, with an optional reason in parentheses. `unsupported`
+objects cannot be represented, `unmanaged` objects are not managed by UncutSQL, and `dependent`
+objects depend on an omitted one. With `uncutsql extract <database> [destination]
+--allow-omissions`, the schema is written without them, the list goes to stderr and the exit status
+is 0. When the configuration sets [`managedSchemas`](#managed-schemas), the driver receives that
+list as the scope to extract; dialects that do not support the key refuse it. The SQLite, libSQL and
+D1 drivers omit nothing.
+
+If you already have migrations and the database corresponds to migration N, run
+`uncutsql adopt <database> N`. Adoption replays migrations 1 to N (in memory for SQLite, in a
+replay database for PostgreSQL) and compares the result with the live schema. It records them only
+if they match, and changes nothing otherwise. It checks structure only: make sure any data changes
+in those migrations are already reflected in the database.
+
+MySQL drivers do not support `extract`, `adopt` or `compact` yet.
+
+### PostgreSQL
+
+After `adopt`, `apply` continues at the next migration. The managed schemas are extracted, or
+`public` alone without [`managedSchemas`](#managed-schemas). A directory destination gets these
+files, without the empty ones:
+
+| File                                  | Content                                                          |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `0-schemas.uncut.sql`                 | Schemas and their comments                                       |
+| `1-extensions.uncut.sql`              | Extensions                                                       |
+| `2-types.uncut.sql`                   | Enum types                                                       |
+| `3-externals.uncut.sql`               | `DECLARE EXTERNAL` for the objects of other schemas that you use |
+| `4-sequences.uncut.sql`               | Standalone sequences                                             |
+| `5-functions.uncut.sql`               | Functions                                                        |
+| `6-tables/<schema>/<table>.uncut.sql` | One table with its indexes, triggers, comments and sequences     |
+| `7-views.uncut.sql`                   | Views and materialized views, with their triggers                |
+
+A schema or table name that is not a portable file name, or that differs from another only by
+case, becomes `~` and a hash of the name. The
+[PostgreSQL driver](../postgresql-driver/README.md#extract-an-existing-database) lists what is
+extracted, ignored and reported.
+
+PostgreSQL `adopt` replays the migrations in a separate database, never on yours, and records them
+only if your managed schemas match migration N exactly. A difference is refused, object by object:
+
+```text
+Database differs from migration 1:
+  missing index public.notes_project_idx
+```
+
+- **Replay database.** By default, a temporary database on the target's server, dropped
+  afterwards; this needs `CREATEDB` or superuser. Otherwise pass `--replay-database <url>` with an
+  empty database on a PostgreSQL 18 server, where your role has `CONNECT` and `CREATE` on the
+  database and `CREATE` on its `public` schema. The replay server must provide the extensions your
+  migrations use.
+- **External schemas.** Schemas owned by other tools, such as Supabase's `auth`, stay out of
+  `managedSchemas`. Declare what you use from them with
+  [`DECLARE EXTERNAL`](../postgresql/README.md#objects-that-another-tool-owns) (`extract` writes
+  these declarations). The replay creates empty stand-ins from them, and `adopt` checks that your
+  database matches them.
+- **Limit: managed services.** Temporary replay relies on your role having `CREATEDB`, which a
+  managed service may not grant. Use `--replay-database` there.
+
+The [PostgreSQL driver](../postgresql-driver/README.md#adopt-an-existing-database) lists what is
+compared, ignored and refused, and the other limits.
+
+### Walkthrough: adopt a PostgreSQL application
+
+This walkthrough adopts the database of an application, then links its `public."User"` table to
+Supabase Auth's `auth.users`. The names come from the
+[Hoppscotch example](../../apps/demo/README.md#adopt-an-existing-postgresql-database-hoppscotch),
+which runs the whole sequence on a real schema.
+
+**1. Configure.** `managedSchemas` lists `public` only, so `auth` is never created, altered or
+dropped.
+
+```json
+{
+  "dialect": "@uncutsql/postgresql",
+  "driver": "@uncutsql/postgresql-driver",
+  "schema": "./schema",
+  "migrations": "./migrations",
+  "managedSchemas": ["public"],
+  "mappers": {
+    "app": {
+      "plugin": "@uncutsql/typescript",
+      "options": {
+        "types": {
+          "byKind": {
+            "boolean": { "value": "boolean" },
+            "date": { "value": "Date" },
+            "decimal": { "value": "string" },
+            "json": { "value": "string" },
+            "timestamp": { "value": "Date" }
+          }
+        }
+      }
+    }
+  },
+  "generators": {
+    "db": { "plugin": "@uncutsql/generator-kysely", "mapper": "app", "output": "./generated" }
+  }
+}
+```
+
+**2. Extract.**
+
+```sh
+uncutsql extract "$DATABASE_URL" schema
+```
+
+While nothing in `public` references `auth`, no file is written for it: `extract` only names it as
+not extracted.
+
+**3. Adopt.**
+
+```sh
+uncutsql generate                      # writes migrations/000001.sql
+uncutsql adopt "$DATABASE_URL" 1       # records it without running it
+uncutsql apply "$DATABASE_URL"         # Database is up to date.
+```
+
+**4. Reference the external table.** Declare what you use from `auth.users` in a new file,
+`schema/3-externals.uncut.sql`:
+
+```sql
+DECLARE EXTERNAL TABLE auth.users (
+  id UUID NOT NULL,
+  PRIMARY KEY (id)
+);
+```
+
+In `schema/6-tables/public/user.uncut.sql`, add the column after the last existing one, with its
+foreign key. PostgreSQL appends columns, so `generate` refuses a new column declared before
+existing ones.
+
+```sql
+  "authUserId" UUID,
+  CONSTRAINT "User_authUserId_fkey" FOREIGN KEY ("authUserId") REFERENCES auth.users (id),
+```
+
+**5. Migrate.**
+
+```sh
+uncutsql generate                      # writes migrations/000002.sql
+uncutsql apply "$DATABASE_URL"
+```
+
+`auth.users` must exist in every database you apply this to. A later `extract` writes the
+declaration itself.
+
+**6. Generate code.**
+
+```sh
+uncutsql codegen
+```
+
+- `types.byKind` chooses the TypeScript type of each kind of column. Match what your database
+  driver returns.
+- The generators do not accept a structured type for `json` columns. `"string"` assumes a driver
+  that returns JSON as text.
+- External tables get no generated types, and a foreign key to one adds no brand to its column.
 
 ## Compact old migrations
 
 ```sh
-uncutsql compact 800
+uncutsql compact 800                                                          # SQLite
+uncutsql compact 800 --replay-database postgresql://app@db.example.com/scratch # PostgreSQL
 ```
 
-Replaces migrations 1 to 800 with a single `baseline-000800.sql` (SQLite only). The CLI asks for
+Replaces migrations 1 to 800 with a single `baseline-000800.sql`. The CLI asks for
 confirmation before deleting files; `--yes` confirms in a script. Commit the baseline, the
 lock and the deletions together.
+
+PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
+[PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
+needs, what the baseline contains and what makes compaction fail.
 
 Before you ship this change, bring every existing database to at least migration 800: a
 database still inside the deleted range needs the old files to catch up. New databases apply

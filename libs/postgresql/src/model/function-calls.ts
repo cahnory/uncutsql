@@ -1,16 +1,28 @@
 import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
-import { builtinFunctionNames } from "./builtin-functions.ts";
+import {
+  builtinFunctionNames,
+  builtinTriggerFunctions,
+  internalTriggerFunctions,
+} from "./builtin-functions.ts";
+import type { ExtensionFunction } from "./extensions/entry.ts";
+import {
+  acceptsExtensionCall,
+  extensionFunctionHint,
+  extensionOverloads,
+} from "./extensions/functions.ts";
+import type { ExtensionScope } from "./extensions/types.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
- * References from schema expressions to declared functions (ADR 0023 Decision 5). A call that
- * resolves to declared functions is qualified in the model, so `f(a)` and `public.f(a)` are one
- * value; a built-in call is left as written. External functions (ADR 0024) resolve like declared
- * ones: they are in unmanaged schemas, so only a qualified call reaches them, and without a
- * declared volatility they are volatile.
+ * References from schema expressions to declared functions (ADR 0023 Decision 5) and to the
+ * functions of declared extensions (ADR 0026 Decision 3). A call that resolves to either is
+ * qualified in the model, so `f(a)` and `public.f(a)` are one value; a built-in call is left as
+ * written, also when an extension overloads its name. External functions (ADR 0024) resolve like
+ * declared ones: they are in unmanaged schemas, so only a qualified call reaches them, and without
+ * a declared volatility they are volatile.
  */
 
 /** Where a call stands; it decides which checks apply. */
@@ -21,6 +33,7 @@ export type CallPosition =
   | "generated"
   | "index expression"
   | "index predicate"
+  | "trigger condition"
   | "view"
   | "virtual";
 
@@ -39,6 +52,8 @@ export interface CallScope {
   readonly declared: ReadonlyMap<string, number>;
   /** The functions declared before the statement being read. */
   readonly earlier: () => Iterable<DatabaseFunction>;
+  /** The extensions, whose catalog functions calls reach too (ADR 0026 Decision 3). */
+  readonly extensions: ExtensionScope;
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
@@ -80,7 +95,7 @@ const argumentCount = (call: Record_): number | undefined =>
 
 const typeLabel = (type: unknown): string =>
   isRecord(type) && typeof type["name"] === "string"
-    ? `${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
+    ? `${typeof type["schema"] === "string" ? `${type["schema"]}.` : ""}${type["name"]}${type["dimensions"] === undefined ? "" : "[]"}`
     : JSON.stringify(type);
 
 const label = (fn: DatabaseFunction): string =>
@@ -96,7 +111,8 @@ const returnsOf = (fn: DatabaseFunction): Record_ => {
 
 const isTrigger = (fn: DatabaseFunction): boolean => {
   const type = returnsOf(fn)["type"];
-  return isRecord(type) && type["name"] === "trigger";
+  // A `kind` marks an enum of that name.
+  return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
 };
 
 const isSetReturning = (fn: DatabaseFunction): boolean => {
@@ -117,27 +133,61 @@ const candidates = (
     (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
   );
 
+/** A function a call may resolve to, declared or provided by an extension. */
+interface Candidate {
+  /** Only extensions provide aggregates: `CREATE AGGREGATE` is outside the subset. */
+  readonly aggregate?: boolean;
+  readonly immutable: boolean;
+  readonly label: string;
+  readonly setReturning: boolean;
+  readonly trigger: boolean;
+}
+
+const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
+  immutable: isImmutable(fn),
+  label: label(fn),
+  setReturning: isSetReturning(fn),
+  trigger: isTrigger(fn),
+});
+
+const extensionCandidate =
+  (schema: string) =>
+  (fn: ExtensionFunction): Candidate => ({
+    aggregate: fn.aggregate === true,
+    immutable: fn.volatility === "immutable",
+    label: `${schema}.${fn.name}(${fn.arguments.join(", ")})`,
+    setReturning: fn.result.startsWith("SETOF ") || fn.result.startsWith("TABLE("),
+    trigger: fn.result === "trigger",
+  });
+
 /** The checks that the position of a call applies to each function it may resolve to. */
 const positionProblems = (
   call: string,
   position: CallPosition,
   place: string,
-  found: readonly DatabaseFunction[],
+  found: readonly Candidate[],
 ): readonly CallProblem[] => {
-  const names = (list: readonly DatabaseFunction[]) => list.map(label).join(", ");
+  const names = (list: readonly Candidate[]) => list.map((item) => item.label).join(", ");
   const problems: CallProblem[] = [];
-  const triggers = found.filter(isTrigger);
+  const triggers = found.filter((item) => item.trigger);
   if (triggers.length) {
     problems.push({
       code: "TriggerFunctionCall",
       message: `${call} in ${place} calls ${names(triggers)}, which returns trigger: only a trigger can call it`,
     });
   }
-  const sets = found.filter(isSetReturning);
+  const sets = found.filter((item) => item.setReturning);
   if (sets.length && position !== "view") {
     problems.push({
       code: "SetReturningFunctionCall",
       message: `${call} in ${place} calls ${names(sets)}, which returns a set: PostgreSQL does not accept a set-returning function there`,
+    });
+  }
+  const aggregates = found.filter((item) => item.aggregate);
+  if (aggregates.length && position === "trigger condition") {
+    problems.push({
+      code: "InvalidTrigger",
+      message: `${call} in ${place} calls ${names(aggregates)}: aggregate functions are not allowed there`,
     });
   }
   if (position === "virtual") {
@@ -150,7 +200,7 @@ const positionProblems = (
     position === "index expression" ||
     position === "index predicate"
   ) {
-    const volatile = found.filter((fn) => !isImmutable(fn));
+    const volatile = found.filter((item) => !item.immutable);
     if (volatile.length) {
       problems.push({
         code: "FunctionNotImmutable",
@@ -215,19 +265,30 @@ export const resolveCalls = <T>(
     }
     const schema = written ?? defaultNamespace;
     const earlier = [...scope.earlier()];
-    const found = candidates(earlier, schema, name, count);
+    const provided = extensionOverloads(schema, name, scope.extensions);
+    const found = [
+      ...candidates(earlier, schema, name, count).map(declaredCandidate),
+      ...provided.filter((fn) => acceptsExtensionCall(fn, count)).map(extensionCandidate(schema)),
+    ];
     if (found.length === 0) {
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
       const total = scope.declared.get(callName(schema, name)) ?? 0;
+      const overloads = [
+        ...same.map(label),
+        ...provided.map((fn) => extensionCandidate(schema)(fn).label),
+      ];
+      const hint = extensionFunctionHint(schema, name, scope.extensions);
       problems.push({
         code: "UndeclaredFunction",
         message: `Call to ${text} in ${place}: no earlier CREATE FUNCTION declares ${schema}.${name} with that arity${
-          same.length === 0 ? "" : `; declared overloads: ${same.map(label).join(", ")}`
+          overloads.length === 0 ? "" : `; declared overloads: ${overloads.join(", ")}`
         }${
           total > same.length
             ? `; ${schema}.${name} is also declared later, and a function must be declared before it is used`
             : ""
-        }${written === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}`,
+        }${written === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}${
+          hint === undefined ? "" : `; ${hint}`
+        }`,
       });
       return call;
     }
@@ -249,6 +310,100 @@ export const resolveCalls = <T>(
       : mapped;
   };
   return { node: walk(node) as T, problems };
+};
+
+/** The function a trigger executes, and why it cannot (ADR 0027 Decision 3). */
+export interface ResolvedTriggerFunction {
+  readonly function: { readonly name: string; readonly schema: string };
+  readonly problems: readonly CallProblem[];
+}
+
+/**
+ * Resolves `EXECUTE FUNCTION [schema.]name` as a call without input arguments, with the rules of
+ * `resolveCalls`. As PostgreSQL does, only a function without input parameters is a candidate:
+ * argument defaults do not count. `place` names the trigger.
+ */
+export const resolveTriggerFunction = (
+  written: { readonly name: string; readonly schema?: string },
+  place: string,
+  scope: CallScope,
+): ResolvedTriggerFunction => {
+  const { name } = written;
+  const builtin = builtinFunctionNames.has(name);
+  const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
+  const resolved = (schema: string, ...problems: CallProblem[]): ResolvedTriggerFunction => ({
+    function: { name, schema },
+    problems,
+  });
+  const text = `${written.schema === undefined ? "" : `${written.schema}.`}${name}`;
+  const problem = (code: string, reason: string): CallProblem => ({
+    code,
+    message: `Function ${text} executed by ${place}: ${reason}`,
+  });
+  const wrongType = problem("InvalidTriggerFunction", `function ${name} must return type trigger`);
+  const catalogFunction = (): ResolvedTriggerFunction => {
+    if (builtinTriggerFunctions.has(name)) {
+      return resolved("pg_catalog");
+    }
+    return resolved(
+      "pg_catalog",
+      internalTriggerFunctions.has(name)
+        ? problem("InvalidTriggerFunction", `${name} is internal to PostgreSQL`)
+        : wrongType,
+    );
+  };
+  if (written.schema === "pg_catalog") {
+    return builtin
+      ? catalogFunction()
+      : resolved(
+          "pg_catalog",
+          problem("UndeclaredFunction", "pg_catalog has no function of that name"),
+        );
+  }
+  if (written.schema === undefined && builtin) {
+    return declaredInPublic
+      ? resolved(
+          defaultNamespace,
+          problem(
+            "AmbiguousFunctionCall",
+            `the name is ambiguous: ${name} is both a built-in function and declared in public; qualify it as public.${name} or pg_catalog.${name}`,
+          ),
+        )
+      : catalogFunction();
+  }
+  const schema = written.schema ?? defaultNamespace;
+  const earlier = [...scope.earlier()].filter(
+    (fn) => fn.identity.schema === schema && fn.name === name,
+  );
+  const provided = extensionOverloads(schema, name, scope.extensions);
+  const found = [
+    ...earlier.filter((fn) => fn.signature.length === 0).map(declaredCandidate),
+    ...provided.filter((fn) => fn.arguments.length === 0).map(extensionCandidate(schema)),
+  ];
+  if (found.length) {
+    return found.every((item) => item.trigger) ? resolved(schema) : resolved(schema, wrongType);
+  }
+  const total = scope.declared.get(callName(schema, name)) ?? 0;
+  const overloads = [
+    ...earlier.map(label),
+    ...provided.map((fn) => extensionCandidate(schema)(fn).label),
+  ];
+  const hint = extensionFunctionHint(schema, name, scope.extensions);
+  return resolved(
+    schema,
+    problem(
+      "UndeclaredFunction",
+      `no earlier CREATE FUNCTION declares ${schema}.${name} without arguments${
+        overloads.length === 0 ? "" : `; declared overloads: ${overloads.join(", ")}`
+      }${
+        total > earlier.length
+          ? `; ${schema}.${name} is also declared later, and a function must be declared before it is used`
+          : ""
+      }${written.schema === undefined && total === 0 ? `; ${name} is not a built-in function either` : ""}${
+        hint === undefined ? "" : `; ${hint}`
+      }`,
+    ),
+  );
 };
 
 /**
@@ -287,6 +442,7 @@ export type FunctionDependentKind =
   | "generated column"
   | "index"
   | "materialized view"
+  | "trigger"
   | "view";
 
 /** An object that calls a function. */
@@ -299,11 +455,13 @@ export interface FunctionDependent {
   readonly constraint?: string;
   /** The key of the function whose argument default calls, for a `function argument default`. */
   readonly function?: string;
-  /** The table, view or function that holds the reference. */
+  /** The table, view or function that holds the reference; the target of a trigger. */
   readonly identity: TableIdentity;
   /** The name of an index. */
   readonly index?: string;
   readonly kind: FunctionDependentKind;
+  /** The name of a trigger. */
+  readonly trigger?: string;
 }
 
 /** The `FunctionCall` records under a node. */
@@ -350,20 +508,23 @@ export const calledFunctionKeys = (
 
 /**
  * The objects that call each declared function, by function key: views and materialized views,
- * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns and
- * the argument defaults of functions. A call with several candidates depends on all of them. Built-in
- * calls and calls to functions the model does not declare have no entry. Triggers join this map
- * with PGA-07.
+ * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
+ * the argument defaults of functions and triggers (the executed function and the `WHEN` calls). A
+ * call with several candidates depends on all of them. Built-in calls and calls to functions the
+ * model does not declare have no entry.
  */
 export const functionDependents = (
   model: DatabaseSchema,
 ): ReadonlyMap<string, readonly FunctionDependent[]> => {
   const functions = model.functions ?? [];
   const result = new Map<string, FunctionDependent[]>();
-  const add = (node: unknown, dependent: FunctionDependent) => {
-    for (const key of calledFunctionKeys(node, functions)) {
+  const addKeys = (keys: Iterable<string>, dependent: FunctionDependent) => {
+    for (const key of keys) {
       result.set(key, [...(result.get(key) ?? []), dependent]);
     }
+  };
+  const add = (node: unknown, dependent: FunctionDependent) => {
+    addKeys(calledFunctionKeys(node, functions), dependent);
   };
   for (const table of model.tables) {
     const identity = table.identity;
@@ -407,6 +568,22 @@ export const functionDependents = (
       identity: view.identity,
       kind: isMaterialized(view) ? "materialized view" : "view",
     });
+  }
+  for (const trigger of model.triggers ?? []) {
+    const definition = isRecord(trigger.definition) ? trigger.definition : {};
+    const executed = definition["function"];
+    // The executed function is the overload without input parameters.
+    const run = functions.filter(
+      (fn) =>
+        isRecord(executed) &&
+        fn.identity.schema === executed["schema"] &&
+        fn.name === executed["name"] &&
+        fn.signature.length === 0,
+    );
+    addKeys(
+      new Set([...run.map(functionKey), ...calledFunctionKeys(definition["when"], functions)]),
+      { identity: trigger.target, kind: "trigger", trigger: trigger.name },
+    );
   }
   for (const fn of functions) {
     const args: unknown = fn.definition["arguments"];

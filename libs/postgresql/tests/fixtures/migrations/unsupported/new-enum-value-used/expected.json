@@ -1,0 +1,7 @@
+[
+  {
+    "code": "NewEnumValueUsed",
+    "column": "status",
+    "table": { "name": "ticket", "schema": "public" }
+  }
+]

@@ -8,11 +8,14 @@ import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
   catalogQuery,
+  description,
+  driverTables,
+  extensionComment,
   historySchema,
-  historyTable,
   identityOwned,
   literal,
   managedNamespace,
+  namespaceComment,
   notExtensionOwned,
   notExtensionRelation,
   notHistory,
@@ -39,6 +42,70 @@ const queries = (scope: readonly string[]) => ({
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
+  // ADR 0029 Decision 4: one row per managed comment, without OIDs. `sub` is the column,
+  // constraint, trigger or function signature. Default comments have no row.
+  comments: `
+    SELECT * FROM (
+      SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view'
+          WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' WHEN 'i' THEN 'index'
+          ELSE 'relation' END AS kind,
+        n.nspname::text AS schema, c.relname::text AS name, NULL::text AS sub,
+        ${description("pg_class", "c.oid")} AS comment
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}
+        AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
+          WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
+            AND t.relname IN ${driverTables})
+      UNION ALL
+      SELECT 'column', n.nspname, c.relname, a.attname,
+        ${description("pg_class", "c.oid", "a.attnum")}
+      FROM pg_attribute a
+      JOIN pg_class c ON c.oid = a.attrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}
+      UNION ALL
+      SELECT 'constraint', n.nspname, c.relname, con.conname,
+        ${description("pg_constraint", "con.oid")}
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}
+      UNION ALL
+      SELECT 'trigger', n.nspname, c.relname, t.tgname, ${description("pg_trigger", "t.oid")}
+      FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}
+      UNION ALL
+      SELECT 'function', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid),
+        ${description("pg_proc", "p.oid")}
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
+      UNION ALL
+      SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
+        AND ${notExtensionOwned("pg_type", "t.oid")}
+      UNION ALL
+      SELECT 'schema', n.nspname, n.nspname, NULL, ${namespaceComment("n")}
+      FROM pg_namespace n
+      WHERE ${managedNamespace("n", scope)}
+      UNION ALL
+      SELECT 'extension', n.nspname, e.extname, NULL, ${extensionComment("e")}
+      FROM pg_extension e
+      JOIN pg_namespace n ON n.oid = e.extnamespace
+      WHERE ${managedNamespace("n", scope)}
+    ) found
+    WHERE comment IS NOT NULL
+    ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
   constraints: `
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       pg_get_constraintdef(con.oid) AS definition
@@ -48,6 +115,26 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
+  // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
+  // labels are one JSON array in sort order, empty for an empty enum.
+  enums: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      COALESCE(json_agg(e.enumlabel ORDER BY e.enumsortorder) FILTER (WHERE e.oid IS NOT NULL),
+        '[]'::json)::text AS labels
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    GROUP BY n.nspname, t.typname
+    ORDER BY 1, 2`,
+  // ADR 0026 Decision 6: the extensions of managed namespaces. Their members are not read.
+  extensions: `
+    SELECT n.nspname AS schema, e.extname AS name, e.extversion AS version
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE ${managedNamespace("n", scope)}
+    ORDER BY e.extname`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
   functions: `
@@ -98,7 +185,7 @@ const queries = (scope: readonly string[]) => ({
       AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
       AND NOT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
         WHERE x.indexrelid = c.oid AND n.nspname = '${historySchema}'
-          AND t.relname = '${historyTable}')
+          AND t.relname IN ${driverTables})
     ORDER BY 1, 2`,
   schemas: `
     SELECT n.nspname AS name
@@ -128,6 +215,17 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
+  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments and the
+  // deferral options.
+  triggers: `
+    SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
+      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    ORDER BY 1, 2, 3`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

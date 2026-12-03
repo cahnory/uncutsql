@@ -1,6 +1,6 @@
 -- WARNING: Dropping column public.t.r removes its data.
--- WARNING: Function public.k(integer) is dropped and created: privileges, ownership and comments set outside uncutsql are lost
--- WARNING: Function public.twice(integer) is dropped and created: privileges, ownership and comments set outside uncutsql are lost
+-- WARNING: Function public.k(integer) is dropped and created: privileges and ownership set outside uncutsql are lost
+-- WARNING: Function public.twice(integer) is dropped and created: privileges and ownership set outside uncutsql are lost
 -- WARNING: Function public.k(integer) is dropped and created, so its dependents are rebuilt: generated column public.t.g, CHECK constraint t_k_check of public.t, index public.t_k_idx; recomputing a stored generated column rewrites its table
 BEGIN;
 DROP VIEW public.v;

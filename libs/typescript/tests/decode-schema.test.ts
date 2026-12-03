@@ -90,6 +90,27 @@ test("refuses repeated object property names at any depth", () => {
   }
 });
 
+test("keeps non-empty table and column comments and refuses empty ones", () => {
+  const commented = (table: string, column: string) => {
+    const input = schemaWith(string);
+    const [relation] = input.relations;
+    return {
+      ...input,
+      relations: [
+        { ...relation!, columns: [{ ...relation!.columns[0]!, comment: column }], comment: table },
+      ],
+    };
+  };
+  const result = decode(commented("Table", "Column"));
+  assert.ok(Result.isSuccess(result));
+  assert.deepEqual(result.success, commented("Table", "Column"));
+  for (const input of [commented("", "Column"), commented("Table", "")]) {
+    const refused = decode(input);
+    assert.ok(Result.isFailure(refused));
+    assert.equal(refused.failure.code, "invalid-input");
+  }
+});
+
 test("accepts contract versions 1 and 2 and normalizes them to version 2", () => {
   for (const version of [1, 2]) {
     const result = decode(schemaWith(string, version));

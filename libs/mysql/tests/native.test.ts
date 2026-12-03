@@ -952,6 +952,34 @@ native(
   },
 );
 
+native("enum and set labels in the model are the labels MySQL returns", async () => {
+  const columns = [
+    "a ENUM('a ', ' b', 'c\\t', 'D  ', '　 ')",
+    "b ENUM('x ') COLLATE utf8mb4_bin",
+    "s SET('s ', ' t ')",
+  ];
+  const source = `CREATE TABLE t (${columns.join(", ")})`;
+  const labels = modelOf(source).tables[0]!.columns.map(
+    ({ dataType }) => (dataType as unknown as { readonly values: readonly string[] }).values,
+  );
+  await server.withDatabase(async (client) => {
+    await client.query(source);
+    for (const [index, name] of ["a", "b", "s"].entries()) {
+      const returned: string[] = [];
+      for (let member = 0; member < labels[index]!.length; member++) {
+        await client.query("DELETE FROM t");
+        // An `enum` member by its 1-based index, a `set` member by its bit.
+        await client.query(`INSERT INTO t (${name}) VALUES (?)`, [
+          name === "s" ? 2 ** member : member + 1,
+        ]);
+        const [rows] = await client.query<RowDataPacket[]>(`SELECT ${name} AS v FROM t`);
+        returned.push(String(rows[0]?.["v"]));
+      }
+      assert.deepEqual(returned, labels[index], name);
+    }
+  });
+});
+
 native("semantic probe 5: TIME and YEAR bounds, and zero dates fail", async () => {
   await server.withDatabase(async (client) => {
     for (const [literal, expected] of timeFits) {

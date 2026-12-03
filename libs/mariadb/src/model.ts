@@ -139,6 +139,7 @@ export const mariadbModelProfile: ModelProfile = Object.freeze({
   constraintNameScope: mariadbConstraintNameScope,
   impliedIndexType: mariadbImpliedIndexType,
   indexTypes: Object.freeze(["HASH" as const]),
+  subsetName: "MariaDB",
   usableKeyPart: mariadbUsableKeyPart,
 });
 

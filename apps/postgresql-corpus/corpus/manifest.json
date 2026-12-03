@@ -104,6 +104,10 @@
         "detail": "35 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     },
     {
@@ -126,6 +130,11 @@
         "detail": "844 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "36 unsupported, 363 dependent: unsupported column type inet[] public.api_keys.permitted_ip_addresses; unsupported column statistics target public.good_jobs.finished_at; unsupported index definition public.index_artist_commentaries_on_to_tsvector_original_description (Expected built-in type name (type regconfig is not supported yet) at 1:140, found \"regconfig, origi\")",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -188,6 +197,10 @@
         "detail": "193 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     },
     {
@@ -210,6 +223,11 @@
         "detail": "345 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "1 unsupported: unsupported column storage public.entry_renderings.blob",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -232,6 +250,11 @@
         "detail": "289 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "15 unsupported, 23 unmanaged, 30 dependent: unsupported function app_private.link_or_register_user (with result type app_public.users); unsupported function app_private.login (with result type app_private.sessions); unsupported function app_private.really_create_user (with result type app_public.users)",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -436,6 +459,11 @@
         "detail": "637 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "181 unsupported, 5 dependent: unsupported function public.claim_agg_deltas (with polymorphic type anyelement); unsupported partitioned index public.idx_v1_otel_trace_olap_task_lookup; unsupported partitioned index public.idx_v1_otel_trace_olap_workflow_lookup",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -542,6 +570,10 @@
         "detail": "125 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     },
     {
@@ -564,6 +596,10 @@
         "detail": "11 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     },
     {
@@ -604,6 +640,15 @@
         }
       ],
       "notes": "dbmate schema dump of the Supabase PostgreSQL 17 image; starts with a psql \\restrict line.",
+      "managedSchemas": [
+        "public",
+        "extensions",
+        "graphql",
+        "graphql_public",
+        "pgbouncer",
+        "realtime",
+        "vault"
+      ],
       "native": {
         "detail": "extension \"supabase_vault\" not available on the server",
         "server": "18.7",
@@ -630,6 +675,10 @@
         "detail": "43 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     },
     {
@@ -652,6 +701,11 @@
         "detail": "79 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "1 unsupported, 76 dependent: unsupported column type tsvector public.executions_visibility.text01; dependent index public.by_batcher_user (depends on column type tsvector public.executions_visibility.text01); dependent index public.by_binary_checksums (depends on column type tsvector public.executions_visibility.text01)",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -778,6 +832,11 @@
         "detail": "216 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "detail": "5 unsupported: unsupported not-null constraint name public.event_data.data_key (event_data_event_key_not_null); unsupported not-null constraint name public.event_data.data_type (event_data_event_data_type_not_null); unsupported not-null constraint name public.event_data.event_data_id (event_data_event_id_not_null)",
+        "server": "18.7",
+        "status": "omissions"
       }
     },
     {
@@ -800,6 +859,10 @@
         "detail": "7 statements executed",
         "server": "18.7",
         "status": "valid"
+      },
+      "extract": {
+        "server": "18.7",
+        "status": "round-trips"
       }
     }
   ]

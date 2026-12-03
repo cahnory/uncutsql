@@ -154,6 +154,29 @@ test("decisions schema validates generated snapshots and editable resolutions", 
   );
 });
 
+test("decisions schema validates enum and value questions", () => {
+  const validate = compile("decisions");
+  const model = (name: string, value: string): DatabaseSchema => ({
+    enums: [{ identity: { name }, name, values: [value] }],
+    tables: [],
+  });
+  const pending = Effect.runSync(
+    prepareMigrationDecisions(model("status", "a"), model("state", "b")),
+  );
+  const answered = (resolution: unknown, extra: object = {}) => ({
+    ...pending,
+    decisions: pending.decisions.map((item) => ({ ...item, ...extra, resolution })),
+  });
+  assert.equal(validate(pending), true, JSON.stringify(validate.errors));
+  for (const resolution of [{ action: "drop" }, { action: "rename", target: "state" }]) {
+    assert.equal(validate(answered(resolution)), true, JSON.stringify(validate.errors));
+    assert.equal(validate(answered(resolution, { value: "a" })), true);
+  }
+  assert.equal(validate(answered({ action: "drop_if_empty" })), false);
+  assert.equal(validate(answered({ action: "drop" }, { table: { name: "t" } })), false);
+  assert.equal(validate(answered({ action: "drop" }, { column: "a" })), false);
+});
+
 test("action completion offers column choices before a target exists and offers table renames when targets exist", async () => {
   const { getLanguageService } = await import("vscode-json-languageservice");
   const { TextDocument } = await import("vscode-languageserver-textdocument");

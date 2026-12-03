@@ -62,6 +62,8 @@ export interface ModelProfile {
    * Decision 2): none on MySQL.
    */
   readonly indexTypes: readonly IndexType[];
+  /** The name of the subset in diagnostics that refuse an extension; absent means `MySQL`. */
+  readonly subsetName?: string;
   /** Which key parts count when a key covers a foreign key. */
   readonly usableKeyPart: UsableKeyPart;
 }
@@ -115,6 +117,7 @@ export interface ModelRules {
   readonly constraintNameScope: ConstraintNameScope;
   readonly impliedIndexType: ImpliedIndexType;
   readonly indexTypes: readonly IndexType[];
+  readonly subsetName: string;
   readonly usableKeyPart: UsableKeyPart;
 }
 
@@ -123,6 +126,7 @@ export const modelRules = (profile: ModelProfile): ModelRules => ({
   constraintNameScope: profile.constraintNameScope,
   impliedIndexType: profile.impliedIndexType,
   indexTypes: profile.indexTypes,
+  subsetName: profile.subsetName ?? "MySQL",
   usableKeyPart: profile.usableKeyPart,
 });
 

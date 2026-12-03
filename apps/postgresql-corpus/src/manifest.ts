@@ -41,17 +41,33 @@ export interface NativeResult {
   readonly status: NativeStatus;
 }
 
+export const extractStatuses = ["round-trips", "omissions", "fails"] as const;
+export type ExtractStatus = (typeof extractStatuses)[number];
+
+/** The result of the extract stage on an entry that loads natively (ADR 0031 Decision 9). */
+export interface ExtractCheck {
+  /** `omissions`: counts per category and the first lines; `fails`: the step and its first difference. */
+  readonly detail?: string;
+  /** `server_version` of the server that loaded the entry. */
+  readonly server: string;
+  readonly status: ExtractStatus;
+}
+
 export interface CorpusFile {
   readonly path: string;
   readonly sha256: string;
 }
 
 export interface CorpusEntry {
+  /** Extract stage status, written by `report --native` for entries that load. */
+  readonly extract?: ExtractCheck;
   readonly files: readonly CorpusFile[];
   readonly id: string;
   readonly kind: CorpusKind;
   readonly license: string;
   readonly licenseFile: string;
+  /** The namespaces the extract stage manages; absent: every user namespace. */
+  readonly managedSchemas?: readonly string[];
   /** Native PostgreSQL load status, written by `report --native`. */
   readonly native?: NativeResult;
   readonly notes?: string;
@@ -87,11 +103,13 @@ const isEntryPath = (value: unknown): value is string =>
   !normalize(value).startsWith("..");
 
 const entryFields = new Set([
+  "extract",
   "files",
   "id",
   "kind",
   "license",
   "licenseFile",
+  "managedSchemas",
   "native",
   "notes",
   "origin",
@@ -160,17 +178,32 @@ const validateEntry = (value: unknown, index: number): CorpusEntry => {
   if (value.notes !== undefined && typeof value.notes !== "string") {
     fail("notes must be a string when present");
   }
-  const native = value.native;
+  const result = (field: string, statuses: readonly string[]) => {
+    const item = value[field];
+    if (
+      item !== undefined &&
+      (!isRecord(item) ||
+        Object.keys(item).some((key) => !["detail", "server", "status"].includes(key)) ||
+        !(statuses as readonly unknown[]).includes(item.status) ||
+        typeof item.server !== "string" ||
+        item.server.length === 0 ||
+        (item.detail !== undefined && typeof item.detail !== "string"))
+    ) {
+      fail(`${field} must be { status: ${statuses.join(" | ")}, server, detail? } when present`);
+    }
+    return item;
+  };
+  const native = result("native", nativeStatuses);
+  const extract = result("extract", extractStatuses);
+  const managed = value.managedSchemas;
   if (
-    native !== undefined &&
-    (!isRecord(native) ||
-      Object.keys(native).some((key) => !["detail", "server", "status"].includes(key)) ||
-      !(nativeStatuses as readonly unknown[]).includes(native.status) ||
-      typeof native.server !== "string" ||
-      native.server.length === 0 ||
-      (native.detail !== undefined && typeof native.detail !== "string"))
+    managed !== undefined &&
+    (!Array.isArray(managed) ||
+      !managed.every((name) => typeof name === "string" && name.length > 0) ||
+      new Set(managed).size !== managed.length ||
+      !managed.includes("public"))
   ) {
-    fail(`native must be { status: ${nativeStatuses.join(" | ")}, server, detail? } when present`);
+    fail('managedSchemas must be an array of distinct schema names that includes "public"');
   }
   return {
     files,
@@ -182,6 +215,8 @@ const validateEntry = (value: unknown, index: number): CorpusEntry => {
     postgresVersion: text("postgresVersion"),
     revision: text("revision"),
     source: text("source"),
+    ...(extract === undefined ? {} : { extract: extract as unknown as ExtractCheck }),
+    ...(managed === undefined ? {} : { managedSchemas: managed as string[] }),
     ...(native === undefined ? {} : { native: native as unknown as NativeResult }),
     ...(value.notes === undefined ? {} : { notes: value.notes as string }),
   };
@@ -214,24 +249,39 @@ const readManifest = (corpus: string): unknown => {
   }
 };
 
+/** What `report --native` records for an entry. */
+export interface EntryResult {
+  /** Absent when the entry did not load, which removes a recorded `extract`. */
+  readonly extract?: ExtractCheck;
+  readonly native: NativeResult;
+}
+
+const written = ({ detail, server, status }: ExtractCheck | NativeResult) => ({
+  ...(detail === undefined ? {} : { detail }),
+  server,
+  status,
+});
+
 /**
- * Sets the `native` field of the entries in `results` in `<corpus>/manifest.json`. Other fields
- * keep their order; a new `native` field goes last. The output is two-space JSON, as oxfmt keeps it.
+ * Sets the `native` and `extract` fields of the entries in `results` in
+ * `<corpus>/manifest.json`. Other fields keep their order; a new field goes last. The output is
+ * two-space JSON, as oxfmt keeps it.
  */
 export const writeNativeResults = (
   corpus: string,
-  results: ReadonlyMap<string, NativeResult>,
+  results: ReadonlyMap<string, EntryResult>,
 ): void => {
   const manifest = readManifest(corpus);
   validateManifest(manifest);
   for (const entry of (manifest as { entries: Record<string, unknown>[] }).entries) {
     const result = results.get(entry.id as string);
     if (result !== undefined) {
-      entry.native = {
-        ...(result.detail === undefined ? {} : { detail: result.detail }),
-        server: result.server,
-        status: result.status,
-      };
+      entry.native = written(result.native);
+      if (result.extract === undefined) {
+        delete entry.extract;
+      } else {
+        entry.extract = written(result.extract);
+      }
     }
   }
   writeFileSync(join(corpus, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);

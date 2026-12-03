@@ -114,11 +114,13 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
 
 const kinds: Record<SchemaSymbolKind, vscode.SymbolKind> = {
   column: vscode.SymbolKind.Field,
+  extension: vscode.SymbolKind.Package,
   function: vscode.SymbolKind.Function,
   index: vscode.SymbolKind.Key,
   namespace: vscode.SymbolKind.Namespace,
   table: vscode.SymbolKind.Struct,
   trigger: vscode.SymbolKind.Event,
+  type: vscode.SymbolKind.Enum,
   view: vscode.SymbolKind.Interface,
 };
 
@@ -368,12 +370,14 @@ export function activate(context: vscode.ExtensionContext) {
             `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
               {
                 check: "a CHECK constraint",
+                comment: "a COMMENT ON target",
                 default: "a DEFAULT expression",
                 generated: "a generated column expression",
                 index: "an index expression",
                 query: "a CREATE TABLE AS query",
                 table: "a TEMP table",
                 trigger: "a trigger",
+                type: "a type name",
                 view: "a view",
               }[use.context]
             }, which rename cannot update`,

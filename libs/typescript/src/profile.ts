@@ -81,10 +81,12 @@ const mapperOptions = Schema.Struct({
     ]),
   ),
   columns: Schema.optionalKey(Schema.Array(columnOverride)),
+  comments: Schema.optionalKey(Schema.Boolean),
   mode: Schema.optionalKey(Schema.Literals(["conventional", "conservative"])),
   runtime: Schema.optionalKey(Schema.Literals(["javascript", "bigint"])),
   types: Schema.optionalKey(
     Schema.Struct({
+      allowedValues: Schema.optionalKey(Schema.Literals(["literals", "kind"])),
       binary: Schema.optionalKey(binary),
       byKind: Schema.optionalKey(byKind),
       integer: Schema.optionalKey(integer),
@@ -124,9 +126,13 @@ export interface TypeScriptMapperOptions {
     readonly selector: ColumnSelector;
     readonly types?: ValueSettings;
   }[];
+  /** Whether table and column comments reach the mapped schema (default true). */
+  readonly comments?: boolean;
   readonly mode?: "conventional" | "conservative";
   readonly runtime?: "javascript" | "bigint";
   readonly types?: {
+    /** How a text domain with allowed values maps: a literal union (default), or its kind policy. */
+    readonly allowedValues?: "literals" | "kind";
     readonly binary?: "Uint8Array" | ExternalValue;
     readonly byKind?: Readonly<Partial<Record<SemanticKind, ValueSettings>>>;
     readonly integer?: "number" | "bigint";
@@ -134,9 +140,11 @@ export interface TypeScriptMapperOptions {
 }
 
 export interface ResolvedTypeScriptProfile {
+  readonly allowedValues: "literals" | "kind";
   readonly branding: { readonly enabled: boolean; readonly namespace?: string };
   /** A scoped opt-in, opt-out or explicit stable brand key, when configured. */
   readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
+  readonly comments: boolean;
   readonly mode: NonNullable<TypeScriptMapperOptions["mode"]>;
   /** Application representation of a non-null value. Omission and NULL are separate policies. */
   readonly valueType: (
@@ -164,9 +172,10 @@ export const decodeTypeScriptMapperOptions = (
 
 const defaults = {
   branding: true,
+  comments: true,
   mode: "conventional",
   runtime: "javascript",
-  types: { binary: "Uint8Array", integer: "number" },
+  types: { allowedValues: "literals", binary: "Uint8Array", integer: "number" },
 } as const;
 const runtimeProfiles: Record<
   NonNullable<TypeScriptMapperOptions["runtime"]>,
@@ -341,8 +350,10 @@ export const resolveTypeScriptProfile = (
   kindPolicies.set("integer", resolveValues(types?.byKind?.integer, representations.integer));
   kindPolicies.set("binary", resolveValues(types?.byKind?.binary, representations.binary));
   return Effect.succeed({
+    allowedValues: representations.allowedValues,
     branding,
     columnBranding: (identity) => overrides.get(columnKey(identity))?.branding,
+    comments: options.comments ?? defaults.comments,
     mode: options.mode ?? defaults.mode,
     valueType: (identity, operation, kind) =>
       overrides.get(columnKey(identity))?.values[operation] ??

@@ -1,0 +1,615 @@
+// The dialect side of `extract` (ADR 0031 Decisions 5 and 6): deparsed definitions are parsed back
+// into the canonical model, and the model is written as the parts of the output layout.
+import { Effect, Result } from "effect";
+
+import { document, repeat } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
+import { functionKey, tableKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseFunction,
+  DatabaseIndex,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseTrigger,
+  DatabaseView,
+  SchemaDiffError,
+  SchemaValue,
+} from "@uncutsql/core";
+
+import { withoutSubqueries } from "./codecs/expression/postgresql-members.ts";
+import type { Expression } from "./codecs/expression/types.ts";
+import { punctuation } from "./codecs/lexical.ts";
+import type { Statement } from "./codecs/schema.ts";
+import { fromDatabaseSchema } from "./database.ts";
+import { grammar, schema } from "./grammar.ts";
+import { trivia } from "./lexer/trivia.ts";
+import type { DataType } from "./model/data-type.ts";
+import { modelUserTypes } from "./model/enums.ts";
+import { resolveExtensionTypes } from "./model/extensions/types.ts";
+import type { ExtensionScope } from "./model/extensions/types.ts";
+import { defaultNamespace, relationIdentity } from "./model/identity.ts";
+import { indexModel } from "./model/indexes.ts";
+import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
+import { serialColumns } from "./model/serial.ts";
+import { isMaterialized, resolveQuery } from "./model/views.ts";
+
+// ---------------------------------------------------------------------------
+// Definitions.
+
+/** One deparsed text, read under `search_path = pg_catalog`. */
+export interface DeparsedDefinition {
+  readonly text: string;
+  /** The caller's address of the object; a refusal of this text carries it. */
+  readonly unit?: string;
+}
+
+interface RelationName {
+  readonly name: string;
+  readonly schema: string;
+}
+
+interface MemberName extends RelationName {
+  readonly table: string;
+}
+
+/**
+ * The deparsed texts of the definitions that the canonical model reduces to presence or `null`.
+ * Names are exact catalog names. A text whose object the model does not hold is ignored.
+ */
+export interface ExtractDefinitions {
+  /** `pg_get_constraintdef` of each `CHECK` constraint; `name` is the constraint. */
+  readonly checks?: readonly (DeparsedDefinition & MemberName)[];
+  /** `pg_get_expr(adbin, adrelid)` of each column default or generated expression. */
+  readonly columns?: readonly (DeparsedDefinition &
+    Omit<MemberName, "name"> & { readonly column: string })[];
+  /**
+   * `pg_get_expr(proargdefaults, 0)` of each function with argument defaults, by the `functionKey`
+   * of the function in the model.
+   */
+  readonly functions?: readonly (DeparsedDefinition & { readonly key: string })[];
+  /** `pg_get_indexdef` of each index, a whole statement; `name` is the index. */
+  readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
+  /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
+  readonly triggers?: readonly (DeparsedDefinition & MemberName)[];
+  /** `pg_get_viewdef` of each view and materialized view. */
+  readonly views?: readonly (DeparsedDefinition & RelationName)[];
+}
+
+/** A definition that the subset rejects; an `ExtractOmission` of core with the caller's `unit`. */
+export interface DefinitionRefusal {
+  readonly category: "unsupported";
+  readonly detail: string;
+  /** For example "view definition", "column default". */
+  readonly kind: string;
+  /** Qualified catalog name: schema.object, then the sub-object. */
+  readonly name: string;
+  readonly unit?: string;
+}
+
+export interface RestoredDefinitions {
+  /** The model with its definitions, without the objects whose definition was refused. */
+  readonly model: DatabaseSchema;
+  readonly refusals: readonly DefinitionRefusal[];
+}
+
+type Properties = { [key: string]: SchemaValue };
+
+const value = (item: unknown): SchemaValue => item as SchemaValue;
+
+const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
+  typeof item === "object" && item !== null && !Array.isArray(item);
+
+const unsupportedSyntax = /^Expected supported syntax \((.*)\) at \d+:\d+, found /s;
+
+/** Why a text is refused, as a `Result` failure. */
+type Parsed<A> = Result.Result<A, string>;
+
+const parse = <A>(codec: Codec<A>, text: string): Effect.Effect<Parsed<A>> =>
+  document(codec, trivia)
+    .decode(text)
+    .pipe(
+      Effect.map((parsed): Parsed<A> => Result.succeed(parsed)),
+      Effect.catch((error: ParseError) =>
+        Effect.succeed<Parsed<A>>(
+          Result.fail(unsupportedSyntax.exec(error.message)?.[1] ?? error.message),
+        ),
+      ),
+    );
+
+const argumentDefaults: Codec<readonly Expression[]> = repeat(
+  withoutSubqueries(grammar.defaultExpression, "DEFAULT expressions"),
+  { min: 1, separator: punctuation(",") },
+);
+
+/** The sequence functions of `node`, which only a whole column default can call (ADR 0022). */
+const sequenceProblem = (node: unknown): string | undefined => {
+  const [name] = sequenceFunctionCalls(node);
+  return name === undefined
+    ? undefined
+    : `${name} is not supported: ${name === "nextval" ? "only a whole column default can call nextval" : `${name} reads or changes session state`}`;
+};
+
+const checked = <A>(parsed: Parsed<A>): Parsed<A> =>
+  Result.flatMap(parsed, (node) => {
+    const problem = sequenceProblem(node);
+    return problem === undefined ? Result.succeed(node) : Result.fail(problem);
+  });
+
+const byName = <A>(items: readonly A[] | undefined, key: (item: A) => string) =>
+  new Map((items ?? []).map((item) => [key(item), item]));
+
+const memberKey = (schemaName: string, table: string, name: string) =>
+  JSON.stringify([schemaName, table, name]);
+
+const relationKey = (schemaName: string, name: string) => JSON.stringify([schemaName, name]);
+
+const missing = "no definition was read";
+
+/**
+ * Puts the definitions into a canonical model: defaults, generated expressions, `CHECK`
+ * expressions, index terms and predicates, view queries, function argument defaults and trigger
+ * `WHEN` conditions. Each text is parsed with the codec the subset reads at that position, and
+ * its values take the form `toDatabaseSchema` gives them. A text the subset rejects, or a missing
+ * one, yields a refusal and drops its object: the table for a default, a generated expression or
+ * a `CHECK` constraint. What depends on a dropped object stays in the model.
+ */
+export const restoreDefinitions = (
+  model: DatabaseSchema,
+  definitions: ExtractDefinitions,
+): Effect.Effect<RestoredDefinitions> =>
+  Effect.gen(function* () {
+    const refusals: DefinitionRefusal[] = [];
+    const refuse = (
+      kind: string,
+      names: readonly string[],
+      detail: string,
+      definition: DeparsedDefinition | undefined,
+    ): undefined => {
+      refusals.push({
+        category: "unsupported",
+        detail,
+        kind,
+        name: names.join("."),
+        ...(definition?.unit === undefined ? {} : { unit: definition.unit }),
+      });
+      return undefined;
+    };
+    const extensions = [...(model.extensions ?? []), ...(model.externals?.extensions ?? [])];
+    const extensionScope: ExtensionScope = {
+      declared: (name) => extensions.some((item) => item.name === name),
+      earlier: (name) => extensions.find((item) => item.name === name),
+    };
+    // Under `pg_catalog` every user name is qualified, so only type names need their model form.
+    const modelForm = <A>(node: A): A =>
+      modelUserTypes(resolveExtensionTypes(node, extensionScope).statement);
+
+    /** The value of `definition`, or `undefined` after refusing it. */
+    const read = <A>(
+      kind: string,
+      names: readonly string[],
+      definition: DeparsedDefinition | undefined,
+      codec: Codec<A>,
+    ): Effect.Effect<A | undefined> =>
+      definition === undefined
+        ? Effect.sync(() => refuse(kind, names, missing, definition))
+        : Effect.map(parse(codec, definition.text), (parsed) => {
+            const result = checked(parsed);
+            return Result.isFailure(result)
+              ? refuse(kind, names, result.failure, definition)
+              : modelForm(result.success);
+          });
+
+    const columnTexts = byName(definitions.columns, (item) =>
+      memberKey(item.schema, item.table, item.column),
+    );
+    const checkTexts = byName(definitions.checks, (item) =>
+      memberKey(item.schema, item.table, item.name),
+    );
+    const indexTexts = byName(definitions.indexes, (item) => relationKey(item.schema, item.name));
+    const viewTexts = byName(definitions.views, (item) => relationKey(item.schema, item.name));
+    const functionTexts = byName(definitions.functions, (item) => item.key);
+    const triggerTexts = byName(definitions.triggers, (item) =>
+      memberKey(item.schema, item.table, item.name),
+    );
+
+    /** A column default or generated expression as a constraint, or `undefined` once refused. */
+    const columnExpression = (
+      table: DatabaseTable,
+      column: DatabaseColumn,
+      constraint: Constraint,
+    ): Effect.Effect<Constraint | undefined> =>
+      Effect.gen(function* () {
+        const schemaName = table.identity.schema!;
+        const generated = constraint.kind === "Generated";
+        const kind = generated ? "generated column expression" : "column default";
+        const names = [schemaName, table.name, column.name];
+        const definition = columnTexts.get(memberKey(schemaName, table.name, column.name));
+        if (definition === undefined) {
+          return refuse(kind, names, missing, definition);
+        }
+        const storage = String(constraint.properties["storage"] ?? "STORED");
+        const parsed = yield* parse(
+          grammar.columnConstraint,
+          generated
+            ? `GENERATED ALWAYS AS (${definition.text}) ${storage}`
+            : `DEFAULT ${definition.text}`,
+        );
+        if (Result.isFailure(parsed)) {
+          return refuse(kind, names, parsed.failure, definition);
+        }
+        const item = parsed.success;
+        if (item._tag !== (generated ? "Generated" : "Default")) {
+          return refuse(kind, names, "it is not an expression", definition);
+        }
+        const expression = (item as { readonly expression: Expression }).expression;
+        if (!generated) {
+          const found = nextvalDefault(expression);
+          if (found.kind === "unbound") {
+            return refuse(kind, names, `it calls nextval, but ${found.reason}`, definition);
+          }
+          if (found.kind === "sequence") {
+            return {
+              ...constraint,
+              properties: {
+                ...constraint.properties,
+                expression: value({ _tag: "NextValue", sequence: found.sequence }),
+              },
+            };
+          }
+        }
+        const problem = sequenceProblem(expression);
+        return problem === undefined
+          ? {
+              ...constraint,
+              properties: { ...constraint.properties, expression: value(modelForm(expression)) },
+            }
+          : refuse(kind, names, problem, definition);
+      });
+
+    const checkConstraint = (
+      table: DatabaseTable,
+      constraint: Constraint,
+    ): Effect.Effect<Constraint | undefined> =>
+      Effect.gen(function* () {
+        const schemaName = table.identity.schema!;
+        const name = String(constraint.properties["name"]);
+        const names = [schemaName, table.name, name];
+        const definition = checkTexts.get(memberKey(schemaName, table.name, name));
+        const item = yield* read("check constraint", names, definition, grammar.tableConstraint);
+        if (item === undefined) {
+          return undefined;
+        }
+        return item._tag === "Check"
+          ? {
+              ...constraint,
+              properties: { ...constraint.properties, expression: value(item.expression) },
+            }
+          : refuse("check constraint", names, "it is not a CHECK constraint", definition);
+      });
+
+    const restoreIndex = (
+      table: DatabaseTable,
+      index: DatabaseIndex,
+    ): Effect.Effect<DatabaseIndex | undefined> =>
+      Effect.gen(function* () {
+        const schemaName = table.identity.schema!;
+        const names = [schemaName, index.name];
+        const definition = indexTexts.get(relationKey(schemaName, index.name));
+        const statement = yield* read("index definition", names, definition, grammar.createIndex);
+        if (statement === undefined) {
+          return undefined;
+        }
+        const parsed = indexModel(
+          statement,
+          (name) =>
+            table.columns.find((column) => column.name === name)?.dataType as unknown as
+              | DataType
+              | undefined,
+        );
+        return { ...index, terms: parsed.terms, where: parsed.where };
+      });
+
+    const restoreTable = (table: DatabaseTable): Effect.Effect<DatabaseTable | undefined> =>
+      Effect.gen(function* () {
+        let refused = false;
+        const keep = (original: Constraint, restored: Constraint | undefined): Constraint => {
+          refused ||= restored === undefined;
+          return restored ?? original;
+        };
+        const columns = yield* Effect.forEach(table.columns, (column) =>
+          Effect.map(
+            Effect.forEach(column.constraints, (constraint) =>
+              constraint.kind === "Default" || constraint.kind === "Generated"
+                ? Effect.map(columnExpression(table, column, constraint), (restored) =>
+                    keep(constraint, restored),
+                  )
+                : Effect.succeed(constraint),
+            ),
+            (constraints): DatabaseColumn => ({ ...column, constraints }),
+          ),
+        );
+        const constraints = yield* Effect.forEach(table.constraints, (constraint) =>
+          constraint.kind === "Check"
+            ? Effect.map(checkConstraint(table, constraint), (restored) =>
+                keep(constraint, restored),
+              )
+            : Effect.succeed(constraint),
+        );
+        if (refused) {
+          return undefined;
+        }
+        if (table.indexes === undefined) {
+          return { ...table, columns, constraints };
+        }
+        const indexes = present(
+          yield* Effect.forEach(table.indexes, (index) => restoreIndex(table, index)),
+        );
+        const { indexes: _indexes, ...rest } = table;
+        return { ...rest, columns, constraints, ...(indexes.length ? { indexes } : {}) };
+      });
+
+    const restoreView = (view: DatabaseView): Effect.Effect<DatabaseView | undefined> => {
+      const schemaName = view.identity.schema!;
+      const definition = viewTexts.get(relationKey(schemaName, view.name));
+      return Effect.map(
+        read(
+          `${isMaterialized(view) ? "materialized view" : "view"} definition`,
+          [schemaName, view.name],
+          // `pg_get_viewdef` ends the query with a semicolon.
+          definition && { ...definition, text: definition.text.trimEnd().replace(/;$/, "") },
+          grammar.query,
+        ),
+        (query) =>
+          query === undefined ? undefined : { ...view, query: value(resolveQuery(query)) },
+      );
+    };
+
+    const restoreFunction = (fn: DatabaseFunction): Effect.Effect<DatabaseFunction | undefined> =>
+      Effect.gen(function* () {
+        const args = fn.definition["arguments"];
+        const defaulted = (argument: unknown): argument is Properties =>
+          isRecord(argument) && argument["default"] !== undefined;
+        if (!Array.isArray(args) || !args.some(defaulted)) {
+          return fn;
+        }
+        const names = [fn.identity.schema!, fn.name];
+        const definition = functionTexts.get(functionKey(fn));
+        const kind = "function argument default";
+        const expressions = yield* read(kind, names, definition, argumentDefaults);
+        if (expressions === undefined) {
+          return undefined;
+        }
+        const count = args.filter(defaulted).length;
+        if (expressions.length !== count) {
+          return refuse(
+            kind,
+            names,
+            `${expressions.length} defaults were read for ${count} arguments`,
+            definition,
+          );
+        }
+        let next = 0;
+        return {
+          ...fn,
+          definition: {
+            ...fn.definition,
+            arguments: args.map((argument: SchemaValue) =>
+              defaulted(argument) ? { ...argument, default: value(expressions[next++]) } : argument,
+            ),
+          },
+        };
+      });
+
+    const restoreTrigger = (trigger: DatabaseTrigger): Effect.Effect<DatabaseTrigger | undefined> =>
+      Effect.gen(function* () {
+        const properties = trigger.definition as Properties;
+        // Only the condition is presence only; the catalog states the rest.
+        if (properties["when"] === undefined) {
+          return trigger;
+        }
+        const names = [trigger.target.schema!, trigger.target.name, trigger.name];
+        const definition = triggerTexts.get(
+          memberKey(trigger.target.schema!, trigger.target.name, trigger.name),
+        );
+        const kind = "trigger definition";
+        const statement = yield* read(kind, names, definition, grammar.createTrigger);
+        if (statement === undefined) {
+          return undefined;
+        }
+        return statement.when === undefined
+          ? refuse(kind, names, "it has no WHEN condition", definition)
+          : { ...trigger, definition: { ...properties, when: value(statement.when) } };
+      });
+
+    const tables = present(yield* Effect.forEach(model.tables, restoreTable));
+    const views = present(yield* Effect.forEach(model.views ?? [], restoreView));
+    const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
+    const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
+    const {
+      functions: _functions,
+      triggers: _triggers,
+      views: _views,
+      ...rest
+    }: DatabaseSchema = model;
+    return {
+      model: {
+        ...rest,
+        ...(functions.length ? { functions } : {}),
+        tables,
+        ...(views.length ? { views } : {}),
+        ...(triggers.length ? { triggers } : {}),
+      },
+      refusals,
+    };
+  });
+
+const present = <A>(items: readonly (A | undefined)[]): A[] =>
+  items.filter((item): item is A => item !== undefined);
+
+// ---------------------------------------------------------------------------
+// Parts.
+
+/** One file of the output layout (ADR 0031 Decision 5). */
+export interface SchemaPart {
+  /** The path without its load-order prefix: `schemas`, `public.users`. */
+  readonly name: string;
+  /** Directory segments, then the file stem, with exact catalog names. */
+  readonly path: readonly string[];
+  readonly sql: string;
+}
+
+/** The category files; their prefixes give the load order, with `6-tables` between the last two. */
+type Category =
+  | "0-schemas"
+  | "1-extensions"
+  | "2-types"
+  | "3-externals"
+  | "4-sequences"
+  | "5-functions"
+  | "7-views";
+
+const byCodePoint = (left: string, right: string): number => {
+  const a = Array.from(left, (character) => character.codePointAt(0)!);
+  const b = Array.from(right, (character) => character.codePointAt(0)!);
+  const index = a.findIndex((point, position) => point !== b[position]);
+  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
+};
+
+const byPath = (left: readonly string[], right: readonly string[]): number => {
+  const index = left.findIndex((segment, position) => segment !== right[position]);
+  return index < 0
+    ? left.length - right.length
+    : right[index] === undefined
+      ? 1
+      : byCodePoint(left[index]!, right[index]!);
+};
+
+const schemaDocument = document(schema, trivia);
+
+/** The part of each statement that `fromDatabaseSchema` writes for `model`. */
+const assignment = (
+  model: DatabaseSchema,
+  statements: readonly Statement[],
+): ((statement: Statement) => readonly string[]) => {
+  const key = (name: string, schemaName: string | undefined) =>
+    tableKey(relationIdentity(schemaName, name));
+  const table = (name: string, schemaName: string | undefined): readonly string[] => [
+    "6-tables",
+    schemaName ?? defaultNamespace,
+    name,
+  ];
+  const views = new Set(
+    statements.flatMap((item) => (item._tag === "CreateView" ? [key(item.name, item.schema)] : [])),
+  );
+  /** The part of a relation that is a table or a view. */
+  const relation = (name: string, schemaName: string | undefined): readonly string[] =>
+    views.has(key(name, schemaName)) ? ["7-views"] : table(name, schemaName);
+  const indexes = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateIndex"
+        ? [[key(item.name, item.schema), table(item.table, item.schema)] as const]
+        : [],
+    ),
+  );
+  const serials = serialColumns(model).sequences;
+  const serialOwners = new Map(
+    (model.sequences ?? [])
+      .filter((item) => serials.has(tableKey(item.identity)))
+      .map((item) => [
+        tableKey(item.identity),
+        table(item.owner!.table.name, item.owner!.table.schema),
+      ]),
+  );
+  const category = (name: Category): readonly string[] => [name];
+  return (statement) => {
+    switch (statement._tag) {
+      case "CreateSchema":
+        return category("0-schemas");
+      case "CreateExtension":
+        return category("1-extensions");
+      case "CreateEnumType":
+      case "AlterTypeAddValue":
+        return category("2-types");
+      case "DeclareExternalExtension":
+      case "DeclareExternalFunction":
+      case "DeclareExternalTable":
+      case "DeclareExternalType":
+        return category("3-externals");
+      case "CreateSequence":
+        return category("4-sequences");
+      case "CreateFunction":
+        return category("5-functions");
+      case "CreateTable":
+        return table(statement.name, statement.schema);
+      case "CreateIndex":
+      case "AlterTable":
+        return table(statement.table, statement.schema);
+      case "AlterSequence":
+        return table(statement.owner.table, statement.owner.schema);
+      case "CreateView":
+        return category("7-views");
+      case "CreateTrigger":
+        return relation(statement.table, statement.schema);
+      case "CommentOn": {
+        const target = statement.target;
+        switch (target.kind) {
+          case "SCHEMA":
+            return category("0-schemas");
+          case "EXTENSION":
+            return category("1-extensions");
+          case "TYPE":
+            return category("2-types");
+          case "SEQUENCE":
+            return serialOwners.get(key(target.name, target.schema)) ?? category("4-sequences");
+          case "FUNCTION":
+            return category("5-functions");
+          case "TABLE":
+            return table(target.name, target.schema);
+          case "INDEX":
+            return indexes.get(key(target.name, target.schema))!;
+          case "VIEW":
+          case "MATERIALIZED VIEW":
+            return category("7-views");
+          case "COLUMN":
+          case "CONSTRAINT":
+          case "TRIGGER":
+            return relation(target.table, target.schema);
+        }
+      }
+    }
+  };
+};
+
+/**
+ * The parts of a model in load order, without empty ones: `fromDatabaseSchema`'s statements by
+ * the table of ADR 0031 Decision 5, each part formatted by the dialect. Table parts are in path
+ * order, so the parts sorted by path load as the parts in order. Constraints stay inline, foreign
+ * keys included (Decision 7).
+ */
+export const schemaParts = (
+  model: DatabaseSchema,
+): Effect.Effect<readonly SchemaPart[], EncodeError | SchemaDiffError> =>
+  Effect.gen(function* () {
+    const statements = yield* fromDatabaseSchema(model);
+    const partOf = assignment(model, statements);
+    const parts = new Map<string, { path: readonly string[]; statements: Statement[] }>();
+    for (const statement of statements) {
+      const path = partOf(statement);
+      const id = JSON.stringify(path);
+      const part = parts.get(id) ?? { path, statements: [] };
+      part.statements.push(statement);
+      parts.set(id, part);
+    }
+    return yield* Effect.forEach(
+      [...parts.values()].toSorted((left, right) => byPath(left.path, right.path)),
+      ({ path, statements: items }) =>
+        Effect.map(schemaDocument.encode(items), (sql) => ({
+          name:
+            path.length === 1 ? path[0]!.slice(path[0]!.indexOf("-") + 1) : path.slice(1).join("."),
+          path,
+          sql,
+        })),
+    );
+  });

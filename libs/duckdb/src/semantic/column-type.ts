@@ -111,7 +111,7 @@ const domainOf = (
       };
     }
     case "enum":
-      return { kind: "text" };
+      return { kind: "text", values: [...type.values] };
     case "list":
       return { element: element(type.element, `${path}[]`), kind: "list" };
     case "array":

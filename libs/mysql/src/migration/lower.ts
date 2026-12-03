@@ -1,7 +1,15 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { externalObjects, functionLabel, schemaValueEqual, tableKey } from "@uncutsql/core";
+import {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionLabel,
+  schemaValueEqual,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseMigration,
@@ -530,6 +538,32 @@ export const lowerMigrationOf = (
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
       ...[...altered.values()].flatMap(alterationDiagnostics),
+      // ADR 0028: external enums never produce procedures, so the models are checked.
+      ...enumObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEnum",
+        message: `${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet; remove the enum`,
+        table: item.identity,
+      })),
+      // ADR 0029: comments are refused by name, in the models and in `SetComment` procedures.
+      ...commentObjects(
+        [before, after],
+        procedures.flatMap((procedure) =>
+          procedure._tag === "SetComment" ? [procedure.target] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedComment",
+        message: `${item.label}: comments are not supported in ${rules.model.subsetName} yet; remove the comment`,
+        table: item.identity,
+      })),
+      // ADR 0026: external extensions never produce procedures, so the models are checked.
+      ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedExtension",
+        message: `Extension ${item.name} cannot be written: the ${rules.model.subsetName} subset has no extensions yet; remove the extension`,
+        table:
+          item.schema === undefined
+            ? { name: item.name }
+            : { name: item.name, schema: item.schema },
+      })),
       // ADR 0024: externals never produce procedures, so the models are checked.
       ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedExternal",

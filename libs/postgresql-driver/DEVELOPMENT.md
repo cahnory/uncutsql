@@ -7,8 +7,9 @@ Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr/0004-postgr
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 
-The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "postgresql"`),
-`applyMigrations`, `rollbackMigration` and `PostgresExecutionError`.
+The entry point exports `executor` (`adopt`, `apply`, `checkpoint`, `compact`, `extract`,
+`rollback`, `dialect: "postgresql"`), `applyMigrations`, `rollbackMigration`, `extract` and
+`PostgresExecutionError`.
 
 ## Usage
 
@@ -32,17 +33,133 @@ uncutsql down postgresql://app@db.example.com/app
 The workflow, lock and messages are those of every other dialect. The first migration starts
 from an empty `public` schema; without history, a `public` schema holding objects is refused.
 
-## Unsupported operations
+## Adopt (ADR 0032 Decisions 3, 5 and 6)
 
-`adopt`, `compact` and `extract` are not implemented, so the CLI reports "Driver does not support
-adoption", "Driver does not support compaction" and "Driver does not support schema extraction."
-Existing nonempty databases cannot be brought under uncutsql yet.
+`executor.adopt(target, prefix, verifySchema, desired?, options?)` (`src/index.ts`):
+
+1. `checkPrefix` on the prefix, before connecting.
+2. One client on the target, under the migration lock for the whole run.
+3. **Precheck**, in a read-only transaction (`checkUntracked`): a relation of any kind named
+   `__uncutsql_migrations` or `__uncutsql_progress` in `public` fails with "Database already has
+   UncutSQL migration history (__uncutsql_migrations); run apply instead of adopt", or "…an
+   unfinished migration (__uncutsql_progress)…".
+4. **Replay** (below). With `desired`, the tip is verified against it as apply verifies its last
+   migration.
+5. One write transaction with apply's settings:
+   - the precheck again;
+   - `inspectRefusals` over the tip's scope: every refusal of `inspectDatabase`, no invalid index
+     exempted, without the extract-only attribute reads. They fail with "Cannot adopt: the managed
+     schemas hold objects UncutSQL cannot manage:", one `formatExtractOmissions` line each and
+     "Drop or move them out of the managed schemas, then run adopt again.";
+   - `checkExternals` on `options.externals`;
+   - the live fingerprint must equal the tip's, or "Database differs from migration N:" with the
+     object lines, and both `server_version_num` values when the servers differ. Then
+     `verifySchema(live, tip)`;
+   - `readHistory` creates the table, then one row per migration of the prefix. Rows before N hold
+     the replayed snapshot and the replay server's `server_version_num`; row N holds the live model,
+     fingerprint and the target's version. No progress table is created.
+
+Errors mask the target's password.
+
+**Tests:** `tests/adopt.native.test.ts` (ADR 0032 Decision 8 tests 4 to 7).
+
+### Breaking changes
+
+- Apply's refusal of a nonempty database without history now reads "Refusing to apply to a nonempty
+  database without migration history. Use adopt <database> <migration-number> to verify it and
+  initialize its history, or apply to an empty database."
+- `uncutsql adopt` no longer fails with "Driver does not support adoption", and the CLI's extract
+  success message for this driver is now its adopt text.
+- In a history that `adopt` wrote, rows before the adopted migration carry the replay server's
+  `server_version_num`. The table format is unchanged.
+
+## Extract (ADR 0031)
+
+`extract(target, options)` runs in one `BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY`
+transaction under the settings of migration transactions, without the migration lock, and rolls it
+back. `extractSchema` (`src/extract.ts`):
+
+1. **Scope.** `options.managedSchemas`, or `public`. The first listed schema the database lacks
+   fails with "Schema app is in managedSchemas but the database has no such schema; create it or
+   remove it from managedSchemas". `notes` names the other user namespaces, without extension-owned
+   ones.
+2. **Units.** `inspectForExtract` (below).
+3. **Definitions.** Under `SET LOCAL search_path = pg_catalog`, the deparsed defaults, generated
+   expressions, `CHECK` constraints, argument defaults, indexes, triggers and views, each with its
+   unit address. `search_path` is then `public` again. The refusals of the dialect's
+   `restoreDefinitions` join those of the inspection: a default, generated expression or `CHECK`
+   refuses its table; an index, view, function or trigger only itself.
+4. **Dependents.** `omitDependents` over all refusals, then `inspectExternalReferences` for the
+   remaining units.
+5. **Parts.** The definitions are restored into the model without any omitted unit, the externals
+   are merged in, and the dialect's `schemaParts` writes it.
+6. **Self-check.** The concatenated parts are parsed, mapped and canonicalized. They must equal
+   the inspected model without the omitted units (definitions as presence) and the externals, or
+   extract fails with "Extracted schema does not read back as the database: <entries>".
+
+Attributes the model lacks (storage parameters and the like) are omissions whose object is kept.
+
+**H3** holds: `pg_get_*def` reads the latest catalog, not the transaction snapshot. A concurrent
+DDL change can fail the self-check, or refuse an object whose text is gone. Because the self-check
+compares definitions as presence, a changed expression is written as the new one.
+
+## Collecting introspection (ADR 0031 Decisions 3 and 4)
+
+- `inspectForExtract(session, scope)` (`src/inspect.ts`) runs the queries and checks of
+  `inspectDatabase` in the same order. It records each `Refusal` instead of failing, drops its unit
+  and returns `{ model, refusals, units }`.
+- `omitDependents(session, inspection)` (`src/omissions.ts`) runs in the same transaction. It
+  returns the model without dependents, and every `ExtractOmission`.
+- Units: table, view, materialized view, sequence, function, enum, extension, index, trigger and
+  comment. A refused column, constraint or default drops its table. An invalid index or an
+  unrepresentable comment drops only itself. Units are addressed as `<catalog>:<oid>` (the `unit`
+  column of the queries); the index of a constraint belongs to its table.
+- Categories:
+  - `unsupported`: the refusals, with the message suffix as `detail`; and the attributes only
+    `inspectForExtract` reads, whose object is kept: `storage parameter <name>` (tables,
+    materialized views, indexes, `toast.` ones included), `column statistics target`,
+    `column storage`, `replica identity`, `tablespace <name>`, `clustered index` and
+    `not-null constraint name` (name `schema.table.column`, `detail` the constraint name). The
+    latter is reported when the name differs from `defaultNotNullName`: PostgreSQL's
+    `<table>_<column>_not_null`, shortening the longer of table and column (the column when equal)
+    to fit 63 bytes, clipped at a UTF-8 character. A numbered name (`t_id_not_null1`) differs.
+  - `unmanaged`: `row-level security` (detail `enabled`, `forced` or `enabled, forced`),
+    `policy` and `rule`. The table is kept.
+  - `dependent`: units that depend on a dropped unit through `pg_depend` `n` or `a` rows,
+    transitively. `detail` names one nearest omitted object. Function bodies record no dependency.
+- Order: category as above, then name in code-point order.
+- Roles, grants and ownership are not read.
+
+## External references (ADR 0031 Decision 8)
+
+`inspectExternalReferences(session, scope, omitted)` (`src/references.ts`) runs in the transaction
+of the inspection. `omitted` holds the unit addresses already dropped (`units` of
+`omitDependents`); those units reference nothing. It returns:
+
+- `externals`: the `DatabaseExternals` that the remaining units need, each list ordered by key.
+- `omitted`: an `unsupported` omission per external object that cannot be declared, and the
+  `dependent` units, transitively.
+- `units`: the addresses of those dependents. The caller removes them from the model.
+
+External means outside `scope`; for relations this includes `pg_catalog` and
+`information_schema`, whose pinned relations are read from the view's node tree.
+
+- Table: foreign key targets and the relations views read, with the columns they use. Keys are
+  those of each foreign key's index. Other relation kinds: `external view`, `external sequence`.
+- Function: ordinary, with `IN` arguments without defaults and listed, enum or catalog extension
+  types; the result may also be `trigger` or `void`. Otherwise `external function` with a detail.
+- Type: enums are declared; any other is `external type`.
+- Extension: declared without version when a unit, or a declaration, uses a member and it is
+  installed outside `scope`, except `plpgsql`. Outside the catalog: `external extension`.
+- External table column of any other unlisted type: `external column type <type>`.
+- Not declared: what only function bodies use. A column default reading an unmanaged sequence is
+  refused earlier, by the inspection.
 
 ## Execution
 
-Each call opens one `pg.Client` (no pool). Each migration runs in its own transaction:
-`BEGIN ISOLATION LEVEL READ COMMITTED`, the session settings below, then
-`pg_advisory_xact_lock(8461810105991786860)` (the bytes of `uncutsql`). Under the lock the driver
+Each call opens one `pg.Client` (no pool). `apply` and `down` first take the migration lock (see
+Locking). Each migration then runs in its own transaction:
+`BEGIN ISOLATION LEVEL READ COMMITTED` and the session settings below. The driver
 creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint and inspects the
 database. Without history, `public` must be empty. Before executing, it checks
 the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
@@ -50,8 +167,257 @@ fingerprint exactly. Body statements run one at a time, and an error names the s
 and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
 and inspects again. After the last file it verifies the desired model, then records the history
 row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
-fails, and the error lists them. `checkpoint` is read-only, takes no lock and never creates the
+fails, and the error lists them. A migration with steps after `COMMIT` is executed as in Steps and
+progress. `checkpoint` is read-only, takes no lock and never creates the
 history table.
+
+## Replay (ADR 0032 Decisions 1 and 2)
+
+`src/replay.ts` replays a migration prefix for `adopt` and `compact` (see Compact).
+
+**Replay database.** `withReplayDatabase(target, options, use)` runs `use` on:
+
+- `options.replayDatabase`, when set: a PostgreSQL 18 database with no user namespace other than
+  `public` and no relation, extension or enum in `public` (`isNonempty`, the test of apply's first
+  migration). Otherwise it fails with "The replay database must be empty: it holds <first
+  objects>". Functions and sequences alone are not counted.
+- else a temporary database on the server of `target` (its URL and open session, outside any
+  transaction): `__uncutsql_replay_` and the first 16 hex digits of the SHA-256 of the target's
+  database name, created from `template0` with the target's encoding and locales. A leftover of
+  that name is dropped first, so the caller must hold the migration lock. It is dropped with
+  `WITH (FORCE)` after success, failure or interruption; a failed drop names it. It needs
+  `CREATEDB`.
+- without either, it fails with the `compact` message that asks for `--replay-database`.
+
+Messages mask the password of the URL in use.
+
+**Replay.** `replay(session, prefix, externals, use?, run?)` checks the prefix before any query
+(`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
+`READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
+root baseline may be the first entry.
+
+- **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
+  declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
+  `information_schema`); extensions (`CREATE EXTENSION name SCHEMA s` without a version, each after
+  the declared ones it requires, `plpgsql` skipped); enums; tables (declared columns, types,
+  `NOT NULL`, `PRIMARY KEY` and `UNIQUE`); functions (declared signature and volatility, body
+  `SELECT NULL::<result>`, with `WHERE false` for `SETOF`; a `trigger` result gets a PL/pgSQL body,
+  since SQL functions cannot return it). Their schemas exist before migration 1, so they never
+  enter the scope. A refused one fails with "Replay cannot create the stand-in for external <kind>
+  <name>: <server error>".
+- **Stand-in limits.** The replay server must provide the declared extensions, and an extension
+  they require must be declared too. A stand-in cannot use an object that a migration creates. A
+  function declared without a volatility is `VOLATILE`.
+- **Steps** run in the same transaction after their migration's body, as `transactionalStep`
+  (`src/script.ts`) writes them: without `CONCURRENTLY`. No progress row is written.
+- **Scope** is apply's (`executeUp`): `public`, then the namespaces each migration creates.
+- **Snapshots.** After each migration, `replay` reads the canonical model and the catalog
+  fingerprint, the content of apply's history row, and returns them with the `MigrationSource`.
+  `use` receives them before the rollback.
+- A failure reads "Replay of migration 3 failed at statement 5 of 8 (<excerpt>): <server error>.
+  Nothing was written to the target database." For SQLSTATE 42P01, 42883, 42704 and 3F000, "If it
+  is an external object, declare it in the schema files." follows the server error.
+  `run.nothingWritten` replaces the last sentence; `compact`, which has no target, passes "Nothing
+  was written."
+
+`src/execution.ts` holds what apply and replay share.
+
+**Limit (H1).** That two PostgreSQL 18 minor versions give the same fingerprint for the same DDL
+is not verified: only 18.7 is tested. A supplied replay database of another minor version may
+therefore report differences that are not schema changes.
+
+## Compact (ADR 0033)
+
+`executor.compact(migrations, options?)` (`src/index.ts`) needs `options.replayDatabase`; there is
+no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
+compares baselines on the replay session.
+
+1. **First replay** of the prefix, with stand-ins for `options.externals`. After the last
+   migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
+   first because rendering changes `search_path`, on which row text depends.
+2. **Restore check**, on the same database after the rollback: a second replay of the root baseline
+   `[{ id: N, baselineCheckpoint: <migration N's sha256>, sha256, sql }]` through the same path,
+   also rolled back.
+3. `restoreDifferences` compares both tips. Any line fails with "Restored baseline differs from the
+   replayed prefix:" and the lines indented by two spaces; otherwise the text is returned.
+
+**Comparison.** Fingerprint differences are `describeDifferences` lines. Without any, core's model
+diff is listed as `<change> <identity>`, and a difference neither names still gives `changed
+catalog entry <entry>` or `changed canonical model`. Data lines follow, "actual instead of
+expected": `changed rows of table public.log: 2 rows instead of 1`, `…: contents`, `changed
+position of sequence public.counter: 100 instead of 1` (`(called)` marks a side with `is_called`
+when only that side has it), `changed population of materialized view public.mv: not populated
+instead of populated`. An object on one side only is a schema line, not a data line.
+
+**Reading.** `renderBaseline(session, scope, scripts)` takes the prefix as `checkPrefix` returns
+it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `extractSchema` over
+`scope`, with its read-back check, and drops the notes.
+
+**Refusals.** It fails before writing any text with "Cannot compact migrations 1 to N: the
+replayed schema holds objects a baseline cannot write:" and one `formatExtractOmissions` line per
+omission and per advanced sequence: "unsupported sequence position <schema>.<name> (nextval was
+called by the migrations)" (`is_called`). There is no opt-in.
+
+**Writing.** The extracted parts are parsed, mapped with `toDatabaseSchema` (`partsModel`) and
+written as the first migration of that model (`firstMigration`). No row, external object or
+`CONCURRENTLY` is written.
+
+- **Extension pin rule.** Extract reads installed versions, so the version of each extension the
+  prefix did not pin is removed before planning. `pinnedExtensions` (`src/script.ts`) reads the
+  script bodies in order: the last `CREATE EXTENSION` of a name has `VERSION`, or an `ALTER
+  EXTENSION … UPDATE TO` follows it. `DROP EXTENSION` clears the pin.
+- **Position statements.** A managed sequence (standalone, serial-owned or identity) with
+  `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
+  or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
+  statements before `COMMIT`.
+- **Text.** `-- uncutsql-down unavailable: Compacted baseline.`, the script with the lowering's
+  warning comments, a final newline. No chain header. A tip without objects gives an empty
+  transaction.
+
+**Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
+the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
+`is_called`; per materialized view, `relispopulated`. An identity sequence is named
+`schema.table.column`, since its own name follows the table's history. History tables are left
+out. Row text depends on session settings, so compare reads made under the same ones.
+
+**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2) and
+`tests/compact.test.ts` (the comparison).
+
+### Breaking changes
+
+- PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
+  compaction". It requires `--replay-database` and writes a baseline.
+
+## Object differences (ADR 0032 Decision 4)
+
+`describeDifferences(expected, actual)` (`src/differences.ts`) gives one line per object that
+differs between two catalog fingerprints. Apply and `down` print them, indented by two spaces,
+when the live fingerprint differs from the history tip.
+
+- Lines: `missing <kind> <name>` (expected only), `unexpected <kind> <name>` (live only) and
+  `changed <kind> <name>: <attribute> <live> instead of <expected>`, attributes joined by `; `.
+  `null` and the empty string print as `none`. When either value spans lines or exceeds 60 code
+  points, only the attribute is named.
+- The shape table in the module gives each entry's key columns, attributes and printed kind.
+  `relkind` and `contype` are part of an object's identity, so a view replaced by a materialized
+  view is one `missing` and one `unexpected` line. A new fingerprint entry or column needs its
+  shape: a column in neither the key nor the attributes is not described.
+- A missing or unexpected relation stands for its columns, constraints, indexes, triggers,
+  comments, identity sequences and its own `indexes`, `sequences` or `views` row.
+- Order: the entry order of the shape table, then names in code-point order. No cap.
+- A history row that lacks an entry reads it as empty. If that leaves no line (an absent
+  `functions` or `sequences` entry and no such object), apply prints
+  `unrecorded catalog entry <entry>`.
+- The resumption message (`differsMessage`, `src/progress.ts`) still lists entry names.
+
+### Breaking changes
+
+- The fingerprint drift message of `apply` and `down` lists objects on indented lines instead of
+  entry names after `Database catalog differs from the last applied migration:` (or
+  `from migration N:`). The server version sentence starts its own line.
+
+## Locking (ADR 0030 Decision 4)
+
+The migration lock is the session-level advisory lock `8461810105991786860` (the bytes of
+`uncutsql`), handled by `withMigrationLock` (`src/connection.ts`):
+
+- after connecting and before any transaction, `SELECT pg_try_advisory_lock(…)` runs as a single
+  statement every 100 ms, so that a waiting run holds no snapshot, which would block or deadlock a
+  concurrent index build;
+- the deadline is the session's `lock_timeout`, or 5 s when it is `0`; then the run fails with
+  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when
+  it has finished";
+- it is held across all transactions of the run and released with `pg_advisory_unlock`; if that
+  fails, the end of the session releases it.
+
+### Breaking changes
+
+- `pg_advisory_xact_lock` is no longer taken. Older drivers still take it on the same key, which
+  conflicts with the session lock, so mixed versions stay serialized.
+- A second run waits for the whole first run, not for one transaction, within one deadline, and
+  fails with the message above instead of a server lock timeout.
+
+## Invalid indexes (ADR 0030 Decision 6)
+
+`inspectDatabase` reads `indisvalid`, `indisready` and `indislive` of the managed indexes and refuses
+the first index with any of them false, before other refusals: "index public.orders_created_idx is
+invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or
+rebuild it with REINDEX INDEX CONCURRENTLY". Its third argument,
+`{ exemptInvalidIndexes: [{ schema, name }] }`, skips the refusal for the targets of an unfinished
+step. Partitioned indexes are left to the partition refusal. The model and the fingerprint do not
+change, and the external check keeps its own `indisvalid` test (`src/externals.ts`).
+
+### Breaking changes
+
+- Invalid indexes in managed schemas, including one still being built concurrently by another
+  session, are refused; they read as valid ones.
+
+## Steps and progress (ADR 0030 Decision 5)
+
+A migration whose script has steps after `COMMIT` runs in three parts, under the migration lock:
+
+1. **Transaction.** As above, except that instead of the history row it inserts a progress row
+   with `steps_done = 0` and the inspected state (canonical model and fingerprint), then commits.
+   A failure before `COMMIT` leaves nothing, the progress row included.
+2. **Steps.** Before the first one, `setUpSteps` sets the session settings. Each step after
+   `steps_done` runs as one simple query outside any transaction, followed by an autocommitted
+   `UPDATE … SET steps_done = k`. Nothing is inspected between steps.
+3. **Completion transaction.** It inspects, requires the live state to differ from the recorded one
+   only in the indexes (and their comments) that the steps name, verifies the desired model after
+   the last file (for `down`, the previous migration's state and fingerprint), inserts the history
+   row (or deletes it for `down`), deletes the progress row and commits. A failure leaves the
+   progress row with `last_error`.
+
+**Progress table.** `public."__uncutsql_progress"` (`src/history.ts`): `id`, `sha256`, `direction`
+(`up` or `down`), `steps_total` (statements after `COMMIT`), `steps_done`, `database_json`,
+`catalog_json`, `last_error` (the only nullable column) and `updated_at`. It is created in the
+transaction of the first migration with steps and kept, empty, afterwards. It is validated from
+`pg_attribute` like the history table, holds at most one row ("The migration-progress table holds
+more than one row", "Unrecognized migration-progress row"), and is excluded from introspection, the
+fingerprint (`notHistory` and `driverTables` in `src/inspect.ts`) and scripts (the `__uncutsql_`
+prefix). The history table, its rows and `format_version` are unchanged. Migrations without steps
+never create it.
+
+**Partial failure.** A failed step keeps `steps_done` and records `last_error`. A failed `CREATE`
+whose index is now invalid gets `DROP INDEX CONCURRENTLY` at once, best effort. The error sets
+`statementNumber` and `statementCount` (numbered over the whole script, `BEGIN` being 1) and reads:
+"Migration 2 stopped at statement 4 of 4 (`…`): canceling statement due to lock timeout. Its
+transaction (statements 1–2) and statement 3 are committed. The invalid index public.b_x remains;
+the next apply drops it. Run apply again to resume at statement 4." followed by "Migration 1 was
+committed before this failure." when earlier files of the run committed. After a dropped invalid
+index it says "The invalid index public.b_x was dropped."; for `down`, "The rollback of migration
+N" and "Run down again". `checkpoint` keeps returning the last completed migration.
+
+**Resumption.** In the first transaction of every run, after the history check, `readProgress` reads
+the row. It must be in the run's direction and for the next file, with the same checksum. Otherwise
+the run fails with "Migration 2 is partly applied (statements 1–2 of 3); run apply to complete it
+before rolling back", "The rollback of migration 2 stopped at statement 3 of 3; run down again to
+complete it", "…, but the applied history ends at migration N; restore the database from a backup",
+"…; supply its file to apply to complete it" or "… from a different file; restore the file with
+checksum …". Without the file (`down` only receives the last applied one), the span reads "its
+transaction and 0 of 1 statements after COMMIT". The pure rule `resumption` (`src/progress.ts`)
+then compares the recorded and live states without the indexes and comments of steps 1 to `c + 1`
+(`c = steps_done`); a difference fails with ADR 0010's message, entries named `table s.n`,
+`view s.n`, a model member or `catalog <entry>`. Inspection exempts only the target of step
+`c + 1` from the invalid-index refusal (`exemptIndexes`). Step `c + 1` then:
+
+- `CREATE`: an invalid index of its name is dropped with `DROP INDEX CONCURRENTLY` after the
+  transaction, then the step runs; a valid index of its name on its table is taken as its effect
+  (a lost progress update), recorded, and the run continues at `c + 2`;
+- `DROP`: an absent index is its effect; otherwise the step runs again;
+- `COMMENT ON INDEX`: the same live comment is its effect. Only a standard string literal is
+  decoded; another form always runs again.
+
+There is no abandonment: a partly applied up is completed by `apply`, a partly applied down by
+`down`.
+
+### Breaking changes
+
+- An older driver refuses a database that has the progress table: its introspection reads
+  `__uncutsql_progress` as a user table in `public`.
+- Changed message: `This executor reserves names starting with __uncutsql_, including
+  __uncutsql_migrations and __uncutsql_progress`. "Cannot execute migration N: statements after
+  COMMIT are not supported yet" is gone.
 
 ## Managed scope (ADR 0024 Decision 4)
 
@@ -74,8 +440,8 @@ transaction.
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
-an extension's composite type. A managed column of an extension type (`column type citext
-public.t.a`) and an index with an extension operator class (`index public.i`) are still refused.
+an extension's composite type. Managed objects can use them (see Extensions). An extension-owned
+enum is refused instead (see Enums).
 
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
@@ -95,6 +461,71 @@ their time, and the fingerprint entries are the same.
   (`function public.armor owned by extension pgcrypto`).
 - The unmodeled objects listed above are now refused; they were silently accepted.
 
+## Extensions (ADR 0026 Decision 6)
+
+Introspection (`src/inspect.ts`) checks live objects against the catalog of `@uncutsql/postgresql`.
+
+- `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
+  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql` is in
+  `pg_catalog`, so it is never read.
+- A column, function argument or result of a type that a catalog extension owns, in any
+  namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the
+  element type for an array), so they do not depend on `search_path`, and modifiers from
+  `format_type`. Other extension types are refused by name (`column type ltree public.t.a`).
+- An index method is built in, or one a catalog extension provides and owns. An operator class is
+  built in, or a catalog class of its method that its extension owns in the extension's namespace.
+  It is stored only when `pg_get_indexdef` writes it (not the default), with `opclassSchema` for a
+  namespace other than `public`. Class parameters are refused.
+- `fromDatabaseSchema` writes an introspected model back only without defaults, checks, indexes
+  and other expressions, which the live model holds as presence only (until PGA-11). The external
+  declarations are not in a live model and must be added.
+- The catalog fingerprint has an `extensions` entry: name, schema and version of the extensions
+  in managed namespaces. Members are not fingerprinted, so `ALTER EXTENSION … ADD` or `DROP` of a
+  member outside UncutSQL is not expected to be detected (untested).
+- Tip verification compares versions, so `ALTER EXTENSION … UPDATE` outside UncutSQL is drift.
+  The comparison with `desired` ignores the live version of an extension that `desired` does not
+  pin (`withoutUnpinnedVersions` in `src/index.ts`).
+- Without history, a managed namespace that holds an extension makes the database nonempty.
+
+### Breaking changes
+
+- Extension-typed columns and extension operator classes are introspected instead of refused, as
+  are extension-typed function arguments and results and extension index methods.
+- `inspectDatabase` returns the extensions of managed namespaces. A database with one installed
+  there now differs from snapshots that do not declare it: `apply` fails with a schema difference.
+- A first migration on a `public` holding an extension is refused as a nonempty database (it was
+  accepted).
+- History rows written before the fingerprint had `extensions` decode it as empty, and their
+  snapshots have none. An extension installed by hand in a managed namespace of such a database is
+  drift (`apply` reports the schema difference first; the fingerprint differs in `extensions`).
+  Drop it, or move it to an unmanaged schema and declare it external.
+
+## Extension availability (ADR 0026 Decision 7)
+
+`checkExtensions` (`src/extensions.ts`) checks `desired.extensions` in every up transaction of
+`runMigrations`: after history verification and before `checkExternals` and the script, including
+the final transaction with nothing pending. `down` does not run it.
+
+- Installed (`pg_extension`): the schema is the declared one, and another version than a pinned
+  one has a path in `pg_extension_update_paths`.
+- Not installed: `pg_available_extension_versions` has the name and any pinned version. The
+  `trusted` flag of that version (of the default version without a pin) decides the privilege: a
+  superuser if untrusted, `CREATE` on the database if trusted. The control file's `superuser`
+  flag is not read, so an untrusted extension with `superuser = false` is refused to other roles.
+- Not checked: required extensions, and extensions that only intermediate migrations create.
+  PostgreSQL fails at the statement.
+
+All problems are reported in one `PostgresExecutionError`, in extension name order:
+`Extensions are not available on the server: <problem>; <problem>`.
+
+### Breaking changes
+
+- `apply` fails before any script when a managed extension of the lock cannot be created or
+  updated as declared, also with nothing pending.
+- Changed message: a pinned version that the installed one cannot be updated to is reported as
+  `<name> cannot be updated from <installed> to <pinned> (no update path)` instead of a desired
+  schema difference.
+
 ## External objects (ADR 0024 Decision 5)
 
 `checkExternals` (`src/externals.ts`) compares `desired.externals` with the catalog, without
@@ -108,15 +539,20 @@ script, including the final transaction with nothing pending. `down` does not ru
   constraint, not partial and without expressions.
 - Function: found by `to_regprocedure` on its identity argument types, with `prokind 'f'`, the
   same `pg_get_function_result` and `proretset`, and the same volatility when one is declared.
+- Extension (ADR 0026 Decision 7): installed, in the declared schema, and at the pinned version
+  if one is declared.
+- A type of a catalog extension, in a column or a function signature, is compared with its schema
+  when that is not `public`.
 - Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
 
-All mismatches are reported in one `PostgresExecutionError`, tables before functions, each in key
-order: `External objects do not match their declarations: <mismatch>; <mismatch>`.
+All mismatches are reported in one `PostgresExecutionError`, tables, then functions, then
+extensions, each in key or name order:
+`External objects do not match their declarations: <mismatch>; <mismatch>`.
 
 ### Breaking changes
 
 - `apply` fails when an external of the lock is missing or incompatible, also with nothing
-  pending.
+  pending. This includes external extensions.
 
 ## Sequences (ADR 0022 Decision 6)
 
@@ -138,7 +574,7 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   in the text without a dependency is refused too.
 - The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
   change: history rows written before it lack the entry, so the first migration after upgrading
-  reports `Database catalog differs from the last applied migration: sequences`.
+  reports catalog drift (see Object differences).
 
 ## Functions (ADR 0023 Decision 7)
 
@@ -161,7 +597,82 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
 - The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
   defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
   history rows written before it lack the entry, so the first migration after upgrading reports
-  `Database catalog differs from the last applied migration: functions`.
+  catalog drift (see Object differences).
+
+## Triggers (ADR 0027 Decision 5)
+
+Introspection (`src/inspect.ts`) reads the non-internal `pg_trigger` rows on relations of managed
+namespaces, without extension relations and the history table, into `DatabaseTrigger`s with
+`scope: "target"` in the shape of `canonicalDatabaseSchema`. `when` is presence only. The function
+is named by its `pg_proc` namespace, whether or not that is managed.
+
+- Refused, each as `Unsupported live schema object …`: `disabled trigger s.t.x`,
+  `replica trigger s.t.x`, `always-enabled trigger s.t.x` (`tgenabled` `D`, `R`, `A`),
+  `constraint trigger with FROM s.t.x`, `trigger on partition s.t.x` and
+  `trigger s.t.x calls function s.f owned by extension e`. Partitions are refused as relations
+  first, so the partition message has no native test.
+- Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
+  fingerprint entry lists them.
+- The catalog fingerprint has a `triggers` entry: schema, table, name, `pg_get_triggerdef(oid)`
+  (read under `search_path = pg_catalog`; no OIDs) and `tgenabled`. It covers the `WHEN` text,
+  which the canonical model does not.
+- A history row without the entry decodes it as empty.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `triggers` entry. History rows written before it report no
+  drift: introspection refused every managed trigger then. An older driver still refuses triggers.
+- Triggers are introspected instead of refused as `trigger s.t.x`; the refusals above replace that
+  message.
+
+## Enums (ADR 0028 Decision 5)
+
+- Introspection reads the enum types of managed namespaces, labels from `pg_enum` in
+  `enumsortorder` order, empty enums included. One owned by an extension is refused as
+  `Unsupported live schema object type s.t is owned by extension e`.
+- A column, function argument or result of any enum, in any namespace, is
+  `{ kind: "enum", schema, name, dimensions? }`, read from `atttypid` (`typelem` for an array) and
+  `pg_type`, never from `format_type` (`enumTypeOf` in `src/inspect.ts`).
+- The catalog fingerprint has an `enums` entry, one row per managed enum that no extension owns:
+  `schema`, `name` and `labels`, the JSON text of the labels in sort order. It has no OIDs or
+  `enumsortorder` values. A history row without the entry decodes it as empty.
+- Without history, a managed namespace that holds an enum makes the database nonempty.
+- The apply-time check of external enums requires an enum of the declared schema and name with
+  exactly the declared labels. Mismatches write enum column and signature types as
+  `enum schema.name`.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `enums` entry. History rows written before it report no drift:
+  introspection refused every managed enum then. An older driver still refuses enums.
+- Enums, and columns and function signatures that use them, are introspected instead of refused
+  (`type s.t`, `column type …`, `function s.f with argument type …`).
+- A first migration on a `public` holding only an enum is refused as a nonempty database.
+
+## Comments (ADR 0029 Decision 4)
+
+- Introspection reads the `pg_description` text of every object it models into `comment`, and
+  view and materialized view column comments into `columnComments`. `pg_shdescription`,
+  extension-owned objects and unmanaged namespaces are not read.
+- `public`'s `standard public schema`, and an extension comment equal to
+  `pg_available_extension_versions.comment` of the installed version, read as no comment
+  (`namespaceComment` and `extensionComment` in `src/inspect.ts`).
+- Comments the model cannot hold are refused as `comment on <kind> <name> cannot be represented:
+  …`: on `NOT NULL` constraints, constraint triggers' `pg_constraint` rows, indexes of primary key
+  and unique constraints and identity sequences.
+- The catalog fingerprint has a `comments` entry, one row per managed comment: `kind` (`schema`,
+  `extension`, `table`, `view`, `materialized view`, `sequence`, `index`, `column`, `constraint`,
+  `trigger`, `function` or `type`), `schema`, `name`, `sub` (column, constraint, trigger or
+  function identity arguments, otherwise null) and `comment`. Default comments have no row, and
+  there are no OIDs. A history row without the entry decodes it as empty.
+- Comments do not make a database without history nonempty. A non-default comment on `public`
+  there is a schema difference.
+
+### Breaking changes
+
+- The catalog fingerprint has a new `comments` entry. A comment set by hand on a database with
+  older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
+- `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
 
 ## Targets
 
@@ -186,6 +697,10 @@ Each migration transaction sets `search_path = public`, `standard_conforming_str
 `lock_timeout = '5s'` with `SET LOCAL`. A `lock_timeout` set through the URI's `options` is kept. Servers other than
 PostgreSQL 18 are refused.
 
+For statements after `COMMIT`, where `SET LOCAL` has no effect, `setUpSteps` sets `search_path`,
+`standard_conforming_strings` and `client_encoding` with session-level `SET` and leaves
+`lock_timeout` to the target, before the first step of a run.
+
 ## Supported engine
 
 PostgreSQL 18 only. Every connection reads `server_version_num` and refuses any value that is not
@@ -195,21 +710,42 @@ errors (`src/index.ts`), because a server upgrade can change catalog text withou
 
 ## Script protocol
 
-A migration is exactly `BEGIN;`, a body and `COMMIT;`. The envelope is recognized and never
-executed: the driver owns the transaction. Body statements must start with an allowed form
+A migration is exactly `BEGIN;`, a body and `COMMIT;`, optionally followed by steps. The envelope,
+which ends at the first statement that is exactly `COMMIT`, is recognized and never executed: the
+driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
+statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
-`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`, `LOCK TABLE`
-and the drop-guard forms), never `CONCURRENTLY`, and must not name
-`__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets trusted,
-generated migrations; it is not a sandbox.
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
+`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE` and the
+drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
+must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
+trusted, generated migrations; it is not a sandbox.
+
+Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
+`IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
+`RESTRICT`) and `COMMENT ON INDEX`, under the same reserved names (`__uncutsql_progress` included).
+Anything else after `COMMIT` is refused as "statement N is not allowed after COMMIT: …". Each step
+carries the index it names (`target`: unqualified names are in `public`, a `CREATE`'s index in its
+table's schema), and `commit` is the number of the `COMMIT` statement. Execution is in Steps and
+progress.
 
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
-(`tests/native.test.ts`: introspection, fingerprint, execution and conformance) runs in
-about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup included.
-`tests/external-scope.native.test.ts`, the PGA-02 acceptance, starts its own cluster.
-`UNCUTSQL_POSTGRES=off` skips both with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external
-server; any other value, a malformed URL or an embedded server that cannot start fails the run.
+(`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05
+acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
+included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
+`tests/extract.native.test.ts`, `tests/references.native.test.ts` (ADR 0031) and
+`tests/replay.native.test.ts` and `tests/adopt.native.test.ts` (ADR 0032) and
+`tests/compact.native.test.ts` (ADR 0033) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
+them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external server; any other value, a malformed URL or an embedded server that cannot start fails the
+run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
+available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it
+(ADR 0026 Decision 9).
+
+### Breaking changes
+
+- PGA-07-6 (ADR 0027 Decision 4): the script protocol also accepts `CREATE TRIGGER`,
+  `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
 
 ### Conformance
 

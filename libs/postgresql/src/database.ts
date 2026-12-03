@@ -7,17 +7,21 @@ import {
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
+  triggerKey,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseEnum,
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
+  DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
   SchemaValue,
@@ -26,19 +30,40 @@ import type {
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import type { CommentOn } from "./codecs/comment.ts";
+import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import type { DeclareExternalFunction, DeclareExternalTable } from "./codecs/declare-external.ts";
+import type {
+  DeclareExternalExtension,
+  DeclareExternalFunction,
+  DeclareExternalTable,
+  DeclareExternalType,
+} from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { serialSequenceName } from "./migration/names.ts";
+import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import {
+  applyComments,
+  commentStatements,
+  commentTypeProblems,
+  functionComments,
+  isUndeclared,
+  resolveComment,
+  tableComments,
+  viewComments,
+  withoutDefaultComments,
+} from "./model/comments.ts";
+import type { CommentState } from "./model/comments.ts";
 import {
   collateKind,
   columnConstraintModel,
@@ -48,6 +73,31 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import { unknownEnumValues } from "./model/enum-literals.ts";
+import {
+  addEnumValue,
+  createEnumStatements,
+  enumCollisions,
+  enumModel,
+  enumScope,
+  enumTypeSyntax,
+  modelUserTypes,
+  orderEnums,
+  resolveUserTypes,
+  shadowedTypeName,
+} from "./model/enums.ts";
+import type { EnumProblem } from "./model/enums.ts";
+import {
+  extensionModel,
+  extensionPositions,
+  extensionProblems,
+  extensionStatements,
+  orderExtensions,
+  requirementProblems,
+} from "./model/extensions/declarations.ts";
+import { indexExtensionProblems } from "./model/extensions/indexes.ts";
+import { resolveExtensionTypes } from "./model/extensions/types.ts";
+import type { ExtensionScope } from "./model/extensions/types.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -78,6 +128,7 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
+import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -115,7 +166,10 @@ const tableModel = (
   identity: TableIdentity,
   report: (code: string, message: string, column?: string) => void,
   hooks: TableHooks,
-): { readonly serials: readonly SerialColumn[]; readonly table: DatabaseTable } => {
+): {
+  readonly serials: readonly SerialColumn[];
+  readonly table: DatabaseTable;
+} => {
   const serials: SerialColumn[] = [];
   const names = (owner: string, items: readonly string[], column?: string) => {
     for (const name of items) {
@@ -248,6 +302,43 @@ const tableModel = (
   };
 };
 
+/** The object a `COMMENT ON` is reported on. */
+const commentIdentity = ({ target }: CommentOn): TableIdentity => {
+  switch (target.kind) {
+    case "EXTENSION":
+    case "SCHEMA":
+      return { name: target.name };
+    case "COLUMN":
+    case "CONSTRAINT":
+    case "TRIGGER":
+      return relationIdentity(target.schema, target.table);
+    default:
+      return relationIdentity(target.schema, target.name);
+  }
+};
+
+/** The object a statement's diagnostics are reported on. */
+const statementIdentity = (statement: Statement): TableIdentity => {
+  switch (statement._tag) {
+    case "CommentOn":
+      return commentIdentity(statement);
+    case "AlterTable":
+    case "CreateTrigger":
+      return relationIdentity(statement.schema, statement.table);
+    case "CreateIndex":
+      return relationIdentity(
+        relationIdentity(statement.schema, statement.table).schema,
+        statement.name,
+      );
+    case "CreateExtension":
+    case "CreateSchema":
+    case "DeclareExternalExtension":
+      return { name: statement.name };
+    default:
+      return relationIdentity(statement.schema, statement.name);
+  }
+};
+
 /**
  * Maps a PostgreSQL schema document to the shared model (ADR 0003 Decision 5). Identities have no
  * catalog: `schema` is the namespace, and unqualified names resolve to `public`. `namespaces`
@@ -264,7 +355,13 @@ export const toDatabaseSchema = (
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
-      diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
+      diagnostics.push({
+        code,
+        message,
+        side,
+        table,
+        ...(column === undefined ? {} : { column }),
+      });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
       predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
@@ -317,11 +414,22 @@ export const toDatabaseSchema = (
     // Functions do not share the relation namespace: a table and a function can have one name.
     const functions = new Map<string, DatabaseFunction>();
     // Duplicates are kept, for `validateDatabase` to report them.
+    const extensions: DatabaseExtension[] = [];
+    const externalExtensions: DatabaseExtension[] = [];
     const externalTables: DatabaseTable[] = [];
     const externalFunctions: DatabaseFunction[] = [];
+    // Extension types and functions resolve against the extensions declared before their statement
+    // (ADR 0026 Decision 3).
+    const declaredExtensions = extensionPositions(statements);
+    const extensionScope: ExtensionScope = {
+      declared: (name) => declaredExtensions.has(name),
+      earlier: (name) =>
+        [...extensions, ...externalExtensions].find((extension) => extension.name === name),
+    };
     const callScope: CallScope = {
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
+      extensions: extensionScope,
     };
     const calls = <T>(
       identity: TableIdentity,
@@ -607,6 +715,41 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
+      name,
+      schema: schema!,
+    });
+    /** The model of an extension declaration, with its diagnostics at the extension's name. */
+    const declaredExtension = (statement: CreateExtension | DeclareExternalExtension) => {
+      const extension = extensionModel(statement);
+      for (const problem of extensionProblems(extension)) {
+        report(extensionIdentity(extension), problem.code, problem.message);
+      }
+      return extension;
+    };
+    const createExtension = (statement: CreateExtension) => {
+      const extension = declaredExtension(statement);
+      if (!namespaces.has(extension.schema!)) {
+        report(
+          extensionIdentity(extension),
+          "UndeclaredNamespace",
+          `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
+        );
+      }
+      const existing = extensions.find((item) => item.name === extension.name);
+      if (existing === undefined || !statement.ifNotExists) {
+        // `validateDatabase` reports the duplicates that are kept.
+        extensions.push(extension);
+      } else if (
+        !schemaValueEqual(existing as unknown as SchemaValue, extension as unknown as SchemaValue)
+      ) {
+        report(
+          extensionIdentity(extension),
+          "IgnoredIfNotExists",
+          `CREATE EXTENSION IF NOT EXISTS ${extension.name} differs from the earlier declaration and would be skipped`,
+        );
+      }
+    };
     const declareExternalTable = (statement: DeclareExternalTable) => {
       const { problems, table } = externalTableModel(statement);
       for (const problem of problems) {
@@ -735,21 +878,20 @@ export const toDatabaseSchema = (
               ),
             }),
       };
-      for (const violation of methodViolations(statement)) {
+      const columns = relations.get(owner)!.columns ?? [];
+      const columnTypes = (name: string) =>
+        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      for (const violation of methodViolations(statement, columnTypes)) {
         report(
           identity,
           "UnsupportedIndexMethodOption",
           `Index ${identity.schema}.${identity.name}: ${violation}`,
         );
       }
-      const columns = relations.get(owner)!.columns ?? [];
-      const index = indexModel(
-        resolved,
-        (name) =>
-          columns.find((column) => column.name === name)?.dataType as unknown as
-            | DataType
-            | undefined,
-      );
+      for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
+        report(identity, problem.code, problem.message, problem.column);
+      }
+      const index = indexModel(resolved, columnTypes);
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {
@@ -947,10 +1089,245 @@ export const toDatabaseSchema = (
         );
         return;
       }
-      relations.set(key, { ...table, constraints: [...(table.constraints ?? []), model] });
+      relations.set(key, {
+        ...table,
+        constraints: [...(table.constraints ?? []), model],
+      });
     };
-    for (const statement of statements) {
+    // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
+    const triggers = new Map<string, DatabaseTrigger>();
+    // External tables resolve in any order (ADR 0024 Decision 3).
+    const declaredExternalTables = new Set(
+      statements.flatMap((statement) =>
+        statement._tag === "DeclareExternalTable"
+          ? [tableKey(relationIdentity(statement.schema, statement.name))]
+          : [],
+      ),
+    );
+    const createTrigger = (statement: CreateTrigger) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const name = `${target.schema}.${target.name}`;
+      const label = `Trigger ${statement.name} on ${name}`;
+      const table = relations.get(key);
+      const view = views.get(key);
+      if (view !== undefined && isMaterialized(view)) {
+        report(
+          target,
+          "InvalidTrigger",
+          `${label}: ${name} is a materialized view, which cannot have triggers`,
+        );
+        return;
+      }
+      if (table === undefined && view === undefined) {
+        const other = indexes.has(key) ? "an index" : sequences.has(key) ? "a sequence" : undefined;
+        const later = statements.some(
+          (item) =>
+            (item._tag === "CreateTable" || item._tag === "CreateView") &&
+            tableKey(relationIdentity(item.schema, item.name)) === key,
+        );
+        if (declaredExternalTables.has(key)) {
+          report(
+            target,
+            "ExternalTriggerTarget",
+            `Trigger ${statement.name} on ${name} cannot be created: ${name} is external, and a trigger on it would alter an object outside the managed scope`,
+          );
+        } else if (other !== undefined) {
+          report(
+            target,
+            "InvalidTrigger",
+            `${label}: ${name} is ${other}, which cannot have triggers`,
+          );
+        } else {
+          report(
+            target,
+            "UndeclaredTable",
+            `${label}: no earlier CREATE TABLE or CREATE VIEW declares ${name}${later ? `; ${name} is declared later` : ""}`,
+          );
+        }
+        return;
+      }
+      scan(target, `the WHEN condition of ${label}`, statement.when);
+      const { problems, trigger } = triggerModel(
+        statement,
+        table === undefined ? { kind: "view", view: view! } : { kind: "table", table },
+        callScope,
+      );
+      for (const problem of problems) {
+        report(target, problem.code, problem.message, problem.column);
+      }
+      const identity = JSON.stringify([key, statement.name]);
+      const existing = triggers.get(identity);
+      if (existing === undefined) {
+        triggers.set(identity, trigger);
+      } else if (
+        !statement.orReplace ||
+        !schemaValueEqual(existing as unknown as SchemaValue, trigger as unknown as SchemaValue)
+      ) {
+        // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
+        report(
+          target,
+          "DuplicateTrigger",
+          `${label} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each trigger once`,
+        );
+      }
+    };
+    /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
+    const checkConstraintTriggers = () => {
+      for (const trigger of triggers.values()) {
+        const table = relations.get(tableKey(trigger.target));
+        if (
+          (trigger.definition as { readonly constraint?: unknown }).constraint !== undefined &&
+          table !== undefined &&
+          tableConstraintNames(table).some((item) => item.name === trigger.name)
+        ) {
+          report(
+            trigger.target,
+            "DuplicateConstraintName",
+            `Constraint trigger ${trigger.name} on ${trigger.target.schema}.${trigger.target.name} has the name of a constraint of the table`,
+          );
+        }
+      }
+    };
+    // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
+    const enums = new Map<string, DatabaseEnum>();
+    const externalEnums: DatabaseEnum[] = [];
+    const enumTypes = enumScope(statements, enums);
+    const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
+      report(identity, code, message, column);
+    const createEnumType = (statement: CreateEnumType) => {
+      const { enum: item, problems } = enumModel(statement);
+      problems.forEach(reportEnum);
+      const shadowed = shadowedTypeName(statement);
+      if (shadowed !== undefined) {
+        reportEnum(shadowed);
+      }
+      const label = `${item.identity.schema}.${item.name}`;
+      if (!namespaces.has(item.identity.schema!)) {
+        report(
+          item.identity,
+          "UndeclaredNamespace",
+          `Type ${label} is in schema ${item.identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const key = tableKey(item.identity);
+      if (enums.has(key)) {
+        report(
+          item.identity,
+          "DuplicateType",
+          `Type ${label} is declared twice; a schema file declares each type once`,
+        );
+        return;
+      }
+      enums.set(key, item);
+    };
+    const alterType = (statement: AlterTypeAddValue) => {
+      const { enum: item, problems } = addEnumValue(statement, enumTypes);
+      problems.forEach(reportEnum);
+      if (item !== undefined) {
+        enums.set(tableKey(item.identity), item);
+      }
+    };
+    const declareExternalType = (statement: DeclareExternalType) => {
+      const { enum: item, problems } = enumModel(statement);
+      problems.forEach(reportEnum);
+      externalEnums.push(item);
+    };
+    // Comments fold into their objects once every statement is read, so that they take no part in
+    // the comparisons of repeated declarations (ADR 0029 Decision 1).
+    const comments = new Map<string, string>();
+    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [];
+    const commentState = (): CommentState => ({
+      enums,
+      extensions,
+      externalEnums: enumTypes.external,
+      externalExtensions,
+      externalFunctions,
+      externalTables,
+      functions,
+      indexes,
+      namespaces,
+      schemas: enumTypes.namespaces,
+      sequences,
+      tables: relations,
+      triggers,
+      views,
+    });
+    const commentOn = (statement: CommentOn) => {
+      const identity = commentIdentity(statement);
+      const column = statement.target.kind === "COLUMN" ? statement.target.column : undefined;
+      const invalidTypes = commentTypeProblems(statement.target);
+      for (const problem of invalidTypes) {
+        report(identity, problem.code, problem.message);
+      }
+      if (invalidTypes.length) {
+        return;
+      }
+      const resolution = resolveComment(statement.target, commentState());
+      if ("code" in resolution) {
+        if (isUndeclared(resolution)) {
+          unresolved.push({ at: diagnostics.length, statement });
+        }
+        report(identity, resolution.code, resolution.message, column);
+      } else if (comments.has(resolution.slot)) {
+        report(
+          identity,
+          "DuplicateComment",
+          `COMMENT ON ${statement.target.kind} ${resolution.label}: the object already has a comment; a schema file declares each comment once`,
+          column,
+        );
+      } else {
+        comments.set(resolution.slot, statement.text);
+      }
+    };
+    /** Tells an object that is declared after its comment from one that is not declared. */
+    const explainUnresolvedComments = () => {
+      for (const { at, statement } of unresolved) {
+        const final = resolveComment(statement.target, commentState());
+        const reported = diagnostics[at]!;
+        if (!("code" in final)) {
+          diagnostics[at] = {
+            ...reported,
+            message: `${reported.message}; ${final.label} is declared later`,
+          };
+        } else if (!isUndeclared(final)) {
+          diagnostics[at] = { ...reported, code: final.code, message: final.message };
+        }
+      }
+    };
+    for (const written of statements) {
+      // Extension type names take the model form before the statement is read.
+      const extended = resolveExtensionTypes(written, extensionScope);
+      for (const problem of extended.problems) {
+        report(
+          statementIdentity(extended.statement),
+          "UndeclaredType",
+          problem.message,
+          problem.column,
+        );
+      }
+      const { problems, statement } = resolveUserTypes(
+        extended.statement,
+        statementIdentity(extended.statement),
+        enumTypes,
+      );
+      problems.forEach(reportEnum);
       switch (statement._tag) {
+        case "CommentOn":
+          // A signature type that does not resolve is reported above.
+          if (!extended.problems.length && !problems.length) {
+            commentOn(statement);
+          }
+          break;
+        case "AlterTypeAddValue":
+          alterType(statement);
+          break;
+        case "CreateEnumType":
+          createEnumType(statement);
+          break;
+        case "DeclareExternalType":
+          declareExternalType(statement);
+          break;
         case "AlterSequence":
           alterSequence(statement);
           break;
@@ -959,6 +1336,12 @@ export const toDatabaseSchema = (
           break;
         case "CreateSchema":
           createSchema(statement);
+          break;
+        case "CreateExtension":
+          createExtension(statement);
+          break;
+        case "DeclareExternalExtension":
+          externalExtensions.push(declaredExtension(statement));
           break;
         case "CreateFunction":
           createFunction(statement);
@@ -972,6 +1355,9 @@ export const toDatabaseSchema = (
         case "CreateIndex":
           createIndex(statement);
           break;
+        case "CreateTrigger":
+          createTrigger(statement);
+          break;
         case "CreateView":
           createView(statement);
           break;
@@ -982,6 +1368,10 @@ export const toDatabaseSchema = (
           declareExternalTable(statement);
           break;
       }
+    }
+    // Requirements resolve against every declared extension, managed or external.
+    for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
+      report(extensionIdentity(problem.extension), problem.code, problem.message);
     }
     /**
      * Foreign key targets and view relations resolve against the whole document, in any order
@@ -1033,25 +1423,55 @@ export const toDatabaseSchema = (
         }
       }
     };
+    explainUnresolvedComments();
     resolveReferences();
-    const database: DatabaseSchema = {
+    checkConstraintTriggers();
+    const external = new Set(externalTables.map((table) => tableKey(table.identity)));
+    enumCollisions(
+      [...enums.values(), ...externalEnums],
+      (key) =>
+        relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "a materialized view"
+              : "a view"
+            : external.has(key)
+              ? "an external table"
+              : undefined,
+      [...extensions, ...externalExtensions],
+    ).forEach(reportEnum);
+    // Casts keep their type names while the statements are read; the model holds enum values.
+    const declarations: DatabaseSchema = {
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
         return items === undefined ? table : { ...table, indexes: items };
       }),
+      ...(enums.size ? { enums: [...enums.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
-      ...(externalTables.length || externalFunctions.length
+      ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
+      ...(extensions.length ? { extensions } : {}),
+      ...(externalEnums.length ||
+      externalTables.length ||
+      externalFunctions.length ||
+      externalExtensions.length
         ? {
             externals: {
+              ...(externalEnums.length ? { enums: externalEnums } : {}),
+              ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
         : {}),
     };
+    const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
+    for (const { column, identity, message } of unknownEnumValues(database)) {
+      report(identity, "UnknownEnumValue", message, column);
+    }
     // Undeclared namespaces are reported above, in statement order.
     diagnostics.push(
       ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
@@ -1075,16 +1495,27 @@ const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number => 
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
+const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number => {
+  const a = triggerKey(left);
+  const b = triggerKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 /**
  * Whether two models are equal, with namespaces compared as a set and tables in order. An empty
  * index list is the same as none.
  */
 const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => {
   // ADR 0020: an absent view options map and `{}` are the same value.
-  const comparableView = ({ options, ...view }: DatabaseView) =>
-    (options === undefined || Object.keys(options).length === 0
-      ? view
-      : { ...view, options }) as unknown as SchemaValue;
+  const comparableView = ({ columnComments, options, ...view }: DatabaseView) =>
+    ({
+      ...view,
+      ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }),
+      // ADR 0029: absent column comments and `{}` are the same value.
+      ...(columnComments === undefined || Object.keys(columnComments).length === 0
+        ? {}
+        : { columnComments }),
+    }) as unknown as SchemaValue;
   // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
@@ -1103,7 +1534,23 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   const after = restored.namespaces ?? [];
   const externals = orderExternals(model.externals);
   const restoredExternals = orderExternals(restored.externals);
+  // Extensions are written by requirement and name.
+  const extensionsOf = (list: readonly DatabaseExtension[] | undefined) =>
+    orderExtensions(list ?? []) as unknown as SchemaValue;
+  // Enums are written by key.
+  const enumsOf = (database: DatabaseSchema) =>
+    orderEnums(database.enums ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
+    schemaValueEqual(
+      externals.enums as unknown as SchemaValue,
+      restoredExternals.enums as unknown as SchemaValue,
+    ) &&
+    schemaValueEqual(extensionsOf(model.extensions), extensionsOf(restored.extensions)) &&
+    schemaValueEqual(
+      extensionsOf(model.externals?.extensions),
+      extensionsOf(restored.externals?.extensions),
+    ) &&
     // Externals are written in key order, the primary key first (ADR 0024 Decision 2).
     schemaValueEqual(
       externals.functions as unknown as SchemaValue,
@@ -1127,6 +1574,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
     ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    // Triggers are written by target and name.
+    schemaValueEqual(
+      [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
+      [...(restored.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
       (restored.views ?? []).map(comparableView),
@@ -1138,18 +1590,22 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * Writes a model back as PostgreSQL statements, including a JSON-restored one: `CREATE SCHEMA`
- * for every namespace that is not predefined, then the external declarations, the sequences and
- * the functions, then every table with a qualified name, each
- * followed by its indexes, then every view with a qualified name. Values the subset cannot write
+ * for every namespace that is not predefined, then the extensions, the enum types by key, the
+ * external declarations (extensions, then types), the sequences and the functions, then every table
+ * with a qualified name, each
+ * followed by its indexes, then every view with a qualified name, then the triggers in pg_dump's
+ * shape, by target and name. A `COMMENT ON` follows the declaration of its object; one on
+ * `public` comes first. Values the subset cannot write
  * (catalogs, unknown options, constraint kinds, index terms and query nodes, undeclared
- * namespaces, unqualified FROM references, triggers) fail with `EncodeError`, as does any model
+ * namespaces, unqualified FROM references) fail with `EncodeError`, as does any model
  * that does not read back as itself; an invalid model fails with the `SchemaDiffError` of
- * `validateDatabase`.
+ * `validateDatabase`. The default comments of `public` and of extensions are not written.
  */
 export const fromDatabaseSchema = (
-  model: DatabaseSchema,
+  input: DatabaseSchema,
 ): Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError> =>
   Effect.gen(function* () {
+    const model = withoutDefaultComments(input);
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
@@ -1176,14 +1632,14 @@ export const fromDatabaseSchema = (
         "Database model contains functions whose argument defaults call each other in a cycle",
       );
     }
-    if (model.triggers?.length) {
-      return yield* refuse(
-        "Database model contains triggers, which the PostgreSQL model does not support",
-      );
-    }
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    const triggers = yield* triggerStatements(
+      publicNames.size && Array.isArray(model.triggers)
+        ? { ...model, triggers: qualifyBuiltinCalls(model.triggers, publicNames) }
+        : model,
+    );
     const declared = new Set(model.namespaces.map((namespace) => namespace.name));
     if (!declared.has(defaultNamespace)) {
       return yield* refuse(
@@ -1191,25 +1647,107 @@ export const fromDatabaseSchema = (
       );
     }
     const serials = serialColumns(model);
+    const namespaceStatements = yield* Effect.forEach(model.namespaces, (namespace) =>
+      Effect.map(namespaceStatement(namespace), (created) => ({ created, namespace })),
+    );
+    const schemaComment = ({ comment, name }: DatabaseNamespace) =>
+      commentStatements(comment, () => ({ kind: "SCHEMA", name }));
+    const extensions = yield* extensionStatements(model);
+    const enums = yield* createEnumStatements(model, declared);
+    const externals = yield* externalStatements(model);
+    const standalone = (model.sequences ?? []).filter(
+      (item) => !serials.sequences.has(tableKey(item.identity)),
+    );
+    const sequenceComment = ({ comment, identity, name }: DatabaseSequence) =>
+      commentStatements(comment, () => ({ kind: "SEQUENCE", name, schema: identity.schema! }));
+    const sequences = yield* Effect.forEach(standalone, (item) =>
+      Effect.map(sequenceSyntax(item, declared), (created) => [created, ...sequenceComment(item)]),
+    );
+    const functions = yield* Effect.forEach(
+      publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
+      (item) =>
+        Effect.map(functionSyntax(item, declared), (created) => [
+          created,
+          ...functionComments(item),
+        ]),
+    );
+    const tableGroups = yield* Effect.forEach(tables, (table) =>
+      Effect.map(tableStatements(table, declared, serials), ([created, ...indexes]) => [
+        created!,
+        ...tableComments(table),
+        // The sequence of a serial column is declared by its table.
+        ...(model.sequences ?? [])
+          .filter(
+            (item) =>
+              serials.sequences.has(tableKey(item.identity)) &&
+              tableKey(item.owner!.table) === tableKey(table.identity),
+          )
+          .flatMap(sequenceComment),
+        ...indexes.flatMap((statement, at) => {
+          const index = table.indexes![at]!;
+          return [
+            statement,
+            ...commentStatements(index.comment, () => ({
+              kind: "INDEX",
+              name: index.name,
+              schema: table.identity.schema!,
+            })),
+          ];
+        }),
+      ]),
+    );
+    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
+      (item) => item !== undefined,
+    );
+    const viewGroups = yield* Effect.forEach(views, (view) =>
+      Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
+    );
+    const orderedTriggers = orderTriggers(model);
+    // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
-      ...(yield* Effect.forEach(model.namespaces, namespaceStatement)).flat(),
-      ...(yield* externalStatements(model)),
-      ...(yield* Effect.forEach(
-        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
-        (item) => sequenceSyntax(item, declared),
-      )),
-      ...(yield* Effect.forEach(
-        publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
-        (item) => functionSyntax(item, declared),
-      )),
-      ...(yield* Effect.forEach(tables, (table) =>
-        tableStatements(table, declared, serials),
-      )).flat(),
-      ...(yield* Effect.forEach(
-        (model.sequences ?? []).filter((item) => !serials.sequences.has(tableKey(item.identity))),
-        alterSequenceSyntax,
-      )).filter((item) => item !== undefined),
-      ...(yield* Effect.forEach(views, (view) => viewSyntax(view, declared))),
+      // `public` has no CREATE SCHEMA.
+      ...namespaceStatements.flatMap(({ created, namespace }) =>
+        created.length ? [] : schemaComment(namespace),
+      ),
+      ...namespaceStatements.flatMap(({ created, namespace }) =>
+        created.length ? [...created, ...schemaComment(namespace)] : [],
+      ),
+      ...extensions.flatMap((statement) => [
+        statement,
+        ...(statement._tag === "CreateExtension"
+          ? commentStatements(
+              model.extensions!.find((item) => item.name === statement.name)!.comment,
+              () => ({ kind: "EXTENSION", name: statement.name }),
+            )
+          : []),
+      ]),
+      ...enums.flatMap((statement) => [
+        statement,
+        ...commentStatements(
+          model.enums!.find(
+            (item) => item.name === statement.name && item.identity.schema === statement.schema,
+          )!.comment,
+          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
+        ),
+      ]),
+      ...externals,
+      ...sequences.flat(),
+      ...functions.flat(),
+      ...tableGroups.flat(),
+      ...owners,
+      ...viewGroups.flat(),
+      ...triggers.flatMap((statement, at) => {
+        const trigger = orderedTriggers[at]!;
+        return [
+          statement,
+          ...commentStatements(trigger.comment, () => ({
+            kind: "TRIGGER",
+            name: trigger.name,
+            schema: trigger.target.schema!,
+            table: trigger.target.name,
+          })),
+        ];
+      }),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {
@@ -1218,7 +1756,7 @@ export const fromDatabaseSchema = (
     // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
     // input, so no value is dropped or normalized silently.
     const text = yield* schemaDocument
-      .encode(statements)
+      .encode(enumTypeSyntax(statements))
       .pipe(
         Effect.catchDefect(() =>
           refuse("Invalid PostgreSQL constraint, expression or name in database model"),

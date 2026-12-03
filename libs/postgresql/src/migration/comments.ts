@@ -1,0 +1,361 @@
+// Phase 12c of ADR 0029 Decision 3: the `COMMENT ON` statements of a migration.
+import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseFunction,
+  DatabaseSchema,
+  MigrationProcedure,
+  CommentTarget as ModelTarget,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import type { CommentTarget } from "../codecs/comment.ts";
+import { defaultComment, functionComments } from "../model/comments.ts";
+import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
+import { viewColumns } from "../model/triggers.ts";
+import { isMaterialized } from "../model/views.ts";
+import { namedConstraints, resolvedTableKey } from "./names.ts";
+import type { MigrationOperation, MigrationStep } from "./plan.ts";
+
+/** The object a statement of phase 12c is on, as one string. */
+const slot = (...parts: readonly string[]): string => JSON.stringify(parts);
+
+/** The slot of a constraint, by its table and its written or derived name. */
+export const constraintSlot = (table: TableIdentity, name: string): string =>
+  slot("constraint", resolvedTableKey(table), name);
+
+/** The slot of an index, by its table and name. */
+export const indexSlot = (table: TableIdentity, name: string): string =>
+  slot("index", resolvedTableKey(table), name);
+
+export interface CommentPhase {
+  readonly after: DatabaseSchema;
+  /** The before model, with the enum renames of the migration applied. */
+  readonly before: DatabaseSchema;
+  /** Slots of the constraints that continue a before constraint with another comment. */
+  readonly changedConstraints: ReadonlySet<string>;
+  /** Slots of the constraints that the migration adds, including those it dropped before. */
+  readonly createdConstraints: ReadonlySet<string>;
+  /** Slots of the indexes of existing tables that phase 12 creates, again or not. */
+  readonly createdIndexes: ReadonlySet<string>;
+  readonly procedures: readonly MigrationProcedure[];
+  /** Keys of the functions that are dropped and created. */
+  readonly recreatedFunctions: ReadonlySet<string>;
+  /** `triggerKey`s of the triggers that phase 12a creates. */
+  readonly writtenTriggers: ReadonlySet<string>;
+  /** Keys of the views that phase 12 creates. */
+  readonly writtenViews: ReadonlySet<string>;
+}
+
+/** The slots of the objects the procedures create, and of those whose comment they set. */
+const commentSlots = (phase: CommentPhase) => {
+  const { after, before } = phase;
+  const created = new Set([...phase.createdConstraints, ...phase.createdIndexes]);
+  const changed = new Set(phase.changedConstraints);
+  const tables = new Map(after.tables.map((table) => [resolvedTableKey(table.identity), table]));
+  const setSlot = (target: ModelTarget): string | undefined => {
+    switch (target.kind) {
+      case "namespace":
+        return slot("namespace", target.identity.name);
+      case "extension":
+        return slot("extension", target.name);
+      case "enum":
+      case "sequence":
+      case "table":
+      case "view":
+        return slot(target.kind, resolvedTableKey(target.identity));
+      case "function":
+        return slot("function", functionKey(target));
+      case "trigger":
+        return slot("trigger", resolvedTableKey(target.target), target.name);
+      case "viewColumn":
+        return slot("viewColumn", resolvedTableKey(target.view), target.column);
+      case "column": {
+        const key = resolvedTableKey(target.table);
+        const column = tables.get(key)?.columns.find((item) => item.key === target.column);
+        return column === undefined ? undefined : slot("column", key, column.name);
+      }
+      case "index": {
+        const key = resolvedTableKey(target.table);
+        const index = tables.get(key)?.indexes?.find((item) => item.key === target.index);
+        return index === undefined ? undefined : slot("index", key, index.name);
+      }
+      case "constraint": {
+        const table = tables.get(resolvedTableKey(target.table));
+        const wanted = target.constraint as unknown as SchemaValue;
+        const found = (table === undefined ? [] : namedConstraints(table)).find(
+          ({ constraint }) => {
+            if (constraint === undefined) {
+              return false;
+            }
+            const { comment: _, ...value }: Constraint = constraint;
+            return schemaValueEqual(value as unknown as SchemaValue, wanted);
+          },
+        );
+        return found === undefined ? undefined : constraintSlot(target.table, found.name);
+      }
+    }
+  };
+  for (const procedure of phase.procedures) {
+    switch (procedure._tag) {
+      case "CreateNamespace":
+        created.add(slot("namespace", procedure.namespace.name));
+        break;
+      case "CreateExtension":
+        created.add(slot("extension", procedure.extension.name));
+        break;
+      case "CreateEnum":
+        created.add(slot("enum", resolvedTableKey(procedure.enum.identity)));
+        break;
+      case "CreateSequence":
+        created.add(slot("sequence", resolvedTableKey(procedure.sequence.identity)));
+        break;
+      case "CreateFunction":
+        created.add(slot("function", functionKey(procedure.function)));
+        break;
+      case "CreateTable": {
+        const table = procedure.table;
+        const key = resolvedTableKey(table.identity);
+        created.add(slot("table", key));
+        for (const column of table.columns) {
+          created.add(slot("column", key, column.name));
+        }
+        for (const { name } of namedConstraints(table)) {
+          created.add(constraintSlot(table.identity, name));
+        }
+        for (const index of table.indexes ?? []) {
+          created.add(indexSlot(table.identity, index.name));
+        }
+        break;
+      }
+      case "AlterTable":
+      case "RenameTable": {
+        const key = resolvedTableKey(procedure.after.identity);
+        for (const change of procedure.changes) {
+          if (change._tag === "ColumnAdded") {
+            created.add(slot("column", key, change.column.name));
+          }
+        }
+        break;
+      }
+      case "SetComment": {
+        const found = setSlot(procedure.target);
+        if (found !== undefined) {
+          changed.add(found);
+        }
+        break;
+      }
+    }
+  }
+  // Recreated objects: PostgreSQL dropped their comments with them.
+  for (const key of phase.recreatedFunctions) {
+    created.add(slot("function", key));
+  }
+  for (const trigger of after.triggers ?? []) {
+    if (phase.writtenTriggers.has(triggerKey(trigger))) {
+      created.add(slot("trigger", resolvedTableKey(trigger.target), trigger.name));
+    }
+  }
+  for (const view of after.views ?? []) {
+    const key = resolvedTableKey(view.identity);
+    if (phase.writtenViews.has(key)) {
+      created.add(slot("view", key));
+      for (const column of Object.keys(view.columnComments ?? {})) {
+        created.add(slot("viewColumn", key, column));
+      }
+    }
+  }
+  // Core pairs functions by signature, so it reports no comment change across an enum rename.
+  const previous = new Map((before.functions ?? []).map((fn) => [functionKey(fn), fn]));
+  for (const fn of after.functions ?? []) {
+    const old = previous.get(functionKey(fn));
+    if (old !== undefined && old.comment !== fn.comment) {
+      changed.add(slot("function", functionKey(fn)));
+    }
+  }
+  return { changed, created };
+};
+
+const functionTarget = (fn: DatabaseFunction): CommentTarget =>
+  // The target does not depend on the text.
+  functionComments({ ...fn, comment: "x" })[0]!.target;
+
+type CommentOn = Extract<MigrationOperation, { readonly _tag: "CommentOn" }>;
+
+/**
+ * Moves the comments of the indexes built after `COMMIT` out of phase 12c: each follows its build,
+ * since the index exists only then (ADR 0030 Decision 3).
+ */
+export const splitIndexComments = (
+  comments: readonly MigrationOperation[],
+  builds: readonly Extract<MigrationOperation, { readonly _tag: "CreateIndex" }>[],
+): {
+  readonly steps: readonly MigrationStep[];
+  readonly transaction: readonly MigrationOperation[];
+} => {
+  const moved = new Set<MigrationOperation>();
+  const steps = builds.flatMap((build): MigrationStep[] => {
+    const { name, schema } = build.definition;
+    const found = comments.find(
+      (item): item is CommentOn =>
+        item._tag === "CommentOn" &&
+        item.target.kind === "INDEX" &&
+        item.target.name === name &&
+        item.target.schema === schema,
+    );
+    if (found === undefined) {
+      return [build];
+    }
+    moved.add(found);
+    return [build, found];
+  });
+  return { steps, transaction: comments.filter((item) => !moved.has(item)) };
+};
+
+/**
+ * Phase 12c: at most one `COMMENT ON` per object, in model order. A created or recreated object
+ * gets its comment; a changed kept one gets its new text, its default comment, or `IS NULL`.
+ */
+export const commentOperations = (phase: CommentPhase): readonly MigrationOperation[] => {
+  const { after, before } = phase;
+  const { changed, created } = commentSlots(phase);
+  const operations: MigrationOperation[] = [];
+  const write = (at: string, comment: string | undefined, target: () => CommentTarget) => {
+    // A new object has no comment to remove.
+    if (
+      comment === undefined
+        ? changed.has(at) && !created.has(at)
+        : changed.has(at) || created.has(at)
+    ) {
+      operations.push({
+        _tag: "CommentOn",
+        target: target(),
+        ...(comment === undefined ? {} : { text: comment }),
+      });
+    }
+  };
+  /** A removed comment of `public` or an extension gives its default text back. */
+  const named = (kind: "extension" | "namespace", name: string, comment: string | undefined) =>
+    write(slot(kind, name), comment ?? defaultComment(kind, name), () => ({
+      kind: kind === "extension" ? "EXTENSION" : "SCHEMA",
+      name,
+    }));
+
+  // A predefined schema that the after model no longer lists still exists.
+  const listed = new Set((after.namespaces ?? []).map((item) => item.name));
+  for (const procedure of phase.procedures) {
+    if (procedure._tag !== "DropNamespace") {
+      continue;
+    }
+    const { comment, name, options } = procedure.namespace;
+    if (
+      comment !== undefined &&
+      !listed.has(name) &&
+      (predefinedNamespaces.includes(name) || options?.[predefinedOption] === true)
+    ) {
+      changed.add(slot("namespace", name));
+      named("namespace", name, undefined);
+    }
+  }
+  // A created `public` or extension without a comment keeps the default one: nothing to write.
+  for (const { comment, name } of after.namespaces ?? []) {
+    if (comment !== undefined || changed.has(slot("namespace", name))) {
+      named("namespace", name, comment);
+    }
+  }
+  for (const { comment, name } of after.extensions ?? []) {
+    if (comment !== undefined || changed.has(slot("extension", name))) {
+      named("extension", name, comment);
+    }
+  }
+  for (const kind of ["enum", "sequence"] as const) {
+    for (const item of (kind === "enum" ? after.enums : after.sequences) ?? []) {
+      write(slot(kind, resolvedTableKey(item.identity)), item.comment, () => ({
+        kind: kind === "enum" ? "TYPE" : "SEQUENCE",
+        name: item.name,
+        schema: item.identity.schema ?? defaultNamespace,
+      }));
+    }
+  }
+  for (const fn of after.functions ?? []) {
+    write(slot("function", functionKey(fn)), fn.comment, () => functionTarget(fn));
+  }
+  for (const table of after.tables) {
+    const key = resolvedTableKey(table.identity);
+    const schema = table.identity.schema ?? defaultNamespace;
+    write(slot("table", key), table.comment, () => ({ kind: "TABLE", name: table.name, schema }));
+    for (const column of table.columns) {
+      write(slot("column", key, column.name), column.comment, () => ({
+        column: column.name,
+        kind: "COLUMN",
+        schema,
+        table: table.name,
+      }));
+    }
+    for (const { constraint, kind, name } of namedConstraints(table)) {
+      if (kind !== "NotNull") {
+        write(constraintSlot(table.identity, name), constraint?.comment, () => ({
+          kind: "CONSTRAINT",
+          name,
+          schema,
+          table: table.name,
+        }));
+      }
+    }
+    for (const index of table.indexes ?? []) {
+      write(indexSlot(table.identity, index.name), index.comment, () => ({
+        kind: "INDEX",
+        name: index.name,
+        schema,
+      }));
+    }
+  }
+  const previousViews = new Map(
+    (before.views ?? []).map((view) => [resolvedTableKey(view.identity), view]),
+  );
+  for (const view of after.views ?? []) {
+    const key = resolvedTableKey(view.identity);
+    const schema = view.identity.schema ?? defaultNamespace;
+    // A view that phase 12 creates has no comment to remove, and may have lost the column.
+    const writeView = (at: string, comment: string | undefined, target: () => CommentTarget) => {
+      if (comment !== undefined || !phase.writtenViews.has(key)) {
+        write(at, comment, target);
+      }
+    };
+    writeView(slot("view", key), view.comment, () => ({
+      kind: isMaterialized(view) ? "MATERIALIZED VIEW" : "VIEW",
+      name: view.name,
+      schema,
+    }));
+    const comments = view.columnComments ?? {};
+    const output = [...(viewColumns(view) ?? view.columns ?? [])];
+    const position = (column: string) => {
+      const at = output.indexOf(column);
+      return at < 0 ? output.length : at;
+    };
+    const columns = new Set([
+      ...Object.keys(comments),
+      ...Object.keys(previousViews.get(key)?.columnComments ?? {}),
+    ]);
+    for (const column of [...columns]
+      .sort()
+      .sort((left, right) => position(left) - position(right))) {
+      writeView(
+        slot("viewColumn", key, column),
+        Object.hasOwn(comments, column) ? comments[column] : undefined,
+        () => ({ column, kind: "COLUMN", schema, table: view.name }),
+      );
+    }
+  }
+  for (const trigger of after.triggers ?? []) {
+    const schema = trigger.target.schema ?? defaultNamespace;
+    write(slot("trigger", resolvedTableKey(trigger.target), trigger.name), trigger.comment, () => ({
+      kind: "TRIGGER",
+      name: trigger.name,
+      schema,
+      table: trigger.target.name,
+    }));
+  }
+  return operations;
+};

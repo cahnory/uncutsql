@@ -7,7 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { MigrationDecisions } from "@uncutsql/core";
+import type { MigrationDecisions, TableMigrationDecision } from "@uncutsql/core";
+// These schemas are SQLite ones, which have no enums.
+type TableDecisions = Omit<MigrationDecisions, "decisions"> & {
+  readonly decisions: readonly TableMigrationDecision[];
+};
 const cli = fileURLToPath(import.meta.resolve("@uncutsql/cli/bin"));
 const run = (cwd: string, args: string[], input = "") =>
   spawnSync(
@@ -284,7 +288,7 @@ test("merge refreshes a changed review and rewrite resets its answers", () => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-refresh-decisions-"));
   try {
     const file = join(cwd, "review.json");
-    const read = () => JSON.parse(readFileSync(file, "utf8")) as MigrationDecisions;
+    const read = () => JSON.parse(readFileSync(file, "utf8")) as TableDecisions;
     const generate = (schema: string, ...flags: string[]) =>
       run(cwd, ["generate", "-", ...flags], schema);
     const before = "CREATE TABLE t(id, a, b, c, d, e); CREATE TABLE obsolete(id)";
@@ -350,7 +354,7 @@ test("generate and apply a table rename with a second round of column decisions"
     const after =
       'CREATE TABLE "Members"(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT); CREATE INDEX by_name ON "Members"(name);';
     const path = join(cwd, "review.json");
-    const read = (): MigrationDecisions => JSON.parse(readFileSync(path, "utf8"));
+    const read = (): TableDecisions => JSON.parse(readFileSync(path, "utf8"));
     const generate = (...args: string[]) => run(cwd, ["generate", "-", ...args], after);
     const dbPath = join(cwd, "db.sqlite");
     assert.equal(run(cwd, ["generate", "-"], before).status, 0);

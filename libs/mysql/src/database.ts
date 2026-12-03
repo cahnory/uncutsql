@@ -2,6 +2,9 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
   externalObjects,
   functionLabel,
   SchemaDiffError,
@@ -474,6 +477,42 @@ const fromSchema = (
           .map(
             (item) =>
               `Function ${functionLabel(item)} cannot be written: the MySQL subset has no functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0028: enum types are refused by name; inline `enum` columns are data types.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.subsetName} subset has no enum types yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0029: comments are refused by name, never written without them.
+    const comments = commentObjects([model]);
+    if (comments.length) {
+      return yield* refuse(
+        comments
+          .map(
+            (item) =>
+              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.subsetName} yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0026: extensions are refused by name, never written without them.
+    const extensions = extensionObjects(model);
+    if (extensions.length) {
+      return yield* refuse(
+        extensions
+          .map(
+            (item) =>
+              `Extension ${item.name} cannot be written: the ${rules.subsetName} subset has no extensions yet`,
           )
           .join("; "),
       );

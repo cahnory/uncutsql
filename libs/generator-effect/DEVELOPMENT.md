@@ -9,4 +9,6 @@ Each class is a select schema. Its `.insert` and `.update` schemas preserve the 
 
 The module is built from `typescript` factory nodes and printed by the compiler printer, which owns quoting, escaping and layout.
 
+A table comment is the JSDoc of its model class and `tables` entry, and a column comment that of its field's property assignment. Editors surface the field comment through `Model.Class`'s inferred types: with TypeScript 5.9.3 and Effect 4.1.4, language-service quick info shows it on instance properties, constructor input, `fields`, `insert.fields` and the `Type`, `insert.Type`, `update.Type` and `json.Type` properties. This was checked once with a probe, not by a test.
+
 The generator targets Effect 4.1.4. Use the classes with `SqlModel.makeRepository`, passing the table name and its identifying column. Supply the ID when calling the repository's `update` method. The JSON variants use the same representations as their corresponding application operations, including dates and bigints when configured. See the [Effect SQL model API](https://effect.website/docs/v4/api/effect/sql/SqlModel).

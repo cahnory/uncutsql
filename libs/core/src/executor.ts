@@ -1,6 +1,6 @@
 import type { Effect } from "effect";
 
-import type { DatabaseSchema } from "./model.ts";
+import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
@@ -21,6 +21,64 @@ export interface ExecutionResult {
   readonly rolledBackId?: number;
 }
 
+export interface ReplayOptions {
+  /** External declarations of the generation lock, created as stand-ins before replay (ADR 0024). */
+  readonly externals?: DatabaseExternals;
+  /** A database to replay in instead of the driver's default; nothing is kept in it. */
+  readonly replayDatabase?: string;
+}
+
+export interface ExtractOptions {
+  /** ADR 0024 managed schemas. Set only when configured and the dialect supports them. */
+  readonly managedSchemas?: readonly string[];
+}
+export interface ExtractedPart {
+  /** The owning object, as written in messages. */
+  readonly name: string;
+  /** Directory segments, then the file stem, relative to the destination. Absent means `[name]`. */
+  readonly path?: readonly string[];
+  readonly sql: string;
+}
+export interface ExtractOmission {
+  readonly category: "dependent" | "unmanaged" | "unsupported";
+  /** For `dependent`, the omitted object it depends on; otherwise an optional reason. */
+  readonly detail?: string;
+  /** For example "partitioned table", "policy", "column type ltree". */
+  readonly kind: string;
+  /** Qualified catalog name: schema.object, then the sub-object (column, constraint, index, trigger, policy). */
+  readonly name: string;
+}
+export interface ExtractResult {
+  /** Informational lines printed after success. */
+  readonly notes?: readonly string[];
+  readonly omitted: readonly ExtractOmission[];
+  /** In load order: concatenated in this order, and sorted by path, the parts give the same order. */
+  readonly parts: readonly ExtractedPart[];
+}
+
+const omissionOrder = { dependent: 2, unmanaged: 1, unsupported: 0 } as const;
+
+const compareCodePoints = (left: string, right: string): number => {
+  const a = Array.from(left, (character) => character.codePointAt(0)!);
+  const b = Array.from(right, (character) => character.codePointAt(0)!);
+  const index = a.findIndex((point, position) => point !== b[position]);
+  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
+};
+
+/** One line per omission, ordered by category (unsupported, unmanaged, dependent), then name. */
+export const formatExtractOmissions = (omitted: readonly ExtractOmission[]): readonly string[] =>
+  [...omitted]
+    .sort(
+      (left, right) =>
+        omissionOrder[left.category] - omissionOrder[right.category] ||
+        compareCodePoints(left.name, right.name),
+    )
+    .map(({ category, detail, kind, name }) => {
+      const suffix =
+        detail === undefined ? "" : ` (${category === "dependent" ? "depends on " : ""}${detail})`;
+      return `${category} ${kind} ${name}${suffix}`;
+    });
+
 /** Optional execution capability, selected and wired by the consumer separately from syntax. */
 export interface MigrationExecutor<E extends Error = Error, R = never> {
   /** Verify a replayed prefix against an existing target, then initialize its history. */
@@ -29,6 +87,7 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
     prefix: readonly MigrationSource[],
     verifySchema: (actual: DatabaseSchema, expected: DatabaseSchema) => Effect.Effect<void, V, RV>,
     desired?: DatabaseSchema,
+    options?: ReplayOptions,
   ) => Effect.Effect<void, E | V, R | RV>;
   readonly apply: <V extends Error, RV>(
     target: string,
@@ -45,13 +104,17 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
   ) => Effect.Effect<ExecutionResult, E | V, R | RV>;
   readonly checkpoint: (target: string) => Effect.Effect<MigrationCheckpoint, E, R>;
   /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
-  readonly compact?: (migrations: readonly MigrationSource[]) => Effect.Effect<string, E, R>;
+  readonly compact?: (
+    migrations: readonly MigrationSource[],
+    options?: ReplayOptions,
+  ) => Effect.Effect<string, E, R>;
   /** Equal to the `Dialect.name` that produced the lock. Core and the CLI compare it only for equality. */
   readonly dialect: string;
-  /** Schema-only SQL grouped by owning relation, in declaration order. */
+  /** Schema-only SQL in parts, with the objects the driver left out. */
   readonly extract?: (
     target: string,
-  ) => Effect.Effect<readonly { readonly name: string; readonly sql: string }[], E, R>;
+    options?: ExtractOptions,
+  ) => Effect.Effect<ExtractResult, E, R>;
   /** Undo only the most recently applied migration. */
   readonly rollback?: MigrationExecutor<E, R>["apply"];
 }

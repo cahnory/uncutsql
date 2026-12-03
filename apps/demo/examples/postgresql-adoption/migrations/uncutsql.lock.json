@@ -1,0 +1,3876 @@
+{
+  "database": {
+    "namespaces": [
+      {
+        "identity": {
+          "name": "public"
+        },
+        "name": "public",
+        "options": {
+          "postgresql:predefined": true
+        }
+      }
+    ],
+    "tables": [
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userId",
+            "name": "userId"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "provider",
+            "name": "provider"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "providerAccountId",
+            "name": "providerAccountId"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "providerRefreshToken",
+            "name": "providerRefreshToken"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "providerAccessToken",
+            "name": "providerAccessToken"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "providerScope",
+            "name": "providerScope"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "loggedIn",
+            "name": "loggedIn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "Account_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "Account_userId_fkey",
+              "columns": [
+                "userId"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "Account",
+          "schema": "public"
+        },
+        "name": "Account",
+        "options": {},
+        "indexes": [
+          {
+            "key": "Account_provider_providerAccountId_key",
+            "name": "Account_provider_providerAccountId_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "provider"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "providerAccountId"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "name",
+            "name": "name"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "value",
+            "name": "value"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "BooleanLiteral",
+                    "value": false
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isEncrypted",
+            "name": "isEncrypted"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "lastSyncedEnvFileValue",
+            "name": "lastSyncedEnvFileValue"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "InfraConfig_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "InfraConfig",
+          "schema": "public"
+        },
+        "name": "InfraConfig",
+        "options": {},
+        "indexes": [
+          {
+            "key": "InfraConfig_name_key",
+            "name": "InfraConfig_name_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "name"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "creatorUid",
+            "name": "creatorUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "label",
+            "name": "label"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "token",
+            "name": "token"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "expiresOn",
+            "name": "expiresOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "InfraToken_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "InfraToken",
+          "schema": "public"
+        },
+        "name": "InfraToken",
+        "options": {},
+        "indexes": [
+          {
+            "key": "InfraToken_token_key",
+            "name": "InfraToken_token_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "token"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "adminUid",
+            "name": "adminUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "adminEmail",
+            "name": "adminEmail"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "inviteeEmail",
+            "name": "inviteeEmail"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "invitedOn",
+            "name": "invitedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "InvitedUsers_adminUid_fkey",
+              "columns": [
+                "adminUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "InvitedUsers",
+          "schema": "public"
+        },
+        "name": "InvitedUsers",
+        "options": {},
+        "indexes": [
+          {
+            "key": "InvitedUsers_inviteeEmail_key",
+            "name": "InvitedUsers_inviteeEmail_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "inviteeEmail"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "name",
+            "name": "name"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "subdomain",
+            "name": "subdomain"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "creatorUid",
+            "name": "creatorUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "collectionID",
+            "name": "collectionID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "WorkspaceType",
+              "schema": "public"
+            },
+            "key": "workspaceType",
+            "name": "workspaceType"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "workspaceID",
+            "name": "workspaceID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "NumericLiteral",
+                    "value": "0"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "delayInMs",
+            "name": "delayInMs"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "BooleanLiteral",
+                    "value": true
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isPublic",
+            "name": "isPublic"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "BooleanLiteral",
+                    "value": true
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isActive",
+            "name": "isActive"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "NumericLiteral",
+                    "value": "0"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "hitCount",
+            "name": "hitCount"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "lastHitAt",
+            "name": "lastHitAt"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "deletedAt",
+            "name": "deletedAt"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "MockServer_creatorUid_fkey",
+              "columns": [
+                "creatorUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "SET NULL",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "MockServer_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "MockServer",
+          "schema": "public"
+        },
+        "name": "MockServer",
+        "options": {},
+        "indexes": [
+          {
+            "key": "MockServer_subdomain_key",
+            "name": "MockServer_subdomain_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "subdomain"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "mockServerID",
+            "name": "mockServerID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "MockServerAction",
+              "schema": "public"
+            },
+            "key": "action",
+            "name": "action"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "performedBy",
+            "name": "performedBy"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "performedAt",
+            "name": "performedAt"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "MockServerActivity_mockServerID_fkey",
+              "columns": [
+                "mockServerID"
+              ],
+              "schema": "public",
+              "table": "MockServer",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "MockServerActivity_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "MockServerActivity",
+          "schema": "public"
+        },
+        "name": "MockServerActivity",
+        "options": {},
+        "indexes": [
+          {
+            "key": "MockServerActivity_mockServerID_idx",
+            "name": "MockServerActivity_mockServerID_idx",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "mockServerID"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "mockServerID",
+            "name": "mockServerID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "requestMethod",
+            "name": "requestMethod"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "requestPath",
+            "name": "requestPath"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "requestHeaders",
+            "name": "requestHeaders"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "requestBody",
+            "name": "requestBody"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "requestQuery",
+            "name": "requestQuery"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "responseStatus",
+            "name": "responseStatus"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "responseHeaders",
+            "name": "responseHeaders"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "responseBody",
+            "name": "responseBody"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "responseTime",
+            "name": "responseTime"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "ipAddress",
+            "name": "ipAddress"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userAgent",
+            "name": "userAgent"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "executedAt",
+            "name": "executedAt"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "MockServerLog_mockServerID_fkey",
+              "columns": [
+                "mockServerID"
+              ],
+              "schema": "public",
+              "table": "MockServer",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "MockServerLog_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "MockServerLog",
+          "schema": "public"
+        },
+        "name": "MockServerLog",
+        "options": {},
+        "indexes": [
+          {
+            "key": "MockServerLog_mockServerID_executedAt_idx",
+            "name": "MockServerLog_mockServerID_executedAt_idx",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "mockServerID"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "executedAt"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          },
+          {
+            "key": "MockServerLog_mockServerID_idx",
+            "name": "MockServerLog_mockServerID_idx",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "mockServerID"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "label",
+            "name": "label"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "token",
+            "name": "token"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "expiresOn",
+            "name": "expiresOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "PersonalAccessToken_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "PersonalAccessToken_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "PersonalAccessToken",
+          "schema": "public"
+        },
+        "name": "PersonalAccessToken",
+        "options": {},
+        "indexes": [
+          {
+            "key": "PersonalAccessToken_token_key",
+            "name": "PersonalAccessToken_token_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "token"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "title",
+            "name": "title"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "collectionID",
+            "name": "collectionID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "creatorUid",
+            "name": "creatorUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "version",
+            "name": "version"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "autoSync",
+            "name": "autoSync"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "documentTree",
+            "name": "documentTree"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "WorkspaceType",
+              "schema": "public"
+            },
+            "key": "workspaceType",
+            "name": "workspaceType"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "workspaceID",
+            "name": "workspaceID"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "metadata",
+            "name": "metadata"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "slug",
+            "name": "slug"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "environmentID",
+            "name": "environmentID"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "environmentName",
+            "name": "environmentName"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "environmentVariables",
+            "name": "environmentVariables"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "PublishedDocs_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "PublishedDocs",
+          "schema": "public"
+        },
+        "name": "PublishedDocs",
+        "options": {},
+        "indexes": [
+          {
+            "key": "PublishedDocs_collectionID_idx",
+            "name": "PublishedDocs_collectionID_idx",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "collectionID"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          },
+          {
+            "key": "PublishedDocs_slug_version_key",
+            "name": "PublishedDocs_slug_version_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "slug"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "version"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "request",
+            "name": "request"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "creatorUid",
+            "name": "creatorUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "embedProperties",
+            "name": "embedProperties"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "Shortcode_creatorUid_fkey",
+              "columns": [
+                "creatorUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "SET NULL",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "Shortcode_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "Shortcode",
+          "schema": "public"
+        },
+        "name": "Shortcode",
+        "options": {},
+        "indexes": [
+          {
+            "key": "Shortcode_id_creatorUid_key",
+            "name": "Shortcode_id_creatorUid_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "id"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "creatorUid"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          },
+          {
+            "key": "Shortcode_id_key",
+            "name": "Shortcode_id_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "id"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "name",
+            "name": "name"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "Team_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "Team",
+          "schema": "public"
+        },
+        "name": "Team",
+        "options": {}
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "parentID",
+            "name": "parentID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "teamID",
+            "name": "teamID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "title",
+            "name": "title"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "orderIndex",
+            "name": "orderIndex"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "data",
+            "name": "data"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamCollection_parentID_fkey",
+              "columns": [
+                "parentID"
+              ],
+              "schema": "public",
+              "table": "TeamCollection",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "TeamCollection_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamCollection_teamID_fkey",
+              "columns": [
+                "teamID"
+              ],
+              "schema": "public",
+              "table": "Team",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "Unique",
+            "properties": {
+              "name": "TeamCollection_teamID_parentID_orderIndex_key",
+              "columns": [
+                "teamID",
+                "parentID",
+                "orderIndex"
+              ],
+              "deferrable": true,
+              "initially": "DEFERRED"
+            }
+          }
+        ],
+        "identity": {
+          "name": "TeamCollection",
+          "schema": "public"
+        },
+        "name": "TeamCollection",
+        "options": {},
+        "indexes": [
+          {
+            "key": "TeamCollection_title_trgm_idx",
+            "name": "TeamCollection_title_trgm_idx",
+            "options": {
+              "postgresql:method": "gin"
+            },
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "title"
+                },
+                "opclass": "gin_trgm_ops"
+              }
+            ],
+            "unique": false,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "teamID",
+            "name": "teamID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "name",
+            "name": "name"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "variables",
+            "name": "variables"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "TeamEnvironment_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamEnvironment_teamID_fkey",
+              "columns": [
+                "teamID"
+              ],
+              "schema": "public",
+              "table": "Team",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "TeamEnvironment",
+          "schema": "public"
+        },
+        "name": "TeamEnvironment",
+        "options": {}
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "teamID",
+            "name": "teamID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "creatorUid",
+            "name": "creatorUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "inviteeEmail",
+            "name": "inviteeEmail"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "TeamAccessRole",
+              "schema": "public"
+            },
+            "key": "inviteeRole",
+            "name": "inviteeRole"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "TeamInvitation_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamInvitation_teamID_fkey",
+              "columns": [
+                "teamID"
+              ],
+              "schema": "public",
+              "table": "Team",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "TeamInvitation",
+          "schema": "public"
+        },
+        "name": "TeamInvitation",
+        "options": {},
+        "indexes": [
+          {
+            "key": "TeamInvitation_teamID_idx",
+            "name": "TeamInvitation_teamID_idx",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "teamID"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          },
+          {
+            "key": "TeamInvitation_teamID_inviteeEmail_key",
+            "name": "TeamInvitation_teamID_inviteeEmail_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "teamID"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "inviteeEmail"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "TeamAccessRole",
+              "schema": "public"
+            },
+            "key": "role",
+            "name": "role"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "teamID",
+            "name": "teamID"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "TeamMember_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamMember_teamID_fkey",
+              "columns": [
+                "teamID"
+              ],
+              "schema": "public",
+              "table": "Team",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "TeamMember",
+          "schema": "public"
+        },
+        "name": "TeamMember",
+        "options": {},
+        "indexes": [
+          {
+            "key": "TeamMember_teamID_userUid_key",
+            "name": "TeamMember_teamID_userUid_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "teamID"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "userUid"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "collectionID",
+            "name": "collectionID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "teamID",
+            "name": "teamID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "title",
+            "name": "title"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "request",
+            "name": "request"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "orderIndex",
+            "name": "orderIndex"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "mockExamples",
+            "name": "mockExamples"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamRequest_collectionID_fkey",
+              "columns": [
+                "collectionID"
+              ],
+              "schema": "public",
+              "table": "TeamCollection",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "TeamRequest_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "Unique",
+            "properties": {
+              "name": "TeamRequest_teamID_collectionID_orderIndex_key",
+              "columns": [
+                "teamID",
+                "collectionID",
+                "orderIndex"
+              ],
+              "deferrable": true,
+              "initially": "DEFERRED"
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "TeamRequest_teamID_fkey",
+              "columns": [
+                "teamID"
+              ],
+              "schema": "public",
+              "table": "Team",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "TeamRequest",
+          "schema": "public"
+        },
+        "name": "TeamRequest",
+        "options": {},
+        "indexes": [
+          {
+            "key": "TeamRequest_title_trgm_idx",
+            "name": "TeamRequest_title_trgm_idx",
+            "options": {
+              "postgresql:method": "gin"
+            },
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "title"
+                },
+                "opclass": "gin_trgm_ops"
+              }
+            ],
+            "unique": false,
+            "where": null
+          },
+          {
+            "key": "idx_mock_examples_team_requests_gin",
+            "name": "idx_mock_examples_team_requests_gin",
+            "options": {
+              "postgresql:method": "gin"
+            },
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "mockExamples"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "uid",
+            "name": "uid"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "displayName",
+            "name": "displayName"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "email",
+            "name": "email"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "photoURL",
+            "name": "photoURL"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "BooleanLiteral",
+                    "value": false
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isAdmin",
+            "name": "isAdmin"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "refreshToken",
+            "name": "refreshToken"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "currentRESTSession",
+            "name": "currentRESTSession"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "currentGQLSession",
+            "name": "currentGQLSession"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "lastLoggedOn",
+            "name": "lastLoggedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "lastActiveOn",
+            "name": "lastActiveOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "uuid"
+            },
+            "key": "authUserId",
+            "name": "authUserId"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "User_authUserId_fkey",
+              "columns": [
+                "authUserId"
+              ],
+              "schema": "auth",
+              "table": "users",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "User_pkey",
+              "columns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "User",
+          "schema": "public"
+        },
+        "name": "User",
+        "options": {},
+        "indexes": [
+          {
+            "key": "User_email_key",
+            "name": "User_email_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "email"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "parentID",
+            "name": "parentID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "title",
+            "name": "title"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "orderIndex",
+            "name": "orderIndex"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "ReqType",
+              "schema": "public"
+            },
+            "key": "type",
+            "name": "type"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "data",
+            "name": "data"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserCollection_parentID_fkey",
+              "columns": [
+                "parentID"
+              ],
+              "schema": "public",
+              "table": "UserCollection",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "UserCollection_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserCollection_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          },
+          {
+            "kind": "Unique",
+            "properties": {
+              "name": "UserCollection_userUid_parentID_orderIndex_key",
+              "columns": [
+                "userUid",
+                "parentID",
+                "orderIndex"
+              ],
+              "deferrable": true,
+              "initially": "DEFERRED"
+            }
+          }
+        ],
+        "identity": {
+          "name": "UserCollection",
+          "schema": "public"
+        },
+        "name": "UserCollection",
+        "options": {}
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "name",
+            "name": "name"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "variables",
+            "name": "variables"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isGlobal",
+            "name": "isGlobal"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "UserEnvironment_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserEnvironment_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "UserEnvironment",
+          "schema": "public"
+        },
+        "name": "UserEnvironment",
+        "options": {}
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "ReqType",
+              "schema": "public"
+            },
+            "key": "reqType",
+            "name": "reqType"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "request",
+            "name": "request"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "responseMetadata",
+            "name": "responseMetadata"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "boolean"
+            },
+            "key": "isStarred",
+            "name": "isStarred"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "executedOn",
+            "name": "executedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "UserHistory_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserHistory_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "UserHistory",
+          "schema": "public"
+        },
+        "name": "UserHistory",
+        "options": {}
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "collectionID",
+            "name": "collectionID"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "title",
+            "name": "title"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "request",
+            "name": "request"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "kind": "enum",
+              "name": "ReqType",
+              "schema": "public"
+            },
+            "key": "type",
+            "name": "type"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "integer"
+            },
+            "key": "orderIndex",
+            "name": "orderIndex"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              },
+              {
+                "kind": "Default",
+                "properties": {
+                  "expression": {
+                    "_tag": "SqlValueFunction",
+                    "name": "CURRENT_TIMESTAMP"
+                  }
+                }
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "createdOn",
+            "name": "createdOn"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          },
+          {
+            "constraints": [],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "mockExamples",
+            "name": "mockExamples"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserRequest_collectionID_fkey",
+              "columns": [
+                "collectionID"
+              ],
+              "schema": "public",
+              "table": "UserCollection",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "UserRequest_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "Unique",
+            "properties": {
+              "name": "UserRequest_userUid_collectionID_orderIndex_key",
+              "columns": [
+                "userUid",
+                "collectionID",
+                "orderIndex"
+              ],
+              "deferrable": true,
+              "initially": "DEFERRED"
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserRequest_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "UserRequest",
+          "schema": "public"
+        },
+        "name": "UserRequest",
+        "options": {},
+        "indexes": [
+          {
+            "key": "idx_mock_examples_user_requests_gin",
+            "name": "idx_mock_examples_user_requests_gin",
+            "options": {
+              "postgresql:method": "gin"
+            },
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "mockExamples"
+                }
+              }
+            ],
+            "unique": false,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "jsonb"
+            },
+            "key": "properties",
+            "name": "properties"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "updatedOn",
+            "name": "updatedOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "PrimaryKey",
+            "properties": {
+              "name": "UserSettings_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          },
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "UserSettings_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "UserSettings",
+          "schema": "public"
+        },
+        "name": "UserSettings",
+        "options": {},
+        "indexes": [
+          {
+            "key": "UserSettings_userUid_key",
+            "name": "UserSettings_userUid_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "userUid"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      },
+      {
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "deviceIdentifier",
+            "name": "deviceIdentifier"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "token",
+            "name": "token"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "text"
+            },
+            "key": "userUid",
+            "name": "userUid"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": {
+              "name": "timestamp with time zone",
+              "modifiers": [
+                3
+              ]
+            },
+            "key": "expiresOn",
+            "name": "expiresOn"
+          }
+        ],
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "name": "VerificationToken_userUid_fkey",
+              "columns": [
+                "userUid"
+              ],
+              "schema": "public",
+              "table": "User",
+              "onDelete": "CASCADE",
+              "onUpdate": "CASCADE",
+              "referencedColumns": [
+                "uid"
+              ]
+            }
+          }
+        ],
+        "identity": {
+          "name": "VerificationToken",
+          "schema": "public"
+        },
+        "name": "VerificationToken",
+        "options": {},
+        "indexes": [
+          {
+            "key": "VerificationToken_deviceIdentifier_token_key",
+            "name": "VerificationToken_deviceIdentifier_token_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "deviceIdentifier"
+                }
+              },
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "token"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          },
+          {
+            "key": "VerificationToken_token_key",
+            "name": "VerificationToken_token_key",
+            "terms": [
+              {
+                "expression": {
+                  "_tag": "ColumnReference",
+                  "column": "token"
+                }
+              }
+            ],
+            "unique": true,
+            "where": null
+          }
+        ]
+      }
+    ],
+    "enums": [
+      {
+        "identity": {
+          "name": "MockServerAction",
+          "schema": "public"
+        },
+        "name": "MockServerAction",
+        "values": [
+          "CREATED",
+          "DELETED",
+          "ACTIVATED",
+          "DEACTIVATED"
+        ]
+      },
+      {
+        "identity": {
+          "name": "ReqType",
+          "schema": "public"
+        },
+        "name": "ReqType",
+        "values": [
+          "REST",
+          "GQL"
+        ]
+      },
+      {
+        "identity": {
+          "name": "TeamAccessRole",
+          "schema": "public"
+        },
+        "name": "TeamAccessRole",
+        "values": [
+          "OWNER",
+          "VIEWER",
+          "EDITOR"
+        ]
+      },
+      {
+        "identity": {
+          "name": "WorkspaceType",
+          "schema": "public"
+        },
+        "name": "WorkspaceType",
+        "values": [
+          "USER",
+          "TEAM"
+        ]
+      }
+    ],
+    "functions": [
+      {
+        "definition": {
+          "arguments": [],
+          "language": "plpgsql",
+          "returns": {
+            "type": {
+              "name": "trigger"
+            }
+          },
+          "body": "\nBEGIN\n  NEW.\"mockExamples\" := jsonb_build_object(\n    'examples',\n    COALESCE(\n      (\n        SELECT jsonb_agg(\n          jsonb_build_object(\n            'key', key,\n            'name', value->>'name',\n            'endpoint', value->'originalRequest'->>'endpoint',\n            'method', value->'originalRequest'->>'method',\n            'headers', COALESCE(value->'originalRequest'->'headers', '[]'::jsonb),\n            'statusCode', (value->>'code')::int,\n            'statusText', value->>'status',\n            'responseBody', value->>'body',\n            'responseHeaders', COALESCE(value->'headers', '[]'::jsonb),\n            'operationName', value->>'operationName',\n            'operationType', value->>'operationType'\n          )\n        )\n        FROM jsonb_each(NEW.request->'responses') AS responses(key, value)\n        WHERE jsonb_typeof(NEW.request->'responses') = 'object'\n      ),\n      '[]'::jsonb\n    )\n  );\n\n  RETURN NEW;\nEND;\n"
+        },
+        "identity": {
+          "name": "sync_mock_examples",
+          "schema": "public"
+        },
+        "name": "sync_mock_examples",
+        "signature": []
+      }
+    ],
+    "triggers": [
+      {
+        "definition": {
+          "events": [
+            "insert",
+            "update"
+          ],
+          "timing": "before",
+          "columns": [
+            "request"
+          ],
+          "level": "row",
+          "function": {
+            "name": "sync_mock_examples",
+            "schema": "public"
+          }
+        },
+        "identity": {
+          "name": "trigger_sync_mock_examples_team_request",
+          "schema": "public"
+        },
+        "name": "trigger_sync_mock_examples_team_request",
+        "scope": "target",
+        "target": {
+          "name": "TeamRequest",
+          "schema": "public"
+        }
+      },
+      {
+        "definition": {
+          "events": [
+            "insert",
+            "update"
+          ],
+          "timing": "before",
+          "columns": [
+            "request"
+          ],
+          "level": "row",
+          "function": {
+            "name": "sync_mock_examples",
+            "schema": "public"
+          }
+        },
+        "identity": {
+          "name": "trigger_sync_mock_examples_user_request",
+          "schema": "public"
+        },
+        "name": "trigger_sync_mock_examples_user_request",
+        "scope": "target",
+        "target": {
+          "name": "UserRequest",
+          "schema": "public"
+        }
+      }
+    ],
+    "extensions": [
+      {
+        "name": "pg_trgm",
+        "schema": "public",
+        "version": "1.6"
+      }
+    ],
+    "externals": {
+      "tables": [
+        {
+          "columns": [
+            {
+              "constraints": [
+                {
+                  "kind": "NotNull",
+                  "properties": {}
+                }
+              ],
+              "dataType": {
+                "name": "uuid"
+              },
+              "key": "id",
+              "name": "id"
+            }
+          ],
+          "constraints": [
+            {
+              "kind": "PrimaryKey",
+              "properties": {
+                "columns": [
+                  "id"
+                ]
+              }
+            }
+          ],
+          "identity": {
+            "name": "users",
+            "schema": "auth"
+          },
+          "name": "users",
+          "options": {}
+        }
+      ]
+    }
+  },
+  "dialect": "postgresql",
+  "formatVersion": 2,
+  "lastMigrationId": 2,
+  "lastMigrationSha256": "95ce3150846dff11c61655353c8ff92f347ea185af05cf3f32d3c69b3ff86072"
+}

@@ -1,0 +1,439 @@
+// Replay of a migration prefix (ADR 0032 Decisions 1 and 2): the replay database, and one
+// transaction that runs the prefix, takes a snapshot per migration and is always rolled back.
+// `adopt` and `compact` are built on it.
+import { Cause, Effect, Exit, Option } from "effect";
+
+import { migrationRun } from "@uncutsql/core";
+import type {
+  DatabaseExtension,
+  DatabaseExternals,
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+  MigrationSource,
+  ReplayOptions,
+} from "@uncutsql/core";
+import type { DataType } from "@uncutsql/postgresql";
+
+import type { CatalogFingerprint } from "./catalog.ts";
+import { redactMessage } from "./connection.ts";
+import { describeCause, PostgresExecutionError } from "./error.ts";
+import {
+  describeServerError,
+  digest,
+  executeUp,
+  fail,
+  inspect,
+  inTransaction,
+  isNonempty,
+  scopeOf,
+  withClient,
+} from "./execution.ts";
+import { signatureType } from "./externals.ts";
+import { emptySchema, query } from "./history.ts";
+import type { HistorySession } from "./history.ts";
+import { inspectDatabase, listUserNamespaces, literal } from "./inspect.ts";
+import { excerpt, parseScript, transactionalStep } from "./script.ts";
+import type { Script, ScriptStatement } from "./script.ts";
+
+const replayPrefix = "__uncutsql_replay_";
+
+const compactMessage =
+  "PostgreSQL compaction replays migrations in a database: pass --replay-database with an empty database on a PostgreSQL 18 server";
+
+const privilegeMessage =
+  "Cannot create the replay database on the target's server (permission denied to create database). Grant CREATEDB to this role, or pass --replay-database with an empty database on a PostgreSQL 18 server.";
+
+/** The target of a run: its open session, outside any transaction, and its URL. */
+export interface ReplayTarget {
+  readonly session: HistorySession;
+  readonly url: string;
+}
+
+const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** Masks the password of `url` in the messages of the driver's errors. */
+export const redacted =
+  (url: string) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | PostgresExecutionError, R> =>
+    Effect.mapError(self, (error) =>
+      error instanceof PostgresExecutionError
+        ? new PostgresExecutionError({
+            message: redactMessage(error.message, url),
+            ...(error.migrationId === undefined ? {} : { migrationId: error.migrationId }),
+            ...(error.statementCount === undefined ? {} : { statementCount: error.statementCount }),
+            ...(error.statementNumber === undefined
+              ? {}
+              : { statementNumber: error.statementNumber }),
+          })
+        : error,
+    );
+
+/** Refuses a supplied replay database that holds a user namespace or objects in `public`. */
+const checkEmpty = (session: HistorySession) =>
+  inTransaction(session, () =>
+    Effect.gen(function* () {
+      const namespaces = yield* listUserNamespaces(session);
+      const model = yield* inspectDatabase(session, ["public"]).pipe(
+        Effect.mapError(
+          (error) =>
+            new PostgresExecutionError({
+              message: `Cannot check that the replay database is empty: ${error.message}`,
+            }),
+        ),
+      );
+      if (!isNonempty(model) && namespaces.every((name) => name === "public")) {
+        return;
+      }
+      const held = [
+        ...namespaces.filter((name) => name !== "public").map((name) => `schema ${name}`),
+        ...(model.extensions ?? []).map(({ name }) => `extension ${name}`),
+        ...(model.enums ?? []).map(({ name }) => `type public.${name}`),
+        ...model.tables.map(({ name }) => `table public.${name}`),
+        ...(model.views ?? []).map(({ name }) => `view public.${name}`),
+      ];
+      const more = held.length > 3 ? ` and ${held.length - 3} more` : "";
+      return yield* fail(
+        `The replay database must be empty: it holds ${held.slice(0, 3).join(", ")}${more}`,
+      );
+    }),
+  );
+
+/** The `CREATE DATABASE` options that copy the encoding and locales of the session's database. */
+const databaseOptions = (session: HistorySession) =>
+  Effect.map(
+    query(
+      session,
+      "Read the target database's locale",
+      `SELECT pg_encoding_to_char(encoding) AS encoding, datlocprovider AS provider,
+        datcollate AS collate, datctype AS ctype, datlocale AS locale, daticurules AS rules
+      FROM pg_database WHERE datname = current_database()`,
+    ),
+    ([row]) => {
+      const text = (column: string) => literal(String(row?.[column]));
+      const provider = row?.["provider"];
+      return [
+        "TEMPLATE template0",
+        `ENCODING ${text("encoding")}`,
+        `LOCALE_PROVIDER ${provider === "i" ? "icu" : provider === "b" ? "builtin" : "libc"}`,
+        `LC_COLLATE ${text("collate")}`,
+        `LC_CTYPE ${text("ctype")}`,
+        ...(provider === "i" ? [`ICU_LOCALE ${text("locale")}`] : []),
+        ...(provider === "b" ? [`BUILTIN_LOCALE ${text("locale")}`] : []),
+        ...(typeof row?.["rules"] === "string" ? [`ICU_RULES ${text("rules")}`] : []),
+      ].join(" ");
+    },
+  );
+
+/** `url` with its database replaced: `pg` ignores a `database` option beside a URL. */
+const withDatabaseName = (url: string, database: string): string =>
+  url.replace(
+    /^([^:]+:\/\/[^/?#]*)(?:\/[^?#]*)?/,
+    (_, authority: string) => `${authority}/${encodeURIComponent(database)}`,
+  );
+
+/** A database on the target's server for the duration of `use`, dropped however `use` ends. */
+const withTemporaryDatabase = <A, E, R>(
+  target: ReplayTarget,
+  use: (session: HistorySession) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> =>
+  Effect.gen(function* () {
+    const [row] = yield* query(
+      target.session,
+      "Read the target database's name",
+      "SELECT current_database() AS name",
+    );
+    const name = `${replayPrefix}${digest(String(row?.["name"])).slice(0, 16)}`;
+    const quoted = quoteIdent(name);
+    const options = yield* databaseOptions(target.session);
+    const run = (sql: string, message: (cause: unknown) => string) =>
+      Effect.tryPromise({
+        catch: (cause) => new PostgresExecutionError({ message: message(cause) }),
+        try: () => target.session.query(sql),
+      });
+    const drop = `DROP DATABASE ${quoted} WITH (FORCE)`;
+    const create = Effect.flatMap(
+      run(
+        `DROP DATABASE IF EXISTS ${quoted} WITH (FORCE)`,
+        (cause) =>
+          `Cannot drop the leftover replay database ${quoted} on the target's server: ${describeCause(cause)}`,
+      ),
+      () =>
+        run(`CREATE DATABASE ${quoted} ${options}`, (cause) =>
+          (cause as { code?: string }).code === "42501"
+            ? privilegeMessage
+            : `Cannot create the replay database ${quoted} on the target's server: ${describeCause(cause)}`,
+        ),
+    );
+    // Interruption is held back until the database is dropped.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        yield* create;
+        const exit = yield* Effect.exit(
+          restore(withClient(withDatabaseName(target.url, name), use)),
+        );
+        yield* run(drop, (cause) => {
+          const earlier = Exit.isFailure(exit)
+            ? Option.map(Cause.findErrorOption(exit.cause), describeCause)
+            : Option.none<string>();
+          const first = Option.match(earlier, {
+            onNone: () => "",
+            onSome: (message) => `${message.replace(/\.$/, "")}. `,
+          });
+          return `${first}Cannot drop the replay database ${quoted} on the target's server: ${describeCause(cause).replace(/\.$/, "")}. Drop it with ${drop}.`;
+        });
+        return yield* exit;
+      }),
+    );
+  });
+
+/**
+ * ADR 0032 Decision 1: runs `use` on a replay database. That is `options.replayDatabase`, which
+ * must be an empty database of a PostgreSQL 18 server, or else a temporary database on the
+ * server of `target`, created from the target's session. `use` must leave nothing committed.
+ */
+export const withReplayDatabase = <A, E, R>(
+  target: ReplayTarget | undefined,
+  options: ReplayOptions,
+  use: (session: HistorySession) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | PostgresExecutionError, R> => {
+  const supplied = options.replayDatabase;
+  if (supplied !== undefined) {
+    return withClient(supplied, (session) =>
+      Effect.flatMap(checkEmpty(session), () => use(session)),
+    ).pipe(redacted(supplied));
+  }
+  return target === undefined
+    ? fail(compactMessage)
+    : withTemporaryDatabase(target, use).pipe(redacted(target.url));
+};
+
+/** The state of the replayed database after one migration: the history row apply would write. */
+export interface ReplaySnapshot {
+  readonly fingerprint: CatalogFingerprint;
+  readonly migration: MigrationSource;
+  readonly model: DatabaseSchema;
+}
+
+/** Checks a prefix without a database: apply's run validation, then every script. */
+export const checkPrefix = (
+  prefix: readonly MigrationSource[],
+): Effect.Effect<
+  readonly { readonly migration: MigrationSource; readonly script: Script }[],
+  PostgresExecutionError
+> =>
+  Effect.gen(function* () {
+    if (!migrationRun("up", prefix, undefined, digest)) {
+      return yield* fail("Invalid migration IDs, SQL or checksums");
+    }
+    if (!prefix.length) {
+      return yield* fail("Expected a migration prefix");
+    }
+    return yield* Effect.forEach(prefix, (migration) =>
+      parseScript(migration.sql).pipe(
+        Effect.map((script) => ({ migration, script })),
+        Effect.mapError(
+          (error) =>
+            new PostgresExecutionError({ message: error.message, migrationId: migration.id }),
+        ),
+      ),
+    );
+  });
+
+const nothingWritten = "Nothing was written to the target database.";
+
+export interface ReplayRun {
+  /** Ends the message of a failure; by default, that nothing was written to the target. */
+  readonly nothingWritten?: string;
+}
+
+/** The SQLSTATEs of a missing relation, function or operator, type or other object, and schema. */
+const undefinedObject = new Set(["42P01", "42883", "42704", "3F000"]);
+
+const externalHint = "If it is an external object, declare it in the schema files";
+
+interface StandIn {
+  readonly label: string;
+  readonly sql: string;
+}
+
+const qualified = (schema: string, name: string) => `${quoteIdent(schema)}.${quoteIdent(name)}`;
+
+const typeSql = (type: unknown) => signatureType(type as DataType);
+
+const tableStandIn = ({ columns, constraints, identity, name }: DatabaseTable): StandIn => {
+  const elements = [
+    ...columns.map((column) => {
+      const notNull = column.constraints.some((item) => item.kind === "NotNull");
+      return `${quoteIdent(column.name)} ${typeSql(column.dataType)}${notNull ? " NOT NULL" : ""}`;
+    }),
+    ...constraints.map((constraint) => {
+      const key = (constraint.properties["columns"] as readonly string[]).map(quoteIdent);
+      return `${constraint.kind === "PrimaryKey" ? "PRIMARY KEY" : "UNIQUE"} (${key.join(", ")})`;
+    }),
+  ];
+  return {
+    label: `table ${identity.schema}.${name}`,
+    sql: `CREATE TABLE ${qualified(identity.schema!, name)} (${elements.join(", ")})`,
+  };
+};
+
+const functionStandIn = ({ definition, identity, name, signature }: DatabaseFunction): StandIn => {
+  const returns = definition["returns"] as unknown as {
+    readonly setOf?: boolean;
+    readonly type: DataType;
+  };
+  const result = typeSql(returns.type);
+  const setOf = returns.setOf === true;
+  const volatility = definition["volatility"];
+  // A SQL function cannot return `trigger`.
+  const body =
+    result === "trigger"
+      ? "LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'"
+      : `LANGUAGE sql AS ${literal(`SELECT NULL::${result}${setOf ? " WHERE false" : ""}`)}`;
+  return {
+    label: `function ${identity.schema}.${name}`,
+    sql: [
+      `CREATE FUNCTION ${qualified(identity.schema!, name)}(${signature.map(typeSql).join(", ")})`,
+      `RETURNS ${setOf ? "SETOF " : ""}${result}`,
+      ...(typeof volatility === "string" ? [volatility.toUpperCase()] : []),
+      body,
+    ].join(" "),
+  };
+};
+
+/** The declared extensions, each after the declared ones it requires. */
+const orderedExtensions = (session: HistorySession, extensions: readonly DatabaseExtension[]) =>
+  Effect.gen(function* () {
+    // `plpgsql` is installed in every database.
+    let pending = extensions.filter(({ name }) => name !== "plpgsql");
+    if (pending.length < 2) {
+      return pending;
+    }
+    const rows = yield* query(
+      session,
+      "Read the requirements of the external extensions",
+      `SELECT e.name, v.requires::text[] AS requires FROM pg_available_extensions e
+      JOIN pg_available_extension_versions v ON v.name = e.name AND v.version = e.default_version
+      WHERE e.name IN (${pending.map(({ name }) => literal(name)).join(", ")})`,
+    );
+    const requires = new Map(
+      rows.map((row) => [row["name"], (row["requires"] ?? []) as readonly string[]]),
+    );
+    const ordered: DatabaseExtension[] = [];
+    while (pending.length) {
+      const waiting = new Set(pending.map(({ name }) => name));
+      const ready = pending.filter(
+        ({ name }) => !requires.get(name)?.some((other) => waiting.has(other)),
+      );
+      const next = ready.length ? ready : pending;
+      ordered.push(...next);
+      pending = pending.filter((extension) => !next.includes(extension));
+    }
+    return ordered;
+  });
+
+/**
+ * ADR 0032 Decision 2: creates one stand-in for each declaration of `externals`, in dependency
+ * order. Must run in the replay transaction, before the first migration.
+ */
+const createStandIns = (session: HistorySession, externals: DatabaseExternals, outcome: string) =>
+  Effect.gen(function* () {
+    const { enums = [], extensions = [], functions = [], tables = [] } = externals;
+    const schemas = new Set([
+      ...[...enums, ...tables, ...functions].map(({ identity }) => identity.schema!),
+      ...extensions.map(({ schema }) => schema ?? "public"),
+    ]);
+    // These exist in every database.
+    for (const name of ["public", "pg_catalog", "information_schema"]) {
+      schemas.delete(name);
+    }
+    const standIns: readonly StandIn[] = [
+      ...[...schemas].map((name) => ({
+        label: `schema ${name}`,
+        sql: `CREATE SCHEMA ${quoteIdent(name)}`,
+      })),
+      ...(yield* orderedExtensions(session, extensions)).map(({ name, schema }) => ({
+        label: `extension ${name}`,
+        sql: `CREATE EXTENSION ${quoteIdent(name)} SCHEMA ${quoteIdent(schema ?? "public")}`,
+      })),
+      ...enums.map(({ identity, name, values }) => ({
+        label: `type ${identity.schema}.${name}`,
+        sql: `CREATE TYPE ${qualified(identity.schema!, name)} AS ENUM (${values.map(literal).join(", ")})`,
+      })),
+      ...tables.map(tableStandIn),
+      ...functions.map(functionStandIn),
+    ];
+    for (const { label, sql } of standIns) {
+      yield* Effect.tryPromise({
+        catch: (cause) =>
+          new PostgresExecutionError({
+            message: `Replay cannot create the stand-in for external ${label}: ${describeServerError(cause).replace(/\.$/, "")}. ${outcome}`,
+          }),
+        try: () => session.query(sql),
+      });
+    }
+  });
+
+/**
+ * ADR 0032 Decision 2: runs `prefix` on the empty database of `session` in one transaction that is
+ * always rolled back, with the statements after `COMMIT` inside it, and returns the snapshot after
+ * each migration. `use` runs before the rollback.
+ */
+export const replay = <E = never, R = never>(
+  session: HistorySession,
+  prefix: readonly MigrationSource[],
+  externals?: DatabaseExternals,
+  use?: (snapshots: readonly ReplaySnapshot[]) => Effect.Effect<void, E, R>,
+  run: ReplayRun = {},
+): Effect.Effect<readonly ReplaySnapshot[], E | PostgresExecutionError, R> =>
+  Effect.gen(function* () {
+    const checked = yield* checkPrefix(prefix);
+    const outcome = run.nothingWritten ?? nothingWritten;
+    return yield* inTransaction(session, () =>
+      Effect.gen(function* () {
+        yield* createStandIns(session, externals ?? {}, outcome);
+        const snapshots: ReplaySnapshot[] = [];
+        let scope = scopeOf({ snapshot: emptySchema });
+        for (const { migration, script } of checked) {
+          const { id } = migration;
+          const total = script.steps.at(-1)?.number ?? script.commit;
+          const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) => {
+            const code = (cause as { code?: string }).code ?? "";
+            const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
+            return new PostgresExecutionError({
+              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${outcome}`,
+              migrationId: id,
+              statementCount: total,
+              statementNumber: statement.number,
+            });
+          };
+          const snapshot = yield* Effect.gen(function* () {
+            scope = yield* executeUp(session, id, script, scope, statementFailure);
+            for (const step of script.steps) {
+              const sql = transactionalStep(step);
+              yield* Effect.tryPromise({
+                catch: (cause) => statementFailure(id, step, cause),
+                try: () => session.query(sql),
+              });
+            }
+            return yield* inspect(session, scope);
+          }).pipe(
+            Effect.mapError((error) =>
+              error.statementNumber === undefined
+                ? new PostgresExecutionError({
+                    message: `Replay of migration ${id} failed: ${error.message.replace(/\.$/, "")}. ${outcome}`,
+                    migrationId: id,
+                  })
+                : error,
+            ),
+          );
+          snapshots.push({ ...snapshot, migration });
+        }
+        if (use) {
+          yield* use(snapshots);
+        }
+        return snapshots;
+      }),
+    );
+  });

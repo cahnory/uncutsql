@@ -18,6 +18,7 @@ import {
   readMigrationFile,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { replayOptions } from "./replay.ts";
 
 export class ApplicationError extends Data.TaggedError("ApplicationError")<{
   readonly message: string;
@@ -117,17 +118,25 @@ export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, l
         const identity =
           "table" in change
             ? change.table
-            : "view" in change
-              ? change.view.identity
-              : "trigger" in change
-                ? change.trigger.identity
-                : "namespace" in change
-                  ? change.namespace.identity
-                  : "sequence" in change
-                    ? change.sequence.identity
-                    : "function" in change
-                      ? change.function.identity
-                      : change.after.identity;
+            : "target" in change
+              ? change.target
+              : "view" in change
+                ? change.view.identity
+                : "trigger" in change
+                  ? change.trigger.identity
+                  : "namespace" in change
+                    ? change.namespace.identity
+                    : "sequence" in change
+                      ? change.sequence.identity
+                      : "function" in change
+                        ? change.function.identity
+                        : "enum" in change
+                          ? change.enum.identity
+                          : "extension" in change
+                            ? { name: change.extension.name }
+                            : "identity" in change.after
+                              ? change.after.identity
+                              : { name: change.after.name };
         return `${change._tag} ${JSON.stringify(identity)}`;
       });
       return yield* Effect.fail(
@@ -183,6 +192,7 @@ export const adoptGenerated = (
   target: string,
   directory: string,
   id: number,
+  replayDatabase?: string,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -206,6 +216,7 @@ export const adoptGenerated = (
         files.filter((file) => file.id <= id),
         (actual, expected) => verifySchema(actual, expected, `schema at migration ${id}`),
         id === lock.lastMigrationId ? lock.database : undefined,
+        replayOptions(lock, replayDatabase),
       );
     }),
   );

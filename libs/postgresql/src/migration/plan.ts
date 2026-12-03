@@ -3,6 +3,8 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CommentTarget } from "../codecs/comment.ts";
+import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
@@ -13,6 +15,8 @@ import type {
   SequenceOption,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
+import type { CreateTrigger } from "../codecs/create-trigger.ts";
+import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -27,16 +31,45 @@ import type { TypeName } from "../codecs/type-name.ts";
 export type Generation = IdentityColumnConstraint["generation"];
 
 export interface MigrationPlan {
-  /** Already in execution order (Decision 2). */
+  /** The statements of the transaction, already in execution order (Decision 2). */
   readonly operations: readonly MigrationOperation[];
+  /** A kept index only gains or loses `CONCURRENTLY`: the plan is not empty without statements. */
+  readonly optInChanged?: true;
+  /** The statements after `COMMIT`, in execution order (ADR 0030 Decision 3). Absent when empty. */
+  readonly steps?: readonly MigrationStep[];
   readonly warnings: readonly MigrationWarning[];
 }
+
+/**
+ * A statement that runs after `COMMIT`, outside the transaction: a drop or a build with
+ * `concurrently` (a `CreateIndex` has it in its definition), or the comment of a built index.
+ */
+export type MigrationStep = Extract<
+  MigrationOperation,
+  { readonly _tag: "CommentOn" | "CreateIndex" | "DropIndex" }
+>;
 
 /** One statement each, except `CheckEmpty` (Decision 4). Every name is schema-qualified. */
 export type MigrationOperation =
   | { readonly _tag: "LockTable"; readonly table: TableIdentity } // drop guards only
   | { readonly _tag: "CheckEmpty"; readonly column?: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateSchema" | "DropSchema"; readonly name: string }
+  /** With an explicit `SCHEMA`, never `IF NOT EXISTS` or `CASCADE` (ADR 0026 Decision 5). */
+  | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
+  | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
+  | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
+  /** Enum types (ADR 0028 Decision 4): never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. */
+  | { readonly _tag: "CreateType"; readonly definition: CreateEnumType }
+  | { readonly _tag: "DropType"; readonly type: TableIdentity }
+  | { readonly _tag: "RenameType"; readonly target: string; readonly type: TableIdentity }
+  | {
+      readonly _tag: "RenameValue";
+      readonly label: string;
+      readonly target: string;
+      readonly type: TableIdentity;
+    }
+  /** `ALTER TYPE … ADD VALUE`, with a `BEFORE` position or none. */
+  | { readonly _tag: "AddValue"; readonly definition: AlterTypeAddValue }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
@@ -46,7 +79,11 @@ export type MigrationOperation =
       readonly table: TableIdentity;
     }
   | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
-  | { readonly _tag: "DropIndex"; readonly index: TableIdentity }
+  | { readonly _tag: "DropIndex"; readonly concurrently?: true; readonly index: TableIdentity }
+  /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
+  | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
+  /** Never `IF EXISTS` or `CASCADE`. */
+  | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
   | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
@@ -59,7 +96,9 @@ export type MigrationOperation =
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
   | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
   /** One `DROP FUNCTION … RESTRICT`, dependents first. */
-  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] };
+  | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
+  /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
+  | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string };
 
 /** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
@@ -96,6 +135,8 @@ export type AlterTableAction =
       readonly collation?: string;
       readonly column: string;
       readonly type: TypeName;
+      /** The conversion of the old values, when PostgreSQL has no cast without `USING`. */
+      readonly using?: Expression;
     }
   | {
       readonly _tag: "SetDefault" | "SetExpression";
@@ -123,6 +164,7 @@ export type MigrationDiagnosticCode =
   | "DerivedNameCollision"
   | "GeneratedDependency"
   | "ImplicitSequenceNameCollision"
+  | "NewEnumValueUsed"
   | "PredefinedNamespace"
   | "ReservedName"
   | "RetainedForeignKey"
@@ -131,6 +173,9 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
+  | "UnsupportedEnumValueOrder"
+  | "UnsupportedEnumValueRemoval"
+  | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
@@ -161,6 +206,7 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 export interface MigrationWarning {
   readonly code:
     | "ColumnDataLoss"
+    | "ConcurrentIndexFallback"
     | "FunctionDependentsRebuilt"
     | "FunctionRecreated"
     | "MaterializedViewComputed"
@@ -169,7 +215,8 @@ export interface MigrationWarning {
     | "SequenceRestarted"
     | "SequenceStartChanged"
     | "TableDataLoss"
-    | "TypeConversion";
+    | "TypeConversion"
+    | "UniquenessNotEnforced";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;

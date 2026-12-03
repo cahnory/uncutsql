@@ -11,6 +11,7 @@ SQLite also a driver, by package name:
 | [`evolution`](examples/evolution)                                                                                             | Successive schema revisions: diff, migrations and a rename   |
 | [`codegen`](examples/codegen)                                                                                                 | Kysely interfaces and Effect SQL models from a SQLite schema |
 | [`codegen-postgresql`](examples/codegen-postgresql), [`-mysql`](examples/codegen-mysql), [`-duckdb`](examples/codegen-duckdb) | The same generators on other dialects                        |
+| [`postgresql-adoption`](examples/postgresql-adoption)                                                                         | An existing PostgreSQL database brought under migrations     |
 
 Run these commands from the **repository root** after `pnpm install`. No build
 is needed; workspace packages export TypeScript source.
@@ -155,6 +156,132 @@ node apps/demo/examples/codegen/effect-sql.ts
 
 The Effect SQL models and Kysely interfaces share the default branded IDs. A second Kysely module uses plain keys. Generation only reads the desired schemas. The separate
 exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
+
+## PostgreSQL `account_plan` enum
+
+[`examples/codegen-postgresql/schema/accounts.uncut.sql`](examples/codegen-postgresql/schema/accounts.uncut.sql)
+declares the plan of an account as an enum:
+
+```sql
+CREATE TYPE account_plan AS ENUM ('free', 'pro');
+
+CREATE TABLE accounts (
+  -- other columns
+  plan account_plan NOT NULL DEFAULT 'free'
+);
+```
+
+- Generated code types `plan` as `"free" | "pro"`, as for the `enum('free', 'pro')`
+  column of the MySQL and DuckDB demos.
+- Add a label in the list, at the position where it should sort. The migration
+  uses `ALTER TYPE … ADD VALUE`.
+- A new label cannot be used in the migration that adds it, for example as the
+  default. Generate and apply the migration that adds it, then make the change
+  that uses it.
+- Labels cannot be removed or reordered. Declare the wanted labels under a new
+  type name and point the columns to it: the migration converts them through
+  `text`, which rewrites the table and fails on rows holding a removed label.
+- `apply` fails if the labels were changed in the database.
+
+## PostgreSQL comments
+
+The same file documents the table and the `plan` column:
+
+```sql
+COMMENT ON TABLE accounts IS 'Customer accounts.';
+
+COMMENT ON COLUMN accounts.plan IS 'Billing plan: ''free'' until upgraded.';
+```
+
+- The generated Kysely interfaces and Effect SQL models carry both as `/** … */`
+  documentation comments.
+- Changing a comment gives a migration with one `COMMENT ON` statement. Removing
+  the statement from the schema gives `COMMENT ON … IS NULL`.
+- `apply` fails if a comment was changed in the database.
+
+## PostgreSQL `updated_at` trigger
+
+[`examples/codegen-postgresql/schema/tickets.uncut.sql`](examples/codegen-postgresql/schema/tickets.uncut.sql)
+keeps `tickets.updated_at` current:
+
+```sql
+CREATE TABLE tickets (
+  -- other columns
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.updated_at := now(); RETURN NEW; END$$;
+
+CREATE TRIGGER tickets_set_updated_at BEFORE UPDATE ON tickets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+```
+
+- The default fills the column on insert, and makes it optional in the generated
+  insert types. The generators do not read triggers or function bodies.
+- `now()` is the start of the transaction. Use `clock_timestamp()` for the time
+  of the update itself.
+- A changed body is migrated with `CREATE OR REPLACE FUNCTION`, and the trigger
+  stays in place, including across a column type change that rewrites the table.
+- `apply` fails if the function body was edited in the database, or if the
+  trigger was disabled there.
+
+Generate the migration from the repository root, then apply it to an empty
+PostgreSQL database:
+
+```sh
+pnpm demo:cli --config examples/codegen-postgresql/uncutsql.config.json generate examples/codegen-postgresql/schema .local/postgresql
+pnpm demo:cli --config examples/codegen-postgresql/uncutsql.config.json --driver @uncutsql/postgresql-driver apply postgresql://localhost/uncutsql_demo .local/postgresql
+```
+
+## Adopt an existing PostgreSQL database (Hoppscotch)
+
+[`examples/postgresql-adoption`](examples/postgresql-adoption) brings a database
+that UncutSQL did not create under migrations, then changes it:
+
+- [`upstream/`](examples/postgresql-adoption/upstream/README.md) is an unchanged
+  copy of the 22 Prisma migrations of Hoppscotch (MIT).
+- [`auth.sql`](examples/postgresql-adoption/auth.sql) stands in for the
+  `auth.users` table of Supabase Auth. `managedSchemas` is `["public"]`, so
+  `auth` is never altered. Hoppscotch itself does not use Supabase.
+- The change links each user to an auth account: it declares `auth.users` as
+  external in `schema/3-externals.uncut.sql`, and adds `"authUserId"` and its
+  foreign key to `schema/6-tables/public/user.uncut.sql`. A new column must come
+  after the existing ones.
+- `schema/` (after the change), `migrations/` and `generated/` are what the
+  commands write. The `json` mapping to `string` assumes a driver that returns
+  JSON as text.
+
+Run the whole sequence from the repository root, on embedded PostgreSQL 18.7 or on
+the PostgreSQL 18.7 server named by `UNCUTSQL_POSTGRES_URL`:
+
+```sh
+pnpm --filter @uncutsql/demo exec node --test tests/postgresql-adoption.test.ts
+```
+
+In your own project, the same sequence is:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f auth.sql    # stand-in for Supabase Auth
+for f in upstream/migrations/*/migration.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
+uncutsql extract "$DATABASE_URL" schema
+uncutsql generate
+uncutsql adopt "$DATABASE_URL" 1
+# declare auth.users and add "authUserId", as described above
+uncutsql generate
+uncutsql apply "$DATABASE_URL"
+uncutsql codegen
+uncutsql compact 2 --yes --replay-database "$SCRATCH_URL"   # optional
+```
+
+`extract` refuses to overwrite a schema, so start without `schema/`, `migrations/`
+and `generated/`. To check the committed generated code without a database:
+
+```sh
+pnpm demo:cli --config examples/postgresql-adoption/uncutsql.config.json codegen --check
+```
+
+When a change to UncutSQL alters an output, the test fails on the file comparison.
+To refresh the files, run the sequence up to `codegen` in a scratch copy of the
+example, then copy back `schema/`, `migrations/` and `generated/`.
 
 ## Tests
 
