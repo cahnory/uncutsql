@@ -24,7 +24,7 @@ Terms used in this roadmap:
 2. Structure comes from SQL statements only. Static replay never reads the lock snapshot, Git, or comments (`-- uncutsql-chain`, `-- uncutsql-decisions`, the down section) to compute a structure. Commands may still compare the result with the lock or a header.
 3. Statements apply in source order. Several documents apply in `Dialect.combineSchemas` order.
 4. A statement whose precondition fails (missing object, existing object, incompatible change) is an error located at that statement. It is never skipped or applied partly.
-5. Two structures are equal when `diffDatabases` reports no change between them, the comparison `generate` already uses, unless the SCR-01 ADR decides a stricter one.
+5. Two structures are equal when `diffDatabases` reports no change between them after the dialect's normal form, which ignores only distinctions the engine does not store ([ADR 0036](../adr/0036-script-semantics.md) Decision 5). `generate` still compares raw models with `diffDatabases`.
 6. Every generated migration can be replayed statically. For every conformance fixture, the static replay of the generated up file gives the fixture's model, and the up file followed by the teardown file gives the baseline.
 7. The [dialects roadmap invariants](dialects.md#architectural-invariants) apply, in particular: core never interprets SQL text, a base dialect never branches on its derivatives, shared components are extracted only when two dialects need them, and parsing and encoding stay symmetrical for every new statement.
 8. Left open on purpose: how decisions and object identity (renames) are tracked across migrations, whether by reading the SQL or by metadata. No task decides it, adds metadata for it, or infers renames across migrations. Rebase decisions are resolved by the user, with no suggestions.
@@ -87,13 +87,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - what the language services show inside a script: the structure as of a statement or the final structure, for completion, hover, go-to-definition and rename, and how an object defined by `CREATE` and later changed by `ALTER` or `RENAME` in the same script is navigated;
   - what `verify` (SCR-09) does with a migration that contains a statement not supported yet;
   - the implementation slices per dialect for SCR-03 to SCR-07.
-  - Done (SCR-01-1): [ADR 0036](../adr/0036-script-semantics.md). Its Decision 5 compares structures with `diffDatabases` after a per-dialect normal form, because raw models differ in written form (PostgreSQL column `REFERENCES` against the generated `ADD CONSTRAINT … FOREIGN KEY`).
+  - Done (SCR-01-1): [ADR 0036](../adr/0036-script-semantics.md). Its Decision 5 compares structures with `diffDatabases` after a per-dialect normal form, because raw models differ in written form (PostgreSQL column `REFERENCES` against the generated `ADD CONSTRAINT … FOREIGN KEY`). It amends invariant 5.
 
 **Acceptance:** the ADR is accepted, it decides every item above, and the inventory lists every dialect and derived target.
 
 **Depends on:** —
 
-**Design:** [ADR 0036](../adr/0036-script-semantics.md). Decided: the rule in Goal and scope and invariants 1 to 10. Out of this ADR: cross-migration decision and identity tracking (invariant 8).
+**Design:** [ADR 0036](../adr/0036-script-semantics.md). Decided: the rule in Goal and scope and invariants 1 to 4 and 6 to 10; Decision 5 amends invariant 5. Out of this ADR: cross-migration decision and identity tracking (invariant 8).
 
 ### SCR-02 — Static replay conformance checks
 
@@ -181,7 +181,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-09 — Chain verification
 
-- [ ] `uncutsql verify` statically replays the chain, from the root or from a compacted baseline, and checks each migration against its header schema digest, or against `diffDatabases` equality if the ADR decides that exact digests cannot match.
+- [ ] `uncutsql verify` statically replays the chain, from the root or from a compacted baseline, and checks each migration against its header schema digest, or against the structural equality of invariant 5 ([ADR 0036](../adr/0036-script-semantics.md) Decision 5), since that decision says exact digests cannot match.
 - [ ] It checks that the replayed tip equals the lock's `database`.
 - [ ] It handles migrations with statements not supported yet as the ADR decides.
 - [ ] Document the check in `libs/cli/README.md`.
