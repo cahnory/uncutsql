@@ -238,21 +238,9 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 ### SCR-10 — Rebase ADR
 
 - [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) for `uncutsql rebase`. Decided, to be recorded:
-  - the branch's own migrations are those after the longest common prefix of migration hashes between the branch's chain and the target chain;
-  - the base structure is the static replay of the target chain, and each branch migration's SQL is replayed on it statement by statement;
-  - when every statement applies, the migration keeps its SQL: it is renumbered after the target's tip, its header gets the new parent hash and schema digest, and the lock is rewritten;
-  - when a statement fails, rebase records a rebase decision: `retarget` (with a target object), `skip`, `regenerate` (rebuild this step with the existing migration decisions flow) or `pending` (the default: rebase stops, `--interactive` prompts, CI fails). Rebase makes no suggestions (invariant 8);
-  - after the last migration, the replayed structure must equal the structure of the branch's schema sources; a difference stops rebase and lists the differences;
-  - rebase is only for migrations that have not reached a shared database. A database that applied the old branch migrations must be rolled back or reset; this is documented, not detected.
-  - Done (SCR-10-1): recorded in [ADR 0037](../adr/0037-rebase.md).
+  - Done (SCR-10-1): [ADR 0037](../adr/0037-rebase.md) records the branch's own migrations (after the common hash prefix), statement-by-statement replay on the target chain's static replay, renumbering with a rewritten header and lock on success, rebase decisions (`retarget`, `skip`, `regenerate`, `pending` by default, no suggestions) on failure, the final check against the schema sources, and rebase only for migrations not on a shared database (documented, not detected).
 - [x] Decide, in the same ADR:
-  - how rebase obtains the target chain (for example a Git ref's tip read with `git show`, a directory path, or the working tree after a conflicted merge). Rebase never reads past versions of the lock from Git history;
-  - the command name, arguments and output;
-  - where rebase decisions are written, and whether the existing decision file format is extended;
-  - what happens to a rebased migration's `-- uncutsql-decisions` comment;
-  - what rebase does when the final check fails: stop only, or offer an extra migration;
-  - the implementation slices for SCR-11.
-  - Done (SCR-10-1): a `--onto` directory, a separate `uncutsql.rebase.json`, the decisions comment kept, stop only, slices SCR-11-1 to SCR-11-5 ([ADR 0037](../adr/0037-rebase.md)).
+  - Done (SCR-10-1): a `--onto` directory (no lock history read from Git), a separate `uncutsql.rebase.json`, the decisions comment kept, stop only when the final check fails, and slices SCR-11-1 to SCR-11-5.
 
 **Acceptance:** the ADR is accepted and decides every item above.
 
