@@ -284,12 +284,14 @@ Options:
   (default `uncutsql.rebase.json` in the project directory). They stop before rebasing.
 - `--confirm-externals`: confirm new or changed externals without prompting.
 
-Rebase stops with a nonzero exit when a statement no longer applies and no answer is given.
+Rebase stops with a nonzero exit when a statement no longer applies, or the final check fails, and
+no answer is given.
 
 ### Rebase decisions
 
 A statement that no longer applies on the target, for example one that changes a column the
-target renamed, gets a decision. Its answer is one of:
+target renamed, gets a decision with an id `<sha256>/<statement>`. The table below applies to
+statement decisions. Its answer is one of:
 
 | Answer                                      | Effect                                                                           |
 | ------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -303,6 +305,23 @@ migration, then answer them. Rebase proposes no answers.
 
 `skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
+
+A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
+`{ "action": "pending" }` or `{ "action": "regenerate" }` only.
+
+When the replayed chain differs from the schema sources, rebase records a decision with id `final`
+and lists the differences in its message. Its answer is one of:
+
+| Answer                                             | Effect                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                          | Unanswered. Rebase stops.                                                                                |
+| `{ "action": "regenerate", "from": "000006.sql" }` | Replace the branch migration named by `from`, and the ones after it, with one generated from the schema. |
+
+`from` is the original file name of the first branch migration to replace.
+
+After `skip` or `retarget`, the migration's down section is replaced by
+`-- uncutsql-down unavailable: rebase edited statements <n, …> of the up SQL.` That migration can
+no longer be rolled back.
 
 ### Git recipe
 
