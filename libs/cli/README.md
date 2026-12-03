@@ -186,6 +186,23 @@ the cause and run `apply` again. MySQL commits each DDL statement, so its driver
 progress and resumes at the failed statement; see the
 [MySQL driver](../mysql-driver/README.md#when-a-migration-fails).
 
+## Confirm external objects
+
+[`DECLARE EXTERNAL`](../postgresql/README.md#objects-that-another-tool-owns) states what another
+tool owns, and UncutSQL cannot check it against your database. When a migration would write a new
+or changed external into `uncutsql.lock.json`, `generate` writes nothing and lists them:
+
+```text
+New or changed externals need confirmation before they are written to the lock:
+  new table auth.users
+Check that they match the database, then run generate with --confirm-externals.
+```
+
+Confirm with `uncutsql generate --confirm-externals`, or answer the question that
+`generate --interactive` asks (the default is no). Externals already in the lock and removed
+externals need no confirmation. Editing only externals writes no migration and asks nothing; the
+confirmation comes with the next migration. Decision-file writing options ask nothing.
+
 ## Review removals and renames
 
 When a table or column present in the last migration is missing from your schema, UncutSQL
@@ -260,6 +277,10 @@ uncutsql extract postgresql://app@db.example.com/app schema/
 uncutsql generate schema/ migrations
 uncutsql adopt postgresql://app@db.example.com/app 1 migrations
 ```
+
+If the extracted schema declares external objects, the first `generate` needs
+[`--confirm-externals`](#confirm-external-objects), and `extract` says so (with a `dialect`
+configured).
 
 `extract` groups each table with its indexes and triggers. Use a file name such as
 `schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
@@ -414,12 +435,12 @@ existing ones.
 **5. Migrate.**
 
 ```sh
-uncutsql generate                      # writes migrations/000002.sql
+uncutsql generate --confirm-externals  # writes migrations/000002.sql
 uncutsql apply "$DATABASE_URL"
 ```
 
-`auth.users` must exist in every database you apply this to. A later `extract` writes the
-declaration itself.
+`--confirm-externals` [confirms](#confirm-external-objects) the new declaration of `auth.users`.
+It must exist in every database you apply this to. A later `extract` writes the declaration itself.
 
 **6. Generate code.**
 

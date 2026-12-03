@@ -40,7 +40,7 @@ const project = (dialect: keyof typeof dialects, ...schemas: string[]) => {
   const writeSchema = (sql: string) => writeFileSync(path("schema.sql"), sql);
   for (const sql of schemas) {
     writeSchema(sql);
-    const result = run("generate");
+    const result = run("generate", "--confirm-externals");
     assert.equal(result.status, 0, result.stderr);
   }
   const migration = (id: number) => path(`migrations/00000${id}.sql`);

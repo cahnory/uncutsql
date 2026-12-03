@@ -133,7 +133,7 @@ test(
             for (const file of [externals, users]) {
               writeFileSync(join(schema, file), committed("schema", file));
             }
-            ok(["generate", "schema"]);
+            ok(["generate", "schema", "--confirm-externals"]);
             for (const file of ["000002.sql", "uncutsql.lock.json"]) {
               assert.equal(read(cwd, "migrations", file), committed("migrations", file), file);
             }

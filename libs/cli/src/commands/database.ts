@@ -1,7 +1,8 @@
 import { Console, Effect, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { formatExtractOmissions } from "@uncutsql/core";
+import { changedExternals, formatExtractOmissions } from "@uncutsql/core";
+import type { ExtractedPart } from "@uncutsql/core";
 
 import { adoptGenerated, applyGenerated } from "../apply.ts";
 import { compactGenerated } from "../compact.ts";
@@ -142,6 +143,28 @@ const extractedMessage = (path: string, parts: number, adoptable: boolean) => {
     : `Extracted schema to ${path}. This driver cannot adopt an existing database yet: generate migrations from this schema and apply them to a new database; applying them to this database is not supported.`;
 };
 
+const externalsNote =
+  "The schema declares externals: the first generate from it needs --confirm-externals, or a confirmation under --interactive.";
+
+/**
+ * Whether the dialect reads externals in the extracted parts. Only the message depends on it, so
+ * `false` also when no dialect is configured or it cannot read them: extraction has succeeded.
+ */
+const declaresExternals = (
+  config: Parameters<typeof loadConfiguredDialect>[0],
+  parts: readonly ExtractedPart[],
+) =>
+  Effect.gen(function* () {
+    if (!parts.length) {
+      return false;
+    }
+    const dialect = yield* loadConfiguredDialect(config);
+    const documents = yield* Effect.forEach(parts, (part) => dialect.parse(part.sql));
+    const ast = documents.length > 1 ? dialect.combineSchemas!(documents) : documents[0]!;
+    const { externals } = yield* dialect.toDatabaseSchema(ast, "after");
+    return changedExternals(undefined, externals).length > 0;
+  }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+
 export const extract = Command.make(
   "extract",
   {
@@ -199,8 +222,9 @@ export const extract = Command.make(
       if (path !== "-") {
         yield* Console.log(extractedMessage(path, parts.length, driver.adopt !== undefined));
       }
+      const declared = yield* declaresExternals(config, parts);
       // Stdout holds only SQL when it is the destination.
-      for (const note of notes) {
+      for (const note of declared ? [...notes, externalsNote] : notes) {
         yield* path === "-" ? Console.error(note) : Console.log(note);
       }
     }),

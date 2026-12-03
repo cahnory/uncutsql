@@ -108,6 +108,21 @@ whatever N is, and `replayDatabase` from `--replay-database <url>`. Absent value
 is no configuration key for the URL: it depends on the environment and can carry credentials, while
 `uncutsql.config.json` is committed. Drivers that replay in memory ignore both.
 
+## Confirmation of externals
+
+[ADR 0036](../../docs/adr/0036-script-semantics.md) amendment A3 to A5.
+
+- `generateMigration(dialect, ast, directory, decisions?, managedSchemas?, confirmExternals?)`
+  calls `confirmExternals` with core's `changedExternals(lock externals, desired externals)`, only
+  when a migration is about to be written. It runs under the writer lock, so the confirmed list is
+  the one written. Without the callback, or when it returns `false`, it fails with
+  `GenerationError` and publishes nothing. Breaking: API callers that add or change externals must
+  pass it.
+- `--interactive` uses one conversation for the decisions and the confirmation, because a second
+  reader on piped stdin would lose buffered answers. End of input declines.
+- `extract` parses the extracted parts with the configured dialect to decide whether to print its
+  note. Any failure there only omits the note.
+
 ## Review migration decisions
 
 Migration generation stops when columns or tables are removed until their intent

@@ -49,7 +49,11 @@ const fixture = async () => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-replay-"));
   const migrations = join(cwd, "migrations");
   for (const names of [["a"], ["a", "b"], ["a", "b", "c"]]) {
-    await Effect.runPromise(generateMigration(dialect, model(...names), migrations));
+    await Effect.runPromise(
+      generateMigration(dialect, model(...names), migrations, undefined, undefined, () =>
+        Effect.succeed(true),
+      ),
+    );
   }
   writeFileSync(join(cwd, "driver.mjs"), driver(JSON.stringify(import.meta.resolve("effect"))));
   writeFileSync(join(cwd, "uncutsql.config.json"), JSON.stringify({ driver: "./driver.mjs" }));

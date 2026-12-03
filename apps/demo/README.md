@@ -266,7 +266,7 @@ uncutsql extract "$DATABASE_URL" schema
 uncutsql generate
 uncutsql adopt "$DATABASE_URL" 1
 # declare auth.users and add "authUserId", as described above
-uncutsql generate
+uncutsql generate --confirm-externals
 uncutsql apply "$DATABASE_URL"
 uncutsql codegen
 uncutsql compact 2 --yes --replay-database "$SCRATCH_URL"   # optional

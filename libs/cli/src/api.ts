@@ -3,6 +3,7 @@ export {
   generateMigration,
   prepareGeneratedDecisions,
 } from "./generate.ts";
+export type { ConfirmExternals } from "./generate.ts";
 export { adoptGenerated, applyGenerated, verifyGenerated } from "./apply.ts";
 export { hashMigration } from "./lock.ts";
 export { compareSchemas, renderMigration } from "./workflow.ts";

@@ -4,8 +4,9 @@ import { Command, Flag } from "effect/cli";
 import { resolveConfig, UsageError } from "../config.ts";
 import { readDecisions, writeDecisions } from "../decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions } from "../generate.ts";
-import { reportCommand } from "../prompts/conversation.ts";
-import { promptDecisions } from "../prompts/generate.ts";
+import type { ConfirmExternals } from "../generate.ts";
+import { reportCommand, withConversation } from "../prompts/conversation.ts";
+import { confirmExternals, promptDecisions } from "../prompts/generate.ts";
 import { loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { style } from "../terminal.ts";
 import { decisionFlags, selectWriter } from "./decision-flags.ts";
@@ -13,6 +14,11 @@ import { outputDirectory, root, schemaPath } from "./shared.ts";
 
 const inputs = {
   ...decisionFlags,
+  confirmExternals: Flag.Boolean("confirm-externals").pipe(
+    Flag.withoutNegation,
+    Flag.withDescription("Confirm new or changed externals before they are written to the lock."),
+    Flag.withDefault(false),
+  ),
   interactive: Flag.Boolean("interactive").pipe(
     Flag.withoutNegation,
     Flag.withDescription("Review migration choices interactively."),
@@ -73,21 +79,36 @@ export const generate = Command.make("generate", inputs, (input) =>
       const message = yield* writeDecisions(fresh, review.path, review.flag);
       return yield* Console.log(message.trimEnd());
     }
+    const write = <E, R>(reviewed: unknown, confirm?: ConfirmExternals<E, R>) =>
+      Effect.map(
+        generateMigration(
+          dialect,
+          ast,
+          directory,
+          reviewed,
+          managedSchemas,
+          input.confirmExternals ? () => Effect.succeed(true) : confirm,
+        ),
+        (result) =>
+          result.migrationPath
+            ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
+            : "No schema changes.",
+      );
     yield* reportCommand(
       review.mode === "interactive" ? "Generate migration" : undefined,
-      Effect.gen(function* () {
-        const reviewed =
-          review.mode === "interactive"
-            ? yield* promptDecisions(
+      review.mode === "interactive"
+        ? // One conversation, so that piped answers are read by a single reader.
+          withConversation("Generation cancelled.", (ui) =>
+            Effect.gen(function* () {
+              const reviewed = yield* promptDecisions(
                 yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas),
                 dialect.supportsDropGuards === true,
-              )
-            : yield* readDecisions(review);
-        const result = yield* generateMigration(dialect, ast, directory, reviewed, managedSchemas);
-        return result.migrationPath
-          ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
-          : "No schema changes.";
-      }),
+                ui,
+              );
+              return yield* write(reviewed, (changes) => confirmExternals(changes, ui));
+            }),
+          )
+        : Effect.flatMap(readDecisions(review), (reviewed) => write(reviewed)),
     );
   }),
 ).pipe(
