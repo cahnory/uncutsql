@@ -44,7 +44,7 @@ Terms used in this roadmap:
 | SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done |
 | SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done |
 | SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | Pending |
-| SCR-10 | SCR-01                                 | Rebase ADR                          | Pending |
+| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done |
 | SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | Pending |
 | SCR-12 | SCR-08, SCR-11, SCR-13                 | Release                             | Pending |
 | SCR-13 | SCR-09                                 | Externals at up and down            | Pending |
@@ -75,7 +75,7 @@ flowchart TD
     S13 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7,S8,S14 done
+    class S1,S2,S3,S4,S5,S6,S7,S8,S10,S14 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -237,26 +237,28 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 
 ### SCR-10 — Rebase ADR
 
-- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) for `uncutsql rebase`. Decided, to be recorded:
+- [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) for `uncutsql rebase`. Decided, to be recorded:
   - the branch's own migrations are those after the longest common prefix of migration hashes between the branch's chain and the target chain;
   - the base structure is the static replay of the target chain, and each branch migration's SQL is replayed on it statement by statement;
   - when every statement applies, the migration keeps its SQL: it is renumbered after the target's tip, its header gets the new parent hash and schema digest, and the lock is rewritten;
   - when a statement fails, rebase records a rebase decision: `retarget` (with a target object), `skip`, `regenerate` (rebuild this step with the existing migration decisions flow) or `pending` (the default: rebase stops, `--interactive` prompts, CI fails). Rebase makes no suggestions (invariant 8);
   - after the last migration, the replayed structure must equal the structure of the branch's schema sources; a difference stops rebase and lists the differences;
   - rebase is only for migrations that have not reached a shared database. A database that applied the old branch migrations must be rolled back or reset; this is documented, not detected.
-- [ ] Decide, in the same ADR:
+  - Done (SCR-10-1): recorded in [ADR 0037](../adr/0037-rebase.md).
+- [x] Decide, in the same ADR:
   - how rebase obtains the target chain (for example a Git ref's tip read with `git show`, a directory path, or the working tree after a conflicted merge). Rebase never reads past versions of the lock from Git history;
   - the command name, arguments and output;
   - where rebase decisions are written, and whether the existing decision file format is extended;
   - what happens to a rebased migration's `-- uncutsql-decisions` comment;
   - what rebase does when the final check fails: stop only, or offer an extra migration;
   - the implementation slices for SCR-11.
+  - Done (SCR-10-1): a `--onto` directory, a separate `uncutsql.rebase.json`, the decisions comment kept, stop only, slices SCR-11-1 to SCR-11-5 ([ADR 0037](../adr/0037-rebase.md)).
 
 **Acceptance:** the ADR is accepted and decides every item above.
 
 **Depends on:** SCR-01
 
-**Design:** this milestone's decided list; SCR-01 ADR.
+**Design:** [ADR 0037](../adr/0037-rebase.md), on this milestone's decided list and [ADR 0036](../adr/0036-script-semantics.md). Out of it: cross-migration identity and decision tracking (invariant 8).
 
 ### SCR-11 — `rebase` command
 
