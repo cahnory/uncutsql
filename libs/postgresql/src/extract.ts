@@ -546,6 +546,8 @@ const assignment = (
       case "CreateIndex":
       case "AlterTable":
         return table(statement.table, statement.schema);
+      case "DropTable":
+        return table(statement.tables[0]!.name, statement.tables[0]!.schema);
       case "AlterSequence":
         return table(statement.owner.table, statement.owner.schema);
       case "CreateView":

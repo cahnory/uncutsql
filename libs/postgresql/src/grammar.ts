@@ -52,6 +52,8 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import { dropTableRule } from "./codecs/drop-table.ts";
+import type { DropTable } from "./codecs/drop-table.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -74,7 +76,7 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 export interface PostgresqlGrammar {
   /** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`. */
   readonly alterSequence: Codec<AlterSequence>;
-  /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
+  /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
   /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
   readonly alterType: Codec<AlterTypeAddValue>;
@@ -125,6 +127,8 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DROP TABLE [schema.]name [, …]`. */
+  readonly dropTable: Codec<DropTable>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
   /** A frozen copy of the grammar's key words. */
@@ -214,7 +218,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = createViewRule({ names, query });
+  const dropTable = dropTableRule(names);
   const alterTable = alterTableRule({
+    columnDefinition,
     names,
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
@@ -247,6 +253,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      dropTable,
     }),
   );
   const statement = statementRule(statements);
@@ -272,6 +279,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    dropTable,
     expression,
     lexicon: freezeLexicon(lexicon),
     names,
@@ -307,8 +315,11 @@ export const schema: Codec<readonly Statement[]> = grammar.schema;
 /** `ALTER SEQUENCE … OWNED BY` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
-/** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
+/** `ALTER TABLE` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
+
+/** `DROP TABLE` of the default grammar. */
+export const dropTable: Codec<DropTable> = grammar.dropTable;
 
 /** `ALTER TYPE … ADD VALUE` of the default grammar. */
 export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;

@@ -472,10 +472,17 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       analysis.occurrences.push({ ...span(target), key: keyOf(...table), selection: span(name) });
       const statement = parsed.success.value[position] as {
         readonly action: {
+          readonly _tag: string;
           readonly constraint?: { readonly _tag: string; readonly name?: string };
         };
       };
       const constraint = node.children.find((child) => child.kind === "TableConstraint");
+      const { _tag: action } = statement.action;
+      if (action !== "AddConstraint" && action !== "SetDefault") {
+        // The other actions are analyzed only for the altered table.
+        addReferences(node);
+        continue;
+      }
       if (constraint === undefined) {
         // `ALTER COLUMN column SET DEFAULT expression`: the column is the first direct identifier.
         const column = identifiers(node)[0]!;

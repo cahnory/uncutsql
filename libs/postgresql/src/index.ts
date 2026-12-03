@@ -107,10 +107,17 @@ export type {
 export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
   AlterTable,
+  AlterTableAddColumn,
   AlterTableAddConstraint,
+  AlterTableDropColumn,
+  AlterTableDropConstraint,
+  AlterTableRenameColumn,
+  AlterTableRenameConstraint,
+  AlterTableRenameTable,
   AlterTableSetDefault,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
 export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";

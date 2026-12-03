@@ -35,8 +35,20 @@ To apply those migrations, also install
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
   is accepted the same way: it sets the column default, and a column that already has a default or
-  is an identity or generated column is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
-  INDEX` and `NOT VALID` are rejected with a message naming them.
+  is an identity or generated column is an error.
+- **`DROP TABLE a [, …]`** and **`ALTER TABLE [ONLY] table`** with `RENAME TO`,
+  `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT` or
+  `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them
+  declare, and fail at that statement when PostgreSQL would refuse them. `DROP TABLE` also removes
+  the table's indexes, constraints, triggers, owned sequences and comments; a view reading it or
+  another table's foreign key refuses it (a list may drop both). `DROP COLUMN` removes every index
+  and constraint that involves the column, and is refused while a view, a foreign key, a generated
+  column, a trigger or another default uses it, or when it is the last column. A rename carries
+  into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
+  their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
+  before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
+  rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`, `CASCADE` and `RESTRICT` on
+  these statements, and other statements such as `DROP VIEW`, are not supported yet.
 - **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that

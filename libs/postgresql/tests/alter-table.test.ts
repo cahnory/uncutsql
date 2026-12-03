@@ -136,14 +136,7 @@ test("a schema document dispatches ALTER TABLE and keeps statement order", () =>
 
 test("every other action, form and statement is a committed error that names it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["ALTER TABLE t ADD COLUMN c int", "ALTER TABLE … ADD COLUMN"],
-    ["ALTER TABLE t ADD c int", "ALTER TABLE … ADD COLUMN"],
-    ["ALTER TABLE t ADD IF NOT EXISTS c int", "ALTER TABLE … ADD COLUMN"],
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
-    ["ALTER TABLE t DROP COLUMN c", "ALTER TABLE … DROP COLUMN"],
-    ["ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE … DROP CONSTRAINT"],
-    ["ALTER TABLE t RENAME COLUMN a TO b", "ALTER TABLE … RENAME COLUMN"],
-    ["ALTER TABLE t RENAME TO u", "ALTER TABLE … RENAME TO"],
     [
       "ALTER TABLE ONLY s.t ALTER COLUMN a DROP DEFAULT",
       "ALTER TABLE … ALTER COLUMN … DROP DEFAULT",
@@ -196,8 +189,12 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     );
   }
   assert.match(
-    failure(documents as unknown as typeof statements, "DROP TABLE t"),
-    /CREATE or ALTER/,
+    failure(documents as unknown as typeof statements, "BEGIN"),
+    /The BEGIN statement at 1:1 is not supported yet/,
+  );
+  assert.match(
+    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP VIEW v"),
+    /The DROP VIEW statement at 2:1 is not supported yet/,
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE DOMAIN x AS text"),
@@ -210,6 +207,6 @@ test("other ALTER and leading verbs keep their generic messages", () => {
 });
 
 test("an AlterTable without a supported action fails to encode", () => {
-  const bad = { _tag: "AlterTable", action: { _tag: "DropColumn" }, table: "t" };
+  const bad = { _tag: "AlterTable", action: { _tag: "SetNotNull" }, table: "t" };
   assert.ok(Result.isFailure(run(Effect.result(statements.encode(bad as unknown as AlterTable)))));
 });

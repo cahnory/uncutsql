@@ -168,6 +168,16 @@ const alterType = {
   accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
   rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
 };
+const dropTable = {
+  accepted: ["DROP TABLE t", `drop table s.a, "B"`],
+  rejected: [
+    "DROP TABLE",
+    "DROP TABLE IF EXISTS t",
+    "DROP TABLE t CASCADE",
+    "DROP TABLE t RESTRICT",
+    "CREATE TABLE t ()",
+  ],
+};
 const commentOn = {
   accepted: ["COMMENT ON TABLE s.t IS 'x'", "comment on function f(in a int) is $$x$$"],
   rejected: ["COMMENT ON TABLE t IS NULL", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
@@ -206,17 +216,30 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD CHECK (a > 0)",
       "ALTER TABLE ONLY s.t ALTER COLUMN c SET DEFAULT 0",
       "alter table t alter c set default a = b",
+      "ALTER TABLE t ADD COLUMN c int",
+      "alter table only s.t add c text not null default 'x'",
+      "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t DROP c",
+      "ALTER TABLE t RENAME COLUMN a TO b",
+      "ALTER TABLE t RENAME a TO b",
+      "ALTER TABLE s.t RENAME TO u",
+      "ALTER TABLE t DROP CONSTRAINT k",
+      `ALTER TABLE t RENAME CONSTRAINT k TO "K"`,
     ],
     rejected: [
       "ALTER TABLE t",
       "ALTER TABLE t ADD",
-      "ALTER TABLE t ADD COLUMN c int",
+      "ALTER TABLE t ADD COLUMN IF NOT EXISTS c int",
       "ALTER TABLE IF EXISTS t ADD CHECK (a > 0)",
       "ALTER TABLE t * ADD CHECK (a > 0)",
       "ALTER TABLE t ADD CHECK (a > 0), ADD UNIQUE (a)",
       "ALTER TABLE t ADD UNIQUE USING INDEX i",
       "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
-      "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t DROP COLUMN IF EXISTS c",
+      "ALTER TABLE t DROP COLUMN c CASCADE",
+      "ALTER TABLE t DROP CONSTRAINT k RESTRICT",
+      "ALTER TABLE t RENAME COLUMN a",
+      "ALTER TABLE t DROP COLUMN a, DROP COLUMN b",
       "ALTER TABLE t ALTER c SET DEFAULT",
       "ALTER TABLE t ALTER c DROP DEFAULT",
       "CREATE TABLE t ()",
@@ -480,6 +503,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  dropTable,
   expression: {
     accepted: [
       "a AND b OR NOT c",
@@ -561,7 +585,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
-      "DROP TABLE t",
+      "DROP VIEW v",
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
@@ -575,7 +599,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
       "ALTER TABLE t ADD UNIQUE (a)",
     ],
-    rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
+    rejected: ["CREATE TABLE t ()", "ALTER TABLE t OWNER TO u"],
   },
   "statements.ALTER_TYPE.codec": alterType,
   "statements.COMMENT_ON.codec": commentOn,
@@ -592,6 +616,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_TABLE.codec": dropTable,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
@@ -705,9 +730,7 @@ modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
 const notReplayableYet: Readonly<Record<string, string>> = {
-  "equivalence/add-column": "S5-1",
-  "equivalence/foreign-key-form": "S5-1",
-  "equivalence/rename-column": "S5-1",
+  "equivalence/foreign-key-form": "S5-6",
   "equivalence/transaction": "S5-6",
   "tests/fixtures/schema/valid/alter-table-constraints.sql": "S5-6",
   "tests/fixtures/schema/valid/alter-table-defaults.sql": "S5-6",

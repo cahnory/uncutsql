@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
@@ -27,6 +27,29 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
+import type { DropTable } from "./drop-table.ts";
+
+type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
+
+/** The parse error of a statement that the grammar does not read (ADR 0036 Decision 1). */
+class UnsupportedStatementError extends ParseError {
+  readonly #fields: ParseErrorFields;
+  readonly #subject: string;
+
+  constructor(fields: ParseErrorFields, subject: string) {
+    super(fields);
+    this.#fields = fields;
+    this.#subject = subject;
+  }
+
+  override get message(): string {
+    return `${this.#subject} at ${this.line}:${this.column} is not supported yet`;
+  }
+
+  override with(fields: Partial<Omit<ParseErrorFields, "source">>): ParseError {
+    return new UnsupportedStatementError({ ...this.#fields, ...fields }, this.#subject);
+  }
+}
 
 /** A schema statement. */
 export type Statement =
@@ -46,7 +69,8 @@ export type Statement =
   | DeclareExternalExtension
   | DeclareExternalFunction
   | DeclareExternalTable
-  | DeclareExternalType;
+  | DeclareExternalType
+  | DropTable;
 
 /** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -76,6 +100,8 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
+  readonly DROP_TABLE: StatementMember<DropTable>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
@@ -106,6 +132,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly dropTable: Codec<DropTable>;
 }): PostgresqlStatementMembers => ({
   ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
@@ -131,6 +158,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -199,12 +227,17 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
 export const statementRule = (members: PostgresqlStatementMembers): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
   // `COMMENT_ON` dispatches on `COMMENT`, `ALTER_<WORD>` keys on `ALTER <word>`,
-  // `DECLARE_<WORD>` keys on `DECLARE EXTERNAL <word>` and plain keys on `CREATE <word>`.
+  // `DECLARE_<WORD>` keys on `DECLARE EXTERNAL <word>`, `DROP_<WORD>` keys on `DROP <word>` and
+  // plain keys on `CREATE <word>`.
   const commentKey = "COMMENT_ON";
   const alterPrefix = "ALTER_";
   const declarePrefix = "DECLARE_";
+  const dropPrefix = "DROP_";
   const prefixed = (key: string) =>
-    key === commentKey || key.startsWith(alterPrefix) || key.startsWith(declarePrefix);
+    key === commentKey ||
+    key.startsWith(alterPrefix) ||
+    key.startsWith(declarePrefix) ||
+    key.startsWith(dropPrefix);
   const keys = Object.keys(record).filter((key) => !prefixed(key));
   const wordsAfter = (prefix: string) =>
     Object.keys(record)
@@ -215,7 +248,7 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
   for (const key of Object.keys(record)) {
-    if (key !== commentKey && !/^(?:ALTER_|DECLARE_)?[A-Z]+$/.test(key)) {
+    if (key !== commentKey && !/^(?:ALTER_|DECLARE_|DROP_)?[A-Z]+$/.test(key)) {
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
@@ -299,6 +332,10 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         if (create?.word === "drop") {
           const dropped = word((yield* trivia.decode(create.next)).next)?.word.toUpperCase();
+          const key = `${dropPrefix}${dropped}`;
+          if (Object.hasOwn(record, key)) {
+            return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
+          }
           if (dropped === "TRIGGER" || dropped === "TYPE") {
             return yield* Effect.fail(
               parseError(
@@ -310,8 +347,25 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
           }
         }
         if (create?.word !== "create") {
+          const expected = alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE";
+          if (create === undefined) {
+            return yield* Effect.fail(parseError(start, expected));
+          }
+          const object =
+            create.word === "drop" ? word((yield* trivia.decode(create.next)).next) : undefined;
+          const subject = [create.word, ...(object === undefined ? [] : [object.word])]
+            .join(" ")
+            .toUpperCase();
           return yield* Effect.fail(
-            parseError(start, alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE"),
+            new UnsupportedStatementError(
+              {
+                committed: true,
+                expected: [expected],
+                offset: start.offset,
+                source: start.source,
+              },
+              `The ${subject} statement`,
+            ),
           );
         }
         let next = (yield* trivia.decode(create.next)).next;

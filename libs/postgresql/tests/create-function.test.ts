@@ -294,7 +294,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
       "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
       /CREATE EVENT TRIGGER is not supported yet/,
     ],
-    ["DROP FUNCTION f()", /CREATE or ALTER/],
+    ["DROP FUNCTION f()", /The DROP FUNCTION statement at 1:1 is not supported yet/],
     ["ALTER FUNCTION f() OWNER TO me", /SEQUENCE, TABLE or TYPE/],
   ];
   for (const [source, pattern] of cases) {

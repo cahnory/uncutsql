@@ -1363,7 +1363,40 @@ Decision 8) over `schemas`, `equivalences` and `differences`. The pairs are
 `tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole scripts whose comments mean nothing.
 Each entry of `notReplayableYet` is the slice that adds the first statement the fixture fails on:
 every generated migration wraps its statements in `BEGIN`/`COMMIT` (S5-6), so every schema fixture
-waits for S5-6; `ADD COLUMN`, `RENAME COLUMN` and the named foreign-key form wait for S5-1.
+waits for S5-6; the named foreign-key form waits for the normal form (S5-6).
+
+## Static replay: tables and columns (ADR 0036, S5-1)
+
+`model/alterations.ts` applies `DROP TABLE` and the `ALTER TABLE` actions to the structure at the
+statement; `model/column-uses.ts` resolves the column references of expressions and view queries.
+`combineSchemas` keeps document boundaries (`documents.ts`), and diagnostics carry `statement` and
+`document`; whole-document checks are located at the statement that declares the table or view.
+
+**Changed message** (`UndeclaredTable` of `ALTER TABLE`): "ALTER TABLE s.t targets a table that no
+earlier CREATE TABLE declares" is now `ALTER TABLE s.t <action>: table s.t is not declared by an
+earlier statement`. `SET DEFAULT` on an unknown column takes the same form. A statement the grammar
+does not read (`BEGIN`, `DROP VIEW`) now fails with `The <verb> statement at l:c is not supported
+yet` instead of expecting `CREATE or ALTER`. Foreign keys added by `ALTER TABLE` resolve at their
+statement and must reference a key (`MissingReferencedKey`).
+
+**H5, confirmed with a correction** (`libs/postgresql-driver/tests/drop-column.native.test.ts`,
+PostgreSQL 18): `DROP COLUMN` removes every index and constraint that involves the column,
+multi-column ones, expressions, predicates and `INCLUDE` too, not only those using that column
+alone. Views, foreign keys referencing it, generated columns, `UPDATE OF` triggers and other users
+of its owned sequence refuse it. Other columns of a dropped primary key stay `NOT NULL`.
+
+Renames give a constraint an explicit name where the derived one would change. A column rename
+expands a `*` that covers the table, as PostgreSQL stored it.
+
+Known differences from PostgreSQL:
+
+- `DROP COLUMN` of the last column is refused (ADR 0036 Decision 3), though PostgreSQL accepts it.
+  Lowering drops columns before adding them, so a generated migration that replaces every column of
+  a table does not replay. Needs a decision.
+- `ADD COLUMN` leaves a `*` of an earlier view as written, so the replayed view reads the new
+  column and PostgreSQL's does not.
+- A column rename under a `USING` join is refused as not supported yet.
+- The language service reads only the table name of the new actions (SCR-08).
 
 ## Roadmap
 
