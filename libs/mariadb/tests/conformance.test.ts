@@ -14,6 +14,7 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
 import {
@@ -23,7 +24,7 @@ import {
   schemas,
 } from "@uncutsql/mariadb/conformance";
 import { grammar as mysql } from "@uncutsql/mysql";
-import { schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
+import { differences, equivalences, schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
 import { mysqlLexicon, mysqlTrivia } from "@uncutsql/mysql/tokens";
 
 import { namedColumnCheckMessage } from "../src/grammar.ts";
@@ -524,6 +525,39 @@ test("the ./conformance export is development-only", () => {
 // Model checks (ADR 0012 slice 6): format and JSON restoration of every corpus file's model.
 
 modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
+
+/**
+ * Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each.
+ * MariaDB runs MySQL's equivalence and difference pairs as well as its own schemas.
+ */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "../mysql/tests/fixtures/schema/valid/columns.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/comments-and-case.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/create-index.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/databases.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/empty-statements.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/foreign-keys.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/index-types.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/qualified-names.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/view-characteristics.sql": "S6-5",
+  "../mysql/tests/fixtures/schema/valid/views.sql": "S6-5",
+  "equivalence/add-column": "S6-5",
+  "equivalence/change-column": "S6-5",
+  "equivalence/rename-table": "S6-5",
+  "tests/fixtures/schema/valid/checks.sql": "S6-5",
+  "tests/fixtures/schema/valid/comments.sql": "S6-5",
+  "tests/fixtures/schema/valid/generated.sql": "S6-5",
+  "tests/fixtures/schema/valid/index-types.sql": "S6-5",
+  "tests/fixtures/schema/valid/json-as-longtext.sql": "S6-5",
+  "tests/fixtures/schema/valid/keys.sql": "S6-5",
+  "tests/fixtures/schema/valid/name-scope.sql": "S6-5",
+};
+
+replayConformance(
+  "MariaDB",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 // ---------------------------------------------------------------------------
 // (5) Independence.

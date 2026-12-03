@@ -458,6 +458,10 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
 - `tests/create-table.test.ts`: the AST of every attribute and constraint, nested-type columns,
   the generated `VIRTUAL` default, `DEFAULT` parentheses, every refusal with its offset, the
   combination rules on decode and encode, and the member records' keys and freezing.
+- `tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+  Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
+  Schema fixtures and `transaction` wait for S7-1 (`BEGIN`/`COMMIT` and drops); `ADD COLUMN` and
+  `RENAME TO` wait for S7-2.
 - `tests/conformance.test.ts`: `captureIsolation` at module load, `grammarConformance` over a
   corpus covering every rule (each attribute, constraint and statement member, the name classes,
   `expression`, `query`, `createView`, `typeName` and `schema` with every fixture), the fixture directories (rejected

@@ -1358,6 +1358,13 @@ The development-only export `@uncutsql/postgresql/conformance` (`tests/conforman
 provides `schemas`, the `tests/fixtures/schema/valid/*.sql` files. Like `./native-testing`, it
 is not published (absent from `publishConfig.exports`; `files` is `dist`).
 
+`tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over `schemas`, `equivalences` and `differences`. The pairs are
+`tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole scripts whose comments mean nothing.
+Each entry of `notReplayableYet` is the slice that adds the first statement the fixture fails on:
+every generated migration wraps its statements in `BEGIN`/`COMMIT` (S5-6), so every schema fixture
+waits for S5-6; `ADD COLUMN`, `RENAME COLUMN` and the named foreign-key form wait for S5-1.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

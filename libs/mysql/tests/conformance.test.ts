@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/mysql/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/mysql/conformance";
 
 import { castTypeNames } from "../src/codecs/expression/cast-type.ts";
 import {
@@ -544,6 +545,34 @@ test("two grammar instances are independent, frozen and leave shared state untou
 // Model conformance with the exported dialect record (ADR 0010 Decision 6).
 
 modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "equivalence/add-column": "S6-3",
+  "equivalence/change-column": "S6-3",
+  "equivalence/rename-table": "S6-2",
+  "tests/fixtures/schema/valid/checks.sql": "S6-4",
+  "tests/fixtures/schema/valid/columns.sql": "S6-2",
+  "tests/fixtures/schema/valid/comments-and-case.sql": "S6-2",
+  "tests/fixtures/schema/valid/create-index.sql": "S6-2",
+  "tests/fixtures/schema/valid/databases.sql": "S6-1",
+  "tests/fixtures/schema/valid/defaults.sql": "S6-2",
+  "tests/fixtures/schema/valid/empty-statements.sql": "S6-2",
+  "tests/fixtures/schema/valid/foreign-keys.sql": "S6-4",
+  "tests/fixtures/schema/valid/generated.sql": "S6-2",
+  "tests/fixtures/schema/valid/index-types.sql": "S6-2",
+  "tests/fixtures/schema/valid/indexes.sql": "S6-2",
+  "tests/fixtures/schema/valid/keys.sql": "S6-2",
+  "tests/fixtures/schema/valid/qualified-names.sql": "S6-1",
+  "tests/fixtures/schema/valid/view-characteristics.sql": "S6-2",
+  "tests/fixtures/schema/valid/views.sql": "S6-2",
+};
+
+replayConformance(
+  "MySQL",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 test("the schema corpus is every valid fixture", () => {
   assert.deepEqual(

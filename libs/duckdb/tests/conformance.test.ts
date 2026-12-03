@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/duckdb/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/duckdb/conformance";
 
 import { ddlMessages } from "../src/codecs/create-table/clauses.ts";
 import { viewMessages } from "../src/codecs/create-view.ts";
@@ -435,6 +436,29 @@ test("every valid fixture formats to a fixed point", () => {
 // Decision 6).
 
 modelConformance("DuckDB", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "equivalence/add-column": "S7-2",
+  "equivalence/rename-table": "S7-2",
+  "equivalence/transaction": "S7-1",
+  "tests/fixtures/schema/valid/checks-and-generated.sql": "S7-1",
+  "tests/fixtures/schema/valid/columns.sql": "S7-1",
+  "tests/fixtures/schema/valid/empty-statements.sql": "S7-1",
+  "tests/fixtures/schema/valid/foreign-keys.sql": "S7-1",
+  "tests/fixtures/schema/valid/indexes.sql": "S7-1",
+  "tests/fixtures/schema/valid/keys.sql": "S7-1",
+  "tests/fixtures/schema/valid/names-and-case.sql": "S7-1",
+  "tests/fixtures/schema/valid/nested-types.sql": "S7-1",
+  "tests/fixtures/schema/valid/schemas.sql": "S7-1",
+  "tests/fixtures/schema/valid/views.sql": "S7-1",
+};
+
+replayConformance(
+  "DuckDB",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 // ---------------------------------------------------------------------------
 // Independence.

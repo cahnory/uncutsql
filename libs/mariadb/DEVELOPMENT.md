@@ -148,6 +148,10 @@ read. `tests/grammar.test.ts` checks each rejection (committed, at its offset, w
 and refused on encode) and independence from MySQL's `grammar` and from a second
 `mariadbGrammar()`.
 
+`tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over MariaDB's schemas and over MySQL's `equivalences` and `differences` (imported from
+`@uncutsql/mysql/conformance`). Every fixture in its `notReplayableYet` list waits for S6-5.
+
 ### Fixtures and corpus
 
 `tests/fixtures/schema/` holds MariaDB's own fixtures for ADR 0012 rows 2, 8, 9, 17, 22 and 23:

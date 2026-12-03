@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/postgresql/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/postgresql/conformance";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
@@ -701,6 +702,41 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 // procedures.
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "equivalence/add-column": "S5-1",
+  "equivalence/foreign-key-form": "S5-1",
+  "equivalence/rename-column": "S5-1",
+  "equivalence/transaction": "S5-6",
+  "tests/fixtures/schema/valid/alter-table-constraints.sql": "S5-6",
+  "tests/fixtures/schema/valid/alter-table-defaults.sql": "S5-6",
+  "tests/fixtures/schema/valid/column-constraints.sql": "S5-6",
+  "tests/fixtures/schema/valid/columns.sql": "S5-6",
+  "tests/fixtures/schema/valid/create-schema.sql": "S5-6",
+  "tests/fixtures/schema/valid/default-expressions.sql": "S5-6",
+  "tests/fixtures/schema/valid/empty-statements.sql": "S5-6",
+  "tests/fixtures/schema/valid/generated.sql": "S5-6",
+  "tests/fixtures/schema/valid/identity.sql": "S5-6",
+  "tests/fixtures/schema/valid/index-expressions.sql": "S5-6",
+  "tests/fixtures/schema/valid/index-include.sql": "S5-6",
+  "tests/fixtures/schema/valid/index-methods.sql": "S5-6",
+  "tests/fixtures/schema/valid/index-operator-classes.sql": "S5-6",
+  "tests/fixtures/schema/valid/indexes.sql": "S5-6",
+  "tests/fixtures/schema/valid/json-operators.sql": "S5-6",
+  "tests/fixtures/schema/valid/regex-operators.sql": "S5-6",
+  "tests/fixtures/schema/valid/table-constraints.sql": "S5-6",
+  "tests/fixtures/schema/valid/views-materialized.sql": "S5-6",
+  "tests/fixtures/schema/valid/views-parenthesized.sql": "S5-6",
+  "tests/fixtures/schema/valid/views-subqueries.sql": "S5-6",
+  "tests/fixtures/schema/valid/views.sql": "S5-6",
+};
+
+replayConformance(
+  "PostgreSQL",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 // Until PGA-03-7 and PGA-03-8, the shared corpus leaves out the fixtures that declare a sequence.
 test("the schema corpus is every valid fixture without a sequence or serial column", () => {

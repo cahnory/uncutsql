@@ -543,4 +543,10 @@ The 8.4.13.1 build reports `VERSION()` 8.4.13, so the version check asserts 8.4.
 workflow sets up.
 
 Any other value, a malformed URL, a failed download or a server that cannot start fails the run.
+
+`tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
+Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
+`DROP TABLE`, `DROP VIEW` and `RENAME TABLE` wait for S6-2, `DROP DATABASE` and qualified names for
+S6-1, column actions for S6-3, keys and checks for S6-4. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.
