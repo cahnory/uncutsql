@@ -45,7 +45,7 @@ export const literal = (value: string): string =>
   `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
 /** User namespaces: not `pg_*` (system, toast and temporary schemas) nor `information_schema`. */
-const userNamespace = (alias: string): string =>
+export const userNamespace = (alias: string): string =>
   `${alias}.nspname NOT LIKE 'pg\\_%' AND ${alias}.nspname <> 'information_schema' AND ${alias}.oid <> pg_my_temp_schema()`;
 
 /** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */

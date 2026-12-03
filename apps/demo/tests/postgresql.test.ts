@@ -96,12 +96,12 @@ test(
         for (const [args, message] of [
           [["adopt", url, "1"], /Driver does not support adoption/],
           [["compact", "2", "--yes"], /Driver does not support compaction/],
-          [["extract", url, "-"], /Driver does not support schema extraction/],
         ] as const) {
           const result = run(cwd, [...args]);
           assert.equal(result.status, 1, `${args[0]}: ${result.stderr}`);
           assert.match(result.stderr, message);
         }
+        assert.match(ok(["extract", url, "-"]), /^CREATE TABLE public\.t \(/);
         assert.deepEqual(await history(), [1, 2, 3]);
       } finally {
         rmSync(cwd, { recursive: true });

@@ -15,7 +15,7 @@ import type { DataType } from "@uncutsql/postgresql";
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
 import { byName, installedExtension } from "./extensions.ts";
-import { catalogQuery, enumTypeOf, literal, liveType } from "./inspect.ts";
+import { catalogQuery, enumTypeOf, extensionTypeOf, literal, liveType } from "./inspect.ts";
 
 const isEnum = (type: DataType) => "kind" in type && type.kind === "enum";
 
@@ -24,30 +24,46 @@ const part = (name: string): string => (/[."]/.test(name) ? quoted(name) : name)
 
 const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
+const qualifierOf = ({ schema }: { readonly schema?: string }): string | undefined =>
+  schema === "public" ? undefined : schema;
+
 /**
- * A model data type as `format_type` writes it, with one `[]` per dimension. An enum is written as
+ * A model data type as `format_type` writes it under `search_path = public`, with one `[]` per
+ * dimension. An extension type is qualified outside `public`. An enum is written as
  * `enum schema.name`, which no other type's text equals.
  */
 const formatType = (type: DataType): string => {
   const { dimensions = 0, modifiers, name } = type;
+  const qualifier = qualifierOf(type);
   const arrays = "[]".repeat(dimensions);
   if (isEnum(type)) {
     return `enum ${part(type.schema!)}.${part(name)}${arrays}`;
   }
   const [, base = name, zone = ""] = /^(.*?)( with(?:out)? time zone)?$/.exec(name) ?? [];
   const suffix = modifiers === undefined ? "" : `(${modifiers.join(",")})`;
-  return `${base}${suffix}${zone}${arrays}`;
+  const prefix = qualifier === undefined ? "" : `${part(qualifier)}.`;
+  return `${prefix}${base}${suffix}${zone}${arrays}`;
 };
 
 /** A declared signature type as `to_regprocedure` reads it. */
-const signatureType = (type: DataType): string =>
-  isEnum(type)
-    ? `${quoted(type.schema!)}.${quoted(type.name)}${"[]".repeat(type.dimensions ?? 0)}`
-    : formatType(type);
+const signatureType = (type: DataType): string => {
+  if (isEnum(type)) {
+    return `${quoted(type.schema!)}.${quoted(type.name)}${"[]".repeat(type.dimensions ?? 0)}`;
+  }
+  const { schema, ...unqualified } = type;
+  return schema === undefined
+    ? formatType(type)
+    : `${quoted(schema)}.${formatType(unqualified as DataType)}`;
+};
 
 /** A live type in the text of {@link formatType}, or as `format_type` wrote it. */
-const liveText = (formatted: string, dimensions: number, enumeration: unknown): string => {
-  const type = liveType(formatted, dimensions, undefined, enumeration);
+const liveText = (
+  formatted: string,
+  dimensions: number,
+  extension: unknown,
+  enumeration: unknown,
+): string => {
+  const type = liveType(formatted, dimensions, extension, enumeration);
   return type === undefined ? formatted : formatType(type);
 };
 
@@ -57,6 +73,7 @@ const sameColumns = (left: readonly string[], right: readonly string[]): boolean
 interface LiveColumn {
   readonly dimensions: number;
   readonly enumType: unknown;
+  readonly extensionType: unknown;
   readonly name: string;
   readonly notNull: boolean;
   readonly type: string;
@@ -74,7 +91,8 @@ const tableQuery = (schema: string, name: string): string => `
   SELECT c.relkind::text AS kind,
     (SELECT json_agg(json_build_object('name', a.attname,
         'type', format_type(a.atttypid, a.atttypmod), 'dimensions', a.attndims,
-        'notNull', a.attnotnull, 'enumType', ${enumTypeOf("a.atttypid")}))
+        'notNull', a.attnotnull, 'enumType', ${enumTypeOf("a.atttypid")},
+        'extensionType', ${extensionTypeOf("a.atttypid")}))
       FROM pg_attribute a
       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns,
     (SELECT json_agg(json_build_object('primary', x.indisprimary,
@@ -108,7 +126,7 @@ const checkTable = (session: PostgresSession, table: DatabaseTable) =>
         mismatches.push(`${subject} is missing`);
         continue;
       }
-      const actual = liveText(live.type, live.dimensions, live.enumType);
+      const actual = liveText(live.type, live.dimensions, live.extensionType, live.enumType);
       const expected = formatType(column.dataType as unknown as DataType);
       if (actual !== expected) {
         mismatches.push(`${subject} is ${actual}, declared ${expected}`);
@@ -142,7 +160,8 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
       "external function",
       `SELECT p.prokind::text AS kind, p.provolatile::text AS volatility,
         p.proretset AS "returnsSet", pg_get_function_result(p.oid) AS result,
-        ${enumTypeOf("p.prorettype")} AS "resultEnum"
+        ${enumTypeOf("p.prorettype")} AS "resultEnum",
+        ${extensionTypeOf("p.prorettype")} AS "resultExtension"
       FROM pg_proc p
       WHERE p.oid = to_regprocedure(format('%I.%I(%s)', ${literal(schema)}, ${literal(fn.name)},
         ${literal(signature.map(signatureType).join(", "))}))::oid`,
@@ -161,9 +180,9 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
     const setOf = returns.setOf === true;
     const expected = `${setOf ? "SETOF " : ""}${formatType(returns.type)}`;
     const result =
-      row["resultEnum"] === null
+      row["resultEnum"] === null && row["resultExtension"] === null
         ? String(row["result"])
-        : `${row["returnsSet"] === true ? "SETOF " : ""}${liveText(String(row["result"]), 0, row["resultEnum"])}`;
+        : `${row["returnsSet"] === true ? "SETOF " : ""}${liveText(String(row["result"]).replace(/^SETOF /, ""), 0, row["resultExtension"], row["resultEnum"])}`;
     if (result !== expected || row["returnsSet"] !== setOf) {
       mismatches.push(`${label} returns ${result}, declared ${expected}`);
     }

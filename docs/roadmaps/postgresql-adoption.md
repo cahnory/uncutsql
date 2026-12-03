@@ -258,15 +258,18 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); through the CLI, an interrupted 
 
 ### PGA-11 — `extract`
 
-- [ ] Introspect the managed scope into canonical schema files, grouped like SQLite (one file per table with its indexes, triggers and comments, plus files for types, sequences, functions and views).
+- [x] Introspect the managed scope into canonical schema files, grouped like SQLite (one file per table with its indexes, triggers and comments, plus files for types, sequences, functions and views).
   - [ADR 0031](../adr/0031-postgresql-extract.md) ([PGA-11-1](../postgresql-adoption.md#pga-11-1--extract-adr)): scope from `managedSchemas`, omissions with `--allow-omissions`, a fixed file layout, inline constraints, externals from `pg_depend`; slices PGA-11-2 to -8.
-  - [PGA-11-4](../postgresql-adoption.md#pga-11-4--definitions-and-parts): the dialect restores deparsed definitions and writes the output layout; the driver does not call it yet.
-  - [PGA-11-5](../postgresql-adoption.md#pga-11-5--external-references): the PostgreSQL driver collects the external declarations and reports those it cannot write; not called by `extract` yet.
-- [ ] List every object that cannot be represented in a diagnostic with its kind and name, and exit with a non-zero status unless the user explicitly accepts the omission.
-  - [PGA-11-2](../postgresql-adoption.md#pga-11-2--extract-contract-and-cli): the contract, `--allow-omissions` and the exit status are in core and the CLI; PostgreSQL does not extract yet.
-  - [PGA-11-3](../postgresql-adoption.md#pga-11-3--collecting-introspection): the PostgreSQL driver collects every unsupported object and its `pg_depend` dependents; not exposed through `extract` yet.
-- [ ] Ignore roles, grants and ownership. Report row-level security policies as unmanaged until PGA-15 decides otherwise.
+  - [PGA-11-4](../postgresql-adoption.md#pga-11-4--definitions-and-parts): the dialect restores deparsed definitions and writes the output layout.
+  - [PGA-11-5](../postgresql-adoption.md#pga-11-5--external-references): the PostgreSQL driver collects the external declarations and reports those it cannot write.
+  - [PGA-11-6](../postgresql-adoption.md#pga-11-6--extract-operation): PostgreSQL `extract` writes the layout from one snapshot and checks that it reads back.
+- [x] List every object that cannot be represented in a diagnostic with its kind and name, and exit with a non-zero status unless the user explicitly accepts the omission.
+  - [PGA-11-2](../postgresql-adoption.md#pga-11-2--extract-contract-and-cli): the contract, `--allow-omissions` and the exit status are in core and the CLI.
+  - [PGA-11-3](../postgresql-adoption.md#pga-11-3--collecting-introspection): the PostgreSQL driver collects every unsupported object and its `pg_depend` dependents.
+  - [PGA-11-6](../postgresql-adoption.md#pga-11-6--extract-operation): `extract` returns the omissions, refused definitions and their dependents included.
+- [x] Ignore roles, grants and ownership. Report row-level security policies as unmanaged until PGA-15 decides otherwise.
   - [PGA-11-3](../postgresql-adoption.md#pga-11-3--collecting-introspection): introspection for extract ignores them and reports row-level security, policies and rules as unmanaged.
+  - [PGA-11-6](../postgresql-adoption.md#pga-11-6--extract-operation): `extract` is exposed with this behavior.
 - [ ] Check the property in invariant 7 on every corpus `pg_dump` loaded into native PostgreSQL.
 
 **Acceptance:** extraction round-trips on the corpus databases that use only supported forms. The other databases produce complete diagnostics.

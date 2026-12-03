@@ -150,7 +150,7 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql verify [migrations]`               | Check the whole migration chain and the lock, without a database.               |
 | `uncutsql apply <database> [migrations]`     | Apply pending migrations. `up` is an alias.                                     |
 | `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                                  |
-| `uncutsql extract <database> [destination]`  | Write the schema of an existing database. SQLite only.                          |
+| `uncutsql extract <database> [destination]`  | Write the schema of an existing database. SQLite and PostgreSQL.                |
 | `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database. SQLite only. |
 | `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline. SQLite only.                  |
 | `uncutsql codegen [generator]`               | Run the configured code generators.                                             |
@@ -240,7 +240,8 @@ Run it again to go back further.
 
 ## Start from an existing database
 
-With SQLite, you can bring a database that already exists under UncutSQL:
+With SQLite, you can bring a database that already exists under UncutSQL (for PostgreSQL, see
+[below](#postgresql)):
 
 ```sh
 uncutsql extract app.sqlite schema/        # one *.uncut.sql file per table and view
@@ -275,8 +276,37 @@ result with the live schema. It records them only if they match, and changes not
 otherwise. It checks structure only: make sure any data changes in those migrations are
 already reflected in the database.
 
-PostgreSQL and MySQL drivers do not support `extract`, `adopt` or `compact` yet: they start
-from an empty database.
+### PostgreSQL
+
+```sh
+uncutsql extract postgresql://app@db.example.com/app schema/
+uncutsql generate schema/ migrations       # migration 1 recreates that schema
+uncutsql apply postgresql://app@db.example.com/new_app migrations
+```
+
+PostgreSQL cannot `adopt` yet: apply the migrations to a new database, not to the extracted one.
+The managed schemas are extracted, or `public` alone without
+[`managedSchemas`](#managed-schemas). A directory destination gets these files, without the empty
+ones:
+
+| File                                  | Content                                                          |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `0-schemas.uncut.sql`                 | Schemas and their comments                                       |
+| `1-extensions.uncut.sql`              | Extensions                                                       |
+| `2-types.uncut.sql`                   | Enum types                                                       |
+| `3-externals.uncut.sql`               | `DECLARE EXTERNAL` for the objects of other schemas that you use |
+| `4-sequences.uncut.sql`               | Standalone sequences                                             |
+| `5-functions.uncut.sql`               | Functions                                                        |
+| `6-tables/<schema>/<table>.uncut.sql` | One table with its indexes, triggers, comments and sequences     |
+| `7-views.uncut.sql`                   | Views and materialized views, with their triggers                |
+
+A schema or table name that is not a portable file name, or that differs from another only by
+case, becomes `~` and a hash of the name. The
+[PostgreSQL driver](../postgresql-driver/README.md#extract-an-existing-database) lists what is
+extracted, ignored and reported.
+
+MySQL drivers do not support `extract` yet, and neither PostgreSQL nor MySQL supports `adopt` or
+`compact` yet.
 
 ## Compact old migrations
 

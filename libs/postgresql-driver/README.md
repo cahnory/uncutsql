@@ -1,7 +1,8 @@
 # @uncutsql/postgresql-driver
 
 The PostgreSQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
-**PostgreSQL 18** server, using [pg](https://node-postgres.com).
+**PostgreSQL 18** server and extracts the schema of an existing database, using
+[pg](https://node-postgres.com).
 
 ## Setup
 
@@ -68,7 +69,7 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   Privileges on external objects are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. A `public` schema that already has tables, views, enum types or
-  extensions but no UncutSQL history is refused: `adopt`, `extract` and `compact` are not available for PostgreSQL
+  extensions but no UncutSQL history is refused: `adopt` and `compact` are not available for PostgreSQL
   yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
@@ -121,7 +122,47 @@ Applied migrations are recorded in `public.__uncutsql_migrations`, and a partly 
 `public.__uncutsql_progress` (created by the first migration with statements after `COMMIT`).
 Leave both in place.
 
+## Extract an existing database
+
+```sh
+PGPASSWORD=… npx uncutsql extract "postgresql://app@db.example.com/app" schema/
+```
+
+`extract` writes schema files from a live database, reading it in one read-only transaction. The
+[CLI README](../cli/README.md#start-from-an-existing-database) describes the command and the file
+layout. This driver cannot `adopt` yet: generate migrations from the files and apply them to a
+**new** database.
+
+- **Scope.** The `managedSchemas` of your configuration, or `public` alone. A listed schema that
+  the database lacks is an error. The other schemas are named after the success message ("Not
+  extracted (not in managedSchemas): auth, storage").
+- **Extracted.** Schemas, extensions, enum types, `sql` and `plpgsql` functions, sequences,
+  tables with their columns, constraints and indexes, views, materialized views, triggers and
+  comments, as far as the [dialect](../postgresql/README.md) supports them.
+- **External objects.** Objects of other schemas that yours depend on are written as
+  `DECLARE EXTERNAL` statements: referenced tables with the columns and keys used, functions, enum
+  types and extensions. `apply` then requires them in the target database. External views,
+  sequences, domains and composite types, and external functions with argument defaults, `OUT`,
+  `INOUT` or `VARIADIC` arguments or unsupported types, cannot be declared yet.
+- **Ignored.** Roles, grants and ownership, the objects that extensions own, and rows.
+- **Reported.** An object that cannot be written is listed as `unsupported` (for example a
+  partitioned table, a domain, or an expression the dialect does not accept yet), and so is every
+  object that depends on it (`dependent`). A table is written whole or not at all. Storage
+  parameters, column statistics targets and storage, replica identity, tablespaces and clustering
+  are listed, and their object is written without them. Row-level security, policies and rules are
+  `unmanaged`: the table is written, but `apply` refuses a database that has them. Nothing is
+  written unless you pass `--allow-omissions`.
+- **Limits.**
+  - Function bodies are copied as they are. What only a body uses is neither declared nor
+    reported.
+  - Names of `NOT NULL` constraints are not kept.
+  - A check or default comparing a `char(n)` column with a literal is not supported yet.
+  - Concurrent indexes are written without `CONCURRENTLY`.
+  - Do not change the schema while extracting. PostgreSQL reads definitions from its latest
+    catalog, so a concurrent change can make extraction fail ("Extracted schema does not read back
+    as the database: …") or appear in some definitions: run `extract` again.
+
 ## Use as a library
 
 The package exports `executor`, the object the CLI loads, along with `applyMigrations`,
-`rollbackMigration` and `PostgresExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).
+`rollbackMigration`, `extract` and `PostgresExecutionError`. See [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -1452,3 +1452,15 @@ Findings and differences from the ADR:
 - A column of an external table whose type is outside the column type list, and is not itself a refused type or extension, is `unsupported external column type <type> s.t.c`. Only the units that use the column depend on it.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-6 — Extract operation
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decisions 1 and 6, driver side: `extract` in `libs/postgresql-driver` ([steps](../libs/postgresql-driver/DEVELOPMENT.md#extract-adr-0031)).
+
+Native tests on PostgreSQL 18.7: ADR tests 1, 2 (self-check, formatting fixed point, replay of the first migration with an equal catalog fingerprint, identical second extraction), 3 (view and check definitions with their dependents), 6 (apply step), 7 and 9.
+
+**H3** holds: in a repeatable-read transaction, `pg_get_indexdef` shows a column renamed by another session while `pg_attribute` still shows the old name. The self-check compares definitions as presence, so it does not catch a concurrently changed expression.
+
+Fixed along the way: the apply-time external check refused a correctly declared column or function type of an extension installed outside `public` (`is extensions.citext, declared citext`).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%). The corpus extract stage is PGA-11-7.

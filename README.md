@@ -49,16 +49,17 @@ The goal is full coverage of each dialect. Today each one covers part of its sch
 coverage grows release by release. Anything not covered yet is rejected with a file, line and
 column, never ignored.
 
-|                                              | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS | DuckDB 2.0 |
-| -------------------------------------------- | -------------- | ------------- | ------------- | ---------- |
-| Tables, indexes, views                       | ✓              | ✓             | ✓             | ✓          |
-| Triggers                                     | ✓              | not yet       | not yet       | not yet    |
-| Schemas / databases as namespaces            | `main`, `temp` | ✓             | ✓             | ✓          |
-| Check, format, diff                          | ✓              | ✓             | ✓             | ✓          |
-| Generate, apply and roll back migrations     | ✓              | ✓             | ✓             | ✓          |
-| Adopt an existing database, extract, compact | ✓              | not yet       | not yet       | not yet    |
-| Kysely and Effect SQL code generation        | ✓              | ✓             | ✓             | ✓          |
-| VS Code language support                     | ✓              | ✓             | not yet       | not yet    |
+|                                            | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS | DuckDB 2.0 |
+| ------------------------------------------ | -------------- | ------------- | ------------- | ---------- |
+| Tables, indexes, views                     | ✓              | ✓             | ✓             | ✓          |
+| Triggers                                   | ✓              | not yet       | not yet       | not yet    |
+| Schemas / databases as namespaces          | `main`, `temp` | ✓             | ✓             | ✓          |
+| Check, format, diff                        | ✓              | ✓             | ✓             | ✓          |
+| Generate, apply and roll back migrations   | ✓              | ✓             | ✓             | ✓          |
+| Extract the schema of an existing database | ✓              | ✓             | not yet       | not yet    |
+| Adopt an existing database, compact        | ✓              | not yet       | not yet       | not yet    |
+| Kysely and Effect SQL code generation      | ✓              | ✓             | ✓             | ✓          |
+| VS Code language support                   | ✓              | ✓             | not yet       | not yet    |
 
 Compatible engines reuse the closest dialect and describe only how they differ:
 

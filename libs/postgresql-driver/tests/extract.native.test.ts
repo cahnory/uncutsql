@@ -1,17 +1,23 @@
-// Native tests of the collecting introspection (ADR 0031 Decision 11, tests 3 without the view
-// definition, 4, 5 and 8). The environment variables of `native.test.ts` apply.
+// Native tests of the collecting introspection and of the `extract` operation (ADR 0031
+// Decision 11, tests 1 to 5 and 7 to 9; test 6 is in `references.native.test.ts`). The
+// environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Effect } from "effect";
-import type pg from "pg";
+import pg from "pg";
 
 import { formatExtractOmissions } from "@uncutsql/core";
+import type { ExtractedPart } from "@uncutsql/core";
+import { dialect } from "@uncutsql/postgresql";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
-import { applyMigrations } from "../src/index.ts";
+import { catalogFingerprint } from "../src/catalog.ts";
+import { checkReadBack } from "../src/extract.ts";
+import { applyMigrations, extract as extractOperation } from "../src/index.ts";
 import { inspectDatabase, inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
+import { applyExtracted } from "./first-migration.ts";
 
 const server = nativeServer();
 
@@ -195,6 +201,250 @@ native("test 5: owners, grants and default privileges are ignored", () =>
     }
   }),
 );
+
+// ---------------------------------------------------------------------------
+// The `extract` operation (Decision 11, tests 1, 2, 3 with the view definition, 7 and 9).
+
+const targetOf = async (client: pg.Client) => (await server.cluster()).url(client.database!);
+
+const run = async (client: pg.Client, managedSchemas?: readonly string[]) =>
+  Effect.runPromise(
+    extractOperation(
+      await targetOf(client),
+      managedSchemas === undefined ? {} : { managedSchemas },
+    ),
+  );
+
+const paths = (parts: readonly ExtractedPart[]) => parts.map(({ path }) => path!.join("/"));
+
+const formatted = (sql: string) =>
+  Effect.runPromise(Effect.flatMap(dialect.parse(sql), (statements) => dialect.format(statements)));
+
+native("test 1: an empty public gives no parts, and its comment gives the schemas part", () =>
+  server.withDatabase(async (client) => {
+    assert.deepEqual(await run(client), { notes: [], omitted: [], parts: [] });
+    await client.query("COMMENT ON SCHEMA public IS 'The application'");
+    const { omitted, parts } = await run(client);
+    assert.deepEqual(omitted, []);
+    assert.deepEqual(parts, [
+      {
+        name: "schemas",
+        path: ["0-schemas"],
+        sql: "COMMENT ON SCHEMA public IS 'The application';",
+      },
+    ]);
+  }),
+);
+
+/** Test 2: every supported kind. */
+const everything = `
+  CREATE SCHEMA app;
+  COMMENT ON SCHEMA app IS 'app';
+  CREATE EXTENSION citext SCHEMA app;
+  COMMENT ON EXTENSION citext IS 'case-insensitive text';
+  CREATE TYPE public.mood AS ENUM ('sad', 'ok');
+  ALTER TYPE public.mood ADD VALUE 'happy';
+  COMMENT ON TYPE public.mood IS 'mood';
+  CREATE SEQUENCE public.tickets START 100 INCREMENT 5;
+  COMMENT ON SEQUENCE public.tickets IS 'tickets';
+  CREATE FUNCTION public.base(a integer DEFAULT 1) RETURNS integer LANGUAGE sql
+    AS 'SELECT a';
+  CREATE FUNCTION public.doubled(a integer DEFAULT public.base(), b text DEFAULT 'x')
+    RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT a * 2';
+  CREATE FUNCTION public.touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+  COMMENT ON FUNCTION public.base(integer) IS 'base';
+  CREATE TABLE public.authors (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ticket bigint DEFAULT nextval('public.tickets'),
+    best integer,
+    mentor integer REFERENCES public.authors,
+    handle app.citext NOT NULL UNIQUE,
+    mood public.mood DEFAULT 'ok',
+    score integer DEFAULT public.doubled() CHECK (score >= 0),
+    twice integer GENERATED ALWAYS AS (score * 2) STORED,
+    created timestamptz NOT NULL DEFAULT now(),
+    tags text[],
+    CONSTRAINT authors_ordered CHECK (best > 0 OR score IS NULL));
+  ALTER SEQUENCE public.tickets OWNED BY public.authors.ticket;
+  CREATE TABLE app.books (
+    id serial PRIMARY KEY,
+    author integer NOT NULL REFERENCES public.authors ON DELETE CASCADE,
+    title text NOT NULL,
+    price numeric(10, 2) DEFAULT 0);
+  ALTER TABLE public.authors ADD FOREIGN KEY (best) REFERENCES app.books;
+  COMMENT ON TABLE public.authors IS 'authors';
+  COMMENT ON COLUMN public.authors.handle IS 'handle';
+  COMMENT ON CONSTRAINT authors_ordered ON public.authors IS 'ordered';
+  COMMENT ON SEQUENCE app.books_id_seq IS 'book ids';
+  CREATE INDEX authors_lower ON public.authors (lower(handle::text));
+  CREATE INDEX authors_scored ON public.authors (created DESC) INCLUDE (score) WHERE score > 10;
+  CREATE INDEX authors_tags ON public.authors USING gin (tags);
+  CREATE INDEX books_title ON app.books (title text_pattern_ops);
+  COMMENT ON INDEX public.authors_lower IS 'lower';
+  CREATE TRIGGER touch BEFORE UPDATE ON public.authors FOR EACH ROW
+    WHEN (OLD.score IS DISTINCT FROM NEW.score) EXECUTE FUNCTION public.touch();
+  COMMENT ON TRIGGER touch ON public.authors IS 'touch';
+  CREATE VIEW public.titles AS
+    SELECT a.handle, b.title FROM public.authors a JOIN app.books b ON b.author = a.id;
+  CREATE VIEW public.recent AS SELECT title FROM public.titles;
+  CREATE MATERIALIZED VIEW public.totals AS SELECT count(*) AS n FROM app.books;
+  COMMENT ON VIEW public.titles IS 'titles';
+  COMMENT ON COLUMN public.titles.title IS 'title';
+  COMMENT ON MATERIALIZED VIEW public.totals IS 'totals';
+  COMMENT ON COLUMN public.totals.n IS 'n';
+  CREATE TRIGGER write INSTEAD OF INSERT ON public.titles FOR EACH ROW
+    EXECUTE FUNCTION public.touch();
+  COMMENT ON TRIGGER write ON public.titles IS 'write'`;
+
+const fingerprintOf = async (client: pg.Client, managed: readonly string[]) => {
+  await client.query("BEGIN; SET LOCAL search_path = public");
+  const fingerprint = await Effect.runPromise(catalogFingerprint(client, managed));
+  await client.query("COMMIT");
+  return fingerprint;
+};
+
+native("test 2: every supported kind is extracted, reads back and replays", () =>
+  server.withDatabase(async (client) => {
+    await client.query(everything);
+    const managed = ["public", "app"];
+    const result = await run(client, managed);
+    assert.deepEqual(result.omitted, []);
+    assert.deepEqual(result.notes, []);
+    assert.deepEqual(paths(result.parts), [
+      "0-schemas",
+      "1-extensions",
+      "2-types",
+      "4-sequences",
+      "5-functions",
+      "6-tables/app/books",
+      "6-tables/public/authors",
+      "7-views",
+    ]);
+    for (const { sql } of result.parts) {
+      assert.equal(await formatted(sql), sql);
+    }
+    const joined = result.parts.map(({ sql }) => sql).join("\n");
+    assert.equal(await formatted(joined), joined);
+    await server.withDatabase(async (replayed) => {
+      await applyExtracted(await targetOf(replayed), result.parts);
+      assert.deepEqual(
+        await fingerprintOf(replayed, managed),
+        await fingerprintOf(client, managed),
+      );
+      assert.deepEqual(await run(replayed, managed), result);
+    });
+  }),
+);
+
+native("test 3: refused definitions and their dependents are omitted", () =>
+  server.withDatabase(async (client) => {
+    await client.query(`
+      CREATE TABLE public.t (id integer PRIMARY KEY);
+      CREATE VIEW public.filtered AS SELECT count(*) FILTER (WHERE id > 0) AS n FROM public.t;
+      CREATE VIEW public.reader AS SELECT n FROM public.filtered;
+      CREATE TABLE public.padded (c character(2) CHECK (c <> 'a'));
+      CREATE INDEX padded_c ON public.padded (c)`);
+    const { omitted, parts } = await run(client);
+    const lines = formatExtractOmissions(omitted);
+    assert.equal(lines.length, 4, lines.join("\n"));
+    assert.match(lines[0]!, /^unsupported view definition public\.filtered \(.+\)$/);
+    assert.match(lines[1]!, /^unsupported check constraint public\.padded\.padded_c_check \(.+\)$/);
+    assert.deepEqual(lines.slice(2), [
+      "dependent index public.padded_c (depends on check constraint public.padded.padded_c_check)",
+      "dependent view public.reader (depends on view definition public.filtered)",
+    ]);
+    assert.deepEqual(paths(parts), ["6-tables/public/t"]);
+  }),
+);
+
+native("test 7: a missing managed schema fails, and unmanaged schemas are named", () =>
+  server.withDatabase(async (client) => {
+    await client.query(`
+      CREATE SCHEMA storage;
+      CREATE TABLE storage.objects (id integer);
+      CREATE SCHEMA auth;
+      CREATE EXTENSION citext;
+      CREATE SCHEMA owned;
+      ALTER EXTENSION citext ADD SCHEMA owned;
+      CREATE TABLE public.t (id integer)`);
+    const failure = await Effect.runPromise(
+      Effect.flip(extractOperation(await targetOf(client), { managedSchemas: ["public", "app"] })),
+    );
+    assert.equal(
+      failure.message,
+      "Schema app is in managedSchemas but the database has no such schema; create it or remove it from managedSchemas",
+    );
+    const { notes, omitted, parts } = await run(client);
+    assert.deepEqual(notes, ["Not extracted (not in managedSchemas): auth, storage"]);
+    assert.deepEqual(omitted, []);
+    assert.deepEqual(paths(parts), ["1-extensions", "6-tables/public/t"]);
+  }),
+);
+
+native("test 9: names that differ by case give the same parts in every run", () =>
+  server.withDatabase(async (client) => {
+    await client.query(`
+      CREATE SCHEMA "App";
+      CREATE SCHEMA app;
+      CREATE TABLE "App".t (id integer);
+      CREATE TABLE app.t (id integer);
+      CREATE TABLE public."Users" (id integer);
+      CREATE TABLE public.users (id integer)`);
+    const managed = ["public", "app", "App"];
+    const first = await run(client, managed);
+    assert.deepEqual(paths(first.parts), [
+      "0-schemas",
+      "6-tables/App/t",
+      "6-tables/app/t",
+      "6-tables/public/Users",
+      "6-tables/public/users",
+    ]);
+    assert.deepEqual(await run(client, managed.toReversed()), first);
+  }),
+);
+
+native("H3: pg_get_indexdef reads the latest catalog, not the transaction snapshot", () =>
+  server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE public.t (a integer); CREATE INDEX t_a ON public.t (a)");
+    const other = new pg.Client((await server.cluster()).connection(client.database!));
+    await other.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      const read = async () =>
+        (
+          await client.query(
+            `SELECT a.attname AS snapshot, pg_get_indexdef('public.t_a'::regclass) AS latest
+            FROM pg_attribute a WHERE a.attrelid = 'public.t'::regclass AND a.attnum = 1`,
+          )
+        ).rows[0];
+      await read();
+      await other.query("ALTER TABLE public.t RENAME COLUMN a TO b");
+      const after = await read();
+      assert.equal(after.snapshot, "a");
+      assert.match(after.latest, /\(b\)$/);
+      await client.query("COMMIT");
+    } finally {
+      await other.end();
+    }
+  }),
+);
+
+test("the self-check names the entries that do not read back", async () => {
+  const namespaces = [
+    { identity: { name: "public" }, name: "public", options: { "postgresql:predefined": true } },
+  ];
+  const part = { name: "public.a", path: ["6-tables", "public", "a"], sql: "CREATE TABLE a ();" };
+  const missing = { columns: [], constraints: [], identity: { name: "b", schema: "public" } };
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      checkReadBack([part], { namespaces, tables: [{ ...missing, name: "b", options: {} }] }, {}),
+    ),
+  );
+  assert.equal(
+    failure.message,
+    "Extracted schema does not read back as the database: table public.a, table public.b",
+  );
+});
 
 native("test 8: apply refuses the database of test 3 with the first refusal", () =>
   server.withDatabase(async (client) => {

@@ -7,8 +7,9 @@ Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr/0004-postgr
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 
-The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect: "postgresql"`),
-`applyMigrations`, `rollbackMigration` and `PostgresExecutionError`.
+The entry point exports `executor` (`apply`, `checkpoint`, `extract`, `rollback`,
+`dialect: "postgresql"`), `applyMigrations`, `rollbackMigration`, `extract` and
+`PostgresExecutionError`.
 
 ## Usage
 
@@ -34,13 +35,41 @@ from an empty `public` schema; without history, a `public` schema holding object
 
 ## Unsupported operations
 
-`adopt`, `compact` and `extract` are not implemented, so the CLI reports "Driver does not support
-adoption", "Driver does not support compaction" and "Driver does not support schema extraction."
-Existing nonempty databases cannot be brought under uncutsql yet.
+`adopt` and `compact` are not implemented, so the CLI reports "Driver does not support adoption"
+and "Driver does not support compaction". Existing nonempty databases cannot be brought under
+uncutsql yet.
+
+## Extract (ADR 0031)
+
+`extract(target, options)` runs in one `BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY`
+transaction under the settings of migration transactions, without the migration lock, and rolls it
+back. `extractSchema` (`src/extract.ts`):
+
+1. **Scope.** `options.managedSchemas`, or `public`. The first listed schema the database lacks
+   fails with "Schema app is in managedSchemas but the database has no such schema; create it or
+   remove it from managedSchemas". `notes` names the other user namespaces, without extension-owned
+   ones.
+2. **Units.** `inspectForExtract` (below).
+3. **Definitions.** Under `SET LOCAL search_path = pg_catalog`, the deparsed defaults, generated
+   expressions, `CHECK` constraints, argument defaults, indexes, triggers and views, each with its
+   unit address. `search_path` is then `public` again. The refusals of the dialect's
+   `restoreDefinitions` join those of the inspection: a default, generated expression or `CHECK`
+   refuses its table; an index, view, function or trigger only itself.
+4. **Dependents.** `omitDependents` over all refusals, then `inspectExternalReferences` for the
+   remaining units.
+5. **Parts.** The definitions are restored into the model without any omitted unit, the externals
+   are merged in, and the dialect's `schemaParts` writes it.
+6. **Self-check.** The concatenated parts are parsed, mapped and canonicalized. They must equal
+   the inspected model without the omitted units (definitions as presence) and the externals, or
+   extract fails with "Extracted schema does not read back as the database: <entries>".
+
+Attributes the model lacks (storage parameters and the like) are omissions whose object is kept.
+
+**H3** holds: `pg_get_*def` reads the latest catalog, not the transaction snapshot. A concurrent
+DDL change can fail the self-check, or refuse an object whose text is gone. Because the self-check
+compares definitions as presence, a changed expression is written as the new one.
 
 ## Collecting introspection (ADR 0031 Decisions 3 and 4)
-
-Not exported yet; `extract` will use it.
 
 - `inspectForExtract(session, scope)` (`src/inspect.ts`) runs the queries and checks of
   `inspectDatabase` in the same order. It records each `Refusal` instead of failing, drops its unit
@@ -64,8 +93,6 @@ Not exported yet; `extract` will use it.
 - Roles, grants and ownership are not read.
 
 ## External references (ADR 0031 Decision 8)
-
-Not exported yet; `extract` will use it.
 
 `inspectExternalReferences(session, scope, omitted)` (`src/references.ts`) runs in the transaction
 of the inspection. `omitted` holds the unit addresses already dropped (`units` of
@@ -331,6 +358,8 @@ script, including the final transaction with nothing pending. `down` does not ru
   same `pg_get_function_result` and `proretset`, and the same volatility when one is declared.
 - Extension (ADR 0026 Decision 7): installed, in the declared schema, and at the pinned version
   if one is declared.
+- A type of a catalog extension, in a column or a function signature, is compared with its schema
+  when that is not `public`.
 - Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
 
 All mismatches are reported in one `PostgresExecutionError`, tables, then functions, then
@@ -521,8 +550,9 @@ progress.
 Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its native file
 (`tests/native.test.ts`: introspection, fingerprint, execution, conformance and the PGA-05
 acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
-included. `tests/external-scope.native.test.ts`, the PGA-02 acceptance, starts its own cluster.
-`UNCUTSQL_POSTGRES=off` skips both with their reason, and `UNCUTSQL_POSTGRES_URL` selects an
+included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
+`tests/extract.native.test.ts` and `tests/references.native.test.ts` (ADR 0031) start their own
+clusters. `UNCUTSQL_POSTGRES=off` skips them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an
 external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it

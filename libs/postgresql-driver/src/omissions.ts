@@ -187,6 +187,16 @@ export interface ExtractModel {
   readonly units: ReadonlySet<string>;
 }
 
+/** The model of `inspection` without the units at the addresses `units`. */
+export const omitUnits = (
+  inspection: ExtractInspection,
+  units: ReadonlySet<string>,
+): DatabaseSchema =>
+  without(
+    inspection.model,
+    new Set([...units].flatMap((unit) => inspection.units.get(unit)?.object ?? [])),
+  );
+
 /**
  * Omits the dependents of the units that `inspection` refused, read from `pg_depend`, and returns
  * every omission in order. Must run in the transaction of the inspection.
@@ -197,11 +207,8 @@ export const omitDependents = (
 ): Effect.Effect<ExtractModel, PostgresExecutionError> =>
   Effect.map(readDependencies(session), (dependencies) => {
     const dependents = dependentUnits(inspection.refusals, inspection.units, dependencies);
-    const objects = new Set(
-      [...dependents.keys()].map((unit) => inspection.units.get(unit)!.object),
-    );
     return {
-      model: without(inspection.model, objects),
+      model: omitUnits(inspection, new Set(dependents.keys())),
       omitted: sortOmissions([
         ...inspection.refusals.map(omissionOfRefusal),
         ...dependents.values(),

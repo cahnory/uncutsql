@@ -1,7 +1,7 @@
 // @uncutsql/postgresql-driver (ADR 0004): the migration executor. `apply` and `rollback` follow
-// the SQLite driver's `runMigrations` step for step; `adopt`, `compact` and `extract` are not
-// exported (ADR 0004, "Execution loop and executor operations"). This entry point exposes no `pg`
-// type.
+// the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031; `adopt` and
+// `compact` are not exported (ADR 0004, "Execution loop and executor operations"). This entry
+// point exposes no `pg` type.
 import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
@@ -30,6 +30,7 @@ import {
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { checkExtensions } from "./extensions.ts";
 import { checkExternals } from "./externals.ts";
+import { extractSchema } from "./extract.ts";
 import {
   deleteProgress,
   forgetMigration,
@@ -338,6 +339,28 @@ const checkpoint: MigrationExecutor<PostgresExecutionError>["checkpoint"] = (tar
         new PostgresExecutionError({
           message: redactMessage(error.message, target),
         }),
+    ),
+  );
+
+/**
+ * ADR 0031: the schema of the managed namespaces as the parts of the output layout, with the
+ * objects left out. Reads in one repeatable-read, read-only transaction, without the migration
+ * lock.
+ */
+export const extract: NonNullable<MigrationExecutor<PostgresExecutionError>["extract"]> = (
+  target,
+  options,
+) =>
+  withClient(target, (session) =>
+    Effect.acquireUseRelease(
+      query(session, "Begin extract read", "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY"),
+      () => Effect.flatMap(setUpTransaction(session), () => extractSchema(session, options)),
+      // Nothing was written.
+      () => Effect.promise(() => session.query("ROLLBACK").catch(() => undefined)),
+    ),
+  ).pipe(
+    Effect.mapError(
+      (error) => new PostgresExecutionError({ message: redactMessage(error.message, target) }),
     ),
   );
 
@@ -803,5 +826,6 @@ export const executor: MigrationExecutor<PostgresExecutionError> = {
   apply: applyMigrations,
   checkpoint,
   dialect: "postgresql",
+  extract,
   rollback: rollbackMigration,
 };

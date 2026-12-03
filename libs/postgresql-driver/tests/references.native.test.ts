@@ -1,6 +1,5 @@
-// Native tests of the external declarations of `extract` (ADR 0031 Decision 8; Decision 11, test 6
-// without the apply step) and of hypothesis H4. The environment variables of `native.test.ts`
-// apply.
+// Native tests of the external declarations of `extract` (ADR 0031 Decision 8; Decision 11, test
+// 6) and of hypothesis H4. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -12,9 +11,11 @@ import type { DatabaseExternals } from "@uncutsql/core";
 import { dialect, fromDatabaseSchema } from "@uncutsql/postgresql";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
+import { extract as extractOperation } from "../src/index.ts";
 import { inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
 import { inspectExternalReferences } from "../src/references.ts";
+import { applyExtracted } from "./first-migration.ts";
 
 const server = nativeServer();
 
@@ -71,8 +72,8 @@ const externalFunction = (name: string, type: object, volatility?: string) => ({
   signature: [],
 });
 
-/** The other tool's side, then the managed objects that reference it. */
-const external = `
+/** The other tool's side. */
+const otherTool = `
   CREATE SCHEMA auth;
   CREATE SCHEMA extensions;
   CREATE EXTENSION citext SCHEMA extensions;
@@ -86,7 +87,10 @@ const external = `
   CREATE VIEW auth.active AS SELECT id FROM auth.users;
   CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS 'SELECT NULL::uuid';
   CREATE FUNCTION auth.hidden() RETURNS integer LANGUAGE sql AS 'SELECT 1';
-  CREATE FUNCTION auth.trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+  CREATE FUNCTION auth.trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`;
+
+/** The other tool's side, then the managed objects that reference it. */
+const external = `${otherTool};
   CREATE TABLE public.profiles (
     id uuid PRIMARY KEY DEFAULT auth.uid() REFERENCES auth.users (id),
     owner uuid REFERENCES auth.users,
@@ -169,6 +173,28 @@ native("test 6: external objects are declared, and unsupported ones omit their u
         "DECLARE EXTERNAL FUNCTION auth.uid() RETURNS UUID STABLE;",
       ].join("\n"),
     );
+  }),
+);
+
+native("test 6: a first apply of the extracted files passes the external check", () =>
+  server.withDatabase(async (client) => {
+    await client.query(external);
+    const cluster = await server.cluster();
+    const result = await Effect.runPromise(extractOperation(cluster.url(client.database!)));
+    assert.deepEqual(formatExtractOmissions(result.omitted), [
+      "unsupported external view auth.active",
+      "dependent view public.active_again (depends on view public.active_ids)",
+      "dependent view public.active_ids (depends on external view auth.active)",
+    ]);
+    assert.deepEqual(result.notes, ["Not extracted (not in managedSchemas): auth, extensions"]);
+    assert.deepEqual(
+      result.parts.map(({ path }) => path!.join("/")),
+      ["3-externals", "5-functions", "6-tables/public/profiles", "7-views"],
+    );
+    await server.withDatabase(async (target) => {
+      await target.query(otherTool);
+      await applyExtracted(cluster.url(target.database!), result.parts);
+    });
   }),
 );
 
