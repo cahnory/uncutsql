@@ -59,8 +59,35 @@ import { viewsFromDatabaseSchema } from "./views.ts";
  */
 export interface SqliteModelProfile<Option extends string = TableOption> {
   readonly grammar: SqliteProfileGrammar<Option>;
+  /** Rules of the profile's own on the statements that declare or change a table, index or view. */
+  readonly statementRule?: SqliteStatementRule<Option>;
   readonly tableOptions: { readonly [Word in Option]: string };
 }
+
+/**
+ * A table, index or view of the structure, as a statement that would declare it now: with the
+ * columns that ADD COLUMN added and the names that renames rewrote. `schema` is the folded schema
+ * that holds it, written or not.
+ */
+export interface SqliteDeclaration<Option extends string = TableOption> {
+  readonly schema: string;
+  readonly statement: CreateTable<TableDefinition, Option> | CreateIndex | CreateView;
+}
+
+/** A CREATE TABLE, INDEX or VIEW or an ALTER TABLE that SQLite's model applied. */
+export interface SqliteAppliedStatement<Option extends string = TableOption> {
+  /** What the statement declared or changed. */
+  readonly declaration: SqliteDeclaration<Option>;
+  /** Every table, index and view after the statement. */
+  readonly declarations: () => readonly SqliteDeclaration<Option>[];
+  readonly statement: SqliteModelStatement<Option>;
+}
+
+/** The diagnostics of an applied statement; the model reports them at that statement. */
+export type SqliteStatementRule<Option extends string = TableOption> = (
+  applied: SqliteAppliedStatement<Option>,
+  side: DiffDiagnostic["side"],
+) => readonly DiffDiagnostic[];
 
 /** The schema statements of a model whose grammar has the option words `Option`. */
 export type SqliteModelStatement<Option extends string = TableOption> = Statement<
@@ -211,7 +238,11 @@ interface TableEntry extends Entry<DatabaseTable, CreateTable> {
  * The structure as statements build it, one at a time in source order (ADR 0036 Decision 3). A
  * statement applies whole, or returns its diagnostics and changes nothing.
  */
-const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]) => {
+const structureBuilder = (
+  tableOptions: OptionKeys,
+  side: DiffDiagnostic["side"],
+  rule: SqliteStatementRule | undefined,
+) => {
   const tables = new Map<string, TableEntry>();
   const views = new Map<string, Entry<DatabaseView, CreateView>>();
   const triggers = new Map<string, Entry<DatabaseTrigger, CreateTrigger>>();
@@ -250,6 +281,24 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     table,
   });
 
+  const declarations = (): readonly SqliteDeclaration[] => [
+    ...Array.from(tables.values()).flatMap(({ indexes, model, statement }) => {
+      const schema = model.identity.catalog!;
+      return [statement, ...indexes].map((item) => ({ schema, statement: item }));
+    }),
+    ...Array.from(views.values(), ({ model, statement }) => ({
+      schema: model.identity.catalog!,
+      statement,
+    })),
+  ];
+  /** The profile's diagnostics on a statement that applied. */
+  const applied = (
+    statement: Statement,
+    schema: string,
+    declared: SqliteDeclaration["statement"],
+  ): readonly DiffDiagnostic[] =>
+    rule?.({ declaration: { schema, statement: declared }, declarations, statement }, side) ?? [];
+
   const createTable = (statement: CreateTable, at: number): readonly DiffDiagnostic[] => {
     const model = tableModel(statement, tableOptions);
     const id = tableIdentity(statement);
@@ -270,7 +319,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     }
     tables.set(identity, { added: new Map(), at, indexes: [], model, statement });
     relationNames.set(identity, "a table");
-    return [];
+    return applied(statement, id.schema, statement);
   };
 
   const createView = (statement: CreateView, at: number): readonly DiffDiagnostic[] => {
@@ -293,7 +342,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     }
     views.set(identity, { at, model, statement });
     relationNames.set(identity, "a view");
-    return [];
+    return applied(statement, id.schema, statement);
   };
 
   const createIndex = (index: CreateIndex): readonly DiffDiagnostic[] => {
@@ -387,7 +436,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     }
     entry.indexes.push(index);
     relationNames.set(identity, "an index");
-    return [];
+    return applied(index, catalog, index);
   };
 
   const relations = (): DatabaseSchema => ({
@@ -682,7 +731,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
       model,
       statement: next,
     });
-    return [];
+    return applied(statement, schema, next);
   };
 
   /** The structure after SQLite's rename of a table, with the references it rewrites (H4). */
@@ -848,7 +897,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     replace(tables, after.tables);
     replace(views, after.views);
     replace(triggers, after.triggers);
-    return [];
+    return applied(statement, schema, tables.get(after.next)!.statement);
   };
 
   /**
@@ -1133,9 +1182,10 @@ const toDatabaseSchemaOf = (
   tableOptions: OptionKeys,
   statements: readonly Statement[],
   side: DiffDiagnostic["side"] = "after",
+  rule?: SqliteStatementRule,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
-    const structure = structureBuilder(tableOptions, side);
+    const structure = structureBuilder(tableOptions, side, rule);
     const diagnostics: DiffDiagnostic[] = [];
     let failures = 0;
     for (const [index, statement] of statements.entries()) {
@@ -1374,9 +1424,11 @@ export function sqliteModel<Option extends string>(
 export function sqliteModel(
   profile: {
     readonly grammar?: object;
+    readonly statementRule?: unknown;
     readonly tableOptions?: OptionKeys;
   } = {},
 ): unknown {
+  const rule = profile.statementRule as SqliteStatementRule | undefined;
   // Option words are opaque strings at run time: the grammar is read as the default one's type.
   const grammar = (profile.grammar ?? sqliteModelProfile.grammar) as SqliteProfileGrammar;
   const tableOptions: OptionKeys = {
@@ -1394,7 +1446,7 @@ export function sqliteModel(
   const model: SqliteModel<string> = {
     fromDatabaseSchema: (database) => fromDatabaseSchemaOf(codecs, tableOptions, database),
     toDatabaseSchema: (statements, side) =>
-      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side),
+      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side, rule),
   };
   return model;
 }

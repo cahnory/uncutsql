@@ -36,9 +36,17 @@ itself as the message text.
 
 **Not supported yet:** `ALTER TABLE … ALTER COLUMN` and `CREATE FUNCTION … LANGUAGE wasm`.
 
+That is `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`; `DROP` of those four;
+`ALTER TABLE … RENAME TO` and `ADD [COLUMN]`; and `INSERT [OR ROLLBACK] INTO … SELECT`,
+`UPDATE … SET`, `SELECT`, `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys`, which
+change nothing in the schema. They include every statement `uncutsql generate` writes for libSQL:
+a migration's script, read after the schema it starts from, gives the schema it targets,
+`RANDOM ROWID` and vector columns included. Other statements are not supported yet.
+
 ## Schema rules
 
-Besides SQLite's rules, a schema is refused, with a message that says what to change, when:
+Besides SQLite's rules, a statement is refused, with a message that says what to change, when the
+schema as it stands after that statement has:
 
 | Code                                                  | Refused                                                                                                                                                                                                                                                                                                             |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -88,7 +88,7 @@ D1 accepts SQLite's schema language unchanged (`libs/d1/src/dialect.ts:10-21`). 
 
 ## libSQL (derived from SQLite)
 
-libSQL runs SQLite's lowering with the libSQL model and grammar and SQLite's script fields (`libs/libsql/src/model.ts:33-36`), so it emits the SQLite forms, with libSQL's codecs: the table option `RANDOM ROWID` (`libs/libsql/src/grammar.ts:18-19`) and the vector column types (`libs/libsql/src/vector.ts`). Its schema language is SQLite's statements over that grammar.
+libSQL runs SQLite's lowering with the libSQL model and grammar and SQLite's script fields (`libs/libsql/src/model.ts:33-36`), so it emits the SQLite forms, with libSQL's codecs: the table option `RANDOM ROWID` (`libs/libsql/src/grammar.ts:18-19`) and the vector column types (`libs/libsql/src/vector.ts`). Its schema language is SQLite's statements over that grammar. Every form it emits replays statically (S4-2, [record](../libs/libsql/DEVELOPMENT.md#static-replay-adr-0036-s4-2)).
 
 ## PostgreSQL
 

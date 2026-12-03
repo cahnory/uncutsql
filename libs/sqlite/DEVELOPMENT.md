@@ -155,7 +155,6 @@ and generated-column dependencies remain SQLite's responsibility.
 - [x] A statement with another first word is a `ParseError` subclass ending with "is not
       supported yet" (`src/unsupported-statement.ts`). After `CREATE`, an unknown object kind
       keeps its "Expected …" message.
-- libSQL's own model diagnostics (`libs/libsql/src/diagnostics.ts`) carry no location yet.
 - `IF NOT EXISTS` over an existing object still fails, also when both definitions are equal.
 
 Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
@@ -194,8 +193,7 @@ Corrections to the SQLite rows of ADR 0036 Decision 3, observed natively:
 - For S3-3: `ALTER TABLE … RENAME TO` fails natively when a view names a dropped table.
 
 Changed diagnostics: new codes `UndeclaredIndex`, `UndeclaredView` (as a drop failure),
-`UndeclaredTrigger` and `IncompatibleChange`. libSQL's vector index rules read the latest table
-declared before the index. Tests: `tests/drop.test.ts`.
+`UndeclaredTrigger` and `IncompatibleChange`. Tests: `tests/drop.test.ts`.
 
 ### Static replay: ALTER TABLE (ADR 0036, S3-3)
 
@@ -224,8 +222,7 @@ Corrections to ADR 0036, observed natively:
   replacement fail. Lowering drops the affected views before, so generated rebuilds are not
   affected.
 
-For S4-2: libSQL's vector index and reserved-name rules do not read `ALTER TABLE` yet. Tests:
-`tests/alter-table.test.ts`.
+Tests: `tests/alter-table.test.ts`.
 
 ### Static replay: data statements (ADR 0036, S3-4)
 
@@ -368,15 +365,16 @@ under [Breaking changes](#breaking-changes).
 `sqliteModel(profile?)` (`src/database.ts`, ADR 0017 Decision 4) returns
 `{ toDatabaseSchema, fromDatabaseSchema }`; the exported functions are `sqliteModel()`'s.
 
-| Field          | Default (`sqliteModelProfile`)                                         | Use                                                                                           |
-| -------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `grammar`      | the default grammar                                                    | Encodes each table, index, view and trigger for validation, and rereads restored models.      |
-| `tableOptions` | `{ STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" }` | Option word → model key, in this order in both directions. Other keys are refused on restore. |
+| Field           | Default (`sqliteModelProfile`)                                         | Use                                                                                                                                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `grammar`       | the default grammar                                                    | Encodes each table, index, view and trigger for validation, and rereads restored models.                                                                                                                                                              |
+| `statementRule` | none                                                                   | Called after each CREATE TABLE, INDEX or VIEW and ALTER TABLE that applied, with the declaration it created or changed and all current ones; its diagnostics are located at that statement. The statement stays applied, so later ones still resolve. |
+| `tableOptions`  | `{ STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" }` | Option word → model key, in this order in both directions. Other keys are refused on restore.                                                                                                                                                         |
 
 A grammar with other option words passes `SqliteModelProfile<Option>`, which types
 `tableOptions` with one key per word; `sqliteModel` throws a `TypeError` for an unmapped word
-and for two words on one key. `tests/profiles.test.ts` proves both fields with a made-up
-`FOO BAR` option. Codecs come from `src/profile-codecs.ts`: the default grammar maps to the
+and for two words on one key. `tests/profiles.test.ts` proves `grammar` and `tableOptions`
+with a made-up `FOO BAR` option; libSQL's tests cover `statementRule`. Codecs come from `src/profile-codecs.ts`: the default grammar maps to the
 published codecs, any other grammar to its `createTable`, `columnDefinition`, statement members
 (INDEX, VIEW, TRIGGER) and `lexical.names.identifier`. Past the profile boundary, option words
 are opaque strings: `MigrationPlan` keeps SQLite's types.

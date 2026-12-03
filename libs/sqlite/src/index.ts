@@ -195,10 +195,13 @@ export {
   toDatabaseSchema,
 } from "./database.ts";
 export type {
+  SqliteAppliedStatement,
+  SqliteDeclaration,
   SqliteModel,
   SqliteModelObject,
   SqliteModelProfile,
   SqliteModelStatement,
+  SqliteStatementRule,
 } from "./database.ts";
 export type { SqliteProfileGrammar } from "./profile-codecs.ts";
 
