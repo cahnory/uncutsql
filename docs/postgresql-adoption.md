@@ -1522,3 +1522,31 @@ Open items:
 - `pagila` and `supabase-postgres` are not checked: the server lacks their extensions.
 
 Slice records: [PGA-11-1](#pga-11-1--extract-adr), [PGA-11-2](#pga-11-2--extract-contract-and-cli), [PGA-11-3](#pga-11-3--collecting-introspection), [PGA-11-4](#pga-11-4--definitions-and-parts), [PGA-11-5](#pga-11-5--external-references), [PGA-11-6](#pga-11-6--extract-operation), [PGA-11-7](#pga-11-7--corpus-extract-stage), [PGA-11-8](#pga-11-8--closure).
+
+## PGA-12-1 — Adopt ADR
+
+[ADR 0032](adr/0032-postgresql-adopt.md) decides how PGA-12 implements `adopt` for PostgreSQL. Its twelve native probes on PostgreSQL 18.7 are recorded in the ADR. Four hypotheses (H1–H4) are left to the slices that rely on them.
+
+- Replay environment:
+  - one transaction, always rolled back, on a replay database;
+  - by default, a temporary database on the target's server, named after a hash of the target's name. It is created from `template0` with the target's locale and dropped with `FORCE`, and it needs `CREATEDB`;
+  - `--replay-database <url>` supplies an empty database instead;
+  - `compact` (PGA-13) has no target, so it requires that flag.
+- Contract: `adopt` and `compact` gain an optional `ReplayOptions` (`externals`, `replayDatabase`). This is not breaking. The CLI passes the lock's externals for every N.
+- Replay:
+  - IDs, checksums and baselines are checked by core's `migrationRun`;
+  - stand-ins are created for the declared externals;
+  - steps run in the transaction without `CONCURRENTLY`, with the same catalog result;
+  - the scope is derived as in apply, so `managedSchemas` is not needed;
+  - a snapshot (model and fingerprint) is taken after each migration.
+- Comparison, under the migration lock in a `READ COMMITTED` transaction:
+  - existing history or progress tables are refused;
+  - every unsupported object, invalid index, row-level security flag, policy and rule is listed at once;
+  - externals are checked with `checkExternals`;
+  - the fingerprint is compared exactly, then the model.
+- Differences: driver-side lines `missing`, `unexpected` or `changed <kind> <name>: <attribute> <live> instead of <expected>`. Apply's drift message switches to them too.
+- History: rows 1 to N−1 hold the replayed snapshots with the replay server's version; row N holds the live state. Everything is written in the comparison's transaction, and no progress table is created.
+- The apply refusal points to `adopt`.
+- Slices: PGA-12-2 core and CLI options, -3 object-level differences, -4 replay, -5 `adopt`, -6 closure through the CLI.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
