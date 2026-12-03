@@ -229,8 +229,9 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 - [x] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
   - Done: `toDatabaseSchema` takes `options.externals` (PostgreSQL, [maintainer notes](../../libs/postgresql/DEVELOPMENT.md#seeded-externals)), and core exports `changedExternals`.
 - [x] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
-  - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)); a compacted chain is not replayed until SCR-09-3.
-- [ ] SCR-09-3: verify a chain from a compacted baseline.
+  - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
+- [x] SCR-09-3: verify a chain from a compacted baseline.
+  - Done; a SQLite baseline with rows or `AUTOINCREMENT` tables only gets the "not supported yet" warning ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
 - [ ] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).
 
 **Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: a valid chain, an edited non-tip migration, a lock snapshot that differs from the chain, a compacted baseline, and a migration with a statement not supported yet. They also cover the confirmation of externals.

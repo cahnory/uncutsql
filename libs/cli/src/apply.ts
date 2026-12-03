@@ -15,6 +15,7 @@ import type {
 
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
 import {
+  baselineFilename,
   migrationFilename,
   readCompactedBaseline,
   readDownMigration,
@@ -242,8 +243,8 @@ const replayChain = <Ast, Plan, E extends Error, R>(
   });
 
 /**
- * Checks the lock and the chain, then replays the migrations statically. `schema` is the parsed
- * schema files, whose externals seed the replay. A compacted chain is not replayed yet.
+ * Checks the lock and the chain, then replays the migrations statically, from the baseline file
+ * when the chain is compacted. `schema` is the parsed schema files, whose externals seed the replay.
  */
 export const verifyGenerated = <Ast, Plan, E extends Error, R>(
   directory: string,
@@ -257,19 +258,20 @@ export const verifyGenerated = <Ast, Plan, E extends Error, R>(
       const lock = yield* readMigrationLock(directory, dialect.name);
       yield* checkMigrationFiles(directory, lock);
       const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "verify");
-      const warning = lock.baseline
-        ? undefined
-        : yield* replayChain(
+      const warning = yield* replayChain(
+        directory,
+        lock,
+        files.map(({ baselineCheckpoint, id, sql }) => ({
+          path: join(
             directory,
-            lock,
-            files.map(({ id, sql }) => ({ path: join(directory, migrationFilename(id)), sql })),
-            dialect,
-            schema,
-          );
-      return {
-        count: lock.lastMigrationId - (lock.baseline ? lock.baseline.id - 1 : 0),
-        ...(warning !== undefined && { warning }),
-      };
+            baselineCheckpoint === undefined ? migrationFilename(id) : baselineFilename(id),
+          ),
+          sql,
+        })),
+        dialect,
+        schema,
+      );
+      return { count: files.length, ...(warning !== undefined && { warning }) };
     }),
   );
 

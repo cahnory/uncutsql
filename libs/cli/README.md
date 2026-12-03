@@ -518,11 +518,14 @@ lock.
   warning with the file, the line and the last migration checked. That migration, the later ones
   and the comparison with the lock are then not checked. The warning alone does not fail
   `verify`.
+- After [compaction](#compact-old-migrations), replay starts from the baseline file, followed by
+  the later migrations. A SQLite baseline that restores rows or `AUTOINCREMENT` counters holds
+  statements that are not supported yet, so it gives the warning above.
 - PostgreSQL: the `DECLARE EXTERNAL` declarations of your `schema` files are what the
   migrations may rely on. Keep a declaration, with every column, key and function the
-  migrations use, as long as the history needs it. Without a `schema` setting there are none.
-  Columns read by view queries are not checked yet.
-- A compacted history is not replayed yet; only its files, chain and lock are checked.
+  migrations use, as long as the history needs it: until `compact` removes the last migration
+  using it, and while the baseline uses it. Without a `schema` setting there are none. Columns
+  read by view queries are not checked yet.
 
 ## Migration files and the lock
 

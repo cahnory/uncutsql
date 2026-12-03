@@ -6,8 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { DatabaseSchema } from "@uncutsql/core";
+import { Effect } from "effect";
 
+import type { DatabaseSchema, MigrationExecutor } from "@uncutsql/core";
+
+import { compactGenerated } from "../src/compact.ts";
 import { hashMigration, schemaDigest } from "../src/lock.ts";
 
 // The CLI does not depend on the dialects, so they are loaded from their source.
@@ -64,6 +67,7 @@ const project = (dialect: keyof typeof dialects, ...schemas: string[]) => {
     configure,
     lock: () => JSON.parse(readFileSync(lockPath, "utf8")) as Lock,
     migration,
+    path,
     rewrite,
     run,
     writeSchema,
@@ -196,6 +200,102 @@ test("postgresql: verify seeds replay with the externals of the schema files", (
     assert.match(unseeded.stderr, /000002\.sql: statement \d+: .*auth\.users/);
   } finally {
     f.close();
+  }
+});
+
+/** A SQLite chain of three migrations, ready for `compact` with the real driver. */
+const compactable = (first: string) => {
+  const b = "CREATE TABLE b (id integer);";
+  const c = "CREATE TABLE c (id integer);";
+  const f = project("sqlite", first, `${first}\n${b}`, `${first}\n${b}\n${c}`);
+  f.configure({
+    dialect: dialects.sqlite,
+    driver: new URL("../../sqlite-driver/src/index.ts", import.meta.url).href,
+    schema: "schema.sql",
+  });
+  return f;
+};
+
+test("sqlite: verify replays a chain from a compacted baseline", () => {
+  const f = compactable("CREATE TABLE a (id integer);");
+  try {
+    // Up to the middle of the chain, then up to its tip.
+    for (const [id, count] of [
+      [2, 2],
+      [3, 1],
+    ] as const) {
+      const compacted = f.run("compact", String(id), "--yes");
+      assert.equal(compacted.status, 0, compacted.stderr);
+      const result = f.run("verify");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.equal(result.stdout, `Verified ${count} migration(s).\n`);
+    }
+  } finally {
+    f.close();
+  }
+});
+
+test("sqlite: verify warns on a baseline statement not supported yet", () => {
+  // With AUTOINCREMENT the baseline restores `sqlite_sequence`, starting with a DELETE.
+  const f = compactable("CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT);");
+  try {
+    const compacted = f.run("compact", "2", "--yes");
+    assert.equal(compacted.status, 0, compacted.stderr);
+    const result = f.run("verify");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /migrations\/baseline-000002\.sql:\d+: .*not supported yet/);
+  } finally {
+    f.close();
+  }
+});
+
+test("postgresql: verify replays a compacted baseline and needs only the externals it uses", async () => {
+  const session = "DECLARE EXTERNAL FUNCTION auth.session() RETURNS uuid;";
+  const users = "DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY);";
+  const a = "CREATE TABLE a (id integer);";
+  const logs = "CREATE TABLE logs (session uuid DEFAULT auth.session());";
+  const posts = "CREATE TABLE posts (author uuid REFERENCES auth.users (id));";
+  const b = "CREATE TABLE b (id integer);";
+  const baselineSchema = `${users}\n${a}\n${posts}`;
+  const schema = `${baselineSchema}\n${b}`;
+  const f = project("postgresql", `${session}\n${a}`, baselineSchema, schema);
+  // No server here: the driver's rendering is the first migration of the schema at the baseline.
+  const fresh = project("postgresql", baselineSchema);
+  try {
+    // Written by hand, since `generate` asks for decisions before it drops a table.
+    f.rewrite({ 1: append(logs), 2: append("DROP TABLE logs;") });
+    // Before compaction, `auth.session` is still needed.
+    f.writeSchema(schema);
+    const needed = f.run("verify");
+    assert.equal(needed.status, 1);
+    assert.match(needed.stderr, /000001\.sql: statement \d+: .*auth\.session/);
+
+    const rendered = readFileSync(fresh.migration(1), "utf8");
+    await Effect.runPromise(
+      compactGenerated(
+        {
+          compact: () => Effect.succeed(rendered.slice(rendered.indexOf("\n") + 1)),
+          dialect: "postgresql",
+        } as unknown as MigrationExecutor,
+        f.path("migrations"),
+        2,
+        () => Effect.succeed(true),
+      ),
+    );
+
+    const valid = f.run("verify");
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.stderr, "");
+    assert.equal(valid.stdout, "Verified 2 migration(s).\n");
+
+    f.writeSchema(`${a}\n${b}`);
+    const removed = f.run("verify");
+    assert.equal(removed.status, 1);
+    assert.match(removed.stderr, /baseline-000002\.sql: statement \d+: .*auth\.users/);
+  } finally {
+    f.close();
+    fresh.close();
   }
 });
 
