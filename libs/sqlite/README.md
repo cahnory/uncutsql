@@ -72,6 +72,10 @@ of a view they read, must exist at that point (`UndeclaredTable`, `UndeclaredCol
 double-quoted name that matches no column is an error, although SQLite would read it as a string.
 Rows, values and types are not checked.
 
+These statements include everything `uncutsql generate` writes for SQLite, table rebuilds and
+drop guards included: a migration's up script, read after the schema it starts from, gives the
+schema it targets.
+
 Other statements (other `ALTER TABLE`, `DROP`, `INSERT` and `UPDATE` forms, `DELETE`, a query
 that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` can be parsed

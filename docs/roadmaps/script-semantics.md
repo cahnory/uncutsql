@@ -33,20 +33,20 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status         |
-| ------ | ------------------------------ | -------------------------------- | -------------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done        |
-| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done        |
-| SCR-03 | SCR-02                         | SQLite                           | 🚧 In progress |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | Pending        |
-| SCR-05 | SCR-02                         | PostgreSQL                       | Pending        |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending        |
-| SCR-07 | SCR-02                         | DuckDB                           | Pending        |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending        |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending        |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending        |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending        |
-| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending        |
+| ID     | Depends on                     | Deliverable                      | Status  |
+| ------ | ------------------------------ | -------------------------------- | ------- |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
+| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done |
+| SCR-03 | SCR-02                         | SQLite                           | ✅ Done |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | Pending |
+| SCR-05 | SCR-02                         | PostgreSQL                       | Pending |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending |
+| SCR-07 | SCR-02                         | DuckDB                           | Pending |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
 
 ```mermaid
 flowchart TD
@@ -69,8 +69,7 @@ flowchart TD
     S11 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2 done
-    class S3 active
+    class S1,S2,S3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -108,14 +107,15 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-03 — SQLite
 
-- [ ] Parse, encode and format every statement form of the SQLite inventory, symmetrically (dialects invariant 6), in `libs/sqlite`.
-- [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including the rebuild pattern of `libs/sqlite/src/rebuild.ts`.
+- [x] Parse, encode and format every statement form of the SQLite inventory, symmetrically (dialects invariant 6), in `libs/sqlite`.
+- [x] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including the rebuild pattern of `libs/sqlite/src/rebuild.ts`.
   - S3-1 done (SCR-03-1): source order, statement locations and session statements ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
   - S3-2 done (SCR-03-2): the four `DROP` forms and end resolution of references to dropped objects; H1 confirmed ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-drops-adr-0036-s3-2)).
   - S3-3 done (SCR-03-3): `ALTER TABLE … RENAME TO` and `ADD COLUMN`; H4 confirmed except `x IN t` ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-alter-table-adr-0036-s3-3)).
   - S3-4 done (SCR-03-4): data statements and system relations; the SQLite, D1 and libSQL lists of fixtures not replayable yet are empty ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
-- [ ] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
-- [ ] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
+- [x] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
+- [x] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
+  - S3-5 done (SCR-03-5): static and native replay agree, rebuilds and drop guards included; H9 confirmed without a SQLite normal form ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-native-comparison-adr-0036-s3-5)).
 
 **Acceptance:** `pnpm check` passes. The SQLite list of fixtures not replayable yet is empty, and the equivalence fixtures pass. On every conformance fixture, static replay equals the model the SQLite driver reads back after native replay.
 

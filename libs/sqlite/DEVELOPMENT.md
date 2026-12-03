@@ -244,6 +244,18 @@ For S4-2: libSQL's vector index and reserved-name rules do not read `ALTER TABLE
 
 Tests: `tests/data-statements.test.ts`.
 
+### Static replay: native comparison (ADR 0036, S3-5)
+
+- [x] Rebuilds and drop guards replay through their statements' own effects; no pattern is
+      recognized as a unit.
+- [x] **H9 confirmed:** the SQLite dialect has no `normalizeSchema`. SQLite stores the `CREATE`
+      text, and every SQLite schema fixture and equivalence pair compares equal without folding,
+      constraint form, names and order included.
+- [x] `libs/sqlite-driver/tests/replay-native.test.ts` compares static replay with the model the
+      driver reads back after in-memory native replay (`adopt`), on every conformance fixture
+      (up, and up then teardown) and on rebuild, rename, add-column, drop and drop-guard
+      transitions. The SQLite list of fixtures not replayable yet is empty.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
