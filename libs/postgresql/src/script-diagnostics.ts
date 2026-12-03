@@ -1,0 +1,155 @@
+// The precondition failures of toDatabaseSchema that the language service shows for one document
+// (ADR 0036 Decision 6). Another document may declare what this one never does.
+import { Effect } from "effect";
+
+import type { DiffDiagnostic } from "@uncutsql/core";
+
+import type { Statement } from "./codecs/schema.ts";
+import { toDatabaseSchema } from "./database.ts";
+import { defaultNamespace } from "./model/identity.ts";
+
+/**
+ * The codes of failed preconditions (ADR 0036 Decision 3). Other diagnostics are limits of the
+ * model, which the CLI reports.
+ */
+const preconditions =
+  /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault)$/;
+
+/** The names that the statements of a document give to objects. */
+export const declaredNames = (statements: readonly Statement[]) => {
+  /** Relations, types and functions, as `schema.name`. */
+  const qualified = new Set<string>();
+  const relations = new Set<string>();
+  const extensions = new Set<string>();
+  const namespaces = new Set<string>();
+  const triggers = new Set<string>();
+  const add = (schema: string | undefined, name: string) => {
+    qualified.add(`${schema ?? defaultNamespace}.${name}`);
+  };
+  const relation = (schema: string | undefined, name: string) => {
+    add(schema, name);
+    relations.add(`${schema ?? defaultNamespace}.${name}`);
+  };
+  for (const statement of statements) {
+    switch (statement._tag) {
+      case "CreateIndex":
+      case "CreateSequence":
+      case "CreateTable":
+      case "CreateView":
+      case "DeclareExternalTable": {
+        relation(statement.schema, statement.name);
+        break;
+      }
+      case "CreateTemporaryTable": {
+        add("pg_temp", statement.table.name);
+        break;
+      }
+      case "AlterTable": {
+        if (statement.action._tag === "RenameTable") {
+          relation(statement.schema, statement.action.target);
+        }
+        break;
+      }
+      case "AlterSequenceRename": {
+        relation(statement.schema, statement.target);
+        break;
+      }
+      case "CreateEnumType":
+      case "CreateFunction":
+      case "DeclareExternalFunction":
+      case "DeclareExternalType": {
+        add(statement.schema, statement.name);
+        break;
+      }
+      case "AlterTypeRename": {
+        add(statement.schema, statement.target);
+        break;
+      }
+      case "CreateExtension":
+      case "DeclareExternalExtension": {
+        extensions.add(statement.name);
+        break;
+      }
+      case "CreateSchema": {
+        namespaces.add(statement.name);
+        break;
+      }
+      case "CreateTrigger": {
+        triggers.add(statement.name);
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return { extensions, namespaces, qualified, relations, triggers };
+};
+
+const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether an `Undeclared…` failure is about an object that the document never declares. */
+const external = (statements: readonly Statement[]) => {
+  const names = declaredNames(statements);
+  const longest = [...names.qualified].toSorted((a, b) => b.length - a.length);
+  return (statement: Statement, { code, message, table }: DiffDiagnostic) => {
+    if (!code.startsWith("Undeclared") || message.includes("declared later")) {
+      return false;
+    }
+    if (code === "UndeclaredNamespace") {
+      return !names.namespaces.has(table.schema ?? table.name);
+    }
+    const extension = / is provided by extension ([^\s,]+),/.exec(message)?.[1];
+    if (extension !== undefined) {
+      return !names.extensions.has(extension);
+    }
+    if (code === "UndeclaredExtension") {
+      // A requirement of a declared extension names the one that is missing.
+      return statement._tag === "CreateExtension" || !names.extensions.has(table.name);
+    }
+    if (statement._tag === "DropTrigger" && code === "UndeclaredTrigger") {
+      if (!names.triggers.has(statement.name)) {
+        return true;
+      }
+    }
+    // Every `schema.name` of the message, the missing one among them, must be declared here.
+    let rest = message;
+    for (const name of longest) {
+      rest = rest.replaceAll(
+        new RegExp(`(?<![\\w$.])${escaped(name)}(?![\\w$])(\\.[\\w$]+)?`, "g"),
+        "§",
+      );
+    }
+    return rest === message || /[\w$"]\.[\w$"]/.test(rest);
+  };
+};
+
+export interface ScriptDiagnostics {
+  /** The statements that did not apply. */
+  readonly failed: ReadonlySet<number>;
+  /** The diagnostics to show, by statement index. */
+  readonly shown: ReadonlyMap<number, readonly DiffDiagnostic[]>;
+}
+
+export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics => {
+  const failed = new Set<number>();
+  const shown = new Map<number, DiffDiagnostic[]>();
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(statements)));
+  if (result._tag === "Success") {
+    return { failed, shown };
+  }
+  const isExternal = external(statements);
+  for (const diagnostic of result.failure.diagnostics) {
+    const index = diagnostic.statement;
+    if (
+      index === undefined ||
+      !preconditions.test(diagnostic.code) ||
+      isExternal(statements[index]!, diagnostic)
+    ) {
+      continue;
+    }
+    failed.add(index);
+    shown.set(index, [...(shown.get(index) ?? []), diagnostic]);
+  }
+  return { failed, shown };
+};

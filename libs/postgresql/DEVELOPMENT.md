@@ -960,8 +960,8 @@ is synchronous and total:
     has no reference.
 
   A reference is emitted whether or not the extension is declared, and does not check the schema
-  or arity: one document cannot tell. `analyze` adds no diagnostic for it, since a diagnostic means
-  a parse failure and suspends project checks. An unresolved use has no definition (VS Code warns
+  or arity: one document cannot tell. `analyze` adds no diagnostic for an extension that the
+  document never declares, since a diagnostic suspends project checks. An unresolved use has no definition (VS Code warns
   "Unresolved reference"), and `toDatabaseSchema` reports its `Undeclared…` diagnostic. Limit: a
   user function that shares a catalog name and is declared in another document is read as the
   extension's. Tests: `tests/extension-language-service.test.ts`;
@@ -1015,8 +1015,8 @@ is synchronous and total:
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
   reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
-  View names, index targets and query columns are not references, and model diagnostics
-  (undeclared schema, name length) are not reported.
+  View names, index targets and query columns are not references. Diagnostics are described under
+  [Language service inside a script](#language-service-inside-a-script-adr-0036-decision-6).
 - rename sites ([ADR 0018](../../docs/adr/0018-language-service-rename.md), Decisions 2, 3, 6):
   - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
     `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the
@@ -1063,6 +1063,32 @@ is synchronous and total:
   - A parse failure before the placeholder moves to the next boundary, except that ` SET DEFAULT 0;`
     is still tried: `ALTER TABLE t ALTER column` without `SET DEFAULT` is refused at `ALTER`,
     before the column.
+
+## Language service inside a script (ADR 0036 Decision 6)
+
+- `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and shows the failed
+  preconditions (by code), at the statement. Model limits (names too long, unsupported
+  constructs) are not shown. An `Undeclared…` failure is hidden unless the document declares what
+  is missing, which is read from the message: every `schema.name` in it must be declared, or it
+  says "declared later" or "is provided by extension x,". Change messages and this file together.
+- `src/script-lifetimes.ts` holds the lifetimes of tables, columns, triggers, types, functions and
+  extensions. A refused `ALTER`, `DROP` or rename changes nothing. A reference names the lifetime
+  running at its statement, else the next one (forward foreign keys, ADR 0024 Decision 3). A
+  function ends when as many `DROP FUNCTION` name it as `CREATE` declared overloads.
+- Ended lifetimes have a key suffix made from a hash of the source, and no completion `kind`.
+  Constraints, indexes, views, sequences, schemas and enum labels have no declaration, so their
+  renames only affect diagnostics.
+- In a document that drops or renames, each view, index, sequence and index-backed constraint
+  name adds a declaration with an empty selection, so that the editor's rename clash check refuses
+  it. The check is not limited to the renamed lifetime.
+- `complete` reparses the whole document when it contains the word `ALTER` or `DROP`. `DROP` and
+  rename names are not completion sites.
+- Temporary tables are tracked only so that `DROP TABLE` of one leaves the table it shadows.
+
+Limits: the extension also offers the declarations of the current document's last analysis, so a
+table or column declared after the site can still be listed. Data statements have no rename sites.
+
+Tests: `tests/language-service-script.test.ts`.
 
 ## Migration script format
 
@@ -1396,7 +1422,6 @@ Known differences from PostgreSQL:
 - `ADD COLUMN` leaves a `*` of an earlier view as written, so the replayed view reads the new
   column and PostgreSQL's does not.
 - A column rename under a `USING` join is refused as not supported yet.
-- The language service reads only the table name of the new actions (SCR-08).
 
 **`ALTER COLUMN` actions** (`alterColumn` in `model/alterations.ts`). `TYPE` without `USING` uses
 `retypableWithoutUsing` (`migration/casts.ts`). `SET <identity option>` changes the resolved

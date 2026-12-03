@@ -627,6 +627,12 @@ refused (`UnsupportedTypeChange`). As for any type change, there is no down migr
 
 ## Editor support
 
+Statements are read in order: a statement that cannot apply (for example a second `DROP TABLE`)
+is reported in Problems, and completion, go to definition and rename follow `ALTER TABLE`,
+`ALTER TYPE` and `DROP`. Renaming edits one name of an object: after `ALTER TABLE a RENAME TO b`,
+renaming `a` leaves the uses of `b`. Statements on objects that the file never declares are only
+checked by the CLI. Constraint, index, view and sequence names are not renamed.
+
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
 configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions,
 triggers, extensions and external declarations, and go to definition from `REFERENCES`, from the

@@ -188,11 +188,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-08 — Language services
 
-- [ ] Report the diagnostics of failed preconditions at their statement in the SQLite and PostgreSQL language services.
-- [ ] Apply the ADR's decisions on what completion, hover, go-to-definition and rename see inside a script, including objects changed by `ALTER` or `RENAME`.
+- [x] Report the diagnostics of failed preconditions at their statement in the SQLite and PostgreSQL language services.
+- [x] Apply the ADR's decisions on what completion, hover, go-to-definition and rename see inside a script, including objects changed by `ALTER` or `RENAME`.
 - [ ] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
 
-SQLite service done (SCR-08-1), with two [limits](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6); PostgreSQL and the extension-host test remain.
+SQLite (SCR-08-1) and PostgreSQL (SCR-08-2) services done with unit tests, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6); the extension-host test remains.
 
 **Acceptance:** `pnpm check` and `pnpm --filter uncutsql-vscode check:editor` pass. A schema file that adds a column with `ALTER TABLE` offers that column at the completion sites of [ADR 0025](../adr/0025-language-service-completion.md), as the ADR decides.
 
