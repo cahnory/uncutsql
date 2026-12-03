@@ -126,7 +126,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SCR-04 — D1 and libSQL
 
 - [x] Cover the statement forms that the D1 and libSQL lowering profiles emit differently from SQLite (for example `INSERT` instead of `INSERT OR ROLLBACK` in the rebuild copy), in `libs/d1` and `libs/libsql`, without SQLite branching on them.
-  - Done: D1 and libSQL scripts replay and both lists are empty ([D1 notes](../../libs/d1/DEVELOPMENT.md#static-replay-adr-0036-s4-1), [libSQL notes](../../libs/libsql/DEVELOPMENT.md#static-replay-adr-0036-s4-2)).
+  - Done: D1 and libSQL scripts replay, both lists empty ([D1 notes](../../libs/d1/DEVELOPMENT.md#static-replay-adr-0036-s4-1), [libSQL notes](../../libs/libsql/DEVELOPMENT.md#static-replay-adr-0036-s4-2)).
 - [x] Document accepted statements in their README.md.
 
 **Acceptance:** `pnpm check` passes, and the D1 and libSQL lists of fixtures not replayable yet are empty.
