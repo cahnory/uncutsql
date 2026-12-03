@@ -14,10 +14,11 @@ import {
   coverage,
   grammarConformance,
   modelConformance,
+  replayConformance,
   rulesOf,
 } from "@uncutsql/conformance";
 import type { Enumeration } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/sqlite/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/operators.ts";
@@ -226,6 +227,30 @@ grammarConformance("mini", mini, miniCorpus, enumeration);
 // decodeDatabaseSchema with an empty diff and no procedures.
 
 modelConformance("SQLite", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "apps/demo/examples/evolution/schema-expand.sql": "S3-5",
+  "apps/demo/examples/evolution/schema-next.sql": "S3-5",
+  "apps/demo/examples/evolution/schema-renamed.sql": "S3-5",
+  "apps/demo/examples/evolution/schema.sql": "S3-2",
+  "equivalence/add-column": "S3-3",
+  "equivalence/drop-index": "S3-2",
+  "equivalence/drop-table": "S3-2",
+  "equivalence/rename-table": "S3-3",
+  "equivalence/transaction": "S3-1",
+  "tests/fixtures/schema/valid/indexes.sql": "S3-2",
+  "tests/fixtures/schema/valid/main-qualified.sql": "S3-5",
+  "tests/fixtures/schema/valid/tables.sql": "S3-2",
+  "tests/fixtures/schema/valid/triggers.sql": "S3-5",
+  "tests/fixtures/schema/valid/views.sql": "S3-5",
+};
+
+replayConformance(
+  "SQLite",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 test("the schema corpus has the valid schema fixtures and the demo's evolution examples", () => {
   const files = schemas.map((fixture) => fixture.file);

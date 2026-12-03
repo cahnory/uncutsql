@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { captureIsolation, modelConformance } from "@uncutsql/conformance";
+import { captureIsolation, modelConformance, replayConformance } from "@uncutsql/conformance";
 import type { SchemaFixture } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import {
@@ -14,7 +14,7 @@ import {
   schema as sqliteSchema,
   toDatabaseSchema,
 } from "@uncutsql/sqlite";
-import { schemas } from "@uncutsql/sqlite/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 /** libSQL's own valid schemas: RANDOM ROWID, vector columns and vector indexes. */
 const libsqlSchemas: readonly SchemaFixture[] = [
@@ -63,6 +63,38 @@ modelConformance("libSQL", {
   fromDatabaseSchema: libsql.fromDatabaseSchema,
   schemas: [...schemas, ...libsqlSchemas],
 });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {
+  "apps/demo/examples/evolution/schema-expand.sql": "S3-5",
+  "apps/demo/examples/evolution/schema-next.sql": "S3-5",
+  "apps/demo/examples/evolution/schema-renamed.sql": "S3-5",
+  "apps/demo/examples/evolution/schema.sql": "S3-2",
+  "equivalence/add-column": "S3-3",
+  "equivalence/drop-index": "S3-2",
+  "equivalence/drop-table": "S3-2",
+  "equivalence/rename-table": "S3-3",
+  "equivalence/transaction": "S3-1",
+  "libsql/random-rowid.sql": "S3-2",
+  "libsql/vector.sql": "S3-2",
+  "tests/fixtures/schema/valid/indexes.sql": "S3-2",
+  "tests/fixtures/schema/valid/main-qualified.sql": "S3-5",
+  "tests/fixtures/schema/valid/tables.sql": "S3-2",
+  "tests/fixtures/schema/valid/triggers.sql": "S3-5",
+  "tests/fixtures/schema/valid/views.sql": "S3-5",
+};
+
+replayConformance(
+  "libSQL",
+  {
+    dialect: libsql.dialect,
+    differences,
+    equivalences,
+    fromDatabaseSchema: libsql.fromDatabaseSchema,
+    schemas: [...schemas, ...libsqlSchemas],
+  },
+  notReplayableYet,
+);
 
 test("libSQL: the dialect record", () => {
   const { dialect } = libsql;

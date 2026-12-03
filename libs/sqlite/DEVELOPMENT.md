@@ -217,6 +217,15 @@ provides `schemas`: `tests/fixtures/schema/valid/*.sql` and the demo's
 grammar's rule corpus, which a derived grammar extends with its own inputs. It is not published (absent from `publishConfig.exports`; `files`
 is `dist`).
 
+The same test runs `replayConformance`
+([ADR 0036](../../docs/adr/0036-script-semantics.md) Decision 8) over `schemas`, `equivalences` and
+`differences`. The pairs are `tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole
+scripts whose comments mean nothing, exported by `@uncutsql/sqlite/conformance`; D1
+(`tests/conformance.test.ts`) and libSQL (`tests/model.test.ts`) run them too. Each of the three
+test files has its own `notReplayableYet` literal, from fixture name to the ADR's slice expected to
+make it pass. A listed fixture that starts passing fails the test until it is removed from the list,
+in every target that lists it.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver

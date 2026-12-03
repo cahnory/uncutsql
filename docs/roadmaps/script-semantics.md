@@ -94,7 +94,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Add a static replay check to `libs/conformance` next to `migrationFiles` (`libs/conformance/src/migration.ts`): for each schema fixture, `toDatabaseSchema(parse(up file))` equals the fixture's model, and `toDatabaseSchema(parse(up file + teardown file))` equals the baseline, with the equality decided by SCR-01.
   - Done (SCR-02-1): [`replayConformance`](../../libs/conformance/README.md), with core `diffStructures`; no dialect runs it yet.
 - [ ] Add equivalence fixtures in the format the ADR decides: pairs of scripts that must give equal structures (for example `CREATE TABLE` + `ALTER TABLE … ADD COLUMN` against one `CREATE TABLE`).
+  - SQLite, D1 and libSQL done (SCR-02-2): [shared pairs](../../libs/sqlite/DEVELOPMENT.md#verification).
 - [ ] Wire the check into each dialect's conformance test with an explicit list of fixtures not replayable yet. Each dialect milestone empties its own list.
+  - SQLite, D1 and libSQL done (SCR-02-2).
 
 **Acceptance:** `pnpm check` passes. Every dialect's conformance test runs the check, and the lists of fixtures not replayable yet are explicit in the test files.
 
