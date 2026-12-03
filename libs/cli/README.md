@@ -152,7 +152,7 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                            |
 | `uncutsql extract <database> [destination]`  | Write the schema of an existing database. SQLite and PostgreSQL.          |
 | `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database.        |
-| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline. SQLite only.            |
+| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline.                         |
 | `uncutsql codegen [generator]`               | Run the configured code generators.                                       |
 
 `adopt` and `compact` accept `--replay-database <url>`: an empty database to replay the migrations
@@ -332,18 +332,22 @@ Database differs from migration 1:
 The [PostgreSQL driver](../postgresql-driver/README.md#adopt-an-existing-database) lists what is
 compared, ignored and refused, and the other limits.
 
-MySQL drivers do not support `extract`, `adopt` or `compact` yet, and the PostgreSQL driver does
-not support `compact` yet.
+MySQL drivers do not support `extract`, `adopt` or `compact` yet.
 
 ## Compact old migrations
 
 ```sh
-uncutsql compact 800
+uncutsql compact 800                                                          # SQLite
+uncutsql compact 800 --replay-database postgresql://app@db.example.com/scratch # PostgreSQL
 ```
 
-Replaces migrations 1 to 800 with a single `baseline-000800.sql` (SQLite only). The CLI asks for
+Replaces migrations 1 to 800 with a single `baseline-000800.sql`. The CLI asks for
 confirmation before deleting files; `--yes` confirms in a script. Commit the baseline, the
 lock and the deletions together.
+
+PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
+[PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
+needs, what the baseline contains and what makes compaction fail.
 
 Before you ship this change, bring every existing database to at least migration 800: a
 database still inside the deleted range needs the old files to catch up. New databases apply

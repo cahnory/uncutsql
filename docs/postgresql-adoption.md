@@ -1667,3 +1667,30 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - **H2 confirmed:** a prefix with a renamed table (its derived constraint names renamed, as generated migrations do), a renamed column, a dropped column, an enum value added before an existing one and a column type changed from `integer` to `bigint` restores without difference.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-13-4 — Closure
+
+Native results (PostgreSQL 18.7, through the CLI, `apps/demo/tests/postgresql.test.ts`), on three generated migrations applied to database A, with an identity column, an added column, an index and a view:
+
+- `compact 2 --yes --replay-database <url>` with an empty replay database writes `baseline-000002.sql` and the lock.
+- `apply` creates database B from the baseline and migration 3, with history rows 2 and 3; `apply` on A reports nothing pending.
+- `extract` of A and of B writes identical files.
+- On B, `down` rolls back migration 3, then is refused with `Cannot roll back past compacted baseline 2.`
+
+No defect was found. The [CLI README](../libs/cli/README.md#compact-old-migrations) no longer limits `compact` to SQLite. The corpus report is up to date (`pnpm corpus:postgresql --check`).
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-13 — Compact (milestone)
+
+Corpus acceptance: ddl 1 of 10 (10.0%), pg_dump 0 of 5 (0.0%), overall 1 of 15 (6.7%).
+
+Acceptance: through the CLI, a database created from the baseline and one created from the original migrations extract to identical files ([PGA-13-4](#pga-13-4--closure)); native driver tests compare their model and fingerprint ([PGA-13-2](#pga-13-2--baseline-rendering), [PGA-13-3](#pga-13-3--compact-and-restore-check)).
+
+Open items:
+
+- A hand-written table rename that keeps the old `NOT NULL` constraint name of an identity column is an extract omission, so such a prefix cannot be compacted ([PGA-13-2](#pga-13-2--baseline-rendering)): no milestone.
+- Migrations that advance a sequence with `nextval`, or whose rows the baseline cannot reproduce, cannot be compacted: no milestone.
+- Row-level security, policies and rules are extract omissions, which fail compaction: PGA-15 decides.
+
+Slice records: [PGA-13-1](#pga-13-1--compact-adr), [PGA-13-2](#pga-13-2--baseline-rendering), [PGA-13-3](#pga-13-3--compact-and-restore-check), [PGA-13-4](#pga-13-4--closure).

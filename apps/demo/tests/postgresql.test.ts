@@ -677,6 +677,81 @@ test(
   },
 );
 
+// ADR 0033 Decision 6, slice PGA-13-4: compact applied migrations through the CLI.
+test(
+  "CLI compacts migrations, and the baseline builds the same database as the originals",
+  { skip: server.skip },
+  async () => {
+    const target = await server.cluster();
+    await server.withDatabase(async (client) => {
+      await server.withDatabase(async (replay) => {
+        await server.withDatabase(async (fresh) => {
+          const url = target.url(client.database!);
+          const freshUrl = target.url(fresh.database!);
+          const cwd = project();
+          const ok = (args: string[], input = "") => {
+            const result = run(cwd, args, input);
+            assert.equal(result.status, 0, result.stderr);
+            return result.stdout;
+          };
+          const history = async (database: typeof client) =>
+            (
+              await database.query('SELECT id FROM public."__uncutsql_migrations" ORDER BY id')
+            ).rows.map((row) => row.id);
+          const migrations = () => readdirSync(join(cwd, "migrations")).sort();
+          const extracted = (database: string, destination: string) => {
+            ok(["extract", database, destination]);
+            const root = join(cwd, destination);
+            return readdirSync(root, { encoding: "utf8", recursive: true })
+              .filter((file) => file.endsWith(".uncut.sql"))
+              .sort()
+              .map((file) => [file, readFileSync(join(root, file), "utf8")]);
+          };
+          try {
+            const first =
+              "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text);";
+            const second = `CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text, email text);
+              CREATE INDEX t_name_idx ON t (name);`;
+            const third = `${second}
+              CREATE VIEW names AS SELECT name FROM t;`;
+            for (const schema of [first, second, third]) {
+              ok(["generate", "-"], schema);
+            }
+            assert.equal(ok(["apply", url]), "Applied 000001.sql, 000002.sql, 000003.sql.\n");
+            const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
+            const lock = readFileSync(lockPath, "utf8");
+
+            ok(["compact", "2", "--yes", "--replay-database", target.url(replay.database!)]);
+            assert.deepEqual(migrations(), [
+              "000003.sql",
+              "baseline-000002.sql",
+              "uncutsql.lock.json",
+            ]);
+            assert.notEqual(readFileSync(lockPath, "utf8"), lock);
+
+            assert.equal(ok(["apply", freshUrl]), "Applied baseline-000002.sql, 000003.sql.\n");
+            assert.equal(ok(["apply", url]), "Database is up to date.\n");
+            assert.deepEqual(await history(client), [1, 2, 3]);
+            assert.deepEqual(await history(fresh), [2, 3]);
+
+            const original = extracted(url, "original");
+            assert.ok(original.length > 0);
+            assert.deepEqual(extracted(freshUrl, "rebuilt"), original);
+
+            assert.match(ok(["down", freshUrl]), /Rolled back 000003\.sql/);
+            const refused = run(cwd, ["down", freshUrl]);
+            assert.equal(refused.status, 1, refused.stdout);
+            assert.match(refused.stderr, /Cannot roll back past compacted baseline 2\./);
+            assert.deepEqual(await history(fresh), [2]);
+          } finally {
+            rmSync(cwd, { recursive: true });
+          }
+        });
+      });
+    });
+  },
+);
+
 test("the CLI package has no PostgreSQL dependency", () => {
   const cli = JSON.parse(
     readFileSync(fileURLToPath(import.meta.resolve("@uncutsql/cli/package.json")), "utf8"),
