@@ -224,16 +224,16 @@ Generated PostgreSQL migrations carry no `DECLARE EXTERNAL`, so a valid chain th
 
 ### SCR-09 — Chain verification
 
-The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay).
+Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay).
 
 - [x] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
-  - Done: `toDatabaseSchema` takes `options.externals` (PostgreSQL, [maintainer notes](../../libs/postgresql/DEVELOPMENT.md#seeded-externals)), and core exports `changedExternals`.
+  - Done: `toDatabaseSchema` takes `options.externals` ([notes](../../libs/postgresql/DEVELOPMENT.md#seeded-externals)); core exports `changedExternals`.
 - [x] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
-  - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
+  - Done ([notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
 - [x] SCR-09-3: verify a chain from a compacted baseline.
-  - Done; a SQLite baseline with rows or `AUTOINCREMENT` tables only gets the "not supported yet" warning ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)).
+  - Done; a SQLite baseline with rows or `AUTOINCREMENT` tables only gets the "not supported yet" warning.
 - [x] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).
-  - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#confirmation-of-externals)).
+  - Done ([notes](../../libs/cli/DEVELOPMENT.md#confirmation-of-externals)).
 - [x] SCR-09-5: add the missing `@uncutsql/cli` changeset for `generate`'s externals confirmation.
   - Done: `.changeset/generate-confirm-externals.md`.
 
