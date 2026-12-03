@@ -149,6 +149,12 @@ export type {
   StatementMembers,
   StatementOf,
 } from "./schema.ts";
+export type {
+  Begin,
+  Commit,
+  PragmaForeignKeys,
+  SessionStatement,
+} from "./codecs/session-statements.ts";
 export {
   encodeMigration,
   lowerMigration,

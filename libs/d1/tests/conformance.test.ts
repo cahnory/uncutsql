@@ -60,7 +60,6 @@ const notReplayableYet: Readonly<Record<string, string>> = {
   "equivalence/drop-index": "S3-2",
   "equivalence/drop-table": "S3-2",
   "equivalence/rename-table": "S3-3",
-  "equivalence/transaction": "S3-1",
   "tests/fixtures/schema/valid/indexes.sql": "S3-2",
   "tests/fixtures/schema/valid/main-qualified.sql": "S3-5",
   "tests/fixtures/schema/valid/tables.sql": "S3-2",

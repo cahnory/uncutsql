@@ -200,10 +200,20 @@ export const shared: RuleCorpus = {
     accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
     rejected: [`${createTableSource}\n${createTableSource}`, "DROP TABLE t;"],
   },
-  // Each member reads from CREATE, without terminator, and only its own kind.
+  // The session and transaction statements read from their first word.
+  "statements.BEGIN.codec": {
+    accepted: ["BEGIN", "BEGIN IMMEDIATE"],
+    rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
+  },
+  "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  // Each other member reads from CREATE, without terminator, and only its own kind.
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
     rejected: [`CREATE INDEX "i" ON "t" ();`, `CREATE VIEW "v" AS SELECT 1`],
+  },
+  "statements.PRAGMA.codec": {
+    accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
+    rejected: ["PRAGMA foreign_keys", "PRAGMA foreign_keys=1", "PRAGMA journal_mode=ON"],
   },
   "statements.TABLE.codec": {
     accepted: [createTableSource, createTableAsSource],

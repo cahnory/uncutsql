@@ -120,7 +120,10 @@ test("trigger and target identifiers have exact source ranges in a schema docume
     );
   }
   assert.deepEqual(identifiers(sourceMap[0]!.children), ["temp", '"tr one"', "main", "[my view]"]);
-  assert.throws(() => Effect.runSync(toDatabaseSchema(value)), /Invalid SQLite trigger/);
+  assert.throws(
+    () => Effect.runSync(toDatabaseSchema(value)),
+    /view main\.my view is not declared by an earlier statement/,
+  );
 });
 test("trigger action lists require an action and every internal semicolon", () => {
   for (const body of [

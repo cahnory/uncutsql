@@ -176,7 +176,8 @@ test("configured multipart schemas use config-relative paths and retain part dia
       run(["--config", "project/settings.json", ...args], "", cwd);
     assert.match(invoke("generate").stderr, /no \*\.uncut\.sql/);
     put("nested/t.uncut.sql", "CREATE TABLE t (id) -- no terminator");
-    put("index.uncut.sql", "CREATE INDEX idx ON t(id)");
+    // Files apply in path order: the index file follows its table's.
+    put("nested/u-index.uncut.sql", "CREATE INDEX idx ON t(id)");
     put("ignored.sql", "invalid");
     const generated = invoke("generate");
     assert.equal(generated.status, 0, generated.stderr);

@@ -16,6 +16,7 @@ import type {
   SchemaSymbolKind,
 } from "@uncutsql/core";
 
+import type { SessionStatement } from "./codecs/session-statements.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
 import { schema } from "./schema.ts";
@@ -23,7 +24,7 @@ import type { Statement } from "./schema.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
 
-const kinds: Record<Statement["_tag"], SchemaSymbolKind> = {
+const kinds: Record<Exclude<Statement, SessionStatement>["_tag"], SchemaSymbolKind> = {
   CreateIndex: "index",
   CreateTable: "table",
   CreateTableAs: "table",
@@ -104,6 +105,14 @@ const analyze = (source: string): SchemaAnalysis => {
   const afterHeader = (node: SourceNode, header: SourceNode) =>
     identifiersIn({ ...node, children: node.children.filter((child) => child !== header) });
   for (const [index, statement] of parsed.success.value.entries()) {
+    // Session and transaction statements declare and read no name.
+    if (
+      statement._tag === "Begin" ||
+      statement._tag === "Commit" ||
+      statement._tag === "PragmaForeignKeys"
+    ) {
+      continue;
+    }
     const node = parsed.success.sourceMap[index]!;
     const header = node.children.find((child) => child.kind === "TableReference")!;
     const symbol: MutableSymbol = {

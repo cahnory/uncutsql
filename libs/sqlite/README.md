@@ -23,7 +23,8 @@ Or select it in an existing configuration:
 
 ## What you can write in a schema
 
-Schema files contain declarations only:
+Schema files contain these statements, applied in the order they are written (several files in
+their combined order):
 
 - **`CREATE TABLE`**, with column types, `PRIMARY KEY` (with `AUTOINCREMENT`), `NOT NULL`,
   `UNIQUE`, `DEFAULT`, `CHECK`, `COLLATE`, `REFERENCES` / `FOREIGN KEY` with their actions and
@@ -35,15 +36,22 @@ Schema files contain declarations only:
   window functions and `WITH` / recursive CTEs.
 - **`CREATE TRIGGER`** on tables and views, with `SELECT`, `INSERT`, `UPDATE` and `DELETE`
   actions.
+- **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
+  have no effect on the schema.
+
+The table of a `CREATE INDEX` and the table or view of a `CREATE TRIGGER` must be declared by an
+earlier statement; in a schema directory, which is read in sorted path order, that is the same
+file or an earlier one. Foreign-key parents and the contents of views and trigger bodies may be
+declared later.
 
 Expressions cover what defaults, checks, generated columns and views commonly use: arithmetic
 and comparison operators, function calls (including aggregates with `FILTER` and `OVER`),
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-Any other statement (`ALTER TABLE`, `INSERT`, `PRAGMA`, …) is rejected in a schema file, with
-the file, line and column. `CREATE TABLE … AS SELECT` can be parsed but not used for
-migrations: tables need explicit columns.
+Other statements (`ALTER TABLE`, `DROP`, `INSERT`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …)
+are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS
+SELECT` can be parsed but not used for migrations: tables need explicit columns.
 
 **Writing tips**
 

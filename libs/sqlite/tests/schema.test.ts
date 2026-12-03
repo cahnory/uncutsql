@@ -20,7 +20,7 @@ test("schema files retain table order and SQLite metadata across encoding", () =
   const sql = encode(source);
   assert.deepEqual(decode(sql), decode(source));
   assert.deepEqual(
-    decode(sql).map((table) => table.name),
+    decode(sql).map((statement) => "name" in statement && statement.name),
     ["parent", "child"],
   );
   const snapshots = [source, sql].map((text) => {
@@ -90,7 +90,7 @@ test("statement dispatch keeps its error messages and positions", () => {
     ["CREATE TEMP INDEX i ON t (a)", 'Expected INDEX at 1:8, found "TEMP INDEX i ON "'],
     ["CREATE VIEW v AS", "Expected SELECT or VALUES at 1:17, found end of input"],
     ["CREATE TRIGGER t", "Expected INSERT or DELETE or UPDATE at 1:17, found end of input"],
-    ["DROP TABLE t", 'Expected CREATE at 1:1, found "DROP TABLE t"'],
+    ["DROP TABLE t", "The DROP statement at 1:1 is not supported yet"],
   ] satisfies [string, string][]) {
     assert.equal(Effect.runSync(Effect.flip(schema.decode(source))).message, message, source);
   }
@@ -102,7 +102,15 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
   assert.ok(failure instanceof EncodeError);
   assert.match(failure.message, /No statement member writes CreateSequence/);
   assert.ok(Object.isFrozen(grammar.statements));
-  assert.deepEqual(Object.keys(grammar.statements), ["TABLE", "INDEX", "VIEW", "TRIGGER"]);
+  assert.deepEqual(Object.keys(grammar.statements), [
+    "TABLE",
+    "INDEX",
+    "VIEW",
+    "TRIGGER",
+    "BEGIN",
+    "COMMIT",
+    "PRAGMA",
+  ]);
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.
   const rule: (members: StatementMembers) => unknown = statementBodyRule;

@@ -140,6 +140,31 @@ rather than being silently discarded. Parsing does not perform full schema
 validation: conflicting constraints, STRICT type restrictions, name resolution
 and generated-column dependencies remain SQLite's responsibility.
 
+### Static replay (ADR 0036, S3-1)
+
+- [x] `toDatabaseSchema` applies statements one by one in source order. A statement applies
+      whole or returns its diagnostics. Index and trigger targets resolve at their statement;
+      foreign-key parents and view and trigger bodies are not resolved at a statement.
+- [x] Diagnostics carry `statement` and, for a combined AST, `document`. `combineSchemas`
+      returns the plain concatenation; `src/documents.ts` keeps the part lengths in a `WeakMap`
+      keyed by that array. A copy of the array (filter, spread, JSON) counts as one document.
+- [x] A failed statement records the objects it names (its own, and an unresolved target);
+      later diagnostics on them are not reported.
+- [x] `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys=ON|OFF` are statement
+      members `withoutCreate` (`src/codecs/session-statements.ts`).
+- [x] A statement with another first word is a `ParseError` subclass ending with "is not
+      supported yet" (`src/unsupported-statement.ts`). After `CREATE`, an unknown object kind
+      keeps its "Expected …" message.
+- libSQL's own model diagnostics (`libs/libsql/src/diagnostics.ts`) carry no location yet.
+- `IF NOT EXISTS` over an existing object still fails, also when both definitions are equal.
+
+Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
+`IndexTableResolution`, kept for an ambiguous table); an index on a view is `WrongObjectKind`; a
+trigger on an undeclared target is `UndeclaredTable` or `UndeclaredView`, and another invalid
+trigger `InvalidTrigger` (both were `EncodeError`); a table, view or index name taken by another
+kind of object is `RelationNameCollision` (a table or view against a view was `EncodeError`;
+index against table keeps `DuplicateIndex`). Tests: `tests/script-replay.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -163,8 +188,8 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
 | Schema DDL              | ALTER TABLE, DROP TABLE, DROP INDEX, DROP VIEW and DROP TRIGGER        |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
-| Transactions            | BEGIN, COMMIT/END, ROLLBACK, SAVEPOINT and RELEASE                     |
-| Database administration | ATTACH/DETACH, PRAGMA, VACUUM, ANALYZE, REINDEX and EXPLAIN            |
+| Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
+| Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating ALTER TABLE ADD COLUMN does **not** mean that
@@ -646,6 +671,18 @@ service. No grammar or codec changes.
   existing type arguments still apply.
 - **Why:** it describes the SQLite statement kinds only; `statementBodyRule`
   takes any record of statement members.
+
+### Session statements join `Statement`; statements apply in source order (SCR-03-1)
+
+- **Exports:** `Statement`, `SqliteStatementMembers`, `grammar.statements`.
+- **Old:** every statement was a `CREATE` with a `name`; `toDatabaseSchema` resolved index and
+  trigger targets against all statements.
+- **New:** `Statement` also holds `Begin`, `Commit` and `PragmaForeignKeys`, the record has the
+  members `BEGIN`, `COMMIT` and `PRAGMA` (`withoutCreate`), and targets must be declared by an
+  earlier statement. A first word other than `CREATE` or a member key fails with "is not
+  supported yet" instead of "Expected CREATE".
+- **Migration:** narrow on `_tag` before reading `name`; declare a table before its indexes and
+  triggers.
 
 ## Roadmap
 

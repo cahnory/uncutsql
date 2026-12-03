@@ -42,6 +42,7 @@ import type {
   CreateTrigger,
   CreateView,
   IndexTerm,
+  SessionStatement,
   SqliteColumnConstraintMembers,
   SqliteSchemaStatements,
   SqliteStatementMembers,
@@ -521,7 +522,10 @@ type _PublishedTableDefinition = Assert<
 >;
 type _PublishedTableConstraint = Assert<Equal<Value<typeof tableConstraint>, TableConstraint>>;
 type _DefaultStatement = Assert<
-  Equal<Statement, CreateTableStatement | CreateIndex | CreateView | CreateTrigger>
+  Equal<
+    Statement,
+    CreateTableStatement | CreateIndex | CreateView | CreateTrigger | SessionStatement
+  >
 >;
 g.createTableStatement.encode({
   _tag: "CreateTable",
@@ -651,6 +655,7 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
+    | SessionStatement
   >
 >;
 // The default grammar's statements keep the published SQLite types.

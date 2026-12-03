@@ -232,7 +232,8 @@ const reservedDiagnostics = (
   }
   const diagnostics: DiffDiagnostic[] = [];
   for (const statement of statements) {
-    if (statement._tag === "CreateTrigger") {
+    // Triggers and the session statements take no table, view or index name.
+    if (statement._tag === "CreateTrigger" || !("name" in statement)) {
       continue;
     }
     const name = fold(statement.name);

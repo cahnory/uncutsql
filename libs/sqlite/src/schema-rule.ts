@@ -1,6 +1,15 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { EncodeError, followedBy, make, optional, parseError, read, repeat } from "@uncutsql/codec";
+import {
+  EncodeError,
+  followedBy,
+  make,
+  optional,
+  parseError,
+  ParseError,
+  read,
+  repeat,
+} from "@uncutsql/codec";
 import type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } from "@uncutsql/codec";
 
 import { createIndexBodyRule } from "./codecs/create-index/create-index-rule.ts";
@@ -17,22 +26,34 @@ import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
+import {
+  beginStatement,
+  commitStatement,
+  pragmaForeignKeysStatement,
+} from "./codecs/session-statements.ts";
+import type {
+  Begin,
+  Commit,
+  PragmaForeignKeys,
+  SessionStatement,
+} from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
-import { uppercaseAscii } from "./lexer/characters.ts";
+import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
 import { keyword } from "./operators/keyword.ts";
 import { terminator } from "./operators/terminator.ts";
 import { trivia } from "./operators/trivia.ts";
+import { unsupportedStatement } from "./unsupported-statement.ts";
 
 /**
- * Supported schema statements, in source order. `CreateTableBody` is the
- * statement read after `CREATE TABLE`, and `Self` the expression type of the
- * other statements. Extend this union with further DDL.
+ * Supported statements, in source order. `CreateTableBody` is the statement
+ * read after `CREATE TABLE`, and `Self` the expression type of the other
+ * statements. Extend this union with further statements.
  */
 export type Statement<
   CreateTableBody = CreateTableStatement,
   Self extends ExpressionNode = Expression,
-> = CreateTableBody | CreateIndex<Self> | CreateView<Self> | CreateTrigger<Self>;
+> = CreateTableBody | CreateIndex<Self> | CreateView<Self> | CreateTrigger<Self> | SessionStatement;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
@@ -75,14 +96,22 @@ export const sqliteSchemaStatements = <Self extends ExpressionNode>({
 /** A schema statement: tagged. */
 type AnyStatement = { readonly _tag: string };
 
-/** A statement kind: the statements read after `CREATE`, its modifiers and its key. */
+/**
+ * A statement kind: the statements read after `CREATE`, its modifiers and its key, or, with
+ * `withoutCreate`, the statements whose first word is the key.
+ */
 export interface StatementMember<A extends AnyStatement, E = never, R = never> {
-  /** Reads from CREATE and writes the whole statement. */
+  /** Reads from the first word and writes the whole statement. */
   readonly codec: Codec<A, E, R>;
   /** Words accepted between CREATE and the key. Used for dispatch only. */
   readonly modifiers: readonly string[];
   /** One entry per tag that the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
+  /**
+   * The key is the first word of the statement. A statement that the codec does not read up to
+   * its `;` or the end of the input is not supported yet.
+   */
+  readonly withoutCreate?: true;
 }
 
 /**
@@ -97,9 +126,10 @@ interface AnyStatementMember {
   };
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
+  readonly withoutCreate?: true;
 }
 
-/** Statement kinds, each under the keyword that follows `CREATE` and its modifiers. */
+/** Statement kinds, each under its key. */
 export type StatementMembers = Readonly<Record<string, AnyStatementMember>>;
 
 /** The codec of a member record. */
@@ -115,7 +145,10 @@ export type SqliteStatementMembers<
   R = never,
   Self extends ExpressionNode = Expression,
 > = {
+  readonly BEGIN: StatementMember<Begin>;
+  readonly COMMIT: StatementMember<Commit>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
+  readonly PRAGMA: StatementMember<PragmaForeignKeys>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
@@ -161,6 +194,17 @@ export const sqliteStatements = ({
     modifiers: temporary,
     tags: { CreateTrigger: true },
   },
+
+  BEGIN: { codec: beginStatement, modifiers: [], tags: { Begin: true }, withoutCreate: true },
+
+  COMMIT: { codec: commitStatement, modifiers: [], tags: { Commit: true }, withoutCreate: true },
+
+  PRAGMA: {
+    codec: pragmaForeignKeysStatement,
+    modifiers: [],
+    tags: { PragmaForeignKeys: true },
+    withoutCreate: true,
+  },
 });
 
 /**
@@ -188,6 +232,18 @@ export type StatementCodec<Members extends StatementMembers> = Codec<
   Requirements<MemberCodec<Members>>
 >;
 
+/** The word at `cursor`, or "" when no word starts there. */
+const firstWord = ({ offset, source }: Cursor): string => {
+  if (!/[A-Za-z_]/.test(source[offset] ?? "")) {
+    return "";
+  }
+  let end = offset + 1;
+  while (identifierPart.test(source[end] ?? "")) {
+    end += 1;
+  }
+  return source.slice(offset, end);
+};
+
 /** The untyped implementation of {@link statementBodyRule}. */
 const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, unknown> => {
   const keys = Object.keys(members);
@@ -196,11 +252,18 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
   }
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
+  const created: string[] = [];
+  const bare = new Map<string, AnyStatementMember>();
   for (const key of keys) {
     if (!/^[A-Z_]+$/.test(uppercaseAscii(key))) {
       throw new TypeError(`statementBodyRule requires one word as key, not "${key}"`);
     }
     const member = members[key]!;
+    if (member.withoutCreate) {
+      bare.set(uppercaseAscii(key), member);
+    } else {
+      created.push(key);
+    }
     for (const modifier of member.modifiers) {
       modifiers.add(modifier);
     }
@@ -211,12 +274,41 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
       writers.set(tag, member.codec);
     }
   }
-  const kind = keywordChoice(keys as unknown as Words);
+  const kind = created.length === 0 ? undefined : keywordChoice(created as unknown as Words);
   const modifier =
     modifiers.size === 0 ? undefined : optional(keywordChoice([...modifiers] as unknown as Words));
+  const firstWords = [...(kind === undefined ? [] : ["CREATE"]), ...bare.keys()];
+  /** A statement of a member without CREATE, which must end where its codec stops. */
+  const bareStatement = (cursor: Cursor, word: string, member: AnyStatementMember) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.result(member.codec.decode(cursor));
+      if (Result.isFailure(result)) {
+        return yield* Effect.fail(
+          result.failure instanceof ParseError
+            ? unsupportedStatement(cursor, word, firstWords)
+            : result.failure,
+        );
+      }
+      const after = (yield* trivia.decode(result.success.next)).next;
+      if (after.offset < after.source.length && after.source[after.offset] !== ";") {
+        return yield* Effect.fail(unsupportedStatement(cursor, word, firstWords));
+      }
+      return result.success;
+    });
   return make<AnyStatement, unknown, unknown>({
     decode: (cursor) =>
       Effect.gen(function* () {
+        const word = uppercaseAscii(firstWord(cursor));
+        const member = bare.get(word);
+        if (member !== undefined) {
+          return yield* bareStatement(cursor, word, member);
+        }
+        if (word !== "" && (word !== "CREATE" || kind === undefined)) {
+          return yield* Effect.fail(unsupportedStatement(cursor, word, firstWords));
+        }
+        if (kind === undefined) {
+          return yield* Effect.fail(parseError(cursor, firstWords));
+        }
         let next = (yield* keyword("CREATE").decode(cursor)).next;
         if (modifier !== undefined) {
           next = (yield* modifier.decode(next)).next;
@@ -235,8 +327,11 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
 
 /**
  * Builds a schema statement without terminator from a record of statement
- * kinds. It reads `CREATE`, an optional modifier of any member, and a key, then
- * runs the member of that key from `CREATE`, so errors keep their positions.
+ * kinds. A statement that starts with the key of a member `withoutCreate` runs
+ * that member. Otherwise it reads `CREATE`, an optional modifier of any member,
+ * and a key, then runs the member of that key from `CREATE`, so errors keep
+ * their positions. A statement that starts with another word is a parse error
+ * ending with "is not supported yet".
  * Keys are tried in record order. It writes each statement with the member
  * whose `tags` claim its `_tag`, and fails with `EncodeError` when none does.
  * A tag claimed twice, a key that is not one word, or an empty record throws a
