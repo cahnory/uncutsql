@@ -496,7 +496,7 @@ The [code generation guide](../../docs/codegen.md) walks through Kysely and Effe
 ## Use in CI
 
 ```sh
-uncutsql verify             # migration chain and lock are intact
+uncutsql verify             # migrations are intact and lead to the lock's schema
 uncutsql check              # schema files parse
 uncutsql codegen --check    # generated code is up to date
 ```
@@ -504,6 +504,25 @@ uncutsql codegen --check    # generated code is up to date
 Run `verify` after a rebase as well. It checks every migration file name, every link of the
 chain and the lock, so it reports a missing file, a broken chain or an edit to a migration
 that may already be applied.
+
+### What `verify` replays
+
+`verify` needs a dialect (`--dialect` or configuration). After the checks above, it reads the
+SQL of the migrations in order, without a database, and compares the resulting schema with the
+lock.
+
+- A statement that cannot apply (for example, it changes a table that does not exist) fails
+  `verify`, which names the file and the statement number. A resulting schema that differs from
+  the lock fails it too, and the changes are listed.
+- A migration with a statement that is not supported yet, or that UncutSQL cannot read, gives a
+  warning with the file, the line and the last migration checked. That migration, the later ones
+  and the comparison with the lock are then not checked. The warning alone does not fail
+  `verify`.
+- PostgreSQL: the `DECLARE EXTERNAL` declarations of your `schema` files are what the
+  migrations may rely on. Keep a declaration, with every column, key and function the
+  migrations use, as long as the history needs it. Without a `schema` setting there are none.
+  Columns read by view queries are not checked yet.
+- A compacted history is not replayed yet; only its files, chain and lock are checked.
 
 ## Migration files and the lock
 

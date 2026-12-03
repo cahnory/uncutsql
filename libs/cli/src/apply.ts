@@ -1,10 +1,13 @@
 import { join } from "node:path";
 
-import { Data, Effect } from "effect";
+import { Data, Effect, Result } from "effect";
 
-import { diffDatabases } from "@uncutsql/core";
+import { ParseError } from "@uncutsql/codec";
+import { diffDatabases, diffStructures, SchemaDiffError } from "@uncutsql/core";
 import type {
+  DatabaseDiff,
   DatabaseSchema,
+  Dialect,
   MigrationCheckpoint,
   MigrationExecutor,
   MigrationSource,
@@ -83,9 +86,14 @@ export const loadRange = (
           throw new Error(`${path}: parent hash does not match migration ${id - 1}`);
         }
         parent = sha256;
-        if (mode !== "verify") {
-          files.push({ down: readDownMigration(sql), id, schemaHash, sha256, sql });
-        }
+        // `verify` replays the SQL and leaves the down section alone.
+        files.push({
+          ...(mode !== "verify" && { down: readDownMigration(sql) }),
+          id,
+          schemaHash,
+          sha256,
+          sql,
+        });
       }
       if (
         checkpoint.id === lock.lastMigrationId &&
@@ -97,55 +105,173 @@ export const loadRange = (
     },
   });
 
-export const verifyGenerated = (directory: string) =>
-  withMigrationDirectoryLock(
-    directory,
-    false,
-    Effect.gen(function* () {
-      const lock = yield* readMigrationLock(directory);
-      yield* checkMigrationFiles(directory, lock);
-      yield* loadRange(directory, lock, { id: 0, sha256: null }, "verify");
-      return lock.lastMigrationId - (lock.baseline ? lock.baseline.id - 1 : 0);
-    }),
-  );
+const describeChanges = (diff: DatabaseDiff) =>
+  diff.changes
+    .map((change) => {
+      const identity =
+        "table" in change
+          ? change.table
+          : "target" in change
+            ? change.target
+            : "view" in change
+              ? change.view.identity
+              : "trigger" in change
+                ? change.trigger.identity
+                : "namespace" in change
+                  ? change.namespace.identity
+                  : "sequence" in change
+                    ? change.sequence.identity
+                    : "function" in change
+                      ? change.function.identity
+                      : "enum" in change
+                        ? change.enum.identity
+                        : "extension" in change
+                          ? { name: change.extension.name }
+                          : "identity" in change.after
+                            ? change.after.identity
+                            : { name: change.after.name };
+      return `${change._tag} ${JSON.stringify(identity)}`;
+    })
+    .join(", ");
 
 /** Exported for tests; not part of the public API. */
 export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>
   Effect.gen(function* () {
     const diff = yield* diffDatabases(expected, actual);
     if (diff.changes.length) {
-      const descriptions = diff.changes.map((change) => {
-        const identity =
-          "table" in change
-            ? change.table
-            : "target" in change
-              ? change.target
-              : "view" in change
-                ? change.view.identity
-                : "trigger" in change
-                  ? change.trigger.identity
-                  : "namespace" in change
-                    ? change.namespace.identity
-                    : "sequence" in change
-                      ? change.sequence.identity
-                      : "function" in change
-                        ? change.function.identity
-                        : "enum" in change
-                          ? change.enum.identity
-                          : "extension" in change
-                            ? { name: change.extension.name }
-                            : "identity" in change.after
-                              ? change.after.identity
-                              : { name: change.after.name };
-        return `${change._tag} ${JSON.stringify(identity)}`;
-      });
       return yield* Effect.fail(
         new ApplicationError({
-          message: `Database schema differs from the ${label}: ${descriptions.join(", ")}`,
+          message: `Database schema differs from the ${label}: ${describeChanges(diff)}`,
         }),
       );
     }
   });
+
+interface ReplayFile {
+  readonly path: string;
+  readonly sql: string;
+}
+
+const preconditionMessage = (files: readonly ReplayFile[], error: Error, directory: string) => {
+  if (!(error instanceof SchemaDiffError)) {
+    return `${directory}: ${error.message}`;
+  }
+  return error.diagnostics
+    .map(({ document, message, statement }) =>
+      statement === undefined
+        ? `${directory}: ${message}`
+        : `${files[document ?? 0]!.path}: statement ${statement + 1}: ${message}`,
+    )
+    .join("\n");
+};
+
+/**
+ * Static replay of ADR 0036 Decision 7: each file is one document, parsed and converted by the
+ * dialect alone. Returns the warning when a file does not parse; nothing from that file on is
+ * checked then.
+ */
+const replayChain = <Ast, Plan, E extends Error, R>(
+  directory: string,
+  lock: SchemaLock,
+  files: readonly ReplayFile[],
+  dialect: Dialect<Ast, Plan, E, R>,
+  schema: Ast | undefined,
+) =>
+  Effect.gen(function* () {
+    const externals =
+      dialect.supportsExternals && schema !== undefined
+        ? (yield* dialect
+            .toDatabaseSchema(schema, "after")
+            .pipe(
+              Effect.mapError(
+                (error) => new ApplicationError({ message: `Schema files: ${error.message}` }),
+              ),
+            )).externals
+        : undefined;
+    const parts: Ast[] = [];
+    let unparsed: { readonly error: E; readonly path: string } | undefined;
+    for (const { path, sql } of files) {
+      const parsed = yield* Effect.result(dialect.parse(sql));
+      if (Result.isFailure(parsed)) {
+        unparsed = { error: parsed.failure, path };
+        break;
+      }
+      parts.push(parsed.success);
+    }
+    let replayed: DatabaseSchema | undefined;
+    if (parts.length) {
+      if (parts.length > 1 && !dialect.combineSchemas) {
+        return yield* Effect.fail(
+          new ApplicationError({
+            message: `Dialect ${dialect.name} does not support multipart schemas`,
+          }),
+        );
+      }
+      replayed = yield* dialect
+        .toDatabaseSchema(
+          parts.length > 1 ? dialect.combineSchemas!(parts) : parts[0]!,
+          "after",
+          externals && { externals },
+        )
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new ApplicationError({ message: preconditionMessage(files, error, directory) }),
+          ),
+        );
+    }
+    if (unparsed) {
+      const { error, path } = unparsed;
+      const location = error instanceof ParseError ? `${path}:${error.line}` : path;
+      const checked = parts.length
+        ? `The structure is checked up to ${files[parts.length - 1]!.path} only`
+        : "No migration structure is checked";
+      return `${location}: ${error.message}\n${checked}; the later migrations and the lock's schema are not compared.`;
+    }
+    const diff = yield* diffStructures(dialect, lock.database, replayed!).pipe(
+      Effect.mapError((error) => new ApplicationError({ message: error.message })),
+    );
+    if (diff.changes.length) {
+      return yield* Effect.fail(
+        new ApplicationError({
+          message: `Replayed migrations differ from the lock's schema: ${describeChanges(diff)}`,
+        }),
+      );
+    }
+    return undefined;
+  });
+
+/**
+ * Checks the lock and the chain, then replays the migrations statically. `schema` is the parsed
+ * schema files, whose externals seed the replay. A compacted chain is not replayed yet.
+ */
+export const verifyGenerated = <Ast, Plan, E extends Error, R>(
+  directory: string,
+  dialect: Dialect<Ast, Plan, E, R>,
+  schema?: Ast,
+) =>
+  withMigrationDirectoryLock(
+    directory,
+    false,
+    Effect.gen(function* () {
+      const lock = yield* readMigrationLock(directory, dialect.name);
+      yield* checkMigrationFiles(directory, lock);
+      const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "verify");
+      const warning = lock.baseline
+        ? undefined
+        : yield* replayChain(
+            directory,
+            lock,
+            files.map(({ id, sql }) => ({ path: join(directory, migrationFilename(id)), sql })),
+            dialect,
+            schema,
+          );
+      return {
+        count: lock.lastMigrationId - (lock.baseline ? lock.baseline.id - 1 : 0),
+        ...(warning !== undefined && { warning }),
+      };
+    }),
+  );
 
 /** File loading and core verification belong to the consumer, not the execution driver. */
 export const applyGenerated = <E extends Error, R>(

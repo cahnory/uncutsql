@@ -228,7 +228,8 @@ The slices, with their files and test scenarios, are in A6 of the [ADR 0036 amen
 
 - [x] SCR-09-1: seed static replay with externals (`libs/core`, `libs/postgresql`).
   - Done: `toDatabaseSchema` takes `options.externals` (PostgreSQL, [maintainer notes](../../libs/postgresql/DEVELOPMENT.md#seeded-externals)), and core exports `changedExternals`.
-- [ ] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
+- [x] SCR-09-2: `uncutsql verify` statically replays the chain, handles statements not supported yet as Decision 7 says, and checks that the replayed tip is structurally equal to the lock's `database`; document the check in `libs/cli/README.md`.
+  - Done ([maintainer notes](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify)); a compacted chain is not replayed until SCR-09-3.
 - [ ] SCR-09-3: verify a chain from a compacted baseline.
 - [ ] SCR-09-4: `generate` confirms new or changed externals (`--confirm-externals`).
 

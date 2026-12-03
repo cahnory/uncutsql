@@ -12,8 +12,29 @@ no dependency on a concrete dialect or database driver. Choose plugins through
 and `bin` switch to those built files when packed. `defineConfig` provides typed
 configuration for JavaScript/TypeScript config files.
 
-Unit tests use fixture adapters. SQLite end-to-end tests live in `apps/demo`, whose
-manifest explicitly declares its selected dialect and driver.
+Unit tests use fixture adapters; `tests/verify.test.ts` loads the SQLite and PostgreSQL
+dialects from their source. SQLite end-to-end tests live in `apps/demo`, whose manifest
+explicitly declares its selected dialect and driver.
+
+## Static replay in `verify`
+
+`verifyGenerated(directory, dialect, schema?)` implements
+[ADR 0036](../../docs/adr/0036-script-semantics.md) Decision 7 with amendment A1.
+
+- The lock, file name, hash, chain and tip digest checks run first; the lock's dialect must be
+  `dialect.name`.
+- Each migration file is one document for `dialect.parse`; the documents go through
+  `combineSchemas` and `toDatabaseSchema`. Nothing else is read to compute the structure.
+- `schema` is the parsed schema files. Its externals seed the replay when the dialect has
+  `supportsExternals`.
+- A parse failure becomes `warning` in the result, after the files before it have been
+  replayed. A precondition failure fails with `ApplicationError`, located by the diagnostics'
+  `document` and `statement`.
+- At the tip the replayed model is compared with the lock's `database` with `diffStructures`.
+- A compacted chain is not replayed yet (SCR-09-3).
+
+**Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
+instead of the count. `uncutsql verify` requires a dialect.
 
 ## Initialize a project
 
