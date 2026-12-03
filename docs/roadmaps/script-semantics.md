@@ -210,15 +210,9 @@ Done, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#languag
 Generated PostgreSQL migrations carry no `DECLARE EXTERNAL`, so a valid chain that uses an external type or table does not replay on its own (`UndeclaredType`, `UndeclaredTable`).
 
 - [x] Amend invariants 2 and 9 and [ADR 0036](../adr/0036-script-semantics.md) Decision 7, and note the change in [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md). Decided, to be recorded:
-  - static replay is seeded with the externals that the schema files declare with `DECLARE EXTERNAL`; the chain header does not change;
-  - a declaration must stay, and cover every column, key and function the chain uses, while any migration since the baseline relies on it; `compact` frees it; `verify` otherwise fails, naming the migration and the external;
-  - `generate` requires confirmation to write a new or changed external into the lock, used by the migration or not: an interactive prompt, or an explicit flag in CI, which fails without it. `adopt` needs none;
-  - the lock records what is confirmed: its externals, including those of existing locks, are confirmed. The first `generate` after `extract` confirms the extracted ones; there is no side file;
-  - an edit to externals only still generates no migration and needs no confirmation until a migration relies on it;
-  - `verify` fails with a clear error when no dialect is configured.
+  - Recorded in the [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay): replay is seeded from schema-file externals; a declaration stays while any migration since the baseline relies on it (`compact` frees it, `verify` fails otherwise); `generate` asks for confirmation before it writes new or changed externals into the lock; `verify` fails when no dialect is configured.
 - [x] Decide the implementation slices (core `Dialect` input, `libs/postgresql`, `generate` confirmation, SCR-09) and the confirmation flag.
-
-Done: [ADR 0036 amendment](../adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay), with the flag `--confirm-externals` and the SCR-09 slices.
+  - Same amendment: the flag is `--confirm-externals`, and it sets the slices, SCR-09 included.
 
 **Acceptance:** the amendments are accepted and decide every item above.
 
