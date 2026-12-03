@@ -1694,3 +1694,28 @@ Open items:
 - Row-level security, policies and rules are extract omissions, which fail compaction: PGA-15 decides.
 
 Slice records: [PGA-13-1](#pga-13-1--compact-adr), [PGA-13-2](#pga-13-2--baseline-rendering), [PGA-13-3](#pga-13-3--compact-and-restore-check), [PGA-13-4](#pga-13-4--closure).
+
+## PGA-14-1 — End-to-end adoption ADR
+
+[ADR 0034](adr/0034-postgresql-end-to-end-adoption.md) chooses the application for PGA-14 and plans the demo and the CLI guide changes. Its eight native probes on PostgreSQL 18.7 are recorded in the ADR. Two hypotheses (H1, H2) are left to PGA-14-2.
+
+Probe of the CLI sequence per candidate, on a database that also holds a Supabase-style `auth.users`, with `managedSchemas: ["public"]`. The sequence is extract, generate, `adopt <url> 1`, apply, a column referencing `auth.users`, generate, apply, codegen (Kysely and Effect SQL), and `compact 2`:
+
+| Candidate           | Tables | Foreign keys | Indexes | Enums | Result                                                                    |
+| ------------------- | ------ | ------------ | ------- | ----- | ------------------------------------------------------------------------- |
+| atuin-server        | 5      | 0            | 4       | 1     | passes; codegen needs a `timestamp` mapping                               |
+| dittofeed           | 31     | 45           | 32      | 16    | passes, codegen included with the `timestamp` and `json` mappings         |
+| hoppscotch          | 23     | 22           | 24      | 4     | passes, codegen included with the `timestamp` and `json` mappings; chosen |
+| nextjs-saas-starter | 5      | 6            | 0       | 0     | passes; codegen needs a `timestamp` mapping                               |
+| temporal            | 37     | 0            | 5       | 0     | passes; codegen needs a `timestamp` mapping                               |
+| vercel-ai-chatbot   | 7      | 8            | 0       | 0     | passes; codegen needs a `timestamp` mapping                               |
+
+- Application: Hoppscotch (MIT). It has 22 Prisma migrations, the `pg_trgm` extension, a trigger function, 2 triggers and GIN indexes. Dittofeed is larger but has no extension, function or trigger.
+- Database: the upstream files are copied into `apps/demo/examples/postgresql-adoption/upstream/` with their license and loaded as plain files. The demo does not depend on the corpus package.
+- External schema: `auth.sql` creates a stand-in `auth.users` before loading. The first extract writes nothing for it. The demo's own change declares it as external and adds a `"authUserId"` foreign key to `public."User"`, appended after the last column.
+- Assertions: extract with no omission, migration 1, adopt at 1, up to date, migration 2 applied with rows kept, extract equal to the committed schema, `codegen --check`, and compact onto a new database. The schema files, migrations, lock and generated code are committed and compared byte for byte.
+- CLI guide: the audit lists the SQLite-only install example, the extract row, the roll-back example and the "With SQLite" opening of "Start from an existing database". A PostgreSQL walkthrough with external schemas goes at the end of that section.
+- Findings: neither generator accepts a structured JSON type, so the demo maps `json` to `string`; a new PostgreSQL column must be appended, which no README states yet.
+- Slices: PGA-14-2 the demo, its native and codegen tests and the demo README; PGA-14-3 the CLI guide, the corpus re-check and closure.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
