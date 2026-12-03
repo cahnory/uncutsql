@@ -43,6 +43,7 @@ import {
   setUpTransaction,
   verifyServerVersion,
 } from "../src/connection.ts";
+import { describeDifferences } from "../src/differences.ts";
 import { PostgresExecutionError } from "../src/error.ts";
 import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
@@ -1378,6 +1379,10 @@ const applyFailure = (
 
 const checkpointOf = (target: string) => Effect.runPromise(executor.checkpoint(target));
 
+/** The fingerprint drift of apply against the history tip, with its object lines. */
+const catalogDrift = (...lines: readonly string[]) =>
+  `Database catalog differs from the last applied migration:${lines.map((line) => `\n  ${line}`).join("")}`;
+
 const historyRows = async (client: pg.Client) =>
   (
     await client.query(
@@ -1561,14 +1566,12 @@ native(
       await client.query("ALTER TABLE t DROP COLUMN extra");
       await client.query("ALTER TABLE t ALTER COLUMN a SET DEFAULT 2");
       const expression = await applyFailure(target, files, models[2]!);
-      assert.equal(
-        expression.message,
-        "Database catalog differs from the last applied migration: columns",
-      );
+      const drift = catalogDrift("changed column public.t.a: default 2 instead of 1");
+      assert.equal(expression.message, drift);
       await client.query(`UPDATE public."__uncutsql_migrations" SET server_version_num = 170004`);
-      assert.match(
+      assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
-        /: columns\. The server changed from server_version_num 170004 to 180007: a server upgrade/,
+        `${drift}\nThe server changed from server_version_num 170004 to 180007: a server upgrade can change deparsed catalog text without a schema change`,
       );
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: files[0]!.sha256 });
     });
@@ -1593,7 +1596,7 @@ native("functions: applied, drifted on a body-only change, then rolled back", as
       SET catalog_json = (catalog_json::jsonb - 'functions')::text`);
     assert.equal(
       (await applyFailure(target, files, models[2]!)).message,
-      "Database catalog differs from the last applied migration: functions",
+      catalogDrift("unexpected function public.f()"),
     );
   });
   await server.withDatabase(async (client) => {
@@ -1662,7 +1665,7 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     const target = await urlOf(client);
     await apply(target, files, models[1]!);
     const structural = "Database schema differs (applied): 1";
-    const catalog = "Database catalog differs from the last applied migration: triggers";
+    const changed = catalogDrift("changed trigger public.t.x: definition");
     const failures = async () => [
       (await applyFailure(target, files, models[1]!)).message,
       await fingerprintFailure(target, files, models[1]!),
@@ -1670,15 +1673,15 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     const restore = replaced("x", "old.a > 0", "one");
 
     await client.query(replaced("y", "old.a > 0", "one"));
-    assert.deepEqual(await failures(), [structural, catalog]);
+    assert.deepEqual(await failures(), [structural, catalogDrift("unexpected trigger public.t.y")]);
     await client.query("DROP TRIGGER y ON t");
 
     // The canonical model holds the condition as presence only.
     await client.query(replaced("x", "old.a > 1", "one"));
-    assert.deepEqual(await failures(), [catalog, catalog]);
+    assert.deepEqual(await failures(), [changed, changed]);
 
     await client.query(replaced("x", "old.a > 0", "two"));
-    assert.deepEqual(await failures(), [structural, catalog]);
+    assert.deepEqual(await failures(), [structural, changed]);
     await client.query(restore);
 
     await client.query("ALTER TABLE t DISABLE TRIGGER x");
@@ -1691,7 +1694,7 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     await client.query("ALTER TABLE t ENABLE TRIGGER x");
 
     await client.query("DROP TRIGGER x ON t");
-    assert.deepEqual(await failures(), [structural, catalog]);
+    assert.deepEqual(await failures(), [structural, catalogDrift("missing trigger public.t.x")]);
     await client.query(restore);
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
   });
@@ -1765,16 +1768,27 @@ native("comments: one added, changed or removed by hand is drift", async () => {
     const desired = models[1]!;
     const target = await urlOf(client);
     assert.deepEqual(await apply(target, files, desired), { appliedIds: [1], lastAppliedId: 1 });
-    const drift = "Database catalog differs from the last applied migration: comments";
-    for (const [change, undo] of [
-      ["COLUMN t.b IS 'by hand'", "COLUMN t.b IS NULL"],
-      ["TABLE t IS 'changed'", "TABLE t IS 'table'"],
-      ["COLUMN t.a IS NULL", "COLUMN t.a IS 'column'"],
-      ["SCHEMA public IS 'mine'", "SCHEMA public IS 'standard public schema'"],
-      ["EXTENSION citext IS 'mine'", "EXTENSION citext IS NULL"],
+    for (const [change, undo, line] of [
+      ["COLUMN t.b IS 'by hand'", "COLUMN t.b IS NULL", "unexpected comment on column public.t.b"],
+      [
+        "TABLE t IS 'changed'",
+        "TABLE t IS 'table'",
+        "changed comment on table public.t: text changed instead of table",
+      ],
+      ["COLUMN t.a IS NULL", "COLUMN t.a IS 'column'", "missing comment on column public.t.a"],
+      [
+        "SCHEMA public IS 'mine'",
+        "SCHEMA public IS 'standard public schema'",
+        "unexpected comment on schema public",
+      ],
+      [
+        "EXTENSION citext IS 'mine'",
+        "EXTENSION citext IS NULL",
+        "unexpected comment on extension citext",
+      ],
     ]) {
       await client.query(`COMMENT ON ${change}`);
-      assert.equal(await fingerprintFailure(target, files, desired), drift, change);
+      assert.equal(await fingerprintFailure(target, files, desired), catalogDrift(line!), change);
       assert.match(
         (await applyFailure(target, files, desired)).message,
         /^Database schema differs \(applied\)/,
@@ -1797,7 +1811,7 @@ native("comments: a history row without the entry reports a comment set by hand"
     await client.query("COMMENT ON TABLE t IS 'by hand'");
     assert.equal(
       await fingerprintFailure(target, files, desired),
-      "Database catalog differs from the last applied migration: comments",
+      catalogDrift("unexpected comment on table public.t"),
     );
   });
 });
@@ -2000,7 +2014,7 @@ withAvailableExtensions(
     );
     assert.equal(
       await fingerprintFailure(target, files, models[1]!),
-      "Database catalog differs from the last applied migration: extensions",
+      catalogDrift("changed extension citext: version 1.8 instead of 1.6"),
     );
   },
 );
@@ -2023,7 +2037,10 @@ withAvailableExtensions(
       (await applyFailure(target, files, models[1]!)).message,
       "Database schema differs (applied): 1",
     );
-    assert.match(await fingerprintFailure(target, files, models[1]!), /: extensions$/);
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension citext"),
+    );
     await client.query("DROP EXTENSION citext");
     await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
   },
@@ -2186,7 +2203,7 @@ native(
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
-        "Database catalog differs from the last applied migration: functions, sequences",
+        catalogDrift("unrecorded catalog entry functions", "unrecorded catalog entry sequences"),
       );
     });
   },
@@ -2221,7 +2238,7 @@ native(
         CREATE MATERIALIZED VIEW m AS SELECT b AS a FROM t; CREATE VIEW v AS SELECT a FROM m`);
       assert.equal(
         (await applyFailure(target, files, models[1]!)).message,
-        "Database catalog differs from the last applied migration: views",
+        catalogDrift("changed materialized view public.m: definition"),
       );
       // A plain view in place of the materialized one is structural drift.
       await client.query(`DROP VIEW v; DROP MATERIALIZED VIEW m;
@@ -3184,7 +3201,7 @@ native("enums: hand-made label and type changes are drift", async () => {
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
     await apply(target, files, models[1]!);
-    const drifted = async (change: string, restore: string, entries = "enums") => {
+    const drifted = async (change: string, restore: string, ...lines: string[]) => {
       await client.query(change);
       assert.match(
         (await applyFailure(target, files, models[1]!)).message,
@@ -3193,7 +3210,7 @@ native("enums: hand-made label and type changes are drift", async () => {
       );
       assert.equal(
         await fingerprintFailure(target, files, models[1]!),
-        `Database catalog differs from the last applied migration: ${entries}`,
+        catalogDrift(...lines),
         change,
       );
       await client.query(restore);
@@ -3203,18 +3220,31 @@ native("enums: hand-made label and type changes are drift", async () => {
       });
     };
     const recreate = `DROP TYPE lonely; ${lonely}`;
-    await drifted("ALTER TYPE lonely ADD VALUE 'c'", recreate);
+    const labels = (live: string) =>
+      `changed type public.lonely: labels ${live} instead of ["a", "b"]`;
+    await drifted("ALTER TYPE lonely ADD VALUE 'c'", recreate, labels('["a", "b", "c"]'));
     await drifted(
       "ALTER TYPE lonely RENAME VALUE 'a' TO 'z'",
       "ALTER TYPE lonely RENAME VALUE 'z' TO 'a'",
+      labels('["z", "b"]'),
     );
-    await drifted("DROP TYPE lonely; CREATE TYPE lonely AS ENUM ('b', 'a')", recreate);
-    await drifted("CREATE TYPE extra AS ENUM ()", "DROP TYPE extra");
-    await drifted("DROP TYPE lonely", lonely);
+    await drifted(
+      "DROP TYPE lonely; CREATE TYPE lonely AS ENUM ('b', 'a')",
+      recreate,
+      labels('["b", "a"]'),
+    );
+    await drifted(
+      "CREATE TYPE extra AS ENUM ()",
+      "DROP TYPE extra",
+      "unexpected type public.extra",
+    );
+    await drifted("DROP TYPE lonely", lonely, "missing type public.lonely");
     await drifted(
       "ALTER TYPE status RENAME TO state",
       "ALTER TYPE state RENAME TO status",
-      "columns, enums",
+      "unexpected type public.state",
+      "missing type public.status",
+      "changed column public.t.s: type public.state instead of public.status",
     );
   });
 });
@@ -3354,3 +3384,89 @@ native(
     });
   },
 );
+
+// ---------------------------------------------------------------------------
+// H2 (ADR 0032 Decision 4): every difference of the canonical model shows in the fingerprint.
+
+const migrationCases = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
+const caseScript = (file: string): string => readFileSync(new URL(file, migrationCases), "utf8");
+
+const enumPair = "CREATE TYPE e AS ENUM (); CREATE TABLE t (a e)";
+const triggerPair = `CREATE TABLE t (a integer); ${triggerFunction}`;
+
+/** Fixture pairs by name: the dialect's migration cases, and pairs for the kinds they lack. */
+const differingPairs: readonly (readonly [string, string, string])[] = [
+  ...globSync("*/after.sql", { cwd: migrationCases })
+    .map((file) => file.slice(0, -"/after.sql".length))
+    .toSorted()
+    .map(
+      (name) => [name, caseScript(`${name}/before.sql`), caseScript(`${name}/after.sql`)] as const,
+    ),
+  ["comments", commented.replaceAll(/^COMMENT ON .*$/gm, ""), commented],
+  ["enum labels", enumPair, enumPair.replace("()", "('x')")],
+  [
+    "trigger",
+    triggerPair,
+    `${triggerPair}; CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()`,
+  ],
+  ["extension", "", "CREATE EXTENSION citext"],
+];
+
+interface ModelObject {
+  readonly identity?: unknown;
+  readonly indexes?: readonly { readonly name: string }[];
+  readonly name: string;
+  readonly signature?: unknown;
+}
+
+const modelKinds = [
+  "enums",
+  "extensions",
+  "functions",
+  "namespaces",
+  "sequences",
+  "tables",
+  "triggers",
+  "views",
+] as const;
+
+/** The objects that differ between two models, each with the names its lines may use. */
+const differingObjects = (left: DatabaseSchema, right: DatabaseSchema) =>
+  modelKinds.flatMap((kind) => {
+    const keyed = (model: DatabaseSchema) =>
+      new Map(
+        ((model[kind] ?? []) as readonly ModelObject[]).map((item) => [
+          JSON.stringify([item.identity, item.name, item.signature]),
+          item,
+        ]),
+      );
+    const [before, after] = [keyed(left), keyed(right)];
+    return [...new Set([...before.keys(), ...after.keys()])].flatMap((key) => {
+      const found = [before.get(key), after.get(key)];
+      if (JSON.stringify(found[0]) === JSON.stringify(found[1])) {
+        return [];
+      }
+      const names = found.flatMap((item) =>
+        item ? [item.name, ...(item.indexes ?? []).map((index) => index.name)] : [],
+      );
+      return [{ kind, names }];
+    });
+  });
+
+for (const [name, before, after] of differingPairs) {
+  native(`H2: ${name}: every differing model object shows in the fingerprint`, async () => {
+    const [recorded, actual] = [await live(before), await live(after)];
+    const lines = describeDifferences(recorded.fingerprint, actual.fingerprint);
+    const objects = differingObjects(recorded.model, actual.model);
+    // Every pair changes the catalog, even where the model does not (`operator-changes`).
+    assert.ok(lines.length > 0);
+    for (const { kind, names } of objects) {
+      assert.ok(
+        names.some((object) =>
+          lines.some((line) => new RegExp(`[. ]${object}(?![A-Za-z0-9_])`).test(line)),
+        ),
+        `${kind} ${names.join(", ")} in ${lines.join("; ")}`,
+      );
+    }
+  });
+}

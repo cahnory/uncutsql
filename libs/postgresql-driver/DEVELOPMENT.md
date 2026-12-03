@@ -137,6 +137,34 @@ fails, and the error lists them. A migration with steps after `COMMIT` is execut
 progress. `checkpoint` is read-only, takes no lock and never creates the
 history table.
 
+## Object differences (ADR 0032 Decision 4)
+
+`describeDifferences(expected, actual)` (`src/differences.ts`) gives one line per object that
+differs between two catalog fingerprints. Apply and `down` print them, indented by two spaces,
+when the live fingerprint differs from the history tip.
+
+- Lines: `missing <kind> <name>` (expected only), `unexpected <kind> <name>` (live only) and
+  `changed <kind> <name>: <attribute> <live> instead of <expected>`, attributes joined by `; `.
+  `null` and the empty string print as `none`. When either value spans lines or exceeds 60 code
+  points, only the attribute is named.
+- The shape table in the module gives each entry's key columns, attributes and printed kind.
+  `relkind` and `contype` are part of an object's identity, so a view replaced by a materialized
+  view is one `missing` and one `unexpected` line. A new fingerprint entry or column needs its
+  shape: a column in neither the key nor the attributes is not described.
+- A missing or unexpected relation stands for its columns, constraints, indexes, triggers,
+  comments, identity sequences and its own `indexes`, `sequences` or `views` row.
+- Order: the entry order of the shape table, then names in code-point order. No cap.
+- A history row that lacks an entry reads it as empty. If that leaves no line (an absent
+  `functions` or `sequences` entry and no such object), apply prints
+  `unrecorded catalog entry <entry>`.
+- The resumption message (`differsMessage`, `src/progress.ts`) still lists entry names.
+
+### Breaking changes
+
+- The fingerprint drift message of `apply` and `down` lists objects on indented lines instead of
+  entry names after `Database catalog differs from the last applied migration:` (or
+  `from migration N:`). The server version sentence starts its own line.
+
 ## Locking (ADR 0030 Decision 4)
 
 The migration lock is the session-level advisory lock `8461810105991786860` (the bytes of
@@ -395,7 +423,7 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   in the text without a dependency is refused too.
 - The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
   change: history rows written before it lack the entry, so the first migration after upgrading
-  reports `Database catalog differs from the last applied migration: sequences`.
+  reports catalog drift (see Object differences).
 
 ## Functions (ADR 0023 Decision 7)
 
@@ -418,7 +446,7 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
 - The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
   defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
   history rows written before it lack the entry, so the first migration after upgrading reports
-  `Database catalog differs from the last applied migration: functions`.
+  catalog drift (see Object differences).
 
 ## Triggers (ADR 0027 Decision 5)
 

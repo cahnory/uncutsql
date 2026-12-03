@@ -110,7 +110,20 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   on the same table is taken as that statement's result. A different definition is reported only
   when `apply` verifies your schema files after its last migration.
 - **Drift detection.** Before running anything, the driver checks that the live schema still
-  matches the last applied migration, and reports any difference instead of overwriting it.
+  matches the last applied migration, and reports any difference instead of overwriting it. A
+  difference your schema files do not capture, such as a changed default or view query, is listed
+  object by object:
+
+  ```
+  Database catalog differs from the last applied migration:
+    changed trigger public.orders.audit: definition
+    changed column public.orders.status: default 'new'::text instead of 'open'::text
+    changed view public.active: definition
+  ```
+
+  `instead of` follows the live value and precedes the expected one; long or multiline values are
+  not printed.
+
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
   instead of blocking your application. Function bodies are not checked when a migration creates

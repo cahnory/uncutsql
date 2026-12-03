@@ -27,6 +27,7 @@ import {
   verifyServerVersion,
   withMigrationLock,
 } from "./connection.ts";
+import { describeDifferences } from "./differences.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { checkExtensions } from "./extensions.ts";
 import { checkExternals } from "./externals.ts";
@@ -145,9 +146,16 @@ const verifyFingerprint = (
     const current = Number(row?.["version"]);
     const upgrade =
       expected.serverVersionNum !== undefined && expected.serverVersionNum !== current
-        ? `. The server changed from server_version_num ${expected.serverVersionNum} to ${current}: a server upgrade can change deparsed catalog text without a schema change`
+        ? `\nThe server changed from server_version_num ${expected.serverVersionNum} to ${current}: a server upgrade can change deparsed catalog text without a schema change`
         : "";
-    return yield* fail(`Database catalog differs from ${label}: ${changed.join(", ")}${upgrade}`);
+    const described = describeDifferences(expected.fingerprint, actual);
+    // An empty entry that an older history row lacks differs without naming any object.
+    const lines = described.length
+      ? described
+      : changed.map((name) => `unrecorded catalog entry ${name}`);
+    return yield* fail(
+      `Database catalog differs from ${label}:${lines.map((line) => `\n  ${line}`).join("")}${upgrade}`,
+    );
   });
 
 interface DatabaseError {

@@ -1580,3 +1580,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - `libs/cli/tests/replay.test.ts` checks what a fake driver receives below and at the last migration, with and without the flag.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-3 — Object-level differences
+
+[ADR 0032](adr/0032-postgresql-adopt.md) Decision 4. `describeDifferences` (`libs/postgresql-driver/src/differences.ts`) replaces the entry names in the drift message of `apply` and `down` ([breaking change](../libs/postgresql-driver/DEVELOPMENT.md#object-differences-adr-0032-decision-4)).
+
+- **H2 confirmed on fixture pairs** (PostgreSQL 18.7): on the 20 migration cases of `libs/postgresql/tests/fixtures/migrations` and four pairs for comments, enum labels, a trigger and an extension, every model object that differs between the two databases has a line naming it (or one of its indexes). `operator-changes` differs in the fingerprint only. This samples the model; it is not a proof for every attribute, and the model check still runs.
+- Beyond the ADR: an absent `functions` or `sequences` entry in an old history row, with no such object, has no object to name, so the message says `unrecorded catalog entry <entry>`. The server version sentence starts its own line.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
