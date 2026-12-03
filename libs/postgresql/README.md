@@ -185,8 +185,9 @@ index storage parameters `WITH (…)`, access methods and operator classes outsi
 and the supported extensions (such as `rum`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
-operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?` and regular
-expression (`~`, `~*`, `!~`, `!~*`) ones, which expressions accept.
+operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
+expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
+ones, which expressions accept.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.

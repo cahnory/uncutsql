@@ -706,6 +706,48 @@ them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
 
+## Extract: definitions and parts
+
+`src/extract.ts` is the dialect side of `extract`
+([ADR 0031, Decisions 5 and 6](../../docs/adr/0031-postgresql-extract.md)).
+
+### `restoreDefinitions(model, definitions)`
+
+Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical model, and returns
+`{ model, refusals }`. It never fails.
+
+| `definitions` | Text                                       | Entry names                 | Codec                               | Refusal `kind`                                    |
+| ------------- | ------------------------------------------ | --------------------------- | ----------------------------------- | ------------------------------------------------- |
+| `columns`     | `pg_get_expr(adbin, adrelid)`              | `schema`, `table`, `column` | `DEFAULT` or `GENERATED` constraint | `column default`, `generated column expression`   |
+| `checks`      | `pg_get_constraintdef`                     | `schema`, `table`, `name`   | `tableConstraint`                   | `check constraint`                                |
+| `indexes`     | `pg_get_indexdef`                          | `schema`, `name`            | `createIndex`                       | `index definition`                                |
+| `views`       | `pg_get_viewdef`                           | `schema`, `name`            | `query`, without the final `;`      | `view definition`, `materialized view definition` |
+| `functions`   | `pg_get_expr(proargdefaults, 0)`           | `key` (`functionKey`)       | a list of `DEFAULT` expressions     | `function argument default`                       |
+| `triggers`    | `pg_get_triggerdef`, read only with `WHEN` | `schema`, `table`, `name`   | `createTrigger`                     | `trigger definition`                              |
+
+- Values take the form `toDatabaseSchema` gives them: a whole `nextval` default is `NextValue`,
+  extension types of `public` lose the schema, user types are model values, view tables are
+  qualified. Calls are not resolved, since `pg_catalog` leaves only built-ins unqualified.
+- A refusal is an `ExtractOmission` of core (`unsupported`, `kind`, qualified `name`, `detail`)
+  plus the entry's optional `unit`. It covers a text the codec rejects, a sequence function
+  outside a whole default, a `nextval` without a literal name and a missing text.
+- A refused object is left out of the returned model: the table for a default, generated
+  expression or `CHECK`. Its dependents stay, so the caller omits them before `schemaParts`.
+  Texts of objects the model does not hold are ignored, so the call can be repeated on a reduced
+  model.
+
+### `schemaParts(model)`
+
+Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
+part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
+load order, table parts in code-point order of `path`. Constraints are inline, foreign keys
+included, so the files are declarations and PostgreSQL may not run them in file order. The model
+holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
+
+Tests: `tests/extract.test.ts`, and `tests/native/extract.ts` (registered by
+`tests/native.test.ts`), which round-trips every valid fixture. Records:
+[PGA-11-4](../../docs/postgresql-adoption.md#pga-11-4--definitions-and-parts).
+
 ## Extension catalog
 
 `src/model/extensions/` holds the closed catalog of
@@ -1098,6 +1140,8 @@ to it is a breaking change of this package and must be recorded in its README.
 
 Breaking changes:
 
+- PGA-11-4 (ADR 0031 Decision 6): `BinaryOperator` gains `~~`, `~~*`, `!~~` and `!~~*`, which
+  were refused as "operator ~~ is not supported".
 - PGA-10-3 (ADR 0030 Decision 3): the script format gains steps after `COMMIT`, which an older
   driver refuses. `MigrationPlan` gains `steps` and `optInChanged`, `DropIndex` gains
   `concurrently`, `MigrationWarning` gains `ConcurrentIndexFallback` and `UniquenessNotEnforced`,
@@ -1285,7 +1329,9 @@ against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0
   database, and every `rejected/invalid/*.sql` and `rejected/out-of-scope/external-*.sql`
   (UncutSQL-only syntax) is rejected by PostgreSQL;
 - every valid fixture and its formatted form give equal catalog snapshots
-  (`tests/native/catalog.ts`).
+  (`tests/native/catalog.ts`);
+- every valid fixture round-trips through `restoreDefinitions` and `schemaParts`
+  (`tests/native/extract.ts`), and the parts rebuild the same catalog snapshot.
 
 `tests/fixtures/schema/valid-external/` holds valid fixtures that declare externals. The native
 checks treat them as valid fixtures: they run an optional `<fixture>.setup.sql`, which creates

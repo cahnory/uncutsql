@@ -260,6 +260,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); through the CLI, an interrupted 
 
 - [ ] Introspect the managed scope into canonical schema files, grouped like SQLite (one file per table with its indexes, triggers and comments, plus files for types, sequences, functions and views).
   - [ADR 0031](../adr/0031-postgresql-extract.md) ([PGA-11-1](../postgresql-adoption.md#pga-11-1--extract-adr)): scope from `managedSchemas`, omissions with `--allow-omissions`, a fixed file layout, inline constraints, externals from `pg_depend`; slices PGA-11-2 to -8.
+  - [PGA-11-4](../postgresql-adoption.md#pga-11-4--definitions-and-parts): the dialect restores deparsed definitions and writes the output layout; the driver does not call it yet.
 - [ ] List every object that cannot be represented in a diagnostic with its kind and name, and exit with a non-zero status unless the user explicitly accepts the omission.
   - [PGA-11-2](../postgresql-adoption.md#pga-11-2--extract-contract-and-cli): the contract, `--allow-omissions` and the exit status are in core and the CLI; PostgreSQL does not extract yet.
   - [PGA-11-3](../postgresql-adoption.md#pga-11-3--collecting-introspection): the PostgreSQL driver collects every unsupported object and its `pg_depend` dependents; not exposed through `extract` yet.

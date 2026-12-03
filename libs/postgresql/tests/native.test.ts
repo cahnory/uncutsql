@@ -54,6 +54,7 @@ import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
+import { extractTests } from "./native/extract.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
   externalCluster,
@@ -1714,6 +1715,27 @@ migrationTests(
       setup: setupOf(file),
       text: source(file),
     })),
+);
+
+// The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
+extractTests(
+  native,
+  server,
+  [
+    ...[...valid, ...filesOf("valid-triggers"), ...filesOf("valid-enums")].map((file) => ({
+      name: file,
+      runnable: runnable(file),
+      setup: setupOf(file),
+      text: source(file),
+    })),
+    ...Object.entries({ commented, quotedComments }).map(([name, text]) => ({
+      name,
+      runnable: text,
+      setup: "",
+      text,
+    })),
+  ],
+  execute,
 );
 
 // ---------------------------------------------------------------------------

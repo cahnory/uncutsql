@@ -1412,3 +1412,27 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Native tests (PostgreSQL 18.7, `tests/extract.native.test.ts`): ADR tests 3 (without the view definition), 4, 5 and 8, dropped sequences and functions, and the attribute reads.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-11-4 — Definitions and parts
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decisions 5 and 6, dialect side: `restoreDefinitions` and `schemaParts` in `libs/postgresql` ([contract](../libs/postgresql/DEVELOPMENT.md#extract-definitions-and-parts)).
+
+Native check on PostgreSQL 18.7 (`libs/postgresql/tests/native/extract.ts`): the 41 fixtures of `valid`, `valid-external`, `valid-concurrent`, `valid-triggers` and `valid-enums` and the two commented schemas are loaded, their definitions read under `pg_catalog`, restored and written. Each part and each concatenation (part order and path order) is a formatting fixed point that reads back to the fixture's canonical model, and the loaded parts give the original catalog snapshot. The input model is the fixture's canonical model with its externals, not live introspection (PGA-11-6).
+
+**H1** holds on those schemas after one fix: PostgreSQL deparses `LIKE` and `ILIKE` as `~~`, `~~*`, `!~~` and `!~~*`, which expressions now accept as binary operators. They are not rewritten to `LIKE`, whose precedence is lower.
+
+Exception, found by probing forms outside the fixtures and not fixed: a literal compared with or defaulting a `char(n)` column is deparsed as `'a'::bpchar`, and the subset requires a length on `bpchar`. Without one the type is unbounded, unlike `character`, so accepting it needs a new type in expression casts. Extract refuses the definition: `unsupported check constraint public.t.k (Expected bpchar length (n) …)`.
+
+**H2** holds: `fromDatabaseSchema` accepted every restored model.
+
+Differences between an extracted schema and its source database, outside H1 and H2:
+
+- The model holds no `NOT NULL` constraint names, so a user-named one is recreated under PostgreSQL's default name. The native check leaves those names out of the comparison.
+- `IN` on a `varchar` column is deparsed with a cast of the whole array, which PostgreSQL stores as per-element casts when it reads it back. The meaning is the same, and the canonical model is equal.
+
+For PGA-11-6:
+
+- A refusal drops its object from the returned model, not the object's dependents. Each definition can carry the unit address, which its refusal repeats.
+- Texts of absent objects are ignored, so `restoreDefinitions` can run again on the model without dependents.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

@@ -45,6 +45,14 @@ export type {
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
 export { dialect } from "./dialect.ts";
+export { restoreDefinitions, schemaParts } from "./extract.ts";
+export type {
+  DefinitionRefusal,
+  DeparsedDefinition,
+  ExtractDefinitions,
+  RestoredDefinitions,
+  SchemaPart,
+} from "./extract.ts";
 export { languageService } from "./language-service.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { canonicalDatabaseSchema } from "./migration/canonical.ts";
