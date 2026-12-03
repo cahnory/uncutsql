@@ -141,12 +141,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including types, enums, sequences, functions and comments.
 - [x] Accept them in schema files as the ADR decides; document them in `libs/postgresql/README.md`.
 - [x] Compare static replay with native replay on the conformance fixtures in the `libs/postgresql-driver` native tests.
-  - S5-1 done (SCR-05-1, SCR-05-2): `DROP TABLE`, table, column and constraint renames and drops, `ADD COLUMN`, every `ALTER COLUMN` action of the inventory (`SET DEFAULT` now replaces a default), statement locations; H5 corrected ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
-  - S5-2 done (SCR-05-3): `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and `DROP TRIGGER … ON` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-indexes-views-and-triggers-adr-0036-s5-2)).
-  - S5-3 done (SCR-05-4): `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`; H8 confirmed except for function bodies ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-types-and-enums-adr-0036-s5-3)).
-  - S5-4 done (SCR-05-5): `DROP SEQUENCE`, every `ALTER SEQUENCE` action of the inventory and `DROP FUNCTION` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-sequences-and-functions-adr-0036-s5-4)).
-  - S5-5 done (SCR-05-6): `DROP SCHEMA`, `ALTER EXTENSION … UPDATE TO`, `DROP EXTENSION` and `COMMENT ON … IS NULL`; a later comment now replaces the earlier one ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-schemas-extensions-and-comments-adr-0036-s5-5)).
-  - S5-6 done (SCR-05-7): session, data and drop-guard statements, temporary tables, the normal form and the native comparison; the list of fixtures not replayable yet is empty and H9 is confirmed ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6)).
+  - SCR-05-1, SCR-05-2: table, column and constraint drops and renames, `ADD COLUMN`, every `ALTER COLUMN` action ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-tables-and-columns-adr-0036-s5-1)).
+  - SCR-05-3: index, view and trigger drops ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-indexes-views-and-triggers-adr-0036-s5-2)).
+  - SCR-05-4: `DROP TYPE` and type and enum value renames ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-types-and-enums-adr-0036-s5-3)).
+  - SCR-05-5: `DROP SEQUENCE`, `ALTER SEQUENCE` actions and `DROP FUNCTION` ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-sequences-and-functions-adr-0036-s5-4)).
+  - SCR-05-6: schema and extension changes and comment removal ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-schemas-extensions-and-comments-adr-0036-s5-5)).
+  - SCR-05-7: session, data and drop-guard statements, temporary tables, normal form and native comparison; no fixture left unreplayable ([notes](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6)).
 
 **Acceptance:** `pnpm check` passes. The PostgreSQL list of fixtures not replayable yet is empty, the equivalence fixtures pass, and the native comparison passes where the native tests run.
 
